@@ -42,7 +42,8 @@ fn world_from_save_running(
     profile: &std::path::Path,
 ) -> World {
     let _phase = paragon_assets::profile::phase("world_from_save");
-    let mut world = crate::scripting::world_of_campaign_with_profile(game, install, profile);
+    let module_name = crate::scripting::normalize_module_name(&save.campaign.resource);
+    let mut world = crate::scripting::world_of_module_with_profile(game, install, profile, &module_name);
     world
         .ecs_mut()
         .get_resource_or_init::<crate::creature::character::HeroMorphs>()

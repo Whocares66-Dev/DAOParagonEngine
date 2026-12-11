@@ -46,10 +46,12 @@ pub enum Screen {
     PopupLayer,
     /// Downloadable Content (`PRCContentManager`, scene 0x34), pushed over the start menu.
     PrcContentManager,
+    /// Campaign selection (`NewGame`, scene 0x3F), pushed over the start menu when Awakening is enabled.
+    NewGame,
 }
 
 /// Every full-screen scene, [`Screen::None`] apart.
-pub const SCREENS: [Screen; 23] = [
+pub const SCREENS: [Screen; 24] = [
     Screen::Inventory,
     Screen::CharacterRecord,
     Screen::LevelUp,
@@ -73,6 +75,7 @@ pub const SCREENS: [Screen; 23] = [
     Screen::FadeToBlackLoading,
     Screen::PopupLayer,
     Screen::PrcContentManager,
+    Screen::NewGame,
 ];
 
 /// The menus Tab and Shift+Tab step through, in order, wrapping (the ring the constructor fills at +0x1D4: scenes 0, 8,
@@ -114,6 +117,7 @@ impl Screen {
             Self::PrcContentManager => 0x34,
             Self::ItemExamine => 0x3A,
             Self::Credits => 0x3E,
+            Self::NewGame => 0x3F,
         }
     }
 

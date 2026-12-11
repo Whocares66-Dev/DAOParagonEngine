@@ -49,6 +49,7 @@ pub(super) struct Refreshed {
 
 #[derive(Default)]
 pub(super) struct RefreshCache {
+    install: Option<std::sync::Arc<paragon_assets::Index>>,
     slots: HashMap<i32, Slot>,
     area_names: (String, String),
     items: ItemCache,
@@ -76,6 +77,7 @@ pub(super) fn refresh_tree(
     mut cache: Local<RefreshCache>,
 ) -> Refreshed {
     let RefreshCache {
+        install: cached_install,
         slots,
         area_names,
         items,
@@ -83,6 +85,16 @@ pub(super) fn refresh_tree(
         party,
         text,
     } = &mut *cache;
+    if !cached_install
+        .as_ref()
+        .is_some_and(|prev| std::sync::Arc::ptr_eq(prev, &install.0))
+    {
+        slots.clear();
+        area_names.0.clear();
+        area_names.1.clear();
+        *items = ItemCache::default();
+        *cached_install = Some(install.0.clone());
+    }
     let gui = &crate::settings::Settings::in_world(world).gui;
     let w = rules::rules(world);
     text.update_tables(&talks);

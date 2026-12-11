@@ -144,3 +144,73 @@ fn gui_fs_command_set_cursor_0x0051c420_reaches_the_interfaces_cursor_as_it_is()
     let interface = interface_default(true, None, asked, false, STANDARD.to_owned());
     assert_eq!(set_cursor("", &interface), "");
 }
+
+#[test]
+fn gui_external_get_main_module_name_0x0051ef50_returns_origins_and_awakening_titles() {
+    use paragon_core::app::add_ins::AddInRecord;
+    use paragon_formats::{talk_tables, tlk};
+
+    let dir = std::env::temp_dir().join(format!("paragon-hook-mainmod-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let install = Arc::new(paragon_assets::Index::build(&dir, None, None).unwrap());
+    let table = tlk::Table::parse(tlk::encode(&[(0x63788, Some("Dragon Age: Origins"))])).unwrap();
+    let mut tables = talk_tables::TalkTables::new();
+    tables.push(talk_tables::Entry {
+        name: "core_en-us.tlk".into(),
+        file: "core_en-us.tlk".into(),
+        female: false,
+        table: Arc::new(table),
+    });
+    let talks = Talks::from_tables(tables);
+    let tree = SharedTree::default();
+    tree.lock().content.refresh_offline(
+        &[AddInRecord {
+            uid: "DAO_PRC_EP_1".into(),
+            title: "Dragon Age: Awakening".into(),
+            kind: 2,
+            enabled: true,
+            authorized: true,
+            ..AddInRecord::default()
+        }],
+        &[],
+    );
+    let hook = Hook {
+        install,
+        talks,
+        tree: tree.clone(),
+        calls: Arc::default(),
+        messages: Arc::default(),
+        sounds: crate::audio::gamesound::InterfaceSounds::default(),
+        contexts: crate::input::contexts::ContextCommands::default(),
+        movie: "newgame".into(),
+        tags: Vec::new(),
+        lend: Lend::default(),
+        time_scale: Arc::new(Mutex::new(1.0)),
+        advanced: 0,
+        advances: Arc::default(),
+        scaleform: None,
+    };
+
+    assert!(matches!(
+        hook.handle_external("GetMainModuleName", &[ExternalValue::Number(0.0)]),
+        ExternalValue::String(ref s) if s == "Dragon Age: Origins"
+    ));
+    assert!(matches!(
+        hook.handle_external("GetMainModuleName", &[ExternalValue::Number(1.0)]),
+        ExternalValue::String(ref s) if s == "Dragon Age: Awakening"
+    ));
+    assert!(matches!(
+        hook.handle_external("GetMainModuleName", &[ExternalValue::Number(2.0)]),
+        ExternalValue::String(ref s) if s.is_empty()
+    ));
+
+    // Disabling Awakening makes GetMainModuleName(1) return "".
+    tree.lock().content.set_add_in_enabled(0, false);
+    assert!(matches!(
+        hook.handle_external("GetMainModuleName", &[ExternalValue::Number(1.0)]),
+        ExternalValue::String(ref s) if s.is_empty()
+    ));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

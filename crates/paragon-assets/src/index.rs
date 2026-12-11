@@ -21,7 +21,7 @@ struct ModVirtualFile {
 }
 
 /// Runtime mod asset overlays searched after user `override/` and ahead of add-ins/packages/archives.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct ModOverlays {
     folders: Vec<ModOverlayFolder>,
     virtual_files: Vec<ModVirtualFile>,
@@ -311,12 +311,37 @@ impl Index {
         Self::build_with_copies(game, documents, cache, None)
     }
 
+    /// Copies any mounted runtime mod overlays (folders and virtual files) from `other` into `self`
+    /// so rebuilding an [`Index`] for a new campaign preserves active mod overlays.
+    pub fn copy_mod_overlays_from(&self, other: &Self) {
+        let copied = other
+            .2
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if !copied.is_empty() {
+            *self.2.write().unwrap_or_else(std::sync::PoisonError::into_inner) = copied;
+            self.clear_kept();
+        }
+    }
+
     /// Reads an install for an explicit campaign name (e.g. `"Single Player"`, `"DAO_PRC_EP_1"`, `"DAO_PRC_LEL"`),
     /// without mutating the process-global campaign setting.
     pub fn build_for_campaign(
         game: &Path,
         documents: Option<&Path>,
         cache: Option<&Path>,
+        campaign_name: &str,
+    ) -> Result<Self> {
+        Self::build_for_campaign_with_copies(game, documents, cache, None, campaign_name)
+    }
+
+    /// Like [`Index::build_for_campaign`], also accepting an optional folder of plain archive copies.
+    pub fn build_for_campaign_with_copies(
+        game: &Path,
+        documents: Option<&Path>,
+        cache: Option<&Path>,
+        copies: Option<&Path>,
         campaign_name: &str,
     ) -> Result<Self> {
         let _phase = profile::phase("core Index::build_for_campaign");
@@ -327,7 +352,7 @@ impl Index {
             textures: texture_folder().to_owned(),
             plugins: None,
             cache: cache.map(Path::to_path_buf),
-            archive_copies: None,
+            archive_copies: copies.map(Path::to_path_buf),
         };
         let inner = install::InstallIndex::build_with_options(game, documents, options).map_err(Error)?;
         Ok(Self(inner, Kept::default(), RwLock::new(ModOverlays::default())))

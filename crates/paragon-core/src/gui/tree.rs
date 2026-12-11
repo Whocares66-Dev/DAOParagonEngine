@@ -65,6 +65,15 @@ fn with_parts<R>(path: &str, f: impl FnOnce(&[&str]) -> R) -> R {
 /// The front end's value in the game (`Tree::front_end`: 0 the start menu, 1 character creation, 2 the game).
 pub(crate) const IN_GAME: u8 = 2;
 
+/// One entry of `Client.ModuleInfoList` (`CClientExoApp::RefreshModuleInfoList` 0x005DCD00): a standalone module or
+/// enabled Type 2 add-in campaign shown in the start menu's Other Campaigns list.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ModuleInfo {
+    pub name: String,
+    pub display_name: String,
+    pub description: String,
+}
+
 #[derive(Default)]
 pub struct Tree {
     /// The full-screen scenes up and their stack (`DragonAgeGUISystem` +0x1E4 and the scenes' shown bytes).
@@ -203,6 +212,13 @@ pub struct Tree {
     pub front_end: u8,
     /// New Game's `LoadModule` asked for the module's load (gui::front_end takes it).
     pub module_asked: bool,
+    /// The module name requested by New Game / Other Campaigns' `LoadModule` command.
+    pub requested_module: Option<String>,
+    /// `Client.ModuleInfoList` (`CClientExoApp` +0x58): non-base modules and enabled Type 2 add-in campaigns.
+    pub module_infos: Vec<ModuleInfo>,
+    /// Set when `PRCContentManager.AddInEnable` / `AddInDisable` changes an add-in's enabled state so the next
+    /// module load rebuilds `Install` with the updated `AddIns.xml`.
+    pub add_ins_dirty: bool,
     /// Back to the start menu was asked (the Escape menu's Quit, creation's exit): gui_saves::run_jobs takes it.
     pub to_start_menu: bool,
     /// The scene ShowStartMenu's pregame data has the pregame mode push (62, the credits; -1 or 0 none), kept over the
@@ -473,5 +489,80 @@ mod tests {
         );
         assert!(!book(IN_GAME, Screen::None, false));
         assert!(!book(IN_GAME, Screen::MainMenu, false));
+    }
+
+    #[test]
+    fn screen_new_game_0x3f_is_registered_and_visible_only_in_start_menu() {
+        assert_eq!(Screen::NewGame.id(), 0x3F);
+        assert_eq!(Screen::NewGame.name(), "NewGame");
+        assert_eq!(Screen::NewGame.movie(), "newgame");
+        assert_eq!(Screen::of_id(0x3F), Screen::NewGame);
+        assert_eq!(Screen::named("NewGame"), Some(Screen::NewGame));
+        assert_eq!(Screen::of_movie("newgame"), Screen::NewGame);
+
+        let mut tree = Tree::default();
+        assert_eq!(tree.front_end, 0);
+        assert!(!tree.screen_open("newgame"), "hidden before push");
+
+        assert!(tree.handle_message_push_gui_screen_message("NewGame"));
+        assert!(tree.up(Screen::NewGame));
+        assert!(tree.screen_open("newgame"), "visible in START_MENU when pushed");
+
+        tree.front_end = IN_GAME;
+        assert!(!tree.screen_open("newgame"), "hidden outside START_MENU");
+
+        tree.front_end = 0;
+        let mut world = crate::world::World::default();
+        tree.handle_message_hide_gui_screen_message(&mut world, "NewGame");
+        assert!(!tree.up(Screen::NewGame));
+        assert!(!tree.screen_open("newgame"));
+        assert!(tree.screen_open("startmenu2"), "start menu stays visible underneath");
+    }
+
+    #[test]
+    fn client_module_info_list_count_fields_and_observer_trail() {
+        let mut tree = Tree::default();
+        assert_eq!(tree.count("Client.ModuleInfoList"), 0);
+        assert_eq!(tree.get("Client.ModuleInfoList.0.Name"), None);
+
+        tree.file_lists();
+        let before = tree.trail("Client.ModuleInfoList");
+        assert_eq!(before.len(), 1);
+
+        tree.module_infos = vec![
+            ModuleInfo {
+                name: "DAO_PRC_EP_1".into(),
+                display_name: "Dragon Age: Awakening".into(),
+                description: "Expansion campaign".into(),
+            },
+            ModuleInfo {
+                name: "DAO_PRC_LEL".into(),
+                display_name: "Leliana's Song".into(),
+                description: "Prequel campaign".into(),
+            },
+        ];
+        assert_eq!(tree.count("Client.ModuleInfoList"), 2);
+        assert_eq!(
+            tree.get("Client.ModuleInfoList.0.Name").as_deref(),
+            Some("DAO_PRC_EP_1")
+        );
+        assert_eq!(
+            tree.get("Client.ModuleInfoList.0.DisplayName").as_deref(),
+            Some("Dragon Age: Awakening")
+        );
+        assert_eq!(
+            tree.get("Client.ModuleInfoList.0.Description").as_deref(),
+            Some("Expansion campaign")
+        );
+        assert_eq!(tree.get("Client.ModuleInfoList.1.Name").as_deref(), Some("DAO_PRC_LEL"));
+        assert_eq!(tree.get("Client.ModuleInfoList.2.Name"), None);
+        assert_eq!(tree.get("Client.ModuleInfoList.0.Unknown"), None);
+
+        tree.file_lists();
+        let after = tree.trail("Client.ModuleInfoList");
+        assert_ne!(
+            before, after,
+            "changing module_infos must notify Client.ModuleInfoList observers"
+        );
     }
 }

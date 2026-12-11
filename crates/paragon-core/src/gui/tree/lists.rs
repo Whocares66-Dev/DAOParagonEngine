@@ -69,6 +69,8 @@ pub enum List {
     /// `GUIStore.StoreView` and `GUIStore.PartyBackpackView`.
     StoreItems,
     StoreBackpack,
+    /// `Client.ModuleInfoList`: non-base modules and enabled Type 2 add-in campaigns.
+    ModuleInfoList,
     /// `Conversation.Responses`.
     Responses,
     /// The roots filed for the object a screen is open on: `Container` (`RegisterToken` in
@@ -191,6 +193,7 @@ impl Tree {
             store.into_iter().flat_map(|s| s.items.iter().map(traded)),
         );
         l.set(List::StoreBackpack, self.backpack_items.iter().map(traded));
+        l.set(List::ModuleInfoList, self.module_infos.iter());
         l.set(
             List::Responses,
             self.conversation.iter().flat_map(|c| c.responses.iter().cloned()),
@@ -253,6 +256,7 @@ impl Tree {
                         ("GUIInventory", "PartyPlotItemsView") => Some(List::InventoryPlotItems),
                         ("GUIStore", "StoreView") => Some(List::StoreItems),
                         ("GUIStore", "PartyBackpackView") => Some(List::StoreBackpack),
+                        ("Client", "ModuleInfoList") => Some(List::ModuleInfoList),
                         ("Conversation", "Responses") => Some(List::Responses),
                         _ => None,
                     };

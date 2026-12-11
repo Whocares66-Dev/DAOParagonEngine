@@ -109,6 +109,12 @@ pub(super) struct Hook {
 const MAX_GUI_CALLS: usize = 256;
 
 impl Hook {
+    /// Returns the live install index from [`Talks`] (which updates in place on campaign switches),
+    /// falling back to the movie's initial install snapshot when `Talks` has no index.
+    pub(super) fn current_install(&self) -> Arc<paragon_assets::Index> {
+        self.talks.index().unwrap_or_else(|| self.install.clone())
+    }
+
     fn log(&self, line: String) {
         debug!("gui {}: {line}", self.movie);
         let mut calls = self.calls.lock().unwrap();

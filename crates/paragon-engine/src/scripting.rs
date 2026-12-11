@@ -36,8 +36,10 @@ mod idle_countdown;
 mod plugin;
 mod trace;
 
-pub(crate) use campaign::world_of_campaign_with_profile;
 pub use campaign::{hero_template_script, lay_template_looks, module_file_opens, world_of_campaign};
+pub(crate) use campaign::{
+    normalize_index_campaign, normalize_module_name, world_of_campaign_with_profile, world_of_module_with_profile,
+};
 pub use dispatch::{ScriptCache, event_now, event_now_with};
 pub use objects::{Draws, ObjectDrawings};
 pub use plugin::ScriptPlugin;
@@ -47,7 +49,7 @@ pub(crate) use clocks::creature_clock;
 use dispatch::InstallScripts;
 #[cfg(feature = "remote")]
 pub(crate) use dispatch::queue_player_order;
-pub(crate) use dispatch::{InstallHost, exit_area, run_now_in, with_world_functions};
+pub(crate) use dispatch::{InstallHost, exit_area, refresh_script_host_now, run_now_in, with_world_functions};
 pub(crate) use plugin::ShowActiveSet;
 pub(crate) use trace::{log_slice, trace_ran};
 

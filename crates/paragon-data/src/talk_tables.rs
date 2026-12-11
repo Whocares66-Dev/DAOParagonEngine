@@ -44,6 +44,22 @@ impl Talks {
         (talks, unread)
     }
 
+    /// Reloads all talk tables from `index` in place so every clone of this [`Talks`] handle
+    /// (including active movie hooks) immediately sees the new campaign's `.tlk` tables and `Index`.
+    pub fn reload(&self, index: Arc<Index>) -> Option<paragon_assets::Error> {
+        let (strings, errors) = Strings::load_with_errors(&index);
+        let unread = if errors.is_empty() {
+            None
+        } else {
+            let combined = errors.into_iter().map(|e| e.0).collect::<Vec<_>>().join("; ");
+            Some(paragon_assets::Error(combined))
+        };
+        let mut state = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.index = Some(index);
+        state.strings = Some(Arc::new(strings));
+        unread
+    }
+
     /// Wraps an already-loaded [`TalkTables`] with no backing [`Index`].
     pub fn from_tables(tables: TalkTables) -> Self {
         Self(Arc::new(Mutex::new(TalkState {

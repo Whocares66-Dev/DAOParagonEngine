@@ -9,6 +9,7 @@ impl Tree {
     pub fn count(&self, path: &str) -> usize {
         self.world_map_count(path)
             .or_else(|| self.map_count(path))
+            .or_else(|| (path == "Client.ModuleInfoList").then_some(self.module_infos.len()))
             .or_else(|| (path == "GameModePregame.CreditEntryNames").then_some(self.credit_entries.len()))
             .or_else(|| self.content.count(path))
             .or_else(|| crate::gui::panels::tutorials::count(&self.tutorials, path))

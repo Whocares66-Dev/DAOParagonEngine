@@ -92,6 +92,26 @@ pub(super) fn ensure_script_host(
     delivery.host = Some(InstalledScriptHost(Arc::new(host)));
 }
 
+/// Immediately refreshes [`ScriptDelivery::host`] from the current [`Install`], [`ScriptCache`], and [`Talks`]
+/// resources (e.g. synchronously after a campaign switch before module start scripts run).
+pub(crate) fn refresh_script_host_now(world: &mut bevy::prelude::World) {
+    let Some(install) = world
+        .get_resource::<crate::world::level::Install>()
+        .map(|i| i.0.clone())
+    else {
+        return;
+    };
+    let Some(cache) = world.get_resource::<ScriptCache>().cloned() else {
+        return;
+    };
+    let talks = world
+        .get_resource::<crate::conversation::dialogue::talks::Talks>()
+        .cloned();
+    if let Some(mut delivery) = world.get_resource_mut::<ScriptDelivery>() {
+        delivery.host = Some(InstalledScriptHost(Arc::new(InstallHost { install, talks, cache })));
+    }
+}
+
 /// Runs a script at once for `caller` (`OBJECT_SELF`), as the engine's RunScript does for a conversation's condition or
 /// action (0x00A31E70; through the core's rules: `Conversation::RunAction`'s call at 0x007EEE37 and
 /// `RunLineConditionScript`'s at 0x007F04FA): the int it returns, if it returns one.

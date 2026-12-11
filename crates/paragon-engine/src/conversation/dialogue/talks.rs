@@ -40,6 +40,12 @@ impl Talks {
         Self(tables)
     }
 
+    /// Reloads all talk tables from `index` in place so every clone (including active movie hooks) immediately
+    /// observes the new campaign's `.tlk` tables and `Index`.
+    pub fn reload(&self, index: Arc<paragon_assets::Index>) {
+        warn_unread(self.0.reload(index));
+    }
+
     #[cfg(test)]
     pub(crate) fn from_tables(tables: paragon_formats::talk_tables::TalkTables) -> Self {
         Self(paragon_data::talk_tables::Talks::from_tables(tables))

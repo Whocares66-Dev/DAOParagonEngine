@@ -45,6 +45,11 @@ pub fn build_app(mods: &[&dyn paragon_plugin::ParagonMod]) -> Result<App, String
         .unwrap_or_else(|| if start.front_end { "char_stage" } else { "den000d" }.into());
     let game = settings.startup.game.clone().unwrap_or_else(default_game_install);
     let began = std::time::Instant::now();
+    let initial_campaign = loaded.as_ref().map_or_else(
+        || "Single Player".to_owned(),
+        |l| scripting::normalize_index_campaign(&l.save.campaign.resource),
+    );
+    paragon_assets::set_campaign(&initial_campaign);
     let mut options = ui::options::load_from(settings.options_file.as_deref());
     let index = read_install(&game, &mut options, &settings)?;
     let warm = warm_up(index.clone());
@@ -80,8 +85,10 @@ pub fn build_app(mods: &[&dyn paragon_plugin::ParagonMod]) -> Result<App, String
     let picture_stats =
         world::level::pictures::PictureStats::new(settings.graphics.texture_cache_mb, settings.load_sync);
     let keys = input::ActionKeys::load_with_options(&index, settings.options_file.as_deref());
+    let initial_packages = index.packages().to_vec();
     app.insert_resource(render::grade::AreaGradeSetting(area_grade))
         .insert_resource(Install(index))
+        .insert_resource(save::savegame::loading::ActiveCampaign(initial_campaign.clone()))
         .insert_resource(keys)
         .insert_resource(world::level::WarmUp(std::sync::Mutex::new(Some(warm))))
         .insert_resource(world::level::GameDir(game.clone()))
@@ -98,7 +105,7 @@ pub fn build_app(mods: &[&dyn paragon_plugin::ParagonMod]) -> Result<App, String
         .insert_resource(talks)
         .insert_resource({
             let _phase = paragon_assets::profile::phase("Voices::from_env");
-            audio::Voices::new(&game, voice)
+            audio::Voices::for_campaign(&game, voice, &initial_campaign, &initial_packages)
         })
         .add_systems(
             Startup,

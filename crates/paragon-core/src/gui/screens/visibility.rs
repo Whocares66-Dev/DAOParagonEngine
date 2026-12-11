@@ -83,6 +83,8 @@ impl Tree {
             "abilities" => game && tree.abilities_up(),
             // Pushed over the start menu by the pregame mode's enter or the menu's Credits.
             "credits" => tree.front_end == START_MENU && tree.up(Screen::Credits),
+            // Campaign selection pushed over the start menu when Awakening is enabled (`LoadModule` 0x0051B8D0).
+            "newgame" => tree.front_end == START_MENU && tree.up(Screen::NewGame),
             // The start menu pushes the load screen, options, and downloadable content over itself.
             "saveload" | "optionsmenu" | "prccontentmanager" => {
                 matches!(tree.front_end, START_MENU | IN_GAME) && tree.up(Screen::of_movie(name))

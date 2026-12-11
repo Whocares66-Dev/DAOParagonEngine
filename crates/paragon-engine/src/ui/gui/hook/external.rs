@@ -94,7 +94,8 @@ impl Hook {
                     return ExternalValue::Undefined;
                 };
                 let tree = self.tree.lock();
-                let data = crate::scripting::install_data::InstallData::new(&self.install, None);
+                let install = self.current_install();
+                let data = crate::scripting::install_data::InstallData::new(&install, None);
                 tree.item(paragon_core::gui::system::gui_external_id(*id))
                     .map_or(ExternalValue::Undefined, |item| {
                         ExternalValue::Bool(paragon_core::game::items::can_use::ignores_requirements(
@@ -112,7 +113,8 @@ impl Hook {
                     ExternalValue::Number(n) => *n,
                     _ => f64::NAN,
                 });
-                let data = crate::scripting::install_data::InstallData::new(&self.install, None);
+                let install = self.current_install();
+                let data = crate::scripting::install_data::InstallData::new(&install, None);
                 ExternalValue::Number(paragon_core::gui::system::gui_external_ability_exists(first, |id| {
                     paragon_core::game::combat::gui_ability_record_exists(&data, id) // 0x0051D186
                 }))
@@ -126,6 +128,32 @@ impl Hook {
                 tree.module_name
                     .clone()
                     .map_or(ExternalValue::Null, ExternalValue::String)
+            }
+            // `GuiExternal::GetMainModuleName` 0x0051EF50 (`newgame.gfx`'s `GameLabel0_mc_init` / `GameLabel1_mc_init`):
+            // 0 => base game title (TLK 0x63788, "Dragon Age: Origins"),
+            // 1 => Awakening's localized title when `DAO_PRC_EP_1` is enabled,
+            // anything else => "".
+            "GetMainModuleName" => {
+                const ORIGINS_TITLE_STRREF: u32 = 0x63788;
+                let text = match args.first() {
+                    Some(ExternalValue::Number(n)) if *n == 0.0 => {
+                        self.talks.string(ORIGINS_TITLE_STRREF).unwrap_or_default()
+                    }
+                    Some(ExternalValue::Number(n)) if *n == 1.0 => self
+                        .tree
+                        .lock()
+                        .content
+                        .installed
+                        .iter()
+                        .find(|e| {
+                            e.uid
+                                .eq_ignore_ascii_case(paragon_core::gui::panels::messages::CAMPAIGN_ADD_IN)
+                                && e.status
+                        })
+                        .map_or_default(|e| e.name.clone()),
+                    _ => String::new(),
+                };
+                ExternalValue::String(text)
             }
             // The level-up's ability of a list member (a token path; `GuiExternal::GetAbilityAttributes` 0x00714570):
             // [ID, UseType, Icon, GUIType, PrereqAbilityID, DisplayState], which the bridge puts in

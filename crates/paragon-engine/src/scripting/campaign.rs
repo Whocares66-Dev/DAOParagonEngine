@@ -18,6 +18,41 @@ pub fn lay_template_looks(world: &mut World, install: &paragon_assets::Index, cr
     );
 }
 
+/// Normalizes a campaign/module name for `paragon_assets::set_campaign` and `Index::build_for_campaign`
+/// (mapping empty / `"single player"` / `"singleplayer"` to `"Single Player"`, preserving other campaign UIDs).
+pub(crate) fn normalize_index_campaign(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("single player")
+        || trimmed.eq_ignore_ascii_case("singleplayer")
+    {
+        "Single Player".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Normalizes a campaign/module name for `CCModule::ForScript_GetName` (`GetCurrentModuleName` in `chargen.gfx`),
+/// preserving the exact casing expected by `DAConstants` (`"single player"`, `"DAO_PRC_EP_1"`, `"DAO_PRC_GIB"`,
+/// `"DAO_PRC_STR"`).
+pub(crate) fn normalize_module_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("single player")
+        || trimmed.eq_ignore_ascii_case("singleplayer")
+    {
+        "single player".to_owned()
+    } else if trimmed.eq_ignore_ascii_case("DAO_PRC_EP_1") {
+        "DAO_PRC_EP_1".to_owned()
+    } else if trimmed.eq_ignore_ascii_case("DAO_PRC_GIB") {
+        "DAO_PRC_GIB".to_owned()
+    } else if trimmed.eq_ignore_ascii_case("DAO_PRC_STR") {
+        "DAO_PRC_STR".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 pub fn world_of_campaign(game: &std::path::Path, install: &paragon_assets::Index) -> World {
     world_of_campaign_with_profile(game, install, &crate::save::profile::profile_file())
 }
@@ -27,9 +62,25 @@ pub(crate) fn world_of_campaign_with_profile(
     install: &paragon_assets::Index,
     profile: &std::path::Path,
 ) -> World {
-    paragon_data::save::campaign::world_of_campaign(game, install, profile, &InstallData::new(install, None), |world| {
-        plots::enter_plots(world, install);
-    })
+    world_of_module_with_profile(game, install, profile, super::SINGLE_PLAYER_MODULE)
+}
+
+pub(crate) fn world_of_module_with_profile(
+    game: &std::path::Path,
+    install: &paragon_assets::Index,
+    profile: &std::path::Path,
+    module_name: &str,
+) -> World {
+    paragon_data::save::campaign::world_of_module(
+        game,
+        install,
+        profile,
+        module_name,
+        &InstallData::new(install, None),
+        |world| {
+            plots::enter_plots(world, install);
+        },
+    )
 }
 
 #[cfg(test)]

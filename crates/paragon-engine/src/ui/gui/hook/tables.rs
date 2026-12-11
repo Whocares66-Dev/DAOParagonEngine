@@ -8,9 +8,10 @@ use paragon_gui::player::{ExternalValue, Reply};
 impl Hook {
     /// GetNum2DARows and GetNumM2DARows count the worksheet's merged rows (0x0051C4B0).
     pub(super) fn worksheet_rows(&self, args: &str) -> Reply {
+        let install = self.current_install();
         let rows = system::gui_fs_command_get_num_2da_rows(args, |table| {
-            GdaTables::of(&self.install)
-                .worksheet(&self.install, table)
+            GdaTables::of(&install)
+                .worksheet(&install, table)
                 .map(paragon_formats::m2da::Merged::row_count)
         });
         ExternalValue::Number(rows).into()
@@ -48,8 +49,9 @@ impl Hook {
 
     /// Resolve an index through the worksheet's stored row order and a column place through its first part.
     fn worksheet_cell(&self, ask: CellAsk<'_>) -> Option<(Cell, bool)> {
-        let tables = GdaTables::of(&self.install);
-        let table = tables.worksheet(&self.install, ask.table)?;
+        let install = self.current_install();
+        let tables = GdaTables::of(&install);
+        let table = tables.worksheet(&install, ask.table)?;
         let id = if ask.row_is_index {
             table.rows().get(usize::try_from(ask.row).ok()?)?.id
         } else {

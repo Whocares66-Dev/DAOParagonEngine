@@ -40,6 +40,8 @@ pub struct InstalledContent {
     pub name: String,
     /// The record's UID (+0xF8), which the list's update matches records by; no name files it.
     pub uid: String,
+    /// The record's `Type` (+0x14C): 1 a content add-in, 2 a standalone campaign.
+    pub kind: i32,
     /// `Status` (+0x120, the record's enabled), `HadAuthenticationFailures` (+0x130), `RequiresAuthorization` (+0x140),
     /// `Authorized` (+0x150).
     pub status: bool,
@@ -71,6 +73,7 @@ impl InstalledContent {
             game_version: record.game_version.clone(),
             name: record.title.clone(),
             uid: record.uid.clone(),
+            kind: record.kind,
             status: record.enabled,
             had_authentication_failures: record.had_authentication_failures,
             requires_authorization: record.requires_authorization,

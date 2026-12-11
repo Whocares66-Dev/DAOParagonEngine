@@ -47,7 +47,7 @@ impl Start {
     pub(super) fn gui_movies(self) -> Option<Vec<String>> {
         let movie = self.gui_named.unwrap_or_else(|| {
             if self.start_menu {
-                "startmenu2,credits,prccontentmanager,chargen,hud"
+                "startmenu2,newgame,credits,prccontentmanager,chargen,hud"
             } else {
                 "hud"
             }

@@ -22,7 +22,7 @@ use crate::ui::gui::frame::{
     copy_frames, extract_layers, finish_layers, interface_over_frame, over_frame, share_device,
 };
 use crate::ui::gui::lend::Lend;
-use crate::ui::gui::movies::{MovieCache, MovieNames, Movies, convert_ahead, spawn_nodes, sync_mod_movies};
+use crate::ui::gui::movies::{MovieNames, Movies, convert_ahead, spawn_nodes, sync_mod_movies};
 use crate::ui::gui::remote_hooks::{GuiInput, release_remote_pointer};
 use crate::ui::gui::scene_host::{
     QuickSaveKey, book_blur, book_scene, chargen_left, explore_select_default, front_end, hud_on_mode_change,
@@ -86,6 +86,7 @@ pub struct GuiCalls(pub Arc<Mutex<Vec<String>>>);
 #[derive(Resource, Default, Clone)]
 struct Messages(Arc<Mutex<Vec<String>>>);
 
+pub(crate) use movies::MovieCache;
 /// The data tree, shared with the movies' hooks and exposed directly to Bevy mods.
 pub use paragon_plugin::gui::SharedTree;
 

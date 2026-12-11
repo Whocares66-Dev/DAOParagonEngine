@@ -57,6 +57,17 @@ impl Tree {
                 Some("VersionString") => Some(version_string()),
                 Some("Paused") => Some(u8::from(self.paused).to_string()),
                 Some("UserPaused") => Some(u8::from(self.user_paused).to_string()),
+                Some(rest) if rest.starts_with("ModuleInfoList.") => {
+                    let tail = rest.strip_prefix("ModuleInfoList.")?;
+                    let (idx, field) = tail.split_once('.')?;
+                    let info = self.module_infos.get(idx.parse::<usize>().ok()?)?;
+                    match field {
+                        "Name" => Some(info.name.clone()),
+                        "DisplayName" => Some(info.display_name.clone()),
+                        "Description" => Some(info.description.clone()),
+                        _ => None,
+                    }
+                }
                 _ => None,
             },
             // The content manager's attributes (`ContentManager::ContentManager` 0x004AE9B0, panels/content.rs). It

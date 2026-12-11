@@ -26,7 +26,9 @@ pub fn install() -> Option<Arc<Index>> {
         .get_or_init(|| {
             let game = game()?;
             let cache = std::env::temp_dir().join("paragon-index");
-            Some(Arc::new(Index::build(&game, None, Some(&cache)).expect("index")))
+            Some(Arc::new(
+                Index::build_for_campaign(&game, None, Some(&cache), "Single Player").expect("index"),
+            ))
         })
         .clone()
 }

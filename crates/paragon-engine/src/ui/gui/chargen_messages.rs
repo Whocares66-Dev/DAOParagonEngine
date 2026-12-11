@@ -76,21 +76,24 @@ pub(super) fn chargen_message(
     let mut tree = shared.lock();
 
     match name {
-        // New Game (`LoadModule <movie> single player`, `GuiFSCommand::LoadModule` 0x0051B8D0, `load_module`): the
-        // module is loaded and its start events sent (front_end below); its start script plays the intro, whose end
-        // opens creation (StartCharGen). The load itself (`CClientExoApp::LoadModule` 0x005D95C0) is the single player
-        // campaign's alone: no other module is made (scripting::world_of_campaign).
-        //
-        // Left: the add-in asked of is never enabled here. `AddInsManager::IsEnabled` (0x005EF260) reads the add-in
-        // record's enabled byte (+0x15D), which the install's index does not give (its add-in records are a name and a
-        // title), and the screen the branch pushes, NewGame (scene 0x3F, the add-in campaigns' choice), is one Paragon
-        // has not: taking the branch would only leave the start menu with no way into a game. Should it be taken, the
-        // message goes to its handler.
+        // New Game (`LoadModule <movie> <module>`, `GuiFSCommand::LoadModule` 0x0051B8D0, `load_module`):
+        // - From `startmenu2` requesting `"single player"` while `DAO_PRC_EP_1` (Awakening) is enabled and wholly
+        //   readable, pushes `Screen::NewGame` (0x3F) so the player can choose between Origins and Awakening.
+        // - Otherwise validates the requested module via `module_file_opens` and schedules the campaign load.
         "LoadModule" => {
             if tree.front_end == 0 {
                 use paragon_core::gui::panels::messages::{LoadModuleStep, SINGLE_PLAYER_MODULE, load_module};
                 let (movie, module) = args.split_once(' ').unwrap_or((args, ""));
-                let module = match load_module(movie, module.trim(), |_| false) {
+                let addin_enabled = |uid: &str| {
+                    let content_enabled = tree
+                        .content
+                        .installed
+                        .iter()
+                        .find(|e| e.uid.eq_ignore_ascii_case(uid))
+                        .is_none_or(|e| e.status);
+                    content_enabled && install.whole(uid)
+                };
+                let module = match load_module(movie, module.trim(), addin_enabled) {
                     LoadModuleStep::PushGuiScreen(screen) => {
                         drop(tree);
                         // The message sent, 0x004D20C0 at 0x0051BA27.
@@ -106,13 +109,18 @@ pub(super) fn chargen_message(
                     }
                     LoadModuleStep::Load(module) => module,
                 };
-                if module.eq_ignore_ascii_case(SINGLE_PLAYER_MODULE) {
+                let opens = match world.ecs().get_resource::<crate::world::level::GameDir>() {
+                    Some(game) => paragon_data::save::campaign::module_file_opens(&game.0, &module),
+                    None => module.eq_ignore_ascii_case(SINGLE_PLAYER_MODULE),
+                };
+                if opens {
+                    tree.requested_module = Some(module.clone());
                     tree.front_end = 3;
                     tree.module_asked = true;
                     tree.full_screens.pop_all();
-                    info!("front end: new game, the module loaded");
+                    info!("front end: new game, module {module} requested");
                 } else {
-                    warn!("front end: no campaign {module} but the single player one");
+                    warn!("front end: campaign module {module} cannot be opened");
                 }
             }
         }
@@ -185,4 +193,192 @@ pub(super) fn chargen_message(
         _ => return events::event_message(name, &tokens, state, shared, tree, world, install, cache, talks),
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::gui::screen_messages::screen_message;
+    use paragon_core::app::add_ins::AddInRecord;
+    use paragon_core::gui::full_screen::Screen;
+
+    fn make_temp_install(tag: &str, ep1_enabled_in_xml: bool) -> (std::path::PathBuf, paragon_assets::Index) {
+        let root = std::env::temp_dir().join(format!("paragon-chargen-loadmod-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let game = root.join("game");
+        let sp_cif = game.join("modules/single player/singleplayer.cif");
+        std::fs::create_dir_all(sp_cif.parent().unwrap()).unwrap();
+        std::fs::write(&sp_cif, b"GFF ").unwrap();
+
+        let ep1_cif = game.join("Addins/dao_prc_ep_1/module/dao_prc_ep_1.cif");
+        std::fs::create_dir_all(ep1_cif.parent().unwrap()).unwrap();
+        std::fs::write(&ep1_cif, b"GFF ").unwrap();
+
+        let lel_cif = game.join("Addins/dao_prc_lel/module/dao_prc_lel.cif");
+        std::fs::create_dir_all(lel_cif.parent().unwrap()).unwrap();
+        std::fs::write(&lel_cif, b"GFF ").unwrap();
+
+        let userdocs = game.join("__support/userdocs");
+        std::fs::create_dir_all(&userdocs).unwrap();
+        std::fs::write(
+            userdocs.join("AddIns.xml"),
+            format!(
+                r#"<AddInsList>
+  <AddInItem UID="DAO_PRC_EP_1" Name="PRC_EP1" ExtendedModuleUID="" Priority="110" Enabled="{}" Format="1">
+    <Title DefaultText="Dragon Age: Awakening"/><Type>2</Type>
+  </AddInItem>
+  <AddInItem UID="DAO_PRC_LEL" Name="PRC_LEL" ExtendedModuleUID="" Priority="120" Enabled="1" Format="1">
+    <Title DefaultText="Leliana's Song"/><Type>2</Type>
+  </AddInItem>
+</AddInsList>"#,
+                u8::from(ep1_enabled_in_xml),
+            ),
+        )
+        .unwrap();
+
+        let install = paragon_assets::Index::build(&game, None, None).unwrap();
+        (root, install)
+    }
+
+    #[test]
+    fn new_game_pushes_new_game_screen_when_awakening_enabled_and_launches_directly_when_disabled() {
+        let (root, install) = make_temp_install("ep1-on", true);
+        let game = root.join("game");
+        assert!(install.whole("DAO_PRC_EP_1"));
+
+        let mut world = paragon_core::world::World::default();
+        world.ecs_mut().insert_resource(crate::world::level::GameDir(game));
+        let tree = SharedTree::default();
+        tree.lock().content.refresh_offline(
+            &[AddInRecord {
+                uid: "DAO_PRC_EP_1".into(),
+                title: "Dragon Age: Awakening".into(),
+                kind: 2,
+                enabled: true,
+                authorized: true,
+                ..AddInRecord::default()
+            }],
+            &[],
+        );
+        let mut state = CharGenState::default();
+        let cache = crate::scripting::ScriptCache::default();
+        let talks = Talks::default();
+
+        // Start menu New Game while DAO_PRC_EP_1 is enabled -> pushes Screen::NewGame (0x3F), does not load yet.
+        assert!(chargen_message(
+            "LoadModule startmenu2 single player",
+            &mut state,
+            &tree,
+            &mut world,
+            &install,
+            &cache,
+            &talks,
+        ));
+        {
+            let t = tree.lock();
+            assert_eq!(t.front_end, 0);
+            assert!(!t.module_asked);
+            assert!(t.up(Screen::NewGame));
+            assert!(t.screen_open("newgame"));
+        }
+
+        // Closing NewGame via GUI.HideGUIScreen NewGame returns cleanly to startmenu2.
+        assert!(screen_message(
+            "GUI.HideGUIScreen NewGame",
+            &tree,
+            &mut world,
+            &install,
+            &cache,
+            &talks,
+        ));
+        {
+            let t = tree.lock();
+            assert!(!t.up(Screen::NewGame));
+            assert!(!t.screen_open("newgame"));
+            assert!(t.screen_open("startmenu2"));
+        }
+
+        // Disabling DAO_PRC_EP_1 in content state makes startmenu2 New Game launch single player directly.
+        tree.lock().content.set_add_in_enabled(0, false);
+        assert!(chargen_message(
+            "LoadModule startmenu2 single player",
+            &mut state,
+            &tree,
+            &mut world,
+            &install,
+            &cache,
+            &talks,
+        ));
+        {
+            let t = tree.lock();
+            assert_eq!(t.front_end, 3);
+            assert!(t.module_asked);
+            assert_eq!(t.requested_module.as_deref(), Some("single player"));
+            assert!(!t.up(Screen::NewGame));
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn load_module_accepts_valid_campaigns_and_rejects_nonexistent_modules() {
+        let (root, install) = make_temp_install("campaigns", true);
+        let game = root.join("game");
+        let mut world = paragon_core::world::World::default();
+        world.ecs_mut().insert_resource(crate::world::level::GameDir(game));
+        let mut state = CharGenState::default();
+        let cache = crate::scripting::ScriptCache::default();
+        let talks = Talks::default();
+
+        for (movie, module) in [
+            ("newgame", "single player"),
+            ("newgame", "DAO_PRC_EP_1"),
+            ("startmenu2", "DAO_PRC_LEL"),
+            ("startmenu2", "Single Player"),
+        ] {
+            let tree = SharedTree::default();
+            // For "startmenu2 Single Player", keep DAO_PRC_EP_1 disabled in content so it tests direct load.
+            if movie == "startmenu2" && module.eq_ignore_ascii_case("single player") {
+                tree.lock().content.refresh_offline(
+                    &[AddInRecord {
+                        uid: "DAO_PRC_EP_1".into(),
+                        enabled: false,
+                        ..AddInRecord::default()
+                    }],
+                    &[],
+                );
+            }
+            assert!(chargen_message(
+                &format!("LoadModule {movie} {module}"),
+                &mut state,
+                &tree,
+                &mut world,
+                &install,
+                &cache,
+                &talks,
+            ));
+            let t = tree.lock();
+            assert_eq!(t.front_end, 3, "{movie} {module}");
+            assert!(t.module_asked, "{movie} {module}");
+            assert_eq!(t.requested_module.as_deref(), Some(module));
+        }
+
+        // Nonexistent module is rejected without leaving the start menu.
+        let tree = SharedTree::default();
+        assert!(chargen_message(
+            "LoadModule startmenu2 DAO_NO_SUCH_CAMPAIGN",
+            &mut state,
+            &tree,
+            &mut world,
+            &install,
+            &cache,
+            &talks,
+        ));
+        let t = tree.lock();
+        assert_eq!(t.front_end, 0);
+        assert!(!t.module_asked);
+        assert_eq!(t.requested_module, None);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

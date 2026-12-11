@@ -274,13 +274,49 @@ pub struct SoundBank {
 
 impl SoundBank {
     pub fn new(game: &Path) -> Self {
-        let mut folders: Vec<PathBuf> = ["modules/single player/audio/sound", "packages/core/audio/sound"]
-            .iter()
-            .map(|f| game.join(f))
+        Self::for_campaign(game, "Single Player", &[])
+    }
+
+    pub(crate) fn for_campaign(game: &Path, campaign: &str, packages: &[String]) -> Self {
+        let mut folders: Vec<PathBuf> = Vec::new();
+        let mut push_unique = |path: PathBuf| {
+            if path.is_dir() && !folders.contains(&path) {
+                folders.push(path);
+            }
+        };
+        let camp = campaign.trim();
+        let is_base = camp.is_empty() || camp.eq_ignore_ascii_case("single player");
+        if !is_base {
+            let lower = camp.to_ascii_lowercase();
+            for rel in [
+                format!("Addins/{lower}/module/audio/sound"),
+                format!("Addins/{lower}/core/audio/sound"),
+                format!("modules/{lower}/audio/sound"),
+            ] {
+                push_unique(game.join(rel));
+            }
+        }
+        for pkg in packages {
+            push_unique(game.join(format!("packages/{}/audio/sound", pkg.to_ascii_lowercase())));
+        }
+        for rel in ["modules/single player/audio/sound", "packages/core/audio/sound"] {
+            push_unique(game.join(rel));
+        }
+        let mut addin_sounds: Vec<PathBuf> = std::fs::read_dir(game.join("Addins"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .flat_map(|e| ["module/audio/sound", "core/audio/sound"].map(|f| e.path().join(f)))
             .filter(|f| f.is_dir())
             .collect();
+        addin_sounds.sort();
+        for path in addin_sounds {
+            push_unique(path);
+        }
         // The voice projects (a line's own event, or its project's templates), where the lines' banks are.
-        folders.extend(crate::audio::voice_folders(game));
+        for path in crate::audio::voice_folders_for_campaign(game, campaign, packages) {
+            push_unique(path);
+        }
         Self {
             folders,
             projects: Mutex::default(),

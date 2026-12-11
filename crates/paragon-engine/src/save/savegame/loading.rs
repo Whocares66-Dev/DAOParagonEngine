@@ -233,13 +233,167 @@ fn fail_load(
     failure
 }
 
+/// The campaign currently mounted in [`crate::world::level::Install`] (normalized for `paragon_assets`, e.g.
+/// `"Single Player"`, `"DAO_PRC_EP_1"`, `"DAO_PRC_LEL"`).
+#[derive(Resource, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ActiveCampaign(pub(crate) String);
+
+impl Default for ActiveCampaign {
+    fn default() -> Self {
+        Self("Single Player".to_owned())
+    }
+}
+
+/// Switches the active campaign and rebuilds `Install` + every `Install`-derived cache whenever `target_module`
+/// differs (case-insensitively) from [`ActiveCampaign`] OR when add-ins were toggled via `prccontentmanager`.
+///
+/// When `rebuild_world` is `true` (New Game), also rebuilds the campaign [`RulesWorld`] via
+/// [`crate::scripting::world_of_module_with_profile`] and installs it via [`rules::unload_module`] whenever the
+/// index was rebuilt or the active module name differs from `target_module`.
+///
+/// Returns `Ok(true)` if `Install` was rebuilt, `Ok(false)` if the existing `Install` was reused.
+pub(crate) fn switch_campaign_if_needed(
+    world: &mut World,
+    target_module: &str,
+    rebuild_world: bool,
+) -> Result<bool, String> {
+    let index_campaign = crate::scripting::normalize_index_campaign(target_module);
+    let module_name = crate::scripting::normalize_module_name(target_module);
+    let active = world
+        .get_resource::<ActiveCampaign>()
+        .map_or_else(paragon_assets::campaign, |c| c.0.clone());
+    #[cfg(feature = "gui")]
+    let add_ins_dirty = world
+        .get_resource::<crate::ui::gui::SharedTree>()
+        .is_some_and(|tree| std::mem::take(&mut tree.lock().add_ins_dirty));
+    #[cfg(not(feature = "gui"))]
+    let add_ins_dirty = false;
+
+    let needs_index_rebuild = !active.eq_ignore_ascii_case(&index_campaign) || add_ins_dirty;
+    if needs_index_rebuild {
+        let Some(game) = world.get_resource::<GameDir>().map(|g| g.0.clone()) else {
+            world.insert_resource(ActiveCampaign(index_campaign));
+            return Ok(false);
+        };
+        paragon_assets::set_campaign(&index_campaign);
+        let cache = std::env::temp_dir().join("paragon-index");
+        let documents = paragon_assets::profile_folder().filter(|d| d.is_dir());
+        let copies = crate::settings::Settings::in_world(world)
+            .startup
+            .addins
+            .clone()
+            .or_else(|| {
+                std::env::var_os("LOCALAPPDATA")
+                    .map(|d| std::path::PathBuf::from(d).join("Paragon").join("addins"))
+                    .filter(|d| d.is_dir())
+            });
+        let new_index = paragon_assets::Index::build_for_campaign_with_copies(
+            &game,
+            documents.as_deref(),
+            Some(&cache),
+            copies.as_deref(),
+            &index_campaign,
+        )
+        .map_err(|e| format!("campaign {index_campaign}: failed to build install index: {e}"))?;
+        if let Some(old_install) = world.get_resource::<crate::world::level::Install>() {
+            new_index.copy_mod_overlays_from(&old_install.0);
+        }
+        let packages = new_index.packages().to_vec();
+        let new_install = std::sync::Arc::new(new_index);
+        world.insert_resource(crate::world::level::Install(new_install.clone()));
+
+        if let Some(talks) = world.get_resource_mut::<Talks>() {
+            talks.reload(new_install.clone());
+        } else {
+            world.insert_resource(Talks::new(new_install.clone()));
+        }
+        if let Some(script_cache) = world.get_resource::<crate::scripting::ScriptCache>() {
+            script_cache.clear();
+        }
+        crate::scripting::refresh_script_host_now(world);
+        if let Some(mut pictures) = world.get_resource_mut::<crate::world::level::pictures::PictureStats>() {
+            pictures.clear_cache();
+        }
+        #[cfg(feature = "gui")]
+        {
+            if world.contains_resource::<crate::ui::gui::MovieCache>() {
+                world.insert_resource(crate::ui::gui::MovieCache::default());
+            }
+            if let Some(mut chargen) = world.get_resource_mut::<crate::ui::gui::chargen_messages::CharGenState>() {
+                *chargen = crate::ui::gui::chargen_messages::CharGenState::default();
+            }
+        }
+        if let Some(mut mixer) = world.get_resource_mut::<crate::audio::mixer::Mixer>() {
+            mixer.bank = std::sync::Arc::new(crate::audio::soundbank::SoundBank::for_campaign(
+                &game,
+                &index_campaign,
+                &packages,
+            ));
+            mixer.settings = crate::audio::mixer::read_sound_settings(&new_install);
+        }
+        if world.contains_resource::<crate::audio::Voices>() {
+            let voice = crate::settings::Settings::in_world(world).voice;
+            world.insert_resource(crate::audio::Voices::for_campaign(
+                &game,
+                voice,
+                &index_campaign,
+                &packages,
+            ));
+        }
+        world.insert_resource(ActiveCampaign(index_campaign.clone()));
+        info!("campaign switch: mounted {index_campaign} (packages: {packages:?})");
+    }
+
+    if rebuild_world {
+        let current_module = world
+            .get_resource::<paragon_core::world::area_list::ModuleLists>()
+            .map_or_default(|lists| lists.module_name.as_str());
+        let needs_world_rebuild = needs_index_rebuild || !current_module.eq_ignore_ascii_case(&module_name);
+        if needs_world_rebuild
+            && let (Some(game), Some(install)) = (
+                world.get_resource::<GameDir>().map(|g| g.0.clone()),
+                world
+                    .get_resource::<crate::world::level::Install>()
+                    .map(|i| i.0.clone()),
+            )
+        {
+            let profile = crate::save::profile::profile_file_in(world);
+            let fresh = crate::scripting::world_of_module_with_profile(&game, &install, &profile, &module_name);
+            rules::unload_module(world, fresh);
+            crate::scripting::refresh_script_host_now(world);
+            if let Some(mut morphs) = world.get_resource_mut::<crate::creature::character::HeroMorphs>() {
+                morphs.embed_morph(Vec::new());
+            }
+        }
+    }
+
+    Ok(needs_index_rebuild)
+}
+
 /// Steps 1..0xC of a new game's module load (`UpdateGameLoad` 0x006C76F0 for kind 8): reset play time (step 1),
 /// queue the module's load events (step 8), load the player (step 0xB), and apply `LoadPhase::NewSave` (step 0xC,
 /// 0x006C7F70) so a plain new game becomes interruptible before the next frame's `AreaList` phase.
 /// Returns `false` if the load failed (already recorded via `fail_load`).
 pub(crate) fn new_game_module_and_player(world: &mut World) -> bool {
     use crate::world::level::module_events::{ModuleLoaded, send_module_events};
-    use paragon_core::gui::mode_effects::{FAIL_CHARACTER, LoadPhase};
+    use paragon_core::gui::mode_effects::{FAIL_CHARACTER, FAIL_LOAD_AREA, LoadPhase};
+
+    #[cfg(feature = "gui")]
+    let requested_module = world
+        .get_resource::<crate::ui::gui::SharedTree>()
+        .and_then(|tree| tree.lock().requested_module.take())
+        .unwrap_or_else(|| crate::scripting::SINGLE_PLAYER_MODULE.to_owned());
+    #[cfg(not(feature = "gui"))]
+    let requested_module = crate::scripting::SINGLE_PLAYER_MODULE.to_owned();
+
+    if let Err(e) = switch_campaign_if_needed(world, &requested_module, true) {
+        let failure = fail_game_load(world, FAIL_LOAD_AREA);
+        warn!(
+            "new game: campaign switch to {requested_module} failed ({e}; {:?})",
+            failure.reason
+        );
+        return false;
+    }
 
     if let Some(mut module) = world.get_resource_mut::<ModuleLoaded>() {
         module.held = false;
@@ -467,7 +621,11 @@ pub fn start_over(world: &mut World) -> Result<(), String> {
     crate::world::transition::despawn_level(world);
     let game = &world.resource::<GameDir>().0;
     let profile = crate::save::profile::profile_file_in(world);
-    let fresh = crate::scripting::world_of_campaign_with_profile(game, &install, &profile);
+    let active_module = world.get_resource::<ActiveCampaign>().map_or_else(
+        || crate::scripting::SINGLE_PLAYER_MODULE.to_owned(),
+        |c| crate::scripting::normalize_module_name(&c.0),
+    );
+    let fresh = crate::scripting::world_of_module_with_profile(game, &install, &profile, &active_module);
     // A new game goes on with the process's random streams and the profile's achievements: the unload carries them
     // over. CALL 0x005D6A50 at 0x0064CB9F (the pregame mode's enter) and 0x006C5B2D (a failed load).
     rules::unload_module(world, fresh);
@@ -834,5 +992,120 @@ mod tests {
             record.outcome
         );
         let _ = std::fs::remove_dir_all(&scratch_game);
+    }
+
+    /// Real-install verification (gated on `PARAGON_GAME` / GOG install, zero keys printed):
+    /// - `startmenu2.gfx`, `newgame.gfx`, `prccontentmanager.gfx` are readable from the install.
+    /// - Switching to `DAO_PRC_EP_1` mounts `core_ep1`, preserves runtime mod overlays, reloads Awakening `.tlk`
+    ///   strings, clears `ScriptCache`, and builds the Awakening campaign world cleanly.
+    /// - A subsequent same-campaign call is a no-op (`Ok(false)`), and switching back to `Single Player` unmounts
+    ///   `core_ep1` cleanly.
+    #[test]
+    fn real_install_campaign_switch_to_awakening_and_back() {
+        let game = std::env::var_os("PARAGON_GAME").map_or_else(
+            || std::path::PathBuf::from(crate::GOG_INSTALL),
+            std::path::PathBuf::from,
+        );
+        if !game.join("bin_ship").join("DAOrigins.exe").is_file() {
+            return;
+        }
+        let cache = std::env::temp_dir().join("paragon-index");
+        let base_index =
+            paragon_assets::Index::build_for_campaign(&game, None, Some(&cache), "Single Player").expect("base index");
+        for movie in ["startmenu2.gfx", "newgame.gfx", "prccontentmanager.gfx"] {
+            let bytes = base_index.read(movie).unwrap_or_else(|e| panic!("read {movie}: {e}"));
+            assert!(!bytes.is_empty(), "{movie} should be non-empty");
+        }
+        assert!(base_index.whole("DAO_PRC_EP_1"), "Awakening should be wholly readable");
+        assert!(
+            base_index.whole("DAO_PRC_CP_2"),
+            "Stone Prisoner should be wholly readable"
+        );
+        assert!(
+            base_index.packages().is_empty(),
+            "base campaign has no expansion packages"
+        );
+
+        // Attach a synthetic runtime mod overlay and verify campaign switching preserves it.
+        base_index.add_virtual_file("test_mod", "paragon_stage2_probe.txt", b"overlay-ok".to_vec());
+        assert_eq!(base_index.read("paragon_stage2_probe.txt").unwrap(), b"overlay-ok");
+
+        let base_install = Arc::new(base_index);
+        let talks = Talks::new(base_install.clone());
+        let script_cache = crate::scripting::ScriptCache::default();
+        let mut world = bevy::ecs::world::World::new();
+        world.insert_resource(crate::world::level::GameDir(game.clone()));
+        world.insert_resource(crate::world::level::Install(base_install));
+        world.insert_resource(ActiveCampaign("Single Player".into()));
+        world.insert_resource(talks.clone());
+        world.insert_resource(script_cache);
+        world.init_resource::<crate::world::level::pictures::PictureStats>();
+        world.insert_resource(crate::settings::Settings::default());
+        let base_rules =
+            crate::scripting::world_of_campaign(&game, &world.resource::<crate::world::level::Install>().0);
+        rules::rules_into(&mut world, base_rules);
+
+        // Switch to Awakening (`DAO_PRC_EP_1`).
+        let rebuilt = switch_campaign_if_needed(&mut world, "DAO_PRC_EP_1", true).expect("switch to Awakening");
+        assert!(rebuilt, "switching Single Player -> DAO_PRC_EP_1 must rebuild Install");
+        assert_eq!(world.resource::<ActiveCampaign>().0, "DAO_PRC_EP_1");
+        {
+            let ep1_install = &world.resource::<crate::world::level::Install>().0;
+            assert!(
+                ep1_install
+                    .packages()
+                    .iter()
+                    .any(|p| p.eq_ignore_ascii_case("core_ep1")),
+                "Awakening must mount core_ep1, got {:?}",
+                ep1_install.packages()
+            );
+            assert_eq!(
+                ep1_install.read("paragon_stage2_probe.txt").unwrap(),
+                b"overlay-ok",
+                "runtime ModOverlays must survive campaign switch"
+            );
+            assert!(
+                ep1_install.has("core_ep1_en-us.tlk"),
+                "core_ep1 talk table must be present"
+            );
+        }
+        // Talks clone updated in place with Awakening's Index & talk tables.
+        assert!(
+            talks.string(0x63788).is_some(),
+            "Origins title strref should still resolve"
+        );
+        assert_eq!(
+            world
+                .resource::<paragon_core::world::area_list::ModuleLists>()
+                .module_name,
+            "DAO_PRC_EP_1"
+        );
+        let module_id = world.resource::<paragon_core::world::ActiveModule>().0;
+        let module_script = rules::rules(&world)
+            .script_state(module_id)
+            .map_or_default(|s| s.script.clone());
+        assert!(!module_script.is_empty(), "Awakening module script must be loaded");
+
+        // Same-campaign check is a fast no-op.
+        let rebuilt_again = switch_campaign_if_needed(&mut world, "dao_prc_ep_1", false).expect("same campaign");
+        assert!(!rebuilt_again, "same-campaign switch must be a no-op");
+
+        // Switch back to Single Player.
+        let rebuilt_back = switch_campaign_if_needed(&mut world, "Single Player", true).expect("switch back");
+        assert!(
+            rebuilt_back,
+            "switching DAO_PRC_EP_1 -> Single Player must rebuild Install"
+        );
+        assert_eq!(world.resource::<ActiveCampaign>().0, "Single Player");
+        assert!(
+            world.resource::<crate::world::level::Install>().0.packages().is_empty(),
+            "Single Player must unmount core_ep1"
+        );
+        assert_eq!(
+            world
+                .resource::<paragon_core::world::area_list::ModuleLists>()
+                .module_name,
+            "single player"
+        );
     }
 }

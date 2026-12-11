@@ -33,7 +33,7 @@ type Converted = Result<Arc<Vec<u8>>, String>;
 /// erased is read again from the same file, so the attribute decides only when the file is read: here every definition
 /// is held, as though every scene were cached, and no scene has the attribute.
 #[derive(Resource, Clone, Default)]
-pub(super) struct MovieCache(Arc<MovieCacheInner>);
+pub(crate) struct MovieCache(Arc<MovieCacheInner>);
 
 #[derive(Default)]
 struct MovieCacheInner {

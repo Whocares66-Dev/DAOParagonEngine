@@ -20,7 +20,7 @@ mod tests;
 use crate::movement::walk::grid_overlay::{PreparedWalkGrid, PreparsedWalkGrid};
 use crate::save::savegame::loading::{
     LoadOutcome, LoadTracker, PendingLoad, fail_game_load, finish_save_load, new_game_area_list_and_finish,
-    new_game_module_and_player, spawn_save_background_prep, teardown_and_level_from_save,
+    new_game_module_and_player, spawn_save_background_prep, switch_campaign_if_needed, teardown_and_level_from_save,
 };
 use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::rules;
@@ -340,6 +340,23 @@ fn advance_load_step(world: &mut World, job: &mut LoadJob, step: &mut LoadStep, 
                         error!("load {name}: missing save state ({:?})", failure.reason);
                         return StepOutcome::Finished;
                     };
+                    let campaign = loaded.save.campaign.resource.clone();
+                    if let Err(e) = switch_campaign_if_needed(world, &campaign, false) {
+                        let failure = fail_game_load(world, FAIL_LOAD_AREA);
+                        LoadTracker::finish_in(
+                            world,
+                            *request_id,
+                            LoadOutcome::Failed {
+                                error: e.clone(),
+                                code: FAIL_LOAD_AREA,
+                            },
+                        );
+                        error!(
+                            "load {name}: campaign switch to {campaign} failed: {e} ({:?})",
+                            failure.reason
+                        );
+                        return StepOutcome::Finished;
+                    }
                     *step = LoadStep::BackgroundPrep {
                         task: spawn_save_background_prep(world, loaded),
                     };

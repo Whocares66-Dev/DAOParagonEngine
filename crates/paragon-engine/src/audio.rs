@@ -157,21 +157,38 @@ impl VoiceSource for Tone {
     }
 }
 
-/// The folders of the install's voice projects and banks (`<bank>.fev`, `<bank>.fsb`): the campaign's, then the core's,
-/// in the voice's language ([`paragon_assets::voice`], the folders the aliases CAMP_AUDIO_VO 0x00410916 and AUDIO_VO
-/// 0x0041058A name), then the add-ins' own (the GOG install keeps its DLC as plain files: Shale's `shale_new.fsb` is in
-/// `Addins\dao_prc_cp_2\module\audio\vo\en-us\vo`). INFERRED: every installed add-in's folder, enabled or not, in the
-/// directory's order rather than AddIns.xml's (listed on #169); a bank's name is the speaker's, so a clash is rare.
-pub(crate) fn voice_folders(game: &Path) -> Vec<PathBuf> {
+/// The folders of the install's voice projects and banks (`<bank>.fev`, `<bank>.fsb`), prioritizing the active
+/// `campaign` and its mounted `packages` (e.g. `core_ep1` for Awakening) ahead of base `single player`,
+/// `packages/core`, and other installed add-ins.
+pub(crate) fn voice_folders_for_campaign(game: &Path, campaign: &str, packages: &[String]) -> Vec<PathBuf> {
     let voice = paragon_assets::voice();
-    let mut folders: Vec<PathBuf> = [
+    let mut folders: Vec<PathBuf> = Vec::new();
+    let mut push_unique = |path: PathBuf| {
+        if path.is_dir() && !folders.contains(&path) {
+            folders.push(path);
+        }
+    };
+    let camp = campaign.trim();
+    let is_base = camp.is_empty() || camp.eq_ignore_ascii_case("single player");
+    if !is_base {
+        let lower = camp.to_ascii_lowercase();
+        for rel in [
+            format!("Addins/{lower}/module/audio/vo/{voice}/vo"),
+            format!("Addins/{lower}/core/audio/vo/{voice}/vo"),
+            format!("modules/{lower}/audio/vo/{voice}/vo"),
+        ] {
+            push_unique(game.join(rel));
+        }
+    }
+    for pkg in packages {
+        push_unique(game.join(format!("packages/{}/audio/vo/{voice}/vo", pkg.to_ascii_lowercase())));
+    }
+    for rel in [
         format!("modules/single player/audio/vo/{voice}/vo"),
         format!("packages/core/audio/vo/{voice}/vo"),
-    ]
-    .iter()
-    .map(|f| game.join(f))
-    .filter(|f| f.is_dir())
-    .collect();
+    ] {
+        push_unique(game.join(rel));
+    }
     let in_addin = [
         format!("module/audio/vo/{voice}/vo"),
         format!("core/audio/vo/{voice}/vo"),
@@ -184,12 +201,14 @@ pub(crate) fn voice_folders(game: &Path) -> Vec<PathBuf> {
         .filter(|f| f.is_dir())
         .collect();
     addins.sort();
-    folders.extend(addins);
+    for path in addins {
+        push_unique(path);
+    }
     folders
 }
 
-/// The install's VO banks (paragon-formats' reader) in [`voice_folders`], each opened once: a line's sample found by
-/// its name, for its length.
+/// The install's VO banks (paragon-formats' reader) in [`voice_folders_for_campaign`], each opened once: a line's
+/// sample found by its name, for its length.
 pub struct InstallVoices {
     folders: Vec<PathBuf>,
     banks: Mutex<HashMap<String, Option<Arc<Bank>>>>,
@@ -197,8 +216,12 @@ pub struct InstallVoices {
 
 impl InstallVoices {
     pub fn new(game: &Path) -> Self {
+        Self::for_campaign(game, &paragon_assets::campaign(), &[])
+    }
+
+    pub(crate) fn for_campaign(game: &Path, campaign: &str, packages: &[String]) -> Self {
         Self {
-            folders: voice_folders(game),
+            folders: voice_folders_for_campaign(game, campaign, packages),
             banks: Mutex::default(),
         }
     }
@@ -266,11 +289,20 @@ impl Voices {
     }
 
     pub(crate) fn new(game: &Path, voice: crate::settings::Voice) -> Self {
+        Self::for_campaign(game, voice, &paragon_assets::campaign(), &[])
+    }
+
+    pub(crate) fn for_campaign(
+        game: &Path,
+        voice: crate::settings::Voice,
+        campaign: &str,
+        packages: &[String],
+    ) -> Self {
         use crate::settings::Voice;
         match voice {
             Voice::Off => Self(Arc::new(Silent)),
             Voice::Tone => Self(Arc::new(Tone(Pcm::tone(330.0, 1.5, 24_000)))),
-            Voice::Install => Self(Arc::new(InstallVoices::new(game))),
+            Voice::Install => Self(Arc::new(InstallVoices::for_campaign(game, campaign, packages))),
         }
     }
 

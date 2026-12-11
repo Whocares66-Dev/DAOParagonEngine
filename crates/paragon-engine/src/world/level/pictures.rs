@@ -191,6 +191,11 @@ impl PictureStats {
     pub(crate) fn cache_usage(&self) -> (usize, usize) {
         (self.cache.bytes(), self.cache.max_bytes())
     }
+
+    /// Drops all cached GPU texture handles so a newly switched campaign reloads overridden textures cleanly.
+    pub(crate) fn clear_cache(&mut self) {
+        self.cache.clear();
+    }
 }
 
 /// What a figure's face is baked from: the files of its textures.

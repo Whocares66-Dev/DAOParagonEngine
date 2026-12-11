@@ -63,7 +63,8 @@ impl Hook {
             // `GuiFSCommand::GetItemStat` 0x007152F0, "<item> <stat>" (core's `gui_fs_command_get_item_stat`): the
             // world's item of that id answers its GetItemStat, the number; no such item, or nothing lent, no answer.
             "GetItemStat" => {
-                let data = crate::scripting::install_data::InstallData::new(&self.install, None);
+                let install = self.current_install();
+                let data = crate::scripting::install_data::InstallData::new(&install, None);
                 let stat = self
                     .lend
                     .with(|lent| paragon_core::gui::system::gui_fs_command_get_item_stat(&lent.world, &data, args))??;
@@ -75,7 +76,8 @@ impl Hook {
             // profile (scripting.rs `seed_achievements`; see core's `world::properties::can_level_up`). Nothing lent,
             // no answer.
             "HasAchievement" => {
-                let data = crate::scripting::install_data::InstallData::new(&self.install, Some(&self.talks));
+                let install = self.current_install();
+                let data = crate::scripting::install_data::InstallData::new(&install, Some(&self.talks));
                 let has = self
                     .lend
                     .with(|lent| lent.world.interface().has_achievement_by_name(Some(&data), args))?;
@@ -85,10 +87,11 @@ impl Hook {
             // (`paragon_core::scripting::commands::Functions::has_ability_pre_requisites`); no such creature, no
             // answer.
             "HasAbilityPreRequisites" => {
+                let install = self.current_install();
                 let open = self.lend.with(|lent| {
                     crate::scripting::with_world_functions(
                         &mut lent.world,
-                        &self.install,
+                        &install,
                         &lent.cache,
                         Some(&self.talks),
                         |f| paragon_core::game::combat::has_ability_pre_requisites(f.game.world, f.game.tables, args),
@@ -98,17 +101,19 @@ impl Hook {
             }
             // "<ability>" (FirstPrereqOf 0x00715F70): [`first_prereq_of`], answered as a number.
             "FirstPrereqOf" => {
-                let data = crate::scripting::install_data::InstallData::new(&self.install, Some(&self.talks));
+                let install = self.current_install();
+                let data = crate::scripting::install_data::InstallData::new(&install, Some(&self.talks));
                 Some(ExternalValue::Number(f64::from(first_prereq_of(&data, args))).into())
             }
             // "<creature> <item>": `GuiFSCommand::CreatureCanUseItem` 0x00715180, asked of the world's creature and
             // item (`paragon_core::scripting::commands::Functions::creature_can_use_item`), the number 1 or 0; either
             // missing, no answer.
             "CreatureCanUseItem" => {
+                let install = self.current_install();
                 let can = self.lend.with(|lent| {
                     crate::scripting::with_world_functions(
                         &mut lent.world,
-                        &self.install,
+                        &install,
                         &lent.cache,
                         Some(&self.talks),
                         |f| paragon_core::game::items::can_use::creature_can_use_item(&mut f.game, args),
@@ -124,7 +129,8 @@ impl Hook {
                 let (item, creature) = paragon_core::game::items::can_use::get_item_requirements_ids(args);
                 let creature = i64::from(creature);
                 let tree = self.tree.lock();
-                let answer = crate::ui::requirements::answer(&tree, &self.install, &self.talks, item, creature);
+                let install = self.current_install();
+                let answer = crate::ui::requirements::answer(&tree, &install, &self.talks, item, creature);
                 Some(ExternalValue::String(answer).into())
             }
             // `GuiFSCommand::HasAbility` 0x00715CA0, "<creature> <ability>" (core's `gui_fs_command_has_ability`):
@@ -161,17 +167,11 @@ impl Hook {
             | "ListTacticModalAbilities"
             | "ListTacticItems" => {
                 // Answered from the world lent to the movie; nothing where none is lent.
+                let install = self.current_install();
                 let (a, b) = self
                     .lend
                     .with(|lent| {
-                        crate::ui::tactics::question(
-                            &mut lent.world,
-                            &self.install,
-                            &lent.cache,
-                            &self.talks,
-                            name,
-                            args,
-                        )
+                        crate::ui::tactics::question(&mut lent.world, &install, &lent.cache, &self.talks, name, args)
                     })
                     .flatten()
                     .unwrap_or_default();
