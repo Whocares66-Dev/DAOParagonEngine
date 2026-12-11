@@ -178,12 +178,30 @@ pub(crate) fn set_device_window(
                 "display: full screen {}x{} at {} mHz",
                 m.width, m.height, m.refresh_millihertz
             );
-            window.mode = exclusive_window_mode(m);
+            window.mode = fullscreen_window_mode(m);
         }
         None => warn!(
             "display: no full-screen mode of the format near {}x{}; the window kept",
             asked.width, asked.height
         ),
+    }
+}
+
+/// Bevy's full-screen mode on the primary display.
+///
+/// On macOS, `WindowMode::Fullscreen` (winit `Fullscreen::Exclusive`) calls `CGDisplayCapture`, which captures
+/// the display hardware behind a shielding window and blocks `Cmd+Tab`, Mission Control, and Space switching.
+/// Using `WindowMode::BorderlessFullscreen` enters a native macOS full-screen Space so `Cmd+Tab` and desktop
+/// switching work seamlessly while hiding the Dock and menu bar.
+fn fullscreen_window_mode(m: paragon_core::gui::panels::options::ListedMode) -> bevy::window::WindowMode {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = m;
+        bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Primary)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        exclusive_window_mode(m)
     }
 }
 
@@ -519,14 +537,12 @@ mod tests {
 
         assert_eq!(
             app.world().get::<Window>(window_entity).unwrap().mode,
-            bevy::window::WindowMode::Fullscreen(
-                bevy::window::MonitorSelection::Primary,
-                bevy::window::VideoModeSelection::Specific(bevy::window::VideoMode {
-                    physical_size: configured,
-                    bit_depth: 32,
-                    refresh_rate_millihertz: 60_000,
-                }),
-            )
+            fullscreen_window_mode(paragon_core::gui::panels::options::ListedMode {
+                width: configured.x,
+                height: configured.y,
+                bits: 32,
+                refresh_millihertz: 60_000,
+            })
         );
         assert!(
             app.world().get_resource::<StartupWindowSize>().is_none(),
@@ -599,14 +615,12 @@ mod tests {
         assert!(app.world().get_resource::<StartupWindowSize>().is_none());
         assert_eq!(
             app.world().get::<Window>(window_entity).unwrap().mode,
-            bevy::window::WindowMode::Fullscreen(
-                bevy::window::MonitorSelection::Primary,
-                bevy::window::VideoModeSelection::Specific(bevy::window::VideoMode {
-                    physical_size: configured,
-                    bit_depth: 32,
-                    refresh_rate_millihertz: 60_000,
-                }),
-            )
+            fullscreen_window_mode(paragon_core::gui::panels::options::ListedMode {
+                width: configured.x,
+                height: configured.y,
+                bits: 32,
+                refresh_millihertz: 60_000,
+            })
         );
     }
 
@@ -630,5 +644,47 @@ mod tests {
                 "invalid override {invalid:?} falls back to options"
             );
         }
+    }
+
+    /// On macOS, full screen must use `WindowMode::BorderlessFullscreen` (native macOS Space without
+    /// `CGDisplayCapture`) so `Cmd+Tab` and Space switching work, and losing focus must leave the window
+    /// in borderless full screen rather than forcing it back to `Windowed`.
+    #[test]
+    fn borderless_fullscreen_survives_focus_loss_and_is_used_on_macos() {
+        let mode = paragon_core::gui::panels::options::ListedMode {
+            width: 1920,
+            height: 1080,
+            bits: 32,
+            refresh_millihertz: 60_000,
+        };
+        let chosen = fullscreen_window_mode(mode);
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            chosen,
+            bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Primary)
+        );
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(chosen, exclusive_window_mode(mode));
+
+        let mut app = App::new();
+        app.add_message::<bevy::window::WindowFocused>()
+            .add_systems(Update, on_activate_app);
+        let window = app
+            .world_mut()
+            .spawn((
+                Window {
+                    mode: bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Primary),
+                    ..default()
+                },
+                PrimaryWindow,
+            ))
+            .id();
+        app.world_mut()
+            .write_message(bevy::window::WindowFocused { window, focused: false });
+        app.update();
+        assert_eq!(
+            app.world().get::<Window>(window).unwrap().mode,
+            bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Primary)
+        );
     }
 }
