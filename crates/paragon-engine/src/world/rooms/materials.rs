@@ -341,7 +341,11 @@ mod tests {
                 room: Some(2),
             };
             let reaching: Vec<_> = lights.scene.figure_points(&in_room_2, None).collect();
-            assert_eq!(reaching.len(), 1, "only room 2's static figure lamp reaches when hidden");
+            assert_eq!(
+                reaching.len(),
+                1,
+                "only room 2's static figure lamp reaches when hidden"
+            );
             assert!(reaching[0].1.point().unwrap().is_static);
             let lvl_static = lights.scene.manager.list(ListKind::LevelStatic)[0];
             assert!(lights.scene.manager.light(lvl_static).unwrap().shown);
