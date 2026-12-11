@@ -23,7 +23,7 @@
 //
 // Not yet: the alternate decal (vfx0_alt.psh: lerp to a second texture by TEXCOORD0.w).
 
-import paragon_engine::render::shaders::dao_common::{frame_colour, apply_scene_fog, SceneFog, srgb_to_linear_extended, iec_to_working_linear};
+import paragon_engine::render::shaders::dao_common::{frame_colour, apply_scene_fog, SceneFog, srgb_to_linear_extended, linear_to_srgb_extended, iec_to_working_linear};
 import bevy_pbr::prepass::utils as prepass_utils;
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip};
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -87,9 +87,11 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     return out;
 }
 
-// Fade distance (metres) for universal soft particles on non-_DBA, non-alpha-tested translucent
-// and additive sprites (fire, smoke, mist, spell glow).
+// Fade distance (metres) for universal soft particles on non-_DBA translucent and additive sprites
+// (fire, smoke, mist, spell glow), and a wider ramp for large 3D volume smoke/mist clouds
+// (`VolTexBlend` / `VolTexAddv`, e.g. 30 m storm mist billboards in `fxe_rain_heavy_p`).
 const UNIVERSAL_SOFT_PARTICLE_BIAS: f32 = 0.35;
+const VOLUME_SOFT_PARTICLE_BIAS: f32 = 2.0;
 
 // vfx0_dba.psh / sm2_vfx0_dba.psh: saturate((scene_depth - particle_depth) / mml_fDepthAlphaBias).
 // When bias <= 0 (authored as 0.00 in shipped fx_depthbias.mao / smoketemp.mao), D3D9's rcp(0) collapses
@@ -128,20 +130,35 @@ fn ground_decal_guard(dwdx: vec3<f32>, dwdy: vec3<f32>, world_pos: vec3<f32>) ->
     return horizontal * non_billboard;
 }
 
+// Compensates for linear-HDR vs. D3D9 sRGB-framebuffer alpha blending on mid/bright translucent
+// sprites (mist, steam, light smoke): blending sRGB grey over dark night geometry with raw linear
+// alpha over-brightens each layer by `a^(1 - gamma)`. Dark/black soot (`src_luma_srgb <= 0.15`)
+// keeps raw alpha so dark smoke over bright skies is not weakened.
+fn linear_blend_alpha(alpha: f32, rgb_linear: vec3<f32>) -> f32 {
+    let a = saturate(alpha);
+    let src_srgb = linear_to_srgb_extended(max(rgb_linear, vec3<f32>(0.0)));
+    let src_luma_srgb = dot(src_srgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let a_lin = srgb_to_linear_extended(vec3<f32>(a)).x;
+    return mix(a, a_lin, smoothstep(0.15, 0.55, src_luma_srgb));
+}
+
 @if(DEPTH_PREPASS)
 fn dba_depth_factor(
     clip_position: vec4<f32>,
     depth_alpha: vec4<f32>,
-    alpha_tested: bool,
+    is_volume: bool,
     dwdx: vec3<f32>,
     dwdy: vec3<f32>,
     world_pos: vec3<f32>,
 ) -> f32 {
     let is_dba = depth_alpha.y > 0.5;
+    // `alpha_tested` in DaoVfx is only `out.a <= 0.0` (ALPHAREF 0 on `VFXBlendVolTex.sta` / `_DBA`),
+    // never an opaque cutout, while non-blended / depth-writing pipelines disable universal soft
+    // particles via `DISABLE_UNIVERSAL_SOFT_PARTICLES` in `effects.rs`.
     @if(DISABLE_UNIVERSAL_SOFT_PARTICLES)
     let use_universal = false;
     @else
-    let use_universal = !is_dba && !alpha_tested;
+    let use_universal = !is_dba;
 
     if (!is_dba && !use_universal) {
         return 1.0;
@@ -156,7 +173,8 @@ fn dba_depth_factor(
     if (is_dba) {
         return soft_particle_depth_fade(depth_delta, depth_alpha.x);
     }
-    let fade = universal_soft_particle_fade(depth_delta, UNIVERSAL_SOFT_PARTICLE_BIAS);
+    let bias = select(UNIVERSAL_SOFT_PARTICLE_BIAS, VOLUME_SOFT_PARTICLE_BIAS, is_volume);
+    let fade = universal_soft_particle_fade(depth_delta, bias);
     let decal_guard = ground_decal_guard(dwdx, dwdy, world_pos);
     return mix(fade, 1.0, decal_guard);
 }
@@ -165,7 +183,7 @@ fn dba_depth_factor(
 fn dba_depth_factor(
     clip_position: vec4<f32>,
     depth_alpha: vec4<f32>,
-    alpha_tested: bool,
+    is_volume: bool,
     dwdx: vec3<f32>,
     dwdy: vec3<f32>,
     world_pos: vec3<f32>,
@@ -178,8 +196,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Compute world-position derivatives in uniform control flow before any branches.
     let dwdx = dpdx(in.world_pos);
     let dwdy = dpdy(in.world_pos);
+    let is_volume = material.misc.z > 0.5;
     var tex = textureSample(decal_texture, decal_sampler, in.uv.xy);
-    if (material.misc.z > 0.5) {
+    if (is_volume) {
         tex = textureSample(volume_texture, volume_sampler, in.uv.xyz);
     }
     tex = vec4<f32>(iec_to_working_linear(tex.rgb), tex.a);
@@ -201,13 +220,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let alpha_lin = min(srgb_to_linear_extended(vec3<f32>(saturate(tinted.a))).x, peak);
         out = vec4<f32>(tinted.rgb, alpha_lin);
     } else {
-        // vfx0.psh and vfx0_dba.psh: the colour times the multiplier, fogged by max(the share kept,
-        // the cap's floor), its alpha times the multiplier's; drawn under the pass's blend state.
+        // vfx0.psh, vfx0_volumetexture.psh, and vfx0_dba.psh: the colour times the multiplier,
+        // fogged by max(the share kept, the cap's floor), its alpha compensated for linear-HDR
+        // blending; drawn under the pass's blend state.
         let rgb = apply_scene_fog(tinted.rgb, view.world_position - in.world_pos, scene_fog[material.fog_scene.x]);
-        out = vec4<f32>(rgb, tinted.a);
+        out = vec4<f32>(rgb, linear_blend_alpha(tinted.a, rgb));
     }
     let alpha_tested = material.misc.w > 0.5;
-    out.a *= dba_depth_factor(in.clip_position, material.depth_alpha, alpha_tested, dwdx, dwdy, in.world_pos);
+    out.a *= dba_depth_factor(in.clip_position, material.depth_alpha, is_volume, dwdx, dwdy, in.world_pos);
     if (alpha_tested && out.a <= 0.0) {
         discard;
     }
