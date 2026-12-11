@@ -71,11 +71,13 @@ pub struct Tree {
     pub full_screens: super::full_screen::FullScreenStack,
     /// The save and load screens' data.
     pub saves: SaveView,
-    /// The floaty layer's lists not yet given to its movie (floaty.rs), whether the movie is there to take them, and
-    /// the stage size it told (`GUI.UpdateFloatyLayerStageSize`).
+    /// The floaty layer's lists not yet given to its movie (floaty.rs), whether the movie is there to take them,
+    /// the stage size it told (`GUI.UpdateFloatyLayerStageSize`), and a generation bumped whenever the movie player
+    /// is destroyed so the host's `FloatyLayer` drops stale IDs and recreates active floaties for the next instance.
     pub floaty: super::floaty::Batch,
     pub floaty_ready: bool,
     pub floaty_stage: Option<(f32, f32)>,
+    pub floaty_generation: u64,
     /// The area map's and the world map's data (gui_map.rs).
     pub mapview: super::panels::map::MapView,
     /// The scale the minimap told the area (`Area.OnMinimapScaleChanged`, CCArea +0x574, 0x0067A370): the distance a
@@ -352,6 +354,23 @@ pub struct Tree {
     /// The world's GUI highlights (`crate::interface::Interface::gui_highlights`), the movie's `GUI.GuiHighlights`:
     /// each slot's argument where `HighlightGuiElement` turned it on.
     pub gui_highlights: [Option<i32>; crate::gui::GUI_HIGHLIGHTS],
+}
+
+impl Tree {
+    /// Marks `floatylayer` hidden so `FloatyLayer::pass` pauses while the movie is not delivering batches,
+    /// preventing multiple frames' batches from collapsing into a single `ProcessBatchUpdates`.
+    pub fn floaty_hidden(&mut self) {
+        self.floaty_ready = false;
+    }
+
+    /// Resets floaty movie state when `floatylayer`'s player is dropped (`Scene::Removed`), clearing any
+    /// undelivered batch and stage size and bumping `floaty_generation` so the host resets its `FloatyLayer`.
+    pub fn floaty_removed(&mut self) {
+        self.floaty_ready = false;
+        self.floaty_stage = None;
+        self.floaty = super::floaty::Batch::default();
+        self.floaty_generation = self.floaty_generation.wrapping_add(1);
+    }
 }
 
 /// What the Options screen asks of the key bindings' file, through the client options' groups (the Controls tab is

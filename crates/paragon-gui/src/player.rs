@@ -10,6 +10,8 @@ mod script;
 #[cfg(test)]
 mod bitmap_tests;
 #[cfg(test)]
+mod floaty_tests;
+#[cfg(test)]
 mod hit_tests;
 #[cfg(test)]
 mod observer_tests;

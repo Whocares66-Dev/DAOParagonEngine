@@ -70,7 +70,25 @@ pub(crate) fn deliver(batch: Batch, gui: &mut paragon_gui::player::Gui) {
 
 /// The layer (`GUI::GUIFloatyLayer`), kept between frames by its one system, [`update`].
 #[derive(Default, Deref, DerefMut)]
-pub(crate) struct Layer(FloatyLayer);
+pub(crate) struct Layer {
+    #[deref]
+    inner: FloatyLayer,
+    generation: u64,
+}
+
+impl Layer {
+    /// Resets the layer whenever `floatylayer.gfx` was closed and recreated (`Tree::floaty_generation` advanced),
+    /// ensuring the fresh movie instance recreates all active stats plates, arrows, action bars, plot icons, and barks.
+    pub(crate) fn sync_generation(&mut self, generation: u64) -> bool {
+        if self.generation == generation {
+            false
+        } else {
+            self.inner = FloatyLayer::default();
+            self.generation = generation;
+            true
+        }
+    }
+}
 
 /// The plane through three points, its normal toward the side `inside` lies on.
 fn plane(a: Vec3, b: Vec3, c: Vec3, inside: Vec3) -> (Vec3, f32) {
@@ -322,7 +340,7 @@ fn update(
     ),
     mut names: Local<Names>,
 ) {
-    let (ready, stage, options, scene_up) = {
+    let (ready, stage, generation, options, scene_up) = {
         let t = tree.lock();
         let on = |key: &str| t.options.get(&["GameOptions", key]).as_deref() != Some("0");
         let options = Choices {
@@ -331,8 +349,15 @@ fn update(
             plot_assist: on("PlotAssist"),
             subtitles: t.options.subtitles(),
         };
-        (t.floaty_ready, t.floaty_stage, options, t.screen_open("floatylayer"))
+        (
+            t.floaty_ready,
+            t.floaty_stage,
+            t.floaty_generation,
+            options,
+            t.screen_open("floatylayer"),
+        )
     };
+    layer.sync_generation(generation);
     // Taken where the camera below is found: none, and the requests wait.
     let Some(requests) = requests else {
         return;
@@ -510,6 +535,263 @@ mod tests {
         assert_ne!(
             pixel(&free, Vec3::new(1.0, 0.0, -4.0)),
             pixel(&free, Vec3::new(1.0, 0.0, -10.0))
+        );
+    }
+
+    struct TestFrame {
+        w: paragon_core::world::World,
+        members: Vec<u32>,
+        area: u32,
+    }
+
+    impl paragon_core::gui::floaty::Frame for TestFrame {
+        fn world(&self) -> &paragon_core::world::World {
+            &self.w
+        }
+        fn members(&self) -> &[u32] {
+            &self.members
+        }
+        fn area(&self) -> Option<u32> {
+            Some(self.area)
+        }
+        fn data(&self) -> &dyn paragon_core::world::game::Data {
+            &paragon_core::game::NO_TABLES
+        }
+        fn tactical(&self) -> bool {
+            false
+        }
+        fn name(&self, owner: u32) -> String {
+            format!("Demon {owner}")
+        }
+        fn world_to_stage(&self, at: paragon_core::math::Vec3) -> Option<(f32, f32, bool)> {
+            Some((at.x * 100.0 + 300.0, at.y * 100.0 + 200.0, true))
+        }
+        fn distance(&self, _at: paragon_core::math::Vec3) -> f32 {
+            10.0
+        }
+        fn on_screen(&self, _at: paragon_core::math::Vec3) -> bool {
+            false
+        }
+        fn offscreen_indicator_position(&self, _at: paragon_core::math::Vec3) -> (i32, i32) {
+            (100, 200)
+        }
+        fn eye(&self) -> paragon_core::math::Vec3 {
+            paragon_core::math::Vec3::ZERO
+        }
+        fn can_glow(&self, _id: u32) -> bool {
+            true
+        }
+        fn room_level(&self) -> bool {
+            false
+        }
+        fn room_of(&self, _object: u32) -> Option<i32> {
+            None
+        }
+        fn room_state(&self, _room: i32) -> Option<paragon_core::world::rooms::RoomSeen> {
+            None
+        }
+        fn ray_clear(&self, _from: paragon_core::math::Vec3, _to: paragon_core::math::Vec3, _mask: u32) -> bool {
+            true
+        }
+        fn apr_base_height(&self, _appearance: i32, _female: bool) -> Option<f32> {
+            Some(1.8)
+        }
+    }
+
+    fn test_frame_with_hovered_enemy_and_party() -> (TestFrame, u32, u32) {
+        use paragon_core::game::cast::SubActionProgress;
+        use paragon_core::world::state::object::ObjectType;
+
+        let mut w = paragon_core::world::World::default();
+        let hero = w.hero();
+        let area = w.add(
+            ObjectType::Area,
+            "area",
+            "",
+            paragon_core::scripting::value::OBJECT_INVALID,
+            paragon_core::math::Vec3::ZERO,
+        );
+        w.put_in_area(hero, area);
+        *w.layout_origin_mut() = Some(paragon_core::math::Vec3::ZERO);
+        let enemy = w.add(
+            ObjectType::Creature,
+            "bhm600cr_demon",
+            "",
+            area,
+            paragon_core::math::Vec3::new(5.0, 0.0, 0.0),
+        );
+        for id in [hero, enemy] {
+            let mut f = paragon_core::scripting::delivery::functions(&mut w);
+            paragon_core::world::objects::scene::set_visible(&mut f.game, id, true, 0.0, 0.0);
+            w.store_property(
+                id,
+                paragon_core::game::combat::HEALTH,
+                paragon_core::world::properties::PropertyValue::Base,
+                100.0,
+            );
+            w.store_property(
+                id,
+                paragon_core::game::combat::HEALTH,
+                paragon_core::world::properties::PropertyValue::Current,
+                80.0,
+            );
+            w.activity_mut(id).unwrap().active = true;
+            w.model_state_mut(id).unwrap().shown_in_room = true;
+            w.standing_mut(id).unwrap().interaction.interactive = true;
+            w.creature_mut(id).unwrap().seen_by_party = true;
+        }
+        w.slice_mut().set_client_pass([(hero, Some(0.1)), (enemy, Some(0.1))]);
+        w.model_state_mut(enemy).unwrap().highlighted = true;
+        w.creature_mut(enemy).unwrap().cursor_targeted = true;
+        let hero_entity = w.entity_of(hero).unwrap();
+        *w.ecs_mut().get_mut::<SubActionProgress>(hero_entity).unwrap() = SubActionProgress {
+            kind: 7,
+            value: 0.4,
+            held: false,
+        };
+
+        (
+            TestFrame {
+                w,
+                members: vec![hero],
+                area,
+            },
+            hero,
+            enemy,
+        )
+    }
+
+    /// Root Cause 1: after `CloseHud` drops `floatylayer` (e.g. entering dialogue with the Rage Demon
+    /// right before combat), `Tree::floaty_removed` bumps `floaty_generation`; `Layer::sync_generation`
+    /// resets the host layer so the recreated movie receives fresh `BatchCreateIDs` for the still-hovered
+    /// enemy's `FloatyStats`, party offscreen arrows, and active action bars.
+    #[test]
+    fn sync_generation_recreates_stats_arrows_and_bars_after_floatylayer_close() {
+        let (frame, _hero, _enemy) = test_frame_with_hovered_enemy_and_party();
+        let options = Choices::default();
+        let mut tree = paragon_core::gui::tree::Tree::default();
+        let mut layer = Layer::default();
+
+        // Initial explore frames: create stats + bar + arrow, then send show/update/stats.
+        assert!(!layer.sync_generation(tree.floaty_generation));
+        layer.markers(&frame, false, &options);
+        let first_create = layer.pass(0.016, &FrameScene(&frame));
+        let first_arrays = first_create.arrays();
+        assert!(
+            first_arrays.iter().any(|(p, _)| *p == "FloatyLayer.BatchCreateIDs"),
+            "initial frame creates stats/arrow/bar floaties"
+        );
+        let Some((_, BatchArray::Numbers(symbols))) = first_arrays
+            .iter()
+            .find(|(p, _)| *p == "FloatyLayer.BatchCreateSymbolIDs")
+        else {
+            panic!("missing BatchCreateSymbolIDs");
+        };
+        // Symbols: 0 = Stats, 3 = ActionBar, 4 = Offscreen.
+        assert!(symbols.contains(&0.0), "stats floaty created: {symbols:?}");
+        assert!(symbols.contains(&3.0), "action bar floaty created: {symbols:?}");
+        assert!(symbols.contains(&4.0), "offscreen arrow floaty created: {symbols:?}");
+
+        let first_update = layer.pass(0.016, &FrameScene(&frame));
+        assert!(
+            first_update
+                .arrays()
+                .iter()
+                .any(|(p, _)| *p == "FloatyLayer.BatchUpdateStatsIDs"),
+            "second frame sends stats update"
+        );
+
+        // Simulate CloseHud dropping floatylayer.gfx while the enemy stays hovered/targeted.
+        tree.floaty_ready = true;
+        tree.floaty_stage = Some((1280.0, 720.0));
+        tree.floaty_removed();
+        assert!(!tree.floaty_ready);
+        assert_eq!(tree.floaty_generation, 1);
+
+        // Next update sees the new generation and resets `Layer`.
+        assert!(layer.sync_generation(tree.floaty_generation));
+        assert!(!layer.sync_generation(tree.floaty_generation));
+
+        // Same hovered/targeted enemy, party member, and action bar are recreated for the fresh movie.
+        layer.markers(&frame, false, &options);
+        let recreated = layer.pass(0.016, &FrameScene(&frame));
+        let recreated_arrays = recreated.arrays();
+        let Some((_, BatchArray::Numbers(new_symbols))) = recreated_arrays
+            .iter()
+            .find(|(p, _)| *p == "FloatyLayer.BatchCreateSymbolIDs")
+        else {
+            panic!("missing BatchCreateSymbolIDs after floatylayer recreate");
+        };
+        assert!(new_symbols.contains(&0.0), "stats floaty recreated: {new_symbols:?}");
+        assert!(new_symbols.contains(&3.0), "action bar recreated: {new_symbols:?}");
+        assert!(new_symbols.contains(&4.0), "offscreen arrow recreated: {new_symbols:?}");
+
+        // And the following frame delivers Show + UpdateStats for the recreated floaty.
+        let follow_up = layer.pass(0.016, &FrameScene(&frame));
+        let follow_up_arrays = follow_up.arrays();
+        assert!(
+            follow_up_arrays.iter().any(|(p, _)| *p == "FloatyLayer.BatchShowIDs"),
+            "follow-up frame shows recreated floaties"
+        );
+        assert!(
+            follow_up_arrays
+                .iter()
+                .any(|(p, _)| *p == "FloatyLayer.BatchUpdateStatsIDs"),
+            "follow-up frame updates stats for recreated enemy floaty"
+        );
+    }
+
+    /// Root Cause 1: when `floatylayer` is hidden (`Tree::floaty_hidden`), `floaty_ready` becomes false
+    /// so `layer.pass()` pauses until delivery resumes, ensuring `Create` and `UpdateStats` never
+    /// collapse into a single merged `Batch` in `tree.floaty`.
+    #[test]
+    fn hidden_pauses_pass_so_create_and_update_never_collapse() {
+        let (frame, _hero, _enemy) = test_frame_with_hovered_enemy_and_party();
+        let options = Choices::default();
+        let mut tree = paragon_core::gui::tree::Tree {
+            floaty_ready: true,
+            ..Default::default()
+        };
+        let mut layer = Layer::default();
+
+        // Hide floatylayer (e.g. Inventory opened).
+        tree.floaty_hidden();
+        assert!(!tree.floaty_ready);
+        assert_eq!(tree.floaty_generation, 0);
+
+        // Multiple frames while hidden: `markers` queues creates in `layer`, but `!ready` skips `layer.pass()`.
+        for _ in 0..3 {
+            layer.markers(&frame, false, &options);
+            if tree.floaty_ready {
+                let batch = layer.pass(0.016, &FrameScene(&frame));
+                tree.floaty.append(batch);
+            }
+        }
+        assert!(tree.floaty.is_empty(), "no batches accumulated while hidden");
+
+        // Movie becomes visible again and resumes delivery (`floaty_ready = true`).
+        tree.floaty_ready = true;
+        layer.markers(&frame, false, &options);
+        let frame1 = layer.pass(0.016, &FrameScene(&frame));
+        let frame1_arrays = frame1.arrays();
+        assert!(
+            frame1_arrays.iter().any(|(p, _)| *p == "FloatyLayer.BatchCreateIDs"),
+            "first resumed frame sends Create"
+        );
+        assert!(
+            !frame1_arrays
+                .iter()
+                .any(|(p, _)| *p == "FloatyLayer.BatchUpdateStatsIDs"),
+            "first resumed frame must not collapse UpdateStats into the Create batch"
+        );
+
+        let frame2 = layer.pass(0.016, &FrameScene(&frame));
+        assert!(
+            frame2
+                .arrays()
+                .iter()
+                .any(|(p, _)| *p == "FloatyLayer.BatchUpdateStatsIDs"),
+            "second resumed frame sends UpdateStats cleanly"
         );
     }
 }

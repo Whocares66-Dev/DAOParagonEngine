@@ -506,6 +506,7 @@ mod playback {
     use paragon_core::gui::pointer::{ButtonCall, HideCall};
     use paragon_core::gui::screens::{hidden_not_closed, is_hud_movie};
 
+    #[derive(Debug, PartialEq, Eq)]
     pub(in crate::ui::gui) enum Scene {
         Open,
         Hidden,
@@ -605,6 +606,9 @@ mod playback {
                 {
                     gui.pump_tokens(delta, || tree.lock(), |t, path| t.walk(path));
                 }
+                if movie.name == "floatylayer" {
+                    tree.lock().floaty_hidden();
+                }
                 shared.0.frames.lock().unwrap()[i] = None;
                 return Scene::Hidden;
             }
@@ -638,8 +642,14 @@ mod playback {
                     movie.picture_bound = false;
                     movie.drawn = false;
                     movie.outro_played = false;
+                    if movie.name == "floatylayer" {
+                        tree.lock().floaty_removed();
+                    }
                     shared.0.frames.lock().unwrap()[i] = None;
                     return Scene::Removed;
+                }
+                if movie.name == "floatylayer" {
+                    tree.lock().floaty_hidden();
                 }
                 return Scene::Hidden;
             }
@@ -894,5 +904,103 @@ mod tests {
             paragon_gui::patch::remove_timeline_instance(&swf, "blackbackground_mc").is_some(),
             "screen-scaled blackbackground_mc must remain intact"
         );
+    }
+
+    fn test_movie(name: &str, started: bool) -> Movie {
+        Movie {
+            name: name.to_owned(),
+            image: Handle::default(),
+            gui: None,
+            size: (1280, 720),
+            scale: 1.0,
+            own: (1024, 768),
+            elapsed: 1.0,
+            time_scale: Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE)),
+            advances: Arc::default(),
+            started,
+            last_press: [None; 3],
+            double: [false; 3],
+            held: [false; 3],
+            art_hidden: false,
+            picture_bound: false,
+            drawn: false,
+            drawn_over: false,
+            outro_played: false,
+            finished: false,
+            hid: false,
+            over: false,
+            mod_movie: None,
+        }
+    }
+
+    /// Root Cause 1: when `CloseHud` removes `floatylayer`, `Tree` must clear `floaty_ready`,
+    /// `floaty_stage`, and pending `floaty` batches, and bump `floaty_generation` so `ui::floaty`
+    /// resets its `Local<Layer>` and recreates active floaties for the next movie instance.
+    #[test]
+    fn floatylayer_removed_resets_tree_floaty_state_and_bumps_generation() {
+        let shared = crate::ui::gui::Shared::default();
+        shared.0.frames.lock().unwrap().resize(2, None);
+        let tree = crate::ui::gui::SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.front_end = 2;
+            t.hud = paragon_core::gui::tree::Hud::Down;
+            t.floaty_ready = true;
+            t.floaty_stage = Some((1280.0, 720.0));
+            t.floaty.status.push(("pending".to_owned(), 0xFFFFFF));
+        }
+
+        // Closing another HUD movie does not touch floaty state.
+        let mut quickbar = test_movie("quickbar", true);
+        let res = quickbar.scene(&[], &tree, &shared, 0, (0, 0), true, false, 0.016, None, false);
+        assert_eq!(res, Scene::Removed);
+        {
+            let t = tree.lock();
+            assert!(t.floaty_ready);
+            assert_eq!(t.floaty_stage, Some((1280.0, 720.0)));
+            assert!(!t.floaty.is_empty());
+            assert_eq!(t.floaty_generation, 0);
+        }
+
+        // Closing `floatylayer` resets floaty state and increments generation.
+        let mut floaty = test_movie("floatylayer", true);
+        let res = floaty.scene(&[], &tree, &shared, 1, (0, 0), true, false, 0.016, None, false);
+        assert_eq!(res, Scene::Removed);
+        {
+            let t = tree.lock();
+            assert!(!t.floaty_ready);
+            assert_eq!(t.floaty_stage, None);
+            assert!(t.floaty.is_empty());
+            assert_eq!(t.floaty_generation, 1);
+        }
+    }
+
+    /// Root Cause 1: when `floatylayer` is hidden (e.g. Inventory/Journal panel or `interface_hidden`),
+    /// `floaty_ready` is cleared so `ui::floaty` pauses `layer.pass()`, while preserving `floaty_stage`,
+    /// any pending batch, and `floaty_generation` since the movie instance is kept alive.
+    #[test]
+    fn floatylayer_hidden_clears_floaty_ready_without_bumping_generation() {
+        let shared = crate::ui::gui::Shared::default();
+        shared.0.frames.lock().unwrap().resize(1, None);
+        let tree = crate::ui::gui::SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.front_end = 2;
+            t.hud = paragon_core::gui::tree::Hud::Panel;
+            t.floaty_ready = true;
+            t.floaty_stage = Some((1280.0, 720.0));
+            t.floaty.status.push(("kept".to_owned(), 0xFFFFFF));
+        }
+
+        let mut floaty = test_movie("floatylayer", false);
+        let res = floaty.scene(&[], &tree, &shared, 0, (0, 0), false, false, 0.016, None, false);
+        assert_eq!(res, Scene::Hidden);
+        {
+            let t = tree.lock();
+            assert!(!t.floaty_ready);
+            assert_eq!(t.floaty_stage, Some((1280.0, 720.0)));
+            assert_eq!(t.floaty.status.len(), 1);
+            assert_eq!(t.floaty_generation, 0);
+        }
     }
 }

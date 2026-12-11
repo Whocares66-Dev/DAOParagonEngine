@@ -256,7 +256,17 @@ impl Gui {
     }
 
     pub(super) fn call_bridge(&mut self, name: &str, args: impl IntoIterator<Item = Value>) -> Value {
-        let value = self.player.lock().unwrap().call_internal_interface(name, args);
+        let value = {
+            let mut player = self.player.lock().unwrap();
+            let value = player.call_internal_interface(name, args);
+            // `Player::call_internal_interface` does not drain `action_queue`, leaving actions queued by the
+            // call (e.g. `Construct`/`onLoad`/frame-1 init on `attachMovie` children) deferred until a later
+            // tick. Drain them immediately so newly attached clips initialize before subsequent host calls.
+            player.mutate_with_update_context(|context| {
+                ruffle_core::Player::run_actions(context);
+            });
+            value
+        };
         self.executor.run();
         value
     }
