@@ -1,0 +1,18 @@
+[package]
+name = "paragon-launcher"
+description = "Dragon Age: Origins — Paragon Launcher"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "paragon-launcher"
+path = "src/main.rs"
+
+[dependencies]
+bevy.workspace = true
+paragon-assets.workspace = true
+
+[lints]
+workspace = true

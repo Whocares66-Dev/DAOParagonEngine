@@ -1,0 +1,280 @@
+//! Dragon Age: Origins install directory validation and sibling `paragon` process launching.
+
+use std::path::{Path, PathBuf};
+
+const GOG_INSTALL_WINDOWS: &str = r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins";
+
+/// Details discovered inside a valid Dragon Age: Origins install directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstallDetails {
+    /// Whether `bin_ship/DAOrigins.exe` exists (required for GOG encrypted DLC decryption & native tools).
+    pub has_exe: bool,
+    /// Whether `Addins/dao_prc_ep_1` exists (Dragon Age: Origins — Awakening expansion).
+    pub has_awakening: bool,
+    /// Number of additional add-in directories under `Addins/` besides `dao_prc_ep_1`.
+    pub other_addins: usize,
+}
+
+/// Live validation result for a candidate Dragon Age: Origins install folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstallStatus {
+    /// No install folder configured yet.
+    Unset,
+    /// Configured path does not exist or is not a directory.
+    MissingDir,
+    /// Directory exists, but does not contain `packages/core`.
+    InvalidDir,
+    /// Valid Dragon Age: Origins installation.
+    Valid(InstallDetails),
+}
+
+impl InstallStatus {
+    /// Returns `true` when the configured folder is a valid Dragon Age: Origins installation.
+    pub fn is_valid(&self) -> bool {
+        matches!(self, Self::Valid(_))
+    }
+
+    /// Human-readable status badge text for the launcher footer and Configure panel.
+    pub fn summary(&self) -> String {
+        match self {
+            Self::Unset => "Select your Dragon Age: Origins install folder in Configure".to_owned(),
+            Self::MissingDir => {
+                "Install folder not found — select your Dragon Age: Origins folder in Configure".to_owned()
+            }
+            Self::InvalidDir => "Missing packages/core — select a valid Dragon Age: Origins install folder".to_owned(),
+            Self::Valid(details) => format_valid_summary(details),
+        }
+    }
+}
+
+fn format_valid_summary(details: &InstallDetails) -> String {
+    let prefix = if details.has_exe {
+        "GOG Install Ready"
+    } else {
+        "Install Ready"
+    };
+    let mut parts: Vec<String> = Vec::new();
+    if details.has_awakening {
+        parts.push("Awakening".to_owned());
+    }
+    if details.other_addins > 0 {
+        let noun = if details.other_addins == 1 { "add-in" } else { "add-ins" };
+        parts.push(format!("{} {noun}", details.other_addins));
+    }
+    if !details.has_exe {
+        parts.push("no DAOrigins.exe".to_owned());
+    }
+    if parts.is_empty() {
+        prefix.to_owned()
+    } else if details.has_awakening && details.other_addins > 0 {
+        let noun = if details.other_addins == 1 { "add-in" } else { "add-ins" };
+        if details.has_exe {
+            format!("{prefix} (Awakening + {} {noun})", details.other_addins)
+        } else {
+            format!(
+                "{prefix} (Awakening + {} {noun}, no DAOrigins.exe)",
+                details.other_addins
+            )
+        }
+    } else {
+        format!("{prefix} ({})", parts.join(", "))
+    }
+}
+
+/// Validates a candidate Dragon Age: Origins installation folder (case-insensitively).
+pub fn validate_install(dir: &Path) -> InstallStatus {
+    if dir.as_os_str().is_empty() {
+        return InstallStatus::Unset;
+    }
+    if !dir.is_dir() {
+        return InstallStatus::MissingDir;
+    }
+    if !find_path_ci(dir, &["packages", "core"]).is_some_and(|p| p.is_dir()) {
+        return InstallStatus::InvalidDir;
+    }
+
+    let has_exe = find_path_ci(dir, &["bin_ship", "DAOrigins.exe"]).is_some_and(|p| p.is_file());
+    let mut has_awakening = false;
+    let mut other_addins = 0usize;
+
+    if let Some(addins_dir) = find_child_ci(dir, "Addins").filter(|p| p.is_dir())
+        && let Ok(entries) = std::fs::read_dir(addins_dir)
+    {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            if name.to_string_lossy().eq_ignore_ascii_case("dao_prc_ep_1") {
+                has_awakening = true;
+            } else {
+                other_addins += 1;
+            }
+        }
+    }
+
+    InstallStatus::Valid(InstallDetails {
+        has_exe,
+        has_awakening,
+        other_addins,
+    })
+}
+
+/// Attempts to auto-detect a valid Dragon Age: Origins install in common platform default locations.
+pub fn auto_detect_install() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    #[cfg(not(windows))]
+    if let Some(home) = std::env::var_os("HOME") {
+        candidates.push(PathBuf::from(home).join("game").join("dao"));
+    }
+    #[cfg(windows)]
+    {
+        candidates.push(PathBuf::from(GOG_INSTALL_WINDOWS));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = GOG_INSTALL_WINDOWS;
+    }
+    candidates.into_iter().find(|path| validate_install(path).is_valid())
+}
+
+/// Resolves the sibling `paragon` executable next to `current_exe`, falling back to `"paragon"` on `PATH`.
+pub fn resolve_paragon_binary(current_exe: Option<&Path>) -> PathBuf {
+    let binary_name = if cfg!(windows) { "paragon.exe" } else { "paragon" };
+    if let Some(dir) = current_exe.and_then(Path::parent) {
+        let sibling = dir.join(binary_name);
+        if sibling.is_file() {
+            return sibling;
+        }
+    }
+    PathBuf::from(binary_name)
+}
+
+/// Spawns `paragon` detached, passing `PARAGON_GAME` when `game_dir` is non-empty and inheriting `PARAGON_OPTIONS`.
+pub fn launch_paragon(game_dir: &Path) -> Result<(), String> {
+    let current_exe = std::env::current_exe().ok();
+    let binary = resolve_paragon_binary(current_exe.as_deref());
+    let mut command = std::process::Command::new(&binary);
+    if !game_dir.as_os_str().is_empty() {
+        command.env("PARAGON_GAME", game_dir);
+    }
+    command
+        .spawn()
+        .map(|_child| ())
+        .map_err(|err| format!("Could not launch {}: {err}", binary.display()))
+}
+
+fn find_path_ci(root: &Path, segments: &[&str]) -> Option<PathBuf> {
+    let mut current = root.to_path_buf();
+    for segment in segments {
+        current = find_child_ci(&current, segment)?;
+    }
+    Some(current)
+}
+
+fn find_child_ci(dir: &Path, target: &str) -> Option<PathBuf> {
+    let direct = dir.join(target);
+    if direct.exists() {
+        return Some(direct);
+    }
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().eq_ignore_ascii_case(target) {
+            return Some(entry.path());
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+            let dir =
+                std::env::temp_dir().join(format!("paragon-launcher-install-{label}-{}-{seq}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("create temp dir");
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn validator_classifies_unset_missing_invalid_base_and_gog_ue_installs() {
+        // Unset
+        assert_eq!(validate_install(Path::new("")), InstallStatus::Unset);
+        assert!(!InstallStatus::Unset.is_valid());
+
+        // Missing directory
+        let missing = std::env::temp_dir().join("paragon-launcher-definitely-nonexistent-dir-999999");
+        assert_eq!(validate_install(&missing), InstallStatus::MissingDir);
+
+        // Existing directory without packages/core
+        let invalid = TempDir::new("invalid");
+        assert_eq!(validate_install(&invalid.0), InstallStatus::InvalidDir);
+
+        // Valid base directory (case-insensitive Packages/Core, no DAOrigins.exe)
+        let base = TempDir::new("base");
+        std::fs::create_dir_all(base.0.join("Packages").join("Core")).unwrap();
+        let base_status = validate_install(&base.0);
+        assert_eq!(
+            base_status,
+            InstallStatus::Valid(InstallDetails {
+                has_exe: false,
+                has_awakening: false,
+                other_addins: 0,
+            })
+        );
+        assert!(base_status.is_valid());
+        assert_eq!(base_status.summary(), "Install Ready (no DAOrigins.exe)");
+
+        // Valid GOG Ultimate Edition directory with DAOrigins.exe, Awakening, and 3 add-ins
+        let gog = TempDir::new("gog-ue");
+        std::fs::create_dir_all(gog.0.join("packages").join("core")).unwrap();
+        std::fs::create_dir_all(gog.0.join("bin_ship")).unwrap();
+        std::fs::write(gog.0.join("bin_ship").join("daorigins.exe"), b"MZ").unwrap();
+        std::fs::create_dir_all(gog.0.join("Addins").join("DAO_PRC_EP_1")).unwrap();
+        std::fs::create_dir_all(gog.0.join("Addins").join("dao_prc_cp_1")).unwrap();
+        std::fs::create_dir_all(gog.0.join("Addins").join("dao_prc_cp_2")).unwrap();
+        std::fs::create_dir_all(gog.0.join("Addins").join("dao_prc_nrx_1")).unwrap();
+
+        let gog_status = validate_install(&gog.0);
+        assert_eq!(
+            gog_status,
+            InstallStatus::Valid(InstallDetails {
+                has_exe: true,
+                has_awakening: true,
+                other_addins: 3,
+            })
+        );
+        assert_eq!(gog_status.summary(), "GOG Install Ready (Awakening + 3 add-ins)");
+    }
+
+    #[test]
+    fn resolve_paragon_binary_prefers_sibling_and_falls_back_to_path() {
+        let dir = TempDir::new("binary");
+        let fake_launcher = dir.0.join("paragon-launcher");
+        let binary_name = if cfg!(windows) { "paragon.exe" } else { "paragon" };
+
+        // Without sibling present -> falls back to bare binary name on PATH.
+        assert_eq!(resolve_paragon_binary(Some(&fake_launcher)), PathBuf::from(binary_name));
+
+        // With sibling present -> resolves sibling path directly.
+        let sibling = dir.0.join(binary_name);
+        std::fs::write(&sibling, b"bin").unwrap();
+        assert_eq!(resolve_paragon_binary(Some(&fake_launcher)), sibling);
+    }
+}

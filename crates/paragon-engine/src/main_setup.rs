@@ -12,8 +12,7 @@ mod window;
 use crate::settings::{Settings, unicode};
 use crate::world::level::{Install, LevelBounds, LevelName, MaterialDefinitions};
 use crate::{
-    audio, camera, conversation, creature, default_game_install, frame, input, modes, render, save, scripting, ui,
-    world,
+    audio, camera, conversation, creature, frame, input, modes, render, resolve_game_dir, save, scripting, ui, world,
 };
 use bevy::prelude::*;
 use diagnostics::{ProcessStart, add_start_marks, load_report};
@@ -43,7 +42,7 @@ pub fn build_app(mods: &[&dyn paragon_plugin::ParagonMod]) -> Result<App, String
         .map(|l| l.save.campaign.entry_area.clone())
         .or_else(|| std::env::args().nth(1))
         .unwrap_or_else(|| if start.front_end { "char_stage" } else { "den000d" }.into());
-    let game = settings.startup.game.clone().unwrap_or_else(default_game_install);
+    let game = resolve_game_dir(settings.startup.game.as_deref(), settings.options_file.as_deref());
     let began = std::time::Instant::now();
     let initial_campaign = loaded.as_ref().map_or_else(
         || "Single Player".to_owned(),

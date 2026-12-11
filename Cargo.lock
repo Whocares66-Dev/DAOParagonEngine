@@ -5322,6 +5322,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "paragon-launcher"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "paragon-assets",
+]
+
+[[package]]
 name = "paragon-math"
 version = "0.1.0"
 dependencies = [

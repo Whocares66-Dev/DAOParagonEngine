@@ -49,6 +49,39 @@ fn paragon_ini_path(options_file: Option<&Path>) -> Option<PathBuf> {
     crate::ui::options::own_settings_file_at(PARAGON_INI_FILE, options_file)
 }
 
+/// Reads `[Launcher] GameDir` from `paragon.ini` (alongside `options.ini`, respecting `PARAGON_OPTIONS`),
+/// returning `None` when the file, section, or key is absent or empty.
+pub fn read_launcher_game_dir(options_file: Option<&Path>) -> Option<PathBuf> {
+    let path = paragon_ini_path(options_file)?;
+    let text = std::fs::read_to_string(path).ok()?;
+    parse_launcher_game_dir(&text)
+}
+
+fn parse_launcher_game_dir(ini_text: &str) -> Option<PathBuf> {
+    let mut in_launcher = false;
+    for raw_line in ini_text.trim_start_matches('\u{feff}').lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if let Some(header) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')).map(str::trim) {
+            in_launcher = header.eq_ignore_ascii_case("Launcher");
+            continue;
+        }
+        if in_launcher
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim().eq_ignore_ascii_case("GameDir")
+        {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return Some(PathBuf::from(trimmed));
+            }
+            return None;
+        }
+    }
+    None
+}
+
 fn mod_ini_path(mod_id: &str, options_file: Option<&Path>) -> Option<PathBuf> {
     let base = paragon_ini_path(options_file)?.parent()?.to_path_buf();
     Some(base.join("mods").join(format!("{mod_id}.ini")))
@@ -611,5 +644,62 @@ ui_scale = Large (115%)
         assert!(saved.contains("[Gameplay]\n"));
         assert!(saved.contains("ControlledCharacterTactics = true\n"));
         assert!(saved.contains("[UI]\nui_scale = Compact (85%)\n"));
+    }
+
+    #[test]
+    fn saving_paragon_options_preserves_launcher_section_untouched() {
+        let dir = TempSettingsDir::new("preserve-launcher");
+        std::fs::write(
+            dir.paragon_ini(),
+            "[Launcher]\n# Dragon Age: Origins install directory\nGameDir = /Games/Dragon Age Origins\n\n[Gameplay]\nControlledCharacterTactics = false\n",
+        )
+        .unwrap();
+
+        let mut app = test_app_with_all_builtins(&dir);
+        app.update();
+
+        {
+            let mut reg = app.world_mut().resource_mut::<ModOptionsRegistry>();
+            assert!(reg.set_bool(GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS, true));
+            assert!(reg.set_bool(DEBUG_MOD_ID, KEY_SHOW_STATS, true));
+        }
+        app.update();
+
+        let saved = std::fs::read_to_string(dir.paragon_ini()).unwrap();
+        assert!(saved.contains("[Gameplay]\n"));
+        assert!(saved.contains("ControlledCharacterTactics = true\n"));
+        assert!(saved.contains("[Debug]\n"));
+        assert!(saved.contains("ShowStats = true\n"));
+        assert!(
+            saved
+                .contains("[Launcher]\n# Dragon Age: Origins install directory\nGameDir = /Games/Dragon Age Origins\n"),
+            "saved paragon.ini must preserve [Launcher] untouched, got:\n{saved}"
+        );
+        assert_eq!(
+            read_launcher_game_dir(Some(&dir.options_file())),
+            Some(PathBuf::from("/Games/Dragon Age Origins"))
+        );
+    }
+
+    #[test]
+    fn read_launcher_game_dir_handles_missing_empty_and_case_insensitive_entries() {
+        let dir = TempSettingsDir::new("read-launcher-dir");
+        assert_eq!(read_launcher_game_dir(Some(&dir.options_file())), None);
+
+        std::fs::write(dir.paragon_ini(), "[Graphics]\nLodDistance = 4x\n").unwrap();
+        assert_eq!(read_launcher_game_dir(Some(&dir.options_file())), None);
+
+        std::fs::write(dir.paragon_ini(), "[Launcher]\nGameDir =   \n").unwrap();
+        assert_eq!(read_launcher_game_dir(Some(&dir.options_file())), None);
+
+        std::fs::write(
+            dir.paragon_ini(),
+            "\u{feff}[launcher]\n# comment\ngamedir = C:\\GOG Games\\Dragon Age Origins\n[Graphics]\nEnhancedSmaa = true\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read_launcher_game_dir(Some(&dir.options_file())),
+            Some(PathBuf::from(r"C:\GOG Games\Dragon Age Origins"))
+        );
     }
 }
