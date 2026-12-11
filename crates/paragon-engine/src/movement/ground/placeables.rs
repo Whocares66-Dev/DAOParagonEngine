@@ -283,6 +283,11 @@ pub(crate) struct PlaceableModels {
     corpse_names: HashMap<i32, Option<String>>,
 }
 
+pub(crate) enum AddedPlaceable {
+    Empty { corpse_tried: bool },
+    Prop { prop: u32, shapes: Shapes },
+}
+
 /// Each placeable's shapes in the scene, a door's switched by its state. All again where the scene is new (an area
 /// entered). Read over the rules (the hero's area, the placeables); the scene is written through its own lock.
 pub(crate) fn placeable_shapes(
@@ -294,7 +299,7 @@ pub(crate) fn placeable_shapes(
     placeables: Query<(&ModelState, Option<&Placeable>)>,
     install: Res<crate::world::level::Install>,
     ground: Option<Res<Ground>>,
-    mut added: Local<HashMap<u32, (u32, Shapes)>>,
+    mut added: Local<HashMap<u32, AddedPlaceable>>,
     mut models: Local<PlaceableModels>,
     mut scene: Local<std::sync::Weak<GroundScene>>,
 ) {
@@ -316,11 +321,11 @@ pub(crate) fn placeable_shapes(
     // DestroyObject takes): its prop out of the scene once the object is gone. INFERRED (#169): the deleting destructor
     // (0x007515B0) and the area's remove (0x00697060) are not read for the physics object's release; that a destroyed
     // object blocks nothing is taken as given.
-    added.retain(|&id, (prop, _)| {
+    added.retain(|&id, state| {
         if table.entity(id).is_some_and(|entity| objects.get(entity).is_ok()) {
             return true;
         }
-        if *prop != u32::MAX {
+        if let AddedPlaceable::Prop { prop, .. } = state {
             ground.apply_shapes(*prop, Shapes::Off, None);
         }
         false
@@ -342,8 +347,8 @@ pub(crate) fn placeable_shapes(
         if Some(place.area) != hero_area || appearance <= 0 {
             continue;
         }
-        // A bag whose corpse has decayed has a model now: its shapes are asked for again, once (a corpse model
-        // already tried, with or without a .phy, is not asked again).
+        // A bag whose corpse has decayed has a model now: its shapes are asked for again, once per instance (not gated
+        // on the shared `physics` model cache, which is already populated after the first decayed corpse).
         let corpse = placeable.filter(|placeable| {
             let bag = &placeable.container;
             bag.is_body_bag == 0 && bag.body_bag_appearance != 0
@@ -359,11 +364,7 @@ pub(crate) fn placeable_shapes(
         let model_key = corpse.unwrap_or_default();
         let entry = match added.entry(id) {
             Entry::Occupied(found)
-                if found.get().0 == u32::MAX
-                    && corpse.is_some()
-                    && !physics
-                        .get(&appearance)
-                        .is_some_and(|models| models.contains_key(model_key)) =>
+                if matches!(found.get(), AddedPlaceable::Empty { corpse_tried: false }) && corpse.is_some() =>
             {
                 found.remove();
                 added.entry(id)
@@ -377,8 +378,9 @@ pub(crate) fn placeable_shapes(
         // `kinematic_shapes`' to follow.
         let vacant = match entry {
             Entry::Occupied(mut found) => {
-                let (prop, was) = found.get_mut();
-                if *was != shapes {
+                if let AddedPlaceable::Prop { prop, shapes: was } = found.get_mut()
+                    && *was != shapes
+                {
                     // The model its shapes were made from, kept since.
                     let model = physics
                         .get(&appearance)
@@ -412,8 +414,10 @@ pub(crate) fn placeable_shapes(
                     .flatten()
             });
         let Some(phy) = phy else {
-            // No shapes: it never blocks (dev/COLLISION.md section 2). Not asked again.
-            vacant.insert((u32::MAX, Shapes::Own));
+            // No shapes: it never blocks (dev/COLLISION.md section 2). Not asked again unless a body bag decays.
+            vacant.insert(AddedPlaceable::Empty {
+                corpse_tried: corpse.is_some(),
+            });
             continue;
         };
         // Its facing about z, as GetFacing has it (0 along +y).
@@ -430,9 +434,13 @@ pub(crate) fn placeable_shapes(
         ) {
             Some(prop) => {
                 ground.apply_shapes(prop, shapes, Some(phy));
-                vacant.insert((prop, shapes));
+                vacant.insert(AddedPlaceable::Prop { prop, shapes });
             }
-            None => _ = vacant.insert((u32::MAX, Shapes::Own)),
+            None => {
+                vacant.insert(AddedPlaceable::Empty {
+                    corpse_tried: corpse.is_some(),
+                });
+            }
         }
     }
 }

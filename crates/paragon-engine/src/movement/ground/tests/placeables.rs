@@ -493,3 +493,83 @@ fn create_trigger_shapes_0x00820120_puts_the_twin_at_its_box_in_the_placeable() 
     assert!(met(above(0.0, 5.0, 0.0)).is_empty(), "nor below the placeable's place");
     assert_eq!(met(above(20.0, 0.0, 0.0)), [(OWNER + 1, 0)].into());
 }
+
+/// Every body bag whose corpse decays must register its corpse model's picking shapes in `Ground`, not only the first
+/// bag to populate the shared `physics` model cache for that appearance.
+#[test]
+fn subsequent_decayed_body_bags_of_same_appearance_register_picking_shapes() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let mut w = World::default();
+    let hero_area = w.place(w.hero()).map_or(OBJECT_INVALID, |h| h.area);
+    let spawn_bag = |w: &mut World, pos: CoreVec3| {
+        let id = w.add(
+            ObjectType::Placeable,
+            "gen_ip_bodybag",
+            "gen_ip_bodybag",
+            hero_area,
+            pos,
+        );
+        w.model_state_mut(id).unwrap().appearance = 16;
+        let bag = w.placeable_mut(id).unwrap();
+        bag.container.is_body_bag = 1;
+        bag.container.body_bag_appearance = 0;
+        id
+    };
+    let first_at = CoreVec3::new(0.0, 0.0, 0.0);
+    let second_at = CoreVec3::new(6.0, 0.0, 0.0);
+    let bag_a = spawn_bag(&mut w, first_at);
+    let bag_b = spawn_bag(&mut w, second_at);
+
+    let mut app = App::new();
+    app.insert_resource(crate::world::level::Install(install))
+        .insert_resource(scene(&[]));
+    crate::scripting::rules::rules_into(app.world_mut(), w);
+
+    // Frame 1: both fresh body bags have no placeable model yet.
+    app.world_mut()
+        .run_system_cached(placeable_shapes)
+        .expect("fresh body bags frame");
+    let prop_owners = |world: &bevy::prelude::World| -> Vec<u32> {
+        let ground = world.resource::<Ground>();
+        let mut owners: Vec<u32> = ground.0.props.lock().unwrap().values().map(|p| p.owner).collect();
+        owners.sort_unstable();
+        owners
+    };
+    assert!(prop_owners(app.world()).is_empty(), "fresh bags have no shapes");
+
+    // Frame 2: first corpse decays -> loads and caches the corpse model's `.phy`.
+    {
+        let rules = crate::scripting::rules::rules_mut(app.world_mut());
+        let bag = rules.placeable_mut(bag_a).unwrap();
+        bag.container.is_body_bag = 0;
+        bag.container.body_bag_appearance = 1;
+    }
+    app.world_mut()
+        .run_system_cached(placeable_shapes)
+        .expect("first decayed bag frame");
+    assert_eq!(prop_owners(app.world()), vec![bag_a]);
+
+    // Frame 3: second corpse of the same appearance decays -> must also register its `.phy` shapes.
+    {
+        let rules = crate::scripting::rules::rules_mut(app.world_mut());
+        let bag = rules.placeable_mut(bag_b).unwrap();
+        bag.container.is_body_bag = 0;
+        bag.container.body_bag_appearance = 1;
+    }
+    app.world_mut()
+        .run_system_cached(placeable_shapes)
+        .expect("second decayed bag frame");
+    assert_eq!(prop_owners(app.world()), vec![bag_a, bag_b]);
+
+    // Cursor rays downward onto both decayed corpses meet each owner.
+    let ground = app.world().resource::<Ground>();
+    for (id, pos) in [(bag_a, first_at), (bag_b, second_at)] {
+        let hit = ground
+            .cursor_hits([pos.x, pos.y, 5.0], [0.0, 0.0, -1.0])
+            .into_iter()
+            .find_map(|(_, owner)| owner);
+        assert_eq!(hit, Some(id), "cursor must pick decayed bag {id}");
+    }
+}
