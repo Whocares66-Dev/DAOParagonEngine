@@ -51,6 +51,10 @@ pub const MANUAL_SAVE_SLOT_MAX: u32 = 0x1F4;
 /// (`LEA EDX, [EBP - 1]` at 0x006D1D9D, and 0x006D1DBB).
 pub const SINGLE_SAVE_SLOT: i32 = 1;
 
+/// The kind offset Paragon adds to read-only original-profile saves in the catalog and save screen (`10..=13` vs
+/// `0..=3` for Paragon's own saves; [`crate::gui::panels::saves::FOLDER_KINDS`]).
+pub const ORIGINAL_KIND_OFFSET: i32 = 10;
+
 impl SaveKind {
     /// The kind a message's number names, none for any other number (the handler's `JA` at 0x006D1CAD does nothing for
     /// it).
@@ -62,6 +66,16 @@ impl SaveKind {
             3 => Self::PostCampaign,
             _ => return None,
         })
+    }
+
+    /// The kind a `LoadGameMessage` names, accepting both Paragon's own kinds (`0..=3`) and read-only original-profile
+    /// kinds (`10..=13`). Returns the normalized engine [`SaveKind`] and whether the incoming kind was an original
+    /// profile save (`true` for `10..=13`).
+    pub fn from_load_message(kind: i32) -> Option<(Self, bool)> {
+        if let Some(own) = Self::from_message(kind) {
+            return Some((own, false));
+        }
+        Self::from_message(kind.checked_sub(ORIGINAL_KIND_OFFSET)?).map(|orig| (orig, true))
     }
 
     /// The number a message, the loading state and a slot folder's prefix carry.
@@ -246,9 +260,11 @@ pub fn load_game_message(world: &World, mode: i32, slot: i32, kind: i32) -> Load
             ask: LoadGameAsk::Nothing,
         };
     }
-    let ask = match SaveKind::from_message(kind) {
-        Some(SaveKind::Quick) if slot == -1 => LoadGameAsk::Resume,
-        Some(kind) if kind.load_slots().contains(&slot) => LoadGameAsk::Slot { slot, kind },
+    let ask = match SaveKind::from_load_message(kind) {
+        Some((SaveKind::Quick, false)) if slot == -1 => LoadGameAsk::Resume,
+        Some((normalized, _)) if normalized.load_slots().contains(&slot) => {
+            LoadGameAsk::Slot { slot, kind: normalized }
+        }
         _ => LoadGameAsk::Nothing,
     };
     LoadGameMessage {

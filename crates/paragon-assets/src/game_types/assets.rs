@@ -86,10 +86,27 @@ fn per_cell<T: Clone>(mut list: Vec<T>, columns: i32, rows: i32) -> Vec<T> {
 }
 
 impl Grid {
+    /// Reads the walk grid of a level's layout (`<level>.arl`). Returns `Ok(None)` when the `.arl` is a valid GFF4
+    /// layout that legitimately defines no walk grid (e.g. a cutscene-only layout such as `den510c`), and `Err` when
+    /// the `.arl` bytes are corrupted or unreadable.
+    pub fn parse_optional(arl: &[u8]) -> Result<Option<Self>> {
+        let _phase = profile::phase("core Grid::parse_optional");
+        let Some(g) =
+            walk_grid::read_optional(arl).map_err(|e| super::error(format!("the level layout's walk grid: {e}")))?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Self::from_parsed(g)))
+    }
+
     /// Reads the walk grid of a level's layout (`<level>.arl`).
     pub fn parse(arl: &[u8]) -> Result<Self> {
         let _phase = profile::phase("core Grid::parse");
         let g = walk_grid::read(arl).map_err(|e| super::error(format!("the level layout's walk grid: {e}")))?;
+        Ok(Self::from_parsed(g))
+    }
+
+    fn from_parsed(g: walk_grid::Grid) -> Self {
         let (columns, rows) = (g.columns, g.rows);
         // The 8-bit list when the file has one (the grid's +0x48, which GetLightSubset 0x00A49010 tests first), else
         // the 16-bit one (+0x4C).
@@ -122,7 +139,7 @@ impl Grid {
                     .collect(),
             })
             .collect();
-        Ok(Self {
+        Self {
             columns,
             rows,
             cell_size: g.cell_size,
@@ -136,7 +153,7 @@ impl Grid {
             light_subsets,
             collision: g.collision,
             levels,
-        })
+        }
     }
 }
 

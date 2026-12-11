@@ -17,12 +17,113 @@ use paragon_core::world::World as RulesWorld;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
 
+/// Terminal or in-flight state of a queued save load request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoadOutcome {
+    /// Request validated and queued for `GameMode::Loading`; the old world may still be active.
+    Queued,
+    /// `TransitionPlugin` has taken the request and is preparing or swapping the world.
+    InProgress,
+    /// The save's level, area, walk grid (when playable), hero, and mod cosave finished loading.
+    Loaded,
+    /// Loading failed before completion; the engine recorded `code` and queued the front-end failure popup.
+    Failed { error: String, code: i32 },
+    /// The queued or active load was superseded or interrupted before finishing.
+    Interrupted,
+}
+
+/// Snapshot of a specific save load request identified by its monotonic `request_id`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadRecord {
+    pub request_id: u64,
+    pub save: String,
+    pub area: String,
+    pub outcome: LoadOutcome,
+}
+
+/// Tracks queued, in-progress, and terminal save load requests so remote callers and diagnostics can
+/// correlate a `paragon/load` request ID with its real completion or failure.
+#[derive(Resource, Default, Debug)]
+pub struct LoadTracker {
+    next_id: u64,
+    pending_id: Option<u64>,
+    current: Option<LoadRecord>,
+    last: Option<LoadRecord>,
+}
+
+impl LoadTracker {
+    pub(crate) fn queue(&mut self, save: String, area: String) -> u64 {
+        if let Some(mut prev) = self.current.take()
+            && matches!(prev.outcome, LoadOutcome::Queued | LoadOutcome::InProgress)
+        {
+            prev.outcome = LoadOutcome::Interrupted;
+            self.last = Some(prev);
+        }
+        self.next_id += 1;
+        let request_id = self.next_id;
+        self.pending_id = Some(request_id);
+        self.current = Some(LoadRecord {
+            request_id,
+            save,
+            area,
+            outcome: LoadOutcome::Queued,
+        });
+        request_id
+    }
+
+    pub(crate) fn take_pending(&mut self) -> Option<u64> {
+        let id = self.pending_id.take();
+        if let Some(id) = id
+            && let Some(cur) = self.current.as_mut()
+            && cur.request_id == id
+        {
+            cur.outcome = LoadOutcome::InProgress;
+        }
+        id
+    }
+
+    pub(crate) fn finish(&mut self, request_id: Option<u64>, outcome: LoadOutcome) {
+        let Some(id) = request_id else {
+            return;
+        };
+        if self.pending_id == Some(id) {
+            self.pending_id = None;
+        }
+        if let Some(mut cur) = self.current.take() {
+            if cur.request_id == id {
+                cur.outcome = outcome;
+                self.last = Some(cur);
+            } else {
+                // Another request already superseded this one; restore the newer current record.
+                self.current = Some(cur);
+            }
+        }
+    }
+
+    pub(crate) fn finish_in(world: &mut World, request_id: Option<u64>, outcome: LoadOutcome) {
+        if let Some(mut tracker) = world.get_resource_mut::<Self>() {
+            tracker.finish(request_id, outcome);
+        }
+    }
+
+    pub fn is_pending(&self) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|r| matches!(r.outcome, LoadOutcome::Queued | LoadOutcome::InProgress))
+    }
+
+    pub fn latest(&self) -> Option<&LoadRecord> {
+        self.current.as_ref().or(self.last.as_ref())
+    }
+}
+
 /// A saved game loaded into the running game (the remote control's `paragon/load`): the save opened and its load asked
-/// for ([`load_opened`]); the loading mode's routine ([`load_routine`]) makes the rest.
+/// for ([`load_opened_tracked`]); the loading mode's routine carries out preparation, teardown, and spawning on
+/// subsequent frames. Returns `(request_id, entry_area)`.
 #[cfg(feature = "remote")]
-pub fn load_game(world: &mut World, name: &str) -> Result<String, String> {
+pub fn load_game_tracked(world: &mut World, name: &str) -> Result<(u64, String), String> {
     let loaded = super::open(name)?;
-    load_opened(world, loaded)
+    load_opened_tracked(world, loaded)
 }
 
 /// The module's teardown (`CClientExoApp::UnloadModule` 0x005D6A50, in the load's UnloadModule phase) is core's
@@ -36,6 +137,12 @@ pub fn load_game(world: &mut World, name: &str) -> Result<String, String> {
 /// 0x005D9A5F). The save is kept for the routine, as the exe's `SaveGame` (+0x14C) holds the tree it read. Answers the
 /// area the load arrives in.
 pub fn load_opened(world: &mut World, loaded: LoadedGame) -> Result<String, String> {
+    load_opened_tracked(world, loaded).map(|(_, area)| area)
+}
+
+/// Like [`load_opened`], also returning the monotonic [`LoadTracker`] request ID for this load.
+pub fn load_opened_tracked(world: &mut World, loaded: LoadedGame) -> Result<(u64, String), String> {
+    world.init_resource::<LoadTracker>();
     world
         .run_system_cached_with(request_load, loaded)
         .map_err(|e| format!("save load request: {e}"))?
@@ -47,8 +154,9 @@ fn request_load(
     talks: Option<Res<Talks>>,
     mut interface: ResMut<Interface>,
     controller: ResMut<GameModeController>,
+    mut tracker: ResMut<LoadTracker>,
     mut commands: Commands,
-) -> Result<String, String> {
+) -> Result<(u64, String), String> {
     let (name, save) = (loaded.name.as_str(), &loaded.save);
     // `LoadModule` (0x005D95C0) with the save's campaign: a module whose file cannot be opened asks for the missing
     // module box, named from the save's add-ins (`SaveGame::LoadAddInNames` 0x00647280 in the options' language), and
@@ -65,9 +173,10 @@ fn request_load(
         return Err(format!("save {name}: its module {module} cannot be opened"));
     }
     let area = save.campaign.entry_area.clone();
+    let request_id = tracker.queue(name.to_owned(), area.clone());
     commands.insert_resource(PendingLoad(Some(loaded)));
     ask_loading(controller.into(), LoadingRequest::Game { from_save: true });
-    Ok(area)
+    Ok((request_id, area))
 }
 
 /// File a forced loading request for the mode controller to take.
@@ -233,12 +342,24 @@ pub(crate) fn spawn_save_background_prep(
             .area_id
             .and_then(|id| crate::render::grade::of_area(&install, id).ok());
         let level_lower = area.layout.to_ascii_lowercase();
-        let walk_grid = Some(crate::movement::walk::grid_overlay::prepare_grid(
-            &install,
-            &level_lower,
-            collision_enabled,
-        ));
-        Ok(crate::world::transition::PreparedAreaLoad { area, grade, walk_grid })
+        let arl_bytes = install
+            .read(&format!("{level_lower}.arl"))
+            .map_err(|e| format!("walk grid {level_lower}.arl: {e}"))?;
+        let expects_grid = crate::movement::walkgrid::read_optional(&arl_bytes)
+            .map_err(|e| format!("walk grid {level_lower}.arl: {e}"))?
+            .is_some();
+        let prepared_grid =
+            crate::movement::walk::grid_overlay::prepare_grid(&install, &level_lower, collision_enabled);
+        if expects_grid && let Err(ref e) = prepared_grid.grid {
+            return Err(format!("walk grid {level_lower}.arl: {e}"));
+        }
+        let walk_grid = Some(prepared_grid);
+        Ok(crate::world::transition::PreparedAreaLoad {
+            area,
+            grade,
+            walk_grid,
+            expects_grid,
+        })
     })
 }
 
@@ -580,5 +701,139 @@ mod tests {
             world.resource::<Interface>().loading_error,
             paragon_core::gui::mode_effects::FAIL_LOAD_AREA
         );
+    }
+
+    #[test]
+    fn load_tracker_tracks_queued_in_progress_loaded_failed_and_interrupted() {
+        let mut tracker = LoadTracker::default();
+        assert!(!tracker.is_pending());
+        assert!(tracker.latest().is_none());
+
+        let id1 = tracker.queue("Hero/Slot_1".into(), "lot100ar_lothering".into());
+        assert_eq!(id1, 1);
+        assert!(tracker.is_pending());
+        assert_eq!(tracker.latest().unwrap().outcome, LoadOutcome::Queued);
+
+        assert_eq!(tracker.take_pending(), Some(id1));
+        assert!(tracker.is_pending());
+        assert_eq!(tracker.latest().unwrap().outcome, LoadOutcome::InProgress);
+
+        // Queueing a second load supersedes the in-progress one.
+        let id2 = tracker.queue("Hero/Slot_2".into(), "den500ar_market".into());
+        assert_eq!(id2, 2);
+        assert!(tracker.is_pending());
+        assert_eq!(tracker.latest().unwrap().request_id, id2);
+        assert_eq!(tracker.latest().unwrap().outcome, LoadOutcome::Queued);
+
+        // Finishing the older id1 must not overwrite the newer id2.
+        tracker.finish(Some(id1), LoadOutcome::Loaded);
+        assert_eq!(tracker.latest().unwrap().request_id, id2);
+        assert_eq!(tracker.latest().unwrap().outcome, LoadOutcome::Queued);
+
+        assert_eq!(tracker.take_pending(), Some(id2));
+        tracker.finish(
+            Some(id2),
+            LoadOutcome::Failed {
+                error: "missing area".into(),
+                code: paragon_core::gui::mode_effects::FAIL_LOAD_AREA,
+            },
+        );
+        assert!(!tracker.is_pending());
+        assert_eq!(
+            tracker.latest().unwrap().outcome,
+            LoadOutcome::Failed {
+                error: "missing area".into(),
+                code: paragon_core::gui::mode_effects::FAIL_LOAD_AREA,
+            }
+        );
+    }
+
+    #[test]
+    fn walk_grid_optional_distinguishes_gridless_cinematic_from_corrupt_arl() {
+        // Corrupt non-GFF4 bytes must fail so a playable save cannot silently report success without a grid.
+        assert!(crate::movement::walkgrid::read_optional(b"NOT_A_GFF4").is_err());
+
+        // A valid GFF4 file without PATHFIND_EXPORT/GRID_AREA (such as a gridless cinematic layout) is `Ok(None)`.
+        let valid_gff_without_grid = paragon_assets::save::blank().expect("blank gff4");
+        assert!(
+            crate::movement::walkgrid::read_optional(&valid_gff_without_grid)
+                .expect("valid GFF4 without walk grid should be Ok(None)")
+                .is_none()
+        );
+
+        // If the local install is present, verify the shipped City Gates cutscene layout (`den510c.arl`) is preserved
+        // as a legitimate gridless cinematic layout, and that overriding a playable area's `.arl` with corrupt bytes
+        // fails the save load before tearing down the live world.
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        if let Ok(den510c) = install.read("den510c.arl") {
+            assert!(
+                crate::movement::walkgrid::read_optional(&den510c)
+                    .expect("den510c is a legitimate gridless cinematic layout")
+                    .is_none()
+            );
+        }
+        // Build an isolated scratch index containing a real playable area `.are` paired with a corrupt `.arl`
+        // so we exercise the full save-load failure path without modifying the shared test install.
+        let Ok(area) = Area::read(&install, "lot100ar_lothering") else {
+            return;
+        };
+        let Ok(are_bytes) = install.read("lot100ar_lothering.are") else {
+            return;
+        };
+        let scratch_game = std::env::temp_dir().join(format!("paragon-corrupt-arl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch_game);
+        let override_dir = scratch_game.join("packages").join("core").join("override");
+        std::fs::create_dir_all(&override_dir).unwrap();
+        std::fs::write(override_dir.join("lot100ar_lothering.are"), &are_bytes).unwrap();
+        let corrupt_arl = format!("{}.arl", area.layout.to_ascii_lowercase());
+        std::fs::write(override_dir.join(&corrupt_arl), b"CORRUPT_ARL_BYTES").unwrap();
+        let isolated_install = Arc::new(paragon_assets::Index::build(&scratch_game, None, None).unwrap());
+
+        let mut world = bevy::ecs::world::World::new();
+        world.insert_resource(crate::world::level::Install(isolated_install));
+        world.insert_resource(crate::world::level::GameDir(std::env::temp_dir()));
+        world.init_resource::<LoadTracker>();
+        rules::rules_into(&mut world, paragon_core::world::World::default());
+        let level = world.spawn(crate::world::level::LevelRoot).id();
+        let save = Save::from_parts(
+            paragon_assets::save::SavedCampaign {
+                entry_area: "lot100ar_lothering".into(),
+                ..Default::default()
+            },
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            Vec::new(),
+            0,
+            0,
+        );
+        let req_id = world
+            .resource_mut::<LoadTracker>()
+            .queue("corrupt_grid".into(), "lot100ar_lothering".into());
+        world.insert_resource(PendingLoad(Some(LoadedGame {
+            name: "corrupt_grid".into(),
+            save: Arc::new(save),
+            story: Default::default(),
+        })));
+        load_routine(&mut world);
+
+        assert!(
+            world.get_entity(level).is_ok(),
+            "previous level must remain intact on grid parse failure"
+        );
+        assert_eq!(
+            world.resource::<Interface>().loading_error,
+            paragon_core::gui::mode_effects::FAIL_LOAD_AREA
+        );
+        let record = world.resource::<LoadTracker>().latest().expect("recorded");
+        assert_eq!(record.request_id, req_id);
+        assert!(
+            matches!(record.outcome, LoadOutcome::Failed { code, .. } if code == paragon_core::gui::mode_effects::FAIL_LOAD_AREA),
+            "expected Failed outcome for corrupt walk grid, got {:?}",
+            record.outcome
+        );
+        let _ = std::fs::remove_dir_all(&scratch_game);
     }
 }

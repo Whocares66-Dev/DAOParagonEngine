@@ -27,15 +27,23 @@ pub(super) fn load(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         format!("{character}/{prefix}{number}")
     };
     let gate = LoadGate::open(world);
-    let area = crate::save::savegame::loading::load_game(world, &name).map_err(bad);
+    let queued = crate::save::savegame::loading::load_game_tracked(world, &name).map_err(bad);
     if let Some(gate) = gate {
         gate.close(world);
     }
-    let area = area?;
+    let (request_id, area) = queued?;
     // As the load screen's load: the screens let go, the front end the game's (#159).
     #[cfg(feature = "gui")]
     crate::ui::saves::into_game(world);
-    Ok(json!({ "loaded": name, "area": area }))
+    // Background preparation, teardown, and spawning happen in later frames; report the queued state and request ID
+    // so callers can observe terminal completion or failure via `paragon/status`.
+    Ok(json!({
+        "status": "queued",
+        "requestId": request_id,
+        "save": name,
+        "area": area,
+        "loading": true
+    }))
 }
 
 /// The running game saved in vanilla `.das` + `.das.met` format (with any mod co-save). By default into Paragon's own
@@ -129,15 +137,19 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         }));
     }
     let slot = param_str(params.as_ref(), "slot");
+    // Run mod co-save capture (`ModStage::OnSaveCapture`) so direct remote saves serialize current mod state rather
+    // than stale data left from a previous load or menu save.
+    crate::mods::cosave::capture_cosave_now(world);
+    // Only allow replacing an existing slot when the caller explicitly named one; auto-allocated slots are create-only.
+    let replace = slot.is_some();
     let made = crate::save::savewrite::save_own_slot(
         world,
         slot,
         &name,
         paragon_core::save::ask::SaveKind::Manual.number(),
-        true,
+        replace,
     )
     .map_err(bad)?;
-    crate::mods::cosave::write_cosave(world, &made.das);
     let w = &made.written;
     Ok(json!({
         "saved": name, "character": made.character, "slot": made.slot,

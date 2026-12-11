@@ -26,6 +26,9 @@ pub(crate) struct PreparedAreaLoad {
     pub(crate) area: Area,
     pub(crate) grade: Option<crate::render::grade::AreaGrade>,
     pub(crate) walk_grid: Option<PreparedWalkGrid>,
+    /// True when the layout defines a playable walk grid that must be installed before reporting success;
+    /// false for legitimate gridless cinematic layouts (such as `den510c`).
+    pub(crate) expects_grid: bool,
 }
 
 /// High-level stage of an in-progress multi-frame world load.
@@ -67,6 +70,7 @@ pub(super) enum SaveStep {
 }
 
 pub(super) struct GameLoadState {
+    pub(super) request_id: Option<u64>,
     pub(super) name: String,
     pub(super) cosave_path: Option<PathBuf>,
     pub(super) step: SaveStep,

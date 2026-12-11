@@ -3,7 +3,17 @@
 use crate::conversation::dialogue::talks::Talks;
 use paragon_data::save::catalog::heroes;
 pub(crate) use paragon_data::save::catalog::list_saves;
-pub(super) use paragon_data::save::catalog::{hero_class_id, heroes_for_import, loadable, playing_hero};
+pub(super) use paragon_data::save::catalog::{hero_class_id, heroes_for_import, loadable};
+
+/// Resolves the active party hero together with its actual assigned save folder identity (`HeroFolder` /
+/// `LoadedGame`), never reconstructing a folder name from the display name.
+pub(super) fn playing_hero(
+    t: &paragon_core::gui::tree::Tree,
+    world: &paragon_core::world::World,
+) -> Option<paragon_core::gui::views::PartyHero> {
+    let folder = crate::save::savewrite::current_hero_folder(world.ecs());
+    paragon_data::save::catalog::playing_hero(t, world, folder.as_deref())
+}
 
 /// Which character [`refresh`] chooses once the hero list is made again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

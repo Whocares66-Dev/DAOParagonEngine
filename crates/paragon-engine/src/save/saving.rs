@@ -30,7 +30,7 @@ use paragon_core::gui::sound::SoundRequest;
 use paragon_core::gui::{GameMode, Interface, ModeData};
 use paragon_core::save::ask::{MANUAL_SAVE_CLICK, QUICK_SAVE_CLICK, SaveAsked, SaveKind};
 use paragon_core::save::marks::SaveMarks;
-use paragon_core::save::worker::KEY_FRAME_WAIT;
+use paragon_core::save::worker::{KEY_FRAME_WAIT, SaveOutcome};
 #[cfg(any(feature = "gui", feature = "remote"))]
 use paragon_core::world::{ActiveHero, state::object::Object, state::object_table::Objects};
 #[cfg(feature = "gui")]
@@ -49,6 +49,8 @@ pub struct Saving {
     /// A save asked for and not yet taken by the loading mode (the request on the controller's stack).
     asked: Option<SaveAsk>,
     run: Option<Run>,
+    /// The explicit outcome of the most recent completed save, if any.
+    last_outcome: Option<SaveOutcome>,
     /// The Saving scene's movie, the interface's half of the save.
     pub screen: SavingScreen,
 }
@@ -71,6 +73,11 @@ impl Saving {
     /// mode's kind 3, or a switch to it waiting), but for a post-campaign save.
     pub fn busy(&self) -> bool {
         self.asked.is_some() || self.run.is_some()
+    }
+
+    /// The explicit result of the most recently completed save attempt, if any.
+    pub fn last_outcome(&self) -> Option<&SaveOutcome> {
+        self.last_outcome.as_ref()
     }
 
     /// Show the screen on the frame after the screenshot request.
@@ -270,14 +277,7 @@ fn take(saving: &mut ResMut<Saving>, controller: &GameModeController, marks: &Sa
         return;
     }
     let what = saving.asked.take().expect("save request is pending");
-    commands.queue(|world: &mut World| {
-        if let Some(mut cosave) = world.get_resource_mut::<paragon_plugin::options::ModCoSave>() {
-            cosave.clear();
-        }
-        if let Some(mut life) = world.get_resource_mut::<paragon_plugin::hooks::ModSaveLifecycle>() {
-            life.capturing = true;
-        }
-    });
+    commands.queue(crate::mods::cosave::begin_save_capture);
     #[cfg(feature = "gui")]
     let picture = what.asked.kind.takes_picture().then(|| {
         let picture = Arc::new(Mutex::new(None));
@@ -302,35 +302,65 @@ fn request_picture(In(picture): In<crate::ui::picture::Destination>, world: &Wor
 }
 
 /// The worker's steps 2 to 10: the game written (`SaveGame::Write`), its `.das.met`, its `screen.dds`, and its mod
-/// co-save; then step 0xB's profile (`OnlineFeatures::LoadOrCreateProfile` 0x0048A030).
+/// co-save staged atomically; then step 0xB's profile (`OnlineFeatures::LoadOrCreateProfile` 0x0048A030) on success
+/// alone. On disk failure, profile write is skipped, the failure is propagated to the core save worker and surfaced
+/// to the player, and the Saving screen is dismissed without playing the success outro.
 fn write_and_finish(world: &mut World, run: &Run) {
-    write_das(world, run);
-    let profile = crate::save::profile::profile_file_in(world);
-    crate::save::profile::write_to(world.resource::<Interface>(), &profile);
-    // The private loading worker belongs to core. Finish it at the same boundary as the write.
-    paragon_core::world::World::from_ecs_mut(world).finish_save();
-    let mut saving = world.resource_mut::<Saving>();
-    saving.screen.outro = saving.screen.movie;
-    saving.screen.up &= saving.screen.movie;
+    crate::mods::cosave::ensure_captured(world);
+    match write_das(world, run) {
+        Ok(made) => {
+            info!("save: {} ({:?}) to {}", run.file, run.asked, made.das.display());
+            let profile = crate::save::profile::profile_file_in(world);
+            crate::save::profile::write_to(world.resource::<Interface>(), &profile);
+            // The private loading worker belongs to core. Finish it at the same boundary as the write.
+            paragon_core::world::World::from_ecs_mut(world).finish_save();
+            let mut saving = world.resource_mut::<Saving>();
+            saving.last_outcome = Some(SaveOutcome::Saved);
+            saving.screen.outro = saving.screen.movie;
+            saving.screen.up &= saving.screen.movie;
+        }
+        Err(err) => {
+            let slot = paragon_core::gui::panels::saves::slot_folder_of(&run.file).unwrap_or_else(|| run.file.clone());
+            error!("save: {} ({slot}): {err}", run.file);
+            let outcome = SaveOutcome::Failed {
+                slot: slot.clone(),
+                error: err.clone(),
+            };
+            // Surface a modal dialog when talk tables are available, in addition to the HUD status alert emitted by
+            // `finish_save_with`.
+            if let Some(talks) = world
+                .get_resource::<crate::conversation::dialogue::talks::Talks>()
+                .cloned()
+            {
+                world
+                    .resource_mut::<Interface>()
+                    .save_failed(&slot, &err, |id| talks.string(id));
+            }
+            paragon_core::world::World::from_ecs_mut(world).finish_save_with(outcome.clone());
+            let mut saving = world.resource_mut::<Saving>();
+            saving.last_outcome = Some(outcome);
+            saving.screen.outro = false;
+            saving.screen.up = false;
+        }
+    }
 }
 
 /// A save of the original's format in Paragon's own folder, with the picture the screens show beside it (`screen.dds`
-/// in the slot's folder, where the engine's is: `SaveLoadProxy::ScreenshotPath` 0x006CB7A0) and any mod co-save.
-fn write_das(world: &mut World, run: &Run) {
+/// in the slot's folder, where the engine's is: `SaveLoadProxy::ScreenshotPath` 0x006CB7A0) and any mod co-save
+/// staged atomically inside the save transaction.
+fn write_das(world: &mut World, run: &Run) -> Result<crate::save::savewrite::Made, String> {
     let asked = &run.asked;
-    match crate::save::savewrite::save_own(world, &run.file, asked.description.trim(), asked.kind.number()) {
-        Ok(made) => {
-            #[cfg(feature = "gui")]
-            {
-                let picture = run.picture.as_ref().and_then(|picture| picture.lock().unwrap().take());
-                let path = paragon_core::gui::panels::saves::screenshot_path(&made.folder, false, |_| true);
-                crate::ui::saves::write_picture_to(&path, picture);
-            }
-            crate::mods::cosave::write_cosave(world, &made.das);
-            info!("save: {} ({asked:?}) to {}", run.file, made.das.display());
-        }
-        Err(e) => error!("save: {}: {e}", run.file),
-    }
+    #[cfg(feature = "gui")]
+    let picture = run.picture.as_ref().and_then(|picture| picture.lock().unwrap().take());
+    #[cfg(not(feature = "gui"))]
+    let picture: Option<Vec<u8>> = None;
+    crate::save::savewrite::save_own_with_screenshot(
+        world,
+        &run.file,
+        asked.description.trim(),
+        asked.kind.number(),
+        picture.as_deref(),
+    )
 }
 
 /// The quicksave key (keymap.gda's QuickSave, F5): `SaveGameMessage` slot -1, kind 2, no name (DAOLib dev/SAVES.md "A
@@ -488,5 +518,87 @@ mod tests {
             assert!(!saving.screen.key_frame);
             assert!(saving.busy(), "{kind:?}: the key frame restarted the wait");
         }
+    }
+
+    /// Forces an ordinary manual save to fail on disk (blocked `Characters` path) and verifies that:
+    /// - `Profile.json` is not written;
+    /// - `Saving::screen.outro` / `up` are cleared (no normal success outro);
+    /// - both `Saving::last_outcome()` and `GameModeLoading::last_save()` record `SaveOutcome::Failed` naming `Slot_1`;
+    /// - a visible HUD failure status message naming `Slot_1` is queued on `Interface::floaties`;
+    /// - the game unpauses and finishes `GameMode::Loading` cleanly without hanging.
+    #[test]
+    fn a_failed_manual_save_skips_profile_suppresses_outro_and_surfaces_failure() {
+        let dir = std::env::temp_dir().join(format!("paragon-save-fail-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Block `Characters` with a regular file so `write_slot` fails deterministically without touching real saves.
+        std::fs::write(dir.join("Characters"), b"not-a-directory").unwrap();
+
+        let mut world = app_world();
+        world.insert_resource(crate::settings::Settings {
+            saves_dir: Some(dir.clone()),
+            ..Default::default()
+        });
+        world.resource_mut::<Saving>().screen.movie = true;
+
+        assert!(ask(
+            &mut world,
+            0,
+            1,
+            1,
+            paragon_core::gui::panels::saves::stem,
+            "Test".into()
+        ));
+        paragon_core::world::World::from_ecs_mut(&mut world)
+            .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+
+        let mut last = Schedule::new(Last);
+        last.add_systems(advance_save);
+        // Frame 1: take() pauses and begins the save run.
+        last.run(&mut world);
+        // Frame 2: show_screen() raises `screen.up = true`.
+        last.run(&mut world);
+        assert!(world.resource::<Saving>().screen.up);
+
+        // Frame 3: exceed KEY_FRAME_WAIT so write_and_finish() executes and fails on disk.
+        world
+            .resource_mut::<Time<Real>>()
+            .advance_by(std::time::Duration::from_secs_f32(KEY_FRAME_WAIT + 0.1));
+        last.run(&mut world);
+
+        assert!(
+            !dir.join("Profile.json").exists(),
+            "profile must not be written after a failed save"
+        );
+        let saving = world.resource::<Saving>();
+        assert!(!saving.screen.outro, "failed save must not play normal outro");
+        assert!(!saving.screen.up, "failed save must dismiss Saving screen");
+        match saving.last_outcome() {
+            Some(SaveOutcome::Failed { slot, error }) => {
+                assert_eq!(slot, "Slot_1");
+                assert!(!error.is_empty());
+            }
+            other => panic!("expected SaveOutcome::Failed for Slot_1, got {other:?}"),
+        }
+        assert_eq!(
+            world
+                .resource::<paragon_core::game_modes::game_mode_loading::GameModeLoading>()
+                .last_save(),
+            saving.last_outcome()
+        );
+        assert!(!world.resource::<WorldClock>().paused(), "game unpaused after failure");
+        assert!(!world.resource::<SaveMarks>().writing(), "writing mark cleared");
+        assert!(
+            world.resource::<Interface>().loading.is_finished(),
+            "loading mode finished"
+        );
+        assert!(
+            world.resource::<Interface>().floaties.iter().any(|req| matches!(
+                req,
+                paragon_core::gui::FloatyRequest::Status { text, .. } if text.contains("Slot_1")
+            )),
+            "player-visible HUD status alert must name the failed slot"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

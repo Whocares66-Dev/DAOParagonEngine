@@ -27,6 +27,15 @@ use crate::world::World;
 /// The seconds the save waits after the saving screen's key frame (`KeyFrameTimer` 0x006CB330's 0.5).
 pub const KEY_FRAME_WAIT: f32 = 0.5;
 
+/// The explicit result the host returns to the core save worker when writing a save completes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SaveOutcome {
+    /// The save and its sidecars reached disk cleanly.
+    Saved,
+    /// Writing the save failed; progress did not reach disk.
+    Failed { slot: String, error: String },
+}
+
 /// A save the loading mode has taken, between its first frame and its writing.
 #[derive(Clone, Debug)]
 pub struct SaveWorker {

@@ -61,7 +61,14 @@ fn import_hero_from_save(
                     // The save's folder name emptied (0x006D1A00), `CreateCharacterFolder` (0x00645FC0, the call at
                     // 0x006D1A11) names an unused one (`MakeNewHeroFolderName` 0x00645A60, 0x00645FFC): the one the
                     // save writer gives the hero's first save, which makes the folder itself (savewrite.rs).
-                    crate::save::savewrite::make_new_hero_folder_name(&paragon_assets::save::own_characters_dir(), name)
+                    let folder = crate::save::savewrite::make_new_hero_folder_name(
+                        &paragon_assets::save::own_characters_dir(),
+                        name,
+                    );
+                    world
+                        .ecs_mut()
+                        .insert_resource(crate::save::savewrite::HeroFolder(Some(folder.clone())));
+                    folder
                 },
             )
         },

@@ -15,6 +15,7 @@
 use paragon_core::gui::Interface;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use tracing::warn;
 
 /// The achievements the player has, as the script world's sets hold them (core's `Interface`), sorted so the file is
@@ -58,34 +59,38 @@ impl OwnProfile {
         }
     }
 
-    /// Writes the profile to `path` through a file beside it, so a failed write leaves the old one whole.
+    /// Writes the profile to `path` through a unique staging file beside it, so a failed write leaves the old one whole.
     pub fn write(&self, path: &Path) -> Result<(), String> {
+        static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
-        let temp = path.with_extension("json.tmp");
-        std::fs::write(&temp, text).map_err(|e| format!("{}: {e}", temp.display()))?;
-        std::fs::rename(&temp, path).map_err(|e| format!("{}: {e}", path.display()))
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("Profile.json");
+        let temp = path.with_file_name(format!(".{name}.{}.{seq}.tmp", std::process::id()));
+        if let Err(e) = std::fs::write(&temp, text) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(format!("{}: {e}", temp.display()));
+        }
+        if let Err(e) = std::fs::rename(&temp, path) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(format!("{}: {e}", path.display()));
+        }
+        Ok(())
     }
 }
 
-/// Paragon's profile file, beside its saves: PARAGON_SAVES itself when that is set, else `%LOCALAPPDATA%\Paragon` (the
-/// folder the saves' own is in).
+/// Paragon's profile file, beside its saves: `PARAGON_SAVES` itself when set and non-empty, else
+/// [`paragon_assets::save::default_data_dir`] (the persistent per-user folder the saves live in).
 pub fn profile_file() -> PathBuf {
-    profile_file_from(std::env::var_os("PARAGON_SAVES").as_deref().map(Path::new))
+    let saves_dir = std::env::var_os("PARAGON_SAVES").filter(|d| !d.is_empty());
+    profile_file_from(saves_dir.as_deref().map(Path::new))
 }
 
 pub fn profile_file_from(saves_dir: Option<&Path>) -> PathBuf {
     saves_dir
-        .map_or_else(
-            || {
-                std::env::var_os("LOCALAPPDATA")
-                    .map_or_else(std::env::temp_dir, PathBuf::from)
-                    .join("Paragon")
-            },
-            Path::to_path_buf,
-        )
+        .map_or_else(paragon_assets::save::default_data_dir, Path::to_path_buf)
         .join("Profile.json")
 }
 

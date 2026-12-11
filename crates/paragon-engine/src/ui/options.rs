@@ -31,6 +31,7 @@
 
 use bevy::prelude::*;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use paragon_core::gui::panels::options::Options;
 use paragon_core::gui::panels::options::{parse, profile_value};
@@ -48,13 +49,15 @@ fn game_ini() -> Option<String> {
 
 /// Paragon's own options file.
 pub(crate) fn env_options_file() -> Option<PathBuf> {
-    std::env::var_os("PARAGON_OPTIONS").map(PathBuf::from)
+    std::env::var_os("PARAGON_OPTIONS")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 
 fn own_file(override_path: Option<&Path>) -> Option<PathBuf> {
     override_path
         .map(Path::to_path_buf)
-        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Paragon").join("options.ini")))
+        .or_else(|| paragon_assets::save::app_data_dir().map(|dir| dir.join("options.ini")))
 }
 
 /// A value of the game's own DragonAge.ini (`Section.Key`), read now.
@@ -92,7 +95,13 @@ pub fn commit(options: &mut Options) {
 }
 
 pub(crate) fn commit_to(options: &mut Options, override_path: Option<&Path>) {
-    write_own(&options.commit(), override_path);
+    if let Err(err) = try_commit_to(options, override_path) {
+        warn!("options: failed to persist options: {err}");
+    }
+}
+
+pub(crate) fn try_commit_to(options: &mut Options, override_path: Option<&Path>) -> std::io::Result<PathBuf> {
+    write_own(&options.commit(), override_path)
 }
 
 /// OK and Alt+Enter (`HandleMessage_CommitOptionsMessage` 0x005E6B60, [`Options::commit_options_message`]): the save,
@@ -102,7 +111,13 @@ pub fn commit_options_message(options: &mut Options) {
 }
 
 pub(crate) fn commit_message_to(options: &mut Options, override_path: Option<&Path>) {
-    write_own(&options.commit_options_message(), override_path);
+    if let Err(err) = try_commit_message_to(options, override_path) {
+        warn!("options: failed to persist options: {err}");
+    }
+}
+
+pub(crate) fn try_commit_message_to(options: &mut Options, override_path: Option<&Path>) -> std::io::Result<PathBuf> {
+    write_own(&options.commit_options_message(), override_path)
 }
 
 /// Paragon's own copy of one of the game's settings files (KeyBindings.ini), beside its options file: what Paragon
@@ -116,23 +131,43 @@ pub(crate) fn own_settings_file_at(name: &str, override_path: Option<&Path>) -> 
 }
 
 /// Paragon's file written with `text`.
-fn write_own(text: &str, override_path: Option<&Path>) {
-    if let Some(path) = own_file(override_path) {
-        write_file(&path, text);
-    }
+fn write_own(text: &str, override_path: Option<&Path>) -> std::io::Result<PathBuf> {
+    let path = own_file(override_path).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "no persistent per-user options directory available",
+        )
+    })?;
+    try_write_file(&path, text)?;
+    Ok(path)
 }
 
-/// One of Paragon's own files written with `text`, its folder made where there is none.
-pub fn write_file(path: &std::path::Path, text: &str) {
+/// One of Paragon's own files written atomically with `text`, its folder made where there is none, returning
+/// any I/O failure to the caller.
+pub fn try_write_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
     if let Some(dir) = path.parent() {
-        _ = std::fs::create_dir_all(dir);
+        std::fs::create_dir_all(dir)?;
     }
-    // Written whole beside the file and renamed over it, so a failed write leaves the old one.
-    let temp = path.with_extension("tmp");
-    if std::fs::write(&temp, text).is_ok()
-        && let Err(e) = std::fs::rename(&temp, path)
-    {
-        warn!("options: {e}");
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("options.ini");
+    // Written whole beside the file under a unique temp name and renamed over it, so a failed write leaves the old one.
+    let temp = path.with_file_name(format!(".{name}.{}.{seq}.tmp", std::process::id()));
+    if let Err(err) = std::fs::write(&temp, text) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(err);
+    }
+    if let Err(err) = std::fs::rename(&temp, path) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// One of Paragon's own files written with `text`, its folder made where there is none, logging any persistence error.
+pub fn write_file(path: &std::path::Path, text: &str) {
+    if let Err(err) = try_write_file(path, text) {
+        warn!("options: failed to write {}: {err}", path.display());
     }
 }
 
@@ -157,5 +192,33 @@ mod tests {
         // 5 is -15 dB (0x005B61B0).
         assert!((v.music - 10f32.powf(-0.75)).abs() < 1e-6);
         assert_eq!((v.effects, v.dialog), (0.0, 1.0));
+    }
+
+    #[test]
+    fn default_options_file_resolves_to_persistent_user_dir_and_propagates_write_errors() {
+        if paragon_assets::save::app_data_dir().is_some() {
+            let resolved = own_file(None).expect("persistent per-user options.ini path");
+            assert!(resolved.ends_with("options.ini"));
+            assert!(!resolved.starts_with(std::env::temp_dir()));
+        }
+
+        let dir = std::env::temp_dir().join(format!("paragon-options-err-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let blocker = dir.join("blocked");
+        std::fs::write(&blocker, b"file").unwrap();
+
+        let mut opts = options();
+        opts.set("GameOptions.DifficultyLevel", "3");
+        // Writing under a file-as-directory must return an error instead of silently succeeding.
+        let blocked_path = blocker.join("options.ini");
+        assert!(try_commit_to(&mut opts, Some(&blocked_path)).is_err());
+
+        // Writing to a valid path succeeds and persists the updated option.
+        let ok_path = dir.join("nested").join("options.ini");
+        assert_eq!(try_commit_to(&mut opts, Some(&ok_path)).unwrap(), ok_path);
+        let text = std::fs::read_to_string(&ok_path).unwrap();
+        assert!(text.contains("DifficultyLevel=3"), "got: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

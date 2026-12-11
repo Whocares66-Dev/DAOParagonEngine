@@ -315,6 +315,13 @@ fn a_load_is_asked_inside_its_kinds_slots() {
         Load { case: "a post-campaign load of slot 0", slot: 0, kind: 3, asked: Slot { slot: 0, kind: SaveKind::PostCampaign } },
         Load { case: "a post-campaign load of no slot", slot: -1, kind: 3, asked: Nothing },
         Load { case: "a kind above 3", slot: 0, kind: 9, asked: Nothing },
+        Load { case: "an original manual load", slot: 4, kind: 10, asked: Slot { slot: 4, kind: SaveKind::Manual } },
+        Load { case: "an original autoload", slot: 4, kind: 11, asked: Slot { slot: 4, kind: SaveKind::Auto } },
+        Load { case: "an original autoload out of range", slot: 5, kind: 11, asked: Nothing },
+        Load { case: "an original quick load", slot: 1, kind: 12, asked: Slot { slot: 1, kind: SaveKind::Quick } },
+        Load { case: "an original quick load of -1 does not resume", slot: -1, kind: 12, asked: Nothing },
+        Load { case: "an original post-campaign load", slot: 1, kind: 13, asked: Slot { slot: 1, kind: SaveKind::PostCampaign } },
+        Load { case: "a kind above 13", slot: 1, kind: 14, asked: Nothing },
     ];
     let w = world();
     for Load {

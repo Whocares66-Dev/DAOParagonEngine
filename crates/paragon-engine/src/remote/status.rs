@@ -4,6 +4,7 @@ use crate::conversation::cutscene::Cutscenes;
 use crate::conversation::dialogue::open_conversation::{Dialogue, RepliesHeld};
 use crate::remote::bad;
 use crate::remote::talk::cutscene_status;
+use crate::save::savegame::loading::{LoadOutcome, LoadRecord, LoadTracker};
 use crate::ui::loadscreen::LoadScreen;
 use crate::world::level::AreaToShow;
 use bevy::ecs::system::{SystemParam, SystemState};
@@ -20,15 +21,58 @@ use serde_json::{Value, json};
     reason = "a remote method's handler, registered with Bevy's remote plugin, answers a BrpResult whether or not it can fail"
 )]
 pub(super) fn status(In(_): In<Option<Value>>, world: &World, fields: StatusFields) -> BrpResult {
-    let loading = loading(paragon_core::world::World::from_ecs(world), fields.screen.as_deref());
+    let loading = loading(
+        paragon_core::world::World::from_ecs(world),
+        fields.screen.as_deref(),
+        fields.load.as_deref(),
+    );
     Ok(fields.answer(loading))
 }
 
-/// Whether a load is under way as a player sees it (#570): the engine's load mode, then the load screen until it is
-/// down (the area ready to draw and the movie's Outro ended), so a driver waiting on it goes on when a player could.
-/// The mode alone ends while the screen is still drawn.
-fn loading(world: &paragon_core::world::World, screen: Option<&LoadScreen>) -> bool {
-    crate::ui::loadscreen::load_mode(world) || screen.is_some_and(LoadScreen::shown)
+/// Whether a load is under way as a player sees it (#570): a queued or active save load, the engine's load mode,
+/// then the load screen until it is down (the area ready to draw and the movie's Outro ended), so a driver waiting
+/// on it goes on when a player could. The mode alone ends while the screen is still drawn.
+fn loading(world: &paragon_core::world::World, screen: Option<&LoadScreen>, tracker: Option<&LoadTracker>) -> bool {
+    tracker.is_some_and(LoadTracker::is_pending)
+        || crate::ui::loadscreen::load_mode(world)
+        || screen.is_some_and(LoadScreen::shown)
+}
+
+fn load_record_json(record: &LoadRecord) -> Value {
+    match &record.outcome {
+        LoadOutcome::Queued => json!({
+            "requestId": record.request_id,
+            "save": record.save,
+            "area": record.area,
+            "status": "queued",
+        }),
+        LoadOutcome::InProgress => json!({
+            "requestId": record.request_id,
+            "save": record.save,
+            "area": record.area,
+            "status": "in_progress",
+        }),
+        LoadOutcome::Loaded => json!({
+            "requestId": record.request_id,
+            "save": record.save,
+            "area": record.area,
+            "status": "loaded",
+        }),
+        LoadOutcome::Failed { error, code } => json!({
+            "requestId": record.request_id,
+            "save": record.save,
+            "area": record.area,
+            "status": "failed",
+            "error": error,
+            "errorCode": code,
+        }),
+        LoadOutcome::Interrupted => json!({
+            "requestId": record.request_id,
+            "save": record.save,
+            "area": record.area,
+            "status": "interrupted",
+        }),
+    }
 }
 
 #[derive(SystemParam)]
@@ -43,6 +87,7 @@ pub(super) struct StatusFields<'w, 's> {
     cutscenes: Res<'w, Cutscenes>,
     replies: Option<Res<'w, RepliesHeld>>,
     screen: Option<Res<'w, LoadScreen>>,
+    load: Option<Res<'w, LoadTracker>>,
     #[cfg(feature = "gui")]
     tree: Option<Res<'w, crate::ui::gui::SharedTree>>,
 }
@@ -60,10 +105,12 @@ impl StatusFields<'_, '_> {
         let interface_hidden = interface_hidden(self.tree.as_deref());
         #[cfg(not(feature = "gui"))]
         let interface_hidden: Option<bool> = None;
+        let load = self.load.as_deref().and_then(LoadTracker::latest).map(load_record_json);
         json!({
             "seconds": self.time.elapsed_secs_f64(), "paused": self.clock.paused(), "area": area,
             "conversation": self.dialogue.is_playing(), "gameMode": self.mode.mode() as i32,
-            "frozen": frozen, "cutscene": cutscene, "loading": loading, "interfaceHidden": interface_hidden
+            "frozen": frozen, "cutscene": cutscene, "loading": loading, "interfaceHidden": interface_hidden,
+            "load": load
         })
     }
 }
@@ -152,6 +199,7 @@ mod tests {
     #[test]
     fn the_status_is_loading_until_the_load_screen_is_down() {
         use super::loading;
+        use crate::save::savegame::loading::{LoadOutcome, LoadTracker};
         use crate::ui::loadscreen::LoadScreen;
         let mut world = bevy::prelude::World::new();
         paragon_core::world::World::install(&mut world);
@@ -159,6 +207,7 @@ mod tests {
             loading(
                 paragon_core::world::World::from_ecs(world),
                 world.get_resource::<LoadScreen>(),
+                world.get_resource::<LoadTracker>(),
             )
         };
         assert!(!is_loading(&world), "no load screen");
@@ -170,6 +219,17 @@ mod tests {
         assert!(is_loading(&world), "its Outro playing");
         world.resource_mut::<LoadScreen>().up = false;
         assert!(!is_loading(&world), "the screen down");
+
+        // Even before GameMode::Loading is entered, a queued LoadTracker request reports loading=true.
+        world.init_resource::<LoadTracker>();
+        let id = world
+            .resource_mut::<LoadTracker>()
+            .queue("Hero/Slot_1".into(), "lot100ar_lothering".into());
+        assert!(is_loading(&world), "queued remote load");
+        world
+            .resource_mut::<LoadTracker>()
+            .finish(Some(id), LoadOutcome::Loaded);
+        assert!(!is_loading(&world), "completed remote load");
     }
 
     /// The status says the main interface is up until the interface key takes it down, and down after (the constructor

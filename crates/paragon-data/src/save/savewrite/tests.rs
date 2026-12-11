@@ -184,7 +184,7 @@ fn write_with(
         characters: Some(characters),
         replace,
         hero_folder,
-        objects: None,
+        ..Target::default()
     };
     write_slot(hero_save(), None, Some("Slot_1"), name, &|_| false, meta, &target)
 }
@@ -541,4 +541,192 @@ fn save_to_struct_0x007c2970_writes_each_field() {
         set(&mut s);
         assert!(check(&sound_back(s)), "{case}");
     }
+}
+
+#[test]
+fn auto_slot_allocation_respects_mixed_case_slot_and_enforces_create_only() {
+    let dir = scratch("mixed-case-slot");
+    let saves = dir.join("TestHero").join("Saves");
+    let lower = saves.join("slot_1");
+    std::fs::create_dir_all(&lower).unwrap();
+    std::fs::write(lower.join("original.das"), b"keep-me").unwrap();
+
+    // Even when `replace` is true, an auto-allocated (`slot: None`) save must pick Slot_2 and never overwrite `slot_1`.
+    let target = Target {
+        characters: Some(&dir),
+        replace: true,
+        hero_folder: Some("TestHero"),
+        ..Target::default()
+    };
+    let made = write_slot(
+        hero_save(),
+        None,
+        None,
+        "AutoAlloc",
+        &|_| false,
+        Meta::default(),
+        &target,
+    )
+    .unwrap();
+    assert_eq!(made.slot, "Slot_2");
+    assert_eq!(std::fs::read(lower.join("original.das")).unwrap(), b"keep-me");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn concurrent_create_only_and_auto_allocated_writes_do_not_collide_or_overwrite() {
+    use std::sync::{Arc, Barrier};
+
+    // 1. Concurrent auto-allocated saves must land in distinct slots without clobbering staging dirs.
+    let dir = scratch("concurrent-auto");
+    let barrier = Arc::new(Barrier::new(4));
+    let mut handles = Vec::new();
+    for i in 0..4 {
+        let dir = dir.clone();
+        let barrier = barrier.clone();
+        handles.push(std::thread::spawn(move || {
+            barrier.wait();
+            let target = Target {
+                characters: Some(&dir),
+                replace: false,
+                hero_folder: Some("TestHero"),
+                ..Target::default()
+            };
+            write_slot(
+                hero_save(),
+                None,
+                None,
+                &format!("Save{i}"),
+                &|_| false,
+                Meta::default(),
+                &target,
+            )
+            .map(|m| m.slot)
+        }));
+    }
+    let mut slots: Vec<String> = handles.into_iter().map(|h| h.join().unwrap().unwrap()).collect();
+    slots.sort();
+    assert_eq!(slots, ["Slot_1", "Slot_2", "Slot_3", "Slot_4"]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // 2. Concurrent explicit create-only writes to the same slot must let exactly one succeed.
+    let dir = scratch("concurrent-create-only");
+    let barrier = Arc::new(Barrier::new(4));
+    let mut handles = Vec::new();
+    for i in 0..4 {
+        let dir = dir.clone();
+        let barrier = barrier.clone();
+        handles.push(std::thread::spawn(move || {
+            barrier.wait();
+            let target = Target {
+                characters: Some(&dir),
+                replace: false,
+                hero_folder: Some("TestHero"),
+                ..Target::default()
+            };
+            write_slot(
+                hero_save(),
+                None,
+                Some("Slot_1"),
+                &format!("Winner{i}"),
+                &|_| false,
+                Meta::default(),
+                &target,
+            )
+        }));
+    }
+    let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    let successes: Vec<_> = results.into_iter().filter_map(Result::ok).collect();
+    assert_eq!(successes.len(), 1, "exactly one create-only writer may publish Slot_1");
+    assert!(successes[0].das.is_file(), "winner's .das remains intact");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn interrupted_overwrite_recovers_backup_before_allocation_or_retry() {
+    let dir = scratch("interrupted-recovery");
+    let saves = dir.join("TestHero").join("Saves");
+
+    // Simulate a crash right after moving Slot_1 into `.staging/backup.Slot_1` and before publishing the new copy.
+    let backup = saves.join(".staging").join("backup.Slot_1");
+    std::fs::create_dir_all(&backup).unwrap();
+    std::fs::write(backup.join("Good.das"), b"precious-save").unwrap();
+
+    // An auto-allocated write must first restore Slot_1 from backup and allocate Slot_2 — never deleting the backup!
+    let target = Target {
+        characters: Some(&dir),
+        replace: false,
+        hero_folder: Some("TestHero"),
+        ..Target::default()
+    };
+    let made = write_slot(hero_save(), None, None, "Retry", &|_| false, Meta::default(), &target).unwrap();
+    assert_eq!(made.slot, "Slot_2");
+    assert_eq!(
+        std::fs::read(saves.join("Slot_1").join("Good.das")).unwrap(),
+        b"precious-save",
+        "interrupted backup was restored before slot allocation"
+    );
+
+    // Also verify legacy `<slot>.old` recovery and `<slot>.new` cleanup.
+    let legacy_old = saves.join("Slot_3.old");
+    let legacy_new = saves.join("Slot_3.new");
+    std::fs::create_dir_all(&legacy_old).unwrap();
+    std::fs::write(legacy_old.join("Legacy.das"), b"legacy-good").unwrap();
+    std::fs::create_dir_all(&legacy_new).unwrap();
+    std::fs::write(legacy_new.join("Partial.das"), b"partial").unwrap();
+
+    super::recover_saves_dir(&saves);
+    assert_eq!(
+        std::fs::read(saves.join("Slot_3").join("Legacy.das")).unwrap(),
+        b"legacy-good"
+    );
+    assert!(!legacy_old.exists());
+    assert!(!legacy_new.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cosave_sidecar_is_staged_and_replaced_atomically_with_slot() {
+    let dir = scratch("atomic-cosave");
+    let payload = br#"{"turn_based":{"mode":"tactical"}}"#;
+    let target = Target {
+        characters: Some(&dir),
+        replace: true,
+        hero_folder: Some("TestHero"),
+        cosave: Some(payload),
+        ..Target::default()
+    };
+    let made = write_slot(
+        hero_save(),
+        None,
+        Some("Slot_1"),
+        "Camp",
+        &|_| false,
+        Meta::default(),
+        &target,
+    )
+    .unwrap();
+    let sidecar = made.folder.join("Camp.das.cosave.json");
+    assert_eq!(std::fs::read(&sidecar).unwrap(), payload);
+
+    // Overwriting the slot with no mod cosave atomically removes any stale sidecar.
+    let target_empty = Target {
+        characters: Some(&dir),
+        replace: true,
+        hero_folder: Some("TestHero"),
+        cosave: None,
+        ..Target::default()
+    };
+    let made2 = write_slot(
+        hero_save(),
+        None,
+        Some("Slot_1"),
+        "Camp",
+        &|_| false,
+        Meta::default(),
+        &target_empty,
+    )
+    .unwrap();
+    assert!(!made2.folder.join("Camp.das.cosave.json").exists());
+    let _ = std::fs::remove_dir_all(&dir);
 }

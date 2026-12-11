@@ -27,6 +27,7 @@ impl Popup {
     /// 0x005DA3CF).
     pub fn text(&self, string: &str) -> String {
         match &self.argument {
+            Some(argument) if self.message == 0 && string.is_empty() => argument.clone(),
             Some(argument) => string.replacen("%ls", argument, 1),
             None => string.to_owned(),
         }

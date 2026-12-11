@@ -245,3 +245,38 @@ fn each_kind_of_save_has_its_folders_prefix_and_its_picture() {
         assert_eq!(kind.takes_picture(), picture, "{kind:?}");
     }
 }
+
+#[test]
+fn a_failed_save_unpauses_finishes_loading_records_outcome_and_alerts_the_player() {
+    use crate::gui::FloatyRequest;
+    use crate::save::worker::SaveOutcome;
+
+    let mut w = world();
+    let asked = ask(&mut w, SaveKind::Manual, 3, 1).expect("begun");
+    w.ask_save(asked);
+    update(&mut w, 1.0);
+    assert!(w.paused());
+    assert!(w.save_marks().writing());
+
+    let outcome = SaveOutcome::Failed {
+        slot: "Slot_3".into(),
+        error: "permission denied".into(),
+    };
+    w.finish_save_with(outcome.clone());
+
+    assert!(!w.paused(), "game unpaused after save failure");
+    assert!(!w.save_marks().writing(), "writing mark cleared");
+    assert!(w.interface().loading.is_finished(), "loading mode finished");
+    assert_eq!(w.loading_mode().last_save(), Some(&outcome));
+
+    let alerts = &w.interface().floaties;
+    assert!(
+        alerts.iter().any(|req| matches!(
+            req,
+            FloatyRequest::Status { text, .. } if text.contains("Slot_3") && text.contains("permission denied")
+        )),
+        "expected visible failure alert naming Slot_3, got {alerts:?}"
+    );
+    update(&mut w, 2.0);
+    assert_eq!(w.game_mode_controller().mode(), GameMode::Explore);
+}

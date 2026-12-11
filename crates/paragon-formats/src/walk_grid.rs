@@ -220,6 +220,20 @@ impl Grid {
     }
 }
 
+/// A level layout's walk grid. Returns `Ok(None)` for a valid GFF4 layout that legitimately has no walk grid
+/// (such as cinematic-only layouts like `den510c`), and `Err` for corrupt or non-GFF4 bytes.
+pub fn read_optional(arl: &[u8]) -> Result<Option<Grid>, ReadError> {
+    let file = gff4::File::parse(arl)?;
+    let Some(area) = file
+        .root()
+        .and_then(|r| r.child(PATHFIND_EXPORT))
+        .and_then(|p| p.child(GRID_AREA))
+    else {
+        return Ok(None);
+    };
+    Ok(Some(Grid::of(&area)))
+}
+
 /// A level layout's walk grid. An error for bytes that are no GFF4 and for a layout with no grid (den510c has none).
 pub fn read(arl: &[u8]) -> Result<Grid, ReadError> {
     let file = gff4::File::parse(arl)?;

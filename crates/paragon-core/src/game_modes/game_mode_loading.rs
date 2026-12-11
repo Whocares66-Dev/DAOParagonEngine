@@ -24,7 +24,7 @@
 use crate::gui::GameMode;
 use crate::gui::mode_effects::LoadKind;
 use crate::save::ask::SaveAsked;
-use crate::save::worker::SaveWorker;
+use crate::save::worker::{SaveOutcome, SaveWorker};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 
@@ -98,12 +98,18 @@ impl LoadingRequest {
 pub struct GameModeLoading {
     arrival: Option<ArrivalPoint>,
     save: Option<SaveWorker>,
+    last_save: Option<SaveOutcome>,
 }
 
 impl GameModeLoading {
     /// The accepted area transition arrival point, if any.
     pub fn arrival(&self) -> Option<&ArrivalPoint> {
         self.arrival.as_ref()
+    }
+
+    /// The explicit outcome of the most recent completed save worker, if any.
+    pub fn last_save(&self) -> Option<&SaveOutcome> {
+        self.last_save.as_ref()
     }
 }
 
@@ -241,6 +247,22 @@ impl World {
     /// `SetPaused(0, 0)` of `GameModeLoading::Worker` 0x006C6520, before its `SetLoadKind(1)`), the worker let go and
     /// the game handed back.
     pub fn finish_save(&mut self) {
+        self.finish_save_with(SaveOutcome::Saved);
+    }
+
+    /// Finishes the active save worker with an explicit [`SaveOutcome`].
+    ///
+    /// On failure, the loading mode still unpauses and finishes cleanly so the player is never soft-locked,
+    /// records the failure on [`GameModeLoading::last_save`], and emits a visible HUD status alert naming the
+    /// affected slot.
+    pub fn finish_save_with(&mut self, outcome: SaveOutcome) {
+        if let SaveOutcome::Failed { slot, error } = &outcome {
+            self.interface_mut().floaties.push(crate::gui::FloatyRequest::Status {
+                text: format!("Failed to save ({slot}): {error}"),
+                colour: 0x00FF_4444,
+            });
+        }
+        self.loading_mode_mut().last_save = Some(outcome);
         if let Some(worker) = self.loading_mode_mut().save.take() {
             self.set_paused(false);
             worker.finish(self);

@@ -24,9 +24,22 @@ fn clock() -> Clock {
     Clock::new(move || start.elapsed().as_secs_f64())
 }
 
+/// Reads the walk grid of a level's layout (`<level>.arl`), distinguishing a legitimate gridless cinematic
+/// layout (`Ok(None)`, e.g. `den510c`) from a corrupt or unreadable `.arl` (`Err`).
+pub fn read_optional(arl: &[u8]) -> paragon_assets::Result<Option<WalkGrid>> {
+    let Some(grid) = paragon_assets::Grid::parse_optional(arl)? else {
+        return Ok(None);
+    };
+    Ok(Some(from_assets_grid(grid)))
+}
+
 /// The grid of a level's layout (`<level>.arl`), read by DAOLib's `navigation::GridOf`.
 pub fn read(arl: &[u8]) -> paragon_assets::Result<WalkGrid> {
     let grid = paragon_assets::Grid::parse(arl)?;
+    Ok(from_assets_grid(grid))
+}
+
+fn from_assets_grid(grid: paragon_assets::Grid) -> WalkGrid {
     let [x, y, z] = grid.base;
     let levels = grid
         .levels
@@ -53,7 +66,7 @@ pub fn read(arl: &[u8]) -> paragon_assets::Result<WalkGrid> {
                 .collect(),
         })
         .collect();
-    Ok(WalkGrid::new(Grid {
+    WalkGrid::new(Grid {
         columns: grid.columns,
         rows: grid.rows,
         cell_size: grid.cell_size,
@@ -68,7 +81,7 @@ pub fn read(arl: &[u8]) -> paragon_assets::Result<WalkGrid> {
         light_subsets: grid.light_subsets,
         levels,
     })
-    .with_clock(clock()))
+    .with_clock(clock())
 }
 
 /// The physics scene the grid's searches ask ([`Scene`]): the area's scene where its static physics is in it

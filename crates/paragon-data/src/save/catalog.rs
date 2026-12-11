@@ -2,9 +2,11 @@
 use crate::tables::Tables;
 use crate::talk_tables::Talks;
 use paragon_core::game::abilities::gate::CURRENT_CLASS;
-use paragon_core::gui::panels::saves::{hero_folders, kind_word, newest_first, original_folder};
+use paragon_core::gui::panels::saves::{hero_folders, kind_word, newest_first, original_folder, slot_prefix};
 use paragon_core::gui::tree::{HeroEntry, SaveEntry};
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use tracing::warn;
 
 const NEW_SAVE_NAME: u32 = 0x52172;
 
@@ -15,20 +17,79 @@ fn list_name(talks: &Talks, kind: i32, slot: i32, save_name: &str, area: &str, f
     paragon_core::gui::panels::saves::list_name(&word, slot, save_name, area, fallback)
 }
 
+fn is_single_folder_name(name: &str) -> bool {
+    let mut components = Path::new(name).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(_)), None)
+    )
+}
+
+/// Ranking key used to break ties when two save folders inside the same hero directory parse to the same
+/// `(kind, slot)` pair (the Scaleform save/load screen addresses saves solely by `(slot, kind)`).
+///
+/// Higher rank wins: canonical folder name (`Slot_3` over `Slot_3 - Copy`) > exact canonical case (`Slot_3`
+/// over `slot_3`) > newer timestamp > deterministic folder name order.
+fn disambiguation_rank(folder_name: &str, engine_kind: i32, slot: i32, modified: u64) -> (bool, bool, u64, String) {
+    let canonical = format!("{}{slot}", slot_prefix(engine_kind));
+    let exact_canonical = folder_name == canonical;
+    let ci_canonical = folder_name.eq_ignore_ascii_case(&canonical);
+    (ci_canonical, exact_canonical, modified, folder_name.to_owned())
+}
+
+/// Deduplicates entries that map to the same `(kind, slot)` pair so every row in the save/load UI resolves
+/// unambiguously to a single folder on disk.
+fn deduplicate_entries(entries: Vec<(SaveEntry, String)>) -> Vec<SaveEntry> {
+    let mut best: HashMap<(i32, i32), (SaveEntry, String, (bool, bool, u64, String))> = HashMap::new();
+    for (entry, folder_name) in entries {
+        let engine_kind = if entry.own { entry.kind } else { entry.kind - 10 };
+        let rank = disambiguation_rank(&folder_name, engine_kind, entry.slot, entry.at);
+        let key = (entry.kind, entry.slot);
+        match best.get(&key) {
+            Some((_, prev_folder, prev_rank)) if *prev_rank >= rank => {
+                warn!(
+                    "save catalog: suppressing ambiguous folder {folder_name:?} (kind {}, slot {}); keeping {prev_folder:?}",
+                    entry.kind, entry.slot
+                );
+            }
+            Some((_, prev_folder, _)) => {
+                warn!(
+                    "save catalog: suppressing ambiguous folder {prev_folder:?} (kind {}, slot {}); preferring {folder_name:?}",
+                    entry.kind, entry.slot
+                );
+                best.insert(key, (entry, folder_name, rank));
+            }
+            None => {
+                best.insert(key, (entry, folder_name, rank));
+            }
+        }
+    }
+    let mut out: Vec<SaveEntry> = best.into_values().map(|(e, _, _)| e).collect();
+    newest_first(&mut out);
+    out
+}
+
 /// A character's `.das` saves: those of the player's profile (read-only: can be loaded, never written or deleted)
 /// and Paragon's own in its saves folder (`own_characters_dir`), which can be written, overwritten, and deleted.
 /// The four kinds' folders the proxy lists (0x006D1160 → 0x006D0A50 for kinds 0 to 3); a profile's have a kind of 10
 /// more than the engine's, an own save the engine's, and a load name with `own:` before it.
 fn original_saves(install: &paragon_assets::Index, hero: &str, talks: &Talks) -> Vec<SaveEntry> {
+    if !is_single_folder_name(hero) {
+        return Vec::new();
+    }
     let dates = super::datetime::dates(install, talks);
-    let mut out = Vec::new();
+    let mut candidates = Vec::new();
     let own_root = paragon_assets::save::own_characters_dir();
     let roots = paragon_assets::save::characters_dir()
         .into_iter()
         .map(|c| (c, false))
         .chain([(own_root, true)]);
     for (characters, own) in roots {
-        let Ok(dir) = std::fs::read_dir(characters.join(hero).join("Saves")) else {
+        let saves_dir = characters.join(hero).join("Saves");
+        if own {
+            super::savewrite::recover_saves_dir(&saves_dir);
+        }
+        let Ok(dir) = std::fs::read_dir(&saves_dir) else {
             continue;
         };
         for folder in dir.filter_map(Result::ok) {
@@ -60,7 +121,7 @@ fn original_saves(install: &paragon_assets::Index, hero: &str, talks: &Talks) ->
                 // 0x006CF6ED).
                 das.file_name().and_then(|f| f.to_str()).unwrap_or(&name),
             );
-            out.push(SaveEntry {
+            let entry = SaveEntry {
                 name: label,
                 slot: number,
                 kind,
@@ -85,11 +146,11 @@ fn original_saves(install: &paragon_assets::Index, hero: &str, talks: &Talks) ->
                 hero: hero.to_owned(),
                 own,
                 at: modified,
-            });
+            };
+            candidates.push((entry, name));
         }
     }
-    newest_first(&mut out);
-    out
+    deduplicate_entries(candidates)
 }
 
 /// The player's characters: those of the profile and those in Paragon's own characters folder, each with its newest
@@ -205,10 +266,9 @@ fn save_folder(e: &SaveEntry) -> Option<(i32, &str)> {
 
 /// A character's saves, own and original, newest first (`all`: of every kind, as the load screens list them; the save
 /// screen lists the manual saves alone, kind 0, 0x006D1160, and of those the own ones, the only ones it can write
-/// over).
-fn saves_of(install: &paragon_assets::Index, hero: &str, all: bool, talks: &Talks) -> Vec<SaveEntry> {
-    let hero = paragon_core::gui::panels::saves::hero_folder(hero);
-    original_saves(install, &hero, talks)
+/// over). `hero_folder` is the actual directory name under `Characters/` (never reconstructed from a display name).
+fn saves_of(install: &paragon_assets::Index, hero_folder: &str, all: bool, talks: &Talks) -> Vec<SaveEntry> {
+    original_saves(install, hero_folder, talks)
         .into_iter()
         .filter(|e| if e.own { all || e.kind == 0 } else { all })
         .collect()
@@ -248,22 +308,40 @@ pub fn list_saves(
     );
 }
 
+/// Parses a Dragon Age `LastPlayedGame` file path (using either `/` or `\` separators, independent of the host OS),
+/// extracting `<character>/<slot>` from `...\<character>\Saves\<slot>\<file.das>`.
+pub fn parse_last_played_path(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_matches('"');
+    let parts: Vec<&str> = trimmed.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
+    if parts.len() < 4 {
+        return None;
+    }
+    let slot = parts[parts.len() - 2];
+    let saves_segment = parts[parts.len() - 3];
+    let character = parts[parts.len() - 4];
+    if !saves_segment.eq_ignore_ascii_case("Saves")
+        || matches!(character, "." | "..")
+        || matches!(slot, "." | "..")
+        || character.ends_with(':')
+    {
+        return None;
+    }
+    Some(format!("{character}/{slot}"))
+}
+
 /// The last game played: Paragon's own, else the game's LastPlayedGame (a savegame.das path,
 /// `...\Characters\<character>\Saves\<slot>\savegame.das`) as a load name.
 pub fn last_played(original: impl FnOnce() -> Option<String>) -> Option<String> {
-    if let Ok(own) = std::fs::read_to_string(super::capture::save_slots::last_played_file())
+    last_played_from(&super::capture::save_slots::last_played_file(), original)
+}
+
+fn last_played_from(own_file: &Path, original: impl FnOnce() -> Option<String>) -> Option<String> {
+    if let Ok(own) = std::fs::read_to_string(own_file)
         && !own.trim().is_empty()
     {
         return Some(own.trim().to_owned());
     }
-    let path = PathBuf::from(original()?);
-    let slot = path.parent()?;
-    let character = slot.parent()?.parent()?;
-    Some(format!(
-        "{}/{}",
-        character.file_name()?.to_string_lossy(),
-        slot.file_name()?.to_string_lossy()
-    ))
+    parse_last_played_path(&original()?)
 }
 
 /// Whether a load name's save can be opened (`FindResumePath` 0x006CC8C0 tests the remembered path, and the list's head
@@ -305,29 +383,27 @@ pub fn write_picture_to(path: &std::path::Path, picture: Option<Vec<u8>>) {
     }
 }
 
-/// The creature being played as `ChooseHero` (0x006CBF10) reads it: its own name (0x006CC001) and its folder.
-///
-/// Left: the folder is the engine's folder name made from the name ([`paragon_core::gui::panels::saves::hero_folder`]),
-/// not the save game's own string (`g_clientExoApp` +0x14C, +0x18, read at 0x006CC032), which differs where the name
-/// was taken and a number follows it (`MakeNewHeroFolderName` 0x00645A60). [`list_saves`] finds a hero's saves by that
-/// cleaned name, so the saves listed are the hero's all the same.
-fn party_hero(world: &paragon_core::world::World) -> paragon_core::gui::views::PartyHero {
+/// The creature being played as `ChooseHero` (0x006CBF10) reads it: its own display name (0x006CC001) and the
+/// running game's actual assigned hero folder (`g_clientExoApp` +0x14C, +0x18, read at 0x006CC032; empty for a new
+/// game that has not yet been saved so it never enumerates another hero with the same display name).
+fn party_hero(world: &paragon_core::world::World, hero_folder: Option<&str>) -> paragon_core::gui::views::PartyHero {
     let name = world
         .get(world.hero())
         .map_or_default(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()));
     paragon_core::gui::views::PartyHero {
-        folder: paragon_core::gui::panels::saves::hero_folder(&name),
+        folder: hero_folder.unwrap_or_default().to_owned(),
         name,
     }
 }
 
 /// The hero `ChooseHero` takes where a game is played: the party and its hero object exist (0x006CBFD9, 0x006CBFF2),
-/// and then its folder name is chosen over the list's first.
+/// and then its assigned folder identity (`hero_folder`) is chosen over the list's first.
 pub fn playing_hero(
     t: &paragon_core::gui::tree::Tree,
     world: &paragon_core::world::World,
+    hero_folder: Option<&str>,
 ) -> Option<paragon_core::gui::views::PartyHero> {
-    (t.front_end != 0 && world.get(world.hero()).is_some()).then(|| party_hero(world))
+    (t.front_end != 0 && world.get(world.hero()).is_some()).then(|| party_hero(world, hero_folder))
 }
 
 /// The party hero's class, which the New Save entry takes (0 where the hero is not a member).
@@ -463,5 +539,85 @@ mod tests {
         drop(writer);
         assert!(can_open_for_read(&file));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_last_played_path_handles_windows_and_unix_separators() {
+        assert_eq!(
+            parse_last_played_path(
+                r"C:\Users\Alice\Documents\BioWare\Dragon Age\Characters\Lyna 1\Saves\Slot_4\savegame.das"
+            ),
+            Some("Lyna 1/Slot_4".into())
+        );
+        assert_eq!(
+            parse_last_played_path(r#"  "\\server\share\Characters\Hero\Saves\AutoSave_2\savegame.das"  "#),
+            Some("Hero/AutoSave_2".into())
+        );
+        assert_eq!(
+            parse_last_played_path(
+                "/Users/alice/Documents/BioWare/Dragon Age/Characters/Lyna/Saves/QuickSave_1/savegame.das"
+            ),
+            Some("Lyna/QuickSave_1".into())
+        );
+        assert_eq!(
+            parse_last_played_path(r"Characters\Lyna/Saves\Slot_1/savegame.das"),
+            Some("Lyna/Slot_1".into())
+        );
+        assert_eq!(parse_last_played_path(r"C:\Saves\Slot_1\savegame.das"), None);
+        assert_eq!(parse_last_played_path("savegame.das"), None);
+        assert_eq!(parse_last_played_path(""), None);
+    }
+
+    #[test]
+    fn playing_hero_uses_assigned_folder_identity_not_display_name() {
+        let mut world = paragon_core::world::World::default();
+        let hero_id = world.hero();
+        if let Some(hero) = world.get_mut(hero_id) {
+            hero.name.text = Some("Lyna".into());
+        }
+        let tree = paragon_core::gui::tree::Tree {
+            front_end: 2,
+            ..Default::default()
+        };
+        let second = playing_hero(&tree, &world, Some("Lyna1")).expect("playing");
+        assert_eq!(second.name, "Lyna");
+        assert_eq!(second.folder, "Lyna1");
+
+        // Brand-new unsaved hero must have an empty folder so it does not enumerate another "Lyna"'s saves.
+        let fresh = playing_hero(&tree, &world, None).expect("playing");
+        assert_eq!(fresh.name, "Lyna");
+        assert_eq!(fresh.folder, "");
+    }
+
+    #[test]
+    fn deduplicate_entries_prefers_canonical_folder_and_keeps_own_and_original_distinct() {
+        let mk = |folder: &str, kind: i32, slot: i32, own: bool, at: u64| {
+            let load = if own {
+                format!("own:Hero/{folder}")
+            } else {
+                format!("Hero/{folder}")
+            };
+            (
+                SaveEntry {
+                    name: folder.to_owned(),
+                    slot,
+                    kind,
+                    load,
+                    hero: "Hero".into(),
+                    own,
+                    at,
+                    ..Default::default()
+                },
+                folder.to_owned(),
+            )
+        };
+        let deduped = deduplicate_entries(vec![
+            mk("Slot_3 - Copy", 0, 3, true, 999),
+            mk("Slot_3", 0, 3, true, 100),
+            mk("Slot_3", 10, 3, false, 50),
+            mk("Slot_4 - Copy", 0, 4, true, 200),
+        ]);
+        let loads: Vec<&str> = deduped.iter().map(|e| e.load.as_str()).collect();
+        assert_eq!(loads, ["own:Hero/Slot_4 - Copy", "own:Hero/Slot_3", "Hero/Slot_3"]);
     }
 }

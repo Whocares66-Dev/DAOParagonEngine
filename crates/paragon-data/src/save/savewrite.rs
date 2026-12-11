@@ -20,4 +20,4 @@ mod tests;
 
 pub use model::quirks;
 pub(crate) use model::with_areas;
-pub use slot::{Made, Target, make_new_hero_folder_name, write_slot};
+pub use slot::{Made, Target, make_new_hero_folder_name, recover_saves_dir, write_slot};

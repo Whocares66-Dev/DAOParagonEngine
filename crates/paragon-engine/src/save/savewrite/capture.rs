@@ -23,17 +23,41 @@ pub(super) fn loaded_name(world: &World) -> Option<&str> {
         .map(|l| l.name.as_str())
 }
 
+/// The running game's assigned hero folder name, if any: `HeroFolder` once assigned (by saving or hero import),
+/// else derived from `LoadedGame.name`, else `None` for a new unsaved game.
+pub fn current_hero_folder(world: &World) -> Option<String> {
+    if let Some(folder) = world.get_resource::<HeroFolder>().and_then(|f| f.0.as_ref()) {
+        return Some(folder.clone());
+    }
+    loaded_name(world).and_then(|name| {
+        let name = name.strip_prefix("own:").unwrap_or(name);
+        name.split_once(['/', '\\']).map(|(character, _)| character.to_owned())
+    })
+}
+
 /// The running game saved as Paragon's own `.das` save into [`paragon_assets::save::own_characters_dir`]: the
 /// engine's slot folder for the stem `file` ([`slot_folder_of`]: `Slot_<n>`, `AutoSave_<n>`, `QuickSave_<n>`),
-/// written over if it is there, with its `.das.met`. Laid over the `.das` the game was loaded from if present;
-/// else over core's blank. `save_kind`: the proxy's kind of the save, whatever the mode (`capture_saving`).
+/// written over if it is there, with its `.das.met` and any mod co-save staged atomically. Laid over the `.das`
+/// the game was loaded from if present; else over core's blank. `save_kind`: the proxy's kind of the save, whatever
+/// the mode (`capture_saving`).
 pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Result<Made, String> {
+    save_own_with_screenshot(world, file, name, save_kind, None)
+}
+
+/// [`save_own`] with an optional `screen.dds` thumbnail staged atomically inside the save transaction.
+pub fn save_own_with_screenshot(
+    world: &mut World,
+    file: &str,
+    name: &str,
+    save_kind: i32,
+    screenshot: Option<&[u8]>,
+) -> Result<Made, String> {
     let slot = slot_folder_of(file).ok_or_else(|| format!("{file}: not a slot's name"))?;
-    save_own_slot(world, Some(&slot), name, save_kind, true)
+    save_own_slot_inner(world, Some(&slot), name, save_kind, true, screenshot)
 }
 
 /// The running game saved as Paragon's own `.das` save into [`paragon_assets::save::own_characters_dir`], into
-/// `slot` (or the next free manual slot when `None`).
+/// `slot` (or the next free manual slot when `None`, always with create-only publication).
 pub fn save_own_slot(
     world: &mut World,
     slot: Option<&str>,
@@ -41,20 +65,30 @@ pub fn save_own_slot(
     save_kind: i32,
     replace: bool,
 ) -> Result<Made, String> {
+    save_own_slot_inner(world, slot, name, save_kind, replace, None)
+}
+
+fn save_own_slot_inner(
+    world: &mut World,
+    slot: Option<&str>,
+    name: &str,
+    save_kind: i32,
+    replace: bool,
+    screenshot: Option<&[u8]>,
+) -> Result<Made, String> {
     world.init_resource::<HeroFolder>();
     let (mut save, _) = crate::save::capture::save_slots::capture_saving(world, save_kind)?;
     let meta = prepare(world, &mut save);
-    let root = paragon_assets::save::own_characters_dir();
+    let saves_dir = crate::settings::Settings::in_world(world).saves_dir.clone();
+    let root = saves_dir
+        .as_ref()
+        .map_or_else(paragon_assets::save::own_characters_dir, |d| d.join("Characters"));
     // CreateSlotFolder (0x006460E0) assigns a name before the write, and the game keeps it even if the write fails.
     if world.resource::<HeroFolder>().0.is_none() {
-        let folder = loaded_name(world)
-            .and_then(|name| {
-                let name = name.strip_prefix("own:").unwrap_or(name);
-                name.split_once(['/', '\\']).map(|(character, _)| character)
-            })
-            .map_or_else(|| make_new_hero_folder_name(&root, &meta.character), str::to_owned);
+        let folder = current_hero_folder(world).unwrap_or_else(|| make_new_hero_folder_name(&root, &meta.character));
         world.resource_mut::<HeroFolder>().0 = Some(folder);
     }
+    let cosave = crate::mods::cosave::encode_cosave(world);
     let script = RulesWorld::from_ecs(world);
     let deactivating = |id: u32| script.activity(id).is_some_and(|o| o.deactivating);
     let target = Target {
@@ -62,8 +96,18 @@ pub fn save_own_slot(
         replace,
         hero_folder: world.resource::<HeroFolder>().0.as_deref(),
         objects: Some(script),
+        cosave: cosave.as_deref().map(str::as_bytes),
+        screenshot,
     };
     let made = write_slot(save, loaded_base(world), slot, name, &deactivating, meta, &target)?;
-    crate::save::capture::save_slots::remember_played(&format!("own:{}/{}", made.character, made.slot));
+    let load_name = format!("own:{}/{}", made.character, made.slot);
+    if let Some(dir) = saves_dir {
+        let last_played = dir.join("last_played");
+        if let Err(e) = crate::save::capture::save_slots::set_last_played_game(&last_played, &load_name) {
+            bevy::log::warn!("last played: {e}");
+        }
+    } else {
+        crate::save::capture::save_slots::remember_played(&load_name);
+    }
     Ok(made)
 }

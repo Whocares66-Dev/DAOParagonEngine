@@ -7,7 +7,7 @@ use crate::scripting::install_data::{InstallData, as_data};
 use bevy::prelude::*;
 use paragon_assets::save::Save;
 use paragon_core::gui::Interface;
-use paragon_core::gui::panels::saves::{autosave_name, autosave_slot_of, hero_folder, post_campaign_name, slot_prefix};
+use paragon_core::gui::panels::saves::{autosave_name, autosave_slot_of, post_campaign_name, slot_prefix};
 use paragon_core::world::World as RulesWorld;
 pub use paragon_data::save::capture::save_slots::{last_played_file, set_last_played_game};
 
@@ -144,12 +144,13 @@ pub fn autosave(world: &mut World) {
     {
         return;
     }
-    let character = hero_folder(save_character(world));
+    let character = crate::save::savewrite::current_hero_folder(world);
     // The proxy's +0x7C as its listing leaves it (0x006D0A50).
     let kind = paragon_core::save::ask::SaveKind::Auto.number();
     let prefix = slot_prefix(kind);
     let slot = autosave_slot_of(|slot| {
-        let file = paragon_assets::save::find_save(&format!("own:{character}/{prefix}{slot}"))?;
+        let folder = character.as_deref()?;
+        let file = paragon_assets::save::find_save(&format!("own:{folder}/{prefix}{slot}"))?;
         std::fs::metadata(file).and_then(|m| m.modified()).ok()
     });
     crate::save::saving::ask_with_file(

@@ -1,8 +1,109 @@
 use super::{quirks, with_areas};
-use paragon_assets::save::{Meta, Save, find_save};
+use paragon_assets::save::{Meta, Save, find_save, slot_file};
 use paragon_core::gui::Interface;
 use paragon_core::gui::panels::saves::{hero_folder, save_file_stem};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
+
+/// Hidden subdirectory inside a character's `Saves` directory holding private staging and overwrite
+/// backups outside the catalog namespace (`.`-prefixed names never match any save slot prefix).
+const STAGING_DIR: &str = ".staging";
+const BACKUP_PREFIX: &str = "backup.";
+
+static SAVES_LOCKS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static STAGE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn saves_lock(saves: &Path) -> Arc<Mutex<()>> {
+    let key = std::fs::canonicalize(saves).unwrap_or_else(|_| saves.to_path_buf());
+    let key = if cfg!(any(windows, target_os = "macos")) {
+        PathBuf::from(key.to_string_lossy().to_lowercase())
+    } else {
+        key
+    };
+    let mut map = SAVES_LOCKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    map.entry(key).or_insert_with(|| Arc::new(Mutex::new(()))).clone()
+}
+
+fn is_valid_slot_name(slot: &str) -> bool {
+    !slot.is_empty() && slot.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Finds an existing slot directory in `saves` matching `slot` (exact or ASCII case-insensitive),
+/// returning its actual on-disk path.
+fn find_existing_slot(saves: &Path, slot: &str) -> Option<PathBuf> {
+    let exact = saves.join(slot);
+    if exact.exists() {
+        return Some(exact);
+    }
+    std::fs::read_dir(saves)
+        .ok()?
+        .filter_map(Result::ok)
+        .find(|entry| entry.file_name().to_string_lossy().eq_ignore_ascii_case(slot))
+        .map(|entry| entry.path())
+}
+
+/// Recovers any interrupted save-overwrite transactions inside `saves` (both current `.staging/backup.<slot>`
+/// backups and legacy `<slot>.old` / `<slot>.new` directories):
+/// - If the live slot directory is missing or has no valid `.das` file, restores the backup to the live slot.
+/// - If the live slot directory already holds a valid `.das` file, removes the obsolete backup.
+/// - Removes abandoned legacy `<slot>.new` staging directories.
+pub fn recover_saves_dir(saves: &Path) {
+    if !saves.is_dir() {
+        return;
+    }
+    let lock = saves_lock(saves);
+    let _guard = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    recover_saves_dir_locked(saves);
+}
+
+fn recover_saves_dir_locked(saves: &Path) {
+    let staging_root = saves.join(STAGING_DIR);
+    if let Ok(entries) = std::fs::read_dir(&staging_root) {
+        for entry in entries.filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(slot_name) = name.strip_prefix(BACKUP_PREFIX) else {
+                continue;
+            };
+            if !is_valid_slot_name(slot_name) {
+                continue;
+            }
+            reconcile_backup(saves, slot_name, &entry.path());
+        }
+        let _ = std::fs::remove_dir(&staging_root);
+    }
+
+    if let Ok(entries) = std::fs::read_dir(saves) {
+        for entry in entries.filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".old") {
+                let slot_name = &name[..name.len() - 4];
+                if is_valid_slot_name(slot_name) {
+                    reconcile_backup(saves, slot_name, &entry.path());
+                }
+            } else if lower.ends_with(".new") {
+                let slot_name = &name[..name.len() - 4];
+                if is_valid_slot_name(slot_name) {
+                    let _ = std::fs::remove_dir_all(entry.path());
+                }
+            }
+        }
+    }
+}
+
+fn reconcile_backup(saves: &Path, slot_name: &str, backup: &Path) {
+    let live = find_existing_slot(saves, slot_name).unwrap_or_else(|| saves.join(slot_name));
+    if live.is_dir() && slot_file(&live).is_some() {
+        let _ = std::fs::remove_dir_all(backup);
+        return;
+    }
+    if live.exists() {
+        let _ = std::fs::remove_dir_all(&live);
+    }
+    let _ = std::fs::rename(backup, saves.join(slot_name));
+}
 
 /// The next free manual slot of a character's saves folder ([`paragon_core::gui::panels::saves::next_slot`] over its
 /// folders' names).
@@ -33,8 +134,9 @@ pub struct Target<'a> {
     /// The characters folder to write into, `<character>/Saves/<slot>` under it (Paragon's own,
     /// `paragon_assets::save::own_characters_dir`); none: the base's profile, else the first characters folder.
     pub characters: Option<&'a Path>,
-    /// A slot that exists is written over (only with `characters`: a save over its own slot, an autosave over the
-    /// oldest).
+    /// A slot that exists is written over (only with `characters` and an explicit slot name: a save over its own
+    /// slot, an autosave over the oldest). Automatically allocated slots (`slot: None`) always use create-only
+    /// publication.
     pub replace: bool,
     /// The game's hero folder name, which a write into `characters` needs (the character folder of the save it was
     /// loaded from, or the unused one [`paragon_core::gui::panels::saves::create_slot_folder`] gave a new game:
@@ -44,6 +146,12 @@ pub struct Target<'a> {
     /// The world the save is of, whose placeables write their own structs over what DAOLib's typed writer wrote
     /// (`CCPlaceable::SaveToStruct` 0x0074D600, paragon-data's `write_placeables`); none: the typed writer's alone.
     pub objects: Option<&'a paragon_core::world::World>,
+    /// Optional encoded mod co-save JSON staged atomically as `<das>.cosave.json` inside the save transaction
+    /// before publication. When `None`, no sidecar is written so replacing a slot atomically removes any stale
+    /// sidecar from the previous generation.
+    pub cosave: Option<&'a [u8]>,
+    /// Optional `screen.dds` thumbnail staged with the save before publication (best-effort).
+    pub screenshot: Option<&'a [u8]>,
 }
 
 /// `SaveGame::MakeNewHeroFolderName` 0x00645A60 ([`paragon_core::gui::panels::saves::make_new_hero_folder_name`]): a
@@ -112,17 +220,23 @@ pub fn write_slot(
             (characters.join(&character).join("Saves"), character)
         }
     };
-    let slot = match slot {
-        Some(s) => s.to_owned(),
-        None => next_slot(&saves),
+    let explicit_slot = match slot {
+        Some(s) => {
+            if !is_valid_slot_name(s) {
+                return Err(format!("{s:?} is not a slot name: letters, digits, - and _"));
+            }
+            Some(s.to_owned())
+        }
+        None => None,
     };
-    if slot.is_empty() || !slot.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-        return Err(format!("{slot:?} is not a slot name: letters, digits, - and _"));
-    }
-    let folder = saves.join(&slot);
-    let replace = target.replace && target.characters.is_some();
-    if folder.exists() && !replace {
-        return Err(format!("the slot {slot} exists: a write goes only to a new one"));
+    // Auto-allocated slots (`slot: None`) always enforce create-only publication; replacement requires an explicit
+    // slot name inside Paragon's own characters folder.
+    let allow_replace = target.replace && target.characters.is_some() && explicit_slot.is_some();
+    if let Some(ref s) = explicit_slot
+        && !allow_replace
+        && find_existing_slot(&saves, s).is_some()
+    {
+        return Err(format!("the slot {s} exists: a write goes only to a new one"));
     }
     let base_folder = base_das.as_ref().and_then(|d| d.parent());
     let original = match &base_das {
@@ -151,15 +265,12 @@ pub fn write_slot(
     // Read back before anything is touched: the bytes core wrote must be a save core reads, with the hero, the pool and
     // the areas that were given, and the metadata one it reads.
     verify(&save, &written.bytes, &met)?;
-    // This stands for the exe's delete of the slot folder before the write (`GameModeLoading::Worker` 0x006C6520, state
-    // 9: 0x006C6A61; a failure ends the save, 0x006C6A86): the old folder, stale files and all, goes whole at the swap.
-    // The slot is built beside the old one, in `<slot>.new`, and swapped in by renames, so that a failed or interrupted
-    // write leaves the slot as it was (a replaced one is set aside as `<slot>.old` until the new one is in place). Only
-    // a slot asked for is ever touched, and a replaced one only inside the target's own characters folder.
-    std::fs::create_dir_all(&saves).map_err(|e| format!("{}: {e}", saves.display()))?;
-    let staging = saves.join(format!("{slot}.new"));
-    let old = saves.join(format!("{slot}.old"));
-    let _ = std::fs::remove_dir_all(&staging);
+    // Build the full slot contents (including any mod co-save sidecar) inside a private per-writer directory under
+    // `<saves>/.staging/` — completely outside the catalog namespace and never colliding with concurrent writers.
+    let staging_root = saves.join(STAGING_DIR);
+    std::fs::create_dir_all(&staging_root).map_err(|e| format!("{}: {e}", staging_root.display()))?;
+    let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let staging = staging_root.join(format!("stage-{}-{seq}", std::process::id()));
     std::fs::create_dir(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
     // The save's name with what a file name cannot hold dropped (`SaveGame::Write` 0x00646377), `savegame` for an
     // autosave or a quicksave, which have none; a save laid over a base of the profile's keeps the base's file name. In
@@ -187,6 +298,12 @@ pub fn write_slot(
     let staged = (|| -> Result<(), String> {
         write_synced(&staging.join(&file), &written.bytes)?;
         write_synced(&staging.join(format!("{}.met", file.to_string_lossy())), &met)?;
+        if let Some(cosave) = target.cosave {
+            write_synced(&staging.join(format!("{}.cosave.json", file.to_string_lossy())), cosave)?;
+        }
+        if let Some(dds) = target.screenshot {
+            let _ = std::fs::write(staging.join("screen.dds"), dds);
+        }
         // The hero's picture, over any there, its failure not looked at (`SaveGame::Write` 0x00646607).
         if let Some(wrote) = &wrote {
             let from = if cfg!(windows) {
@@ -218,23 +335,59 @@ pub fn write_slot(
     })();
     if let Err(e) = staged {
         let _ = std::fs::remove_dir_all(&staging);
+        let _ = std::fs::remove_dir(&staging_root);
         return Err(e);
     }
-    let _ = std::fs::remove_dir_all(&old);
-    if folder.exists()
-        && let Err(e) = std::fs::rename(&folder, &old)
-    {
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(format!("{}: {e}", folder.display()));
-    }
-    if let Err(e) = std::fs::rename(&staging, &folder) {
-        if old.exists() {
-            let _ = std::fs::rename(&old, &folder);
+
+    // Serialize recovery, slot allocation, existence checks, and publication per character `Saves` directory.
+    let lock = saves_lock(&saves);
+    let _guard = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    recover_saves_dir_locked(&saves);
+
+    let slot = match explicit_slot {
+        Some(s) => s,
+        None => next_slot(&saves),
+    };
+    let folder = saves.join(&slot);
+    let existing = find_existing_slot(&saves, &slot);
+
+    if !allow_replace {
+        if existing.is_some() {
+            let _ = std::fs::remove_dir_all(&staging);
+            let _ = std::fs::remove_dir(&staging_root);
+            return Err(format!("the slot {slot} exists: a write goes only to a new one"));
         }
+        if let Err(e) = std::fs::rename(&staging, &folder) {
+            let _ = std::fs::remove_dir_all(&staging);
+            let _ = std::fs::remove_dir(&staging_root);
+            return Err(format!("{}: {e}", folder.display()));
+        }
+    } else if let Some(existing_live) = existing {
+        // Ensure `.staging` still exists after recovery cleanup.
+        std::fs::create_dir_all(&staging_root).map_err(|e| {
+            let _ = std::fs::remove_dir_all(&staging);
+            format!("{}: {e}", staging_root.display())
+        })?;
+        let backup = staging_root.join(format!("{BACKUP_PREFIX}{slot}"));
+        if let Err(e) = std::fs::rename(&existing_live, &backup) {
+            let _ = std::fs::remove_dir_all(&staging);
+            let _ = std::fs::remove_dir(&staging_root);
+            return Err(format!("{}: {e}", existing_live.display()));
+        }
+        if let Err(e) = std::fs::rename(&staging, &folder) {
+            let _ = std::fs::rename(&backup, &existing_live);
+            let _ = std::fs::remove_dir_all(&staging);
+            let _ = std::fs::remove_dir(&staging_root);
+            return Err(format!("{}: {e}", folder.display()));
+        }
+        let _ = std::fs::remove_dir_all(&backup);
+    } else if let Err(e) = std::fs::rename(&staging, &folder) {
         let _ = std::fs::remove_dir_all(&staging);
+        let _ = std::fs::remove_dir(&staging_root);
         return Err(format!("{}: {e}", folder.display()));
     }
-    let _ = std::fs::remove_dir_all(&old);
+
+    let _ = std::fs::remove_dir(&staging_root);
     let das = folder.join(&file);
     Ok(Made {
         character,

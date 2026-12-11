@@ -250,13 +250,10 @@ impl ActionKeys {
         }
     }
 
-    /// `SaveToConfig` (0x00895980, `SaveKeyBindings` 0x006EA970's, from the Options screen's OK: `SaveGroupToIni`
-    /// 0x005DE5B0 for the Controls tab): `ini` with each shown action's changed slots written, in table order, as
-    /// `<Action>_0` and `<Action>_1` in "Key Bindings" (`WriteIniString` 0x004E1CD0, `(UNASSIGNED)` for no key; the
-    /// key's text [`ini_text`]), each action's changed bits cleared after (0x00895D52). The actions given in code are
-    /// passed over and keep theirs. Left: the online telemetry it sends when anything was written (0x00895A47): Paragon
-    /// is offline.
-    pub fn save_to_config(&mut self, ini: &str) -> String {
+    /// Formats every changed shown action and custom action onto `ini` without clearing their dirty flags.
+    /// Call [`Self::clear_changed_for_config`] only after the resulting text has been persisted to disk so a failed
+    /// write preserves the pending changes for a retry.
+    pub fn format_for_config(&self, ini: &str) -> String {
         let mut text = ini.to_owned();
         for action in Action::ALL.iter().copied().filter(|a| !a.flags().1) {
             let changed = self.changed.get(&action).copied().unwrap_or(0);
@@ -268,9 +265,8 @@ impl ActionKeys {
                     text = write_ini_value(&text, INI_SECTION, &label, &value);
                 }
             }
-            self.changed.insert(action, 0);
         }
-        for custom in &mut self.custom {
+        for custom in &self.custom {
             let changed = custom.changed;
             for slot in 0..2 {
                 if changed & (1 << slot) != 0 {
@@ -280,8 +276,30 @@ impl ActionKeys {
                     text = write_ini_value(&text, INI_SECTION, &label, &value);
                 }
             }
+        }
+        text
+    }
+
+    /// Clears the changed bits for every shown action and custom action after [`Self::format_for_config`] has been
+    /// written to disk (0x00895D52). Actions given in code keep theirs.
+    pub fn clear_changed_for_config(&mut self) {
+        for action in Action::ALL.iter().copied().filter(|a| !a.flags().1) {
+            self.changed.insert(action, 0);
+        }
+        for custom in &mut self.custom {
             custom.changed = 0;
         }
+    }
+
+    /// `SaveToConfig` (0x00895980, `SaveKeyBindings` 0x006EA970's, from the Options screen's OK: `SaveGroupToIni`
+    /// 0x005DE5B0 for the Controls tab): `ini` with each shown action's changed slots written, in table order, as
+    /// `<Action>_0` and `<Action>_1` in "Key Bindings" (`WriteIniString` 0x004E1CD0, `(UNASSIGNED)` for no key; the
+    /// key's text [`ini_text`]), each action's changed bits cleared after (0x00895D52). The actions given in code are
+    /// passed over and keep theirs. Left: the online telemetry it sends when anything was written (0x00895A47): Paragon
+    /// is offline.
+    pub fn save_to_config(&mut self, ini: &str) -> String {
+        let text = self.format_for_config(ini);
+        self.clear_changed_for_config();
         text
     }
 

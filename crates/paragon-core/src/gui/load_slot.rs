@@ -122,7 +122,28 @@ pub fn failed_popup() -> Popup {
     }
 }
 
+/// A modal error box when saving to disk fails, naming the affected slot and failure reason.
+pub fn save_failed_popup(slot: &str, error: &str) -> Popup {
+    Popup {
+        message: 0,
+        kind: 0,
+        owner: crate::scripting::value::OBJECT_INVALID,
+        input: false,
+        default_input: 0,
+        notice: Some(Notice {
+            label: FAIL_POPUP_BUTTON as i32,
+            callback: FAIL_POPUP_EVENT.to_owned(),
+        }),
+        argument: Some(format!("Failed to save game ({slot}): {error}")),
+    }
+}
+
 impl Interface {
+    /// Queues a modal error box for a failed save write.
+    pub fn save_failed(&mut self, slot: &str, error: &str, string: impl Fn(u32) -> Option<String>) {
+        self.show_popup(save_failed_popup(slot, error), FAIL_POPUP_BUTTON as i32, string);
+    }
+
     /// `LoadGameFromSlot` (0x005DA500) with a save that could not be read, or that names no campaign (0x005DA5D6
     /// taken): the box asked for (`ShowPopup` 0x00606BD0, which refuses it while another waits or is up, or where its
     /// button's label does not resolve in `string`, the talk table's lookup), and nothing is loaded.

@@ -93,17 +93,21 @@ pub fn message(
                 }
                 paragon_core::save::ask::LoadGameAsk::Slot { .. } => {}
             }
-            let load = tree
+            let matches: Vec<String> = tree
                 .lock()
                 .saves
                 .files
                 .iter()
-                .find(|e| e.slot == slot && e.kind == kind)
-                .map(|e| e.load.clone());
-            if let Some(l) = load {
-                job.load = Some(l);
-            } else {
-                warn!("save screen: no save at slot {slot} kind {kind}");
+                .filter(|e| e.slot == slot && e.kind == kind)
+                .map(|e| e.load.clone())
+                .collect();
+            match matches.as_slice() {
+                [single] => job.load = Some(single.clone()),
+                [] => warn!("save screen: no save at slot {slot} kind {kind}"),
+                many => warn!(
+                    "save screen: refusing ambiguous load at slot {slot} kind {kind} ({} candidates: {many:?})",
+                    many.len()
+                ),
             }
         }
         // `<slot>`: -1 a new one, which takes the open slot; the name is what the movie wrote to `SaveLoad.SaveName`.
@@ -120,17 +124,21 @@ pub fn message(
         }
         "SaveLoad.DeleteSaveGame" => {
             let (slot, kind) = (n[0].unwrap_or(-1), n[1].unwrap_or(0));
-            let own = tree
+            let matches: Vec<String> = tree
                 .lock()
                 .saves
                 .files
                 .iter()
-                .find(|e| e.own && e.slot == slot && e.kind == kind && slot > 0)
-                .map(|e| e.load.clone());
-            if let Some(load) = own {
-                job.delete = Some(load);
-            } else {
-                warn!("save screen: the original game's saves are not deleted (slot {slot} kind {kind})");
+                .filter(|e| e.own && e.slot == slot && e.kind == kind && slot > 0)
+                .map(|e| e.load.clone())
+                .collect();
+            match matches.as_slice() {
+                [single] => job.delete = Some(single.clone()),
+                [] => warn!("save screen: the original game's saves are not deleted (slot {slot} kind {kind})"),
+                many => warn!(
+                    "save screen: refusing ambiguous delete at slot {slot} kind {kind} ({} candidates: {many:?})",
+                    many.len()
+                ),
             }
         }
         "SaveLoad.DeleteHero" => {
@@ -408,5 +416,101 @@ mod tests {
         assert!(!hero_dir.exists());
         assert_eq!(std::fs::read_to_string(&last_played).unwrap(), "own:OtherHero/Slot_1");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn load_game_message_selects_original_profile_saves_and_rejects_ambiguous_entries() {
+        let dir = unique_test_dir("load_original");
+        let install = paragon_assets::Index::build(&dir, None, None).unwrap();
+        let talks = Talks::default();
+        let mut world = paragon_core::world::World::default();
+        world
+            .game_mode_controller_mut()
+            .set_mode_for_test(paragon_core::gui::GameMode::Explore);
+
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.saves.mode = paragon_core::gui::panels::saves::MODE_LOAD;
+            t.saves.files = vec![
+                paragon_core::gui::tree::SaveEntry {
+                    slot: 1,
+                    kind: 0,
+                    load: "own:Hero/Slot_1".into(),
+                    own: true,
+                    ..Default::default()
+                },
+                paragon_core::gui::tree::SaveEntry {
+                    slot: 1,
+                    kind: 10,
+                    load: "Hero/Slot_1".into(),
+                    own: false,
+                    ..Default::default()
+                },
+                paragon_core::gui::tree::SaveEntry {
+                    slot: 3,
+                    kind: 0,
+                    load: "own:Hero/Slot_3".into(),
+                    own: true,
+                    ..Default::default()
+                },
+                paragon_core::gui::tree::SaveEntry {
+                    slot: 3,
+                    kind: 0,
+                    load: "own:Hero/Slot_3 - Copy".into(),
+                    own: true,
+                    ..Default::default()
+                },
+            ];
+        }
+
+        // Selecting original-profile save (slot 1, kind 10) selects the original save, not own slot 1 (kind 0).
+        let mut job = SaveJob::default();
+        assert!(message(
+            "SaveLoad.LoadGame 1 10",
+            &tree,
+            &world,
+            &install,
+            &talks,
+            &mut job
+        ));
+        assert_eq!(job.load.as_deref(), Some("Hero/Slot_1"));
+
+        // Selecting own save (slot 1, kind 0) selects the own save.
+        let mut job = SaveJob::default();
+        assert!(message(
+            "SaveLoad.LoadGame 1 0",
+            &tree,
+            &world,
+            &install,
+            &talks,
+            &mut job
+        ));
+        assert_eq!(job.load.as_deref(), Some("own:Hero/Slot_1"));
+
+        // Ambiguous duplicate (slot 3, kind 0) is refused for both Load and Delete instead of picking the wrong entry.
+        let mut job = SaveJob::default();
+        assert!(message(
+            "SaveLoad.LoadGame 3 0",
+            &tree,
+            &world,
+            &install,
+            &talks,
+            &mut job
+        ));
+        assert_eq!(job.load, None);
+
+        let mut job = SaveJob::default();
+        assert!(message(
+            "SaveLoad.DeleteSaveGame 3 0",
+            &tree,
+            &world,
+            &install,
+            &talks,
+            &mut job
+        ));
+        assert_eq!(job.delete, None);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -90,12 +90,31 @@ impl ActionKeys {
 
     #[cfg(feature = "gui")]
     pub(crate) fn save_key_bindings_at(&mut self, options_file: Option<&std::path::Path>) {
-        let Some(path) = crate::ui::options::own_settings_file_at(KEY_BINDINGS_FILE, options_file) else {
-            return;
+        if let Err(err) = self.try_save_key_bindings_at(options_file) {
+            warn!("key bindings: failed to persist key bindings: {err}");
+        }
+    }
+
+    #[cfg(feature = "gui")]
+    pub(crate) fn try_save_key_bindings_at(
+        &mut self,
+        options_file: Option<&std::path::Path>,
+    ) -> std::io::Result<std::path::PathBuf> {
+        let path = crate::ui::options::own_settings_file_at(KEY_BINDINGS_FILE, options_file).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "no persistent per-user settings directory available",
+            )
+        })?;
+        let ini = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(err) => return Err(err),
         };
-        let ini = std::fs::read_to_string(&path).unwrap_or_default();
-        let text = self.save_to_config(&ini);
-        crate::ui::options::write_file(&path, &text);
+        let text = self.format_for_config(&ini);
+        crate::ui::options::try_write_file(&path, &text)?;
+        self.clear_changed_for_config();
+        Ok(path)
     }
 }
 
@@ -441,5 +460,41 @@ mod tests {
                 Record::Key { code: f1, down: false },
             ]
         );
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn failed_keybinding_write_preserves_dirty_flags_for_subsequent_retry() {
+        use paragon_core::input::tables::Action;
+
+        let dir = std::env::temp_dir().join(format!("paragon-keybind-retry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Block the target directory with a regular file so the first write fails.
+        let blocked_dir = dir.join("settings");
+        std::fs::write(&blocked_dir, b"not-a-dir").unwrap();
+        let options_file = blocked_dir.join("options.ini");
+
+        let mut keys = ActionKeys::default();
+        let new_key = InputWord::key(0x21); // DIK_F
+        keys.set_key(Action::QuickSave, 0, new_key);
+
+        assert!(
+            keys.try_save_key_bindings_at(Some(&options_file)).is_err(),
+            "first write must fail when settings dir is blocked"
+        );
+
+        // Unblock the directory and retry without modifying the key again.
+        std::fs::remove_file(&blocked_dir).unwrap();
+        let written_path = keys
+            .try_save_key_bindings_at(Some(&options_file))
+            .expect("retry after unblocking must succeed");
+        let contents = std::fs::read_to_string(&written_path).unwrap();
+        assert!(
+            contents.contains("QuickSave_0="),
+            "retry must persist the pending keybinding change, got: {contents}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

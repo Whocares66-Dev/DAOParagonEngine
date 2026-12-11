@@ -268,6 +268,11 @@ fn gather_saves_0x006d0a50_a_manual_save_takes_the_lowest_free_slot() {
         (to_7_and_octal_10, "Slot_9"),
         (slots(&["Slot_0x1", "Slot_0x2"]), "Slot_3"),
         (slots(&["Slot_-1", "Slot_copy"]), "Slot_1"),
+        // Case-insensitive matching prevents overwriting `slot_1` with `Slot_1` on case-insensitive volumes.
+        (slots(&["slot_1"]), "Slot_2"),
+        (slots(&["SLOT_1", "sLoT_2"]), "Slot_3"),
+        // Legacy staging suffixes `.new` / `.old` are ignored by slot allocation.
+        (slots(&["Slot_1.old", "Slot_1.new"]), "Slot_1"),
     ];
     for (names, expected) in cases {
         assert_eq!(next_slot(names.clone()), expected, "{names:?}");
@@ -476,6 +481,10 @@ fn gather_saves_0x006d0a50_lists_a_kinds_folders_by_prefix_and_number() {
         ("Slot_12", Some((10, 12))),
         ("Other_1", None),
         ("Slo", None),
+        ("Slot_1.old", None),
+        ("Slot_1.new", None),
+        ("AutoSave_2.OLD", None),
+        ("QuickSave_1.New", None),
     ];
     for (name, expected) in cases {
         assert_eq!(original_folder(name), expected, "{name}");

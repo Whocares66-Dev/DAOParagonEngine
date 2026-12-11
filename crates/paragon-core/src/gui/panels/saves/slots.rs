@@ -69,23 +69,31 @@ pub fn slot_folder_of(file: &str) -> Option<String> {
 /// 0x006D0FC5), so slots 1 to 500.
 pub const MANUAL_SLOT_END: u32 = 0x1F5;
 
+/// Whether a directory name carries a legacy save-transaction staging suffix (`.new` or `.old`)
+/// that must never be listed as a save slot or counted as an occupied slot.
+pub fn is_staging_suffix(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".new") || lower.ends_with(".old")
+}
+
 /// The next free manual slot of a character's saves folder, `names` its folders' (`SaveLoadProxy::GatherSaves`
 /// 0x006D0A50 for kind 0, into the proxy's +0x6C, which a new save's slot -1 takes, `HandleMessage_SaveGameMessage`
 /// 0x006D1C60): `Slot_<n>` for the lowest n from 1 that no `Slot_<n>` folder has (the set's `count` at 0x006D0FB9),
 /// short of [`MANUAL_SLOT_END`]; with every one taken, `Slot_0`, the 0 the caller sets before the call (0x006D120F),
 /// which the handler takes as a slot (`CMP EBP, 0x1F4; JA` at 0x006D1D02 is unsigned). A folder's n is what follows the
 /// prefix as `wcstol` base 0 reads it (`ForScript_StringToInt` at 0x006D0D53): `Slot_3 - Copy` holds 3, `Slot_010` 8,
-/// and a name with no number 0, which is in the set from the start (0x006D0B13).
+/// and a name with no number 0, which is in the set from the start (0x006D0B13). The prefix is matched without regard
+/// to case (matching [`original_folder`]), so `slot_1` reserves slot 1 on case-insensitive and case-sensitive volumes
+/// alike, and staging suffixes (`.new`, `.old`) are ignored.
 ///
 /// Left: the exe counts a folder only where the first `*.das` in it is a file that is not empty (0x006D0D1B,
 /// 0x006D0D25). Every folder here counts: the engine leaves no slot folder without its `.das`, and the app's
 /// `write_slot` writes only to a folder that is not there, so a slot whose folder is empty must stay taken.
 pub fn next_slot(names: impl IntoIterator<Item = String>) -> String {
-    let free = free_manual_slot(
-        names
-            .into_iter()
-            .filter_map(|name| Some(crate::scripting::strings::wcstol(name.strip_prefix(slot_prefix(0))?))),
-    );
+    let free = free_manual_slot(names.into_iter().filter_map(|name| {
+        let (kind, number) = original_folder(&name)?;
+        (kind == FOLDER_KINDS[0].1).then_some(number)
+    }));
     format!("{}{free}", slot_prefix(0))
 }
 
@@ -134,6 +142,9 @@ pub const FOLDER_KINDS: [(&str, i32); 4] = [
 /// (`SaveLoadProxy::FindNewestSaveOfKind` 0x006CDE50, the pattern made at 0x006CDF2C), and the number read from past
 /// the prefix's length (`substr` at 0x006CE0D8).
 pub fn original_folder(name: &str) -> Option<(i32, i32)> {
+    if is_staging_suffix(name) {
+        return None;
+    }
     FOLDER_KINDS.into_iter().find_map(|(prefix, kind)| {
         let rest = strip_prefix_no_case(name, prefix)?;
         Some((kind, crate::scripting::strings::wcstol(rest)))

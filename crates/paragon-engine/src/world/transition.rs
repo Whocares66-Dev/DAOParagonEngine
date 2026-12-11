@@ -17,8 +17,8 @@ mod loading;
 
 use crate::movement::walk::grid_overlay::{PreparedWalkGrid, PreparsedWalkGrid};
 use crate::save::savegame::loading::{
-    PendingLoad, fail_game_load, finish_save_load, new_game_area_list_and_finish, new_game_module_and_player,
-    spawn_save_background_prep, teardown_and_level_from_save,
+    LoadOutcome, LoadTracker, PendingLoad, fail_game_load, finish_save_load, new_game_area_list_and_finish,
+    new_game_module_and_player, spawn_save_background_prep, teardown_and_level_from_save,
 };
 use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::rules;
@@ -51,6 +51,7 @@ pub struct TransitionPlugin;
 impl Plugin for TransitionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<StartAt>()
+            .init_resource::<LoadTracker>()
             .init_resource::<crate::world::level::module_events::ModuleLoaded>()
             .init_resource::<crate::world::level::ShownArea>()
             .init_resource::<crate::save::savegame::SaveTree>()
@@ -244,9 +245,21 @@ fn begin_area_transition(world: &mut World, tag: &str, waypoint: &str) {
 }
 
 fn begin_save_load(world: &mut World) {
+    let request_id = world
+        .get_resource_mut::<LoadTracker>()
+        .and_then(|mut t| t.take_pending());
     let Some(loaded) = world.get_resource_mut::<PendingLoad>().and_then(|mut p| p.0.take()) else {
         let failure = fail_game_load(world, FAIL_BAD_SAVE);
-        error!("load: no save read for the loading mode ({:?})", failure.reason);
+        let msg = format!("no save read for the loading mode ({:?})", failure.reason);
+        LoadTracker::finish_in(
+            world,
+            request_id,
+            LoadOutcome::Failed {
+                error: msg.clone(),
+                code: FAIL_BAD_SAVE,
+            },
+        );
+        error!("load: {msg}");
         return;
     };
     set_screen_next(world, LoadScreenKind::Town);
@@ -255,6 +268,7 @@ fn begin_save_load(world: &mut World) {
     insert_active_load(
         world,
         ActiveLoadPhase::GameLoad(GameLoadState {
+            request_id,
             name,
             cosave_path,
             step: SaveStep::WaitForScreen {
@@ -284,6 +298,9 @@ fn step_active_load(world: &mut World, sync: bool) {
             .get_resource::<GameModeController>()
             .is_some_and(|controller| controller.mode() != GameMode::Loading)
     {
+        if let ActiveLoadPhase::GameLoad(state) = &active.phase {
+            LoadTracker::finish_in(world, state.request_id, LoadOutcome::Interrupted);
+        }
         if let Some(mut interface) = world.get_resource_mut::<Interface>() {
             interface.loading.interruptible = false;
         }
@@ -336,7 +353,12 @@ fn spawn_area_background_prep(world: &World, tag: &str) -> Task<Result<PreparedA
             &level_lower,
             collision_enabled,
         ));
-        Ok(PreparedAreaLoad { area, grade, walk_grid })
+        Ok(PreparedAreaLoad {
+            area,
+            grade,
+            walk_grid,
+            expects_grid: false,
+        })
     })
 }
 
@@ -382,6 +404,19 @@ fn step_area_transition(world: &mut World, state: &mut AreaTransitionState, sync
 }
 
 fn step_game_load(world: &mut World, state: &mut GameLoadState, sync: bool) -> StepOutcome {
+    let fail = |world: &mut World, request_id: Option<u64>, name: &str, code: i32, msg: String| {
+        let failure = fail_game_load(world, code);
+        LoadTracker::finish_in(
+            world,
+            request_id,
+            LoadOutcome::Failed {
+                error: msg.clone(),
+                code,
+            },
+        );
+        error!("load {name}: {msg} ({:?})", failure.reason);
+        StepOutcome::Finished
+    };
     match &mut state.step {
         SaveStep::WaitForScreen {
             rendered_frames,
@@ -391,9 +426,13 @@ fn step_game_load(world: &mut World, state: &mut GameLoadState, sync: bool) -> S
                 return StepOutcome::Continue;
             }
             let Some(loaded) = loaded.take() else {
-                let failure = fail_game_load(world, FAIL_BAD_SAVE);
-                error!("load {}: missing save state ({:?})", state.name, failure.reason);
-                return StepOutcome::Finished;
+                return fail(
+                    world,
+                    state.request_id,
+                    &state.name,
+                    FAIL_BAD_SAVE,
+                    "missing save state".into(),
+                );
             };
             let task = spawn_save_background_prep(world, &loaded);
             state.step = SaveStep::BackgroundPrep {
@@ -409,39 +448,66 @@ fn step_game_load(world: &mut World, state: &mut GameLoadState, sync: bool) -> S
             let prepared = match block_on(task) {
                 Ok(prepared) => prepared,
                 Err(e) => {
-                    let failure = fail_game_load(world, FAIL_LOAD_AREA);
-                    error!("load {}: {e} ({:?})", state.name, failure.reason);
-                    return StepOutcome::Finished;
+                    return fail(world, state.request_id, &state.name, FAIL_LOAD_AREA, e);
                 }
             };
             let Some(loaded) = loaded.take() else {
-                let failure = fail_game_load(world, FAIL_BAD_SAVE);
-                error!("load {}: missing save state ({:?})", state.name, failure.reason);
-                return StepOutcome::Finished;
+                return fail(
+                    world,
+                    state.request_id,
+                    &state.name,
+                    FAIL_BAD_SAVE,
+                    "missing save state".into(),
+                );
             };
+            let expects_grid = prepared.expects_grid;
             // Run the ECS teardown and save rebuild atomically in one tick once off-thread prep finishes.
             if let Err(e) = teardown_and_level_from_save(world, loaded, prepared.area, prepared.grade) {
-                let failure = fail_game_load(world, FAIL_LOAD_AREA);
-                error!("load {}: {e} ({:?})", state.name, failure.reason);
-                return StepOutcome::Finished;
+                return fail(world, state.request_id, &state.name, FAIL_LOAD_AREA, e);
             }
             world.insert_resource(PreparsedWalkGrid(prepared.walk_grid));
             let grid_result = world.run_system_cached(crate::movement::walk::grid_overlay::read_grid);
             world.remove_resource::<PreparsedWalkGrid>();
             if let Err(e) = grid_result {
-                let failure = fail_game_load(world, FAIL_LOAD_AREA);
-                error!("load {}: walk grid: {e} ({:?})", state.name, failure.reason);
-                return StepOutcome::Finished;
+                return fail(
+                    world,
+                    state.request_id,
+                    &state.name,
+                    FAIL_LOAD_AREA,
+                    format!("walk grid: {e}"),
+                );
             }
             if let Err(e) = world.run_system_cached(crate::world::level::spawn_area) {
-                let failure = fail_game_load(world, FAIL_LOAD_AREA);
-                error!("load {}: area: {e} ({:?})", state.name, failure.reason);
-                return StepOutcome::Finished;
+                return fail(
+                    world,
+                    state.request_id,
+                    &state.name,
+                    FAIL_LOAD_AREA,
+                    format!("area: {e}"),
+                );
+            }
+            if expects_grid {
+                let area_id = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
+                let grid_installed = area_id.is_some_and(|id| {
+                    world
+                        .get_resource::<paragon_core::ai::pathfinding::area_grids::AreaGrids>()
+                        .and_then(|grids| grids.get(id))
+                        .is_some()
+                });
+                if !grid_installed {
+                    return fail(
+                        world,
+                        state.request_id,
+                        &state.name,
+                        FAIL_LOAD_AREA,
+                        "playable area walk grid failed to install".into(),
+                    );
+                }
             }
             if let Err(e) = finish_save_load(world, &state.name, state.cosave_path.as_deref()) {
-                let failure = fail_game_load(world, FAIL_LOAD_AREA);
-                error!("load {}: {e} ({:?})", state.name, failure.reason);
+                return fail(world, state.request_id, &state.name, FAIL_LOAD_AREA, e);
             }
+            LoadTracker::finish_in(world, state.request_id, LoadOutcome::Loaded);
             StepOutcome::Finished
         }
     }
