@@ -162,7 +162,6 @@ impl ClipSet {
     fn weight_of(&self, player: &AnimationPlayer, node: AnimationNodeIndex) -> f32 {
         player
             .animation(node)
-            .filter(|a| !a.is_paused())
             .map_or(0.0, |a| self.tweens.get(&node).map_or(a.weight(), WeightTween::weight))
     }
 

@@ -199,3 +199,165 @@ fn animation_requests_does_not_dirty_empty_queue() {
         .last_changed();
     assert_eq!(changed_before, changed_after);
 }
+
+/// Regression: awakening a statue (`SetCreatureIsStatue(FALSE)`) in the same frame it switches stance and later dies
+/// must unpause the player before `CreatureStep` plays the new stance clip, not clobber speeds after `world_frame`,
+/// and leave ONLY the dead clip active after dying (never an orphaned exploring idle).
+#[test]
+fn awakening_statue_switching_stance_and_dying_leaves_only_dead_clip() {
+    use crate::creature::clipset::{ClipSet, PAUSE_ROW, advance, expire};
+    use crate::scripting::world_pass::{CreatureStep, PassCreature, schedule};
+    use paragon_core::animation::playing::PlayingRows;
+    use std::time::Duration;
+
+    #[derive(Resource, Default)]
+    struct SeenPausedInStep(Option<bool>);
+
+    let exploring_pause = AnimationNodeIndex::new(1);
+    let combat_pause = AnimationNodeIndex::new(2);
+    let die_clip = AnimationNodeIndex::new(3);
+    let dead_clip = AnimationNodeIndex::new(4);
+
+    let mut app = App::new();
+    app.init_resource::<Time>()
+        .add_message::<PlayRow>()
+        .add_schedule(schedule(CreatureStep));
+    rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+    let (entity, id) = creature(&mut app);
+
+    // Start in exploring idle, then freeze as a statue.
+    {
+        let world = app.world_mut();
+        let object_entity = world.get::<crate::scripting::Draws>(entity).unwrap().0;
+        let mut set = world.get::<ClipSet>(entity).unwrap().clone();
+        let mut rows = world.get::<PlayingRows>(object_entity).cloned().unwrap_or_default();
+        let mut player = world.get::<AnimationPlayer>(entity).unwrap().clone();
+        set.play(&mut rows, &mut player, PAUSE_ROW, exploring_pause, Duration::ZERO)
+            .repeat();
+        world.entity_mut(object_entity).insert(rows);
+        world.entity_mut(entity).insert((set, player));
+        set_is_statue(rules::rules_mut(world), &paragon_core::game::NoTables, id, true);
+    }
+    app.add_systems(Update, (statues, freeze_statues, advance, expire).chain());
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(Duration::from_millis(16));
+    app.update();
+    assert!(app.world().get::<Statue>(entity).is_some());
+    assert!(
+        app.world()
+            .get::<AnimationPlayer>(entity)
+            .unwrap()
+            .animation(exploring_pause)
+            .is_some_and(bevy::animation::ActiveAnimation::is_paused),
+        "statue clip starts paused"
+    );
+
+    // Same frame: SetCreatureIsStatue(FALSE), then CreatureStep runs (unpausing before stance/combat play).
+    app.init_resource::<SeenPausedInStep>();
+    let switch_in_step = move |pass: Res<PassCreature>,
+                               mut seen: ResMut<SeenPausedInStep>,
+                               mut bodies: Query<(&mut ClipSet, &mut AnimationPlayer)>,
+                               mut rows: crate::creature::clipset::RowsMut| {
+        let Some(drawing) = pass.entity else { return };
+        let (mut set, mut player) = bodies.get_mut(drawing).unwrap();
+        seen.0 = player
+            .animation(exploring_pause)
+            .map(bevy::animation::ActiveAnimation::is_paused);
+        let mut body_rows = rows.of_mut(drawing).unwrap();
+        // Simulates stance switching to combat_pause at a custom speed in CreatureStep.
+        set.play(
+            &mut body_rows,
+            &mut player,
+            PAUSE_ROW,
+            combat_pause,
+            Duration::from_millis(400),
+        )
+        .repeat()
+        .set_speed(1.25);
+    };
+    app.add_systems(CreatureStep, (statues, switch_in_step).chain());
+
+    set_is_statue(
+        rules::rules_mut(app.world_mut()),
+        &paragon_core::game::NoTables,
+        id,
+        false,
+    );
+    app.world_mut().insert_resource(PassCreature {
+        id,
+        entity: Some(entity),
+        ..Default::default()
+    });
+    app.world_mut().run_schedule(CreatureStep);
+
+    assert_eq!(
+        app.world().resource::<SeenPausedInStep>().0,
+        Some(false),
+        "statue must be unpaused before stance/combat plays in CreatureStep"
+    );
+
+    // Post-world_frame Update runs statues/freeze_statues/advance/expire — must NOT overwrite speed set in CreatureStep.
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(Duration::from_millis(500));
+    app.update();
+    assert!(app.world().get::<Statue>(entity).is_none());
+    {
+        let player = app.world().get::<AnimationPlayer>(entity).unwrap();
+        assert!(
+            !player.is_playing_animation(exploring_pause),
+            "old exploring pause must be expired after awakening and switching stance"
+        );
+        let active = player.animation(combat_pause).expect("combat pause must be playing");
+        assert!(
+            (active.speed() - 1.25).abs() < 1e-6,
+            "post-frame statues must not clobber speeds set during CreatureStep"
+        );
+    }
+
+    // Now sentinel dies: play DIE -> DEAD and advance past blends.
+    {
+        let world = app.world_mut();
+        let object_entity = world.get::<crate::scripting::Draws>(entity).unwrap().0;
+        let mut set = world.get::<ClipSet>(entity).unwrap().clone();
+        let mut rows = world.get::<PlayingRows>(object_entity).cloned().unwrap();
+        let mut player = world.get::<AnimationPlayer>(entity).unwrap().clone();
+        set.play(&mut rows, &mut player, 250, die_clip, Duration::from_millis(400));
+        world.entity_mut(object_entity).insert(rows);
+        world.entity_mut(entity).insert((set, player));
+    }
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(Duration::from_millis(500));
+    app.update();
+    {
+        let world = app.world_mut();
+        let object_entity = world.get::<crate::scripting::Draws>(entity).unwrap().0;
+        let mut set = world.get::<ClipSet>(entity).unwrap().clone();
+        let mut rows = world.get::<PlayingRows>(object_entity).cloned().unwrap();
+        let mut player = world.get::<AnimationPlayer>(entity).unwrap().clone();
+        set.play(
+            &mut rows,
+            &mut player,
+            paragon_core::game::performing::DEAD,
+            dead_clip,
+            Duration::from_millis(333),
+        )
+        .repeat();
+        world.entity_mut(object_entity).insert(rows);
+        world.entity_mut(entity).insert((set, player));
+    }
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(Duration::from_millis(500));
+    app.update();
+
+    let player = app.world().get::<AnimationPlayer>(entity).unwrap();
+    let playing: Vec<_> = player.playing_animations().map(|(&n, _)| n).collect();
+    assert_eq!(
+        playing,
+        vec![dead_clip],
+        "only the dead clip may remain active after death"
+    );
+}

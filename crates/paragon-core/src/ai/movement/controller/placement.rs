@@ -31,13 +31,14 @@ impl World {
 /// Whether a dead creature's root motion places it plainly, by `CCObject::SetPosition`
 /// ([`plain_placement`](crate::ai::movement::plain_placement)), instead of stepping a capsule: its manual placement flag is set
 /// ([`Placement::manual`](crate::world::state::object::Placement::manual), +0x420, by
-/// [`super::disable_controller_collision`]), or it has no capsule. `CreatePhysicsController` (0x006B1ED0) builds one unless
+/// [`super::disable_controller_collision`]), or it has no standing capsule. `CreatePhysicsController` (0x006B1ED0) builds one unless
 /// the creature is not active (slot 0x6C, 0x006B1F11), is dead with a `DecayBehaviour` other than 2 (`IsDead` slot
 /// 0x1D0 at 0x006B1F29, `CMP EAX, 2` at 0x006B1F36 keeping the refusal), holds `SimulateDeath` (0x006B1F49), has script
 /// local int 11 set (0x006B1F5F, 0x006B1F6E), has no area (0x006B1F94) or has its ghost byte +0xC90 set (0x006B1FBE,
-/// the `ghost` state). `placement::has_controller` is that test, and a creature without a capsule is moved by
-/// `UpdateController` (0x006B6880) through `CCObject::SetPosition`. A creature that is not dead is never placed plainly
-/// here.
+/// the `ghost` state); a dying creature keeps its standing controller until `finish_death` destroys it
+/// (`placement::controller_stands`), and a creature without a standing capsule is moved by `UpdateController`
+/// (0x006B6880) through `CCObject::SetPosition`. A creature that is not dead is never placed plainly here unless
+/// manual placement is set.
 pub fn plain_placed(world: &World, tables: &dyn Data, creature: u32) -> bool {
     // `ApplyRootMotion` (0x006A3150) tests +0x420 alone (CMP byte ptr [ESI + 0x420], 0 at 0x006A3492, the JNZ at
     // 0x006A349D to the plain `SetPosition`): a creature that is not dead too, a deathblow's attacker (`DeathblowStart`
@@ -48,7 +49,7 @@ pub fn plain_placed(world: &World, tables: &dyn Data, creature: u32) -> bool {
     if !world.creature_dead(creature) {
         return false;
     }
-    !placement::has_controller(world, tables, creature)
+    !placement::controller_stands(world, tables, creature)
 }
 
 /// `CCCreature::UpdateController` (0x006B6880)'s last branch (`CCCreature.cpp`, the move after the controller's tests),

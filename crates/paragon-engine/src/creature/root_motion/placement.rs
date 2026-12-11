@@ -222,7 +222,7 @@ impl Placement<'_, '_> {
 
     pub(super) fn plain(&self, id: u32, entity: Entity) -> bool {
         self.places.get(entity).is_ok_and(|p| p.placement.manual)
-            || self.bodies.by_id.get(&id).is_some_and(|b| b.dead && !b.has_controller)
+            || self.bodies.by_id.get(&id).is_some_and(|b| b.dead && !b.stands)
     }
 }
 

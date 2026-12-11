@@ -32,6 +32,36 @@ fn plain_placed_follows_the_capsule_condition_0x006b1f36() {
     assert!(plain_placed(&w, &d, kept), "+0x420 set");
 }
 
+/// A dying creature (`HP == 0`, in `Deaths::dying`) still has its standing physics controller until event 0x23 sets
+/// manual placement (`+0x420`) or `finish_death` removes it from `Deaths::dying`, so `plain_placed` must stay false
+/// while it is dying.
+#[test]
+fn dying_creature_is_not_plain_placed_while_controller_stands() {
+    let (mut w, area) = world();
+    let dying = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
+    crate::test_support::set_health(&mut w, dying, 0.0);
+    w.deaths_mut().dying.push(crate::world::state::death_effect::Dying {
+        creature: dying,
+        killer: 0,
+        due: Some(5.0),
+    });
+    assert!(
+        !plain_placed(&w, &Decay, dying),
+        "dying creature with standing controller must not bypass capsule collision"
+    );
+    disable_controller_collision(&mut w, dying);
+    assert!(
+        plain_placed(&w, &Decay, dying),
+        "event 0x23 sets +0x420 manual placement"
+    );
+    w.place_mut(dying).unwrap().placement.manual = false;
+    w.deaths_mut().dying.clear();
+    assert!(
+        plain_placed(&w, &Decay, dying),
+        "after finish_death destroys the controller, corpse is plain-placed"
+    );
+}
+
 /// A scene whose walk line answers `clear`, writing down each line's ends, width, lift and climb, and whose ground
 /// is [`Self::BELOW`] under the point it is asked at.
 struct Line {

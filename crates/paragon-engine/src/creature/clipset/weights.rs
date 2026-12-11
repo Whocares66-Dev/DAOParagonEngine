@@ -21,9 +21,10 @@ impl ClipSet {
         }
     }
 
-    /// If `node` is actively playing (not paused), marks it releasing and fades its weight to 0 over `blend`.
+    /// If `node` is in the player (even while paused, e.g. under `Statue` or `TYPE_PARALYZE`), marks it releasing and
+    /// fades its weight to 0 over `blend` so it is never orphaned when animations resume.
     pub(super) fn release_active(&mut self, player: &AnimationPlayer, node: AnimationNodeIndex, blend: Duration) {
-        let Some(active) = player.animation(node).filter(|a| !a.is_paused()) else {
+        let Some(active) = player.animation(node) else {
             return;
         };
         if !self.releasing.contains(&node) {

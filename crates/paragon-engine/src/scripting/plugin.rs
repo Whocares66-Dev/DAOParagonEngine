@@ -184,6 +184,7 @@ impl Plugin for ScriptPlugin {
             .add_systems(
                 world_pass::CreatureStep,
                 (
+                    statues,
                     stance,
                     // The creature's drawing put where its place is before its step (a script's place, #417); the step
                     // itself reads the rules' place.

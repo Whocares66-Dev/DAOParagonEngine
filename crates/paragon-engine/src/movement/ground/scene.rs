@@ -230,6 +230,12 @@ impl Ground {
         Self::of(Collision::new(), false, false, &[], RoomLists::default(), None)
     }
 
+    /// An empty scene marked as having static physics loaded so `Ground::walk` returns `Some(self)` in tests.
+    #[cfg(test)]
+    pub(crate) fn empty_static() -> Self {
+        Self::of(Collision::new(), true, false, &[], RoomLists::default(), None)
+    }
+
     /// `PhysicsScene::IsStaticPhysicsLoaded` (0x0082D7E0, the scene's slot 0x94): whether the level's static physics is
     /// in the scene.
     pub fn is_static_physics_loaded(&self) -> bool {

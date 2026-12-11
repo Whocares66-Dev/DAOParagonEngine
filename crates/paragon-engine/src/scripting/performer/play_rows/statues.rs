@@ -12,15 +12,22 @@ use super::{PlayRow, Statue};
 /// 0xB0's `Play(anim, 1.0, -2.0, 1)` at 0x0069F4F1 does ([`PlayRow`]'s fifth of the clip), and the creature marked
 /// [`Statue`] for [`freeze_statues`]; a creature made one again unpaused (slot 0x4C at 0x0069F515) at speed 1 (slot
 /// 0x58 at 0x0069F524).
+///
+/// Runs both at the head of [`CreatureStep`](crate::scripting::world_pass::CreatureStep) (before `stance` and command
+/// playback, so awakening a statue unpauses it before any clip plays) and after `world_frame` (for creatures that did
+/// not get a step turn this frame). Drains the message buffer so each change is applied exactly once.
 pub(in crate::scripting) fn statues(
-    mut told: MessageReader<paragon_core::world::creature::setters::StatueChange>,
+    mut told: ResMut<Messages<paragon_core::world::creature::setters::StatueChange>>,
     mut commands: Commands,
     mut rows: MessageWriter<PlayRow>,
     mut creatures: Query<(Entity, &mut AnimationPlayer), With<ClipSet>>,
     bodies: crate::creature::clipset::Rows,
     objects: crate::scripting::ObjectDrawings,
 ) {
-    for change in told.read() {
+    if told.is_empty() {
+        return;
+    }
+    for change in told.drain() {
         let object = change.creature;
         let Some((entity, mut player)) = objects.entity(object).and_then(|e| creatures.get_mut(e).ok()) else {
             continue;
@@ -43,9 +50,9 @@ pub(in crate::scripting) fn statues(
     }
 }
 
-/// A new statue's clips, its replay among them, paused (slot 0x4C at 0x0069F4C9) at speed 0 (slot 0x58 at 0x0069F500),
-/// after the replay's play.
-pub(in crate::scripting) fn freeze_statues(mut statues: Query<&mut AnimationPlayer, Added<Statue>>) {
+/// A statue's clips, its replay among them, paused (slot 0x4C at 0x0069F4C9) at speed 0 (slot 0x58 at 0x0069F500),
+/// after the replay's play. Uses `Changed<Statue>` so a repeated `SetIsStatue(true)` also re-freezes its replay.
+pub(in crate::scripting) fn freeze_statues(mut statues: Query<&mut AnimationPlayer, Changed<Statue>>) {
     for mut player in &mut statues {
         player.pause_all();
         for (_, active) in player.playing_animations_mut() {

@@ -1154,3 +1154,41 @@ fn newly_spawned_animation_graph_poses_targets_on_first_frame() {
         "newly spawned animation graph must pose bones on frame 0 (no 1-frame T-pose)"
     );
 }
+
+/// Regression: a paused main clip (e.g. from `Statue` `player.pause_all()` or `TYPE_PARALYZE`) is still active in
+/// Bevy's `AnimationPlayer` and resumes on `resume_all()`. Replacing it with a new clip must mark it releasing and
+/// fade/expire it out rather than orphaning it permanently at weight 1.0.
+#[test]
+fn replacing_a_paused_main_clip_releases_and_expires_it() {
+    let (a, b) = nodes();
+    let (mut set, mut player) = body();
+    set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
+    set.advance(&mut player, 0.0);
+    player.pause_all();
+
+    let blend = Duration::from_millis(400);
+    set.play(&mut player, ROW_B, b, blend).repeat();
+    assert!(
+        set.is_releasing(a),
+        "paused main clip must be marked releasing when replaced"
+    );
+
+    // Resuming all animations (e.g. SetCreatureIsStatue(FALSE) or paralysis end) must not leave the old clip stuck.
+    player.resume_all();
+
+    let mut app = App::new();
+    app.init_resource::<Time>()
+        .add_systems(Update, (advance, expire).chain());
+    let entity = app.world_mut().spawn((set.set, set.rows, player)).id();
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(Duration::from_millis(500));
+    app.update();
+
+    let player = app.world().get::<AnimationPlayer>(entity).unwrap();
+    assert!(
+        !player.is_playing_animation(a),
+        "old paused clip must be expired and removed after blend completes"
+    );
+    assert!(player.is_playing_animation(b), "replacement clip must remain active");
+}
