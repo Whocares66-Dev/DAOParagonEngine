@@ -328,9 +328,9 @@ impl BloomMode {
         match self {
             Self::Vanilla => None,
             Self::Natural => Some(Bloom {
-                intensity: 0.12,
-                low_frequency_boost: 0.60,
-                low_frequency_boost_curvature: 0.92,
+                intensity: 0.05,
+                low_frequency_boost: 0.28,
+                low_frequency_boost_curvature: 0.85,
                 high_pass_frequency: 1.0,
                 prefilter: BloomPrefilter {
                     threshold: 0.0,
@@ -340,12 +340,12 @@ impl BloomMode {
                 ..Bloom::NATURAL
             }),
             Self::Highlights => Some(Bloom {
-                intensity: 0.08,
-                low_frequency_boost: 0.70,
-                low_frequency_boost_curvature: 0.95,
+                intensity: 0.045,
+                low_frequency_boost: 0.35,
+                low_frequency_boost_curvature: 0.88,
                 high_pass_frequency: 1.0,
                 prefilter: BloomPrefilter {
-                    threshold: 0.85,
+                    threshold: 1.0,
                     threshold_softness: 0.35,
                 },
                 composite_mode: BloomCompositeMode::Additive,

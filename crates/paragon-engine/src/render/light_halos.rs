@@ -44,7 +44,7 @@ const FADE_START_DISTANCE: f32 = 38.0;
 /// Fallback ray length (metres) when depth buffer holds reverse-Z sky (`0.0`).
 const SKY_FALLBACK_DEPTH: f32 = 120.0;
 /// Subtle linear HDR atmospheric scattering gain calibrated for DAO's dark fantasy contrast.
-const SCATTER_STRENGTH: f32 = 0.022;
+const SCATTER_STRENGTH: f32 = 0.008;
 
 /// Parses `PARAGON_LIGHT_HALOS` (default enabled; `0`/`off`/`false`/`vanilla` disables).
 pub(crate) fn parse_light_halos_env(value: Option<&str>) -> bool {
@@ -133,7 +133,7 @@ pub(crate) fn select_halo_lights(
         let view_pos = view_from_world.transform_point3(light.position);
         // Camera-forward frame (+X right, +Y up, +Z into screen), matching `dao_light_halos.wesl`.
         let pos_fwd = Vec3::new(view_pos.x, view_pos.y, -view_pos.z);
-        let halo_radius = (light.reach * 0.42).clamp(0.55, 6.0);
+        let halo_radius = (light.reach * 0.22).clamp(0.30, 2.5);
         if pos_fwd.z + halo_radius <= 0.05 {
             continue;
         }
@@ -157,7 +157,7 @@ pub(crate) fn select_halo_lights(
             continue;
         }
 
-        let core_radius = (halo_radius * 0.085).max(0.16);
+        let core_radius = (halo_radius * 0.06).max(0.08);
         let score = luma * halo_radius * fade / (dist * dist + 1.0);
         ranked.push((
             score,
@@ -270,12 +270,16 @@ fn extract_practical_lights(
             if !(MIN_LIGHT_REACH..=MAX_LIGHT_REACH).contains(&point.radius) {
                 continue;
             }
-            let authored = Vec4::from_array(node.colour()).truncate() * (point.flicker * point.intensity);
+            let base = Vec4::from_array(node.colour()).truncate();
+            let gain = point.flicker * point.intensity;
             // Skip DAO negative darkening lights.
-            if authored.x <= 0.0 && authored.y <= 0.0 && authored.z <= 0.0 {
+            if gain <= 0.0 || (base.x <= 0.0 && base.y <= 0.0 && base.z <= 0.0) {
                 continue;
             }
-            let color = uniform_rgb(authored.max(Vec3::ZERO));
+            // Decode base chromaticity in linear space and soft-compress intensity linearly so
+            // high-intensity point lights don't blow out via intensity^2.2 into opaque fog orbs.
+            let compressed_gain = gain / (1.0 + gain * 0.45);
+            let color = uniform_rgb(base.max(Vec3::ZERO)) * compressed_gain;
             if luminance(color) < MIN_LIGHT_LUMA {
                 continue;
             }
