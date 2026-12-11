@@ -160,11 +160,14 @@ fn show_lod(
     let mut swapped = Vec::new();
     for (of, mut lods, figure_at) in &mut frame.figures {
         let draw_entry = frame.draws.get(of.0).ok();
-        let object = draw_entry
-            .and_then(|(draws, _)| frame.ids.get(draws.0).ok())
-            .and_then(|&ObjectId(id)| objects.entity(id).map(|entity| (id, entity)));
         // A cut's own figure keeps the level its actor's bind forced (0x007CD160).
         let forced = frame.cut_figures.get(of.0).ok().and_then(|c| c.level);
+        if forced.is_none() && lods.activated && draw_entry.is_some_and(|(_, _, dormant)| dormant) {
+            continue;
+        }
+        let object = draw_entry
+            .and_then(|(draws, _, _)| frame.ids.get(draws.0).ok())
+            .and_then(|&ObjectId(id)| objects.entity(id).map(|entity| (id, entity)));
         let (unavailable, band) =
             object
                 .and_then(|(_, entity)| frame.models.get(entity).ok())
@@ -186,7 +189,7 @@ fn show_lod(
                 }
                 Some(mult) => {
                     let figure_world = figure_at
-                        .or_else(|| draw_entry.and_then(|(_, at)| at))
+                        .or_else(|| draw_entry.and_then(|(_, at, _)| at))
                         .map(GlobalTransform::translation);
                     if let (Some(viewer), Some(pos)) = (viewer_world, figure_world) {
                         let scaled_distance = pos.distance(viewer) / mult;
@@ -267,7 +270,15 @@ struct LodFrame<'w, 's> {
             Option<&'static GlobalTransform>,
         ),
     >,
-    draws: Query<'w, 's, (&'static Draws, Option<&'static GlobalTransform>)>,
+    draws: Query<
+        'w,
+        's,
+        (
+            &'static Draws,
+            Option<&'static GlobalTransform>,
+            Has<crate::creature::pose_gate::DormantAnimation>,
+        ),
+    >,
     ids: Query<'w, 's, &'static ObjectId>,
     cut_figures: Query<'w, 's, &'static crate::conversation::cutscene::Figure>,
     models: Query<'w, 's, (Option<&'static ModelState>, Option<&'static CreatureData>)>,

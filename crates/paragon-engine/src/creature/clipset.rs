@@ -46,7 +46,7 @@ pub use advance::{Advancing, advance};
 pub use playback::stop_animation;
 pub use rows::{Rows, RowsMut, rows_holder, rows_in};
 pub(crate) use rows::{put_rows, take_rows};
-pub use weights::expire;
+pub(crate) use weights::expire;
 
 /// The blend the animation set's Done plays the next clip at: the blend code 3.0, a third of a second
 /// (`OnAnimEventAnimationDone` 0x00696C50).

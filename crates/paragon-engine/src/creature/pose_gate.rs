@@ -22,12 +22,21 @@
 
 use crate::creature::clipset::ClipSet;
 use crate::creature::figure::FigureOf;
+use crate::scripting::Draws;
 use bevy::animation::{AnimatedBy, AnimationPlayer};
 use bevy::app::{AnimationSystems, PostUpdate};
 use bevy::ecs::relationship::RelationshipTarget;
 use bevy::prelude::*;
-use paragon_core::animation::pose_gate_step;
+use paragon_core::animation::{POSE_GATE_GRACE, pose_gate_step};
+use paragon_core::world::state::activity::Activity;
+use paragon_core::world::state::object::model_state::ModelState;
 use std::collections::VecDeque;
+
+/// Marks a creature drawing whose script object is inactive and out of the scene while hidden and
+/// not acting in a cutscene: its [`AnimationPlayer`] is paused and [`ClipSet`] / LOD visual work
+/// skips it until it is activated or bound by a cutscene.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub(crate) struct DormantAnimation;
 
 /// A figure's pose state: a component of the figure's entity (figure.rs: it holds the figure's bones and meshes).
 #[derive(Component, Default)]
@@ -36,11 +45,22 @@ pub(crate) struct PoseGate {
     unseen: u8,
     /// The bones whose `AnimatedBy` is off.
     held: Vec<Entity>,
+    /// Held because the creature root is explicitly `Visibility::Hidden` or [`DormantAnimation`].
+    /// Clearing this wakes `AnimatedBy` immediately on the frame the creature becomes visible or
+    /// enters a cutscene instead of waiting for next frame's `ViewVisibility`.
+    hidden_held: bool,
     /// The figure's meshes, found by walking its bones and kept: a walk of a hundred entities each frame for each
     /// figure cost 0.75 ms of Eamon's hall. Made again when one is gone, or after [`REFRESH`] frames, for what is put
     /// on.
     meshes: Vec<Entity>,
     age: u8,
+}
+
+impl PoseGate {
+    /// Whether this figure's bones currently have `AnimatedBy` stripped.
+    pub(crate) fn is_held(&self) -> bool {
+        !self.held.is_empty()
+    }
 }
 
 /// Frames a figure's list of meshes is kept.
@@ -49,16 +69,72 @@ const REFRESH: u8 = 30;
 pub(crate) fn register(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        gate_poses
-            .before(bevy::animation::animate_targets)
-            .in_set(AnimationSystems),
+        (
+            sync_dormant_animations
+                .before(crate::creature::clipset::advance)
+                .in_set(AnimationSystems),
+            gate_poses
+                .after(sync_dormant_animations)
+                .before(bevy::animation::animate_targets)
+                .in_set(AnimationSystems),
+        ),
     );
+}
+
+/// Pauses [`AnimationPlayer`] and marks [`DormantAnimation`] on creatures whose script object is
+/// inactive and out of the scene while hidden and not acting in a cutscene, and immediately resumes
+/// them when activated (`SetObjectActive(c, TRUE)`) or bound by a cutscene (`Acting`).
+fn sync_dormant_animations(
+    mut commands: Commands,
+    scene: Query<(Option<&Activity>, Option<&ModelState>)>,
+    mut players: Query<
+        (
+            Entity,
+            &mut AnimationPlayer,
+            Option<&Visibility>,
+            Option<&Draws>,
+            Has<crate::conversation::cutscene::Acting>,
+            Has<crate::scripting::performer::play_rows::Statue>,
+            Has<DormantAnimation>,
+        ),
+        With<ClipSet>,
+    >,
+) {
+    for (entity, mut player, visibility, draws, acting, statue, dormant) in &mut players {
+        let should_be_dormant = !acting
+            && visibility == Some(&Visibility::Hidden)
+            && draws
+                .and_then(|d| scene.get(d.0).ok())
+                .is_some_and(|(activity, model)| {
+                    !activity.is_some_and(|a| a.active) && !model.is_some_and(|m| m.scene.listed())
+                });
+        if should_be_dormant {
+            if !dormant {
+                commands.entity(entity).insert(DormantAnimation);
+            }
+            if player.playing_animations().any(|(_, anim)| !anim.is_paused()) {
+                player.pause_all();
+            }
+        } else if dormant {
+            commands.entity(entity).remove::<DormantAnimation>();
+            if !statue {
+                player.resume_all();
+            }
+        }
+    }
 }
 
 fn gate_poses(
     mut commands: Commands,
     mut figures: Query<(Entity, &FigureOf, Option<&mut PoseGate>)>,
-    players: Query<Has<crate::conversation::cutscene::Acting>, (With<AnimationPlayer>, With<ClipSet>)>,
+    players: Query<
+        (
+            Has<crate::conversation::cutscene::Acting>,
+            Has<DormantAnimation>,
+            Option<&Visibility>,
+        ),
+        (With<AnimationPlayer>, With<ClipSet>),
+    >,
     children: Query<&Children>,
     meshes: Query<&ViewVisibility, With<Mesh3d>>,
     targets: Query<&AnimatedBy>,
@@ -67,13 +143,58 @@ fn gate_poses(
     for (figure, of, gate) in &mut figures {
         // The creature's player poses the bones of its figure.
         let player = of.0;
-        let Ok(acting) = players.get(player) else {
+        let Ok((acting, dormant, visibility)) = players.get(player) else {
             continue;
         };
+        let hidden = !acting && (dormant || visibility == Some(&Visibility::Hidden));
         let Some(mut gate) = gate else {
-            commands.entity(figure).insert(PoseGate::default());
+            if hidden {
+                let mut held = Vec::new();
+                for bone in descendants(&children, &mut pending, figure)
+                    .filter(|&e| targets.get(e).is_ok_and(|by| by.0 == player))
+                {
+                    commands.entity(bone).remove::<AnimatedBy>();
+                    held.push(bone);
+                }
+                commands.entity(figure).insert(PoseGate {
+                    unseen: POSE_GATE_GRACE,
+                    held,
+                    hidden_held: true,
+                    meshes: Vec::new(),
+                    age: 0,
+                });
+            } else {
+                commands.entity(figure).insert(PoseGate::default());
+            }
             continue;
         };
+        if hidden {
+            if !gate.hidden_held {
+                gate.hidden_held = true;
+                if gate.unseen < POSE_GATE_GRACE {
+                    gate.unseen = POSE_GATE_GRACE;
+                }
+                if gate.held.is_empty() {
+                    for bone in descendants(&children, &mut pending, figure)
+                        .filter(|&e| targets.get(e).is_ok_and(|by| by.0 == player))
+                    {
+                        commands.entity(bone).remove::<AnimatedBy>();
+                        gate.held.push(bone);
+                    }
+                }
+            }
+            continue;
+        }
+        if gate.hidden_held {
+            gate.hidden_held = false;
+            gate.unseen = 0;
+            for bone in gate.held.drain(..) {
+                if let Ok(mut e) = commands.get_entity(bone) {
+                    e.insert(AnimatedBy(player));
+                }
+            }
+            continue;
+        }
         gate.age = gate.age.saturating_add(1);
         let mut seen = acting;
         let mut stale = !acting && (gate.meshes.is_empty() || gate.age >= REFRESH);
@@ -423,5 +544,150 @@ mod tests {
             .insert(crate::conversation::cutscene::Acting);
         frames(&mut app, 4);
         assert!(!is_held(&app, bone), "cutscene actor stays posed even off-screen");
+    }
+
+    fn animated_clip(app: &mut App) -> Handle<AnimationClip> {
+        use bevy::animation::{animated_field, animation_curves::AnimatableCurve};
+
+        let mut c = AnimationClip::default();
+        let target = AnimationTargetId::from_name(&Name::new("bone"));
+        let curve = UnevenSampleAutoCurve::new([
+            (0.0_f32, Vec3::new(0.0, 0.0, 0.0)),
+            (1.0_f32, Vec3::new(10.0, 0.0, 0.0)),
+        ])
+        .unwrap();
+        c.add_curve_to_target(
+            target,
+            AnimatableCurve::new(animated_field!(Transform::translation), curve),
+        );
+        c.set_duration(10.0);
+        app.world_mut().resource_mut::<Assets<AnimationClip>>().add(c)
+    }
+
+    fn spawn_inactive_script_object(app: &mut App, drawing: Entity, active: bool) -> Entity {
+        let activity = Activity {
+            active,
+            ..Default::default()
+        };
+        let model = ModelState {
+            scene: if active {
+                paragon_core::world::objects::scene::Scene::default()
+            } else {
+                paragon_core::world::objects::scene::Scene::gone()
+            },
+            ..Default::default()
+        };
+        let obj = app.world_mut().spawn((activity, model)).id();
+        app.world_mut().entity_mut(drawing).insert((
+            Draws(obj),
+            if active {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            },
+        ));
+        obj
+    }
+
+    /// Inactive hidden creatures (`active = false`, out of scene) are paused and pose-gated
+    /// immediately on frame 1 so neither `advance_animations` nor `animate_targets` runs on them,
+    /// and dynamically activating them (`active: false -> true`) wakes and poses them on that exact frame.
+    #[test]
+    fn inactive_creature_is_dormant_until_activated() {
+        let mut app = app();
+        let c = animated_clip(&mut app);
+        let (creature, nodes, bone) = creature(&mut app, &[c], true);
+        let obj = spawn_inactive_script_object(&mut app, creature, false);
+
+        // Frame 1: immediately marked dormant, AnimationPlayer paused, AnimatedBy stripped on frame 1.
+        app.update();
+        assert!(app.world().get::<DormantAnimation>(creature).is_some());
+        assert!(active(&app, creature, nodes[0]).is_paused());
+        assert!(is_held(&app, bone), "inactive creature is pose-gated immediately");
+        let frozen_seek = seek(&app, creature, nodes[0]);
+        assert_eq!(frozen_seek, 0.0);
+        assert_eq!(app.world().get::<Transform>(bone).unwrap().translation, Vec3::ZERO);
+
+        // Remains frozen across many frames (including past REFRESH = 30).
+        frames(&mut app, 35);
+        assert!(app.world().get::<DormantAnimation>(creature).is_some());
+        assert!(active(&app, creature, nodes[0]).is_paused());
+        assert!(is_held(&app, bone));
+        assert_eq!(seek(&app, creature, nodes[0]), 0.0);
+        assert_eq!(app.world().get::<Transform>(bone).unwrap().translation, Vec3::ZERO);
+
+        // Dynamic activation (`SetObjectActive(c, TRUE)`): immediately wakes, resumes, restores
+        // AnimatedBy, and poses the bone on that exact frame (even while ViewVisibility is still HIDDEN).
+        app.world_mut().get_mut::<Activity>(obj).unwrap().active = true;
+        app.world_mut().get_mut::<ModelState>(obj).unwrap().scene =
+            paragon_core::world::objects::scene::Scene::default();
+        app.world_mut().entity_mut(creature).insert(Visibility::Inherited);
+        app.update();
+
+        assert!(app.world().get::<DormantAnimation>(creature).is_none());
+        assert!(!active(&app, creature, nodes[0]).is_paused());
+        assert!(!is_held(&app, bone), "AnimatedBy restored on activation frame");
+        assert!(
+            (seek(&app, creature, nodes[0]) - DT).abs() < 1e-4,
+            "clip advances immediately on activation"
+        );
+        assert!(
+            app.world().get::<Transform>(bone).unwrap().translation.x > 0.5,
+            "bone is posed immediately on activation frame"
+        );
+    }
+
+    /// Binding an inactive hidden creature to a cutscene (`Acting`) wakes it immediately so
+    /// cutscene tracks can drive it with zero delay.
+    #[test]
+    fn cutscene_acting_wakes_dormant_inactive_creature() {
+        let mut app = app();
+        let c = animated_clip(&mut app);
+        let (creature, nodes, bone) = creature(&mut app, &[c], true);
+        spawn_inactive_script_object(&mut app, creature, false);
+
+        frames(&mut app, 3);
+        assert!(app.world().get::<DormantAnimation>(creature).is_some());
+        assert!(active(&app, creature, nodes[0]).is_paused());
+        assert!(is_held(&app, bone));
+
+        app.world_mut()
+            .entity_mut(creature)
+            .insert(crate::conversation::cutscene::Acting);
+        app.update();
+
+        assert!(app.world().get::<DormantAnimation>(creature).is_none());
+        assert!(!active(&app, creature, nodes[0]).is_paused());
+        assert!(!is_held(&app, bone));
+        assert!(seek(&app, creature, nodes[0]) > 0.0);
+    }
+
+    /// An inactive `Statue` remains paused when activated so statue freezing is never broken.
+    #[test]
+    fn activating_inactive_statue_keeps_animation_paused() {
+        let mut app = app();
+        let c = clip(&mut app, 9.0);
+        let (creature, nodes, bone) = creature(&mut app, &[c], true);
+        let obj = spawn_inactive_script_object(&mut app, creature, false);
+        app.world_mut()
+            .entity_mut(creature)
+            .insert(crate::scripting::performer::play_rows::Statue);
+
+        frames(&mut app, 2);
+        assert!(app.world().get::<DormantAnimation>(creature).is_some());
+        assert!(active(&app, creature, nodes[0]).is_paused());
+
+        app.world_mut().get_mut::<Activity>(obj).unwrap().active = true;
+        app.world_mut().get_mut::<ModelState>(obj).unwrap().scene =
+            paragon_core::world::objects::scene::Scene::default();
+        app.world_mut().entity_mut(creature).insert(Visibility::Inherited);
+        app.update();
+
+        assert!(app.world().get::<DormantAnimation>(creature).is_none());
+        assert!(!is_held(&app, bone));
+        assert!(
+            active(&app, creature, nodes[0]).is_paused(),
+            "Statue must stay paused after activation"
+        );
     }
 }

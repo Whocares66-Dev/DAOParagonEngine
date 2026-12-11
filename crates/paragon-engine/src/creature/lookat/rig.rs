@@ -268,7 +268,9 @@ impl LookAt {
                     _ => transform.rotation,
                 };
                 let out = delta * base;
-                transform.rotation = out;
+                if transform.rotation != out {
+                    transform.rotation = out;
+                }
                 self.written[idx] = Some((out, delta));
             }
         }
@@ -332,12 +334,16 @@ fn accumulate_deltas(clips: &Clips, part: &Controller, out: &mut [Option<Quat>])
 }
 
 /// The parts' clips drawn on each creature's bones after the animation has written the pose: the deltas of the clips at
-/// the parts' weights and times, as core's look-at left them.
-pub(crate) fn look_at(mut figures: Query<&mut LookAt>, mut bones: Query<&mut Transform, Without<LookAt>>) {
-    for mut look in &mut figures {
-        if look.by_owner {
+/// the parts' weights and times, as core's look-at left them. Skips pose-gated figures so hidden/unseen skeletons are
+/// neither sampled nor dirtied in `Transform`.
+pub(crate) fn look_at(
+    mut figures: Query<(&mut LookAt, Option<&crate::creature::pose_gate::PoseGate>)>,
+    mut bones: Query<&mut Transform, Without<LookAt>>,
+) {
+    for (mut look, gate) in &mut figures {
+        if look.by_owner || gate.is_some_and(crate::creature::pose_gate::PoseGate::is_held) {
             continue;
         }
-        look.write(&mut bones);
+        look.bypass_change_detection().write(&mut bones);
     }
 }

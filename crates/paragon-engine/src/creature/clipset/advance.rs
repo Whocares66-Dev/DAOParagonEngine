@@ -122,6 +122,7 @@ pub struct Advancing<'w, 's> {
             Option<&'static crate::scripting::performer::Performer>,
             crate::scripting::objects::Naming,
         ),
+        Without<crate::creature::pose_gate::DormantAnimation>,
     >,
     ids: Query<'w, 's, &'static ObjectId>,
 }

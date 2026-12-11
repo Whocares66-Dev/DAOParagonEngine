@@ -215,7 +215,9 @@ fn apply_overrides<P: DerefMut<Target = AnimationPlayer>>(set: &ClipSet, player:
 }
 
 /// The clips whose weight has gone to nothing are stopped (they leave the player); their tweens stay, at 0.
-pub fn expire(mut sets: Query<(&mut ClipSet, &mut AnimationPlayer)>) {
+pub(crate) fn expire(
+    mut sets: Query<(&mut ClipSet, &mut AnimationPlayer), Without<crate::creature::pose_gate::DormantAnimation>>,
+) {
     for (mut set, mut player) in &mut sets {
         if set.releasing.is_empty()
             || !set

@@ -219,23 +219,84 @@ fn order_materials_after_textures(render: &mut SubApp) {
     };
     render.add_systems(
         Render,
-        wait_for_material_assets
-            .in_set(RenderSystems::PrepareAssets)
-            .after(prepare_assets::<GpuImage>)
-            .after(prepare_assets::<GpuShaderBuffer>)
-            .before(prepare_erased_assets::<MeshMaterial3d<DaoStatic>>)
-            .before(prepare_erased_assets::<MeshMaterial3d<DaoCharacter>>)
-            .before(prepare_erased_assets::<MeshMaterial3d<DaoTerrain>>)
-            .before(prepare_erased_assets::<MeshMaterial3d<DaoSky>>)
-            .before(prepare_erased_assets::<MeshMaterial3d<DaoClouds>>)
-            .before(prepare_erased_assets::<MeshMaterial3d<DaoVista>>)
-            .before(prepare_erased_assets::<MeshMaterial3d<DaoWater>>)
-            .before(prepare_erased_assets::<MeshMaterial3d<DaoFlowingWater>>)
-            .before(prepare_erased_assets::<MeshMaterial3d<DaoLava>>)
-            .before(prepare_erased_assets::<MeshMaterial3d<DaoVfx>>)
-            .before(prepare_erased_assets::<MeshMaterial3d<DaoVfxMesh>>)
-            .before(prepare_erased_assets::<MeshMaterial3d<DaoTree>>),
+        (
+            wait_for_material_assets
+                .in_set(RenderSystems::PrepareAssets)
+                .after(prepare_assets::<GpuImage>)
+                .after(prepare_assets::<GpuShaderBuffer>)
+                .before(prepare_erased_assets::<MeshMaterial3d<DaoStatic>>)
+                .before(prepare_erased_assets::<MeshMaterial3d<DaoCharacter>>)
+                .before(prepare_erased_assets::<MeshMaterial3d<DaoTerrain>>)
+                .before(prepare_erased_assets::<MeshMaterial3d<DaoSky>>)
+                .before(prepare_erased_assets::<MeshMaterial3d<DaoClouds>>)
+                .before(prepare_erased_assets::<MeshMaterial3d<DaoVista>>)
+                .before(prepare_erased_assets::<MeshMaterial3d<DaoWater>>)
+                .before(prepare_erased_assets::<MeshMaterial3d<DaoFlowingWater>>)
+                .before(prepare_erased_assets::<MeshMaterial3d<DaoLava>>)
+                .before(prepare_erased_assets::<MeshMaterial3d<DaoVfx>>)
+                .before(prepare_erased_assets::<MeshMaterial3d<DaoVfxMesh>>)
+                .before(prepare_erased_assets::<MeshMaterial3d<DaoTree>>),
+            enable_depth_only_opaque_prepass
+                .in_set(RenderSystems::PrepareAssets)
+                .after(prepare_erased_assets::<MeshMaterial3d<DaoStatic>>)
+                .after(prepare_erased_assets::<MeshMaterial3d<DaoCharacter>>),
+        ),
     );
+}
+
+/// Strips `PrepassFragmentShader` from prepared `DaoStatic` and `DaoCharacter` materials whose
+/// resolved `AlphaMode` is `Opaque`, restoring Bevy 0.20's depth-only opaque prepass and shadow
+/// batching (`is_depth_only_opaque = true`, `material_bind_group_index = None`).
+///
+/// Bevy's `Material::prepass_fragment_shader` is type-level (not per-instance), and
+/// `MaterialPropertiesExt::prepass_reads_material` treats any registered `PrepassFragmentShader`
+/// as requiring the material's bind group in both `Opaque3dPrepass` and `Shadow` passes, splitting
+/// every opaque static and character material into its own batch set. Both
+/// `dao_static_prepass.wesl` and `dao_character_prepass.wesl` only discard fragments for
+/// `AlphaMode::Mask(_)` materials; `AlphaMode::Opaque` materials never discard and produce the
+/// exact same depth (and world normal, when `NORMAL_PREPASS` is active) via Bevy's default
+/// prepass shader. Keeping `PrepassFragmentShader` on masked instances preserves alpha-tested
+/// cutouts and dynamic `Opaque <-> Mask <-> Blend` transitions cleanly.
+fn enable_depth_only_opaque_prepass(
+    mut prepared_materials: ResMut<bevy::render::erased_render_asset::ErasedRenderAssets<bevy::pbr::PreparedMaterial>>,
+) {
+    if !prepared_materials.is_changed() {
+        return;
+    }
+    strip_opaque_prepass_fragment_shaders(&mut prepared_materials);
+}
+
+fn strip_opaque_prepass_fragment_shaders(
+    prepared_materials: &mut bevy::render::erased_render_asset::ErasedRenderAssets<bevy::pbr::PreparedMaterial>,
+) {
+    use bevy::material::labels::ShaderLabel;
+    use bevy::pbr::PrepassFragmentShader;
+    use std::any::TypeId;
+    use std::sync::Arc;
+
+    let static_type = TypeId::of::<DaoStatic>();
+    let character_type = TypeId::of::<DaoCharacter>();
+    let prepass_frag = PrepassFragmentShader.intern();
+    for (id, prepared) in prepared_materials.iter_mut() {
+        let ty = id.type_id();
+        if ty != static_type && ty != character_type {
+            continue;
+        }
+        if prepared.properties.alpha_mode != AlphaMode::Opaque {
+            continue;
+        }
+        if !prepared
+            .properties
+            .shaders
+            .iter()
+            .any(|(label, _)| *label == prepass_frag)
+        {
+            continue;
+        }
+        if let Some(properties) = Arc::get_mut(&mut prepared.properties) {
+            properties.shaders.retain(|(label, _)| *label != prepass_frag);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1042,5 +1103,144 @@ mod parameter_tests {
         assert_eq!(defaults.named("short"), None);
         assert_eq!(defaults.named("default_unknown"), None);
         assert_eq!(defaults.named("custom_black"), None);
+    }
+
+    #[test]
+    fn opaque_static_and_character_materials_use_depth_only_prepass_while_masked_keep_discard_shader() {
+        use super::{DaoCharacter, DaoStatic, DaoTree, enable_depth_only_opaque_prepass};
+        use bevy::asset::{Assets, Handle};
+        use bevy::material::MaterialProperties;
+        use bevy::pbr::{MaterialFragmentShader, PreparedMaterial, PrepassFragmentShader, PrepassVertexShader};
+        use bevy::prelude::{AlphaMode, App, Update};
+        use bevy::render::erased_render_asset::ErasedRenderAssets;
+        use bevy::shader::Shader;
+        use std::sync::Arc;
+
+        // Matches `bevy_pbr::material::MaterialPropertiesExt::prepass_reads_material`.
+        let prepass_reads_material = |props: &MaterialProperties| {
+            props.get_shader(PrepassVertexShader).is_some() || props.get_shader(PrepassFragmentShader).is_some()
+        };
+
+        let mut shaders = Assets::<Shader>::default();
+        let main_frag = shaders.add(Shader::from_wgsl("", "main_frag.wgsl"));
+        let prepass_frag = shaders.add(Shader::from_wgsl("", "prepass_frag.wgsl"));
+        let prepass_vert = shaders.add(Shader::from_wgsl("", "prepass_vert.wgsl"));
+
+        let prepared = |alpha_mode: AlphaMode, with_vert: bool| {
+            let mut properties = MaterialProperties {
+                alpha_mode,
+                ..Default::default()
+            };
+            properties.add_shader(MaterialFragmentShader, main_frag.clone());
+            properties.add_shader(PrepassFragmentShader, prepass_frag.clone());
+            if with_vert {
+                properties.add_shader(PrepassVertexShader, prepass_vert.clone());
+            }
+            PreparedMaterial {
+                binding: Default::default(),
+                properties: Arc::new(properties),
+            }
+        };
+
+        let statics = Assets::<DaoStatic>::default();
+        let characters = Assets::<DaoCharacter>::default();
+        let trees = Assets::<DaoTree>::default();
+        let static_opaque = statics.reserve_handle().id();
+        let static_masked = statics.reserve_handle().id();
+        let static_blend = statics.reserve_handle().id();
+        let char_opaque = characters.reserve_handle().id();
+        let char_masked = characters.reserve_handle().id();
+        let tree_opaque = trees.reserve_handle().id();
+
+        let mut app = App::new();
+        app.init_resource::<ErasedRenderAssets<PreparedMaterial>>()
+            .add_systems(Update, enable_depth_only_opaque_prepass);
+        {
+            let mut render_materials = app.world_mut().resource_mut::<ErasedRenderAssets<PreparedMaterial>>();
+            render_materials.insert(static_opaque, prepared(AlphaMode::Opaque, false));
+            render_materials.insert(static_masked, prepared(AlphaMode::Mask(0.3), false));
+            render_materials.insert(static_blend, prepared(AlphaMode::Blend, false));
+            render_materials.insert(char_opaque, prepared(AlphaMode::Opaque, false));
+            render_materials.insert(char_masked, prepared(AlphaMode::Mask(0.5), false));
+            render_materials.insert(tree_opaque, prepared(AlphaMode::Opaque, true));
+        }
+
+        app.update();
+
+        let render_materials = app.world().resource::<ErasedRenderAssets<PreparedMaterial>>();
+        for id in [static_opaque.untyped(), char_opaque.untyped()] {
+            let props = &render_materials.get(id).unwrap().properties;
+            assert!(
+                !prepass_reads_material(props),
+                "opaque DaoStatic/DaoCharacter must not read material in prepass/shadows"
+            );
+            assert_eq!(props.get_shader(MaterialFragmentShader), Some(main_frag.clone()));
+            assert_eq!(props.get_shader(PrepassFragmentShader), None);
+        }
+        for id in [static_masked.untyped(), char_masked.untyped()] {
+            let props = &render_materials.get(id).unwrap().properties;
+            assert!(
+                prepass_reads_material(props),
+                "masked DaoStatic/DaoCharacter must keep its custom prepass discard shader"
+            );
+            assert_eq!(props.get_shader(PrepassFragmentShader), Some(prepass_frag.clone()));
+        }
+        // Blended materials skip depth prepass; leaving their shaders untouched is safe.
+        assert_eq!(
+            render_materials
+                .get(static_blend)
+                .unwrap()
+                .properties
+                .get_shader(PrepassFragmentShader),
+            Some(prepass_frag.clone())
+        );
+        // DaoTree uses a custom prepass vertex shader for wind sway and must remain untouched.
+        let tree_props = &render_materials.get(tree_opaque).unwrap().properties;
+        assert!(prepass_reads_material(tree_props));
+        assert_eq!(tree_props.get_shader(PrepassVertexShader), Some(prepass_vert.clone()));
+        assert_eq!(tree_props.get_shader(PrepassFragmentShader), Some(prepass_frag.clone()));
+
+        // Dynamic alpha mode transition: Mask -> re-prepared as Opaque strips PrepassFragmentShader again.
+        app.world_mut()
+            .resource_mut::<ErasedRenderAssets<PreparedMaterial>>()
+            .insert(static_masked, prepared(AlphaMode::Opaque, false));
+        app.update();
+        let updated = &app
+            .world()
+            .resource::<ErasedRenderAssets<PreparedMaterial>>()
+            .get(static_masked)
+            .unwrap()
+            .properties;
+        assert!(!prepass_reads_material(updated));
+
+        // Verify DaoStatic::effective_alpha_mode routes opaque vs punch/alpha-test vs blend.
+        let base_static = || DaoStatic {
+            origin: None,
+            params: super::static_mesh::DaoStaticParams::default(),
+            instances: Handle::default(),
+            decal: Handle::default(),
+            lightmap: Handle::default(),
+            normal_map: Handle::default(),
+            specular_mask: Handle::default(),
+            emissive_mask: Handle::default(),
+            reflection: Handle::default(),
+            relief_map: Handle::default(),
+            state: crate::render::state::Draw::opaque(),
+            order: 0.0,
+            orders: Default::default(),
+        };
+        assert_eq!(base_static().effective_alpha_mode(), AlphaMode::Opaque);
+        let mut punch = base_static();
+        punch.params.variant.x = 2.0;
+        assert_eq!(punch.effective_alpha_mode(), AlphaMode::Mask(0.3));
+        let mut alpha_tested = base_static();
+        alpha_tested.state.alpha_test = Some(crate::render::state::AlphaTest {
+            function: 30,
+            reference: 128,
+        });
+        assert_eq!(alpha_tested.effective_alpha_mode(), AlphaMode::Mask(0.3));
+        let mut blended = base_static();
+        blended.state.blend = Some(bevy::render::render_resource::BlendState::ALPHA_BLENDING);
+        assert_eq!(blended.effective_alpha_mode(), AlphaMode::Blend);
     }
 }
