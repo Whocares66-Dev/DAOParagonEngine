@@ -26,7 +26,22 @@ import urllib.error
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EXE = os.environ.get("PARAGON_EXE", os.path.join(ROOT, "target", "debug", "paragon.exe"))
+
+
+def default_exe(root, platform=None):
+    plat = sys.platform if platform is None else platform
+    binary = "paragon.exe" if plat.startswith(("win", "cygwin", "msys")) else "paragon"
+    return os.path.join(root, "target", "debug", binary)
+
+
+def build_hint(platform=None):
+    plat = sys.platform if platform is None else platform
+    if plat.startswith(("win", "cygwin", "msys")):
+        return r'.\tools\build.ps1 build -p paragon --features remote (or "gui,remote")'
+    return 'cargo build -p paragon --features remote (or "gui,remote")'
+
+
+EXE = os.environ.get("PARAGON_EXE") or default_exe(ROOT)
 PORT = int(os.environ.get("PARAGON_REMOTE_PORT", "15702"))
 
 # The games this server started, by name: {"process", "port", "exe", "root"}; "last" the name
@@ -34,12 +49,15 @@ PORT = int(os.environ.get("PARAGON_REMOTE_PORT", "15702"))
 state = {"games": {}, "last": None, "id": 0}
 
 
-def game(args):
+def game(args, active=True):
     """The game a tool's `instance` names (the last launched where it names none)."""
     name = (args or {}).get("instance") or state["last"]
     if name not in state["games"]:
         raise RuntimeError(f"no Paragon {name!r} started here; launched: {sorted(state['games'])}")
-    return state["games"][name]
+    g = state["games"][name]
+    if active and g["process"].poll() is not None:
+        raise RuntimeError(f"Paragon {name!r} is not running")
+    return g
 
 
 def rpc(method, params=None, timeout=10.0, port=PORT):
@@ -76,23 +94,56 @@ def scratch_defaults(env, root, name):
     os.makedirs(os.path.dirname(env["PARAGON_OPTIONS"]) or ".", exist_ok=True)
 
 
+def parse_port(value, label):
+    if isinstance(value, bool):
+        raise ValueError(f"invalid {label}: {value!r}")
+    if isinstance(value, int):
+        port = value
+    elif isinstance(value, float) and value.is_integer():
+        port = int(value)
+    elif isinstance(value, str) and value.strip().isdigit():
+        port = int(value.strip())
+    else:
+        raise ValueError(f"invalid {label}: {value!r}")
+    if not 1 <= port <= 65535:
+        raise ValueError(f"invalid {label}: {port} (must be 1..65535)")
+    return port
+
+
+def resolve_port(args):
+    extra_env = args.get("env") or {}
+    arg_port = parse_port(args["port"], "port") if args.get("port") is not None else None
+    env_port = (
+        parse_port(extra_env["PARAGON_REMOTE"], "env.PARAGON_REMOTE") if "PARAGON_REMOTE" in extra_env else None
+    )
+    if arg_port is not None and env_port is not None and arg_port != env_port:
+        raise ValueError(f"conflicting ports: port={arg_port} and env.PARAGON_REMOTE={env_port}")
+    if arg_port is not None:
+        return arg_port
+    if env_port is not None:
+        return env_port
+    return PORT
+
+
 def launch(args):
     name = args.get("instance") or "main"
     running = state["games"].get(name)
     if running and running["process"].poll() is None:
         return {"launched": False, "why": f"Paragon {name!r} already runs", "pid": running["process"].pid}
-    exe = args.get("exe") or (
-        os.path.join(args["worktree"], "target", "debug", "paragon.exe") if args.get("worktree") else EXE
-    )
+    exe = args.get("exe") or (default_exe(args["worktree"]) if args.get("worktree") else EXE)
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(exe))))
-    port = int(args.get("port") or PORT)
+    try:
+        port = resolve_port(args)
+    except ValueError as e:
+        return {"launched": False, "why": str(e)}
     if any(g["port"] == port and g["process"].poll() is None for g in state["games"].values()):
         return {"launched": False, "why": f"another Paragon started here uses port {port}"}
+    if not os.path.isfile(exe):
+        return {"launched": False, "why": f"{exe} does not exist: build it with {build_hint()}"}
     if not has_remote(exe):
         return {
             "launched": False,
-            "why": f"{exe} has no remote control (built without the feature, e.g. by tools/check.ps1): "
-            'build it with .\\tools\\build.ps1 build -p paragon --features remote (or "gui,remote")',
+            "why": f"{exe} has no remote control (built without the remote feature): build it with {build_hint()}",
         }
     # Another session's game may answer on the port: refuse rather than start a second game there,
     # whose quit would then reach the other one.
@@ -102,36 +153,46 @@ def launch(args):
     except Exception:
         pass
     env = dict(os.environ)
-    env["PARAGON_REMOTE"] = str(port)
     for key, value in (args.get("env") or {}).items():
         env[key] = str(value)
+    env["PARAGON_REMOTE"] = str(port)
     scratch_defaults(env, root, name)
     log_name = "paragon_remote.log" if name == "main" else f"paragon_remote_{name}.log"
     os.makedirs(os.path.join(root, "scratch"), exist_ok=True)
     log_path = os.path.join(root, "scratch", log_name)
     # The log as JSON lines too (#86), whole, for paragon_log.
     env.setdefault("PARAGON_LOG_JSON", os.path.splitext(log_path)[0] + ".jsonl")
-    log = open(log_path, "w", encoding="utf-8")
     # Above normal, so the window never inherits the builds' BelowNormal (tools/env.ps1) and lags
     # behind rustc (the user, 2026-10-19).
     flags = getattr(subprocess, "ABOVE_NORMAL_PRIORITY_CLASS", 0)
     # A new game or a loaded save chooses its own area (the origin's start, the save's area): no level named then.
     starts_itself = "PARAGON_NEW_GAME" in env or "PARAGON_LOAD" in env
     area = args.get("area") or (None if starts_itself else "bhm100ar_tower_level_1")
-    process = subprocess.Popen(
-        [exe] + ([area] if area else []),
-        cwd=root,
-        env=env,
-        stdout=log,
-        stderr=subprocess.STDOUT,
-        creationflags=flags,
-    )
+    with open(log_path, "w", encoding="utf-8") as log:
+        process = subprocess.Popen(
+            [exe] + ([area] if area else []),
+            cwd=root,
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            creationflags=flags,
+        )
+    # Invalidate stale stopped entries that previously held this port so old instance names cannot target it.
+    for other, og in list(state["games"].items()):
+        if other != name and og["port"] == port and og["process"].poll() is not None:
+            del state["games"][other]
+            if state["last"] == other:
+                state["last"] = None
+    previous_last = state["last"]
     g = {"process": process, "port": port, "exe": exe, "root": root}
     state["games"][name] = g
     state["last"] = name
     deadline = time.time() + float(args.get("waitSeconds", 120))
     while time.time() < deadline:
         if process.poll() is not None:
+            if state["games"].get(name) is g:
+                del state["games"][name]
+            state["last"] = previous_last if previous_last in state["games"] else None
             return {"launched": False, "why": f"Paragon exited; see {log_path}"}
         try:
             status = rpc("paragon/status", timeout=2.0, port=port)
@@ -141,12 +202,17 @@ def launch(args):
             time.sleep(1.0)
     # This launch's own window, which nothing could drive, is not left running.
     stop(g)
+    if state["games"].get(name) is g:
+        del state["games"][name]
+    state["last"] = previous_last if previous_last in state["games"] else None
     return {"launched": False, "why": "no answer from the remote control in time; the window was closed"}
 
 
 def stop(g):
     """A Paragon this server started ended: asked through its own remote first, then terminated."""
     p = g["process"]
+    if p.poll() is not None:
+        return
     try:
         rpc("paragon/quit", timeout=2.0, port=g["port"])
         p.wait(10)
@@ -161,7 +227,7 @@ def stop(g):
 
 
 def quit_(args):
-    g = game(args)
+    g = game(args, active=False)
     if g["process"].poll() is not None:
         return {"quit": False, "why": "Paragon is not running"}
     stop(g)
@@ -187,18 +253,32 @@ def instances(_args):
 def screenshot(args):
     g = game(args)
     shots = os.path.join(g["root"], "scratch", "shots")
-    os.makedirs(shots, exist_ok=True)
-    path = args.get("path") or os.path.join(shots, f"remote_{int(time.time() * 1000)}.png")
-    if os.path.exists(path):
-        os.remove(path)
-    rpc("paragon/screenshot", {"path": path}, port=g["port"])
-    deadline = time.time() + 15
-    while time.time() < deadline:
-        if os.path.exists(path) and os.path.getsize(path) > 0:
-            time.sleep(0.3)
-            return {"path": path, "image": path}
-        time.sleep(0.2)
-    raise RuntimeError("the screenshot was not written in time")
+    raw_path = args.get("path")
+    if raw_path:
+        path = os.path.abspath(raw_path)
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    else:
+        os.makedirs(shots, exist_ok=True)
+        path = os.path.abspath(os.path.join(shots, f"remote_{int(time.time() * 1000)}.png"))
+    parent = os.path.dirname(path)
+    stem, ext = os.path.splitext(os.path.basename(path))
+    tmp = os.path.join(parent, f".{stem}.{os.getpid()}.{time.time_ns()}.tmp{ext or '.png'}")
+    try:
+        rpc("paragon/screenshot", {"path": tmp}, port=g["port"])
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            if os.path.exists(tmp) and os.path.getsize(tmp) > 0:
+                time.sleep(0.3)
+                os.replace(tmp, path)
+                return {"path": path, "image": path}
+            time.sleep(0.2)
+        raise RuntimeError("the screenshot was not written in time")
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
 
 # Eluvian's REST port in the game (its README: POST /api/tool/<name>); an instance of its own answers on another.

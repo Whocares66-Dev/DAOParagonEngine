@@ -21,3 +21,159 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(test)]
+#[path = "../build_plan.rs"]
+mod build_plan;
+
+#[cfg(test)]
+mod build_plan_tests {
+    use super::build_plan::{
+        TargetInfo, configure_flags, macos_lib_search_dirs, native_config_stamp, native_paths, os_lock, prebuilt_dir,
+        toolchain_identity,
+    };
+    use std::path::Path;
+    use std::sync::{Arc, Barrier};
+    use std::time::{Duration, Instant};
+
+    fn target(triple: &str, os: &str, arch: &str, env: &str, host: &str) -> TargetInfo {
+        TargetInfo {
+            triple: triple.to_owned(),
+            os: os.to_owned(),
+            arch: arch.to_owned(),
+            env: env.to_owned(),
+            host: host.to_owned(),
+        }
+    }
+
+    #[test]
+    fn macos_architectures_produce_distinct_flags_and_cache_dirs() {
+        let root = Path::new("/workspace/repo");
+        let native = root.join("native");
+        let arm = target("aarch64-apple-darwin", "macos", "aarch64", "", "aarch64-apple-darwin");
+        let x64 = target("x86_64-apple-darwin", "macos", "x86_64", "", "aarch64-apple-darwin");
+
+        let arm_flags = configure_flags(&arm, &native, None);
+        let x64_flags = configure_flags(&x64, &native, None);
+        assert!(arm_flags.contains(&"-DCMAKE_OSX_ARCHITECTURES=arm64".to_owned()));
+        assert!(arm_flags.contains(&"-DCMAKE_SYSTEM_PROCESSOR=arm64".to_owned()));
+        assert!(x64_flags.contains(&"-DCMAKE_OSX_ARCHITECTURES=x86_64".to_owned()));
+        assert!(x64_flags.contains(&"-DCMAKE_SYSTEM_PROCESSOR=x86_64".to_owned()));
+
+        let arm_prebuilt = prebuilt_dir(root, "physx", &arm, &arm_flags, "", &[b"recipe"]);
+        let x64_prebuilt = prebuilt_dir(root, "physx", &x64, &x64_flags, "", &[b"recipe"]);
+        assert_ne!(arm_prebuilt, x64_prebuilt);
+        assert!(
+            arm_prebuilt
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("physx-aarch64-apple-darwin-")
+        );
+        assert!(
+            x64_prebuilt
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("physx-x86_64-apple-darwin-")
+        );
+
+        let (_, arm_build, arm_install, arm_lock) = native_paths(root, &arm);
+        let (_, x64_build, x64_install, x64_lock) = native_paths(root, &x64);
+        assert_ne!(arm_build, x64_build);
+        assert_ne!(arm_install, x64_install);
+        assert_ne!(arm_lock, x64_lock);
+
+        assert_eq!(macos_lib_search_dirs("aarch64")[0], "/opt/homebrew/lib");
+        assert_eq!(macos_lib_search_dirs("x86_64")[0], "/usr/local/lib");
+    }
+
+    #[test]
+    fn abi_and_toolchain_env_change_prebuilt_key_and_stamp() {
+        let root = Path::new("/workspace/repo");
+        let native = root.join("native");
+        let gnu = target(
+            "x86_64-unknown-linux-gnu",
+            "linux",
+            "x86_64",
+            "gnu",
+            "x86_64-unknown-linux-gnu",
+        );
+        let musl = target(
+            "x86_64-unknown-linux-musl",
+            "linux",
+            "x86_64",
+            "musl",
+            "x86_64-unknown-linux-gnu",
+        );
+
+        let gnu_flags = configure_flags(&gnu, &native, None);
+        let musl_flags = configure_flags(&musl, &native, None);
+        let gnu_dir = prebuilt_dir(root, "physx", &gnu, &gnu_flags, "", &[b"recipe"]);
+        let musl_dir = prebuilt_dir(root, "physx", &musl, &musl_flags, "", &[b"recipe"]);
+        assert_ne!(gnu_dir, musl_dir);
+
+        let tc_a = toolchain_identity(|k| (k == "CXX").then(|| "clang++".to_owned()));
+        let tc_b = toolchain_identity(|k| (k == "CXX").then(|| "g++".to_owned()));
+        assert_ne!(
+            prebuilt_dir(root, "physx", &gnu, &gnu_flags, &tc_a, &[b"recipe"]),
+            prebuilt_dir(root, "physx", &gnu, &gnu_flags, &tc_b, &[b"recipe"]),
+        );
+        assert_ne!(
+            native_config_stamp(&gnu, &gnu_dir, &gnu_flags, &tc_a),
+            native_config_stamp(&gnu, &gnu_dir, &gnu_flags, &tc_b),
+        );
+    }
+
+    #[test]
+    fn windows_target_selects_arch_matching_vcpkg_triplet() {
+        let root = Path::new("/workspace/repo");
+        let native = root.join("native");
+        let x64 = target(
+            "x86_64-pc-windows-msvc",
+            "windows",
+            "x86_64",
+            "msvc",
+            "x86_64-pc-windows-msvc",
+        );
+        let arm = target(
+            "aarch64-pc-windows-msvc",
+            "windows",
+            "aarch64",
+            "msvc",
+            "x86_64-pc-windows-msvc",
+        );
+        let x64_flags = configure_flags(&x64, &native, Some(r"C:\vcpkg"));
+        let arm_flags = configure_flags(&arm, &native, Some(r"C:\vcpkg"));
+        assert!(x64_flags.contains(&"-DVCPKG_TARGET_TRIPLET=x64-windows-static-md".to_owned()));
+        assert!(arm_flags.contains(&"-DVCPKG_TARGET_TRIPLET=arm64-windows-static-md".to_owned()));
+    }
+
+    #[test]
+    fn os_lock_serializes_concurrent_native_builds() {
+        let dir = std::env::temp_dir().join(format!("paragon-native-lock-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock_path = dir.join("build.lock");
+
+        let barrier = Arc::new(Barrier::new(2));
+        let p1 = lock_path.clone();
+        let b1 = Arc::clone(&barrier);
+        let holder = std::thread::spawn(move || {
+            let _guard = os_lock(&p1);
+            b1.wait();
+            std::thread::sleep(Duration::from_millis(120));
+        });
+
+        barrier.wait();
+        let started = Instant::now();
+        let _second = os_lock(&lock_path);
+        let waited = started.elapsed();
+        holder.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(
+            waited >= Duration::from_millis(80),
+            "expected second locker to block until first released lock, waited {waited:?}"
+        );
+    }
+}

@@ -396,7 +396,7 @@ def untested(a, wt, env):
     """Why an answer's tests are not its contract's: an item naming no test fn in the worktree. No type-check here: the
     batch's check, minutes later in the same worktree, sends a compile error to the same session; the type-check after
     each function cost about 24 s, ran 399 times and caught 5 (the user's decision, 2026-11-14)."""
-    missing = [n for n in test_names(a) if not re.fullmatch(r"\w+", n) or sh("git", "grep", "--untracked", "-q", "-E", r"fn %s\b" % n, "--", "crates", cwd=wt)[0] != 0]
+    missing = [n for n in test_names(a) if not re.fullmatch(r"\w+", n) or sh("git", "grep", "--untracked", "-q", "-E", r"fn %s([^0-9A-Za-z_]|$)" % n, "--", "crates", cwd=wt)[0] != 0]
     if missing or not a["contract"]:
         return "these items of your contract name no test fn that exists in the worktree: %s" % (", ".join(missing) or "(no contract)")
     return None
@@ -569,7 +569,7 @@ def run_tests(wt, env, tests):
     tests = sorted({t for t in tests if re.fullmatch(r"\w+", t)})
     ran, found = set(), []
     for folder, (package, targets, whole) in CHECKED.items():
-        mine = [t for t in tests if sh("git", "grep", "-q", "-E", r"fn %s\b" % t, "--", folder, cwd=wt)[0] == 0]
+        mine = [t for t in tests if sh("git", "grep", "-q", "-E", r"fn %s([^0-9A-Za-z_]|$)" % t, "--", folder, cwd=wt)[0] == 0]
         ran.update(mine)
         if mine or whole:
             rc, out = cargo("test", "-p", package, *targets, *([] if whole else ["--"] + mine), cwd=wt, env=env)
@@ -793,7 +793,7 @@ def home_file(addr, repo):
     (0x0047DAC0's was interface.rs, its code in interface/functions.rs, so two batches changed that file at once and
     the gate skipped three commits). Over 185 ports whose function was cited beforehand, all the code a port changed
     lay in this file for 112, in the first citing file for 92; no rule of one file holds the rest."""
-    hits = sh("git", "grep", "-c", "-I", "-i", "-E", "0x0*%X\\b" % int(addr, 16), "--", "crates", cwd=repo)[1].split()
+    hits = sh("git", "grep", "-c", "-I", "-i", "-E", "0x0*%X([^0-9A-Za-z_]|$)" % int(addr, 16), "--", "crates", cwd=repo)[1].split()
     counts = [(path, int(n)) for path, n in (h.rsplit(":", 1) for h in hits)]
     code = [c for c in counts if not re.search(r"(^|/)tests\.rs$|/tests/", c[0])]
     return max(code or counts, key=lambda c: c[1])[0] if counts else None

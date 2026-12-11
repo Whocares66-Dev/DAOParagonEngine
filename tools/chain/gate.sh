@@ -50,7 +50,7 @@ failures() {
 own_warnings() {  # <log>
     sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
         /^warning/ {w = $0; next}
-        /^ +--> / {if (w != "" && $2 ~ /^(crates|tools|native)[\\\/]/) {print w; print; n++}; w = ""; next}
+        /^ +--> / {if (w != "" && $2 ~ /^(crates|mods|tools|native)[\\\/]/) {print w; print; n++}; w = ""; next}
         /^[^ ]/ {w = ""}
         END {print n + 0}'
 }
@@ -103,7 +103,7 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     # What is mechanical is fixed, not reported: fmt. (Clippy's --fix pass over core went: a whole extra pass each check,
     # now that every warning comes back as a finding to its writer.)
     # Only the files the patch changes: master is formatted, and `cargo fmt --all` took 23 to 27 s a check (2026-11-14).
-    local rs; rs=$({ git diff --name-only --diff-filter=d "$base" -- 'crates/*.rs'; git ls-files --others --exclude-standard -- 'crates/*.rs'; } | sort -u)
+    local rs; rs=$({ git diff --name-only --diff-filter=d "$base" -- 'crates/*.rs' 'mods/*.rs'; git ls-files --others --exclude-standard -- 'crates/*.rs' 'mods/*.rs'; } | sort -u)
     # Through xargs: a patch over about a thousand files passes the command line's length on Windows (2026-12-06).
     [ -z "$rs" ] || printf '%s\n' $rs | xargs rustfmt --edition 2024
     git add -A
@@ -278,7 +278,8 @@ check|cheap)
     # built another worktree, the workspace's own crates are cleaned; the dependencies stay.
     mark="$3/.gate-check-worktree"
     if [ -f "$mark" ] && [ "$(cat "$mark")" != "$(pwd)" ]; then
-        for m in crates/*/Cargo.toml; do
+        for m in crates/*/Cargo.toml mods/*/Cargo.toml; do
+            [ -f "$m" ] || continue
             build clean -q -p "$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$m" | head -1)" 2>/dev/null
         done
         echo "(the build dir last built $(cat "$mark"): the workspace's crates cleaned)"
@@ -348,7 +349,7 @@ train)
         blamed=""
         : > "$logs/suspect.txt"  # the lines of the last failed train not gated since: the failure is among them
         while :; do
-            k=$(wc -l < "$logs/try.txt")
+            k=$(( $(wc -l < "$logs/try.txt") ))
             names=$(cut -d' ' -f2 "$logs/try.txt" | tr '\n' ' ')
             log="$logs/train-$(date +%H%M%S).log"
             case "$names" in urgent-*) export GATE_URGENT=1 ;; *) unset GATE_URGENT ;; esac
@@ -358,9 +359,14 @@ train)
             echo "train [$names]: ${res:-no result} $(grep -a -o 'SKIPPED [0-9a-f]*' "$log" | tr '\n' ' ')($log)"
             # No result at all is the gate itself failing (a script or machine fault), not a batch: stop, drop nothing.
             [ -n "$res" ] || { echo "the gate gave no result: train stopped, queue kept"; exit 1; }
-            if [ "$res" = PUSHED ] || [ "$res" = "NOTHING TO GATE" ] || [ "$k" = 1 ]; then
+            # Publication failed after checks passed: leave the batch pending so a later run retries the push.
+            if [ "$res" = "PUSH FAILED" ]; then
+                echo "push failed: train stopped, queue kept"
+                exit 1
+            fi
+            if [ "$res" = PUSHED ] || [ "$res" = "NOTHING TO GATE" ] || [ "$k" -eq 1 ]; then
                 mark "$logs/try.txt"
-                if [ "$k" = 1 ] && [ "$res" != PUSHED ]; then echo "  failing batch: $names(taken off the queue)"; break; fi
+                if [ "$k" -eq 1 ] && [ "$res" = "NOT PUSHED" ]; then echo "  failing batch: $names(taken off the queue)"; break; fi
                 # A half that passes leaves the failure in the other: that is gated next, by itself. Mixed with what
                 # was queued meanwhile, one failing line left alone by its train's first half took four more trains
                 # to find (015925 to 021839).

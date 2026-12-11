@@ -279,7 +279,7 @@ class Rules(unittest.TestCase):
 
     def test_a_functions_home_is_the_file_that_cites_it_most_and_a_file_of_tests_only_when_no_other_does(self):
         with tempfile.TemporaryDirectory() as d:
-            for path, text in (("crates/core/src/interface.rs", "/// See 0x0047DAC0.\n"),
+            for path, text in (("crates/core/src/interface.rs", "/// See 0x0047DAC0.\n// 0x0047DAC01 is another address\n"),
                                ("crates/core/src/interface/functions.rs", "/// 0x0047DAC0\nfn a() {}\n// 0x0047DAC0, slot\n"),
                                ("crates/core/src/interface/tests.rs", "// 0x0047DAC0\n" * 5 + "// 0x00401000\n")):
                 os.makedirs(os.path.dirname(os.path.join(d, path)), exist_ok=True)
@@ -290,6 +290,9 @@ class Rules(unittest.TestCase):
             self.assertEqual(port.home_file("0x0047DAC0", d), "crates/core/src/interface/functions.rs")
             self.assertEqual(port.home_file("0x00401000", d), "crates/core/src/interface/tests.rs")
             self.assertIsNone(port.home_file("0x00402000", d))
+            self.assertEqual(port.home_file("0x0047DAC01", d), "crates/core/src/interface.rs")
+            # A prefix of a longer address (0x0047DAC) must not match 0x0047DAC0.
+            self.assertIsNone(port.home_file("0x0047DAC", d))
 
     def test_a_commit_body_is_the_contract_and_what_was_left(self):
         a = {"commit": "", "contract": [{"behaviour": "A count of zero\n  clears the rows.", "test": "t"}],

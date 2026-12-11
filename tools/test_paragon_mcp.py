@@ -133,5 +133,236 @@ class Compose(unittest.TestCase):
         self.assertEqual(difference.size, (80, 50))
 
 
+class FakeProcess:
+    def __init__(self, pid=1234, returncode=None):
+        self.pid = pid
+        self.returncode = returncode
+        self.terminated = False
+        self.killed = False
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        if self.returncode is None:
+            self.returncode = 0
+        return self.returncode
+
+    def terminate(self):
+        self.terminated = True
+        self.returncode = -15
+
+    def kill(self):
+        self.killed = True
+        self.returncode = -9
+
+
+class LaunchAndInstances(unittest.TestCase):
+    def setUp(self):
+        self.saved_state = (dict(paragon_mcp.state["games"]), paragon_mcp.state["last"], paragon_mcp.state["id"])
+        paragon_mcp.state["games"] = {}
+        paragon_mcp.state["last"] = None
+        self.addCleanup(self._restore_state)
+
+    def _restore_state(self):
+        paragon_mcp.state["games"], paragon_mcp.state["last"], paragon_mcp.state["id"] = self.saved_state
+
+    def _make_fake_exe(self, root, with_remote=True, platform=None):
+        exe = paragon_mcp.default_exe(root, platform=platform)
+        os.makedirs(os.path.dirname(exe), exist_ok=True)
+        with open(exe, "wb") as f:
+            f.write(b"paragon/status" if with_remote else b"plain binary")
+        return exe
+
+    # #29: stale exited instances must not forward commands or reuse port associations.
+    def test_stale_instance_cannot_send_commands_to_replacement_on_same_port(self):
+        with tempfile.TemporaryDirectory() as root:
+            exe = self._make_fake_exe(root)
+            old_proc = FakeProcess(pid=101, returncode=0)  # already exited
+            new_proc = FakeProcess(pid=202, returncode=None)
+            paragon_mcp.state["games"]["old"] = {"process": old_proc, "port": 15702, "exe": exe, "root": root}
+            paragon_mcp.state["last"] = "old"
+
+            # Even before a replacement launches, forwarding to an exited instance fails.
+            with patch.object(paragon_mcp, "rpc") as rpc_mock:
+                with self.assertRaisesRegex(RuntimeError, "not running"):
+                    paragon_mcp.forward("paragon/pause")({"instance": "old", "paused": True})
+                rpc_mock.assert_not_called()
+
+            # Launching a replacement on the same port invalidates the stale "old" entry.
+            calls = []
+
+            def fake_rpc(method, params=None, timeout=10.0, port=15702):
+                calls.append((method, port))
+                if len(calls) == 1:
+                    raise ConnectionRefusedError("port free before launch")
+                return {"area": "test"}
+
+            with (
+                patch.object(paragon_mcp, "rpc", side_effect=fake_rpc),
+                patch.object(paragon_mcp.subprocess, "Popen", return_value=new_proc),
+            ):
+                res = paragon_mcp.launch({"instance": "new", "exe": exe, "port": 15702})
+
+            self.assertTrue(res["launched"], res)
+            self.assertNotIn("old", paragon_mcp.state["games"])
+            with patch.object(paragon_mcp, "rpc") as rpc_mock:
+                with self.assertRaisesRegex(RuntimeError, "no Paragon 'old'"):
+                    paragon_mcp.forward("paragon/pause")({"instance": "old", "paused": True})
+                rpc_mock.assert_not_called()
+                # Live replacement still receives commands.
+                paragon_mcp.forward("paragon/pause")({"instance": "new", "paused": True})
+                rpc_mock.assert_called_once_with("paragon/pause", {"paused": True}, port=15702)
+
+    def test_stop_does_not_rpc_already_exited_process(self):
+        dead = FakeProcess(pid=303, returncode=0)
+        with patch.object(paragon_mcp, "rpc") as rpc_mock:
+            paragon_mcp.stop({"process": dead, "port": 15702})
+            rpc_mock.assert_not_called()
+
+    # #50: env.PARAGON_REMOTE override must stay consistent with polled port or be rejected on conflict.
+    def test_env_paragon_remote_sets_polled_port_when_port_omitted(self):
+        with tempfile.TemporaryDirectory() as root:
+            exe = self._make_fake_exe(root)
+            proc = FakeProcess(pid=404, returncode=None)
+            polled_ports = []
+
+            def fake_rpc(method, params=None, timeout=10.0, port=15702):
+                polled_ports.append(port)
+                if len(polled_ports) == 1:
+                    raise ConnectionRefusedError("port free before launch")
+                return {"ok": True}
+
+            with (
+                patch.object(paragon_mcp, "rpc", side_effect=fake_rpc),
+                patch.object(paragon_mcp.subprocess, "Popen", return_value=proc) as popen_mock,
+            ):
+                res = paragon_mcp.launch({"exe": exe, "env": {"PARAGON_REMOTE": "15799"}})
+
+            self.assertTrue(res["launched"], res)
+            self.assertEqual(res["port"], 15799)
+            self.assertEqual(polled_ports, [15799, 15799])
+            self.assertEqual(popen_mock.call_args.kwargs["env"]["PARAGON_REMOTE"], "15799")
+            self.assertEqual(paragon_mcp.state["games"]["main"]["port"], 15799)
+
+    def test_conflicting_port_and_env_paragon_remote_is_rejected(self):
+        with tempfile.TemporaryDirectory() as root:
+            exe = self._make_fake_exe(root)
+            with patch.object(paragon_mcp.subprocess, "Popen") as popen_mock:
+                res = paragon_mcp.launch({"exe": exe, "port": 15702, "env": {"PARAGON_REMOTE": "15799"}})
+            self.assertFalse(res["launched"])
+            self.assertIn("conflicting", res["why"])
+            popen_mock.assert_not_called()
+
+    def test_invalid_env_paragon_remote_is_rejected(self):
+        with tempfile.TemporaryDirectory() as root:
+            exe = self._make_fake_exe(root)
+            for bad in ("not-a-port", "", "0", "70000", True):
+                with self.subTest(bad=bad), patch.object(paragon_mcp.subprocess, "Popen") as popen_mock:
+                    res = paragon_mcp.launch({"exe": exe, "env": {"PARAGON_REMOTE": bad}})
+                    self.assertFalse(res["launched"])
+                    self.assertIn("invalid", res["why"])
+                    popen_mock.assert_not_called()
+
+    # #53: platform executable suffix and distinguishing missing binary from missing remote feature.
+    def test_default_exe_uses_platform_suffix(self):
+        self.assertTrue(paragon_mcp.default_exe("/repo", platform="darwin").endswith(os.path.join("target", "debug", "paragon")))
+        self.assertTrue(paragon_mcp.default_exe("/repo", platform="linux").endswith(os.path.join("target", "debug", "paragon")))
+        self.assertTrue(paragon_mcp.default_exe("/repo", platform="win32").endswith(os.path.join("target", "debug", "paragon.exe")))
+
+    def test_launch_distinguishes_missing_binary_from_missing_remote_feature(self):
+        with tempfile.TemporaryDirectory() as wt:
+            missing = paragon_mcp.launch({"worktree": wt})
+            self.assertFalse(missing["launched"])
+            self.assertIn("does not exist", missing["why"])
+            self.assertNotIn("no remote control", missing["why"])
+            if not sys.platform.startswith(("win", "cygwin", "msys")):
+                self.assertNotIn("paragon.exe", missing["why"])
+
+            self._make_fake_exe(wt, with_remote=False)
+            no_remote = paragon_mcp.launch({"worktree": wt})
+            self.assertFalse(no_remote["launched"])
+            self.assertIn("no remote control", no_remote["why"])
+
+
+class Screenshot(unittest.TestCase):
+    def setUp(self):
+        self.saved_state = (dict(paragon_mcp.state["games"]), paragon_mcp.state["last"], paragon_mcp.state["id"])
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.addCleanup(self._restore_state)
+        paragon_mcp.state["games"] = {
+            "main": {"process": FakeProcess(pid=505, returncode=None), "port": 15702, "exe": "paragon", "root": self.folder.name}
+        }
+        paragon_mcp.state["last"] = "main"
+
+    def _restore_state(self):
+        paragon_mcp.state["games"], paragon_mcp.state["last"], paragon_mcp.state["id"] = self.saved_state
+
+    # #49: failed RPC or timeout must preserve any existing file at destination path.
+    def test_failed_rpc_preserves_existing_image(self):
+        dest = os.path.join(self.folder.name, "shot.png")
+        with open(dest, "wb") as f:
+            f.write(b"previous-png-bytes")
+        with patch.object(paragon_mcp, "rpc", side_effect=RuntimeError("disconnected")):
+            with self.assertRaisesRegex(RuntimeError, "disconnected"):
+                paragon_mcp.screenshot({"path": dest})
+        with open(dest, "rb") as f:
+            self.assertEqual(f.read(), b"previous-png-bytes")
+
+    def test_timeout_preserves_existing_image_and_leaves_no_temp_file(self):
+        dest = os.path.join(self.folder.name, "shot.png")
+        with open(dest, "wb") as f:
+            f.write(b"previous-png-bytes")
+        requested_paths = []
+
+        def fake_rpc(method, params=None, port=15702):
+            requested_paths.append(params["path"])
+            return {"path": params["path"]}
+
+        times = iter([0.0, 20.0])
+        with (
+            patch.object(paragon_mcp, "rpc", side_effect=fake_rpc),
+            patch.object(paragon_mcp.time, "time", side_effect=lambda: next(times)),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "not written in time"):
+                paragon_mcp.screenshot({"path": dest})
+        self.assertEqual(len(requested_paths), 1)
+        self.assertNotEqual(requested_paths[0], dest)
+        self.assertTrue(os.path.isabs(requested_paths[0]))
+        self.assertTrue(requested_paths[0].endswith(".png"))
+        self.assertFalse(os.path.exists(requested_paths[0]))
+        with open(dest, "rb") as f:
+            self.assertEqual(f.read(), b"previous-png-bytes")
+
+    def test_success_writes_absolute_sibling_and_atomically_replaces_destination(self):
+        dest = os.path.join(self.folder.name, "sub", "shot.png")
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "wb") as f:
+            f.write(b"old-image")
+        requested = []
+
+        def fake_rpc(method, params=None, port=15702):
+            tmp = params["path"]
+            requested.append(tmp)
+            with open(tmp, "wb") as f:
+                f.write(b"new-image")
+            return {"path": tmp}
+
+        with (
+            patch.object(paragon_mcp, "rpc", side_effect=fake_rpc),
+            patch.object(paragon_mcp.time, "sleep"),
+        ):
+            res = paragon_mcp.screenshot({"path": dest})
+
+        self.assertEqual(res["path"], os.path.abspath(dest))
+        self.assertEqual(len(requested), 1)
+        self.assertTrue(os.path.isabs(requested[0]))
+        self.assertEqual(os.path.dirname(requested[0]), os.path.dirname(os.path.abspath(dest)))
+        self.assertFalse(os.path.exists(requested[0]))
+        with open(dest, "rb") as f:
+            self.assertEqual(f.read(), b"new-image")
+
+
 if __name__ == "__main__":
     unittest.main()

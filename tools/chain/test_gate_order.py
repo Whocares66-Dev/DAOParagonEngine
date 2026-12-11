@@ -61,6 +61,22 @@ class WorkspaceStep(unittest.TestCase):
         self.assertIn("fail=0", out)
         self.assertIn("\ntest\n", out)
 
+    def test_a_warning_in_a_builtin_mod_fails_the_gate(self):
+        # Regression for #48: built-in mods under mods/ are workspace members and must fail the gate on warnings.
+        for path in ("mods/turn_based/src/core/machine.rs:42:5", "mods/photo_cam/src/plugin.rs:10:3"):
+            with self.subTest(path=path):
+                out = run_step(0, f"warning: unused variable: `z`\n  --> {path}\n"
+                                  "warning: `turn-based` (lib) generated 1 warning\n")
+                self.assertIn("1 warnings", out)
+                self.assertIn(path, out)
+                self.assertIn("fail=1", out)
+                self.assertIn("\ntest\n", out)
+
+    def test_a_warning_in_an_external_dependency_is_ignored(self):
+        out = run_step(0, "warning: unused variable: `dep`\n  --> /cargo/registry/src/foo/src/lib.rs:1:1\n")
+        self.assertIn("compiles, 0 warnings", out)
+        self.assertIn("fail=0", out)
+
 
 if __name__ == "__main__":
     unittest.main()

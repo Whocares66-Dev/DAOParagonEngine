@@ -7,7 +7,7 @@ version.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-paragon-engine.workspace = true
+paragon-engine = { workspace = true, default-features = false }
 paragon-plugin.workspace = true
 
 [lints]

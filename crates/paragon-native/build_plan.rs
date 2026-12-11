@@ -1,0 +1,148 @@
+use std::path::{Path, PathBuf};
+
+pub(crate) const FNV_OFFSET: u32 = 0x811c_9dc5;
+pub(crate) const FNV_PRIME: u32 = 0x0100_0193;
+
+/// Toolchain environment variables that affect CMake's C++ compiler, ABI, or SDK selection.
+pub(crate) const TOOLCHAIN_ENV_VARS: &[&str] = &[
+    "CC",
+    "CXX",
+    "CFLAGS",
+    "CXXFLAGS",
+    "LDFLAGS",
+    "CMAKE_CXX_COMPILER",
+    "CMAKE_TOOLCHAIN_FILE",
+    "MACOSX_DEPLOYMENT_TARGET",
+    "SDKROOT",
+];
+
+pub(crate) fn fnv(h: u32, bytes: &[u8]) -> u32 {
+    bytes.iter().fold(h, |h, &b| (h ^ u32::from(b)).wrapping_mul(FNV_PRIME))
+}
+
+pub(crate) struct TargetInfo {
+    pub(crate) triple: String,
+    pub(crate) os: String,
+    pub(crate) arch: String,
+    pub(crate) env: String,
+    pub(crate) host: String,
+}
+
+pub(crate) fn configure_flags(target: &TargetInfo, native: &Path, vcpkg_root: Option<&str>) -> Vec<String> {
+    let mut flags = vec!["-GNinja".to_owned(), "-DCMAKE_BUILD_TYPE=RelWithDebInfo".to_owned()];
+    match target.os.as_str() {
+        "windows" => {
+            let vcpkg = vcpkg_root.unwrap_or(r"C:\vcpkg");
+            let triplet = match target.arch.as_str() {
+                "x86_64" => "x64-windows-static-md",
+                "aarch64" => "arm64-windows-static-md",
+                other => panic!("unsupported Windows target architecture for paragon-native: {other}"),
+            };
+            flags.push(format!(
+                "-DCMAKE_TOOLCHAIN_FILE={}",
+                Path::new(vcpkg).join("scripts/buildsystems/vcpkg.cmake").display()
+            ));
+            flags.push(format!("-DVCPKG_TARGET_TRIPLET={triplet}"));
+            flags.push(format!("-DVCPKG_MANIFEST_DIR={}", native.display()));
+        }
+        "macos" => {
+            let osx_arch = match target.arch.as_str() {
+                "aarch64" => "arm64",
+                "x86_64" => "x86_64",
+                other => panic!("unsupported macOS target architecture for paragon-native: {other}"),
+            };
+            flags.push(format!("-DCMAKE_OSX_ARCHITECTURES={osx_arch}"));
+            flags.push(format!("-DCMAKE_SYSTEM_PROCESSOR={osx_arch}"));
+        }
+        _ => {
+            if !target.host.is_empty() && target.host != target.triple {
+                flags.push(format!("-DCMAKE_SYSTEM_PROCESSOR={}", target.arch));
+            }
+        }
+    }
+    flags
+}
+
+pub(crate) fn toolchain_identity<F>(mut get_env: F) -> String
+where
+    F: FnMut(&str) -> Option<String>,
+{
+    let mut out = String::new();
+    for &var in TOOLCHAIN_ENV_VARS {
+        if let Some(val) = get_env(var) {
+            out.push_str(var);
+            out.push('=');
+            out.push_str(&val);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+pub(crate) fn prebuilt_dir(
+    root: &Path,
+    part: &str,
+    target: &TargetInfo,
+    configure: &[String],
+    toolchain: &str,
+    inputs: &[&[u8]],
+) -> PathBuf {
+    let manifest_dir = format!("-DVCPKG_MANIFEST_DIR={}", root.join("native").display());
+    let line = configure
+        .iter()
+        .filter(|flag| **flag != manifest_dir)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut h = fnv(FNV_OFFSET, target.triple.as_bytes());
+    h = fnv(h, b"\0");
+    h = fnv(h, target.env.as_bytes());
+    h = fnv(h, b"\0");
+    h = fnv(h, line.as_bytes());
+    h = fnv(h, b"\0");
+    h = fnv(h, toolchain.as_bytes());
+    for bytes in inputs {
+        h = fnv(h, b"\0");
+        h = fnv(h, bytes);
+    }
+    root.parent()
+        .unwrap()
+        .join("native-build")
+        .join(format!("{part}-{}-{h:08x}", target.triple))
+}
+
+pub(crate) fn native_paths(root: &Path, target: &TargetInfo) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+    let build_root = root.join("build").join(&target.triple);
+    let build = build_root.join("native");
+    let install = build_root.join("native-install");
+    let lock = build_root.join("build.lock");
+    (build_root, build, install, lock)
+}
+
+pub(crate) fn native_config_stamp(target: &TargetInfo, physx: &Path, configure: &[String], toolchain: &str) -> String {
+    format!(
+        "paragon_native\ntarget={}\nphysx={}\nflags={}\ntoolchain:\n{toolchain}",
+        target.triple,
+        physx.display(),
+        configure.join(" "),
+    )
+}
+
+pub(crate) fn macos_lib_search_dirs(target_arch: &str) -> [&'static str; 2] {
+    if target_arch == "x86_64" {
+        ["/usr/local/lib", "/opt/homebrew/lib"]
+    } else {
+        ["/opt/homebrew/lib", "/usr/local/lib"]
+    }
+}
+
+pub(crate) fn os_lock(path: &Path) -> std::fs::File {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .unwrap();
+    file.lock().unwrap();
+    file
+}

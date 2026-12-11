@@ -18,7 +18,12 @@ if(APPLE)
     # PhysX 5.9.1's Unix foundation supports macOS (PX_OSX) and ARM64,
     # but only ships a linux/ CMake platform folder. Reuse linux/ with AppleClang.
     set(TARGET_BUILD_PLATFORM "linux" CACHE STRING "" FORCE)
-    if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
+    if(CMAKE_OSX_ARCHITECTURES)
+        set(_paragon_osx_arch "${CMAKE_OSX_ARCHITECTURES}")
+    else()
+        set(_paragon_osx_arch "${CMAKE_SYSTEM_PROCESSOR}")
+    endif()
+    if(_paragon_osx_arch MATCHES "arm64|aarch64")
         set(PX_OUTPUT_ARCH "arm" CACHE STRING "" FORCE)
     else()
         set(PX_OUTPUT_ARCH "x86" CACHE STRING "" FORCE)

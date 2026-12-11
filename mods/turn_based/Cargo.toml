@@ -6,8 +6,12 @@ license.workspace = true
 version.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["gui"]
+gui = ["paragon-engine/gui"]
+
 [dependencies]
-paragon-engine.workspace = true
+paragon-engine = { workspace = true, default-features = false }
 paragon-plugin.workspace = true
 serde = { version = "1", features = ["derive"] }
 

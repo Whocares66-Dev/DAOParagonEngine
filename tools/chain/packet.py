@@ -59,7 +59,7 @@ def enclosing_fn(lines, i):
 def rust(addr, repo):
     """Each Rust fn under crates/ citing the address: [(path, first line number, text)], whole fns, each once."""
     n = int(addr, 16)
-    pat = "0x0*%X\\b" % n
+    pat = "0x0*%X([^0-9A-Za-z_]|$)" % n
     hits = subprocess.run(["git", "-C", repo, "grep", "-n", "-I", "-i", "-E", pat, "--", "crates"],
                           capture_output=True).stdout.decode("utf-8", "replace").splitlines()
     out, seen, loose = [], set(), []

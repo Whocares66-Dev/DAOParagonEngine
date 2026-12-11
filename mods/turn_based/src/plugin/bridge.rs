@@ -126,6 +126,7 @@ pub fn post_tick_turn_machine(world: &mut World) {
     let _ = (party_snaps, hostile_snaps);
 
     // Request live portraits directly from Paragon's portrait studio for all combatants (party + enemies).
+    #[cfg(feature = "gui")]
     if !fighter_ids.is_empty()
         && let Some(mut studio) = world.get_resource_mut::<paragon_engine::ui::portrait::Studio>()
     {
@@ -133,6 +134,8 @@ pub fn post_tick_turn_machine(world: &mut World) {
             studio.request_portrait(id);
         }
     }
+    #[cfg(not(feature = "gui"))]
+    let _ = fighter_ids;
 
     let directives = state.machine.lock().unwrap().take_directives();
     if directives.is_empty() {
