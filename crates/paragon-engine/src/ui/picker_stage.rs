@@ -72,6 +72,13 @@ pub(crate) struct PickerStage {
     previous: Option<Option<String>>,
 }
 
+impl PickerStage {
+    /// Whether the picker stage has spawned its clones, activated `StageSet` fog/frame effects, and placed its camera.
+    pub(crate) fn is_ready(&self) -> bool {
+        self.made && self.placed && self.previous.is_some()
+    }
+}
+
 /// The name the stage's frame effects are kept under: the module's stage area's.
 const STAGE_AREA: &str = paragon_core::world::area::DEFAULT_CHAR_STAGE_NAME;
 
@@ -113,6 +120,9 @@ pub(crate) fn register(app: &mut App) {
             Update,
             (
                 clone_looks.pipe(clones),
+                crate::world::level::figures::draw_sitters
+                    .run_if(resource_exists::<Install>)
+                    .in_set(crate::frame::WorldLiveSet),
                 activate,
                 reveal,
                 clone_states.pipe(animate),

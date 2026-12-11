@@ -50,6 +50,7 @@ use dispatch::InstallScripts;
 #[cfg(feature = "remote")]
 pub(crate) use dispatch::queue_player_order;
 pub(crate) use dispatch::{InstallHost, exit_area, refresh_script_host_now, run_now_in, with_world_functions};
+#[cfg(test)]
 pub(crate) use plugin::ShowActiveSet;
 pub(crate) use trace::{log_slice, trace_ran};
 

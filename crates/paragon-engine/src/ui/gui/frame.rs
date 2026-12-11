@@ -72,11 +72,103 @@ pub(super) fn finish_layers(shared: Res<Shared>) {
     shared.0.layers.finish_frame();
 }
 
+/// Whether the 3D scene behind the interface should be blanked to black for `front_end`:
+/// `0` (`START_MENU`, where `char_stage` sits unloaded in the background behind `startmenu2`) and
+/// `3` (pre-chargen intro/module start). Character creation (`1`) and gameplay (`2`) show the 3D scene.
+fn front_end_world_hidden(front_end: u8) -> bool {
+    matches!(front_end, 0 | 3)
+}
+
+/// Pure inputs to the centralized world-blanking presentation gate ([`decide_blank`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct BlankInputs {
+    /// Whether any loading screen (`load_town`, `load_light`, or `worldmap`) is currently up.
+    pub(super) load_up: bool,
+    /// `LoadScreen::world_hidden()`: a world-off loading cover is active and not yet playing its Outro.
+    pub(super) load_world_hidden: bool,
+    /// `Tree::front_end`: `0` = Start Menu, `1` = Character Creation, `2` = In-Game, `3` = Pre-CharGen intro.
+    pub(super) front_end: u8,
+    /// Whether `ui::stage::Stage` has finished opening (`open_creation` ran) when `front_end == 1`.
+    pub(super) chargen_stage_ready: bool,
+    /// Whether `Tree::picker` is open.
+    pub(super) picker_open: bool,
+    /// Whether `PickerStage` has spawned/drawn its clones, activated `StageSet`, and placed its camera.
+    pub(super) picker_stage_ready: bool,
+    /// Whether `despawn_level` tore down and rebuilt the level during `Last` after `PostUpdate` already ran.
+    pub(super) world_swapped_in_last: bool,
+}
+
+/// Presentation-gate decision for the 3D backdrop and recorded GUI layers this frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BlankAction {
+    /// Composite the GUI layers over the live 3D scene.
+    ShowWorld,
+    /// Clear the 3D backdrop to black while keeping this frame's recorded GUI layers (e.g. `load_town`, `startmenu2`,
+    /// `worldmap`, or `partypicker` while its 3D stage settles).
+    BlankWorldKeepMovies,
+    /// Clear the 3D backdrop to black AND drop stale pre-swap GUI layers recorded earlier in `Update` (used when a
+    /// `Last`-schedule transition such as Exit to Main Menu swaps the level without a loading screen up).
+    BlankWorldDropMovies,
+}
+
+/// Single authoritative rule deciding whether the 3D scene must be hidden this frame.
+pub(super) fn decide_blank(inputs: BlankInputs) -> BlankAction {
+    if inputs.world_swapped_in_last {
+        return if inputs.load_up {
+            BlankAction::BlankWorldKeepMovies
+        } else {
+            BlankAction::BlankWorldDropMovies
+        };
+    }
+    let hide_world = inputs.load_world_hidden
+        || front_end_world_hidden(inputs.front_end)
+        || (inputs.front_end == 1 && !inputs.chargen_stage_ready)
+        || (inputs.picker_open && !inputs.picker_stage_ready);
+    if hide_world {
+        BlankAction::BlankWorldKeepMovies
+    } else {
+        BlankAction::ShowWorld
+    }
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct BlankQuery<'w, 's> {
+    tree: Option<Res<'w, crate::ui::gui::SharedTree>>,
+    stage: Option<Res<'w, crate::ui::stage::Stage>>,
+    picker_stage: Option<Res<'w, crate::ui::picker_stage::PickerStage>>,
+    picker_sitters:
+        Query<'w, 's, &'static crate::world::level::figures::Sitter, With<crate::ui::picker_stage::PickerClone>>,
+}
+
+impl BlankQuery<'_, '_> {
+    fn inputs(&self, load: Option<&crate::ui::loadscreen::LoadScreen>, world_swapped_in_last: bool) -> BlankInputs {
+        let (front_end, picker_open) = self.tree.as_deref().map_or((2, false), |tree| {
+            let t = tree.lock();
+            (t.front_end, t.picker.is_some())
+        });
+        let chargen_stage_ready = self.stage.as_deref().is_none_or(crate::ui::stage::Stage::is_open);
+        let picker_stage_ready = self
+            .picker_stage
+            .as_deref()
+            .is_none_or(|stage| stage.is_ready() && self.picker_sitters.iter().all(|sitter| sitter.drawn));
+        BlankInputs {
+            load_up: load.is_some_and(|l| l.up),
+            load_world_hidden: load.is_some_and(crate::ui::loadscreen::LoadScreen::world_hidden),
+            front_end,
+            chargen_stage_ready,
+            picker_open,
+            picker_stage_ready,
+            world_swapped_in_last,
+        }
+    }
+}
+
 /// Whether the movies are drawn over the game's frame this frame (#179). With no active game view, each movie is
 /// laid over the frame by its node.
 #[expect(clippy::too_many_arguments, reason = "Bevy system parameters")]
 pub(super) fn over_frame(
     shared: Res<Shared>,
+    blank_query: BlankQuery,
     views: Query<&Camera, With<crate::render::frame::GameFrameEffects>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     render_resolution: Option<Res<crate::render::render_scale::RenderResolution>>,
@@ -96,7 +188,7 @@ pub(super) fn over_frame(
         |res| res.effective_size(window),
     );
     let on = views.iter().any(|camera| camera.is_active);
-    let blank = load.as_ref().is_some_and(|l| l.world_hidden());
+    let blank = decide_blank(blank_query.inputs(load.as_deref(), false)) != BlankAction::ShowWorld;
     if let Some(mut load) = load
         && load.over_frame != on
     {
@@ -121,6 +213,30 @@ pub(super) fn over_frame(
             node.left = left;
             node.width = width;
         }
+    }
+}
+
+/// Authoritative end-of-frame presentation gate in `Last` (ordered after `run_jobs` and `WorldLoadSet`, immediately
+/// before `ExtractSchedule`). Monotonically tightens blanking whenever a post-`over_frame` state transition or
+/// `Last`-schedule level swap (`WorldSwappedThisFrame`) invalidated the 3D scene for this frame.
+pub(super) fn sync_blank_frame(
+    shared: Res<Shared>,
+    blank_query: BlankQuery,
+    load: Option<Res<crate::ui::loadscreen::LoadScreen>>,
+    swapped: Option<ResMut<crate::world::transition::WorldSwappedThisFrame>>,
+) {
+    let world_swapped = swapped.is_some_and(|mut flag| {
+        if flag.0 {
+            flag.0 = false;
+            true
+        } else {
+            false
+        }
+    });
+    match decide_blank(blank_query.inputs(load.as_deref(), world_swapped)) {
+        BlankAction::ShowWorld => {}
+        BlankAction::BlankWorldKeepMovies => shared.0.layers.set_blank(true),
+        BlankAction::BlankWorldDropMovies => shared.0.layers.blank_frame(),
     }
 }
 
@@ -540,6 +656,134 @@ pub(crate) mod tests {
         assert_eq!(
             &*slice.get_mapped_range().unwrap(),
             &[0, 0, 255, 255, 137, 188, 255, 64, 0, 0, 255, 255]
+        );
+    }
+
+    #[test]
+    fn front_end_world_hidden_blanks_start_menu_and_intro_only() {
+        assert!(front_end_world_hidden(0), "start menu hides char_stage");
+        assert!(!front_end_world_hidden(1), "character creation shows char_stage");
+        assert!(!front_end_world_hidden(2), "in-game shows live world");
+        assert!(front_end_world_hidden(3), "pre-chargen intro hides char_stage");
+    }
+
+    #[test]
+    fn decide_blank_covers_front_end_stages_load_and_last_world_swaps() {
+        let live_game = BlankInputs {
+            front_end: 2,
+            chargen_stage_ready: true,
+            picker_stage_ready: true,
+            ..Default::default()
+        };
+        assert_eq!(decide_blank(live_game), BlankAction::ShowWorld);
+
+        // Start Menu and Pre-CharGen intro hide char_stage while keeping front-end movies visible.
+        assert_eq!(
+            decide_blank(BlankInputs {
+                front_end: 0,
+                ..live_game
+            }),
+            BlankAction::BlankWorldKeepMovies
+        );
+        assert_eq!(
+            decide_blank(BlankInputs {
+                front_end: 3,
+                ..live_game
+            }),
+            BlankAction::BlankWorldKeepMovies
+        );
+
+        // CharGen hides the 3D scene until open_creation has initialized the stage, then shows it.
+        assert_eq!(
+            decide_blank(BlankInputs {
+                front_end: 1,
+                chargen_stage_ready: false,
+                ..live_game
+            }),
+            BlankAction::BlankWorldKeepMovies
+        );
+        assert_eq!(
+            decide_blank(BlankInputs {
+                front_end: 1,
+                chargen_stage_ready: true,
+                ..live_game
+            }),
+            BlankAction::ShowWorld
+        );
+
+        // Party Picker hides the 3D scene until StageSet, clones, and camera are ready.
+        assert_eq!(
+            decide_blank(BlankInputs {
+                picker_open: true,
+                picker_stage_ready: false,
+                ..live_game
+            }),
+            BlankAction::BlankWorldKeepMovies
+        );
+        assert_eq!(
+            decide_blank(BlankInputs {
+                picker_open: true,
+                picker_stage_ready: true,
+                ..live_game
+            }),
+            BlankAction::ShowWorld
+        );
+
+        // Last-schedule swap with no loading screen (e.g. Exit to Main Menu) blanks AND drops stale pre-swap movies.
+        assert_eq!(
+            decide_blank(BlankInputs {
+                world_swapped_in_last: true,
+                load_up: false,
+                ..live_game
+            }),
+            BlankAction::BlankWorldDropMovies
+        );
+
+        // Last-schedule swap while a loading screen (load_town / load_light / worldmap) is up keeps the loading movie.
+        assert_eq!(
+            decide_blank(BlankInputs {
+                world_swapped_in_last: true,
+                load_up: true,
+                load_world_hidden: false,
+                ..live_game
+            }),
+            BlankAction::BlankWorldKeepMovies
+        );
+    }
+
+    #[test]
+    fn show_active_runs_in_post_update_after_camera_write_and_before_visibility_propagate() {
+        use crate::conversation::schedule_order::{id_of, order_of};
+        fn visibility_probe() {}
+        fn camera_write_probe() {}
+        fn show_active_probe() {}
+
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::asset::AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            bevy::camera::CameraPlugin,
+            crate::frame::FrameOrderPlugin,
+            crate::camera::GameCameraPlugin,
+            crate::scripting::ScriptPlugin,
+        ))
+        .add_systems(
+            PostUpdate,
+            (
+                camera_write_probe.in_set(crate::camera::CameraSystems::Write),
+                show_active_probe.in_set(crate::scripting::ShowActiveSet),
+                visibility_probe.in_set(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
+            ),
+        );
+
+        let order = order_of(&mut app, PostUpdate);
+        let at = |id: std::any::TypeId| order.iter().position(|t| *t == id).expect("registered in PostUpdate");
+        let cam_write = at(id_of(camera_write_probe));
+        let show_active = at(id_of(show_active_probe));
+        let vis_prop = at(id_of(visibility_probe));
+        assert!(
+            cam_write < show_active && show_active < vis_prop,
+            "expected CameraSystems::Write ({cam_write}) < ShowActiveSet ({show_active}) < VisibilityPropagate ({vis_prop})"
         );
     }
 }

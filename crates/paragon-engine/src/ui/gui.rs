@@ -19,7 +19,7 @@ use crate::ui::gui::chargen_messages::{CharGenState, appearance_head};
 use crate::ui::gui::dispatch::actions;
 use crate::ui::gui::drive_movies::drive;
 use crate::ui::gui::frame::{
-    copy_frames, extract_layers, finish_layers, interface_over_frame, over_frame, share_device,
+    copy_frames, extract_layers, finish_layers, interface_over_frame, over_frame, share_device, sync_blank_frame,
 };
 use crate::ui::gui::lend::Lend;
 use crate::ui::gui::movies::{MovieNames, Movies, convert_ahead, spawn_nodes, sync_mod_movies};
@@ -174,7 +174,10 @@ impl Plugin for GuiPlugin {
                     crate::ui::tutorials::refresh,
                     quickbars_update,
                     announce_selection_change,
-                    refresh_tree.pipe(refreshed).in_set(TreeRefreshSet),
+                    refresh_tree
+                        .pipe(refreshed)
+                        .in_set(TreeRefreshSet)
+                        .after(super::loadscreen::LoadScreenUpdate),
                     write_back_newly_acquired,
                     sync_mod_movies,
                     over_frame,
@@ -221,8 +224,17 @@ impl Plugin for GuiPlugin {
                     .in_set(crate::frame::InterfaceUpdateSet),
             )
             // A save or a load needs the whole world; it runs where an area transition does (transition.rs), after the
-            // frame.
-            .add_systems(Last, crate::ui::saves::run_jobs)
+            // frame. The presentation gate runs strictly after both so any `Last`-schedule world swap or late transition
+            // blanks cleanly before render extraction.
+            .add_systems(
+                Last,
+                (
+                    crate::ui::saves::run_jobs,
+                    sync_blank_frame
+                        .after(crate::ui::saves::run_jobs)
+                        .after(crate::world::transition::WorldLoadSet),
+                ),
+            )
             // The mode switch's HUD is made in the frame of the switch, before the movies advance: the engine's mode
             // enter hides it as the switch is made (CloseHud 0x00606CF0, HideHud 0x00606D50). A conversation's opening
             // lines run before the switch (GameModeDialog::AcceptData 0x0068FDA0 calls Conversation::Start first), and

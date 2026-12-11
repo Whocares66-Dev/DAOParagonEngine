@@ -32,6 +32,29 @@ mod updates;
 /// step and the render thread's) is Bevy's schedule.
 const GUI_FRAME_STEP_LIMIT: f32 = 0.1;
 
+/// Playback speed multiplier applied to `load_town`'s Outro fade (~0.3–0.5 s smooth fade-out over the settled 3D world
+/// instead of vanilla's ~1.5 s fade or an abrupt pop).
+const LOAD_OUTRO_TIME_SCALE: f32 = 5.0;
+
+/// Intro warmup stepped immediately on Frame 0 when `load_town` or `load_light` opens (~1.5 s at 30 fps) so the
+/// loading artwork and hint text are at full brightness the exact frame the 3D scene blanks, rather than freezing on
+/// an alpha-0 black intro frame while level teardown/spawning runs.
+const LOAD_INTRO_WARMUP_STEPS: usize = 45;
+const LOAD_INTRO_STEP_MS: f64 = 1000.0 / 30.0;
+
+fn is_loading_cover_movie(name: &str) -> bool {
+    matches!(name, "load_town" | "load_light")
+}
+
+fn movie_step_dt(name: &str, outro_played: bool, dt: f32, time_scale: f32) -> f32 {
+    let scale = if name == "load_town" && outro_played {
+        time_scale * LOAD_OUTRO_TIME_SCALE
+    } else {
+        time_scale
+    };
+    paragon_core::gui::system::movie_record_step_dt(dt, scale)
+}
+
 /// The drive's place in each window input stream.
 #[derive(Default)]
 pub(super) struct Raw {
@@ -464,8 +487,8 @@ fn drive_movies(
             if runs {
                 let _span = bevy::log::info_span!("gui tick").entered();
                 // The movie's advance is the dt times its time scale (`MovieRecord::Step`'s `FMUL` of +0x30,
-                // 0x0051AE26).
-                let scaled = paragon_core::gui::system::movie_record_step_dt(dt, *movie.time_scale.lock().unwrap());
+                // 0x0051AE26), accelerated during `load_town`'s Outro fade.
+                let scaled = movie_step_dt(&movie.name, movie.outro_played, dt, *movie.time_scale.lock().unwrap());
                 gui.tick(f64::from(scaled) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND));
                 // The steps its `AdvanceFrame`s asked for (the view's `Advance`, 0x0051CD11), each by its own time.
                 std::mem::swap(&mut keep.advances, &mut *movie.advances.lock().unwrap());
@@ -517,7 +540,8 @@ fn drive_movies(
                 movie.last_hit = None;
                 gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
             }
-            if !movie.started {
+            let just_started = !movie.started;
+            if just_started {
                 movie.started = true;
                 // PARAGON_GUI_TRACE_MOUSE: each mouse event the movie is sent, and what it lands on, in the log.
                 if trace_mouse {
@@ -585,6 +609,12 @@ fn drive_movies(
             // (The tree is locked once per observer scan and released before callbacks ask the hook for more.)
             if runs {
                 gui.pump_tokens(delta, || tree.lock(), |t, path| t.walk(path));
+                if just_started && is_loading_cover_movie(&movie.name) {
+                    for _ in 0..LOAD_INTRO_WARMUP_STEPS {
+                        gui.tick(LOAD_INTRO_STEP_MS);
+                    }
+                    gui.pump_tokens(0.0, || tree.lock(), |t, path| t.walk(path));
+                }
             }
             updates::deliver(
                 &movie.name,
@@ -903,9 +933,19 @@ mod mouse {
 
 #[cfg(test)]
 mod tests {
-    use super::update_hud_kept_across_transition;
+    use super::{LOAD_OUTRO_TIME_SCALE, is_loading_cover_movie, movie_step_dt, update_hud_kept_across_transition};
     use paragon_core::gui::GameMode;
     use paragon_core::gui::mode_effects::LoadKind;
+
+    #[test]
+    fn load_town_outro_steps_at_accelerated_speed_only_during_outro() {
+        assert!((movie_step_dt("load_town", false, 0.016, 1.0) - 0.016).abs() < 1e-6);
+        assert!((movie_step_dt("load_town", true, 0.016, 1.0) - 0.016 * LOAD_OUTRO_TIME_SCALE).abs() < 1e-6);
+        assert!((movie_step_dt("savescreen", true, 0.016, 1.0) - 0.016).abs() < 1e-6);
+        assert!(is_loading_cover_movie("load_town"));
+        assert!(is_loading_cover_movie("load_light"));
+        assert!(!is_loading_cover_movie("worldmap"));
+    }
 
     #[test]
     fn hud_is_kept_across_area_transition_phases_and_closed_for_game_loads() {

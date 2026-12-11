@@ -90,7 +90,8 @@ pub(crate) fn register(app: &mut App) {
                 .chain()
                 .in_set(crate::frame::WorldLiveSet)
                 .after(crate::frame::WorldPassSet)
-                .before(crate::scripting::ShowActiveSet),
+                .after(crate::conversation::cutscene::CutsceneBindSet)
+                .before(crate::frame::ModeUpdateSet),
         );
 }
 

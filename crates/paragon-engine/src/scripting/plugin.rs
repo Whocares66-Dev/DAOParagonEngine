@@ -208,11 +208,6 @@ impl Plugin for ScriptPlugin {
                     test_move
                         .after(crate::frame::WorldPassSet)
                         .before(crate::frame::ModeUpdateSet),
-                    active_wanted
-                        .pipe(show_active)
-                        .in_set(ShowActiveSet)
-                        .after(crate::frame::WorldPassSet)
-                        .before(crate::frame::ModeUpdateSet),
                     // The pause's speed is drawn as the pause becomes the main clip (0x0069B478), the animation's.
                     // A draw's or a sheathing's clip events are handed out at the head of the client pass
                     // (`CCObject::DispatchAnimationEvents` 0x0069A600 to `OnEquipAnimationEvent` 0x006AAC00), before
@@ -272,10 +267,21 @@ impl Plugin for ScriptPlugin {
                     .after(crate::frame::frame_step),
             )
             // The overlay's weight stepped with the animation's update (`UpdateWeights` 0x00814340), before the clip
-            // set weighs its clips.
+            // set weighs its clips. Object visibility (`show_active`) runs after `CameraSystems::Write` so both
+            // cutscene `CutHidden` (written in `Update`) and dialogue `ShotHidden` (written by `line_camera` in
+            // `PostUpdate`) take effect on Frame 0 before visibility propagation.
+            .configure_sets(
+                PostUpdate,
+                ShowActiveSet
+                    .after(crate::camera::CameraSystems::Write)
+                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
+            )
             .add_systems(
                 PostUpdate,
-                body_overlay::step_weight.before(crate::creature::clipset::advance),
+                (
+                    body_overlay::step_weight.before(crate::creature::clipset::advance),
+                    active_wanted.pipe(show_active).in_set(ShowActiveSet),
+                ),
             );
         if crate::settings::Settings::in_world(app.world()).diagnostics.anim_trace {
             app.add_systems(Update, trace_clips);

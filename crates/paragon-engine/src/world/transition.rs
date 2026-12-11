@@ -46,12 +46,24 @@ use std::time::Instant;
 pub(crate) use loading::LoadStage;
 pub(crate) use loading::{ActiveLoad, PreparedAreaLoad, update_loading_mode};
 
+/// Set by [`despawn_level`] whenever a full level teardown/spawn occurs during `Last`, so the end-of-frame
+/// presentation gate blanks that frame instead of rendering a half-built level before `PostUpdate` has propagated
+/// transforms, cameras, and materials.
+#[derive(Resource, Default)]
+pub(crate) struct WorldSwappedThisFrame(pub(crate) bool);
+
+/// `Last`-schedule world loading systems (`update_loading_mode`, `run_world_load`), ordered before the end-of-frame
+/// presentation gate.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct WorldLoadSet;
+
 pub struct TransitionPlugin;
 
 impl Plugin for TransitionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<StartAt>()
             .init_resource::<LoadTracker>()
+            .init_resource::<WorldSwappedThisFrame>()
             .init_resource::<crate::world::level::module_events::ModuleLoaded>()
             .init_resource::<crate::world::level::ShownArea>()
             .init_resource::<crate::save::savegame::SaveTree>()
@@ -72,7 +84,8 @@ impl Plugin for TransitionPlugin {
                         .run_if(not(resource_exists::<ActiveLoad>)),
                     run_world_load.run_if(loading::should_run_world_load),
                 )
-                    .chain(),
+                    .chain()
+                    .in_set(WorldLoadSet),
             )
             .add_systems(
                 Update,
@@ -747,6 +760,7 @@ fn despawn_matching<F: QueryFilter>(world: &mut World) {
 
 /// Tear down the current level and reset all per-area ECS caches and room state before spawning the next scene.
 pub(crate) fn despawn_level(world: &mut World) {
+    world.get_resource_or_init::<WorldSwappedThisFrame>().0 = true;
     despawn_matching::<With<LevelRoot>>(world);
     despawn_matching::<
         Or<(

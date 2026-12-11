@@ -142,6 +142,29 @@ impl Layers {
         self.0.lock().unwrap().on
     }
 
+    /// Updates whether the frame under the recorded movies is cleared to black without disturbing
+    /// movies already recorded for this frame (used by the end-of-frame transition gate when a
+    /// world-hiding state activates after `over_frame` ran).
+    pub fn set_blank(&self, blank: bool) {
+        self.0.lock().unwrap().blank = blank;
+    }
+
+    /// Marks this frame's backdrop black and drops any movie layers recorded earlier this frame,
+    /// returning their staging-belt completion counts. Used when a `Last`-schedule transition (such
+    /// as Exit to Main Menu) swaps the 3D scene after `over_frame` and `drive_movies` already ran.
+    pub fn blank_frame(&self) {
+        let mut inner = self.0.lock().unwrap();
+        let inner = &mut *inner;
+        inner.blank = true;
+        for recorded in &mut inner.recorded {
+            if let Some((player, layer)) = recorded.take()
+                && !matches!(layer, Layer::Kept { buffer: None, .. })
+            {
+                *inner.done.entry(player).or_default() += 1;
+            }
+        }
+    }
+
     /// The blend for the kept pictures, made with the device once.
     fn blend(&self, device: &wgpu::Device) -> Arc<Blend> {
         self.0
@@ -603,5 +626,54 @@ impl RenderTarget for MovieTarget {
 
     fn submits_later(&self) -> bool {
         self.over.is_some() || self.keeping
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_blank_updates_flag_without_dropping_recorded_layers() {
+        let layers = Layers::default();
+        {
+            let mut inner = layers.0.lock().unwrap();
+            inner.on = true;
+            inner.blank = false;
+        }
+        layers.set_blank(true);
+        assert!(layers.0.lock().unwrap().blank);
+        layers.set_blank(false);
+        assert!(!layers.0.lock().unwrap().blank);
+    }
+
+    #[test]
+    fn blank_frame_clears_recorded_layers_and_returns_staging_counts() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = futures::executor::block_on(instance.request_adapter(&Default::default())) else {
+            return;
+        };
+        let (device, _queue) = futures::executor::block_on(adapter.request_device(&Default::default())).unwrap();
+        let layers = Layers::default();
+        layers.set(true, false, &device, (16, 16), 0);
+        let blend = layers.blend(&device);
+        let tex = own_texture(&device, (16, 16));
+        let kept = blend.kept(&device, &tex);
+
+        // Place 0: Replay with command buffer (player 1) -> must increment done[1].
+        let buf1 = device.create_command_encoder(&Default::default()).finish();
+        layers.record(0, 1, None, [buf1]);
+        // Place 1: Kept with command buffer (player 2) -> must increment done[2].
+        let buf2 = device.create_command_encoder(&Default::default()).finish();
+        layers.record(1, 2, Some(&kept), [buf2]);
+        // Place 2: Kept without command buffer (player 3) -> must NOT increment done[3].
+        layers.show(2, 3, &kept);
+
+        layers.blank_frame();
+        assert!(layers.0.lock().unwrap().blank);
+        assert!(layers.0.lock().unwrap().recorded.iter().all(Option::is_none));
+        assert_eq!(layers.take_done(1), 1);
+        assert_eq!(layers.take_done(2), 1);
+        assert_eq!(layers.take_done(3), 0);
     }
 }

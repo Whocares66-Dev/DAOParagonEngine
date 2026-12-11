@@ -222,9 +222,11 @@ pub(super) fn create_movie_view(made: bool, failed: bool, manager_on: bool) -> M
     }
 }
 
-/// The movies played converted ahead, in their order, on a thread of their own while the first area loads, so that the
-/// first frames and the screens' first opens find them made.
-pub(super) fn convert_ahead(cache: MovieCache, index: Arc<paragon_assets::Index>, movies: Vec<String>) {
+/// The movies played converted ahead, in priority order, on a thread of their own while the first area loads, so that
+/// the start menu, loading covers, and early screens find them already converted.
+pub(super) fn convert_ahead(cache: MovieCache, index: Arc<paragon_assets::Index>, mut movies: Vec<String>) {
+    const PRIORITY: [&str; 4] = ["startmenu2", "load_town", "load_light", "saveload"];
+    movies.sort_by_key(|name| PRIORITY.iter().position(|p| *p == name).unwrap_or(PRIORITY.len()));
     let spawned = std::thread::Builder::new()
         .name("gui movies converted ahead".into())
         .spawn(move || {
