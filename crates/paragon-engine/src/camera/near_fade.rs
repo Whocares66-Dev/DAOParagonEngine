@@ -16,7 +16,7 @@
 //! (scripting/scene_model.rs: mml_fOpacityMultiplier on the character materials, blended), in the next frame's update,
 //! as the exe's object applies its stored fade in its own update after the camera's (`CCObject::ApplyFade` 0x00695080).
 
-use crate::creature::body_shapes::{BodyShapes, body_shapes};
+use crate::creature::body_shapes::{BodyShapes, body_shapes, point_segment_dist_sq};
 use crate::scripting::Draws;
 use bevy::ecs::system::SystemParam;
 use bevy::math::Affine3A;
@@ -38,35 +38,49 @@ pub struct NearFade {
     hits: Vec<Entity>,
 }
 
-/// Whether a posed body overlaps the camera sphere (0x006C4130 over 0x0082E980), through CPU PhysX (#306).
+/// Conservative bounding radius (m) around a figure's root before testing individual bone shapes against the camera
+/// sphere. Covers large bosses/creatures while culling distant figures in O(1).
+const FIGURE_NEAR_BOUND: f32 = 6.0;
+
+/// Analytic overlap test of a posed body shape against the camera sphere `(point, reach)` (0x006C4130 over 0x0082E980).
 /// The body pose supplied by DAOLib uses the old SDK's local-y capsule convention.
 fn within(shape: &paragon_assets::PhysicsShape, at: Affine3A, point: Vec3, reach: f32) -> bool {
+    if !point.is_finite() || !reach.is_finite() || reach < 0.0 {
+        return false;
+    }
     let scale = at.matrix3.y_axis.length();
-    let geometry = match shape.kind {
+    match shape.kind {
         paragon_assets::ShapeKind::Capsule => {
+            let radius = shape.radius * scale;
+            if !radius.is_finite() || radius <= 0.0 {
+                return false;
+            }
             let a = at.transform_point3(Vec3::new(0.0, -shape.height * 0.5, 0.0));
             let b = at.transform_point3(Vec3::new(0.0, shape.height * 0.5, 0.0));
-            paragon_assets::Geometry::Capsule {
-                a: a.to_array(),
-                b: b.to_array(),
-                radius: shape.radius * scale,
-            }
+            let sum = radius + reach;
+            point_segment_dist_sq(point, a, b) <= sum * sum
         }
-        paragon_assets::ShapeKind::Sphere => paragon_assets::Geometry::Sphere {
-            centre: Vec3::from(at.translation).to_array(),
-            radius: shape.radius * scale,
-        },
+        paragon_assets::ShapeKind::Sphere => {
+            let radius = shape.radius * scale;
+            if !radius.is_finite() || radius <= 0.0 {
+                return false;
+            }
+            let centre = Vec3::from(at.translation);
+            let sum = radius + reach;
+            centre.distance_squared(point) <= sum * sum
+        }
         paragon_assets::ShapeKind::Box => {
             let (scale, rotation, centre) = at.to_scale_rotation_translation();
-            paragon_assets::Geometry::Box {
-                centre: centre.to_array(),
-                rotation: rotation.to_array(),
-                half_extents: (Vec3::from_array(shape.dimensions) * scale.abs()).to_array(),
+            let half = Vec3::from_array(shape.dimensions) * scale.abs();
+            if !half.is_finite() || half.min_element() <= 0.0 || !rotation.is_finite() || !centre.is_finite() {
+                return false;
             }
+            let local = rotation.inverse() * (point - centre);
+            let clamped = local.clamp(-half, half);
+            (local - clamped).length_squared() <= reach * reach
         }
-        paragon_assets::ShapeKind::Other => return false,
-    };
-    geometry.overlaps_sphere(point.to_array(), reach)
+        paragon_assets::ShapeKind::Other => false,
+    }
 }
 
 /// `Physics::PhysicsScene::OverlapSphere` (0x0082E980): the shapes the sphere meets, as `hits`, and whether there was
@@ -152,15 +166,25 @@ pub(super) fn fade_near(
     {
         let to_level = root.affine().inverse();
         let globals = &pass.globals;
-        let bodies = pass.figures.iter().flat_map(|(of, shapes)| {
-            shapes.0.iter().filter_map(move |(node, local, shape)| {
-                if shape.mask & NEAR_FADE_MASK == 0 {
-                    return None;
-                }
-                let global = globals.get(*node).ok()?;
-                Some((of.0, shape, to_level * global.affine() * *local))
+        let max_root_dist_sq = (FIGURE_NEAR_BOUND + NEAR_FADE_RADIUS) * (FIGURE_NEAR_BOUND + NEAR_FADE_RADIUS);
+        let bodies = pass
+            .figures
+            .iter()
+            .filter(move |(figure, _, shapes)| {
+                !shapes.0.is_empty()
+                    && globals.get(*figure).ok().is_none_or(|g| {
+                        to_level.transform_point3(g.translation()).distance_squared(eye) <= max_root_dist_sq
+                    })
             })
-        });
+            .flat_map(move |(_, of, shapes)| {
+                shapes.0.iter().filter_map(move |(node, local, shape)| {
+                    if shape.mask & NEAR_FADE_MASK == 0 {
+                        return None;
+                    }
+                    let global = globals.get(*node).ok()?;
+                    Some((of.0, shape, to_level * global.affine() * *local))
+                })
+            });
         overlap_sphere(&mut state.hits, bodies, eye, NEAR_FADE_RADIUS, NEAR_FADE_MASK);
     }
     if state.targets.is_empty() && state.hits.is_empty() {
@@ -225,7 +249,7 @@ pub(super) struct NearPass<'w, 's> {
     ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
     time: Option<Res<'w, Time<Real>>>,
     game: Option<Res<'w, crate::camera::GameCamera>>,
-    figures: Query<'w, 's, (&'static crate::creature::figure::FigureOf, &'static BodyShapes)>,
+    figures: Query<'w, 's, (Entity, &'static crate::creature::figure::FigureOf, &'static BodyShapes)>,
     roots: Query<'w, 's, &'static GlobalTransform, With<crate::world::level::LevelRoot>>,
     globals: Query<'w, 's, &'static GlobalTransform>,
 }

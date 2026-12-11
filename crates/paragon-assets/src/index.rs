@@ -1,5 +1,6 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use crate::{Error, Result, campaign, install, language, profile, texture_folder, voice};
@@ -63,28 +64,35 @@ impl ModOverlays {
         None
     }
 
-    fn collect_matching(&self, predicate: impl Fn(&str) -> bool, out: &mut Vec<String>) {
+    /// Collects matching overlay file names in overlay precedence order (virtual files newest-first, then override
+    /// folders newest-first, sorted by name within each folder), excluding names already present in `skip`.
+    fn collect_matching_ordered(&self, predicate: impl Fn(&str) -> bool, skip: &HashSet<String>) -> Vec<String> {
         if self.is_empty() {
-            return;
+            return Vec::new();
         }
-        let mut seen: BTreeSet<String> = out.iter().cloned().collect();
-        let mut extras = BTreeSet::new();
-        for folder in &self.folders {
-            for name in folder.files.keys() {
-                if predicate(name) && !seen.contains(name) {
-                    extras.insert(name.clone());
+        let mut seen: HashSet<String> = skip.clone();
+        let mut out = Vec::new();
+        for vf in self.virtual_files.iter().rev() {
+            if predicate(&vf.name) && seen.insert(vf.name.clone()) {
+                out.push(vf.name.clone());
+            }
+        }
+        for folder in self.folders.iter().rev() {
+            let mut folder_names: Vec<&str> = folder
+                .files
+                .keys()
+                .map(String::as_str)
+                .filter(|name| predicate(name) && !seen.contains(*name))
+                .collect();
+            folder_names.sort_unstable();
+            for name in folder_names {
+                let owned = name.to_owned();
+                if seen.insert(owned.clone()) {
+                    out.push(owned);
                 }
             }
         }
-        for vf in &self.virtual_files {
-            if predicate(&vf.name) && !seen.contains(&vf.name) {
-                extras.insert(vf.name.clone());
-            }
-        }
-        for name in extras {
-            seen.insert(name.clone());
-            out.push(name);
-        }
+        out
     }
     fn all_names(&self) -> BTreeSet<String> {
         let mut names = BTreeSet::new();
@@ -159,13 +167,18 @@ where
 }
 
 /// An install's index, runtime mod asset overlays, and what Paragon's own readers keep of it ([`Index::kept`]).
-pub struct Index(install::InstallIndex, Kept, RwLock<ModOverlays>);
+pub struct Index(install::InstallIndex, Kept, RwLock<ModOverlays>, AtomicU64);
 
 /// Values made of an install by Paragon's own readers (paragon-data's tables), one of a type, dropped with the index.
 #[derive(Default)]
 struct Kept(std::sync::Mutex<Vec<std::sync::Arc<dyn std::any::Any + Send + Sync>>>);
 
 impl Index {
+    /// Monotonic counter bumped whenever runtime mod overlays are added, removed, or reloaded.
+    pub fn overlay_generation(&self) -> u64 {
+        self.3.load(Ordering::Acquire)
+    }
+
     /// The value of type `T` kept on this install, made by `make` the first time it is asked for, the same one
     /// after. `make` runs under the lock that guards the kept values, so it asks for no other kept value.
     pub fn kept<T: std::any::Any + Send + Sync>(&self, make: impl FnOnce() -> T) -> std::sync::Arc<T> {
@@ -185,6 +198,7 @@ impl Index {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
+        self.3.fetch_add(1, Ordering::Release);
     }
 
     /// Mounts a mod's override directory dynamically (`DAOLib` `AddFolder` parity), searched behind the user's
@@ -355,7 +369,12 @@ impl Index {
             archive_copies: copies.map(Path::to_path_buf),
         };
         let inner = install::InstallIndex::build_with_options(game, documents, options).map_err(Error)?;
-        Ok(Self(inner, Kept::default(), RwLock::new(ModOverlays::default())))
+        Ok(Self(
+            inner,
+            Kept::default(),
+            RwLock::new(ModOverlays::default()),
+            AtomicU64::new(0),
+        ))
     }
 
     /// [`Index::build`] with a local folder of plain copies of encrypted/compressed archives.
@@ -376,7 +395,12 @@ impl Index {
             archive_copies: copies.map(Path::to_path_buf),
         };
         let inner = install::InstallIndex::build_with_options(game, documents, options).map_err(Error)?;
-        Ok(Self(inner, Kept::default(), RwLock::new(ModOverlays::default())))
+        Ok(Self(
+            inner,
+            Kept::default(),
+            RwLock::new(ModOverlays::default()),
+            AtomicU64::new(0),
+        ))
     }
 
     /// The package names mounted for the active campaign (e.g. `["core_ep1"]` for Awakening).
@@ -489,41 +513,65 @@ impl Index {
         self.0.read_shipped(name).map_err(|e| Error(e.to_string()))
     }
 
+    /// Orders base install files with active mod overlays placed strictly behind user `override/` and ahead of
+    /// plugins/add-ins/packages/core so overlay-only `.gda` parts override base rows.
+    fn merge_listed(&self, base_files: Vec<String>, predicate: impl Fn(&str) -> bool) -> Vec<String> {
+        let overlays = self.2.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if overlays.is_empty() {
+            return base_files;
+        }
+        let split = base_files
+            .iter()
+            .take_while(|name| self.0.has_user_override(name))
+            .count();
+        let user_set: HashSet<String> = base_files[..split].iter().cloned().collect();
+        let overlay_files = overlays.collect_matching_ordered(predicate, &user_set);
+        if overlay_files.is_empty() {
+            return base_files;
+        }
+        let overlay_set: HashSet<&str> = overlay_files.iter().map(String::as_str).collect();
+        let mut out = Vec::with_capacity(base_files.len() + overlay_files.len());
+        out.extend(base_files[..split].iter().cloned());
+        out.extend(overlay_files.iter().cloned());
+        out.extend(
+            base_files[split..]
+                .iter()
+                .filter(|name| !overlay_set.contains(name.as_str()))
+                .cloned(),
+        );
+        out
+    }
+
     /// The table files whose names start with `prefix` (any case), in the order the game lists them.
     pub fn prefix_files(&self, prefix: &str) -> Result<Vec<String>> {
-        let mut files = self.0.prefixed(prefix);
-        let overlays = self.2.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        overlays.collect_matching(
-            |name| {
-                name.ends_with(".gda")
-                    && name
-                        .get(..prefix.len())
-                        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
-            },
-            &mut files,
-        );
-        Ok(files)
+        let files = self.0.prefixed(prefix);
+        Ok(self.merge_listed(files, |name| {
+            name.ends_with(".gda")
+                && name
+                    .get(..prefix.len())
+                    .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+        }))
     }
 
     /// The files of a type (`extension` with its dot, any case: ".map"), in the order the game lists them.
     pub fn listed_files(&self, extension: &str) -> Result<Vec<String>> {
-        let mut files = self.0.listed(extension);
-        let overlays = self.2.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        overlays.collect_matching(
-            |name| {
-                name.len()
-                    .checked_sub(extension.len())
-                    .and_then(|start| name.get(start..))
-                    .is_some_and(|suffix| suffix.eq_ignore_ascii_case(extension))
-            },
-            &mut files,
-        );
-        Ok(files)
+        let files = self.0.listed(extension);
+        Ok(self.merge_listed(files, |name| {
+            name.len()
+                .checked_sub(extension.len())
+                .and_then(|start| name.get(start..))
+                .is_some_and(|suffix| suffix.eq_ignore_ascii_case(extension))
+        }))
     }
 
     #[cfg(test)]
     pub(crate) fn from_install(inner: install::InstallIndex) -> Self {
-        Self(inner, Kept::default(), RwLock::new(ModOverlays::default()))
+        Self(
+            inner,
+            Kept::default(),
+            RwLock::new(ModOverlays::default()),
+            AtomicU64::new(0),
+        )
     }
 
     pub(crate) fn talk_table_stems(&self) -> Vec<String> {
@@ -535,10 +583,22 @@ impl Index {
     }
 
     pub(crate) fn has_text_copy(&self, name: &str) -> bool {
-        self.0.has_text_copy(name)
+        if self.0.has_text_copy(name) {
+            return true;
+        }
+        let overlays = self.2.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        !overlays.is_empty() && overlays.has(&name.to_ascii_lowercase())
     }
 
     pub(crate) fn read_text_copy(&self, name: &str) -> Result<Vec<u8>> {
+        if !self.0.has_user_text_override(name) {
+            let overlays = self.2.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !overlays.is_empty()
+                && let Some(res) = overlays.read(&name.to_ascii_lowercase())
+            {
+                return res.map_err(|e| Error(e.to_string()));
+            }
+        }
         self.0.read_text_copy(name).map_err(|e| Error(e.to_string()))
     }
 }
@@ -638,6 +698,67 @@ mod overlay_tests {
         assert_eq!(index2.read("shared.txt").unwrap(), b"from_z");
         index1.reload_override_folders();
         assert_eq!(index1.read("shared.txt").unwrap(), b"from_z");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn overlay_gda_parts_precede_base_and_stay_behind_user_override_and_tlk_overlays_work() {
+        let dir = std::env::temp_dir().join(format!("paragon_overlay_gda_tlk_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let game = dir.join("game");
+        let docs = dir.join("docs");
+        let mod_a = dir.join("mod_a");
+        let mod_b = dir.join("mod_b");
+        std::fs::create_dir_all(game.join("packages/core/data/talktables")).unwrap();
+        std::fs::create_dir_all(docs.join("packages/core/override")).unwrap();
+        std::fs::create_dir_all(&mod_a).unwrap();
+        std::fs::create_dir_all(&mod_b).unwrap();
+
+        std::fs::write(game.join("packages/core/data/abi_base.gda"), b"base").unwrap();
+        std::fs::write(docs.join("packages/core/override/abi_user.gda"), b"user").unwrap();
+        std::fs::write(mod_a.join("abi_mod_a.gda"), b"mod_a").unwrap();
+        std::fs::write(mod_b.join("abi_mod_b.gda"), b"mod_b").unwrap();
+
+        std::fs::write(game.join("packages/core/data/talktables/core_en-us.tlk"), b"base_tlk").unwrap();
+        std::fs::write(mod_a.join("core_en-us.tlk"), b"mod_tlk").unwrap();
+        std::fs::write(mod_a.join("mod_extra_en-us.tlk"), b"mod_extra_tlk").unwrap();
+        std::fs::write(docs.join("packages/core/override/user_en-us.tlk"), b"user_tlk").unwrap();
+        std::fs::write(mod_a.join("user_en-us.tlk"), b"mod_loses_tlk").unwrap();
+
+        let index = Index::build(&game, Some(&docs), None).unwrap();
+        let gen0 = index.overlay_generation();
+        index.add_override_folder("mod_a", &mod_a);
+        let gen1 = index.overlay_generation();
+        assert!(gen1 > gen0);
+        index.add_override_folder("mod_b", &mod_b);
+        index.add_virtual_file("mod_v", "abi_virt.gda", b"virt".to_vec());
+        let gen2 = index.overlay_generation();
+        assert!(gen2 > gen1);
+
+        // Listed order: user override -> virtual overlay -> newest mod folder -> older mod folder -> base install.
+        let listed = index.listed_files(".gda").unwrap();
+        assert_eq!(
+            listed,
+            vec![
+                "abi_user.gda",
+                "abi_virt.gda",
+                "abi_mod_b.gda",
+                "abi_mod_a.gda",
+                "abi_base.gda",
+            ]
+        );
+        let prefixed = index.prefix_files("abi_").unwrap();
+        assert_eq!(prefixed, listed);
+
+        // Talk table reads consult ModOverlays below user overrides.
+        assert!(index.has_text_copy("mod_extra_en-us.tlk"));
+        assert_eq!(index.read_text_copy("mod_extra_en-us.tlk").unwrap(), b"mod_extra_tlk");
+        assert_eq!(index.read_text_copy("core_en-us.tlk").unwrap(), b"mod_tlk");
+        assert_eq!(index.read_text_copy("user_en-us.tlk").unwrap(), b"user_tlk");
+
+        index.reload_override_folders();
+        assert!(index.overlay_generation() > gen2);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

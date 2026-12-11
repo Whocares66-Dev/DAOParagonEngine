@@ -72,7 +72,7 @@ impl CreateView<'_> {
                         return Some(paragon_gui::patch::unpack(&child).unwrap_or_else(|| child.as_ref().clone()));
                     }
                     cache
-                        .converted_patched(&index, &lib_file.replace(".swf", ".gfx"), scaleform)
+                        .converted_patched(&index, &lib_file.replace(".swf", ".gfx"), scaleform, false)
                         .ok()
                         .map(|s| s.as_ref().clone())
                 });
@@ -86,15 +86,10 @@ impl CreateView<'_> {
                     patched
                 })
             } else {
-                let raw = cache.converted_patched(&index, &file, scaleform)?;
-                if smooth_bitmaps {
-                    Arc::new(paragon_gui::smooth::smooth_bitmap_fills(&raw))
-                } else {
-                    raw
-                }
+                cache.converted_patched(&index, &file, scaleform, smooth_bitmaps)?
             };
             // What a movie loads: other movies (the fonts, child mod SWFs), and pictures by `img://`.
-            let pictures = RefCell::new(cache.atlases(&index).fresh().with_registered(registered));
+            let pictures = RefCell::new(cache.fresh_atlases(&index).with_registered(registered));
             let install = index.clone();
             let files_cache = cache.clone();
             let files_scaleform = scaleform.cloned();
@@ -137,7 +132,7 @@ impl CreateView<'_> {
                 }
                 // A movie loaded into a movie (the fonts'): its pictures resolved too.
                 files_cache
-                    .converted_patched(&install, &file.replace(".swf", ".gfx"), files_scaleform.as_ref())
+                    .converted_patched(&install, &file.replace(".swf", ".gfx"), files_scaleform.as_ref(), false)
                     .ok()
                     .map(|s| s.as_ref().clone())
             });
@@ -185,10 +180,10 @@ impl CreateView<'_> {
             if movie.name == "minimap" {
                 gui.set_keep_own_blends(true);
             }
-            // The game's two fonts, as its GFxFontMap names them.
-            if let (Ok(text), Ok(title)) = (index.read("nogard_text.ttf"), index.read("nogard.ttf")) {
-                gui.register_font(&["$BodyFont", "Dragon Text"], &text);
-                gui.register_font(&["$TitleFont", "Nogard"], &title);
+            // The game's two fonts, as its GFxFontMap names them (cached once per overlay generation).
+            if let Some((text, title)) = cache.fonts(&index) {
+                gui.register_font_shared(&["$BodyFont", "Dragon Text"], text);
+                gui.register_font_shared(&["$TitleFont", "Nogard"], title);
             }
             Ok::<_, String>(gui)
         })();
@@ -200,6 +195,9 @@ impl CreateView<'_> {
                 movie.size = view;
                 movie.scale = scale_factor;
                 movie.own = movie_size;
+                movie.pause_indicator_visible = None;
+                movie.map_fog_applied = None;
+                movie.last_hit = None;
             }
             Err(e) => {
                 error!("gui {}: {e}", movie.name);

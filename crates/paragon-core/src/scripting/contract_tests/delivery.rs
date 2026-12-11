@@ -573,7 +573,13 @@ fn an_area_or_the_module_runs_its_script_as_itself_with_the_event_current() {
         let mut w = world();
         let a = area(&mut w);
         let receiver = if module { w.module() } else { a };
-        w.script_state_mut(receiver).unwrap().current_event = before.map(EventData::new);
+        if let Some(kind) = before {
+            w.script_state_mut(receiver)
+                .unwrap()
+                .replace_current_event(EventData::new(kind));
+        } else {
+            w.script_state_mut(receiver).unwrap().current_event = None;
+        }
         let me = [vec![i(0), Op::SelfObject, action(PRINT_OBJECT, 2)], reporter("m_self")].concat();
         let mut book = Book::default().with("m_self", me);
         let printed = handed(&mut w, &mut book, receiver, HANDLE_EVENT, "m_self");

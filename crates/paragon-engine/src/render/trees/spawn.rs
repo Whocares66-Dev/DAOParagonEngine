@@ -279,7 +279,6 @@ pub(crate) fn spawn_with_baker(
                     ChildOf(root),
                 ),
                 materials,
-                None,
                 false,
             );
             match tree_shadow_kind(name, slot) {

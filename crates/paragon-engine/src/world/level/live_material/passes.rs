@@ -31,7 +31,6 @@ impl PassMesh<'_> {
                 vanilla: material,
                 instance: None,
             },
-            None,
             false,
         );
         if let Some(skin) = self.skin {

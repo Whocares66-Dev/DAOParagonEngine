@@ -3,8 +3,7 @@ use super::{FADE_MS, STEP_LEFT_MS, decayable, get_corpse_limit, pooled, set_deca
 use crate::animation::sync_align;
 use crate::game::Game;
 use crate::world::objects::script_commands;
-use crate::world::state::object::{Object, ObjectType};
-use crate::world::state::object_table::Objects;
+use crate::world::state::object::ObjectType;
 
 #[derive(Default, bevy_ecs::resource::Resource)]
 struct ShownDecayIds(Vec<u32>);
@@ -26,15 +25,22 @@ struct ShownDecayIds(Vec<u32>);
 /// frame has over is lost: a frame of 16.67 ms counts 16, and a shown corpse's minute lasts about 62.5 s at 60 frames a
 /// second.
 pub fn decay_corpses_shown(game: &mut Game<'_>, seconds: f32) {
+    if !game.world.world_runs() {
+        return;
+    }
     // An object destroyed (a corpse's end, an area let go) has left the list with its destructor (`Decays::forget`), so
     // no id of one gone counts toward the limit.
     let ecs = game.world.ecs_mut();
     let mut ids = std::mem::take(&mut ecs.get_resource_or_init::<ShownDecayIds>().0);
-    ids.extend(ecs.resource::<Objects>().iter().filter_map(|(id, entity)| {
-        ecs.get::<Object>(entity)
-            .is_some_and(|o| o.kind == ObjectType::Creature)
-            .then_some(id)
-    }));
+    let world = crate::world::World::from_ecs(ecs);
+    ids.extend(
+        world
+            .visible_order()
+            .iter()
+            .copied()
+            .filter(|&id| world.get(id).is_some_and(|o| o.kind == ObjectType::Creature)),
+    );
+    ids.sort_unstable();
     for id in ids.drain(..) {
         if let Some(seconds) = game.world.client_secs(id, seconds) {
             decay_by(game, id, crate::ai::ai_slice::ms_of(seconds) as i32);

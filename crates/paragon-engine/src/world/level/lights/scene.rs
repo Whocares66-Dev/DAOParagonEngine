@@ -4,7 +4,9 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::rendering::lights::LightId;
 use paragon_core::rendering::lights::choice::{Candidate, ranks_before};
-use paragon_core::rendering::lights::manager::{Flicker, LightManager, LightsChoice, ListKind, NewLight, choice_for};
+use paragon_core::rendering::lights::manager::{
+    Flicker, LightManager, LightsChoice, ListKind, NewLight, SubsetRef, choice_for,
+};
 use paragon_core::rendering::lights::node::{Body, Domain, LightKind, RoomLights, SceneLight};
 use paragon_core::rendering::lights::state::{LightState, SunRegister};
 use paragon_core::rendering::lights::sun::SceneLayout;
@@ -27,9 +29,6 @@ pub(crate) struct SceneLights {
     lamp_ids: Vec<LightId>,
     fill_ids: Vec<LightId>,
     probe_ids: Vec<LightId>,
-    // The manager exposes its lists but keeps the level's visibility data private.
-    rooms: RoomLights,
-    subsets: Vec<Vec<i32>>,
 }
 
 /// What a level's rooms' layouts hold of lights, as the loader gathered them.
@@ -59,7 +58,7 @@ impl SceneLights {
     ) -> Self {
         let mut manager = LightManager::new(detail);
         let room_lights = RoomLights::new(rooms.light_vis.into_iter().collect());
-        manager.set_layout(layout, room_lights.clone(), subsets.clone());
+        manager.set_layout(layout, room_lights, subsets);
         let lamp_ids = manager.add_model(rooms.lamps.iter().map(|lamp| lamp.node(Domain::Level)));
         let fill_ids = manager.add_model(rooms.fills.iter().map(|lamp| lamp.node(Domain::Figures)));
         let probe_ids = manager.add_model(rooms.probes.iter().map(|probe| NewLight {
@@ -82,8 +81,6 @@ impl SceneLights {
             lamp_ids,
             fill_ids,
             probe_ids,
-            rooms: room_lights,
-            subsets,
         }
     }
 
@@ -151,9 +148,8 @@ impl SceneLights {
         }
     }
 
-    pub(crate) fn figure_subset(&self, index: Option<usize>) -> Option<&[i32]> {
-        let index = index.filter(|_| self.manager.light_occlusion())?;
-        Some(self.subsets.get(index).map_or(&[], Vec::as_slice))
+    pub(crate) fn figure_subset(&self, index: Option<usize>) -> Option<SubsetRef<'_>> {
+        self.manager.subset_of(index)
     }
 
     /// All figure-domain point lights (`FigureStatic` and `FigureDynamic`, matching vanilla
@@ -163,18 +159,19 @@ impl SceneLights {
     pub(crate) fn figure_points_ranked<'a>(
         &'a self,
         body: &'a Body,
-        subset: Option<&'a [i32]>,
+        subset: Option<SubsetRef<'a>>,
     ) -> impl Iterator<Item = (LightId, &'a SceneLight, FigureLightRole)> + 'a {
+        let rooms = self.manager.rooms();
         let mut top3: [Option<Candidate>; 3] = [None; 3];
         for &id in self.manager.list(ListKind::FigureStatic) {
             let Some(light) = self.manager.light(id) else {
                 continue;
             };
-            let reaches = !light.occludable || subset.is_none_or(|ids| ids.contains(&light.id));
+            let reaches = !light.occludable || subset.is_none_or(|ids| ids.contains(light.id));
             if !reaches {
                 continue;
             }
-            let score = light.score(body, &self.rooms);
+            let score = light.score(body, rooms);
             if score <= 0.0 {
                 continue;
             }
@@ -202,9 +199,9 @@ impl SceneLights {
                     let reaches = if dynamic {
                         light.shown
                     } else {
-                        !light.occludable || subset.is_none_or(|ids| ids.contains(&light.id))
+                        !light.occludable || subset.is_none_or(|ids| ids.contains(light.id))
                     };
-                    if !reaches || light.score(body, &self.rooms) <= 0.0 {
+                    if !reaches || light.score(body, rooms) <= 0.0 {
                         return None;
                     }
                     let role = if !dynamic && base_ids.contains(&Some(id)) {
@@ -224,7 +221,7 @@ impl SceneLights {
     pub(crate) fn figure_points<'a>(
         &'a self,
         body: &'a Body,
-        subset: Option<&'a [i32]>,
+        subset: Option<SubsetRef<'a>>,
     ) -> impl Iterator<Item = (LightId, &'a SceneLight)> + 'a {
         self.figure_points_ranked(body, subset)
             .map(|(id, light, _)| (id, light))
@@ -232,18 +229,19 @@ impl SceneLights {
 
     /// At the lowest detail, DAO uses the second-ranked figure lamp as a directional fill
     /// when the layout sun is black. Preserve that register independently of the point lights.
-    pub(crate) fn low_detail_figure_sun(&self, body: &Body, subset: Option<&[i32]>) -> Option<SunRegister> {
+    pub(crate) fn low_detail_figure_sun(&self, body: &Body, subset: Option<SubsetRef<'_>>) -> Option<SunRegister> {
         if self.manager.graphics_detail() != 0 || self.manager.sun().figure_colour[..3] != [0.0; 3] {
             return None;
         }
+        let rooms = self.manager.rooms();
         let mut first = None;
         let mut second = None;
         for &id in self.manager.list(ListKind::FigureStatic) {
             let Some(light) = self.manager.light(id) else { continue };
-            let score = if light.occludable && subset.is_some_and(|ids| !ids.contains(&light.id)) {
+            let score = if light.occludable && subset.is_some_and(|ids| !ids.contains(light.id)) {
                 0.0
             } else {
-                light.score(body, &self.rooms)
+                light.score(body, rooms)
             };
             let candidate = Candidate {
                 light: id,
@@ -273,12 +271,13 @@ impl SceneLights {
     }
 
     pub(crate) fn figure_probe(&self, body: &Body) -> Option<LightId> {
+        let rooms = self.manager.rooms();
         self.manager
             .list(ListKind::Probes)
             .iter()
             .filter_map(|&id| {
                 let light = self.manager.light(id)?;
-                let score = light.score(body, &self.rooms);
+                let score = light.score(body, rooms);
                 (score > 0.0).then_some((id, light.priority, score))
             })
             .reduce(|a, b| if (b.1, b.2) > (a.1, a.2) { b } else { a })

@@ -224,28 +224,6 @@ pub fn tint_of(values: &[[f32; 4]]) -> [Vec4; 10] {
     std::array::from_fn(|i| values.get(i).map_or(Vec4::ONE, |v| Vec4::from_array(*v)))
 }
 
-/// The hair cards' colour baked from their packed texture and a tint, as HairAlpha's pixel
-/// shader (hair0.psh, elgara-agent's decompilation) colours them: C[2] x green + C[4] x noise +
-/// C[6] x (1 - green), red's, green's and blue's diffuse, the noise taken at its mean, 0.5 (the
-/// game samples its noise texture at the coordinates times mml_vHairParameters.w); the alpha is
-/// the texture's blue. In the game's gamma space, kept as sRGB.
-pub fn tinted_hair(packed: &[u8], tint: &[Vec4; 10]) -> paragon_assets::Result<Image> {
-    let mut picture = Picture::decode(packed, false)?;
-    let (c2, c4, c6) = (tint[2].truncate(), tint[4].truncate(), tint[6].truncate());
-    for px in picture.rgba.as_chunks_mut::<4>().0 {
-        let green = f32::from(px[1]) / 255.0;
-        let colour = (c2 * green + c4 * 0.5 + c6 * (1.0 - green)).clamp(Vec3::ZERO, Vec3::ONE) * 255.0;
-        let alpha = px[2];
-        *px = [
-            colour.x.round() as u8,
-            colour.y.round() as u8,
-            colour.z.round() as u8,
-            alpha,
-        ];
-    }
-    Ok(baked_srgb_image(picture))
-}
-
 /// What Face's pixel shader colours a surface with besides its textures: the tint, and the morph's
 /// facial hair colour, facial hair weights (g_vFacialHairWeights: the first where the second emotion
 /// mask's colour covers the surface, the brows, the second elsewhere) and the diffuse's age weights

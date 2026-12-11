@@ -441,6 +441,15 @@ pub(crate) struct SpeakScratch {
     stopped: Vec<Entity>,
 }
 
+impl SpeakScratch {
+    fn clear(&mut self) {
+        self.parked.clear();
+        self.sounding.clear();
+        self.due.clear();
+        self.stopped.clear();
+    }
+}
+
 pub(crate) fn speak(
     In(paper_creature): In<Option<u32>>,
     mut commands: Commands,
@@ -459,9 +468,32 @@ pub(crate) fn speak(
     listener: Option<Res<crate::audio::mixer::Listener>>,
     speakers: Query<&GlobalTransform>,
     objects: crate::scripting::ObjectDrawings,
+    (rules_replaced, alive, faces): (
+        Option<Res<crate::scripting::rules::RulesReplaced>>,
+        Query<()>,
+        Query<(), With<crate::creature::face::FacePlay>>,
+    ),
 ) {
     let _phase = paragon_assets::profile::phase("sys audio::speak");
     let state = &mut *state;
+    if rules_replaced.as_ref().is_some_and(DetectChanges::is_changed) {
+        state.clear();
+    }
+    if !state.parked.is_empty() {
+        state.parked.retain(|p| {
+            if let VoiceSlot::Bark(owner) = p.slot
+                && alive.get(owner).is_err()
+            {
+                return false;
+            }
+            if let Some(speaker) = p.speaker
+                && objects.entity(speaker).is_none_or(|e| !faces.contains(e))
+            {
+                return false;
+            }
+            true
+        });
+    }
     if hushes.is_empty() && speaks.is_empty() && restarts.is_empty() && starts.is_empty() {
         if !state.sounding.is_empty() {
             state
@@ -848,5 +880,93 @@ mod tests {
         assert_eq!(voices.len(), 2, "refused bark must not add a second voice: {voices:?}");
         assert!(voices.contains(&(VoiceSlot::Conversation, Some(ACTOR_A))));
         assert!(voices.contains(&(VoiceSlot::Bark(bark_b), Some(ACTOR_B))));
+    }
+
+    #[test]
+    fn despawned_or_unfaced_parked_bark_and_rules_replaced_do_not_mute_future_barks() {
+        const ACTOR_A: u32 = 101;
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.init_resource::<Assets<Pcm>>()
+            .init_resource::<crate::scripting::rules::RulesReplaced>()
+            .add_message::<Speak>()
+            .add_message::<Hush>()
+            .add_message::<StartVoice>()
+            .add_message::<RestartVoice>()
+            .add_message::<VoiceBegan>()
+            .add_systems(Update, paper_creature.pipe(speak));
+
+        let clip = |name: &str| VoiceClip {
+            name: name.to_owned(),
+            seconds: 1.5,
+            tone: Some(Pcm::tone(330.0, 1.5, 24_000)),
+        };
+        let active_slots = |app: &mut App| -> Vec<VoiceSlot> {
+            let mut q = app.world_mut().query::<&Speaking>();
+            q.iter(app.world()).map(|s| s.0).collect()
+        };
+
+        // 1. Park a bark in pre-roll (no StartVoice), despawn its owner entity, then run an idle frame
+        //    (early-return path with zero messages). The stale parked entry must be pruned so a subsequent
+        //    keep_previous=true bark for the same speaker is not permanently muted.
+        let dead_bark = app.world_mut().spawn_empty().id();
+        app.world_mut().write_message(Speak {
+            slot: VoiceSlot::Bark(dead_bark),
+            clip: clip("bank/1_m.wav"),
+            speaker: Some(ACTOR_A),
+            reverb: String::new(),
+            keep_previous: Some(true),
+        });
+        app.update();
+        assert!(active_slots(&mut app).is_empty());
+
+        app.world_mut().despawn(dead_bark);
+        app.update();
+
+        let next_bark = app.world_mut().spawn_empty().id();
+        app.world_mut().write_message(Speak {
+            slot: VoiceSlot::Bark(next_bark),
+            clip: clip("bank/2_m.wav"),
+            speaker: Some(ACTOR_A),
+            reverb: String::new(),
+            keep_previous: Some(true),
+        });
+        app.world_mut().write_message(StartVoice {
+            slot: VoiceSlot::Bark(next_bark),
+        });
+        app.update();
+        assert_eq!(active_slots(&mut app), [VoiceSlot::Bark(next_bark)]);
+
+        // 2. RulesReplaced clears any parked entry on save reload / module unload.
+        app.world_mut().write_message(Hush(VoiceSlot::Bark(next_bark)));
+        app.update();
+        assert!(active_slots(&mut app).is_empty());
+
+        let pre_reload_bark = app.world_mut().spawn_empty().id();
+        app.world_mut().write_message(Speak {
+            slot: VoiceSlot::Bark(pre_reload_bark),
+            clip: clip("bank/3_m.wav"),
+            speaker: Some(ACTOR_A),
+            reverb: String::new(),
+            keep_previous: Some(true),
+        });
+        app.update();
+
+        app.world_mut()
+            .resource_mut::<crate::scripting::rules::RulesReplaced>()
+            .0 += 1;
+        let post_reload_bark = app.world_mut().spawn_empty().id();
+        app.world_mut().write_message(Speak {
+            slot: VoiceSlot::Bark(post_reload_bark),
+            clip: clip("bank/4_m.wav"),
+            speaker: Some(ACTOR_A),
+            reverb: String::new(),
+            keep_previous: Some(true),
+        });
+        app.world_mut().write_message(StartVoice {
+            slot: VoiceSlot::Bark(post_reload_bark),
+        });
+        app.update();
+        assert_eq!(active_slots(&mut app), [VoiceSlot::Bark(post_reload_bark)]);
     }
 }

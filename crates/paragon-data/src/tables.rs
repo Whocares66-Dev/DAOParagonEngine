@@ -85,22 +85,40 @@ impl Row {
     }
 }
 
-/// Read a merged table without building error strings for callers that only need an optional result.
-pub(crate) fn with_worksheet<T>(
+/// Read a merged table through an already-fetched [`GdaTables`] without touching `Index::kept`.
+pub(crate) fn with_worksheet_in<T>(
+    tables: &GdaTables,
     index: &Index,
     worksheet: i32,
     read: impl FnOnce(&m2da::Merged) -> Option<T>,
 ) -> Option<T> {
-    let kept = GdaTables::of(index);
-    read(kept.worksheet(index, worksheet)?)
+    read(tables.worksheet(index, worksheet)?)
 }
 
-pub(crate) fn worksheet_cell(index: &Index, worksheet: i32, row: i32, column: u32) -> Option<Cell> {
-    with_worksheet(index, worksheet, |merged| {
+pub(crate) fn worksheet_cell_in(
+    tables: &GdaTables,
+    index: &Index,
+    worksheet: i32,
+    row: i32,
+    column: u32,
+) -> Option<Cell> {
+    with_worksheet_in(tables, index, worksheet, |merged| {
         merged
             .cell(merged.find_row(row)?, merged.find_column(column)?)
             .map(Cell::from)
     })
+}
+
+pub(crate) fn worksheet_cell_is_float_in(
+    tables: &GdaTables,
+    index: &Index,
+    worksheet: i32,
+    row: i32,
+    column: u32,
+) -> bool {
+    with_worksheet_in(tables, index, worksheet, |merged| {
+        merged.cell_type(merged.find_row(row)?, merged.find_column(column)?)
+    }) == Some(gda::CellType::Float)
 }
 
 fn worksheet_table<'a>(tables: &'a GdaTables, index: &Index, worksheet: i32) -> Result<&'a m2da::Merged> {
@@ -240,9 +258,8 @@ impl Tables for Index {
     }
 
     fn worksheet_cell_is_float(&self, worksheet: i32, row: i32, column: u32) -> bool {
-        with_worksheet(self, worksheet, |merged| {
-            merged.cell_type(merged.find_row(row)?, merged.find_column(column)?)
-        }) == Some(gda::CellType::Float)
+        let kept = GdaTables::of(self);
+        worksheet_cell_is_float_in(&kept, self, worksheet, row, column)
     }
 
     fn worksheet_rows(&self, worksheet: i32) -> Result<Vec<i32>> {

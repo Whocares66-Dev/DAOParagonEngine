@@ -23,9 +23,10 @@ impl Functions<'_> {
         // controller (none excepted), the radius the literal 0.5. No test of creatures' positions.
         let l = pop_location(m)?;
         let safe = self.location_probe(l.area).is_some_and(|probe| {
+            let grid = self.game.world.area_grids().get(l.area);
             self.game
                 .tables
-                .location_safe(l.position, &probe)
+                .location_safe(grid, l.position, &probe)
                 .unwrap_or_else(|| probe.controllers_clear_of_ray(l.position))
         });
         m.push(Value::Int(safe.into()));
@@ -46,7 +47,8 @@ impl Functions<'_> {
             let Some(probe) = self.location_probe(location.area) else {
                 return Ok(None);
             };
-            location.position = match tables.safe_search(location.position, GET_SAFE_LOCATION_RADIUS, &probe) {
+            let grid = self.game.world.area_grids().get(location.area);
+            location.position = match tables.safe_search(grid, location.position, GET_SAFE_LOCATION_RADIUS, &probe) {
                 Some(SafeSearch::Stopped(out)) => out,
                 Some(SafeSearch::Nothing) => Vec3::ZERO,
                 Some(SafeSearch::Found(_)) | None => return Ok(None),

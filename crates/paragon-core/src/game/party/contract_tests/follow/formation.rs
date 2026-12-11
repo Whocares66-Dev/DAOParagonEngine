@@ -125,7 +125,8 @@ fn a_followers_walking_spot_is_its_slot_about_the_leader() {
     for (case, n, setup, want) in cases {
         let (mut w, f) = party(n, Vec3::ZERO);
         let (o, leader) = setup(&mut w, &f);
-        let ground = |_: Vec3, _: Vec3| Some(Vec3::new(7.0, -2.0, 0.0));
+        let ground =
+            |_: Option<&crate::ai::pathfinding::grid::WalkGrid>, _: Vec3, _: Vec3| Some(Vec3::new(7.0, -2.0, 0.0));
         let in_area = w.place(o).unwrap().area != OBJECT_INVALID;
         let got = would_be_of(&mut w, o, leader, None);
         match (got, want) {

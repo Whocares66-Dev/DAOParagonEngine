@@ -62,7 +62,7 @@ pub(crate) fn update_look_at(
         return;
     };
     let hero = f.hero.0;
-    let dt = f.time.delta_secs().min(0.1);
+    let frame_dt = f.time.delta_secs();
     let leader = f.controlled.iter().next().map(|drawn| {
         drawn
             .and_then(|d| f.ids.get(d.0).ok())
@@ -81,7 +81,7 @@ pub(crate) fn update_look_at(
         tracks.extend(cut.headtracks().into_iter().map(|(entity, track, target)| {
             let eyes = target.and_then(|t| {
                 let at = f.places.get(t).ok()?;
-                let object = f.creatures.get(t).ok().and_then(|(n, _)| named_in(&f.ids, n));
+                let object = f.creatures.get(t).ok().and_then(|(n, _, _)| named_in(&f.ids, n));
                 let entity = object.and_then(|id| objects.table.entity(id));
                 let position = at.translation.core();
                 let Some((owner, model)) = entity
@@ -113,7 +113,7 @@ pub(crate) fn update_look_at(
         if figure_look.by_owner {
             continue;
         }
-        let (Ok((naming, acting)), Ok(at)) = (f.creatures.get(entity), f.places.get(entity)) else {
+        let (Ok((naming, acting, gate)), Ok(at)) = (f.creatures.get(entity), f.places.get(entity)) else {
             continue;
         };
         let object = named_in(&f.ids, naming);
@@ -126,6 +126,21 @@ pub(crate) fn update_look_at(
             }
             continue;
         }
+        // `CCCreature::ThrottleUpdate` (0x006A5200) gates `UpdateLookAt` in the exe; cutscene actors are never
+        // throttled. Pending script `LookAtWrites` are still applied before skipping so they are not dropped when
+        // drained at the end of the system.
+        let gated_dt = if acting {
+            Some(frame_dt)
+        } else {
+            crate::creature::update_gate::UpdateGate::dt(gate, frame_dt)
+        };
+        let Some(gated_dt) = gated_dt else {
+            if let (Some(id), Some(writes)) = (object, written) {
+                figure_look.look.apply_writes(id, writes);
+            }
+            continue;
+        };
+        let dt = gated_dt.min(0.1);
         let look = &mut figure_look.look;
         let animated = f.performers.get(entity).ok();
         let playing = animated
@@ -290,7 +305,15 @@ pub(crate) struct LookFrame<'w, 's> {
             Option<&'static crate::creature::model_lod::ModelLods>,
         ),
     >,
-    creatures: Query<'w, 's, (Naming, Has<Acting>)>,
+    creatures: Query<
+        'w,
+        's,
+        (
+            Naming,
+            Has<Acting>,
+            Option<&'static crate::creature::update_gate::UpdateGate>,
+        ),
+    >,
     resets: Query<'w, 's, &'static ActorReset>,
     commands: Commands<'w, 's>,
     performers: Query<'w, 's, (&'static crate::scripting::performer::Performer, &'static ClipSet)>,

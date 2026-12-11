@@ -22,7 +22,8 @@ impl Plugin for ModsHostPlugin {
         if !app.is_plugin_added::<ParagonModHostPlugin>() {
             app.add_plugins(ParagonModHostPlugin);
         }
-        app.init_resource::<native_options::NativeOptionsHostState>()
+        app.init_schedule(cosave::ModSaveCaptureSchedule)
+            .init_resource::<native_options::NativeOptionsHostState>()
             .add_systems(
                 Startup,
                 (
@@ -31,6 +32,7 @@ impl Plugin for ModsHostPlugin {
                 )
                     .chain(),
             )
+            .add_systems(PostStartup, cosave::migrate_capture_systems)
             .add_systems(
                 PreUpdate,
                 ui_guard::update_mod_ui_pointer
@@ -66,11 +68,18 @@ impl Plugin for ModsHostPlugin {
             )
             .add_systems(
                 Update,
-                cosave::finish_save_capture
+                (cosave::run_save_capture_in_update, cosave::finish_save_capture)
+                    .chain()
+                    .run_if(paragon_plugin::hooks::on_save_capture)
                     .after(ModStage::OnSaveCapture)
                     .before(ModStage::OnSaveRestore),
             )
-            .add_systems(Update, cosave::finish_save_restore.after(ModStage::OnSaveRestore))
+            .add_systems(
+                Update,
+                cosave::finish_save_restore
+                    .run_if(paragon_plugin::hooks::on_save_restore)
+                    .after(ModStage::OnSaveRestore),
+            )
             .add_systems(
                 Update,
                 (

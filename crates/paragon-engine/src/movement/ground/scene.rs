@@ -58,6 +58,14 @@ pub fn walk_scene() -> Option<Ground> {
     CURRENT.read().ok()?.as_ref()?.walk().cloned()
 }
 
+/// Clears [`current`], dropping the active scene on area teardown so a torn-down area's collision scene does not stay
+/// pinned globally.
+pub(crate) fn clear_current() {
+    if let Ok(mut current) = CURRENT.write() {
+        *current = None;
+    }
+}
+
 /// `GraphicsStructures::SpeedTreeInstance::AttachToPhysicsScene` (0x00531E90), for the level's placed trees at once
 /// (the exe is called per tree as it is placed, 0x005CC005, every tree of an area with the one scene): whether the
 /// trees' actors were made in `scene`. Nothing is made and false is answered with no scene (0x00531E96) and where the
@@ -95,7 +103,19 @@ impl Ground {
     /// Safe to run off the main thread during `BackgroundPrep`; call [`Self::activate`] on the main thread when the
     /// scene takes over.
     pub(crate) fn prepare_with_collision(install: &Arc<Index>, level: &str, collision_enabled: bool) -> Self {
-        Self::scene_with_collision(install, level, collision_enabled)
+        Self::scene_with_collision_arl(install, level, collision_enabled, None, None)
+    }
+
+    /// Same as [`Self::prepare_with_collision`], reusing already-read `<level>.arl` bytes and optionally its already
+    /// parsed `EnvStatPhysData` collision bytes so `.arl` is not read or parsed twice.
+    pub(crate) fn prepare_with_collision_arl(
+        install: &Arc<Index>,
+        level: &str,
+        collision_enabled: bool,
+        arl_bytes: Option<&[u8]>,
+        arl_collision: Option<&[u8]>,
+    ) -> Self {
+        Self::scene_with_collision_arl(install, level, collision_enabled, arl_bytes, arl_collision)
     }
 
     /// Publishes this scene as [`current`].
@@ -139,29 +159,54 @@ impl Ground {
 
     #[cfg(test)]
     pub(super) fn scene(install: &Arc<Index>, level: &str) -> Self {
-        Self::scene_with_collision(install, level, std::env::var_os("PARAGON_NO_GROUND").is_none())
+        Self::scene_with_collision_arl(
+            install,
+            level,
+            std::env::var_os("PARAGON_NO_GROUND").is_none(),
+            None,
+            None,
+        )
     }
 
-    fn scene_with_collision(install: &Arc<Index>, level: &str, collision_enabled: bool) -> Self {
+    fn scene_with_collision_arl(
+        install: &Arc<Index>,
+        level: &str,
+        collision_enabled: bool,
+        arl_bytes: Option<&[u8]>,
+        arl_collision: Option<&[u8]>,
+    ) -> Self {
         let _phase = paragon_assets::profile::phase("Ground::read");
         // The .opf's XML where there is one, else the .arl's EnvStatPhysData, the same collection in
         // NXU's binary form (core reads both into the same shapes, DAOLib #197).
+        let owned_arl;
+        let arl = if let Some(bytes) = arl_bytes {
+            Some(bytes)
+        } else {
+            owned_arl = install.read(&format!("{level}.arl")).ok();
+            owned_arl.as_deref()
+        };
         let physics = install
             .read(&format!("{level}.opf"))
             .map_err(|e| e.to_string())
             .or_else(|_| {
-                install
-                    .read(&format!("{level}.arl"))
-                    .map_err(|e| e.to_string())
-                    .and_then(|arl| paragon_assets::Grid::parse(&arl).map_err(|e| e.to_string()))
-                    .map(|grid| grid.collision)
-                    .and_then(|c| {
-                        if c.is_empty() {
-                            Err("no static physics in its .opf or .arl".to_string())
-                        } else {
-                            Ok(c)
-                        }
-                    })
+                if let Some(c) = arl_collision {
+                    if c.is_empty() {
+                        Err("no static physics in its .opf or .arl".to_string())
+                    } else {
+                        Ok(c.to_vec())
+                    }
+                } else {
+                    arl.ok_or_else(|| format!("missing {level}.arl"))
+                        .and_then(|bytes| paragon_assets::Grid::parse(bytes).map_err(|e| e.to_string()))
+                        .map(|grid| grid.collision)
+                        .and_then(|c| {
+                            if c.is_empty() {
+                                Err("no static physics in its .opf or .arl".to_string())
+                            } else {
+                                Ok(c)
+                            }
+                        })
+                }
             });
         let ground = physics.and_then(|bytes| {
             if !collision_enabled {
@@ -175,10 +220,7 @@ impl Ground {
             );
             Ok(collision)
         });
-        let layout = install
-            .read(&format!("{level}.arl"))
-            .and_then(|bytes| paragon_assets::LevelLayout::parse(&bytes))
-            .ok();
+        let layout = arl.and_then(|bytes| paragon_assets::LevelLayout::parse(bytes).ok());
         let (sees, connects) = layout.as_ref().map_or_default(|l| room_visibility(install, l));
         let list: Vec<i32> = layout.iter().flat_map(|l| l.rooms.iter()).map(|(id, _)| *id).collect();
         let chunked = layout.as_ref().is_some_and(|l| l.chunked);

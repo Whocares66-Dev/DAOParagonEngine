@@ -48,6 +48,6 @@ pub(in crate::scripting) fn begin_effect_command(
     }
     if let Some(trace) = trace.as_mut() {
         let now = clock.now as f32;
-        trace.push(format!("{now:.2} s: object {id} begins command 32"));
+        trace.push_with(|| format!("{now:.2} s: object {id} begins command 32"));
     }
 }

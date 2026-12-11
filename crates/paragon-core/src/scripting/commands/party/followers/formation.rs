@@ -17,7 +17,9 @@ impl Functions<'_> {
         let data = self.game.tables;
         // The free-cell cleanup is `SlotLocation`'s `NearestFree` (CALL 0x0073E7F0 at 0x00760703, in
         // `WouldBeLocation`).
-        let ground = |spot: Vec3, toward: Vec3| data.free_formation_spot(spot, toward);
+        let ground = |grid: Option<&crate::ai::pathfinding::grid::WalkGrid>, spot: Vec3, toward: Vec3| {
+            data.free_formation_spot(grid, spot, toward)
+        };
         // CALL 0x00632BB0 at 0x006666D5, which calls 0x00632640 at 0x00632BCD, which calls
         // `PartyFollow::WouldBeLocation` (CALL 0x00760810 at 0x00632691; 0x0073E370 at 0x0076092B).
         let spot = crate::game::party::follow::get_follower_would_be_location(&mut self.game, o, leader, Some(&ground));

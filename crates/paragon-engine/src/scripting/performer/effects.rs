@@ -54,6 +54,7 @@ pub(in crate::scripting) struct Pose {
 pub(in crate::scripting) struct PoseDrawings {
     creatures: Vec<(Entity, u32)>,
     bodied: HashSet<u32>,
+    unbodied: Vec<(u32, Entity, bool)>,
     impacts: Vec<Option<i32>>,
     lengths: HashMap<i32, i32>,
 }

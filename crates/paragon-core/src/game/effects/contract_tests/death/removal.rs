@@ -214,3 +214,31 @@ fn a_quiet_removal_of_a_death_runs_no_event() {
     assert!(log.is_empty(), "no event: {log:?}");
     assert!(effect_on(&w, c).is_empty(), "dropped");
 }
+
+/// Reviving a creature during its pending death delay cancels its `Deaths::dying` record so advancing past the
+/// original death deadline neither zeroes its health nor fires `EVENT_TYPE_DEATH`.
+#[test]
+fn reviving_during_death_delay_cancels_pending_death() {
+    let (mut w, c) = holder("keeper");
+    write_health(&mut w, c, 20.0);
+    write_health(&mut w, c, 0.0);
+    assert!(
+        w.deaths().dying.iter().any(|d| d.creature == c),
+        "death effect schedules pending death"
+    );
+
+    // Revive while the death delay is still pending.
+    write_health(&mut w, c, 20.0);
+    assert!(
+        !w.deaths().dying.iter().any(|d| d.creature == c),
+        "removing the last valid death effect must cancel pending death"
+    );
+    assert!(!w.creature_dead(c));
+
+    // Advance past DEATH_DELAY and run effect/death expiry: creature stays alive with full health and no DEATH event.
+    w.advance_clock(crate::game::effects::death::DEATH_DELAY + 1.0);
+    let mut game = crate::game::Game::bare(&mut w);
+    crate::game::effects::age::expire_effects_in(&mut game);
+    assert!(!w.creature_dead(c), "revived creature must not be killed again");
+    assert_eq!(w.health_of(c), 20);
+}

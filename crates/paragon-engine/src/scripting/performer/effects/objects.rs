@@ -18,7 +18,7 @@ use paragon_core::world::state::object_table::Objects;
 pub(in crate::scripting) struct PoseObjects<'w, 's> {
     pub(super) objects: Query<'w, 's, &'static Object>,
     pub(super) effects: Query<'w, 's, &'static mut Effects>,
-    pub(super) orders: Query<'w, 's, &'static mut Orders>,
+    pub(super) orders: Query<'w, 's, (Entity, &'static Object, &'static mut Orders)>,
     pub(super) creatures: Query<'w, 's, &'static mut CreatureData>,
     looks: Query<'w, 's, &'static mut LookAtWrites>,
     items: Query<'w, 's, &'static mut paragon_core::game::items::ItemData>,
@@ -60,12 +60,12 @@ impl PoseObjects<'_, '_> {
 
     // Successful completion releases sub-action 51. The next command step still owns EndShared and its event.
     pub(super) fn end_effect(&mut self, holder: Entity, object: u32, now: f32) {
-        if let Ok(mut orders) = self.orders.get_mut(holder)
+        if let Ok((_, _, mut orders)) = self.orders.get_mut(holder)
             && effect_command_running(&orders)
         {
             orders.sub_actions.release();
             if let Some(trace) = self.trace.as_deref_mut() {
-                trace.push(format!("{now:.2} s: object {object} finishes command 32"));
+                trace.push_with(|| format!("{now:.2} s: object {object} finishes command 32"));
             }
         }
     }
@@ -189,6 +189,8 @@ impl PoseObjects<'_, '_> {
                 None,
             )
         });
-        drop(self.events.0.splice(index..index, raised));
+        for (offset, item) in raised.enumerate() {
+            self.events.0.insert(index + offset, item);
+        }
     }
 }

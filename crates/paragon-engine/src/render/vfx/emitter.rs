@@ -43,6 +43,7 @@ pub(crate) struct EmitterSim {
     pub(crate) mesh_entity: Entity,
     pub(crate) mesh: Handle<Mesh>,
     pub(crate) scratch: fill::QuadScratch,
+    pub(crate) splat_scratch: splats::SplatScratch,
 }
 
 impl std::ops::Deref for EmitterSim {
@@ -70,6 +71,7 @@ impl EmitterSim {
             mesh_entity: Entity::PLACEHOLDER,
             mesh: Handle::default(),
             scratch: Default::default(),
+            splat_scratch: Default::default(),
         }
     }
 }

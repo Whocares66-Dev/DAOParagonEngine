@@ -118,16 +118,12 @@ impl Functions<'_> {
         // variable table's class (the party, a map or a pin: slot 0x18 null and no area or module type). That null is
         // the pointer itself (EDI zeroed at 0x0065821C, pushed as it is at 0x00658287), not a default event:
         // GetEventInteger answers -1 for it, as for GetLocalEvent's.
-        let e = self
+        let data = self
             .game
             .world
             .kept_script_state(m.caller)
             .and_then(|o| o.current_event.clone());
-        let v = match e {
-            Some(e) => Self::event_value(e),
-            None => Value::Engine(Engine::null(EVENT)),
-        };
-        m.push(v);
+        m.push(Value::Engine(Engine { kind: EVENT, data }));
         Ok(())
     }
 

@@ -1,18 +1,15 @@
-//! Any GFF4 file read generically, struct by struct, and edited field by field: DAOLib's `core::gff4::Struct` reads
-//! and `core::gff4::Editor` sets (src/dao/core/Gff4.cpp), over the header and templates `paragon_formats::gff4` reads.
-//! The reads follow DAOLib's rules exactly (which types a read takes, a generic field's element, a reference followed,
-//! what a short or null list gives), so they are ported here over the file's bytes rather than taken from
-//! `paragon_formats::gff4::Struct`, whose rules differ at the edges.
+//! Any GFF4 file read generically, struct by struct: DAOLib's `core::gff4::Struct` reads (src/dao/core/Gff4.cpp),
+//! over the header and templates `paragon_formats::gff4` reads. The reads follow DAOLib's rules exactly (which types
+//! a read takes, a generic field's element, a reference followed, what a short or null list gives), so they are ported
+//! here over the file's bytes rather than taken from `paragon_formats::gff4::Struct`, whose rules differ at the edges.
 
 use crate::Result;
 use paragon_formats::gff4::{self as fmt, LIST, NULL, REFERENCE, STRUCT, Type};
 
-mod editor;
 mod node;
 #[cfg(test)]
 mod tests;
 
-pub use editor::Gff4Editor;
 pub use node::{Element, Gff4Field, Gff4Node, Gff4Struct};
 
 /// Any GFF4 file, read generically: fields by numeric label (DAOLib's dev/gff4_fields.csv), reached through a path of

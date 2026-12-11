@@ -89,8 +89,7 @@ pub(crate) const PLOT_ACTION_COOLDOWN_SCRIPT_ARGS: u8 = 5;
 /// 0066a5dc JLE`: more than 0, so 1).
 pub(crate) const SHOW_START_MENU_CREDITS_ARGS: u8 = 1;
 
-/// A table of local variables [`store`] writes into.
+/// A table of local variables [`store`] writes into without allocating a key.
 pub(crate) trait VarTable<T> {
-    fn has(&self, name: &str) -> bool;
-    fn put(&mut self, name: String, value: T);
+    fn set_existing(&mut self, name: &str, value: T);
 }

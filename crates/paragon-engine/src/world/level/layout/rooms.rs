@@ -2,12 +2,9 @@
 
 use super::tells_texture_variant;
 use crate::render::render_path::Vanilla;
-use crate::render::state::Sampler;
 use crate::world::level::lights::{LevelBody, LevelChoice, ObjectLighting, SceneLights};
 use crate::world::level::loader::Loader;
 use crate::world::level::{LevelBounds, quat};
-use bevy::math::Rect;
-use bevy::pbr::Lightmap;
 use bevy::prelude::*;
 use paragon_assets::Room;
 
@@ -17,17 +14,26 @@ const ENV_MODEL_CUT_AWAY_NONE: u8 = 1;
 /// The EnvModelCutAwayOverride for which it calls it with true (0x0053A745): all of the model's meshes cut away.
 const ENV_MODEL_CUT_AWAY_ALL: u8 = 2;
 
-pub(super) struct RoomModels {
-    pub(super) models: Vec<paragon_assets::Placed>,
+pub(in crate::world::level) struct RoomModels {
+    pub(in crate::world::level) models: Vec<paragon_assets::Placed>,
     /// For chunked exterior levels, whether each parallel slot in `{stem}_1.rml` is empty.
-    pub(super) coarse_empty: Option<Vec<bool>>,
+    pub(in crate::world::level) coarse_empty: Option<Vec<bool>>,
 }
 
-pub(super) struct RoomDraw {
-    pub(super) placed_count: usize,
-    pub(super) drawn: usize,
-    pub(super) ported: usize,
-    pub(super) bounds: Option<LevelBounds>,
+pub(in crate::world::level) struct RoomSpawnOptions {
+    pub(in crate::world::level) parent_matrix: Mat4,
+    pub(in crate::world::level) stage: Option<Entity>,
+    pub(in crate::world::level) override_ambient: Option<Vec3>,
+    pub(in crate::world::level) lightmaps: bool,
+    pub(in crate::world::level) room_markers: bool,
+    pub(in crate::world::level) cut_away: bool,
+}
+
+pub(in crate::world::level) struct RoomDraw {
+    pub(in crate::world::level) placed_count: usize,
+    pub(in crate::world::level) drawn: usize,
+    pub(in crate::world::level) ported: usize,
+    pub(in crate::world::level) bounds: Option<LevelBounds>,
 }
 
 fn room_lighting(scene: &SceneLights, body: LevelBody, override_ambient: Option<Vec3>) -> ObjectLighting {
@@ -48,7 +54,8 @@ fn room_lighting(scene: &SceneLights, body: LevelBody, override_ambient: Option<
     }
 }
 
-pub(super) fn spawn(
+#[allow(clippy::too_many_arguments)]
+pub(in crate::world::level) fn spawn(
     commands: &mut Commands,
     loader: &mut Loader,
     world: Entity,
@@ -56,9 +63,7 @@ pub(super) fn spawn(
     room_models: Vec<RoomModels>,
     ids: &[Option<i32>],
     scene: &SceneLights,
-    override_ambient: Option<Vec3>,
-    lightmaps: bool,
-    lightmap_srgb: bool,
+    options: RoomSpawnOptions,
 ) -> RoomDraw {
     let (mut placed_count, mut drawn, mut ported) = (0usize, 0usize, 0usize);
     let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
@@ -69,7 +74,7 @@ pub(super) fn spawn(
     for (((room_name, room), placed_room), &room_id) in rooms.iter().zip(room_models).zip(ids) {
         let (at, turn) = room.transform();
         let turn = quat(turn);
-        let room_matrix = Mat4::from_rotation_translation(turn, Vec3::from_array(at));
+        let room_matrix = options.parent_matrix * Mat4::from_rotation_translation(turn, Vec3::from_array(at));
         let room_entity = commands
             .spawn((
                 Name::new(room_name.clone()),
@@ -82,7 +87,9 @@ pub(super) fn spawn(
                 ChildOf(world),
             ))
             .id();
-        if let Some(id) = room_id {
+        if options.room_markers
+            && let Some(id) = room_id
+        {
             commands.entity(room_entity).insert(crate::world::rooms::RoomNode(id));
         }
 
@@ -140,10 +147,14 @@ pub(super) fn spawn(
             };
             // Room model creation calls Object::SetEnvModelCutAwayOverride (0x00546650) for 1 or 2, setting every
             // mesh's byte and the object's emitter flag. For other values each mesh keeps its own byte.
-            let cut_away_override = match placed.cut_away_override {
-                ENV_MODEL_CUT_AWAY_NONE => Some(false),
-                ENV_MODEL_CUT_AWAY_ALL => Some(true),
-                _ => None,
+            let cut_away_override = if options.cut_away {
+                match placed.cut_away_override {
+                    ENV_MODEL_CUT_AWAY_NONE => Some(false),
+                    ENV_MODEL_CUT_AWAY_ALL => Some(true),
+                    _ => None,
+                }
+            } else {
+                None
             };
             // The engine's .rml loop has no filter on the model's kind (0x005CEA80): any placed model whose
             // hierarchy has emitters plays them (vfx.rs skips the rest). Not ported: the loop's second list, the
@@ -204,7 +215,7 @@ pub(super) fn spawn(
                 {
                     // A room's model is drawn without a skin.
                     let handle = loader.unskinned(&handle);
-                    let cut_away = cut_away_override.unwrap_or(mesh.cut_away);
+                    let cut_away = options.cut_away && cut_away_override.unwrap_or(mesh.cut_away);
                     drawn += 1;
                     let lighting_phase = paragon_assets::profile::phase("mesh node lighting");
                     // ChooseForLevel's sphere: the chunk's bounds sphere, its centre put by the
@@ -224,17 +235,18 @@ pub(super) fn spawn(
                         kind: paragon_core::rendering::lights::manager::RENDERABLE_MESH,
                         owner_prop,
                     };
-                    let lighting = room_lighting(scene, body, override_ambient);
+                    let lighting = room_lighting(scene, body, options.override_ambient);
                     // The first record of the mesh's exact name (0x00548860 compares with 0x004C0DE0, case-sensitive,
                     // in order); a mesh with none keeps its own material. Over the install's 154499 lookups in 6027
                     // rooms the exact and the case-blind find never differ (examples/lightmap_case.rs).
-                    let part = lightmaps
+                    let part = options
+                        .lightmaps
                         .then(|| loader.room_lightmap(&placed, mesh, tell_meshes))
                         .flatten();
                     drop(lighting_phase);
                     let (materials, source) =
                         loader.bind_material(&mesh.material, part.as_ref(), &lighting, None, false);
-                    let mut source = source.in_room(body, None);
+                    let mut source = source.in_room(body, options.stage);
                     if matches!(materials.vanilla, Vanilla::Static(_)) {
                         ported += 1;
                     }
@@ -244,22 +256,6 @@ pub(super) fn spawn(
                     // draws its `render pass 0` (the blended surface) after it, so the surface lies over the distorted
                     // frame: the distortion child here (the transmissive phase) comes before the blended surface (the
                     // transparent phase), as the game's.
-                    // Bevy's lightmap, for the stand-ins; the ported shader reads its own.
-                    let lightmap = {
-                        let _phase = paragon_assets::profile::phase("mesh node lightmap");
-                        part.as_ref().and_then(|part| {
-                            loader
-                                .image_or_none(&part.atlas, lightmap_srgb, Sampler::LINEAR_CLAMP)
-                                .map(|atlas| {
-                                    let [u, v, su, sv] = part.offset_scale;
-                                    Lightmap {
-                                        image: atlas,
-                                        uv_rect: Rect::new(u, v, u + su, v + sv),
-                                        bicubic_sampling: false,
-                                    }
-                                })
-                        })
-                    };
                     let parent = entity.id();
                     source.spawn_passes(
                         loader,
@@ -282,11 +278,12 @@ pub(super) fn spawn(
                         &mut entity,
                         Mesh3d(handle.clone()),
                         materials,
-                        lightmap,
                         casts_shadow,
                     );
                     source.attach(&mut entity, handle);
-                    if let Some(id) = room_id {
+                    if options.room_markers
+                        && let Some(id) = room_id
+                    {
                         entity.insert(crate::world::rooms::RoomMember(id));
                     }
                     if cut_away {
@@ -310,11 +307,13 @@ pub(super) fn spawn(
                             kind: paragon_core::rendering::lights::manager::RENDERABLE_CLOTH,
                             owner_prop,
                         },
-                        override_ambient,
+                        options.override_ambient,
                     );
                     if loader.spawn_cloth(&mut entity, &cloth, &lighting) {
                         drawn += 1;
-                        if let Some(id) = room_id {
+                        if options.room_markers
+                            && let Some(id) = room_id
+                        {
                             entity.insert(crate::world::rooms::RoomMember(id));
                         }
                     }

@@ -47,7 +47,13 @@ impl Functions<'_> {
             }
             let found = safe
                 .then(|| {
+                    let grid = self
+                        .game
+                        .world
+                        .area(o)
+                        .and_then(|area| self.game.world.area_grids().get(area));
                     self.game.tables.safe_location(
+                        grid,
                         p,
                         SAFE_POSITION_REACH,
                         &placement::safe_probe(self.game.world, self.game.tables, o, true),

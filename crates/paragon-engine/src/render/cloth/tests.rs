@@ -135,7 +135,7 @@ fn gpu_cloth_updates_bevy_slab_across_frames() {
     app.update();
     assert_eq!(read_mesh(&app), before_pause);
     assert!(app.world().get::<ClothNode>(entity).unwrap().sheet.is_none());
-    assert!(app.world().resource::<VertexWrites>().0.is_empty());
+    assert!(app.world().resource::<VertexWrites>().is_empty());
     assert_eq!(
         app.world()
             .resource::<Assets<Mesh>>()
@@ -744,7 +744,7 @@ fn opting_out_with_a_render_app_keeps_cloth_on_the_cpu() {
     assert!(node.sheet.is_some());
     assert!(node.gpu_sheet.is_none());
     assert!(moved_from_rest(&app, cloth));
-    assert!(!app.world().resource::<VertexWrites>().0.is_empty());
+    assert!(!app.world().resource::<VertexWrites>().is_empty());
 }
 
 #[test]
@@ -769,7 +769,7 @@ fn default_gpu_cloth_queues_sheets_without_cpu_mesh_writes() {
     frame(&mut app, 0.05);
     let world = app.world();
     assert_eq!(world.resource::<compute::ClothComputeFrames>().frames.len(), 2);
-    assert!(world.resource::<VertexWrites>().0.is_empty());
+    assert!(world.resource::<VertexWrites>().is_empty());
     for (entity, in_view) in [(front, true), (behind, false)] {
         let node = world.get::<ClothNode>(entity).unwrap();
         assert_eq!(node.in_view, in_view);

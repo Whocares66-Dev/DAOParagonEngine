@@ -121,9 +121,10 @@ pub(super) struct Entry {
     pub(super) paused: bool,
     /// Its owner's volume on it (the theme's fade of its track, `CMusicThemeContent_FMOD::SetVolume` 0x005BFFC0).
     pub(super) volume: f32,
-    /// The category its instance's start counted for the category ducking ([`paragon_core::audio::ducking::CategoryDucking`]), as the project spells
-    /// it; set on the instance's first voice only.
-    pub(super) counted: Option<String>,
+    /// The category its instance's start counted for the category ducking
+    /// ([`paragon_core::audio::ducking::CategoryDucking`]), as the project spells it, and whether it is currently
+    /// counted as active; set on the instance's first voice only.
+    pub(super) counted: Option<(String, bool)>,
     /// The playback limit its instance is registered under (its event's `UseMaxPlaybacksFix`), on the instance's first
     /// voice only.
     pub(super) limit: Option<PlaybackLimit>,
@@ -165,6 +166,26 @@ impl Entry {
             State::Dormant | State::Loading(_) => self.stop_after.is_some(),
             State::Live(l) => l.stopping,
         }
+    }
+
+    /// Marks this entry as counted active on a `false -> true` transition, returning its category.
+    pub(super) fn mark_counted_start(&mut self) -> Option<&str> {
+        let (category, active) = self.counted.as_mut()?;
+        if *active {
+            return None;
+        }
+        *active = true;
+        Some(category.as_str())
+    }
+
+    /// Marks this entry as counted inactive on a `true -> false` transition, returning its category.
+    pub(super) fn mark_counted_stop(&mut self) -> Option<&str> {
+        let (category, active) = self.counted.as_mut()?;
+        if !*active {
+            return None;
+        }
+        *active = false;
+        Some(category.as_str())
     }
 
     pub(super) fn category_gain(

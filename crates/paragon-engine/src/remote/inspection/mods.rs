@@ -27,6 +27,15 @@ pub(in crate::remote) fn mods(In(params): In<Option<Value>>, world: &mut World) 
         if let Some(sf) = world.get_resource::<ModScaleform>() {
             sf.bump_patch_generation();
         }
+        if let Some(mut stats) = world.get_resource_mut::<crate::world::level::pictures::PictureStats>() {
+            stats.clear();
+        }
+        if let Some(mut lib) = world.get_resource_mut::<crate::render::vfx::asset::EffectLibrary>() {
+            lib.clear_all();
+        }
+        if let Some(mut cache) = world.get_resource_mut::<crate::world::level::loader::AreaRenderCache>() {
+            cache.clear();
+        }
     }
 
     let loaded_mods: Vec<Value> = world.get_resource::<ModRegistry>().map_or_default(|reg| {

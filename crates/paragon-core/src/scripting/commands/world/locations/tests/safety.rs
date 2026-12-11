@@ -28,7 +28,13 @@ use crate::world::state::object::ObjectType;
 struct Search(SafeSearch);
 
 impl Data for Search {
-    fn safe_search(&self, _: Vec3, reach: f32, probe: &SafeProbe) -> Option<SafeSearch> {
+    fn safe_search(
+        &self,
+        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
+        _: Vec3,
+        reach: f32,
+        probe: &SafeProbe,
+    ) -> Option<SafeSearch> {
         assert_eq!(reach, GET_SAFE_LOCATION_RADIUS);
         assert_eq!(probe.half, LOCATION_SAFE_RADIUS);
         assert!(probe.discs.is_empty());
@@ -167,7 +173,12 @@ impl Safe {
 }
 
 impl Data for Safe {
-    fn location_safe(&self, at: Vec3, probe: &SafeProbe) -> Option<bool> {
+    fn location_safe(
+        &self,
+        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
+        at: Vec3,
+        probe: &SafeProbe,
+    ) -> Option<bool> {
         self.asked.lock().unwrap().push((
             at,
             probe.half,

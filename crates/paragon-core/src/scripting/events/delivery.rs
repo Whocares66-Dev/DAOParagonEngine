@@ -25,7 +25,7 @@ pub fn run_event(
         .game
         .world
         .script_state_mut(target)
-        .map(|o| o.current_event.replace(event));
+        .map(|o| o.replace_current_event(event));
     let mut machine = Machine::default();
     machine.caller = target;
     let result = machine.run(script, functions);
@@ -57,36 +57,14 @@ fn resolve_event_script<'a>(
     data: &dyn Data,
     object: u32,
     kind: i32,
-    own: Option<&'a str>,
+    own: Option<Cow<'a, str>>,
 ) -> Cow<'a, str> {
     let script = engineevents::script(data, kind);
     if !script.is_empty() {
         return Cow::Owned(script);
     }
     if let Some(own) = own.filter(|s| !s.is_empty()) {
-        return Cow::Borrowed(own);
-    }
-    match world.script_state(object) {
-        Some(o) if !o.script.is_empty() => Cow::Borrowed(&o.script),
-        _ => Cow::Borrowed(""),
-    }
-}
-
-/// Same resolution as [`resolve_event_script`], taking an owned `own` so [`deliver`] moves it into
-/// `Dispatched::ran` without cloning when the event names its own script.
-fn resolve_queued_event_script<'a>(
-    world: &'a World,
-    data: &dyn Data,
-    object: u32,
-    kind: i32,
-    own: Option<String>,
-) -> Cow<'a, str> {
-    let script = engineevents::script(data, kind);
-    if !script.is_empty() {
-        return Cow::Owned(script);
-    }
-    if let Some(own) = own.filter(|s| !s.is_empty()) {
-        return Cow::Owned(own);
+        return own;
     }
     match world.script_state(object) {
         Some(o) if !o.script.is_empty() => Cow::Borrowed(&o.script),
@@ -95,7 +73,7 @@ fn resolve_queued_event_script<'a>(
 }
 
 pub(crate) fn event_script(world: &World, data: &dyn Data, object: u32, kind: i32, own: Option<&str>) -> String {
-    resolve_event_script(world, data, object, kind, own).into_owned()
+    resolve_event_script(world, data, object, kind, own.map(Cow::Borrowed)).into_owned()
 }
 
 /// An event run at once on `target`'s script, outside the queue (`CCObject::RunEventScript` 0x00698960, as
@@ -165,7 +143,7 @@ pub(crate) fn deliver(
     let name = if own_script_alone {
         Cow::Borrowed(world.script_state(target).map_or("", |o| o.script.as_str()))
     } else {
-        resolve_queued_event_script(world, data, target, kind, queued.script)
+        resolve_event_script(world, data, target, kind, queued.script.map(Cow::Owned))
     };
     if name.is_empty() {
         return;

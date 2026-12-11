@@ -3,7 +3,7 @@ mod capture;
 mod metadata;
 
 use bevy::ecs::world::World;
-use capture::loaded_name;
+use capture::{loaded_base_bytes, loaded_name};
 use metadata::prepare;
 use paragon_core::world::World as RulesWorld;
 
@@ -22,10 +22,10 @@ pub fn save_original(
     blank: bool,
 ) -> Result<Made, String> {
     let (mut save, _) = crate::save::capture::save_slots::capture_game(world)?;
-    let base = match base {
-        Some(b) => Some(b),
-        None if blank => None,
-        None => loaded_name(world),
+    let (base, base_bytes) = match base {
+        Some(b) => (Some(b), None),
+        None if blank => (None, None),
+        None => (loaded_name(world), loaded_base_bytes(world)),
     };
     let meta = prepare(world, &mut save);
     let script = RulesWorld::from_ecs(world);
@@ -39,6 +39,7 @@ pub fn save_original(
         meta,
         &Target {
             objects: Some(script),
+            base_bytes,
             ..Target::default()
         },
     )

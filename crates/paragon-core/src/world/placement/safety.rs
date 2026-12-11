@@ -155,33 +155,61 @@ impl SafeProbe {
 pub fn safe_probe_at(world: &World, tables: &dyn Data, area: u32, half: f32, except: Option<u32>) -> SafeProbe {
     SafeProbe {
         half,
-        others: controllers_in(world, tables, area, except).collect(),
+        others: controllers_in(world, tables, area, except),
         ..SafeProbe::default()
     }
 }
 
+/// The creatures in `area`, in ascending ID order.
+fn creatures_in_area(world: &World, area: u32) -> Vec<u32> {
+    if area == OBJECT_INVALID {
+        // `OBJECT_INVALID` has no `AreaObjects` entry, so fall back to `Objects` (already in ID order) for unplaced
+        // creatures.
+        let ecs = world.ecs();
+        return ecs
+            .resource::<Objects>()
+            .iter()
+            .filter_map(|(id, entity)| {
+                let object = ecs.get::<Object>(entity)?;
+                let place = ecs.get::<Place>(entity)?;
+                (object.kind == ObjectType::Creature && place.area == area).then_some(id)
+            })
+            .collect();
+    }
+    let mut ids: Vec<u32> = world
+        .mobile_objects(area)
+        .iter()
+        .copied()
+        .filter(|&id| {
+            world.get(id).is_some_and(|o| o.kind == ObjectType::Creature)
+                && world.place(id).is_some_and(|p| p.area == area)
+        })
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
 /// The controllers of the creatures in `area` that have one ([`has_controller`]), but `except`'s, where each stands, in
 /// id order.
-fn controllers_in<'a>(
-    world: &'a World,
-    tables: &'a dyn Data,
-    area: u32,
-    except: Option<u32>,
-) -> impl Iterator<Item = Placed> + 'a {
-    let ecs = world.ecs();
-    ecs.resource::<Objects>().iter().filter_map(move |(id, entity)| {
-        if Some(id) == except {
-            return None;
-        }
-        let object = ecs.get::<Object>(entity)?;
-        let place = ecs.get::<Place>(entity)?;
-        (object.kind == ObjectType::Creature && place.area == area && has_controller(world, tables, id)).then(|| {
-            Placed {
+fn controllers_in(world: &World, tables: &dyn Data, area: u32, except: Option<u32>) -> Vec<Placed> {
+    controllers_from(world, tables, &creatures_in_area(world, area), except)
+}
+
+fn controllers_from(world: &World, tables: &dyn Data, creatures: &[u32], except: Option<u32>) -> Vec<Placed> {
+    creatures
+        .iter()
+        .copied()
+        .filter_map(|id| {
+            if Some(id) == except || !has_controller(world, tables, id) {
+                return None;
+            }
+            let place = world.place(id)?;
+            Some(Placed {
                 controller: controller_of(world, tables, id),
                 feet: place.position,
-            }
+            })
         })
-    })
+        .collect()
 }
 
 /// A creature's movement parameters' radius (+4, the stamp's radius 0x00A62730; what 0x0073F230 reads at
@@ -202,7 +230,8 @@ pub(crate) fn movement_radius(world: &World, tables: &dyn Data, object: u32) -> 
 pub fn safe_probe(world: &World, tables: &dyn Data, object: u32, creature_check: bool) -> SafeProbe {
     let half = movement_radius(world, tables, object);
     let area = world.place(object).map_or(OBJECT_INVALID, |o| o.area);
-    let others = controllers_in(world, tables, area, Some(object)).collect();
+    let area_creatures = creatures_in_area(world, area);
+    let others = controllers_from(world, tables, &area_creatures, Some(object));
     // 0x0073D780: creatures not dead, not shown or stealthed against the party, nor inactive, each a disc of its own
     // movement parameters' +4 (max(0.6 PerSpace, 0.1)) at its xy (the filters: vtable +0x1D0 IsDead, +0x138
     // GetEffectsEmit = shown in its room and (party side or not stealthed), and the +0x70 member's +0x6C IsActive;
@@ -210,18 +239,14 @@ pub fn safe_probe(world: &World, tables: &dyn Data, object: u32, creature_check:
     // ([`crate::world::creature::room_visibility::shown_in_room`]).
     let discs = if creature_check {
         let target = world.path_target(object);
-        world
-            .ecs()
-            .resource::<Objects>()
+        area_creatures
             .iter()
-            .filter_map(|(id, _)| {
-                let o = world.get(id)?;
+            .copied()
+            .filter_map(|id| {
                 let place = world.place(id)?;
                 // The mover's path's walk target is no disc (`id != target`, 0x0073DA4B).
                 (id != object
                     && target != Some(id)
-                    && o.kind == ObjectType::Creature
-                    && place.area == area
                     && world
                         .activity(id)
                         .is_some_and(crate::world::state::activity::Activity::is_active)

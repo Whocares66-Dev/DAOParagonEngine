@@ -243,7 +243,7 @@ pub(super) struct SubsetTable {
 
 /// One subset view handed to sun shading and candidate scoring.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct SubsetRef<'a> {
+pub struct SubsetRef<'a> {
     lets_sun_in: bool,
     ids: &'a [i32],
 }
@@ -254,11 +254,11 @@ impl SubsetRef<'_> {
         ids: &[],
     };
 
-    pub(super) fn lets_sun_in(self) -> bool {
+    pub fn lets_sun_in(self) -> bool {
         self.lets_sun_in
     }
 
-    pub(super) fn contains(self, light_id: i32) -> bool {
+    pub fn contains(self, light_id: i32) -> bool {
         self.ids.binary_search(&light_id).is_ok()
     }
 }

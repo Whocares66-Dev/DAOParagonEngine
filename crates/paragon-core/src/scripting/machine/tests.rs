@@ -704,3 +704,18 @@ fn instruction_limit_exhaustion_and_nested_budget_sharing() {
     // Fresh outermost run starts with a clean instruction budget.
     assert!(run_ops(vec![Op::Const(Value::Int(7)), Op::Retn]).is_ok());
 }
+
+/// Malformed array opcodes whose pre-pop offset points at the popped index slot must return a VM error rather
+/// than panicking on an out-of-bounds stack index.
+#[test]
+fn array_opcodes_return_error_on_malformed_top_slot_offset() {
+    for op in [
+        Op::CpSpToAl { offset: -4, size: 4 },
+        Op::CpAlToPSp { offset: -4, size: 4 },
+        Op::CpBpToAl { offset: 4, size: 4 },
+        Op::CpAlToPBp { offset: 4, size: 4 },
+    ] {
+        let err = run_ops(vec![Op::Const(Value::Int(0)), Op::Const(Value::Int(0)), op, Op::Retn]).unwrap_err();
+        assert!(err.what.contains("array slot past the stack"), "{err}");
+    }
+}

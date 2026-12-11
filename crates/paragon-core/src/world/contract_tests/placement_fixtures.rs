@@ -35,7 +35,13 @@ impl crate::world::game::Data for Ground {
     fn ground_height(&self, _: Vec3) -> Option<f32> {
         Some(GROUND_Z)
     }
-    fn safe_location(&self, at: Vec3, reach: f32, _: &crate::world::placement::SafeProbe) -> Option<Option<Vec3>> {
+    fn safe_location(
+        &self,
+        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
+        at: Vec3,
+        reach: f32,
+        _: &crate::world::placement::SafeProbe,
+    ) -> Option<Option<Vec3>> {
         assert_eq!(reach, crate::world::objects::script_commands::SAFE_POSITION_REACH);
         self.asked.borrow_mut().push(at);
         Some(self.finds.then_some(SAFE_SPOT))

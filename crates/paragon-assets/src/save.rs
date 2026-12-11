@@ -84,6 +84,9 @@ pub struct Save {
     pub id_pools: Vec<(u32, u32)>,
     /// The AI master's queue: the events still to come, by the world timer.
     pub events: Vec<SavedEvent>,
+    /// The story so far (16008, `SSF1`), serialized in-pass when present; `None` preserves the base file's story.
+    #[serde(skip)]
+    pub story: Option<paragon_formats::save::story::StorySoFar>,
 }
 
 /// MapZoom's value in a new party (`CreateParty` 0x0069D200, `push 0x3f800000` to the attribute's Set).
@@ -129,6 +132,7 @@ impl Save {
             next_effect_id: 0,
             last_object_id,
             id_pools: Vec::new(),
+            story: None,
         }
     }
 

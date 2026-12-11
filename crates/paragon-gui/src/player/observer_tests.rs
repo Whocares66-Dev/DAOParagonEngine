@@ -770,7 +770,7 @@ fn process_add_token_observer_batch_0x0051a8b0_updates_a_held_id() {
 /// The observer told `text`, as a round leaves it.
 fn tell(observer: &mut Observer, text: &str) {
     let walk = Walk {
-        trail: Vec::new(),
+        trail: 0,
         text: Some(text.to_owned()),
     };
     observer.token.update(walk, 0.0);

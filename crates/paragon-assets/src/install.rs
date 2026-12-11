@@ -169,6 +169,8 @@ struct CopyRecord {
     source: u32,
     archive: u32,
     entry: u32,
+    offset: u32,
+    packed: u32,
     size: u32,
     priority: i32,
     unused: Unused,
@@ -200,7 +202,7 @@ struct KeptDirectory {
 #[derive(Clone)]
 struct DirectoryData {
     header: erf::Header,
-    files: Vec<(String, u32)>,
+    files: Vec<(String, u32, u32, u32)>,
 }
 
 /// Pure-Rust install index (`Send + Sync`).
@@ -280,6 +282,18 @@ impl InstallIndex {
         })
     }
 
+    /// Returns whether `name` has a readable text copy (`Unused::No | Unused::Language`) in `override/`.
+    pub(crate) fn has_user_text_override(&self, name: &str) -> bool {
+        let Some(copies) = self.find(name) else {
+            return false;
+        };
+        copies.iter().any(|copy| {
+            matches!(copy.unused, Unused::No | Unused::Language)
+                && self.sources[copy.source as usize].kind == SourceKind::Override
+                && self.readable(copy)
+        })
+    }
+
     /// Returns whether [`Self::read`] finds a readable copy of `name` (case-insensitive).
     pub(crate) fn has(&self, name: &str) -> bool {
         let Some(copies) = self.find(name) else {
@@ -346,14 +360,18 @@ impl InstallIndex {
         }
     }
 
-    fn find(&self, name: &str) -> Option<&[CopyRecord]> {
+    fn find_index(&self, name: &str) -> Option<usize> {
         let found = if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
             self.resources
                 .binary_search_by(|(stored, _)| stored.bytes().cmp(name.bytes().map(|byte| byte.to_ascii_lowercase())))
         } else {
             self.resources.binary_search_by(|(stored, _)| stored.as_str().cmp(name))
         };
-        found.ok().map(|i| self.resources[i].1.as_slice())
+        found.ok()
+    }
+
+    fn find(&self, name: &str) -> Option<&[CopyRecord]> {
+        self.find_index(name).map(|i| self.resources[i].1.as_slice())
     }
 
     fn where_is(&self, copy: &CopyRecord) -> &str {

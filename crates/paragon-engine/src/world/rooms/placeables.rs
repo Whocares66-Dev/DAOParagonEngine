@@ -2,8 +2,12 @@
 
 use super::{RoomVisibility, for_each_descendant};
 use crate::movement::ground::Ground;
-use crate::render::material::{character::DaoCharacter, static_mesh::DaoStatic};
-use crate::render::render_path::{PathMaterials, Vanilla};
+use crate::render::glow::{GlowOwn, PartTintUpdate, apply_part_tint};
+use crate::render::material::{
+    character::DaoCharacter,
+    static_mesh::{DaoStatic, StaticInstances},
+};
+use crate::render::render_path::PathMaterials;
 use crate::scripting::Draws;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -20,17 +24,19 @@ use std::collections::VecDeque;
 #[derive(Resource, Default)]
 pub(super) struct PlaceableAlphas(Vec<(Entity, f32)>);
 
-/// What a placeable's darkness is given to: its meshes' materials.
+/// What a placeable's darkness is given to: its meshes' per-instance rows or materials.
 #[derive(SystemParam)]
 pub(super) struct PlaceableTint<'w, 's> {
     commands: Commands<'w, 's>,
     children: Query<'w, 's, &'static Children>,
-    meshes: Query<'w, 's, (&'static mut PathMaterials, Has<crate::render::glow::GlowOwn>)>,
+    meshes: Query<'w, 's, (&'static mut PathMaterials, Option<&'static mut GlowOwn>)>,
+    instances: ResMut<'w, StaticInstances>,
     statics: ResMut<'w, Assets<DaoStatic>>,
     characters: ResMut<'w, Assets<DaoCharacter>>,
 }
 
 /// Finds drawn placeables' rooms on the world clock and applies the core client update directly before tinting.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn placeable_ai_updates(
     mut alphas: ResMut<PlaceableAlphas>,
     drawings: Query<(Entity, &Draws)>,
@@ -81,18 +87,31 @@ pub(super) fn placeable_ai_updates(
             (id, area_id, door, in_area, room)
         };
         let _ = (id, area_id);
-        let Ok((_, _, _, has_standing, model, placeable)) = objects.get_mut(drawn.0) else {
+        let Ok((_, _, _, has_standing, mut model, mut placeable)) = objects.get_mut(drawn.0) else {
             continue;
         };
-        if let Some(alpha) = paragon_core::world::objects::placeables::placeable_ai_update_parts(
+        let prev_shown = model.as_deref().map(|m| m.shown_in_room);
+        let prev_seen = placeable.as_deref().map(|p| p.rooms.seen);
+        let alpha = paragon_core::world::objects::placeables::placeable_ai_update_parts(
             &visibility.0,
             in_area,
             door,
             room,
             has_standing,
-            model.map(Mut::into_inner),
-            placeable.map(Mut::into_inner),
-        ) {
+            model.as_mut().map(Mut::bypass_change_detection),
+            placeable.as_mut().map(Mut::bypass_change_detection),
+        );
+        if let Some(mut m) = model
+            && prev_shown != Some(m.shown_in_room)
+        {
+            m.set_changed();
+        }
+        if let Some(mut p) = placeable
+            && (alpha.is_some() || prev_seen != Some(p.rooms.seen))
+        {
+            p.set_changed();
+        }
+        if let Some(alpha) = alpha {
             alphas.0.push((entity, alpha));
         }
     }
@@ -111,6 +130,7 @@ pub(super) fn tint_placeables(
         mut commands,
         children,
         mut meshes,
+        mut instances,
         mut statics,
         mut characters,
     }) = tint
@@ -123,63 +143,18 @@ pub(super) fn tint_placeables(
             let Ok((mut materials, own)) = meshes.get_mut(part) else {
                 return;
             };
-            let copy = match &materials.vanilla {
-                Vanilla::Static(h) => tint_asset(
-                    &mut statics,
-                    h,
-                    own,
-                    alpha,
-                    |m| &m.params.tint,
-                    |m, tint| {
-                        m.params.tint = tint;
-                    },
-                )
-                .map(Vanilla::Static),
-                Vanilla::Character(h) => tint_asset(
-                    &mut characters,
-                    h,
-                    own,
-                    alpha,
-                    |m| &m.params.tint,
-                    |m, tint| {
-                        m.params.tint = tint;
-                    },
-                )
-                .map(Vanilla::Character),
-                _ => None,
-            };
-            if let Some(copy) = copy {
-                materials.vanilla = copy;
-                commands.entity(part).insert(crate::render::glow::GlowOwn);
-            }
+            apply_part_tint(
+                &mut commands,
+                part,
+                &mut materials,
+                own,
+                &mut instances,
+                &mut statics,
+                &mut characters,
+                PartTintUpdate::Darkness(alpha),
+            );
         });
     }
-}
-
-fn tint_asset<A: Asset + Clone>(
-    assets: &mut ResMut<Assets<A>>,
-    handle: &Handle<A>,
-    own: bool,
-    alpha: f32,
-    read: impl FnOnce(&A) -> &Vec4,
-    write: impl FnOnce(&mut A, Vec4),
-) -> Option<Handle<A>> {
-    let asset = assets.get(handle)?;
-    let current = *read(asset);
-    let mut applied = current.truncate().extend(alpha).to_array();
-    paragon_core::physics::object_node::set_tint_color(&mut applied);
-    let changed = current.to_array().map(f32::to_bits) != applied.map(f32::to_bits);
-    let tint = Vec4::from_array(applied);
-    if !own {
-        // Reserve a material for later glow or room updates even when the first tint already matches.
-        let mut copy = asset.clone();
-        write(&mut copy, tint);
-        return Some(assets.add(copy));
-    }
-    if changed && let Some(mut asset) = assets.get_mut(handle) {
-        write(&mut asset, tint);
-    }
-    None
 }
 
 #[cfg(test)]
@@ -187,7 +162,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn placeable_updates_leave_room_visibility_ticks_unchanged() {
+    fn placeable_updates_leave_room_visibility_and_unchanged_model_ticks_unchanged() {
         let mut app = App::new();
         let world = app.world_mut();
         paragon_core::world::World::install(world);
@@ -212,11 +187,38 @@ mod tests {
                 ..default()
             }))
             .add_systems(Update, placeable_ai_updates);
-        let before = app.world().resource_ref::<RoomVisibility>().last_changed();
+        app.update();
+        let vis_before = app.world().resource_ref::<RoomVisibility>().last_changed();
+        let model_before = app
+            .world()
+            .entity(target)
+            .get_ref::<ModelState>()
+            .map(|r| r.last_changed());
+        let placeable_before = app
+            .world()
+            .entity(target)
+            .get_ref::<Placeable>()
+            .map(|r| r.last_changed());
+
+        // Second idle frame must not mark RoomVisibility, ModelState, or Placeable changed.
         app.update();
 
         let visibility = app.world().resource_ref::<RoomVisibility>();
-        assert_eq!(visibility.last_changed(), before);
+        assert_eq!(visibility.last_changed(), vis_before);
+        assert_eq!(
+            app.world()
+                .entity(target)
+                .get_ref::<ModelState>()
+                .map(|r| r.last_changed()),
+            model_before
+        );
+        assert_eq!(
+            app.world()
+                .entity(target)
+                .get_ref::<Placeable>()
+                .map(|r| r.last_changed()),
+            placeable_before
+        );
         assert_eq!(visibility.level, "test");
     }
 }

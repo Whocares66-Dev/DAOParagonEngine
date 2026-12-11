@@ -214,6 +214,9 @@ pub(crate) fn class_set_location(game: &mut Game<'_>, object: u32, area: u32, po
             // before `CCObject::RemoveFromArea` queues the EXIT.
             remove_from_area(game, object);
             suspend::set_equipped_items_effects_active(game, object, false);
+            if in_area && current != area {
+                game.world.remove_pooled_object(current, object);
+            }
         }
         // `CCObject::RemoveFromArea` (0x00697060): out of its area, the controlled creature's EXIT queued to it. So
         // `AddObject` below puts it back at the end of the list, even into the same area (mode 1), and with no area

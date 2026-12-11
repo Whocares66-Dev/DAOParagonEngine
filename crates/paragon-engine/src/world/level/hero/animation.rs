@@ -146,7 +146,8 @@ pub(super) fn animate_hero(
     let (base, fighting) = (&built.arrangements[0], &built.arrangements[1]);
     let mut cast_events = HashMap::default();
     if built.appearance.is_some() {
-        for id in crate::scripting::attack::swings(install)
+        let swings = crate::scripting::attack::swings(install);
+        for id in swings
             .iter()
             .copied()
             .chain(paragon_core::game::performing::CASTS)

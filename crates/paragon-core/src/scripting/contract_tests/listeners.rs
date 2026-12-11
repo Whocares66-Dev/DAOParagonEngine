@@ -38,7 +38,7 @@ struct Enables {
 
 /// Who listens to `target`'s events of `kind`, in the order they are told.
 fn listening(p: &Stage, target: u32, kind: i32) -> Vec<u32> {
-    p.w.listeners_of(target, kind)
+    p.w.listeners_of(target, kind).to_vec()
 }
 
 /// The steps of a listeners' case row run in order, each pushing nothing; then each check of a target, a type and its
@@ -331,4 +331,40 @@ fn an_area_listener_hears_through_its_own_script_with_no_target() {
         ]
     );
     assert_eq!(done.log, [format!("{OBJECT_INVALID:x}"), format!("{watcher:x}")]);
+}
+
+/// Event listeners belong to the target object's `ScriptState` (CCObject +0x298): destroying and recreating an object
+/// under the same ID (as on an area reload) does not inherit stale listener registrations from the earlier object.
+#[test]
+fn destroyed_and_reloaded_objects_do_not_inherit_old_listeners() {
+    let mut w = world();
+    let a = area(&mut w);
+    let watcher = object_in(&mut w, a, ObjectType::Creature, "watcher", "watcher");
+    let reused_id = w.add_as(
+        Some(42_000),
+        ObjectType::Creature,
+        "npc",
+        "npc",
+        a,
+        crate::math::Vec3::ZERO,
+    );
+    w.listen(reused_id, watcher, SCRIPTS_OWN);
+    assert_eq!(w.listeners_of(reused_id, SCRIPTS_OWN), [watcher]);
+
+    w.destroy(reused_id);
+    assert!(w.listeners_of(reused_id, SCRIPTS_OWN).is_empty());
+
+    let reloaded = w.add_as(
+        Some(reused_id),
+        ObjectType::Creature,
+        "npc",
+        "npc",
+        a,
+        crate::math::Vec3::ZERO,
+    );
+    assert_eq!(reloaded, reused_id);
+    assert!(
+        w.listeners_of(reloaded, SCRIPTS_OWN).is_empty(),
+        "reloaded object must start with no stale listeners"
+    );
 }

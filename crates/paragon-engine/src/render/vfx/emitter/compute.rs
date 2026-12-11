@@ -1,5 +1,5 @@
-//! Sprite compute. Core owns births, slot order, and gameplay-dependent motion. The renderer
-//! keeps ordinary billboard motion in GPU buffers and expands sprites into Bevy's packed mesh format.
+//! Sprite compute. Core owns particle simulation, births, and render attributes; the compute shader
+//! expands visible sprites directly into Bevy's packed mesh vertex format.
 
 // This root is loaded through a path attribute in material::effects.
 #[path = "compute/abi.rs"]
@@ -14,7 +14,7 @@ mod render_world;
 #[path = "compute/tests.rs"]
 mod tests;
 
-use abi::{GpuInput, GpuParticle};
+use abi::GpuInput;
 use bevy::asset::embedded_asset;
 use bevy::prelude::*;
 use bevy::render::render_resource::{binding_types::*, *};
@@ -27,7 +27,7 @@ use std::{
 
 pub(crate) use main_world::GpuVfx;
 
-const ENTRY_POINTS: [&str; 2] = ["vfx_step_particles", "vfx_expand_billboards"];
+const ENTRY_POINTS: [&str; 1] = ["vfx_expand_billboards"];
 
 #[derive(Resource, Default, Clone)]
 struct Ready(Arc<AtomicBool>);
@@ -80,18 +80,15 @@ fn init_pipelines(mut commands: Commands, assets: Res<AssetServer>, cache: Res<P
     let layout = compute_layout();
     let bind_group_layout = cache.get_bind_group_layout(&layout);
     let shader = assets.load(shader_path());
-    let [step, expand] = [(ENTRY_POINTS[0], shader.clone()), (ENTRY_POINTS[1], shader)].map(|(entry, shader)| {
-        cache.queue_compute_pipeline(ComputePipelineDescriptor {
-            label: Some(entry.into()),
-            layout: vec![layout.clone()],
-            shader,
-            entry_point: Some(entry.into()),
-            ..default()
-        })
+    let expand = cache.queue_compute_pipeline(ComputePipelineDescriptor {
+        label: Some(ENTRY_POINTS[0].into()),
+        layout: vec![layout],
+        shader,
+        entry_point: Some(ENTRY_POINTS[0].into()),
+        ..default()
     });
     commands.insert_resource(Pipelines {
         layout: bind_group_layout,
-        step,
         expand,
     });
 }
@@ -105,7 +102,6 @@ fn compute_layout() -> BindGroupLayoutDescriptor {
                 storage_buffer_read_only_sized(false, BufferSize::new(abi::BATCH_MIN_BYTES)),
                 storage_buffer_read_only::<Vec<GpuInput>>(false),
                 storage_buffer_read_only::<Vec<UVec2>>(false),
-                storage_buffer::<Vec<GpuParticle>>(false),
                 storage_buffer::<Vec<f32>>(false),
             ),
         ),

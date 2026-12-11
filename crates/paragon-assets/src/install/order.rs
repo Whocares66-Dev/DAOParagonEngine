@@ -17,6 +17,34 @@ const PRIO_PACKAGE_BASE: i32 = 70_000;
 const PRIO_PACKAGE_STEP: i32 = 100;
 
 impl InstallIndex {
+    /// Orders copies of a single resource using current campaign/override priorities (used to select the winning
+    /// campaign `.cif` before reading its package list).
+    pub(super) fn order_one(&mut self, name: &str) {
+        let Some(idx) = self.find_index(name) else {
+            return;
+        };
+        let mut copies = std::mem::take(&mut self.resources[idx].1);
+        let placer = Placer::new(self);
+        let mut path = String::new();
+        let other_lang = is_other_language(name, &self.options.language);
+        for copy in &mut copies {
+            let source = if copy.archive == LOOSE {
+                copy.source
+            } else {
+                self.archives[copy.archive as usize].source
+            };
+            let place = placer.of(self, source, self.where_is(copy), &mut path);
+            copy.priority = place.priority;
+            copy.unused = if place.unused == Unused::No && other_lang {
+                Unused::Language
+            } else {
+                place.unused
+            };
+        }
+        copies.sort_by(|a, b| compare_copies(self, a, b));
+        self.resources[idx].1 = copies;
+    }
+
     pub(super) fn order(&mut self) {
         // Take resources out briefly so we can borrow `self` immutably while computing placements.
         let mut resources = std::mem::take(&mut self.resources);

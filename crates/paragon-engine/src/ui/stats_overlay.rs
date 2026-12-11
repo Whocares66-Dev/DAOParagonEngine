@@ -32,6 +32,9 @@ const FPS_EMA_ALPHA: f64 = 0.1;
 
 /// Above Scaleform HUD/menus (`1000..2000`) and below fullscreen pre-rendered video (`i32::MAX - 10`).
 const OVERLAY_Z_INDEX: i32 = 20_000;
+/// Dedicated high-order 2D camera so the stats card composites strictly above Core3d's `interface_over_frame`
+/// (Scaleform HUD/menus/letterboxes/loading covers) and any lower-order UI cameras.
+const OVERLAY_CAMERA_ORDER: isize = 100;
 
 /// Classic Dragon Age info-box palette: dark translucent charcoal card with warm parchment gold text.
 const CARD_BG: Color = Color::srgba(0.04, 0.03, 0.025, 0.82);
@@ -99,6 +102,9 @@ pub(crate) fn sync_option(registry: Option<Res<ModOptionsRegistry>>, config: Opt
 }
 
 #[derive(Component)]
+struct StatsOverlayCamera;
+
+#[derive(Component)]
 struct StatsOverlayRoot;
 
 #[derive(Component)]
@@ -114,6 +120,7 @@ struct StatsOverlayBody;
 struct StatsOverlayState {
     font: Option<Handle<Font>>,
     font_loaded: bool,
+    camera: Option<Entity>,
     root: Option<Entity>,
     title: Option<Entity>,
     divider: Option<Entity>,
@@ -174,15 +181,32 @@ fn compute_overlay_scale(window: Option<&Window>, ui_scale: Option<&paragon_plug
     }
 }
 
-fn spawn_overlay(commands: &mut Commands, font: Option<Handle<Font>>, scale: f32) -> (Entity, Entity, Entity, Entity) {
+fn spawn_overlay(
+    commands: &mut Commands,
+    font: Option<Handle<Font>>,
+    scale: f32,
+) -> (Entity, Entity, Entity, Entity, Entity) {
     let font_source = font.map_or_else(FontSource::default, FontSource::Handle);
     let mut title_entity = Entity::PLACEHOLDER;
     let mut divider_entity = Entity::PLACEHOLDER;
     let mut body_entity = Entity::PLACEHOLDER;
 
+    let camera = commands
+        .spawn((
+            StatsOverlayCamera,
+            Camera2d,
+            Camera {
+                order: OVERLAY_CAMERA_ORDER,
+                clear_color: ClearColorConfig::None,
+                ..default()
+            },
+        ))
+        .id();
+
     let root = commands
         .spawn((
             StatsOverlayRoot,
+            bevy::ui::UiTargetCamera(camera),
             GlobalZIndex(OVERLAY_Z_INDEX),
             Pickable::IGNORE,
             card_node(scale, true),
@@ -229,7 +253,7 @@ fn spawn_overlay(commands: &mut Commands, font: Option<Handle<Font>>, scale: f32
         })
         .id();
 
-    (root, title_entity, divider_entity, body_entity)
+    (camera, root, title_entity, divider_entity, body_entity)
 }
 
 fn card_node(scale: f32, visible: bool) -> Node {
@@ -275,6 +299,7 @@ fn update_stats_overlay(
     mut fonts: Option<ResMut<Assets<Font>>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<paragon_plugin::gui::UiScale>>,
+    mut overlay_cameras: Query<&mut Camera, With<StatsOverlayCamera>>,
     mut roots: Query<(&mut Node, &mut Visibility), (With<StatsOverlayRoot>, Without<StatsOverlayDivider>)>,
     mut dividers: Query<&mut Node, (With<StatsOverlayDivider>, Without<StatsOverlayRoot>)>,
     mut title_fonts: Query<&mut TextFont, (With<StatsOverlayTitle>, Without<StatsOverlayBody>)>,
@@ -286,6 +311,11 @@ fn update_stats_overlay(
             state.smoothed_dt = None;
             state.last_refresh = None;
             state.sampler.reset();
+            if let Some(camera) = state.camera
+                && let Ok(mut camera) = overlay_cameras.get_mut(camera)
+            {
+                camera.is_active = false;
+            }
             if let Some(root) = state.root
                 && let Ok((mut node, mut vis)) = roots.get_mut(root)
             {
@@ -301,7 +331,8 @@ fn update_stats_overlay(
     let just_enabled = !state.visible;
     if state.root.is_none() {
         let font = state.load_font_once(install.as_deref(), fonts.as_deref_mut());
-        let (root, title, divider, body) = spawn_overlay(&mut commands, font, scale);
+        let (camera, root, title, divider, body) = spawn_overlay(&mut commands, font, scale);
+        state.camera = Some(camera);
         state.root = Some(root);
         state.title = Some(title);
         state.divider = Some(divider);
@@ -310,6 +341,11 @@ fn update_stats_overlay(
         state.visible = true;
     } else if just_enabled {
         state.visible = true;
+        if let Some(camera) = state.camera
+            && let Ok(mut camera) = overlay_cameras.get_mut(camera)
+        {
+            camera.is_active = true;
+        }
         if let Some(root) = state.root
             && let Ok((mut node, mut vis)) = roots.get_mut(root)
         {
@@ -550,7 +586,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(StatsOverlayPlugin);
 
-        // Disabled by default: nothing spawned, zero UI nodes allocated.
+        // Disabled by default: nothing spawned, zero UI nodes or overlay cameras allocated.
         app.update();
         assert_eq!(
             app.world_mut()
@@ -559,21 +595,38 @@ mod tests {
                 .count(),
             0
         );
+        assert_eq!(
+            app.world_mut()
+                .query_filtered::<Entity, With<StatsOverlayCamera>>()
+                .iter(app.world())
+                .count(),
+            0
+        );
 
-        // Flip false -> true: spawns card on first frame, populates stats text on next frame.
+        // Flip false -> true: spawns dedicated high-order Camera2d + card on first frame, populates stats text on next.
         app.world_mut().resource_mut::<StatsOverlayConfig>().enabled = true;
         app.update();
         app.update();
 
-        let (node, vis, z, pickable) = app
+        let (cam_entity, cam) = app
             .world_mut()
-            .query_filtered::<(&Node, &Visibility, &GlobalZIndex, &Pickable), With<StatsOverlayRoot>>()
+            .query_filtered::<(Entity, &Camera), With<StatsOverlayCamera>>()
+            .single(app.world())
+            .expect("stats overlay camera spawned");
+        assert_eq!(cam.order, OVERLAY_CAMERA_ORDER);
+        assert!(matches!(cam.clear_color, ClearColorConfig::None));
+        assert!(cam.is_active);
+
+        let (node, vis, z, pickable, target_cam) = app
+            .world_mut()
+            .query_filtered::<(&Node, &Visibility, &GlobalZIndex, &Pickable, &bevy::ui::UiTargetCamera), With<StatsOverlayRoot>>()
             .single(app.world())
             .expect("stats overlay root spawned");
         assert_eq!(node.display, Display::Flex);
         assert_eq!(*vis, Visibility::Inherited);
         assert_eq!(z.0, OVERLAY_Z_INDEX);
         assert_eq!(*pickable, Pickable::IGNORE);
+        assert_eq!(target_cam.entity(), cam_entity);
 
         let body = app
             .world_mut()
@@ -583,9 +636,15 @@ mod tests {
         assert!(body.0.contains("FPS:"), "body missing FPS row: {}", body.0);
         assert!(body.0.contains("Entities:"), "body missing Entities row: {}", body.0);
 
-        // Flip true -> false: hides cleanly without despawning.
+        // Flip true -> false: hides cleanly and deactivates camera without despawning.
         app.world_mut().resource_mut::<StatsOverlayConfig>().enabled = false;
         app.update();
+        let cam = app
+            .world_mut()
+            .query_filtered::<&Camera, With<StatsOverlayCamera>>()
+            .single(app.world())
+            .expect("stats overlay camera stays cached while hidden");
+        assert!(!cam.is_active);
         let (node, vis) = app
             .world_mut()
             .query_filtered::<(&Node, &Visibility), With<StatsOverlayRoot>>()
@@ -594,7 +653,7 @@ mod tests {
         assert_eq!(node.display, Display::None);
         assert_eq!(*vis, Visibility::Hidden);
 
-        // Flip false -> true again: reuses the exact same entity and shows immediately.
+        // Flip false -> true again: reuses the exact same entities and re-activates camera immediately.
         app.world_mut().resource_mut::<StatsOverlayConfig>().enabled = true;
         app.update();
         assert_eq!(
@@ -604,6 +663,19 @@ mod tests {
                 .count(),
             1
         );
+        assert_eq!(
+            app.world_mut()
+                .query_filtered::<Entity, With<StatsOverlayCamera>>()
+                .iter(app.world())
+                .count(),
+            1
+        );
+        let cam = app
+            .world_mut()
+            .query_filtered::<&Camera, With<StatsOverlayCamera>>()
+            .single(app.world())
+            .expect("stats overlay camera re-activated");
+        assert!(cam.is_active);
         let (node, vis) = app
             .world_mut()
             .query_filtered::<(&Node, &Visibility), With<StatsOverlayRoot>>()

@@ -86,7 +86,7 @@ impl Functions<'_> {
                 .game
                 .world
                 .script_state_mut(m.caller)
-                .and_then(|o| o.current_event.as_mut())
+                .and_then(crate::world::state::script_variables::ScriptState::current_event_mut)
                 .and_then(|e| e.effects.first_mut())
             {
                 e.invalid = !valid;

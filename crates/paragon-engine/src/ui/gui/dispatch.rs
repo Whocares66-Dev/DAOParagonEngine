@@ -50,13 +50,13 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
     if message.starts_with("Paperdoll.") {
         return false;
     }
-    let options_file = crate::settings::Settings::in_world(world.ecs()).options_file.as_deref();
+    let options_file = crate::settings::Settings::in_world(world.ecs()).options_file.clone();
     let game_dir = world
         .ecs()
         .get_resource::<crate::world::level::GameDir>()
-        .map(|g| g.0.as_path());
-    if crate::ui::options_menu::message_with_options(message, tree, options_file)
-        || crate::ui::content::message(message, tree, game_dir)
+        .map(|g| g.0.clone());
+    if crate::ui::options_menu::message_with_options(message, tree, Some(world), options_file.as_deref())
+        || crate::ui::content::message(message, tree, game_dir.as_deref())
         || crate::ui::map::message(message, tree, world, install, cache, talks)
         || crate::ui::popup::message(message, tree, world, install, cache, talks)
         || crate::ui::store::message(message, tree, world, install, cache, talks)

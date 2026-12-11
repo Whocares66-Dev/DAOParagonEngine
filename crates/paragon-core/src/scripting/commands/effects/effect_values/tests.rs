@@ -19,7 +19,7 @@ fn applied() -> EffectData {
 fn with_event(w: &mut World, o: u32, kind: i32, effects: Vec<EffectData>) {
     let mut e = EventData::new(kind);
     e.effects = effects;
-    w.script_state_mut(o).unwrap().current_event = Some(e);
+    w.script_state_mut(o).unwrap().replace_current_event(e);
 }
 
 /// The constructors that take OBJECT_SELF as their creator (`script_commands::self_creator`): EffectDamage

@@ -269,14 +269,30 @@ struct KeyedEntry<T> {
     value: T,
 }
 
+struct PatchEntry {
+    id: String,
+    target_movie: Option<String>,
+    priority: i32,
+    value: MoviePatchFn,
+}
+
+impl PatchEntry {
+    fn applies_to(&self, movie_name: &str) -> bool {
+        self.target_movie
+            .as_deref()
+            .is_none_or(|target| target.eq_ignore_ascii_case(movie_name))
+    }
+}
+
 #[derive(Default)]
 struct ModScaleformState {
     movies: Vec<ModMovieSpec>,
+    movies_revision: u64,
     child_swfs: HashMap<String, Arc<Vec<u8>>>,
     child_loads: Vec<ModChildMovieLoad>,
     invokes: Vec<ModMovieInvoke>,
     sounds: Vec<ModSoundRequest>,
-    patches: Vec<KeyedEntry<MoviePatchFn>>,
+    patches: Vec<PatchEntry>,
     external_handlers: Vec<KeyedEntry<ExternalHandlerFn>>,
     fscommand_handlers: Vec<KeyedEntry<FsCommandHandlerFn>>,
     image_providers: Vec<KeyedEntry<ImageProviderFn>>,
@@ -302,6 +318,12 @@ impl ModScaleform {
         } else {
             s.movies.push(spec);
         }
+        s.movies_revision = s.movies_revision.wrapping_add(1);
+    }
+
+    /// Monotonic revision bumped whenever standalone mod movie registrations or SWF bytes change.
+    pub fn movies_revision(&self) -> u64 {
+        self.lock().movies_revision
     }
 
     /// Sets visibility of a registered standalone mod movie.
@@ -333,6 +355,7 @@ impl ModScaleform {
             return false;
         };
         movie.swf = swf;
+        s.movies_revision = s.movies_revision.wrapping_add(1);
         s.patch_generation = s.patch_generation.wrapping_add(1);
         true
     }
@@ -454,11 +477,27 @@ impl ModScaleform {
 
     /// Registers a composable SWF bytecode patcher run whenever a movie is loaded/converted.
     pub fn add_movie_patch(&self, id: impl Into<String>, priority: i32, patch: MoviePatchFn) {
-        let id = id.into();
+        self.insert_movie_patch(id.into(), None, priority, patch);
+    }
+
+    /// Registers a composable SWF bytecode patcher scoped to `target_movie` (case-insensitive) so other movies skip
+    /// cloning their base SWF bytes.
+    pub fn add_movie_patch_for(
+        &self,
+        id: impl Into<String>,
+        target_movie: impl Into<String>,
+        priority: i32,
+        patch: MoviePatchFn,
+    ) {
+        self.insert_movie_patch(id.into(), Some(target_movie.into()), priority, patch);
+    }
+
+    fn insert_movie_patch(&self, id: String, target_movie: Option<String>, priority: i32, patch: MoviePatchFn) {
         let mut s = self.lock();
         s.patches.retain(|e| e.id != id);
-        s.patches.push(KeyedEntry {
+        s.patches.push(PatchEntry {
             id,
+            target_movie,
             priority,
             value: patch,
         });
@@ -476,13 +515,44 @@ impl ModScaleform {
         self.lock().patch_generation
     }
 
-    /// Applies all registered SWF bytecode patchers in priority order.
+    /// Returns whether any registered SWF patcher applies to `movie_name`.
+    pub fn has_patches_for(&self, movie_name: &str) -> bool {
+        self.lock().patches.iter().any(|e| e.applies_to(movie_name))
+    }
+
+    /// Applies all registered SWF bytecode patchers matching `movie_name` in priority order.
     pub fn apply_movie_patches(&self, movie_name: &str, mut swf: Vec<u8>) -> Vec<u8> {
-        let patches: Vec<MoviePatchFn> = self.lock().patches.iter().map(|e| e.value.clone()).collect();
+        let patches: Vec<MoviePatchFn> = self
+            .lock()
+            .patches
+            .iter()
+            .filter(|e| e.applies_to(movie_name))
+            .map(|e| e.value.clone())
+            .collect();
         for patch in patches {
             swf = patch(movie_name, swf);
         }
         swf
+    }
+
+    /// Applies matching SWF patchers to `base`, returning `Arc::clone(base)` without cloning bytes when no patch
+    /// targets `movie_name`.
+    pub fn apply_movie_patches_shared(&self, movie_name: &str, base: &Arc<Vec<u8>>) -> Arc<Vec<u8>> {
+        let patches: Vec<MoviePatchFn> = self
+            .lock()
+            .patches
+            .iter()
+            .filter(|e| e.applies_to(movie_name))
+            .map(|e| e.value.clone())
+            .collect();
+        if patches.is_empty() {
+            return Arc::clone(base);
+        }
+        let mut swf = base.as_ref().clone();
+        for patch in patches {
+            swf = patch(movie_name, swf);
+        }
+        Arc::new(swf)
     }
 
     /// Registers a composable `ExternalInterface.call` handler.

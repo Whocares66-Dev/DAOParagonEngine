@@ -106,6 +106,8 @@ pub struct Area {
     /// The mobile objects in the order they entered (+0x680, `AddToMobileObjectList` 0x00682420): the creature tree's
     /// members and an area of effect's creatures are taken in this order.
     mobiles: Vec<u32>,
+    /// The area's triggers and areas of effect in entry order (`CCArea` +0x1C0).
+    regions: Vec<u32>,
     /// Every object of the area in ascending x (+0x690), as of the last carry ([`World::objects_by_x`]).
     by_x: Vec<u32>,
     /// The teams, by object type then team id, each in the order of its joins (`GetTeamMapForType` 0x006863C0).
@@ -136,6 +138,9 @@ impl Area {
         if !list.contains(&object) {
             list.push(object);
         }
+        if matches!(kind, ObjectType::Trigger | ObjectType::AreaOfEffect) && !self.regions.contains(&object) {
+            self.regions.push(object);
+        }
         if self.by_x.contains(&object) {
             return;
         }
@@ -146,9 +151,9 @@ impl Area {
         }
     }
 
-    /// `object` taken out of the three lists (`CCArea::RemoveFromObjectLists` 0x0067FC10).
+    /// `object` taken out of the area's lists (`CCArea::RemoveFromObjectLists` 0x0067FC10).
     fn leave(&mut self, object: u32) {
-        for list in [&mut self.statics, &mut self.mobiles, &mut self.by_x] {
+        for list in [&mut self.statics, &mut self.mobiles, &mut self.by_x, &mut self.regions] {
             list.retain(|&o| o != object);
         }
     }
@@ -163,6 +168,11 @@ impl Area {
         &self.statics
     }
 
+    /// The triggers and areas of effect in the order they entered (`CCArea` +0x1C0).
+    pub fn regions(&self) -> &[u32] {
+        &self.regions
+    }
+
     /// The members of `team` whose type byte is `type_byte` ([`ObjectType::type_byte`]), in the order of their joins.
     pub fn team(&self, type_byte: u8, team: i32) -> &[u32] {
         self.teams.members(type_byte, team)
@@ -173,6 +183,7 @@ impl Area {
         for list in [
             &mut self.statics,
             &mut self.mobiles,
+            &mut self.regions,
             &mut self.by_x,
             &mut self.waiting_placeables,
             &mut self.waiting_creatures,
@@ -213,6 +224,11 @@ impl World {
     /// The area's mobile objects in the order they entered (+0x680).
     pub fn mobile_objects(&self, area: u32) -> &[u32] {
         self.area_objects().0.get(&area).map_or(&[], Area::mobiles)
+    }
+
+    /// The area's triggers and areas of effect in the order they entered (+0x1C0).
+    pub fn region_objects(&self, area: u32) -> &[u32] {
+        self.area_objects().0.get(&area).map_or(&[], Area::regions)
     }
 
     /// `object` taken out of the area it is in and put in `area`'s lists and team, with no event and no SPAWN: what the

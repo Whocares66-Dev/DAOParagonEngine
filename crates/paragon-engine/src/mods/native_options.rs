@@ -34,6 +34,7 @@ const BUILTIN_PARAGON_SECTIONS: [(&str, &str); 4] = [
 #[derive(Resource, Default)]
 pub(crate) struct NativeOptionsHostState {
     loaded_mods: HashSet<String>,
+    loaded_registry_version: Option<u64>,
     registered_actions: HashSet<String>,
     patched_signature: Option<(Vec<Section>, Vec<KeySection>)>,
     last_registry_version: u64,
@@ -149,53 +150,68 @@ pub(crate) fn load_and_persist_mod_options(
     mut state: ResMut<NativeOptionsHostState>,
     settings: Option<Res<crate::settings::Settings>>,
 ) {
+    let version = registry.version();
+    let needs_load = state.loaded_registry_version != Some(version);
+    let needs_persist = registry.is_dirty();
+    if !needs_load && !needs_persist {
+        return;
+    }
+
     let options_file = settings.as_ref().and_then(|s| s.options_file.as_deref());
-    let mod_ids: Vec<String> = registry.sections().iter().map(|s| s.mod_id.clone()).collect();
     let mut paragon_text_cache: Option<Option<String>> = None;
 
-    for mod_id in &mod_ids {
-        if !state.loaded_mods.insert(mod_id.clone()) {
-            continue;
-        }
-        if let Some(section_name) = builtin_paragon_section_name(mod_id) {
-            let paragon_text = paragon_text_cache.get_or_insert_with(|| {
-                let path = paragon_ini_path(options_file)?;
-                std::fs::read_to_string(path).ok()
-            });
-            let loaded_from_paragon = paragon_text
-                .as_deref()
-                .is_some_and(|text| registry.apply_ini_section(mod_id, section_name, text));
-            if !loaded_from_paragon
-                && let Some(legacy_path) = mod_ini_path(mod_id, options_file)
-                && let Ok(legacy_text) = std::fs::read_to_string(&legacy_path)
+    if needs_load {
+        let unloaded: Vec<String> = registry
+            .sections()
+            .iter()
+            .filter(|s| !state.loaded_mods.contains(&s.mod_id))
+            .map(|s| s.mod_id.clone())
+            .collect();
+        for mod_id in unloaded {
+            if let Some(section_name) = builtin_paragon_section_name(&mod_id) {
+                let paragon_text = paragon_text_cache.get_or_insert_with(|| {
+                    let path = paragon_ini_path(options_file)?;
+                    std::fs::read_to_string(path).ok()
+                });
+                let loaded_from_paragon = paragon_text
+                    .as_deref()
+                    .is_some_and(|text| registry.apply_ini_section(&mod_id, section_name, text));
+                if !loaded_from_paragon
+                    && let Some(legacy_path) = mod_ini_path(&mod_id, options_file)
+                    && let Ok(legacy_text) = std::fs::read_to_string(&legacy_path)
+                {
+                    registry.apply_ini(&mod_id, &legacy_text);
+                }
+            } else if let Some(path) = mod_ini_path(&mod_id, options_file)
+                && let Ok(text) = std::fs::read_to_string(&path)
             {
-                registry.apply_ini(mod_id, &legacy_text);
+                registry.apply_ini(&mod_id, &text);
             }
-        } else if let Some(path) = mod_ini_path(mod_id, options_file)
-            && let Ok(text) = std::fs::read_to_string(&path)
-        {
-            registry.apply_ini(mod_id, &text);
+            state.loaded_mods.insert(mod_id);
         }
+        state.loaded_registry_version = Some(registry.version());
     }
 
-    let dirty_mods = registry.take_dirty_mods();
-    if dirty_mods.iter().any(|id| builtin_paragon_section_name(id).is_some())
-        && let Some(path) = paragon_ini_path(options_file)
-    {
-        let existing = match paragon_text_cache {
-            Some(cached) => cached,
-            None => std::fs::read_to_string(&path).ok(),
-        };
-        if let Some(ini) = serialize_paragon_ini(&registry, existing.as_deref()) {
-            crate::ui::options::write_file(&path, &ini);
-        }
-    }
-    for mod_id in &dirty_mods {
-        if builtin_paragon_section_name(mod_id).is_none()
-            && let Some(path) = mod_ini_path(mod_id, options_file)
-            && let Some(ini) = registry.serialize_ini(mod_id)
+    if needs_persist {
+        let dirty_mods = registry.take_dirty_mods();
+        if dirty_mods.iter().any(|id| builtin_paragon_section_name(id).is_some())
+            && let Some(path) = paragon_ini_path(options_file)
         {
-            crate::ui::options::write_file(&path, &ini);
+            let existing = match paragon_text_cache {
+                Some(cached) => cached,
+                None => std::fs::read_to_string(&path).ok(),
+            };
+            if let Some(ini) = serialize_paragon_ini(&registry, existing.as_deref()) {
+                crate::ui::options::write_file(&path, &ini);
+            }
+        }
+        for mod_id in &dirty_mods {
+            if builtin_paragon_section_name(mod_id).is_none()
+                && let Some(path) = mod_ini_path(mod_id, options_file)
+                && let Some(ini) = registry.serialize_ini(mod_id)
+            {
+                crate::ui::options::write_file(&path, &ini);
+            }
         }
     }
 }
@@ -211,75 +227,98 @@ pub(crate) fn sync_native_options_and_keys(
     mut action_keys: Option<ResMut<crate::input::ActionKeys>>,
     settings: Option<Res<crate::settings::Settings>>,
     mut input_state: Option<ResMut<InputState>>,
+    rules_replaced: Option<Res<crate::scripting::rules::RulesReplaced>>,
+    mut last_section_version: Local<Option<u64>>,
+    mut last_actions_key: Local<Option<(u64, u32, bool, bool)>>,
 ) {
-    // 1. Register or update the `optionsmenu.swf` bytecode patcher whenever sections or key sections change.
-    let sections = registry.native_option_sections();
-    let key_sections = registry.native_key_sections();
-    let signature = (sections.clone(), key_sections.clone());
-    if state.patched_signature.as_ref() != Some(&signature) {
-        state.patched_signature = Some(signature);
-        let patch_sections = sections;
-        let patch_keys = key_sections;
-        scaleform.add_movie_patch(
-            "paragon_native_optionsmenu",
-            0,
-            Arc::new(move |movie_name, mut swf| {
-                if !movie_name.eq_ignore_ascii_case("optionsmenu") {
-                    return swf;
-                }
-                if let Some(prepared) = options_movie::prepare_paragon_tab(&swf) {
-                    swf = prepared;
-                } else {
-                    warn!("mods: could not prepare Paragon tab in optionsmenu.swf");
-                }
-                if !patch_sections.is_empty() {
-                    if let Some((patched, shown)) = options_movie::add_sections(&swf, &patch_sections) {
-                        let placed = shown.iter().filter(|&&ok| ok).count();
-                        info!(
-                            "mods: patched optionsmenu.swf with {placed}/{} mod option section(s)",
-                            patch_sections.len()
-                        );
-                        swf = patched;
-                    } else {
-                        warn!("mods: could not patch mod option sections into optionsmenu.swf");
+    // 1. Register or update the `optionsmenu.swf` bytecode patcher whenever the registry version advances and the
+    //    section/keybinding schema actually differs.
+    let version = registry.version();
+    if *last_section_version != Some(version) {
+        *last_section_version = Some(version);
+        let sections = registry.native_option_sections();
+        let key_sections = registry.native_key_sections();
+        let changed = state
+            .patched_signature
+            .as_ref()
+            .is_none_or(|(prev_sections, prev_keys)| prev_sections != &sections || prev_keys != &key_sections);
+        if changed {
+            let patch_sections = sections.clone();
+            let patch_keys = key_sections.clone();
+            state.patched_signature = Some((sections, key_sections));
+            scaleform.add_movie_patch(
+                "paragon_native_optionsmenu",
+                0,
+                Arc::new(move |movie_name, mut swf| {
+                    if !movie_name.eq_ignore_ascii_case("optionsmenu") {
+                        return swf;
                     }
-                }
-                if !patch_keys.is_empty() {
-                    if let Some(patched) = options_movie::list_keys(&swf, &patch_keys) {
-                        let rows: usize = patch_keys.iter().map(|s| s.actions.len()).sum();
-                        info!("mods: patched optionsmenu.swf Controls tab with {rows} mod keybinding(s)");
-                        swf = patched;
+                    if let Some(prepared) = options_movie::prepare_paragon_tab(&swf) {
+                        swf = prepared;
                     } else {
-                        warn!("mods: could not patch mod keybindings into optionsmenu.swf");
+                        warn!("mods: could not prepare Paragon tab in optionsmenu.swf");
                     }
-                }
-                swf
-            }),
-        );
+                    if !patch_sections.is_empty() {
+                        if let Some((patched, shown)) = options_movie::add_sections(&swf, &patch_sections) {
+                            let placed = shown.iter().filter(|&&ok| ok).count();
+                            info!(
+                                "mods: patched optionsmenu.swf with {placed}/{} mod option section(s)",
+                                patch_sections.len()
+                            );
+                            swf = patched;
+                        } else {
+                            warn!("mods: could not patch mod option sections into optionsmenu.swf");
+                        }
+                    }
+                    if !patch_keys.is_empty() {
+                        if let Some(patched) = options_movie::list_keys(&swf, &patch_keys) {
+                            let rows: usize = patch_keys.iter().map(|s| s.actions.len()).sum();
+                            info!("mods: patched optionsmenu.swf Controls tab with {rows} mod keybinding(s)");
+                            swf = patched;
+                        } else {
+                            warn!("mods: could not patch mod keybindings into optionsmenu.swf");
+                        }
+                    }
+                    swf
+                }),
+            );
+        }
     }
 
     // 2. Register custom mod keybinding actions into `ActionKeys` + `InputModes` and load saved bindings.
-    let specs = registry.custom_action_specs();
-    let mut newly_registered = false;
-    for spec in specs {
-        let is_new = state.registered_actions.insert(spec.name.clone());
-        if let Some(modes) = input_state.as_deref_mut() {
-            let gate_text = format!("{MOD_ACTION_PREFIX}{}", spec.name);
-            for &group in &spec.allowed_groups {
-                modes.modes.allow_text(group.into(), &gate_text);
+    let rules_gen = rules_replaced.as_ref().map_or(0, |r| r.0);
+    let has_keys = action_keys.is_some();
+    let has_input = input_state.is_some();
+    let input_reloaded = input_state.as_ref().is_some_and(DetectChanges::is_added)
+        || last_actions_key.is_some_and(|(_, prev_rules, _, prev_has_input)| {
+            prev_rules != rules_gen || (!prev_has_input && has_input)
+        });
+    let actions_key = (version, rules_gen, has_keys, has_input);
+    if *last_actions_key != Some(actions_key) || input_reloaded {
+        *last_actions_key = Some(actions_key);
+        let mut newly_registered = false;
+        for spec in registry.custom_action_specs() {
+            let is_new = state.registered_actions.insert(spec.name.clone());
+            if (is_new || input_reloaded)
+                && let Some(modes) = input_state.as_deref_mut()
+            {
+                let gate_text = format!("{MOD_ACTION_PREFIX}{}", spec.name);
+                for &group in &spec.allowed_groups {
+                    modes.modes.allow_text(group.into(), &gate_text);
+                }
+            }
+            if is_new {
+                if let Some(keys) = action_keys.as_deref_mut() {
+                    keys.register_custom_action(spec);
+                    newly_registered = true;
+                } else {
+                    state.registered_actions.remove(&spec.name);
+                }
             }
         }
-        if is_new {
-            if let Some(keys) = action_keys.as_deref_mut() {
-                keys.register_custom_action(spec);
-                newly_registered = true;
-            } else {
-                state.registered_actions.remove(&spec.name);
-            }
+        if newly_registered && let Some(keys) = action_keys.as_deref_mut() {
+            keys.load_key_bindings_at(settings.as_ref().and_then(|s| s.options_file.as_deref()));
         }
-    }
-    if newly_registered && let Some(keys) = action_keys.as_deref_mut() {
-        keys.load_key_bindings_at(settings.as_ref().and_then(|s| s.options_file.as_deref()));
     }
 
     // 3. Synchronize `SharedTree::mod_options` and drain live option messages from `optionsmenu.swf`.
@@ -336,7 +375,7 @@ mod tests {
     };
     use crate::ui::stats_overlay::{self, DEBUG_MOD_ID, KEY_SHOW_STATS};
     use crate::ui::ui_scale::{self, KEY_UI_SCALE, UI_MOD_ID};
-    use paragon_plugin::options::{ModOptionEntry, ModOptionSection, ModOptionsTab};
+    use paragon_plugin::options::{KeyChord, ModOptionEntry, ModOptionSection, ModOptionsTab};
     use std::sync::atomic::{AtomicU64, Ordering};
 
     struct TempSettingsDir(PathBuf);
@@ -701,5 +740,157 @@ ui_scale = Large (115%)
             read_launcher_game_dir(Some(&dir.options_file())),
             Some(PathBuf::from(r"C:\GOG Games\Dragon Age Origins"))
         );
+    }
+
+    #[test]
+    fn idle_frames_do_not_dirty_input_state_or_repatch_movie() {
+        #[derive(Resource, Default)]
+        struct InputDirtyCount(u32);
+
+        let dir = TempSettingsDir::new("idle_sync");
+        let mut app = App::new();
+        app.init_resource::<ModOptionsRegistry>()
+            .init_resource::<NativeOptionsHostState>()
+            .init_resource::<ModScaleform>()
+            .init_resource::<InputState>()
+            .init_resource::<crate::input::ActionKeys>()
+            .init_resource::<crate::scripting::rules::RulesReplaced>()
+            .init_resource::<InputDirtyCount>()
+            .insert_resource(crate::settings::Settings {
+                options_file: Some(dir.options_file()),
+                ..Default::default()
+            })
+            .add_systems(
+                Update,
+                (
+                    sync_native_options_and_keys,
+                    |input: Res<InputState>, mut dirty: ResMut<InputDirtyCount>| {
+                        if input.is_changed() {
+                            dirty.0 += 1;
+                        }
+                    },
+                )
+                    .chain(),
+            );
+
+        app.world_mut()
+            .resource_mut::<ModOptionsRegistry>()
+            .register_section(ModOptionSection {
+                mod_id: "test_mod".to_owned(),
+                title: "Test Mod".to_owned(),
+                tab: ModOptionsTab::Paragon,
+                column: None,
+                entries: vec![
+                    ModOptionEntry::toggle("TestToggle", "Test toggle", "", false),
+                    ModOptionEntry::keybind("TestAction", "Test action", "", KeyChord::key(KeyCode::KeyT)),
+                ],
+            });
+
+        // Frame 1: initial patch registration and custom action allow_text.
+        app.update();
+        let gen_after_init = app.world().resource::<ModScaleform>().patch_generation();
+        let dirty_after_init = app.world().resource::<InputDirtyCount>().0;
+        let gate_text = format!("{MOD_ACTION_PREFIX}TestAction");
+        assert!(app.world().resource::<InputState>().modes.allows_text(&gate_text));
+
+        // Frame 2 (idle): no repatch, no InputState dirtying.
+        app.update();
+        assert_eq!(
+            app.world().resource::<ModScaleform>().patch_generation(),
+            gen_after_init
+        );
+        assert_eq!(app.world().resource::<InputDirtyCount>().0, dirty_after_init);
+
+        // Value-only toggle: schema unchanged so movie patch generation stays constant and InputState stays clean.
+        app.world_mut()
+            .resource_mut::<ModOptionsRegistry>()
+            .set_bool("test_mod", "TestToggle", true);
+        app.update();
+        assert_eq!(
+            app.world().resource::<ModScaleform>().patch_generation(),
+            gen_after_init
+        );
+        assert_eq!(app.world().resource::<InputDirtyCount>().0, dirty_after_init);
+
+        // World replacement (save load / new game) replaces InputState and bumps RulesReplaced: allow_text is restored.
+        app.world_mut().insert_resource(InputState::default());
+        app.world_mut()
+            .resource_mut::<crate::scripting::rules::RulesReplaced>()
+            .0 += 1;
+        assert!(!app.world().resource::<InputState>().modes.allows_text(&gate_text));
+        app.update();
+        assert!(app.world().resource::<InputState>().modes.allows_text(&gate_text));
+    }
+
+    #[test]
+    fn load_and_persist_writes_only_dirty_mods_and_waits_for_menu_commit() {
+        let dir = TempSettingsDir::new("persist_dirty");
+        let mut app = App::new();
+        app.init_resource::<ModOptionsRegistry>()
+            .init_resource::<NativeOptionsHostState>()
+            .insert_resource(crate::settings::Settings {
+                options_file: Some(dir.options_file()),
+                ..Default::default()
+            })
+            .add_systems(Update, load_and_persist_mod_options);
+
+        {
+            let mut reg = app.world_mut().resource_mut::<ModOptionsRegistry>();
+            reg.register_section(ModOptionSection {
+                mod_id: "mod_a".to_owned(),
+                title: "Mod A".to_owned(),
+                tab: ModOptionsTab::Paragon,
+                column: None,
+                entries: vec![ModOptionEntry::toggle("OptA", "Opt A", "", false)],
+            });
+            reg.register_section(ModOptionSection {
+                mod_id: "mod_b".to_owned(),
+                title: "Mod B".to_owned(),
+                tab: ModOptionsTab::Paragon,
+                column: None,
+                entries: vec![ModOptionEntry::toggle("OptB", "Opt B", "", false)],
+            });
+        }
+
+        let ini_a = dir.mod_ini("mod_a");
+        let ini_b = dir.mod_ini("mod_b");
+
+        // Initial load writes nothing when no mod is dirty.
+        app.update();
+        assert!(!ini_a.exists());
+        assert!(!ini_b.exists());
+
+        // Menu-session edits are deferred until commit().
+        {
+            let mut reg = app.world_mut().resource_mut::<ModOptionsRegistry>();
+            reg.backup();
+            assert_eq!(
+                reg.handle_client_option_message("OptA", "1", false).as_deref(),
+                Some("1")
+            );
+        }
+        app.update();
+        assert!(!ini_a.exists(), "uncommitted menu edit must not write to disk");
+        assert!(!ini_b.exists());
+
+        // Cancel (revert) restores value without writing to disk.
+        assert_eq!(app.world_mut().resource_mut::<ModOptionsRegistry>().revert(), 1);
+        app.update();
+        assert!(!ini_a.exists());
+        assert!(!ini_b.exists());
+
+        // Committing a menu edit writes ONLY the modified mod's INI.
+        {
+            let mut reg = app.world_mut().resource_mut::<ModOptionsRegistry>();
+            reg.backup();
+            assert_eq!(
+                reg.handle_client_option_message("OptA", "1", false).as_deref(),
+                Some("1")
+            );
+            assert_eq!(reg.commit(), 1);
+        }
+        app.update();
+        assert!(ini_a.exists(), "committed dirty mod must be persisted");
+        assert!(!ini_b.exists(), "untouched sibling mod must not be rewritten");
     }
 }

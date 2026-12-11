@@ -19,8 +19,10 @@ extern "C"
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <exception>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace
@@ -28,16 +30,59 @@ namespace
 
 thread_local std::string lastError;
 
-bool Fail(const std::string &what, int code = 0)
+bool Fail(const std::string &what, int code = 0) noexcept
 {
-    lastError = what;
-    if (code < 0)
+    try
     {
-        char text[AV_ERROR_MAX_STRING_SIZE] = {};
-        av_strerror(code, text, sizeof text);
-        lastError += std::string(": ") + text;
+        lastError = what;
+        if (code < 0)
+        {
+            char text[AV_ERROR_MAX_STRING_SIZE] = {};
+            av_strerror(code, text, sizeof text);
+            lastError += std::string(": ") + text;
+        }
+    }
+    catch (...)
+    {
     }
     return false;
+}
+
+template <class F, class R = std::invoke_result_t<F>>
+    requires(!std::is_void_v<R>)
+R VideoGuard(F &&body, R fallback = R{}) noexcept
+{
+    try
+    {
+        return body();
+    }
+    catch (const std::exception &e)
+    {
+        Fail(e.what());
+    }
+    catch (...)
+    {
+        Fail("an unknown C++ exception");
+    }
+    return fallback;
+}
+
+template <class F>
+    requires std::is_void_v<std::invoke_result_t<F>>
+void VideoGuard(F &&body) noexcept
+{
+    try
+    {
+        body();
+    }
+    catch (const std::exception &e)
+    {
+        Fail(e.what());
+    }
+    catch (...)
+    {
+        Fail("an unknown C++ exception");
+    }
 }
 
 // A memory source for avformat.
@@ -168,39 +213,54 @@ bool ToRgba(const AVFrame *f, std::vector<uint8_t> &out)
     return true;
 }
 
-// The decoded samples as interleaved floats.
-std::vector<float> Interleaved(const AVFrame *f)
+// The decoded samples as interleaved floats. Returns false and records an error for invalid parameters or formats.
+bool Interleaved(const AVFrame *f, std::vector<float> &out)
 {
     const int channels = f->ch_layout.nb_channels;
     const int n = f->nb_samples;
-    std::vector<float> out(static_cast<size_t>(n) * channels);
+    if (channels <= 0 || n <= 0)
+        return Fail("invalid audio frame dimensions");
+    if (!f->extended_data)
+        return Fail("audio frame is missing sample buffers");
+    out.resize(static_cast<size_t>(n) * static_cast<size_t>(channels));
     switch (f->format)
     {
     case AV_SAMPLE_FMT_FLTP:
         for (int c = 0; c < channels; ++c)
         {
+            if (!f->extended_data[c])
+                return Fail("audio frame is missing channel plane");
             const float *src = reinterpret_cast<const float *>(f->extended_data[c]);
             for (int i = 0; i < n; ++i)
-                out[static_cast<size_t>(i) * channels + c] = src[i];
+                out[static_cast<size_t>(i) * static_cast<size_t>(channels) + static_cast<size_t>(c)] = src[i];
         }
-        break;
+        return true;
     case AV_SAMPLE_FMT_FLT:
+        if (!f->extended_data[0])
+            return Fail("audio frame is missing sample buffer");
         std::memcpy(out.data(), f->extended_data[0], out.size() * sizeof(float));
-        break;
+        return true;
     case AV_SAMPLE_FMT_S16:
+        if (!f->extended_data[0])
+            return Fail("audio frame is missing sample buffer");
         for (size_t i = 0; i < out.size(); ++i)
             out[i] = reinterpret_cast<const int16_t *>(f->extended_data[0])[i] / 32768.0f;
-        break;
+        return true;
     case AV_SAMPLE_FMT_S16P:
         for (int c = 0; c < channels; ++c)
+        {
+            if (!f->extended_data[c])
+                return Fail("audio frame is missing channel plane");
+            const int16_t *src = reinterpret_cast<const int16_t *>(f->extended_data[c]);
             for (int i = 0; i < n; ++i)
-                out[static_cast<size_t>(i) * channels + c] =
-                    reinterpret_cast<const int16_t *>(f->extended_data[c])[i] / 32768.0f;
-        break;
+                out[static_cast<size_t>(i) * static_cast<size_t>(channels) + static_cast<size_t>(c)] =
+                    src[i] / 32768.0f;
+        }
+        return true;
     default:
         out.clear();
+        return Fail("unsupported audio sample format");
     }
-    return out;
 }
 
 } // namespace
@@ -255,8 +315,10 @@ struct dl_video
             return Fail("no decoder for the stream");
         out = avcodec_alloc_context3(codec);
         if (!out)
-            return false;
-        avcodec_parameters_to_context(out, s->codecpar);
+            return Fail("cannot allocate decoder context");
+        const int copy = avcodec_parameters_to_context(out, s->codecpar);
+        if (copy < 0)
+            return Fail("cannot copy decoder parameters", copy);
         const int r = avcodec_open2(out, codec, nullptr);
         return r < 0 ? Fail("cannot open the decoder", r) : true;
     }
@@ -285,13 +347,23 @@ struct dl_video
                 format->streams[i]->discard = AVDISCARD_ALL;
         packet = av_packet_alloc();
         frame = av_frame_alloc();
-        return packet && frame;
+        if (!packet || !frame)
+            return Fail("cannot allocate movie packet or frame");
+        return true;
     }
 
-    void Drain(AVCodecContext *ctx, bool isVideo)
+    bool Drain(AVCodecContext *ctx, bool isVideo)
     {
-        while (avcodec_receive_frame(ctx, frame) >= 0)
+        for (;;)
         {
+            const int r = avcodec_receive_frame(ctx, frame);
+            if (r == AVERROR(EAGAIN) || r == AVERROR_EOF)
+                return true;
+            if (r < 0)
+            {
+                RecordError(isVideo ? "video decoding failed" : "audio decoding failed", r);
+                return false;
+            }
             Item item;
             if (isVideo)
             {
@@ -302,18 +374,56 @@ struct dl_video
                 {
                     RecordError(lastError);
                     av_frame_unref(frame);
-                    return;
+                    return false;
                 }
             }
             else
             {
+                const int rate = frame->sample_rate > 0 ? frame->sample_rate : ctx->sample_rate;
+                if (rate <= 0 || frame->ch_layout.nb_channels <= 0 || frame->nb_samples <= 0)
+                {
+                    RecordError("invalid audio frame parameters");
+                    av_frame_unref(frame);
+                    return false;
+                }
                 item.kind = 2;
-                item.time = static_cast<double>(audioSamples) / ctx->sample_rate;
+                item.time = static_cast<double>(audioSamples) / static_cast<double>(rate);
                 audioSamples += frame->nb_samples;
-                item.samples = Interleaved(frame);
+                if (!Interleaved(frame, item.samples))
+                {
+                    RecordError(lastError);
+                    av_frame_unref(frame);
+                    return false;
+                }
             }
             queue.push_back(std::move(item));
             av_frame_unref(frame);
+        }
+    }
+
+    bool SendAndDrain(AVCodecContext *ctx, const AVPacket *pkt, bool isVideo)
+    {
+        for (;;)
+        {
+            const int sent = avcodec_send_packet(ctx, pkt);
+            if (sent == 0)
+                return Drain(ctx, isVideo);
+            if (sent == AVERROR(EAGAIN))
+            {
+                const size_t before = queue.size();
+                if (!Drain(ctx, isVideo))
+                    return false;
+                if (queue.size() == before)
+                {
+                    RecordError(isVideo ? "video decoder stalled" : "audio decoder stalled", sent);
+                    return false;
+                }
+                continue;
+            }
+            if (sent == AVERROR_EOF && pkt == nullptr)
+                return Drain(ctx, isVideo);
+            RecordError(isVideo ? "video decoder rejected packet" : "audio decoder rejected packet", sent);
+            return false;
         }
     }
 
@@ -341,25 +451,15 @@ struct dl_video
                 flushed = true;
                 if (r != AVERROR_EOF)
                     RecordError("the movie could not be read", r);
-                avcodec_send_packet(video, nullptr);
-                Drain(video, true);
+                SendAndDrain(video, nullptr, true);
                 if (audio)
-                {
-                    avcodec_send_packet(audio, nullptr);
-                    Drain(audio, false);
-                }
+                    SendAndDrain(audio, nullptr, false);
                 continue;
             }
             if (packet->stream_index == videoStream)
-            {
-                if (avcodec_send_packet(video, packet) >= 0)
-                    Drain(video, true);
-            }
+                SendAndDrain(video, packet, true);
             else if (audio && packet->stream_index == audioStream)
-            {
-                if (avcodec_send_packet(audio, packet) >= 0)
-                    Drain(audio, false);
-            }
+                SendAndDrain(audio, packet, false);
             av_packet_unref(packet);
         }
     }
@@ -373,13 +473,25 @@ dl_video *Opened(std::unique_ptr<dl_video> v, const char *path)
     av_log_set_level(AV_LOG_ERROR);
     v->format = avformat_alloc_context();
     if (!v->format)
+    {
+        Fail("cannot allocate movie format context");
         return nullptr;
+    }
     if (!path)
     {
         unsigned char *buffer = static_cast<unsigned char *>(av_malloc(1 << 16));
+        if (!buffer)
+        {
+            Fail("cannot allocate movie I/O buffer");
+            return nullptr;
+        }
         v->io = avio_alloc_context(buffer, 1 << 16, 0, &v->memory, ReadMemory, nullptr, SeekMemory);
         if (!v->io)
+        {
+            av_freep(&buffer);
+            Fail("cannot allocate movie I/O context");
             return nullptr;
+        }
         v->format->pb = v->io;
     }
     const int r = avformat_open_input(&v->format, path, nullptr, nullptr);
@@ -403,66 +515,112 @@ extern "C"
 
     dl_video *dl_video_open_path(const char *utf8)
     {
-        if (!utf8 || !*utf8)
-        {
-            Fail("no movie named");
-            return nullptr;
-        }
-        return Opened(std::make_unique<dl_video>(), utf8);
+        return VideoGuard(
+            [&]() -> dl_video * {
+                if (!utf8 || !*utf8)
+                {
+                    Fail("no movie named");
+                    return nullptr;
+                }
+                return Opened(std::make_unique<dl_video>(), utf8);
+            },
+            static_cast<dl_video *>(nullptr));
     }
 
     dl_video *dl_video_open_bytes(const uint8_t *data, size_t len)
     {
-        auto v = std::make_unique<dl_video>();
-        v->memory.bytes.assign(data, data + len);
-        return Opened(std::move(v), nullptr);
+        return VideoGuard(
+            [&]() -> dl_video * {
+                if (len > 0 && !data)
+                {
+                    Fail("null movie data");
+                    return nullptr;
+                }
+                auto v = std::make_unique<dl_video>();
+                if (len > 0)
+                    v->memory.bytes.assign(data, data + len);
+                return Opened(std::move(v), nullptr);
+            },
+            static_cast<dl_video *>(nullptr));
     }
 
     void dl_video_free(dl_video *video)
     {
-        delete video;
+        VideoGuard([&] { delete video; });
     }
 
     int dl_video_info(const dl_video *video, dl_video_info_t *out)
     {
-        if (!video || !out)
-            return 0;
-        out->width = static_cast<uint32_t>(video->video->width);
-        out->height = static_cast<uint32_t>(video->video->height);
-        const AVRational rate = av_guess_frame_rate(video->format, video->format->streams[video->videoStream], nullptr);
-        out->fps = rate.den ? av_q2d(rate) : 0.0;
-        out->duration = video->format->duration > 0 ? video->format->duration / static_cast<double>(AV_TIME_BASE) : 0.0;
-        out->audio_rate = video->audio ? static_cast<uint32_t>(video->audio->sample_rate) : 0;
-        out->audio_channels = video->audio ? static_cast<uint32_t>(video->audio->ch_layout.nb_channels) : 0;
-        return 1;
+        return VideoGuard(
+            [&]() -> int {
+                if (!video || !video->video || !video->format || !out)
+                    return 0;
+                out->width = video->video->width > 0 ? static_cast<uint32_t>(video->video->width) : 0;
+                out->height = video->video->height > 0 ? static_cast<uint32_t>(video->video->height) : 0;
+                const AVRational rate =
+                    av_guess_frame_rate(video->format, video->format->streams[video->videoStream], nullptr);
+                out->fps = rate.den ? av_q2d(rate) : 0.0;
+                out->duration =
+                    video->format->duration > 0 ? video->format->duration / static_cast<double>(AV_TIME_BASE) : 0.0;
+                out->audio_rate = (video->audio && video->audio->sample_rate > 0)
+                                      ? static_cast<uint32_t>(video->audio->sample_rate)
+                                      : 0;
+                out->audio_channels = (video->audio && video->audio->ch_layout.nb_channels > 0)
+                                          ? static_cast<uint32_t>(video->audio->ch_layout.nb_channels)
+                                          : 0;
+                return 1;
+            },
+            0);
     }
 
     int dl_video_step(dl_video *video)
     {
-        return video ? video->Step() : -1;
+        return VideoGuard(
+            [&]() -> int {
+                if (!video)
+                {
+                    Fail("null video handle");
+                    return -1;
+                }
+                return video->Step();
+            },
+            -1);
     }
 
     double dl_video_time(const dl_video *video)
     {
-        return video->current.time;
+        return VideoGuard([&]() -> double { return video ? video->current.time : -1.0; }, -1.0);
     }
 
     int dl_video_rgba(const dl_video *video, uint8_t *out, size_t capacity)
     {
-        const auto &rgba = video->current.rgba;
-        if (rgba.empty() || capacity < rgba.size())
-            return 0;
-        std::memcpy(out, rgba.data(), rgba.size());
-        return 1;
+        return VideoGuard(
+            [&]() -> int {
+                if (!video || !out)
+                    return 0;
+                const auto &rgba = video->current.rgba;
+                if (rgba.empty() || capacity < rgba.size())
+                    return 0;
+                std::memcpy(out, rgba.data(), rgba.size());
+                return 1;
+            },
+            0);
     }
 
     size_t dl_video_audio(const dl_video *video, float *out, size_t capacity)
     {
-        const auto &s = video->current.samples;
-        if (!out)
-            return s.size();
-        const size_t n = std::min(capacity, s.size());
-        std::memcpy(out, s.data(), n * sizeof(float));
-        return n;
+        return VideoGuard(
+            [&]() -> size_t {
+                if (!video)
+                    return 0;
+                const auto &s = video->current.samples;
+                if (!out)
+                    return s.size();
+                const size_t n = std::min(capacity, s.size());
+                if (n > 0)
+                    std::memcpy(out, s.data(), n * sizeof(float));
+                return n;
+            },
+            size_t{0});
     }
 }

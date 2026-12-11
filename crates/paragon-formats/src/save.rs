@@ -131,6 +131,12 @@ impl Save {
     /// struct.
     pub fn parse(bytes: &[u8]) -> Result<Self, ReadError> {
         let file = File::parse(bytes)?;
+        Self::parse_file(&file)
+    }
+
+    /// Parses a save from an already-parsed GFF4 [`File`], avoiding a second header/template parse when the caller
+    /// also retains the file's schema.
+    pub fn parse_file(file: &File<'_>) -> Result<Self, ReadError> {
         if file.file_type() != "SAVE" {
             return Err(ReadError {
                 at: 12,

@@ -59,8 +59,13 @@ fn write_placeable(b: &mut Builder, n: Node, p: &SavedPlaceable) {
     if let Some(v) = p.treasure_group {
         b.put_i32(n, l::OBJECT_TREASURE_GROUP, v);
     }
-    if let Some(sr) = p.name_strref {
-        b.put_tlk(n, l::OBJECT_NAME, sr, None);
+    if p.name_strref.is_some() || p.name_text.is_some() {
+        b.put_tlk(
+            n,
+            l::OBJECT_NAME,
+            p.name_strref.unwrap_or(crate::gff4::NULL),
+            p.name_text.as_deref(),
+        );
     }
     if let Some(v) = p.lootable_appearance {
         b.put_u16(n, l::LOOTABLE_APPEARANCE, v);

@@ -1,8 +1,8 @@
 //! Script table resolution and row indexes.
 
 use super::InstallData;
-use crate::tables::{self, Cell, File, Tables};
-use paragon_assets::Index;
+use crate::tables::{self, Cell, File};
+use paragon_assets::{GdaTables, Index};
 use paragon_formats::{gda, gff4};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, btree_map::Entry};
@@ -36,19 +36,19 @@ impl InstallData<'_> {
 }
 
 impl ScriptTable {
-    pub(super) fn cell(&self, install: &Index, row: i32, column: &str) -> Option<Cell> {
+    pub(super) fn cell(&self, tables: &GdaTables, install: &Index, row: i32, column: &str) -> Option<Cell> {
         let hash = gda::hash(column);
         match self {
-            Self::Worksheet(id) => tables::worksheet_cell(install, *id, row, hash),
+            Self::Worksheet(id) => tables::worksheet_cell_in(tables, install, *id, row, hash),
             Self::File(file) => file.cell(row, hash),
         }
     }
 
-    pub(super) fn cell_is_float(&self, install: &Index, row: i32, hash: u32) -> Option<bool> {
+    pub(super) fn cell_is_float(&self, tables: &GdaTables, install: &Index, row: i32, hash: u32) -> Option<bool> {
         const FLOAT: u16 = gff4::Type::F32 as u16;
         const INT: u16 = gff4::Type::S32 as u16;
         match self {
-            Self::Worksheet(id) => Some(install.worksheet_cell_is_float(*id, row, hash)),
+            Self::Worksheet(id) => Some(tables::worksheet_cell_is_float_in(tables, install, *id, row, hash)),
             Self::File(file) => match file.columns().iter().find(|column| column.hash == hash)?.field_type {
                 Some(FLOAT) => Some(true),
                 Some(INT) => Some(false),
@@ -57,18 +57,18 @@ impl ScriptTable {
         }
     }
 
-    pub(super) fn row_count(&self, install: &Index) -> Option<usize> {
+    pub(super) fn row_count(&self, tables: &GdaTables, install: &Index) -> Option<usize> {
         match self {
-            Self::Worksheet(id) => tables::with_worksheet(install, *id, |merged| Some(merged.row_count())),
+            Self::Worksheet(id) => tables::with_worksheet_in(tables, install, *id, |merged| Some(merged.row_count())),
             Self::File(file) => Some(file.row_ids()?.len()),
         }
     }
 
-    pub(super) fn row_id(&self, install: &Index, index: usize) -> Option<i32> {
+    pub(super) fn row_id(&self, tables: &GdaTables, install: &Index, index: usize) -> Option<i32> {
         match self {
-            Self::Worksheet(id) => {
-                tables::with_worksheet(install, *id, |merged| merged.rows().get(index).map(|row| row.id))
-            }
+            Self::Worksheet(id) => tables::with_worksheet_in(tables, install, *id, |merged| {
+                merged.rows().get(index).map(|row| row.id)
+            }),
             Self::File(file) => file.row_ids()?.get(index).copied(),
         }
     }
@@ -144,6 +144,7 @@ pub(super) fn column_count(install: &Index, worksheet: i32) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tables::Tables;
     use paragon_core::world::game::Data;
 
     /// A script supplies a stem, with spaces, tabs, and ASCII case folded as in GdaStore::FindTableByName.

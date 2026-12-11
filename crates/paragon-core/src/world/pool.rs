@@ -219,13 +219,24 @@ impl World {
         }
     }
 
-    /// The first creature of the area's pool of the template that exists and is available (`CCArea::CreateObject`
-    /// 0x00687830's loop over the slots, `GetCreatureById` non-null and `GetAvailable`).
+    /// Removes `id` from any creature pool belonging to `area` (e.g. when a pooled creature leaves that area).
+    pub fn remove_pooled_object(&mut self, area: u32, id: u32) {
+        for pool in &mut self.creature_pools_mut().pools {
+            if pool.area == area {
+                pool.slots.retain(|&slot| slot != id);
+            }
+        }
+    }
+
+    /// The first creature of the area's pool of the template that exists, is still in `area`, and is available
+    /// (`CCArea::CreateObject` 0x00687830's loop over the slots, `GetCreatureById` non-null and `GetAvailable`).
     pub fn first_available_pooled(&self, area: u32, name: &str) -> Option<u32> {
         self.pool(area, name)?.iter().copied().find(|&id| {
-            self.creature(id)
-                .and_then(|c| c.pool.as_ref())
-                .is_some_and(|p| p.available)
+            self.place(id).is_some_and(|p| p.area == area)
+                && self
+                    .creature(id)
+                    .and_then(|c| c.pool.as_ref())
+                    .is_some_and(|p| p.available)
         })
     }
 
@@ -331,5 +342,38 @@ mod tests {
         assert_ne!(crc_32_wide(&[0x61, 0, 0x62]), a);
         assert_ne!(crc_32_wide(&[0x61, 0x62, 0]), a);
         assert_ne!(crc_32_wide(&[0x61, 0]), crc_32_wide(&[0x61]));
+    }
+
+    /// Moving a pooled creature out of area A into area B removes its slot from area A's pool, and
+    /// `first_available_pooled` never hands out a creature whose current area differs from the queried area.
+    #[test]
+    fn pooled_creature_transferred_to_another_area_is_not_reused_by_old_area() {
+        use crate::game::Game;
+        use crate::game::commands::script_commands::{SET_LOCATION_MODE_MOVE, class_set_location};
+        use crate::world::state::object::ObjectType;
+
+        let mut world = World::default();
+        let area_a = world.add(ObjectType::Area, "area_a", "area_a", world.module(), Vec3::ZERO);
+        let area_b = world.add(ObjectType::Area, "area_b", "area_b", world.module(), Vec3::ZERO);
+        let wolf = world.add(ObjectType::Creature, "wolf", "wolf", area_a, Vec3::ZERO);
+        world.ensure_pool_ref(wolf, "wolf.utc");
+        world.add_pooled_object(area_a, wolf);
+        assert_eq!(world.first_available_pooled(area_a, "wolf.utc"), Some(wolf));
+
+        // Transferring the pooled creature to area B removes it from area A's pool and adds it to area B's.
+        {
+            let mut game = Game::bare(&mut world);
+            class_set_location(&mut game, wolf, area_b, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
+        }
+        assert_eq!(world.first_available_pooled(area_a, "wolf.utc"), None);
+        assert!(
+            !world.pool(area_a, "wolf.utc").unwrap_or(&[]).contains(&wolf),
+            "old area's pool must drop departed creature"
+        );
+        assert_eq!(world.first_available_pooled(area_b, "wolf.utc"), Some(wolf));
+
+        // Even if a stale slot remains in area A (e.g. from a save), area mismatch rejects it.
+        world.add_pooled_object(area_a, wolf);
+        assert_eq!(world.first_available_pooled(area_a, "wolf.utc"), None);
     }
 }

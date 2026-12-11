@@ -639,3 +639,75 @@ fn the_capsules_inner_pose_is_taken_from_the_objects_place() {
         from_above.point
     );
 }
+
+#[test]
+fn cast_all_reports_multiple_walls_in_one_cooked_mesh_and_back_face_does_not_hide_front_face() {
+    // Single cooked triangle mesh containing two parallel walls along x:
+    // wall 1 at x = 2 faces +x (back face to a +x ray); wall 2 at x = 2.0002 faces -x (front face to a +x ray);
+    // wall 3 at x = 6 faces -x (second front face in the same mesh).
+    let scene = level(
+        r#"<NxTriangleMeshDesc id="walls"><NxSimpleTriangleMesh>
+        <points>
+            2 -2 -2  2 2 -2  2 2 3  2 -2 3
+            2.0002 -2 -2  2.0002 2 -2  2.0002 2 3  2.0002 -2 3
+            6 -2 -2  6 2 -2  6 2 3  6 -2 3
+        </points>
+        <triangles>
+            0 1 2  0 2 3
+            4 6 5  4 7 6
+            8 10 9  8 11 10
+        </triangles>
+        </NxSimpleTriangleMesh></NxTriangleMeshDesc>"#,
+        r#"<NxTriangleMeshShapeDesc meshData="walls"><NxShapeDesc>
+        <NxGroupsMask bits0="32"/></NxShapeDesc></NxTriangleMeshShapeDesc>"#,
+        IDENTITY,
+    );
+    let front = scene.cast_all_front([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], 32, 8);
+    assert_eq!(
+        front.len(),
+        2,
+        "both front-facing walls reported despite back-face 0.2 mm ahead: {front:?}"
+    );
+    assert!((front[0].distance - 2.0002).abs() < 1e-3, "{front:?}");
+    assert!((front[1].distance - 6.0).abs() < 1e-3, "{front:?}");
+
+    let all = scene.cast_all([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], 32, 8);
+    assert_eq!(
+        all.len(),
+        3,
+        "all three walls (including back-face within 1 mm) reported: {all:?}"
+    );
+    assert!((all[0].distance - 2.0).abs() < 1e-3, "{all:?}");
+    assert!((all[1].distance - 2.0002).abs() < 1e-3, "{all:?}");
+    assert!((all[2].distance - 6.0).abs() < 1e-3, "{all:?}");
+}
+
+#[test]
+fn sdk_controller_reuses_pooled_obstacle_controllers_across_varying_counts() {
+    let mut scene = controller_floor(false);
+    let movement = controller_move([3.0, 0.0, -9.81]);
+
+    // Grow high-water mark to 3 obstacles; nearest at x = 1.5 blocks.
+    let three = [
+        [1.5, 0.0, 0.4, 0.9, 0.3],
+        [4.0, 0.0, 0.4, 0.9, 0.3],
+        [6.0, 0.0, 0.4, 0.9, 0.3],
+    ];
+    assert!(scene.move_controller(movement, &three).unwrap().centre[0] < 1.0);
+
+    // Shrink to 1 obstacle further out at x = 2.5: parked controllers must not block at x = 1.5.
+    let one = [[2.5, 0.0, 0.4, 0.9, 0.3]];
+    let moved = scene.move_controller(movement, &one).unwrap();
+    assert!(
+        moved.centre[0] > 1.5 && moved.centre[0] < 2.1,
+        "blocked only at 2.5: {moved:?}"
+    );
+
+    // Shrink to 0 obstacles: full 3 m move succeeds.
+    let clear = scene.move_controller(movement, &[]).unwrap();
+    assert!((clear.centre[0] - 3.0).abs() < 0.02, "all parked: {clear:?}");
+
+    // Grow back to 2 obstacles (reusing pooled slots): blocked by second slot at x = 1.6.
+    let two = [[5.0, 0.0, 0.4, 0.9, 0.3], [1.6, 0.0, 0.4, 0.9, 0.3]];
+    assert!(scene.move_controller(movement, &two).unwrap().centre[0] < 1.1);
+}

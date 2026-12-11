@@ -3,6 +3,7 @@
 use super::{DrawAssets, Drawing, object_lighting};
 use crate::render::material::DefaultTextures;
 use crate::render::render_path::{AreaLight, AreaLook};
+use crate::scripting::objects::Drawings;
 use crate::vector::ToGlam;
 use crate::world::level::creature_spawn::creature_look;
 use crate::world::level::lights::{LevelLamp, LevelLights, LevelProbe};
@@ -13,9 +14,10 @@ use bevy::ecs::system::SystemParam;
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
 use paragon_core::world::ActiveHero;
+use paragon_core::world::objects::placeable::Placeable;
 use paragon_core::world::objects::placeables::on_model_ready;
-use paragon_core::world::state::object::ObjectType;
-use paragon_core::world::state::object_table::Objects;
+use paragon_core::world::state::object::{Object, ObjectType, place::Place};
+use paragon_core::world::state::object_table::{ObjectId, Objects};
 use paragon_data::tables::{Cell, Tables};
 use std::collections::{HashMap, HashSet};
 
@@ -65,88 +67,128 @@ pub fn draw_made(
         shown,
         shown_area,
         roots,
-        objects,
-        ids,
         table,
+        changed_objects,
+        mut removed_drawings,
     } = read;
     let (Some(_), Some(area_object), Ok(root)) = (&shown.0, shown_area.0, roots.single()) else {
         return;
     };
-    let w = paragon_core::world::World::from_ecs(world);
     let TriedModels {
         root: tried_root,
+        area: tried_area,
         models,
-        drawn,
+        candidates,
         gone,
         made,
         corpse_models,
         lighting,
     } = &mut *tried;
-    let install = &install.0;
-    drawn.clear();
-    gone.clear();
-    made.clear();
-    // Such a bag drawn as nothing before (no model while its corpse lay there) is drawn again with it.
-    for (entity, o, usable) in &objects {
-        let Some(id) = o.id_in(&ids) else { continue };
-        if !usable && w.get(id).is_some() && corpse_appearance(w.placeable(id)).is_some() {
-            gone.push(entity);
-        } else {
-            drawn.insert(id);
-        }
+    let root_changed = *tried_root != Some(root);
+    let area_changed = *tried_area != Some(area_object);
+    let full_scan = root_changed || area_changed || hero.is_changed();
+    if !full_scan && removed_drawings.is_empty() && changed_objects.is_empty() {
+        return;
     }
-    // An object drawn now is not "tried": when it is let go (redraw_changed: a shape taken, and taken back) it is drawn
-    // again. Only an object that came out as nothing stays tried, so as not to be tried every frame.
-    models.retain(|id, _| !drawn.contains(id));
+    let w = paragon_core::world::World::from_ecs(world);
+    let install = &install.0;
     // A level shown again (a new root) has everything to draw anew.
-    if *tried_root != Some(root) {
+    if root_changed {
         *tried_root = Some(root);
         models.clear();
     }
+    *tried_area = Some(area_object);
+    candidates.clear();
+    gone.clear();
+    made.clear();
     let hero = hero.0;
-    made.extend(
-        table
-            .iter()
-            .filter(|(id, _)| *id != hero && !drawn.contains(id))
-            .filter_map(|(id, _)| {
-                let o = w.get(id)?;
-                let place = w.place(id)?;
-                if place.area != area_object || o.resref.is_empty() {
-                    return None;
-                }
-                let creature = match o.kind {
-                    ObjectType::Creature => true,
-                    ObjectType::Placeable => false,
-                    _ => return None,
-                };
-                let model = if creature {
-                    None
+    let mut consider = |id: u32, entity: Entity, lost_drawing: bool| {
+        if id == hero {
+            return;
+        }
+        let mut is_drawn = false;
+        let mut replaced_corpse = false;
+        if let Some(drawings) = world.get::<Drawings>(entity) {
+            let decaying_corpse = w.get(id).is_some() && corpse_appearance(w.placeable(id)).is_some();
+            for &drawing in drawings.collection() {
+                // Such a bag drawn as nothing before (no model while its corpse lay there) is drawn again with it.
+                if decaying_corpse && world.get::<crate::world::interact::Usable>(drawing).is_none() {
+                    gone.push(drawing);
+                    replaced_corpse = true;
                 } else {
-                    corpse_appearance(w.placeable(id)).map(|appearance| {
-                        corpse_models
-                            .entry(appearance)
-                            .or_insert_with(|| corpse_model(install, appearance))
-                            .as_str()
-                    })
-                };
-                let name = model.unwrap_or(&o.resref);
-                let tried = models.entry(id).or_default();
-                if tried.contains(name) {
-                    return None;
+                    is_drawn = true;
                 }
-                tried.insert(name.to_owned());
-                Some(MadeObject {
-                    id,
-                    template: o.resref.clone(),
-                    transform: Transform::from_translation(place.position.glam())
-                        .with_rotation(Quat::from_rotation_z(place.facing().to_radians())),
-                    active: w.activity(id).is_some_and(|a| a.active),
-                    creature,
-                    model: model.map(str::to_owned),
-                    look: creature.then(|| creature_look(install, w, id)).flatten(),
-                })
-            }),
-    );
+            }
+        }
+        if is_drawn {
+            // An object drawn now is not "tried": when it is let go (redraw_changed: a shape taken, and taken back) it
+            // is drawn again. Only an object that came out as nothing stays tried, so as not to be tried every frame.
+            models.remove(&id);
+            return;
+        }
+        if lost_drawing || replaced_corpse {
+            models.remove(&id);
+        }
+        let Some(o) = w.get(id) else {
+            return;
+        };
+        let Some(place) = w.place(id) else {
+            return;
+        };
+        if place.area != area_object || o.resref.is_empty() {
+            return;
+        }
+        let creature = match o.kind {
+            ObjectType::Creature => true,
+            ObjectType::Placeable => false,
+            _ => return,
+        };
+        let model = if creature {
+            None
+        } else {
+            corpse_appearance(w.placeable(id)).map(|appearance| {
+                corpse_models
+                    .entry(appearance)
+                    .or_insert_with(|| corpse_model(install, appearance))
+                    .as_str()
+            })
+        };
+        let name = model.unwrap_or(&o.resref);
+        let tried = models.entry(id).or_default();
+        if tried.contains(name) {
+            return;
+        }
+        tried.insert(name.to_owned());
+        made.push(MadeObject {
+            id,
+            template: o.resref.clone(),
+            transform: Transform::from_translation(place.position.glam())
+                .with_rotation(Quat::from_rotation_z(place.facing().to_radians())),
+            active: w.activity(id).is_some_and(|a| a.active),
+            creature,
+            model: model.map(str::to_owned),
+            look: creature.then(|| creature_look(install, w, id)).flatten(),
+        });
+    };
+    if full_scan {
+        removed_drawings.clear();
+        for (id, entity) in table.iter() {
+            consider(id, entity, false);
+        }
+    } else {
+        for entity in removed_drawings.read() {
+            if let Some(id) = world.get::<ObjectId>(entity).map(|id| id.0)
+                && candidates.insert(id)
+            {
+                consider(id, entity, true);
+            }
+        }
+        for (entity, object_id) in &changed_objects {
+            if candidates.insert(object_id.0) {
+                consider(object_id.0, entity, false);
+            }
+        }
+    }
     if gone.is_empty() && made.is_empty() {
         return;
     }
@@ -254,8 +296,9 @@ pub fn draw_made(
 #[derive(Default)]
 pub struct TriedModels {
     root: Option<Entity>,
+    area: Option<u32>,
     models: HashMap<u32, HashSet<String>>,
-    drawn: HashSet<u32>,
+    candidates: HashSet<u32>,
     gone: Vec<Entity>,
     made: Vec<MadeObject>,
     corpse_models: HashMap<i32, String>,
@@ -272,25 +315,19 @@ struct MadeObject {
     look: Option<paragon_assets::Look>,
 }
 
-/// What [`draw_made`] reads before it draws: the level shown, its area's object and the objects drawn.
+/// What [`draw_made`] reads before it draws: the level shown, its area's object and the objects changed or losing a
+/// drawing.
 #[derive(SystemParam)]
 pub struct MadeRead<'w, 's> {
     world: &'w World,
     hero: Res<'w, ActiveHero>,
     table: Res<'w, Objects>,
-    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
     shown: Res<'w, AreaToShow>,
     shown_area: Res<'w, ShownArea>,
     roots: Query<'w, 's, Entity, With<LevelRoot>>,
-    objects: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static crate::scripting::Draws,
-            Has<crate::world::interact::Usable>,
-        ),
-    >,
+    changed_objects:
+        Query<'w, 's, (Entity, &'static ObjectId), Or<(Added<Object>, Changed<Place>, Changed<Placeable>)>>,
+    removed_drawings: RemovedComponents<'w, 's, Drawings>,
 }
 
 /// What [`draw_made`] draws with: the commands, the install's materials, the level's light and the asset stores.

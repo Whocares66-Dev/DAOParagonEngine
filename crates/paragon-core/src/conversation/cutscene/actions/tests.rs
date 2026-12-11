@@ -63,7 +63,7 @@ fn a_line_or_a_face_begins_whatever_its_file_stop() {
     ] {
         let actors = [made_actor(kind, 1.0, 0.5)];
         let mut started = std::collections::HashSet::new();
-        assert_eq!(player::starts(&actors, &[1.0], 0.9, 1.0, true, &mut started), [begun]);
+        assert_eq!(player::starts(&actors, &[0], &[1.0], 0.9, true, &mut started), [begun]);
         assert!(live(actors[0].actions[0].start, actors[0].actions[0].stop, 100.0));
     }
 }

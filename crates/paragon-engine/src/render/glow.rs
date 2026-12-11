@@ -41,9 +41,13 @@
 //! families with no tint here (trees, water).
 
 use crate::input::controls::UnderCursor;
-use crate::render::material::{character::DaoCharacter, static_mesh::DaoStatic};
+use crate::render::material::{
+    character::DaoCharacter,
+    static_mesh::{DaoStatic, StaticInstances},
+};
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::scripting::{Draws, rules};
+use bevy::asset::UntypedAssetId;
 use bevy::prelude::*;
 use paragon_core::gui::GameMode;
 use paragon_core::input::InputState;
@@ -71,10 +75,143 @@ impl ObjectGlow {
 #[derive(Component)]
 struct Glowing(Vec3);
 
-/// A mesh whose vanilla material was made its own for the glow (a placeable's are shared by key).
+/// Tracks a mesh whose shared material was cloned for glow or placeable room darkness (only used for `DaoCharacter`
+/// and untagged `DaoStatic` fallbacks; tagged `DaoStatic` writes directly to `StaticInstance.tint`). Stores the
+/// original shared handle and authored `mml_vTintColor` so glow RGB and darkness compose without clobbering authored
+/// tints and the shared handle is restored when neutral.
 #[derive(Component)]
 #[component(storage = "SparseSet")]
-pub(crate) struct GlowOwn;
+pub(crate) struct GlowOwn {
+    pub(crate) original: Vanilla,
+    pub(crate) cloned_id: UntypedAssetId,
+    pub(crate) authored_tint: Vec4,
+    pub(crate) glow_rgb: Vec3,
+    pub(crate) darkness: f32,
+}
+
+pub(crate) enum PartTintUpdate {
+    Glow(Vec3),
+    Darkness(f32),
+}
+
+/// Composes glow RGB and darkness alpha multiplicatively over an authored `mml_vTintColor` without clobbering it.
+pub(crate) fn compose_tint(authored: Vec4, glow_rgb: Vec3, darkness: f32) -> Vec4 {
+    let rgb = Vec3::ONE - (Vec3::ONE - authored.truncate()) * (Vec3::ONE - glow_rgb);
+    let alpha = 1.0 - (1.0 - authored.w) * (1.0 - darkness);
+    let mut applied = rgb.extend(alpha).to_array();
+    paragon_core::physics::object_node::set_tint_color(&mut applied);
+    Vec4::from_array(applied)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_part_tint(
+    commands: &mut Commands,
+    part: Entity,
+    materials: &mut Mut<PathMaterials>,
+    own: Option<Mut<GlowOwn>>,
+    instances: &mut StaticInstances,
+    statics: &mut Assets<DaoStatic>,
+    characters: &mut Assets<DaoCharacter>,
+    update: PartTintUpdate,
+) {
+    if matches!(materials.vanilla, Vanilla::Static(_))
+        && let Some(tag) = materials.instance
+    {
+        match update {
+            PartTintUpdate::Glow(rgb) => instances.set_tint_rgb(tag, rgb),
+            PartTintUpdate::Darkness(alpha) => instances.set_tint_alpha(tag, alpha),
+        }
+        if own.is_some() {
+            commands.entity(part).remove::<GlowOwn>();
+        }
+        return;
+    }
+
+    let differs = |held: Vec4, tint: Vec4| held.to_array().map(f32::to_bits) != tint.to_array().map(f32::to_bits);
+    let current_id = match &materials.vanilla {
+        Vanilla::Static(h) => h.id().untyped(),
+        Vanilla::Character(h) => h.id().untyped(),
+        _ => return,
+    };
+    let valid_own = own.filter(|o| o.cloned_id == current_id);
+    let (mut glow_rgb, mut darkness) = valid_own
+        .as_deref()
+        .map_or((Vec3::ZERO, 0.0), |o| (o.glow_rgb, o.darkness));
+    match update {
+        PartTintUpdate::Glow(rgb) => glow_rgb = rgb,
+        PartTintUpdate::Darkness(alpha) => darkness = alpha,
+    }
+    let neutral = glow_rgb == Vec3::ZERO && darkness <= 0.0;
+
+    if neutral {
+        if let Some(own) = valid_own {
+            materials.vanilla = own.original.clone();
+            commands.entity(part).remove::<GlowOwn>();
+        }
+        return;
+    }
+
+    if let Some(mut own) = valid_own {
+        own.glow_rgb = glow_rgb;
+        own.darkness = darkness;
+        let tint = compose_tint(own.authored_tint, glow_rgb, darkness);
+        match &materials.vanilla {
+            Vanilla::Static(h) => {
+                if statics.get(h).is_some_and(|m| differs(m.params.tint, tint))
+                    && let Some(mut m) = statics.get_mut(h)
+                {
+                    m.params.tint = tint;
+                }
+            }
+            Vanilla::Character(h) => {
+                if characters.get(h).is_some_and(|m| differs(m.params.tint, tint))
+                    && let Some(mut m) = characters.get_mut(h)
+                {
+                    m.params.tint = tint;
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
+
+    let original = materials.vanilla.clone();
+    match &original {
+        Vanilla::Static(h) => {
+            let Some(held) = statics.get(h) else { return };
+            let authored_tint = held.params.tint;
+            let mut copy = held.clone();
+            copy.params.tint = compose_tint(authored_tint, glow_rgb, darkness);
+            let handle = statics.add(copy);
+            let cloned_id = handle.id().untyped();
+            materials.vanilla = Vanilla::Static(handle);
+            commands.entity(part).insert(GlowOwn {
+                original,
+                cloned_id,
+                authored_tint,
+                glow_rgb,
+                darkness,
+            });
+        }
+        Vanilla::Character(h) => {
+            let Some(held) = characters.get(h) else { return };
+            let authored_tint = held.params.tint;
+            let mut copy = held.clone();
+            copy.params.tint = compose_tint(authored_tint, glow_rgb, darkness);
+            let handle = characters.add(copy);
+            let cloned_id = handle.id().untyped();
+            materials.vanilla = Vanilla::Character(handle);
+            commands.entity(part).insert(GlowOwn {
+                original,
+                cloned_id,
+                authored_tint,
+                glow_rgb,
+                darkness,
+            });
+        }
+        _ => {}
+    }
+}
 
 pub struct GlowPlugin;
 
@@ -244,71 +381,8 @@ fn colour_of(
     }
 }
 
-/// `AnimBase::SetTintColor` (0x00A5D730) on to `Object::SetTintColor` (0x00546920): the glow's colour, the alpha the
-/// mesh's own, as `ObjectTint` keeps them, then as the mesh node sets them (`ObjectNodeMesh::SetTintColor` 0x0055A970);
-/// none where the mesh holds the colour already.
-fn set_tint_color(tint: Vec4, colour: Vec3) -> Option<Vec4> {
-    let mut t = paragon_core::rendering::scene_object::ObjectTint {
-        rgb: tint.truncate().to_array(),
-        alpha: tint.w,
-    };
-    let mut applied = t.anim_base_set_tint_color(colour.to_array())?;
-    paragon_core::physics::object_node::set_tint_color(&mut applied);
-    Some(Vec4::from_array(applied))
-}
-
-fn tint_parts(
-    commands: &mut Commands,
-    parts: impl Iterator<Item = Entity>,
-    meshes: &mut Query<(&mut PathMaterials, Has<GlowOwn>)>,
-    statics: &mut Assets<DaoStatic>,
-    characters: &mut Assets<DaoCharacter>,
-    make: impl Fn(Vec4) -> Option<Vec4>,
-) {
-    let differs = |held: Vec4, tint: Vec4| held.to_array().map(f32::to_bits) != tint.to_array().map(f32::to_bits);
-    for part in parts {
-        let Ok((mut materials, own)) = meshes.get_mut(part) else {
-            continue;
-        };
-        match &materials.vanilla {
-            Vanilla::Static(h) => {
-                let Some(held) = statics.get(h) else { continue };
-                let Some(tint) = make(held.params.tint) else { continue };
-                if own {
-                    if differs(held.params.tint, tint)
-                        && let Some(mut m) = statics.get_mut(h)
-                    {
-                        m.params.tint = tint;
-                    }
-                } else {
-                    let mut m = held.clone();
-                    m.params.tint = tint;
-                    materials.vanilla = Vanilla::Static(statics.add(m));
-                    commands.entity(part).insert(GlowOwn);
-                }
-            }
-            Vanilla::Character(h) => {
-                let Some(held) = characters.get(h) else { continue };
-                let Some(tint) = make(held.params.tint) else { continue };
-                if own {
-                    if differs(held.params.tint, tint)
-                        && let Some(mut m) = characters.get_mut(h)
-                    {
-                        m.params.tint = tint;
-                    }
-                } else {
-                    let mut m = held.clone();
-                    m.params.tint = tint;
-                    materials.vanilla = Vanilla::Character(characters.add(m));
-                    commands.entity(part).insert(GlowOwn);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
 /// Each drawn object's glow colour (`UpdateGlow` 0x006965E0) to its meshes' `mml_vTintColor` rgb (0x0055A970).
+#[allow(clippy::type_complexity)]
 fn draw(
     glow: Res<ObjectGlow>,
     drag: Res<crate::input::controls::DragBox>,
@@ -321,7 +395,8 @@ fn draw(
     mut access: ParamSet<(
         &World,
         (
-            Query<(&mut PathMaterials, Has<GlowOwn>)>,
+            Query<(&mut PathMaterials, Option<&mut GlowOwn>)>,
+            ResMut<StaticInstances>,
             ResMut<Assets<DaoStatic>>,
             ResMut<Assets<DaoCharacter>>,
         ),
@@ -343,18 +418,25 @@ fn draw(
         (colour != Vec3::ZERO || glowing.is_some()).then_some((entity, colour, glowing.map(|g| g.0)))
     }));
 
-    let (mut meshes, mut statics, mut characters) = access.p1();
+    let (mut meshes, mut instances, mut statics, mut characters) = access.p1();
     for (entity, colour, glowing) in colours.drain(..) {
         descendants.extend(children.get(entity).into_iter().flatten());
-        // Visit parts in the same breadth-first order as Children::iter_descendants.
-        let parts = std::iter::from_fn(|| {
-            let part = descendants.pop_front()?;
+        while let Some(part) = descendants.pop_front() {
             descendants.extend(children.get(part).into_iter().flatten());
-            Some(part)
-        });
-        tint_parts(&mut commands, parts, &mut meshes, &mut statics, &mut characters, |t| {
-            set_tint_color(t, colour)
-        });
+            let Ok((mut materials, own)) = meshes.get_mut(part) else {
+                continue;
+            };
+            apply_part_tint(
+                &mut commands,
+                part,
+                &mut materials,
+                own,
+                &mut instances,
+                &mut statics,
+                &mut characters,
+                PartTintUpdate::Glow(colour),
+            );
+        }
         if colour == Vec3::ZERO {
             commands.entity(entity).remove::<Glowing>();
         } else if glowing.is_none_or(|g| g != colour) {

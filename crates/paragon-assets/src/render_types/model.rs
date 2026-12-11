@@ -122,6 +122,11 @@ impl Model {
         self.0.mesh_file.clone()
     }
 
+    /// The model's authored axis-aligned bounding box (`[min, max]`, four floats each).
+    pub fn bounding_box(&self) -> [[f32; 4]; 2] {
+        self.0.bounding_box
+    }
+
     /// The nodes in the file's order, each before its children.
     pub fn nodes(&self) -> Vec<Node> {
         self.0

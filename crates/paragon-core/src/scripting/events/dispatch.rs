@@ -116,7 +116,7 @@ fn dispatch_within(
                 done.log.append(&mut functions.game.take_printed());
                 continue;
             }
-            Some(Due::Script(target, queued)) => (target, *queued),
+            Some(Due::Script(target, queued)) => (target, queued),
         };
         let kind = queued.event.kind;
         // An area's load at its step 5, between PRELOADEXIT (step 4) and POSTLOADEXIT (step 8): a new list's add-in

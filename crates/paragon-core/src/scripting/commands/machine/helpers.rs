@@ -124,13 +124,13 @@ impl Functions<'_> {
         &mut self,
         m: &mut Machine,
         pop: impl FnOnce(&mut Machine) -> Result<T, String>,
-        write: impl FnOnce(&mut Locals, String, T),
+        write: impl FnOnce(&mut Locals, &str, T),
     ) -> Result<(), String> {
         let object = m.pop_object()?;
-        let name = m.pop_string()?.to_string();
+        let name = m.pop_string()?;
         let value = pop(m)?;
         if let Some(o) = self.game.world.kept_script_state_mut(object) {
-            write(&mut o.locals, name, value);
+            write(&mut o.locals, &name, value);
         }
         Ok(())
     }

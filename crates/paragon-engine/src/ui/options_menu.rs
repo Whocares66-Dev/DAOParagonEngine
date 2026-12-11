@@ -20,10 +20,15 @@ const CONTROLS_GROUP: i32 = 2;
 /// The options' messages, and the Controls tab's remapping ones (core's `RemapMessage`, queued for [`key_remap`]).
 /// False where the message is none of them.
 pub fn message(message: &str, tree: &SharedTree) -> bool {
-    message_with_options(message, tree, crate::ui::options::env_options_file().as_deref())
+    message_with_options(message, tree, None, crate::ui::options::env_options_file().as_deref())
 }
 
-pub(crate) fn message_with_options(message: &str, tree: &SharedTree, options_file: Option<&std::path::Path>) -> bool {
+pub(crate) fn message_with_options(
+    message: &str,
+    tree: &SharedTree,
+    world: Option<&mut paragon_core::world::World>,
+    options_file: Option<&std::path::Path>,
+) -> bool {
     {
         let mut t = tree.lock();
         if let Some(remap) = paragon_core::input::bindings::RemapMessage::parse_with_custom(message, |name| {
@@ -49,9 +54,40 @@ pub(crate) fn message_with_options(message: &str, tree: &SharedTree, options_fil
         }
         "ClientOptions.CommitOptions" => {
             let mut t = tree.lock();
+            let t = &mut *t;
             crate::ui::options::commit_message_to(&mut t.options, options_file);
             // `SaveToDragonAgeIni` saves each group (0x005E6B90), the Controls tab's with `SaveKeyBindings`.
             t.key_file_asks.push(paragon_core::gui::tree::KeyFileAsk::Save);
+            if let Some(world) = world {
+                let in_combat = world.game_mode_controller().mode() == paragon_core::gui::GameMode::Combat;
+                if let Some(mut registry) = world
+                    .ecs_mut()
+                    .get_resource_mut::<paragon_plugin::options::ModOptionsRegistry>()
+                {
+                    // Flush any same-frame queued mod edits/restores before committing so OK never loses them.
+                    for (option, raw_value) in t.mod_option_changes.drain(..) {
+                        if let Some(effective) = registry.handle_client_option_message(&option, &raw_value, in_combat)
+                            && effective != raw_value
+                        {
+                            t.mod_options.insert(option, effective);
+                        }
+                    }
+                    for group in t.mod_option_restores.drain(..) {
+                        let tab = match group {
+                            0 => Some(paragon_plugin::options::ModOptionsTab::Game),
+                            1 => Some(paragon_plugin::options::ModOptionsTab::Paragon),
+                            4 => Some(paragon_plugin::options::ModOptionsTab::Video),
+                            _ => None,
+                        };
+                        if let Some(tab) = tab {
+                            for (key, value) in registry.restore_tab_defaults(tab, in_combat) {
+                                t.mod_options.insert(key, value);
+                            }
+                        }
+                    }
+                    registry.commit();
+                }
+            }
             true
         }
         "ClientOptions.RestoreDefaults" => {
@@ -74,6 +110,13 @@ pub(crate) fn message_with_options(message: &str, tree: &SharedTree, options_fil
 /// The screen's show (`GUIOptions::OnShow` 0x0072EBE0): the live values taken as the backup that a close puts back.
 pub(crate) fn show(cx: &mut crate::ui::gui::dispatch::Cx) {
     cx.tree.lock().options.backup();
+    if let Some(mut registry) = cx
+        .world
+        .ecs_mut()
+        .get_resource_mut::<paragon_plugin::options::ModOptionsRegistry>()
+    {
+        registry.backup();
+    }
 }
 
 /// Every close (`Close` 0x0072EC00), however the screen went (its own Cancel and OK, where OK has committed and so
@@ -82,7 +125,20 @@ pub(crate) fn show(cx: &mut crate::ui::gui::dispatch::Cx) {
 /// close; Paragon acts on the volumes and the difficulty only.)
 pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     let mut t = cx.tree.lock();
-    let changed = t.options.revert();
+    let mut changed = t.options.revert();
+    // Discard any uncommitted same-frame mod edits/restores before reverting the registry.
+    t.mod_option_changes.clear();
+    t.mod_option_restores.clear();
+    if let Some(mut registry) = cx
+        .world
+        .ecs_mut()
+        .get_resource_mut::<paragon_plugin::options::ModOptionsRegistry>()
+    {
+        changed += registry.revert();
+        for (key, value) in registry.client_option_tokens() {
+            t.mod_options.insert(key, value);
+        }
+    }
     // `RevertAll` (0x005E5F60) copies every group back (`CopyTabFrom` 0x005E49C0), the Controls tab's with
     // `LoadKeyBindings`: the keys as the file has them, so a remap not kept by OK is undone.
     t.key_file_asks.push(paragon_core::gui::tree::KeyFileAsk::Load);
@@ -592,5 +648,143 @@ mod tests {
         );
         assert_eq!(paragon_assets::texture_quality(), 3);
         paragon_assets::set_texture_quality(2);
+    }
+
+    #[test]
+    fn options_menu_cancel_reverts_mod_options_and_commit_marks_only_changed_mod_dirty() {
+        use paragon_plugin::options::{ModOptionEntry, ModOptionSection, ModOptionsRegistry, ModOptionsTab};
+
+        let mut rules = paragon_core::world::World::default();
+        let mut registry = ModOptionsRegistry::default();
+        registry.register_section(ModOptionSection {
+            mod_id: "mod_a".into(),
+            title: "Mod A".into(),
+            tab: ModOptionsTab::Paragon,
+            column: None,
+            entries: vec![ModOptionEntry::toggle("OptA", "A", "", false)],
+        });
+        registry.register_section(ModOptionSection {
+            mod_id: "mod_b".into(),
+            title: "Mod B".into(),
+            tab: ModOptionsTab::Paragon,
+            column: None,
+            entries: vec![ModOptionEntry::toggle("OptB", "B", "", false)],
+        });
+        rules.ecs_mut().insert_resource(registry);
+
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.lock();
+            for (k, v) in rules.ecs().resource::<ModOptionsRegistry>().client_option_tokens() {
+                t.mod_options.insert(k, v);
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("paragon_options_tx_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = paragon_assets::Index::build(&dir, None, None).unwrap();
+        let mut cache = crate::scripting::ScriptCache::default();
+        let talks = crate::conversation::dialogue::talks::Talks::default();
+        let mut job = crate::ui::saves::SaveJob::default();
+        let mut chargen = crate::ui::gui::chargen_messages::CharGenState::default();
+
+        // 1. Open -> edit OptA (applied live) + edit OptB (same-frame queued) -> Cancel (close): both revert, zero dirty.
+        {
+            let mut cx = crate::ui::gui::dispatch::Cx {
+                tree: &tree,
+                world: &mut rules,
+                install: &install,
+                cache: &mut cache,
+                talks: &talks,
+                job: &mut job,
+                chargen: &mut chargen,
+            };
+            show(&mut cx);
+        }
+        assert!(message_with_options(
+            "ClientOptions.SetClientOptionMessage OptA 1",
+            &tree,
+            Some(&mut rules),
+            None
+        ));
+        rules
+            .ecs_mut()
+            .resource_mut::<ModOptionsRegistry>()
+            .handle_client_option_message("OptA", "1", false);
+        assert!(message_with_options(
+            "ClientOptions.SetClientOptionMessage OptB 1",
+            &tree,
+            Some(&mut rules),
+            None
+        ));
+        assert!(!rules.ecs().resource::<ModOptionsRegistry>().is_dirty());
+        {
+            let mut cx = crate::ui::gui::dispatch::Cx {
+                tree: &tree,
+                world: &mut rules,
+                install: &install,
+                cache: &mut cache,
+                talks: &talks,
+                job: &mut job,
+                chargen: &mut chargen,
+            };
+            close(&mut cx);
+        }
+        let reg = rules.ecs().resource::<ModOptionsRegistry>();
+        assert_eq!(reg.get_bool("mod_a", "OptA"), Some(false));
+        assert_eq!(reg.get_bool("mod_b", "OptB"), Some(false));
+        assert!(!reg.is_dirty());
+        {
+            let t = tree.lock();
+            assert!(t.mod_option_changes.is_empty());
+            assert_eq!(t.mod_options.get("OptA").map(String::as_str), Some("0"));
+            assert_eq!(t.mod_options.get("OptB").map(String::as_str), Some("0"));
+        }
+
+        // 2. Open -> edit OptA (same-frame queued) -> CommitOptions -> close: persists OptA and marks only mod_a dirty.
+        {
+            let mut cx = crate::ui::gui::dispatch::Cx {
+                tree: &tree,
+                world: &mut rules,
+                install: &install,
+                cache: &mut cache,
+                talks: &talks,
+                job: &mut job,
+                chargen: &mut chargen,
+            };
+            show(&mut cx);
+        }
+        assert!(message_with_options(
+            "ClientOptions.SetClientOptionMessage OptA 1",
+            &tree,
+            Some(&mut rules),
+            None
+        ));
+        assert!(message_with_options(
+            "ClientOptions.CommitOptions",
+            &tree,
+            Some(&mut rules),
+            Some(&dir.join("DragonAge.ini"))
+        ));
+        {
+            let mut cx = crate::ui::gui::dispatch::Cx {
+                tree: &tree,
+                world: &mut rules,
+                install: &install,
+                cache: &mut cache,
+                talks: &talks,
+                job: &mut job,
+                chargen: &mut chargen,
+            };
+            close(&mut cx);
+        }
+        let mut reg = rules.ecs_mut().resource_mut::<ModOptionsRegistry>();
+        assert_eq!(reg.get_bool("mod_a", "OptA"), Some(true));
+        assert_eq!(reg.get_bool("mod_b", "OptB"), Some(false));
+        assert_eq!(
+            reg.take_dirty_mods(),
+            std::collections::BTreeSet::from(["mod_a".to_owned()])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

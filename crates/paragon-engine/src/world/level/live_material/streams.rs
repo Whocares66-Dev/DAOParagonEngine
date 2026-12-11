@@ -1,11 +1,34 @@
 //! Mesh streams consumed by a figure's selected pass.
 use super::*;
+use bevy::asset::RenderAssetUsages;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct ModelStreams {
-    skinned: bool,
-    two_bone: bool,
-    gore_uv: bool,
+    pub(super) skinned: bool,
+    pub(super) two_bone: bool,
+    pub(super) gore_uv: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct ModelMeshState {
+    original: Handle<Mesh>,
+    active: ModelStreams,
+    derived: Vec<(ModelStreams, Handle<Mesh>)>,
+}
+
+impl ModelMeshState {
+    fn resolve(&mut self, loader: &mut Loader, selected: ModelStreams) -> Option<Handle<Mesh>> {
+        if self.active == selected {
+            return None;
+        }
+        self.active = selected;
+        if let Some((_, cached)) = self.derived.iter().find(|(streams, _)| *streams == selected) {
+            return Some(cached.clone());
+        }
+        let built = selected.build(loader, &self.original);
+        self.derived.push((selected, built.clone()));
+        Some(built)
+    }
 }
 
 impl ModelStreams {
@@ -54,13 +77,9 @@ impl LiveMaterial {
         material: &Vanilla,
         replacements: &mut Replacements,
     ) {
-        let changed = self.model_mesh.as_mut().and_then(|(original, streams)| {
+        let changed = self.model_mesh.as_mut().and_then(|state| {
             let selected = ModelStreams::of(loader, self.object.as_deref(), material, mesh.skin.is_some());
-            if *streams == selected {
-                return None;
-            }
-            *streams = selected;
-            Some(selected.build(loader, original))
+            state.resolve(loader, selected)
         });
         let mesh = PassMesh {
             mesh: changed.as_ref().unwrap_or(mesh.mesh),
@@ -95,9 +114,33 @@ impl LiveMaterial {
         original: Handle<Mesh>,
         skinned: bool,
     ) -> Handle<Mesh> {
+        // Retain CPU vertex data on rebindable figure original meshes so later graphics-detail rebinds
+        // (`two_bone` / `gore_coordinates` / `generate_skinned_mesh_bounds`) never panic after Bevy's
+        // render-world extraction strips `RENDER_WORLD`-only meshes.
+        if let Some(mut mesh) = loader.meshes.get_mut(&original) {
+            mesh.asset_usage = RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD;
+        }
         let streams = ModelStreams::of(loader, self.object.as_deref(), &self.base.vanilla, skinned);
         let mesh = streams.build(loader, &original);
-        self.model_mesh = Some((original, streams));
+        self.model_mesh = Some(ModelMeshState {
+            original,
+            active: streams,
+            derived: vec![(streams, mesh.clone())],
+        });
         mesh
+    }
+
+    #[cfg(test)]
+    pub(super) fn active_streams_for_test(&self) -> Option<ModelStreams> {
+        self.model_mesh.as_ref().map(|state| state.active)
+    }
+
+    #[cfg(test)]
+    pub(super) fn resolve_streams_for_test(
+        &mut self,
+        loader: &mut Loader,
+        selected: ModelStreams,
+    ) -> Option<Handle<Mesh>> {
+        self.model_mesh.as_mut()?.resolve(loader, selected)
     }
 }

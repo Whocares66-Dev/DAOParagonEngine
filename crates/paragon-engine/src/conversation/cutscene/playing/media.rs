@@ -1,4 +1,6 @@
-use super::adapter::{plain_actors, step_times};
+use super::adapter::plain_actors;
+#[cfg(test)]
+use super::adapter::step_times;
 use crate::conversation::cutscene::CutsceneSound;
 use crate::conversation::cutscene::{LineStart, ON_MOVIE_DUCKING, PLAY_MOVIE, Playing, SOUND};
 use crate::vector::ToGlam;
@@ -78,11 +80,10 @@ impl Playing {
     /// [`Playing::shows_continue`] reads, which stops it ([`crate::conversation::cutscene::CutsceneSound::Release`]). A script cutscene's skip to its
     /// end sets that byte (0x00691E32), so its sounds stop as it is let go. `play_all` is the step's (`Step`'s `playAll`): clear, a seek's step or the cut's first, no
     /// sound starts (core's `player::starts`).
-    pub(in super::super) fn start_actions(&mut self, play_all: bool, before: f32, t: f32) {
-        let times = step_times(&self.cut, &self.actors, before, t);
+    pub(super) fn start_actions_at(&mut self, play_all: bool, times: &[f32], before: f32) {
         let plain = self.plain.get_or_insert_with(|| plain_actors(&self.cut, &self.actors));
         self.face_requests.clear();
-        for start in rules::player::starts(plain, &times, before, t, play_all, &mut self.started) {
+        for start in rules::player::starts(plain, &self.step_order, times, before, play_all, &mut self.started) {
             match start {
                 Started::Face(a, n) => self.face_requests.push((a, n)),
                 Started::Movie(a, n) => {
@@ -143,6 +144,12 @@ impl Playing {
                 }
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(in super::super) fn start_actions(&mut self, play_all: bool, before: f32, t: f32) {
+        let times = step_times(&self.cut, &self.actors, before, t);
+        self.start_actions_at(play_all, &times, before);
     }
     /// `ActionPlayMovie::Stop` (0x007CE880) on every movie action of the cut, started or not, as a seek's
     /// `ResetActions` (0x007D0B20, slot +0xC) and the teardown's `Actor::Reset` (0x007D8920, slot +0x8:

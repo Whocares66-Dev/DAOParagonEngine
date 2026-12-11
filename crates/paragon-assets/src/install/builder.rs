@@ -142,10 +142,14 @@ impl InstallIndex {
             return Ok(());
         }
         let cif_name = format!("{name}.cif");
+        self.order_one(&cif_name);
         let Some(copies) = self.find(&cif_name) else {
             return Ok(());
         };
         for copy in copies {
+            if copy.unused != Unused::No {
+                continue;
+            }
             let Some(bytes) = self.read_copy(copy)? else {
                 continue;
             };
@@ -418,6 +422,8 @@ impl IndexBuilder {
                         source,
                         archive: LOOSE,
                         entry: loose_idx,
+                        offset: 0,
+                        packed: 0,
                         size: size.min(u64::from(LARGEST_RESOURCE)) as u32,
                         priority: 0,
                         unused: Unused::No,
@@ -496,7 +502,7 @@ impl IndexBuilder {
         }
 
         let mut lower = String::new();
-        for (e, (name, size)) in files.into_iter().enumerate() {
+        for (e, (name, offset, packed, size)) in files.into_iter().enumerate() {
             if name.is_empty() {
                 continue;
             }
@@ -521,6 +527,8 @@ impl IndexBuilder {
                     source: pending.source,
                     archive: archive_idx,
                     entry: e as u32,
+                    offset,
+                    packed,
                     size: size.min(LARGEST_RESOURCE),
                     priority: 0,
                     unused: Unused::No,

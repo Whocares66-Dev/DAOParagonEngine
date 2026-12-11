@@ -52,13 +52,6 @@ impl Sampler {
         border: 0,
     };
 
-    /// Linear and clamped: what every lit family's state gives smpLightmap (DAMshOpqe1S.sta and its kin,
-    /// DATerrain.sta), for the lightmaps Bevy's own `Lightmap` reads, which no pass of the game's draws.
-    pub const LINEAR_CLAMP: Self = Self {
-        address: [TEXADD_CLAMP; 3],
-        ..Self::LINEAR_WRAP
-    };
-
     /// The sampler a pass gives one of its textures (the shim's `TextureSampler`: the unit's states as the pass's state
     /// sets them), each type it leaves unset at the device's reset value (0x0086F550).
     pub fn of(states: &[Option<u32>; paragon_assets::SAMPLER_STATE_COUNT]) -> Self {
@@ -212,17 +205,12 @@ mod sampler_tests {
     /// DefaultState.sta's stages are linear and mipmapped.
     #[test]
     fn the_default_stages_are_linear_without_anisotropy() {
-        for sampler in [Sampler::LINEAR_WRAP, Sampler::LINEAR_CLAMP] {
-            let d = sampler.descriptor();
-            let filters = [d.mag_filter, d.min_filter, d.mipmap_filter];
-            assert_eq!(filters, [ImageFilterMode::Linear; 3]);
-            assert!(d.lod_max_clamp > 0.0);
-            assert_eq!(d.anisotropy_clamp, 1);
-        }
-        let wrap = Sampler::LINEAR_WRAP.descriptor();
-        assert_eq!(wrap.address_mode_u, ImageAddressMode::Repeat);
-        let clamp = Sampler::LINEAR_CLAMP.descriptor();
-        assert_eq!(clamp.address_mode_u, ImageAddressMode::ClampToEdge);
+        let d = Sampler::LINEAR_WRAP.descriptor();
+        let filters = [d.mag_filter, d.min_filter, d.mipmap_filter];
+        assert_eq!(filters, [ImageFilterMode::Linear; 3]);
+        assert!(d.lod_max_clamp > 0.0);
+        assert_eq!(d.anisotropy_clamp, 1);
+        assert_eq!(d.address_mode_u, ImageAddressMode::Repeat);
     }
 
     #[test]

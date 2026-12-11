@@ -1,19 +1,26 @@
 //! A level drawn as a set beside the area: the party picker's stage.
 
+#[cfg(feature = "gui")]
 use crate::render::lights::uniform_rgb;
+#[cfg(feature = "gui")]
 use crate::render::material::DefaultTextures;
-use crate::render::state::Sampler;
+#[cfg(feature = "gui")]
 use crate::world::level::drawing::DrawAssets;
-use crate::world::level::layout::tells_texture_variant;
-use crate::world::level::lights::{
-    LevelBody, LevelChoice, ObjectLighting, RoomsLights, SceneLights, area_look, draw_lamp, room_lights,
-};
-use crate::world::level::loader::{read_rooms, room_id, room_ids};
-use crate::world::level::{Install, MaterialDefinitions, bevy_space, quat};
-use bevy::math::Rect;
-use bevy::pbr::Lightmap;
+#[cfg(feature = "gui")]
+use crate::world::level::layout::rooms::{self, RoomModels, RoomSpawnOptions};
+#[cfg(feature = "gui")]
+use crate::world::level::lights::{RoomsLights, SceneLights, area_look, draw_lamp, room_lights};
+#[cfg(feature = "gui")]
+use crate::world::level::loader::{read_rooms_with, room_id, room_ids};
+#[cfg(feature = "gui")]
+use crate::world::level::prepared::ModelChunkFlags;
+#[cfg(feature = "gui")]
+use crate::world::level::{Install, MaterialDefinitions, bevy_space};
+#[cfg(feature = "gui")]
 use bevy::platform::collections::HashMap;
+#[cfg(feature = "gui")]
 use bevy::prelude::*;
+#[cfg(feature = "gui")]
 use paragon_assets::LevelLayout;
 
 /// A level drawn as a set beside the area (the party picker's stage, gui_picker_stage.rs): the figures' lights in
@@ -55,33 +62,54 @@ pub(crate) fn spawn_stage_set(
     // look.
     let look = layout.as_ref().map_or_default(area_look);
     let mut loader = assets.scene_loader(&install.0, &definitions.0, &defaults, look);
+    let load_sync = settings.as_ref().is_some_and(|s| s.load_sync);
+    let lightmaps = settings.is_none_or(|s| !s.graphics.no_lightmaps);
     let room_ids = room_ids(layout.as_ref());
     let mut light_vis = HashMap::with_capacity(room_ids.len());
-    let rooms: Vec<_> = read_rooms(&install.0, &level, |_| ())
-        .into_iter()
-        .filter_map(|(name, result)| match result {
-            Ok((room, ())) => {
-                let id = room_id(&room_ids, &name);
-                if let Some(id) = id {
-                    light_vis.insert(id, room.light_vis());
-                }
-                Some((name, room, id))
+    let mut ids = Vec::new();
+    let mut room_models = Vec::new();
+    let rooms: Vec<_> = read_rooms_with(&install.0, &level, load_sync, |_, _, room| RoomModels {
+        models: room.models(),
+        coarse_empty: None,
+    })
+    .into_iter()
+    .filter_map(|(name, result)| match result {
+        Ok((room, placed)) => {
+            let id = room_id(&room_ids, &name);
+            if let Some(id) = id {
+                light_vis.insert(id, room.light_vis());
             }
-            Err(e) => {
-                warn!("{name}: {e}");
-                None
-            }
-        })
-        .collect();
+            ids.push(id);
+            room_models.push(placed);
+            Some((name, room))
+        }
+        Err(e) => {
+            warn!("{name}: {e}");
+            None
+        }
+    })
+    .collect();
     drop(room_ids);
+
+    {
+        let placed_models = room_models
+            .iter()
+            .flat_map(|room| room.models.iter())
+            .filter(|placed| !placed.file.is_empty())
+            .map(|placed| (placed.file.clone(), ModelChunkFlags::ROOM));
+        loader.prepare_models(load_sync, placed_models);
+    }
+
     let effects = layout.map_or_default(|l| l.effects);
     let mut fills = Vec::new();
-    let mut ambient = None;
-    for (_, room, id) in &rooms {
-        let room_ambient = room_lights(&install.0, room, *id, &mut loader.lamps, &mut fills, &mut loader.probes);
-        ambient = ambient.or(room_ambient);
+    let mut room_ambients = Vec::with_capacity(rooms.len());
+    for ((_, room), &id) in rooms.iter().zip(&ids) {
+        if let Some(room_ambient) = room_lights(&install.0, room, id, &mut loader.lamps, &mut fills, &mut loader.probes)
+        {
+            room_ambients.push((room_ambient, id));
+        }
     }
-    let ambient = ambient.unwrap_or(Vec3::ZERO);
+    let ambient = room_ambients.first().map_or(Vec3::ZERO, |(a, _)| *a);
     // The lamps' places are the materials' (the shader works in the world's space), so they move with the set.
     for lamp in &mut loader.lamps {
         lamp.at += offset;
@@ -106,8 +134,6 @@ pub(crate) fn spawn_stage_set(
             ChildOf(root),
         ))
         .id();
-    let lightmap_srgb = true;
-    let lightmaps = settings.is_none_or(|s| !s.graphics.no_lightmaps);
     // The stage's light manager (its constructor 0x00464BE0), its rooms' lights joined, its lists' capacities by the
     // graphics detail (`ApplyQuality` 0x00462210). Its own sun is none: the area's shows.
     let first_scene_light = loader.scene_lights.append(loader.lamps.iter().map(draw_lamp));
@@ -117,6 +143,7 @@ pub(crate) fn spawn_stage_set(
         light
     }));
     loader.first_scene_light = Some(first_scene_light);
+    loader.cache.material_context = None;
     let scene = SceneLights::new(
         definitions.0.detail(),
         paragon_core::rendering::lights::sun::SceneLayout::None,
@@ -125,137 +152,30 @@ pub(crate) fn spawn_stage_set(
             lamps: &loader.lamps,
             fills: &[],
             probes: &loader.probes,
-            ambients: &[],
+            ambients: &room_ambients,
             light_vis,
         },
     );
-    let room_count = rooms.len();
-    let stage_matrix = Mat4::from_translation(offset);
-    let mut spawned = Vec::new();
-    for (room_name, room, room_id) in rooms {
-        let (at, turn) = room.transform();
-        let turn = quat(turn);
-        let room_matrix = stage_matrix * Mat4::from_rotation_translation(turn, Vec3::from_array(at));
-        let room_entity = commands
-            .spawn((
-                Name::new(room_name),
-                Transform {
-                    translation: Vec3::from_array(at),
-                    rotation: turn,
-                    ..default()
-                },
-                Visibility::default(),
-                ChildOf(set),
-            ))
-            .id();
-        for mut placed in room.models() {
-            let Some(model) = loader.draw_model(&placed.file) else {
-                continue;
-            };
-            let transform = Transform {
-                translation: Vec3::from_array(placed.at),
-                rotation: quat(placed.turn),
-                scale: Vec3::splat(placed.scale),
-            };
-            let placed_entity = commands
-                .spawn((
-                    Name::new(placed.file.clone()),
-                    transform,
-                    Visibility::default(),
-                    ChildOf(room_entity),
-                ))
-                .id();
-            commands.entity(placed_entity).insert(crate::render::vfx::RoomEffect {
-                model: std::mem::take(&mut placed.file),
-                scale: placed.scale,
-                params: std::mem::take(&mut placed.user_params),
-                cut_away: false,
-            });
-            let placed_matrix = room_matrix * transform.to_matrix();
-            let nodes = model.nodes();
-            spawned.clear();
-            spawned.reserve(nodes.len());
-            let variant_told = tells_texture_variant(&placed);
-            for node in nodes {
-                let local = Transform {
-                    translation: Vec3::from_array(node.translation),
-                    rotation: quat(node.rotation),
-                    scale: Vec3::splat(node.scale),
-                };
-                let (parent, parent_matrix) = node
-                    .parent
-                    .and_then(|p| spawned.get(p).copied())
-                    .unwrap_or((placed_entity, placed_matrix));
-                let matrix = parent_matrix * local.to_matrix();
-                let mut entity = commands.spawn((
-                    Name::new(node.name.clone()),
-                    local,
-                    Visibility::default(),
-                    ChildOf(parent),
-                ));
-                if let Some(mesh) = &node.mesh
-                    && let Some((handle, low, high)) = {
-                        let colours = loader.is_water(&mesh.material);
-                        loader.chunk(&model.mesh_file, &mesh.chunk, colours)
-                    }
-                {
-                    let handle = loader.unskinned(&handle);
-                    let centre = matrix.transform_point3((low + high) * 0.5);
-                    let radius = (high - low).length() * 0.5;
-                    let body = LevelBody {
-                        centre,
-                        radius,
-                        room: room_id,
-                        kind: paragon_core::rendering::lights::manager::RENDERABLE_MESH,
-                        owner_prop: false,
-                    };
-                    let LevelChoice { lamps, probe, .. } = scene.level_choice(body);
-                    let lighting = ObjectLighting {
-                        lamps,
-                        figure_roles: Vec::new(),
-                        // As the area's room meshes: no ambient (see there).
-                        ambient: Vec3::ZERO,
-                        probe,
-                        owner_prop: false,
-                    };
-                    let part = lightmaps
-                        .then(|| loader.room_lightmap(&placed, mesh, variant_told))
-                        .flatten();
-                    let (materials, source) =
-                        loader.bind_material(&mesh.material, part.as_ref(), &lighting, None, false);
-                    let source = source.in_room(body, Some(set));
-                    let lightmap = part.as_ref().and_then(|part| {
-                        loader
-                            .image_or_none(&part.atlas, lightmap_srgb, Sampler::LINEAR_CLAMP)
-                            .map(|atlas| {
-                                let [u, v, su, sv] = part.offset_scale;
-                                Lightmap {
-                                    image: atlas,
-                                    uv_rect: Rect::new(u, v, u + su, v + sv),
-                                    bicubic_sampling: false,
-                                }
-                            })
-                    });
-                    let casts_shadow = paragon_core::rendering::shadow_partition::casts_into_sun_maps(
-                        paragon_core::rendering::shadow_partition::CasterSource::Level,
-                        mesh.casts_shadow,
-                    );
-                    crate::render::render_path::insert_rendered_mesh(
-                        &mut entity,
-                        Mesh3d(handle.clone()),
-                        materials,
-                        lightmap,
-                        casts_shadow,
-                    );
-                    source.attach(&mut entity, handle);
-                }
-                spawned.push((entity.id(), matrix));
-            }
-        }
-    }
+    rooms::spawn(
+        &mut commands,
+        &mut loader,
+        set,
+        &rooms,
+        room_models,
+        &ids,
+        &scene,
+        RoomSpawnOptions {
+            parent_matrix: Mat4::from_translation(offset),
+            stage: Some(set),
+            override_ambient: None,
+            lightmaps,
+            room_markers: false,
+            cut_away: false,
+        },
+    );
     info!(
         "stage set {level}: {} rooms, {} lamps, {} figure lights",
-        room_count,
+        rooms.len(),
         loader.lamps.len(),
         fills.len()
     );

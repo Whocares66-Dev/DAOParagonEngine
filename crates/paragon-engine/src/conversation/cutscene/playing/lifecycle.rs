@@ -213,18 +213,21 @@ impl Playing {
     pub(in super::super) fn update(&mut self, dt: f32, world: &mut paragon_core::world::World) -> PlayerUpdate {
         let update = self.player.update(dt, world);
         if let PlayerUpdate::Step { step, .. } = &update {
-            let before = self.stepped;
             if step.jumped {
                 self.stop_movies();
                 self.stop_sounds();
             }
             let t = self.player.time();
+            // `CutscenePlayer::CollectStepTimes` (0x007DA0F0, 0x007DA145..0x007DA154): the step's window starts at
+            // `t - step.dt`, rounded to a float.
+            let before = t - step.dt;
             // The world's streams lent to the step: a shake made in it draws the CRT stream (`CutsceneShake_MakeNoise`
             // 0x00A3C530), where the frame's other callers of `rand` find it.
             let random = std::cell::Cell::new(*world.random());
-            self.step_to(t, step.dt, step.play_all, &random);
+            let grid = crate::movement::walk::shown_grid_in(world.ecs());
+            let times = self.step_to(t, before, step.play_all, &random, grid);
             *world.random_mut() = random.get();
-            self.start_actions(step.play_all, before, t);
+            self.start_actions_at(step.play_all, &times, before);
         }
         update
     }
@@ -234,5 +237,34 @@ impl Playing {
     pub(in super::super) fn step(&mut self, dt: f32) -> bool {
         let mut world = paragon_core::world::World::default();
         matches!(self.update(dt, &mut world), PlayerUpdate::Step { step, .. } if step.jumped)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::conversation::cutscene::tests_support::{acting, cut_of, play, timed};
+    use paragon_formats::cutscene::Kind;
+
+    /// Consecutive frames through `Playing::update` must pass `t - step.dt` (the previous frame's time) rather than
+    /// `step.dt` into `step_to`, so actions completed in earlier frames are never replayed.
+    #[test]
+    fn consecutive_update_frames_do_not_replay_past_action_boundaries() {
+        let draw = timed(Kind::DrawWeapon { main: true, off: false }, 1.0, 2.0);
+        let mut playing = play(cut_of(10.0, vec![acting(vec![draw])]));
+        // Two warm-up frames at t = 0.0.
+        playing.step(0.0);
+        playing.step(0.0);
+        // Advance to t = 1.5: action is live and draws the main weapon.
+        playing.step(1.5);
+        assert_eq!(playing.actors[0].state.weapons, Some((true, false)));
+        // Advance past the action's end to t = 3.0 and clear the observed state.
+        playing.step(1.5);
+        playing.actors[0].state.weapons = None;
+        // Advance by a small dt (0.1) to t = 3.1: window is [3.0, 3.1], NOT [0.1, 3.1].
+        playing.step(0.1);
+        assert_eq!(
+            playing.actors[0].state.weapons, None,
+            "old action in [1.0, 2.0] must not replay when advancing from 3.0 to 3.1"
+        );
     }
 }

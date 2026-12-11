@@ -1,6 +1,7 @@
 //! Event-instance orders, category pauses, ducking counts, and stops.
 
 use super::limits::{PlaybackLimit, USE_MAX_PLAYBACKS_FIX};
+use super::voice::Entry;
 use super::{Mixer, VoiceId};
 use crate::audio::soundbank::EventRef;
 use paragon_core::audio::event::{MODE_3D, MODE_HEAD_RELATIVE, start_track};
@@ -74,7 +75,7 @@ impl Mixer {
                 }
                 // `SoundEventInstance::Start` raises its category's ducking count once the event plays (0x005BAE7E).
                 if !e.category.is_empty() {
-                    first.counted = Some(e.category.clone());
+                    first.counted = Some((e.category.clone(), true));
                     self.category_ducking.started(&e.category);
                 }
             }
@@ -153,17 +154,25 @@ impl Mixer {
             for category in entry.pauses {
                 self.set_category_paused(&category, false);
             }
-            // The instance's deletion stops it (`~SoundEventInstance` 0x005BA350 calls `Stop`), which lowers the count.
-            if let Some(category) = entry.counted {
+            // The instance's deletion stops it (`~SoundEventInstance` 0x005BA350 calls `Stop`), which lowers the count
+            // only if this voice is still counted active (not already stopped or limited).
+            if let Some((category, true)) = entry.counted {
                 self.category_ducking.stopped(&category);
             }
         }
     }
 
+    /// Raises an instance's category ducking count once, on a `false -> true` transition.
+    pub(super) fn count_start(&mut self, id: VoiceId) {
+        if let Some(category) = self.voices.get_mut(&id).and_then(Entry::mark_counted_start) {
+            self.category_ducking.started(category);
+        }
+    }
+
     /// A stop asked of an instance (`SoundEventInstance::Stop` 0x005B9330) lowers its category's ducking count
-    /// (0x005B93D0), whether it still plays or not.
+    /// (0x005B93D0) once, on a `true -> false` transition.
     pub(super) fn count_stop(&mut self, id: VoiceId) {
-        if let Some(category) = self.voices.get(&id).and_then(|e| e.counted.as_deref()) {
+        if let Some(category) = self.voices.get_mut(&id).and_then(Entry::mark_counted_stop) {
             self.category_ducking.stopped(category);
         }
     }
@@ -186,7 +195,7 @@ impl Mixer {
         self.timelines.retain(|_, t| !t.stops_silent_path(name));
         for entry in self.voices.values_mut() {
             if entry.event.as_deref().is_some_and(|ev| stop_sound_matches(ev, name)) {
-                if let Some(category) = &entry.counted {
+                if let Some(category) = entry.mark_counted_stop() {
                     self.category_ducking.stopped(category);
                 }
                 entry.fade_out(entry.spec.fade_out);

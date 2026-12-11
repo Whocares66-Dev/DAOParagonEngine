@@ -129,7 +129,25 @@ impl Save {
         let mut id_pools = if base.id_pools.is_empty() {
             self.id_pools.clone()
         } else {
-            base.id_pools.clone()
+            let mut pools = base.id_pools.clone();
+            for &(group, last_id) in &self.id_pools {
+                let matched = if group == OBJECT_GROUP {
+                    pools
+                        .iter()
+                        .rposition(|(g, last)| *g == OBJECT_GROUP && OBJECT_IDS.contains(last))
+                        .or_else(|| pools.iter().rposition(|(g, _)| *g == OBJECT_GROUP))
+                } else {
+                    pools.iter().rposition(|(g, _)| *g == group)
+                };
+                if let Some(index) = matched {
+                    if last_id > pools[index].1 {
+                        pools[index].1 = last_id;
+                    }
+                } else {
+                    pools.push((group, last_id));
+                }
+            }
+            pools
         };
         if alloc.allocated > 0 || self.last_object_id != base.last_object_id() {
             let target = alloc.last_id;
@@ -166,7 +184,7 @@ impl Save {
             next_effect_id,
             id_pools,
             events: self.events.iter().map(event).collect(),
-            story: base.story.clone(),
+            story: self.story.clone().unwrap_or_else(|| base.story.clone()),
         };
 
         if out == base {
@@ -206,9 +224,14 @@ impl Meta {
             }
             _ => None,
         };
-        let (story, default_modules, default_overrides) = match &base {
+        let (default_story, default_modules, default_overrides) = match &base {
             Some((_, b)) => (b.story.clone(), b.modules.clone(), b.module_overrides.clone()),
             None => (String::new(), "single player;".to_owned(), "SP;".to_owned()),
+        };
+        let story = if self.story.is_empty() {
+            default_story
+        } else {
+            self.story.clone()
         };
         let (modules, module_overrides) = if self.modules.is_empty() {
             (default_modules, default_overrides)

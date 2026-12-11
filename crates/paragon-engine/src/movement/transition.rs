@@ -148,13 +148,17 @@ pub fn raising_row(install: &Index, tree: ClipTree, file: &str) -> i32 {
         .unwrap_or(0)
 }
 
+#[derive(Default)]
+struct AnimRowNames(OnceLock<HashMap<String, i32>>);
+
 /// The Animations row of an animation's name, read from the install (`GdaTables::GetAnimId` 0x005CB780, core's
 /// [`get_anim_id`](paragon_core::animation::rows::get_anim_id)), 0 for none. The names are the merged Animations
 /// table's (`GdaStore::FindTable(0)` at 0x005CB539 of `LoadAnimNames` 0x005CB4F0: anim_base and every other part of the
 /// worksheet), its rows in the table's own order, by ID.
 pub(crate) fn row_named(install: &Index, name: &str) -> i32 {
     use paragon_core::tables::TABLE_ANIMATIONS;
-    static ROWS: OnceLock<HashMap<String, i32>> = OnceLock::new();
+    // Populate the `OnceLock` outside `Index::kept`'s lock so `worksheet_rows` / `GdaTables::of` cannot deadlock.
+    let cache = install.kept(AnimRowNames::default);
     let load = || {
         let ids = install.worksheet_rows(TABLE_ANIMATIONS).ok()?;
         Some(ids.into_iter().map(|id| {
@@ -165,7 +169,7 @@ pub(crate) fn row_named(install: &Index, name: &str) -> i32 {
             (id, name)
         }))
     };
-    paragon_core::animation::rows::get_anim_id(&ROWS, load, name)
+    paragon_core::animation::rows::get_anim_id(&cache.0, load, name)
 }
 
 /// A transition row's clip and its root motion for a creature of an appearance and gender (`PlayTransition`'s test that

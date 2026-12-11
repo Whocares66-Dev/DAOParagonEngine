@@ -26,12 +26,9 @@ use paragon_core::ai::ai_slice::SliceState;
 use paragon_core::app::host_orders::HostOrders;
 use paragon_core::frame::{CreatureHost, FrameRun, HostPart};
 use paragon_core::scripting::events::Dispatched;
-use paragon_core::world::ActiveHero;
 use paragon_core::world::objects::door::door_blocks_sight;
-use paragon_core::world::resources::AreaObjects;
-use paragon_core::world::rooms::Door;
 use paragon_core::world::state::death_effect::Deaths;
-use paragon_core::world::state::object::{Object, place::Place};
+use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::script_variables::ScriptState;
 use paragon_core::world::state::timer::WorldClock;
@@ -118,7 +115,7 @@ fn begin(world: &mut World) -> FrameRun {
 /// Storage reused across the script dispatches within and between frames.
 #[derive(Default)]
 pub(crate) struct FrameTrace {
-    doors: Vec<Door>,
+    done: Dispatched,
     dying: Vec<u32>,
     finished: Vec<(u32, String)>,
 }
@@ -129,7 +126,8 @@ struct Host<'a> {
     ground: Option<&'a crate::movement::ground::Ground>,
     /// The area's scene whatever it holds, its placeables' shapes alone where the level has no static physics.
     scene: Option<&'a crate::movement::ground::Ground>,
-    doors: &'a [paragon_core::world::rooms::Door],
+    /// The install's tables, used lazily when a sight room-walk crosses a room pair with registered doors.
+    install: Option<&'a paragon_assets::Index>,
 }
 
 impl CreatureHost for Host<'_> {
@@ -147,10 +145,40 @@ impl CreatureHost for Host<'_> {
     // at 0x006B88C8) through the doors registered in the hero's area (#213: a sentinel behind a closed door was
     // perceived, and the party tried and failed to reach it for ever). A level with no shapes of its own has the scene
     // of its placeables alone, which the ray alone is cast through; its rooms are not walked, as before.
+    // Door blocking is evaluated lazily against the live `world` only for room pairs that have registered doors.
     fn sees(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
         match self.ground {
             Some(g) => {
-                let blocked = |x: i32, y: i32| paragon_core::world::rooms::pair_blocked(self.doors, x, y);
+                let rooms = self.install.and_then(|_| {
+                    let area = world.place(world.hero())?.area;
+                    world.area_rooms(area)
+                });
+                let data = std::cell::OnceCell::new();
+                let blocked = |x: i32, y: i32| {
+                    let (Some(rooms), Some(install)) = (rooms, self.install) else {
+                        return false;
+                    };
+                    let ids = rooms.doors_between(x, y);
+                    if ids.is_empty() {
+                        return false;
+                    }
+                    let data = data.get_or_init(|| crate::scripting::install_data::InstallData::new(install, None));
+                    let ecs = world.ecs();
+                    let mut any = false;
+                    for &id in ids {
+                        let Some(entity) = world.entity_of(id) else {
+                            continue;
+                        };
+                        if ecs.get::<Object>(entity).is_none() {
+                            continue;
+                        }
+                        any = true;
+                        if !door_blocks_sight(ecs.get(entity), ecs.get(entity), ecs.get(entity), data) {
+                            return false;
+                        }
+                    }
+                    any
+                };
                 g.walks(world, a, b, &blocked) && g.sees(world, a, b)
             }
             None => self.scene.is_none_or(|p| p.sees(world, a, b)),
@@ -158,85 +186,62 @@ impl CreatureHost for Host<'_> {
     }
 }
 
-/// The doors registered in the hero's area, each as it stands, which the room walk of perception's sight passes through
-/// (core's `World::area_doors`).
-fn read_doors(world: &World, doors: &mut Vec<Door>) {
-    let Some(install) = world.get_resource::<crate::world::level::Install>() else {
-        doors.clear();
-        return;
-    };
-    let objects = world.resource::<Objects>();
-    let hero = objects.entity(world.resource::<ActiveHero>().0);
-    let rooms = hero
-        .and_then(|entity| world.get::<Place>(entity))
-        .and_then(|place| world.resource::<AreaObjects>().rooms(place.area));
-    let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-    paragon_core::world::rooms::collect_doors(rooms, doors, |id| {
-        let entity = objects.entity(id)?;
-        world.get::<Object>(entity)?;
-        Some(door_blocks_sight(
-            world.get(entity),
-            world.get(entity),
-            world.get(entity),
-            &data,
-        ))
-    });
-}
-
 /// Core's steps of the frame up to its next host part ([`FrameRun::next`]), over the game with the install's scripts
 /// and the level's rooms and sight; what they ran logged and traced, and a death they finished traced as the queued
 /// events are.
 fn next(world: &mut World, run: &mut FrameRun, trace: &mut FrameTrace) -> Option<HostPart> {
-    read_doors(world, &mut trace.doors);
-    let tracing = world.contains_resource::<ScriptTrace>();
+    let tracing = world.get_resource::<ScriptTrace>().is_some_and(ScriptTrace::is_enabled);
     if tracing {
         trace.dying.clear();
         trace
             .dying
             .extend(world.resource::<Deaths>().dying.iter().map(|d| d.creature));
     }
-    // The area's scene, shared (`Arc`), held for the call.
+    // The area's scene and install, shared (`Arc`), held for the call.
+    let install = crate::world::level::Install::of(world);
     let scene = world.get_resource::<crate::movement::ground::Ground>().cloned();
     let host = Host {
         ground: scene.as_ref().and_then(crate::movement::ground::Ground::walk),
         scene: scene.as_ref(),
-        doors: &trace.doors,
+        install: install.as_deref(),
     };
-    let mut done = Dispatched::default();
-    let part = rules::with_game(world, |f| run.next(&mut f.game, &host, &mut done)).flatten();
-    if !tracing {
-        return part;
-    }
-    // A death the update finished is DEATH (4) delivered by the host, not through the queue: traced as the queued ones
-    // are.
-    let now = world.resource::<WorldClock>().now;
-    let dying = &world.resource::<Deaths>().dying;
-    let objects = world.resource::<Objects>();
-    trace.finished.clear();
-    trace.finished.extend(
-        trace
-            .dying
-            .iter()
-            .copied()
-            .filter(|&id| !dying.iter().any(|d| d.creature == id))
-            .map(|id| {
-                let script = objects
-                    .entity(id)
-                    .and_then(|entity| world.get::<ScriptState>(entity))
-                    .map_or_default(|state| state.script.clone());
-                (id, script)
-            }),
-    );
-    let Some(mut lines) = world.get_resource_mut::<ScriptTrace>() else {
-        return part;
-    };
-    for (id, script) in trace.finished.drain(..) {
-        lines.push(format!("{now:.2} s: event 4 to {id}: {script}"));
-    }
-    for line in done.log {
+    trace.done.ran.clear();
+    trace.done.log.clear();
+    let part = rules::with_game(world, |f| run.next(&mut f.game, &host, &mut trace.done)).flatten();
+    for line in trace.done.log.drain(..) {
         debug!("script: {line}");
     }
-    trace_ran(&mut lines, now, done.ran);
+    let now = world.resource::<WorldClock>().now;
+    if tracing {
+        // A death the update finished is DEATH (4) delivered by the host, not through the queue: traced as the queued
+        // ones are.
+        let dying = &world.resource::<Deaths>().dying;
+        let objects = world.resource::<Objects>();
+        trace.finished.clear();
+        trace.finished.extend(
+            trace
+                .dying
+                .iter()
+                .copied()
+                .filter(|&id| !dying.iter().any(|d| d.creature == id))
+                .map(|id| {
+                    let script = objects
+                        .entity(id)
+                        .and_then(|entity| world.get::<ScriptState>(entity))
+                        .map_or_default(|state| state.script.clone());
+                    (id, script)
+                }),
+        );
+        let mut lines = world.get_resource_mut::<ScriptTrace>();
+        if let Some(lines) = lines.as_deref_mut() {
+            for (id, script) in trace.finished.drain(..) {
+                lines.push(format!("{now:.2} s: event 4 to {id}: {script}"));
+            }
+        }
+        trace_ran(lines.as_deref_mut(), now, trace.done.ran.drain(..));
+    } else {
+        trace_ran(None, now, trace.done.ran.drain(..));
+    }
     part
 }
 

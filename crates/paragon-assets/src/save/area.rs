@@ -34,6 +34,8 @@ pub struct SavedPlaceable {
     pub detect_check: Option<i32>,
     pub disarm_check: Option<i32>,
     pub name_strref: Option<u32>,
+    /// Inline TLK text of the placeable's display name (16255), when non-empty.
+    pub name_text: Option<String>,
     pub body_bag: bool,
     /// SavegamePlaceableLootableObject (16602, +0x664): a body bag's creature.
     pub lootable_object: Option<u32>,
@@ -61,6 +63,9 @@ pub struct SavedPlaceable {
 #[derive(Clone)]
 pub struct SavedStruct {
     pub file: std::sync::Arc<[u8]>,
+    /// Parsed GFF4 header and shared templates (`file.over(&[])`), so `fields::with_saved_struct` resolves structs in
+    /// O(1) without re-parsing the `.das` schema per placeable.
+    pub schema: paragon_formats::gff4::File<'static>,
     pub template: usize,
     pub offset: usize,
 }

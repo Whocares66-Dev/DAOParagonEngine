@@ -1,11 +1,9 @@
 //! PhysX 5.9.1 collision/CCT queries and FFmpeg Bink decoding through `native/paragon_native.h`.
 
 mod collision;
-mod geometry;
 mod video;
 
 pub use collision::{Collision, ControllerMove, ControllerMoved, Hit, SweepHit, TreeActor, TreeObject};
-pub use geometry::Geometry;
 pub use video::{Decoded, Video, VideoInfo};
 
 /// A failure reported by the native PhysX backend.

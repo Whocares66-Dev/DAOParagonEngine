@@ -60,6 +60,13 @@ impl Voice {
         self.feet.iter().chain(&self.foley).flatten().chain(&self.body).copied()
     }
 
+    /// Whether either emitter currently holds at least one live voice in the mixer.
+    pub(super) fn has_active_voices(&self, mixer: &Mixer) -> bool {
+        self.held_by_body()
+            .chain(self.weapon.iter().copied())
+            .any(|v| mixer.alive(v))
+    }
+
     /// `SoundEmitter::SetReverbPresetName` (0x005B76B0) on both the creature's emitters, the body's (CALL 0x006AA787 on
     /// +0x870) and the weapon's (CALL 0x006AA796 on +0x8D0): every sound each holds now is given the name
     /// (`SoundEventInstance::SetReverbPresetName` 0x005B69A0, CALL 0x005B76F5), and the body's keeps it (0x005B7704),
@@ -180,11 +187,50 @@ pub(super) fn game_at(g: &GlobalTransform) -> Vec3 {
     to_game(g.translation())
 }
 
+/// Computes a creature's `(body, weapon)` emitter positions in game space (`CCCreature::UpdateSoundEmitters` 0x006AA4D0).
+pub(super) fn compute_emitter_places(
+    entity: Entity,
+    at: Vec3,
+    model: Option<&ModelState>,
+    creature: Option<&CreatureData>,
+    placed: bool,
+    data: &InstallData<'_>,
+    weapons: &crate::creature::figure::Figured<'_, '_, &'static crate::world::level::creature_spawn::Weapons>,
+    models: &Query<&GlobalTransform>,
+) -> (Vec3, Vec3) {
+    let height = match model {
+        Some(model) if placed => creature.and_then(|c| c.appearance_height).unwrap_or_else(|| {
+            paragon_core::world::area::apr_base_height(
+                data,
+                model.appearance,
+                paragon_core::world::creature::appearance::gender(creature),
+            )
+        }),
+        _ => 0.0,
+    };
+    let body = body_emitter_at(at.core(), Some(height)).glam();
+    // `AnimBaseWield::GetWeapon(3)` (0x006AA690): the model in the main hand's slot, where the figure wields.
+    let main_hand = weapons
+        .of(entity)
+        .and_then(|held| {
+            held.0
+                .iter()
+                .find(|h| h.slot == crate::world::level::creature_spawn::MAIN_HAND_SLOT)
+        })
+        .and_then(|h| models.get(h.holder).ok())
+        .map(|m| game_at(m).core());
+    let weapon = weapon_emitter_at(body.core(), main_hand).glam();
+    (body, weapon)
+}
+
 /// `CCCreature::UpdateSoundEmitters` (0x006AA4D0), each creature's update: its two emitters placed
 /// ([`paragon_core::audio::emitters`]), the body's at the creature raised by half its height, the weapon's at its main
 /// hand's model; and the reverb preset of the body's place given to every sound either holds where the creature's turn
 /// asked it (core's [`EmitterReverb`], every 0.3 to 0.5 s for a creature in an area that is not the controlled one: the
 /// countdown, its draw and the test are core's, [`super::movement_sound_turns`]).
+///
+/// Only creatures with active voices in [`Voices`] are transformed and updated each frame; silent creatures compute
+/// their initial emitter pose lazily when a clip sound starts ([`super::clip_playback::clip_sounds`]).
 ///
 /// A sound an emitter holds is moved with it: the emitter keeps its place and marks itself changed (+0x1D, 0x006AA65B
 /// and 0x006AA6D4), and the sound manager's update hands a changed place to every instance it holds
@@ -202,57 +248,42 @@ pub(super) fn update_sound_emitters(
     shown: Res<crate::world::level::AreaToShow>,
     mut mixer: ResMut<Mixer>,
     mut voices: ResMut<Voices>,
-    creatures: Query<(Entity, Option<&Draws>), (Drawing, With<GlobalTransform>)>,
+    creatures: Query<Option<&Draws>, (Drawing, With<GlobalTransform>)>,
     transforms: bevy::transform::helper::TransformHelper,
-    weapons: crate::creature::figure::Figured<&crate::world::level::creature_spawn::Weapons>,
+    weapons: crate::creature::figure::Figured<'_, '_, &'static crate::world::level::creature_spawn::Weapons>,
     models: Query<&GlobalTransform>,
 ) {
     let _phase = paragon_assets::profile::phase("sys creature_sound::update_sound_emitters");
     voices.0.retain(|e, _| creatures.contains(*e));
-    let data = install.as_ref().map(|install| InstallData::new(&install.0, None));
-    for (entity, draws) in &creatures {
-        let (Some(data), Some(draws)) = (&data, draws) else {
-            continue;
-        };
-        let Ok((object, model, creature, placed)) = objects.get(draws.0) else {
-            continue;
-        };
-        if object.kind != ObjectType::Creature {
-            continue;
-        }
-        let Some(g) = crate::transforms::world_transform(&transforms, entity) else {
-            continue;
-        };
-        let height = match model {
-            Some(model) if placed => creature.and_then(|c| c.appearance_height).unwrap_or_else(|| {
-                paragon_core::world::area::apr_base_height(
-                    data,
-                    model.appearance,
-                    paragon_core::world::creature::appearance::gender(creature),
-                )
-            }),
-            _ => 0.0,
-        };
-        let body = body_emitter_at(game_at(&g).core(), Some(height)).glam();
-        // `AnimBaseWield::GetWeapon(3)` (0x006AA690): the model in the main hand's slot, where the figure wields.
-        let main_hand = weapons
-            .of(entity)
-            .and_then(|held| {
-                held.0
-                    .iter()
-                    .find(|h| h.slot == crate::world::level::creature_spawn::MAIN_HAND_SLOT)
-            })
-            .and_then(|h| models.get(h.holder).ok())
-            .map(|m| game_at(m).core());
-        let weapon = weapon_emitter_at(body.core(), main_hand).glam();
-        let state = voices.0.entry(entity).or_default();
-        state.places = Some((body, weapon));
-        state.unregister_ended(&mixer);
-        for v in state.held_by_body() {
-            mixer.set_at(v, body);
-        }
-        for &v in &state.weapon {
-            mixer.set_at(v, weapon);
+    if let Some(install) = install {
+        let data = InstallData::new(&install.0, None);
+        for (&entity, state) in &mut voices.0 {
+            state.unregister_ended(&mixer);
+            if !state.has_active_voices(&mixer) {
+                state.places = None;
+                continue;
+            }
+            let Ok(Some(draws)) = creatures.get(entity) else {
+                continue;
+            };
+            let Ok((object, model, creature, placed)) = objects.get(draws.0) else {
+                continue;
+            };
+            if object.kind != ObjectType::Creature {
+                continue;
+            }
+            let Some(g) = crate::transforms::world_transform(&transforms, entity) else {
+                continue;
+            };
+            let (body, weapon) =
+                compute_emitter_places(entity, game_at(&g), model, creature, placed, &data, &weapons, &models);
+            state.places = Some((body, weapon));
+            for v in state.held_by_body() {
+                mixer.set_at(v, body);
+            }
+            for &v in &state.weapon {
+                mixer.set_at(v, weapon);
+            }
         }
     }
     for ask in asked.read() {

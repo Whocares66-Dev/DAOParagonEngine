@@ -10,24 +10,8 @@ use crate::world::level::{Install, ShownArea};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::ai::movement::creature_stamps::{StampComponents, StampSync, sync_stamps};
-use paragon_core::ai::movement::movement_controller::MovementController;
 use paragon_core::ai::pathfinding::area_grids::AreaGrids;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
-
-type StampController = MovementController<AnimationNodeIndex>;
-
-#[derive(Default)]
-struct StampScratch {
-    sync: StampSync,
-    drawn: Vec<DrawnStamp>,
-}
-
-struct DrawnStamp {
-    drawing: Entity,
-    body: Entity,
-    id: u32,
-    controller: Option<StampController>,
-}
 
 #[derive(SystemParam)]
 pub struct StampFrame<'w, 's> {
@@ -37,14 +21,17 @@ pub struct StampFrame<'w, 's> {
     table: Option<Res<'w, Objects>>,
     ids: Query<'w, 's, &'static ObjectId>,
     bodies: Query<'w, 's, StampComponents>,
-    drawings: Query<'w, 's, (Entity, &'static Draws, Option<&'static mut Walker>)>,
-    scratch: Local<'s, StampScratch>,
+    drawings: Query<'w, 's, (&'static Draws, Option<&'static mut Walker>)>,
+    sync: Local<'s, StampSync>,
+    #[cfg(feature = "remote")]
     cost: Option<ResMut<'w, StampCost>>,
+    #[cfg(feature = "remote")]
     commands: Commands<'w, 's>,
 }
 
 /// What `sync` has cost (nanoseconds over frames, the slowest frame, and the stamps it placed), for the remote's
 /// debugging (`paragon/stamps`): the frame cost of the model.
+#[cfg(any(feature = "remote", test))]
 #[derive(Resource, Default)]
 pub struct StampCost([u64; 4]);
 
@@ -65,8 +52,10 @@ pub fn sync(
         ids,
         bodies,
         mut drawings,
-        mut scratch,
+        mut sync,
+        #[cfg(feature = "remote")]
         cost,
+        #[cfg(feature = "remote")]
         mut commands,
     }: StampFrame,
 ) {
@@ -79,53 +68,58 @@ pub fn sync(
     let Some(grid) = grids.get(area) else {
         return;
     };
+    #[cfg(feature = "remote")]
     let started = std::time::Instant::now();
-    let StampScratch { sync, drawn } = &mut *scratch;
-    drawn.extend(drawings.iter_mut().filter_map(|(drawing, draws, walker)| {
-        let id = ids.get(draws.0).ok()?.0;
-        let body = table.entity(id)?;
-        let controller = walker.map(|mut walker| std::mem::take(&mut walker.bypass_change_detection().controller));
-        Some(DrawnStamp {
-            drawing,
-            body,
-            id,
-            controller,
-        })
-    }));
-    let placed = if !drawn.is_empty() || grid.stamped_creatures().next().is_some() {
-        // Creature stamps do not move the grid revision used by the placeables' ground copy.
-        let grid = grids
-            .get_mut(area)
-            .expect("the grid was found before staging its creatures");
-        let data = InstallData::new(&install.0, None);
-        sync_stamps(
-            sync,
-            grid,
-            &data,
-            drawn
-                .iter_mut()
-                .filter_map(|stamp| Some((stamp.id, bodies.get(stamp.body).ok()?, stamp.controller.as_mut()))),
-        )
+    let has_work = !drawings.is_empty() || grid.stamped_creatures().next().is_some();
+    let placed = if has_work {
+        let mut staged: Vec<(u32, Entity, Option<Mut<'_, Walker>>)> = drawings
+            .iter_mut()
+            .filter_map(|(draws, walker)| {
+                let id = ids.get(draws.0).ok()?.0;
+                let body = table.entity(id)?;
+                Some((id, body, walker))
+            })
+            .collect();
+        if !staged.is_empty() || grid.stamped_creatures().next().is_some() {
+            // Creature stamps do not move the grid revision used by the placeables' ground copy.
+            let grid = grids
+                .get_mut(area)
+                .expect("the grid was found before staging its creatures");
+            let data = InstallData::new(&install.0, None);
+            sync_stamps(
+                &mut sync,
+                grid,
+                &data,
+                staged.iter_mut().filter_map(|(id, body, walker)| {
+                    Some((
+                        *id,
+                        bodies.get(*body).ok()?,
+                        walker.as_mut().map(|w| &mut w.bypass_change_detection().controller),
+                    ))
+                }),
+            )
+        } else {
+            0
+        }
     } else {
         0
     };
-    for stamp in drawn.drain(..) {
-        if let Some(controller) = stamp.controller
-            && let Ok((_, _, Some(mut walker))) = drawings.get_mut(stamp.drawing)
-        {
-            walker.bypass_change_detection().controller = controller;
+    #[cfg(not(feature = "remote"))]
+    let _ = placed;
+    #[cfg(feature = "remote")]
+    {
+        let elapsed = started.elapsed().as_nanos() as u64;
+        if let Some(mut cost) = cost {
+            cost.record(elapsed, placed);
+        } else {
+            let mut cost = StampCost::default();
+            cost.record(elapsed, placed);
+            commands.insert_resource(cost);
         }
-    }
-    let elapsed = started.elapsed().as_nanos() as u64;
-    if let Some(mut cost) = cost {
-        cost.record(elapsed, placed);
-    } else {
-        let mut cost = StampCost::default();
-        cost.record(elapsed, placed);
-        commands.insert_resource(cost);
     }
 }
 
+#[cfg(any(feature = "remote", test))]
 impl StampCost {
     fn record(&mut self, ns: u64, placed: u64) {
         let c = &mut self.0;

@@ -122,7 +122,8 @@ impl InstallIndex {
     }
 
     pub(super) fn text_copy(&self, name: &str) -> Option<&CopyRecord> {
-        let first = self.find(name)?.first()?;
-        matches!(first.unused, Unused::No | Unused::Language).then_some(first)
+        self.find(name)?
+            .iter()
+            .find(|copy| matches!(copy.unused, Unused::No | Unused::Language) && self.readable(copy))
     }
 }

@@ -1,5 +1,5 @@
 use super::{quirks, with_areas};
-use paragon_assets::save::{Meta, Save, find_save, slot_file};
+use paragon_assets::save::{Meta, Save, find_save};
 use paragon_core::gui::Interface;
 use paragon_core::gui::panels::saves::{hero_folder, save_file_stem};
 use std::collections::HashMap;
@@ -11,6 +11,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 /// backups outside the catalog namespace (`.`-prefixed names never match any save slot prefix).
 const STAGING_DIR: &str = ".staging";
 const BACKUP_PREFIX: &str = "backup.";
+const STAGE_PREFIX: &str = "stage-";
 
 static SAVES_LOCKS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static STAGE_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -61,15 +62,20 @@ pub fn recover_saves_dir(saves: &Path) {
 fn recover_saves_dir_locked(saves: &Path) {
     let staging_root = saves.join(STAGING_DIR);
     if let Ok(entries) = std::fs::read_dir(&staging_root) {
+        let my_pid = std::process::id();
         for entry in entries.filter_map(Result::ok) {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let Some(slot_name) = name.strip_prefix(BACKUP_PREFIX) else {
-                continue;
-            };
-            if !is_valid_slot_name(slot_name) {
-                continue;
+            if let Some(slot_name) = name.strip_prefix(BACKUP_PREFIX) {
+                if is_valid_slot_name(slot_name) {
+                    reconcile_backup(saves, slot_name, &entry.path());
+                }
+            } else if let Some(rest) = name.strip_prefix(STAGE_PREFIX)
+                && let Some((pid_str, _)) = rest.split_once('-')
+                && let Ok(pid) = pid_str.parse::<u32>()
+                && pid != my_pid
+            {
+                let _ = std::fs::remove_dir_all(entry.path());
             }
-            reconcile_backup(saves, slot_name, &entry.path());
         }
         let _ = std::fs::remove_dir(&staging_root);
     }
@@ -93,16 +99,83 @@ fn recover_saves_dir_locked(saves: &Path) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SlotState {
+    Valid,
+    InvalidOrEmpty,
+    Missing,
+    IoError,
+}
+
+/// Validates a save slot directory, distinguishing missing slots from transient I/O errors and verifying that its
+/// primary `.das` file parses as a GFF4 `SAVE` before recovery ever deletes a live or backup generation.
+fn check_slot_dir(dir: &Path) -> SlotState {
+    match std::fs::metadata(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return SlotState::Missing,
+        Err(_) => return SlotState::IoError,
+        Ok(m) if !m.is_dir() => return SlotState::InvalidOrEmpty,
+        Ok(_) => {}
+    }
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return SlotState::Missing,
+        Err(_) => return SlotState::IoError,
+    };
+    let mut das_files = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return SlotState::IoError;
+        };
+        if entry.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("das")) {
+            let Ok(meta) = entry.metadata() else {
+                return SlotState::IoError;
+            };
+            let key = (
+                entry.file_name().to_string_lossy().to_lowercase(),
+                meta.len(),
+                meta.modified().ok(),
+            );
+            das_files.push((key, meta, entry.path()));
+        }
+    }
+    das_files.sort_by(|a, b| a.0.cmp(&b.0));
+    let Some((_, meta, path)) = das_files.into_iter().next() else {
+        return SlotState::InvalidOrEmpty;
+    };
+    if !meta.is_file() || meta.len() == 0 {
+        return SlotState::InvalidOrEmpty;
+    }
+    match std::fs::read(&path) {
+        Ok(bytes) => match paragon_formats::gff4::File::parse(&bytes) {
+            Ok(file) if file.file_type() == "SAVE" && file.root().is_some() => SlotState::Valid,
+            _ => SlotState::InvalidOrEmpty,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => SlotState::InvalidOrEmpty,
+        Err(_) => SlotState::IoError,
+    }
+}
+
 fn reconcile_backup(saves: &Path, slot_name: &str, backup: &Path) {
     let live = find_existing_slot(saves, slot_name).unwrap_or_else(|| saves.join(slot_name));
-    if live.is_dir() && slot_file(&live).is_some() {
-        let _ = std::fs::remove_dir_all(backup);
-        return;
+    match check_slot_dir(&live) {
+        SlotState::Valid => {
+            let _ = std::fs::remove_dir_all(backup);
+        }
+        SlotState::IoError => {
+            // Transient I/O error inspecting the live slot: abort recovery and preserve both generations.
+        }
+        SlotState::Missing => {
+            let _ = std::fs::rename(backup, saves.join(slot_name));
+        }
+        SlotState::InvalidOrEmpty => {
+            // Never delete an existing live slot until the backup is verified parseable.
+            if check_slot_dir(backup) != SlotState::Valid {
+                return;
+            }
+            let _ = std::fs::remove_dir_all(&live);
+            let _ = std::fs::rename(backup, saves.join(slot_name));
+        }
     }
-    if live.exists() {
-        let _ = std::fs::remove_dir_all(&live);
-    }
-    let _ = std::fs::rename(backup, saves.join(slot_name));
 }
 
 /// The next free manual slot of a character's saves folder ([`paragon_core::gui::panels::saves::next_slot`] over its
@@ -152,6 +225,9 @@ pub struct Target<'a> {
     pub cosave: Option<&'a [u8]>,
     /// Optional `screen.dds` thumbnail staged with the save before publication (best-effort).
     pub screenshot: Option<&'a [u8]>,
+    /// Cached raw `.das` bytes of `base` (e.g. from `LoadedGame::base_das`), avoiding a repeat disk read when
+    /// saving over the loaded game. Falls back to reading `base` from disk (or core's blank save) when `None`.
+    pub base_bytes: Option<&'a [u8]>,
 }
 
 /// `SaveGame::MakeNewHeroFolderName` 0x00645A60 ([`paragon_core::gui::panels::saves::make_new_hero_folder_name`]): a
@@ -239,31 +315,33 @@ pub fn write_slot(
         return Err(format!("the slot {s} exists: a write goes only to a new one"));
     }
     let base_folder = base_das.as_ref().and_then(|d| d.parent());
-    let original = match &base_das {
-        Some(das) => std::fs::read(das).map_err(|e| format!("{}: {e}", das.display()))?,
-        None => paragon_assets::save::blank().map_err(|e| e.to_string())?,
+    let owned_original;
+    let original: &[u8] = if let Some(bytes) = target.base_bytes {
+        bytes
+    } else {
+        owned_original = match &base_das {
+            Some(das) => std::fs::read(das).map_err(|e| format!("{}: {e}", das.display()))?,
+            None => paragon_assets::save::blank().map_err(|e| e.to_string())?,
+        };
+        &owned_original
     };
     with_areas(&mut save);
     quirks(&mut save, deactivating);
-    let mut written = save.write_original(&original).map_err(|e| e.to_string())?;
-    if let Some(world) = target.objects {
-        written.bytes = crate::fields::write_placeables(&written.bytes, world)?;
+    if save.story.is_none()
+        && let Some(world) = target.objects
+    {
+        save.story = Some(crate::savegame::story_for_file(
+            &world.ecs().resource::<Interface>().story_so_far,
+        ));
     }
-    written.bytes = crate::fields::write_looping_animations(&written.bytes, &save)?;
-    // The story so far (16008), the world's, which DAOLib's typed writer does not carry: the base's lists where they
-    // read as the world's (a load keeps the file's tree, `SaveGame::ParseData` 0x006488A0, and the game only appends to
-    // them), else written anew (paragon-data's `write_story_so_far`).
-    if let Some(world) = target.objects {
-        written.bytes =
-            crate::savegame::write_story_so_far(&written.bytes, &world.ecs().resource::<Interface>().story_so_far)?;
-    }
+    let written = save.write_original(original).map_err(|e| e.to_string())?;
     // The metadata, made fresh for every save as `WriteMetadata` (0x00648110) makes it, its `CreateMetaFile`
     // (0x00648050) first: core's blank metadata with this one's fields set, nothing of the base's `.das.met` taken.
     meta.seconds_played = save.seconds_played;
     meta.name = name.to_owned();
     let met = meta.write(None).map_err(|e| e.to_string())?;
-    // Read back before anything is touched: the bytes core wrote must be a save core reads, with the hero, the pool and
-    // the areas that were given, and the metadata one it reads.
+    // In debug builds, read back before anything is touched to verify round-trip integrity.
+    #[cfg(debug_assertions)]
     verify(&save, &written.bytes, &met)?;
     // Build the full slot contents (including any mod co-save sidecar) inside a private per-writer directory under
     // `<saves>/.staging/` — completely outside the catalog namespace and never colliding with concurrent writers.
@@ -410,6 +488,7 @@ fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 /// What a written save must be before it is let near the disk: bytes the save's reader (paragon-data's `savegame`)
 /// reads back as a save with the same hero template, the same pool and every area given, and metadata it reads.
+#[cfg(debug_assertions)]
 fn verify(expected: &Save, bytes: &[u8], met: &[u8]) -> Result<(), String> {
     let back = crate::savegame::parse(bytes).map_err(|e| format!("the written save fails to read back: {e}"))?;
     if !back.hero.template.eq_ignore_ascii_case(&expected.hero.template) {

@@ -75,6 +75,10 @@ struct HeldCreature {
     capsules: Range<usize>,
 }
 
+/// Conservative bounding-sphere radius (m) around a creature's torso (`feet + Vec3::Y`) used to reject rays that pass
+/// nowhere near the creature before iterating individual bone capsules.
+const CREATURE_PICK_BOUND: f32 = 6.0;
+
 impl HeldShapes {
     /// The creatures whose shapes the segment from `from` to `to` (the game's coordinates) meets under `mask`, each
     /// with how far along the segment its nearest shape is met, nearest first;
@@ -104,6 +108,15 @@ impl HeldShapes {
             .creatures
             .iter()
             .filter_map(|creature| {
+                if !crate::creature::body_shapes::ray_hits_sphere(
+                    origin,
+                    direction,
+                    reach,
+                    creature.feet + Vec3::Y,
+                    CREATURE_PICK_BOUND,
+                ) {
+                    return None;
+                }
                 let id = creature.id;
                 w.get(id)
                     .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature)
@@ -148,26 +161,7 @@ impl BodyCapsules<'_, '_> {
             .ok()
             .and_then(|f| self.shapes.get(f.entity()).ok())
             .into_iter()
-            .flat_map(|s| &s.0)
-            .filter_map(|(node, local, shape)| {
-                let at = self.globals.get(*node).ok()?.affine() * *local;
-                let radius = shape.radius * at.matrix3.y_axis.length();
-                match shape.kind {
-                    paragon_assets::ShapeKind::Capsule => {
-                        let half = shape.height * 0.5;
-                        Some((
-                            at.transform_point3(Vec3::new(0.0, -half, 0.0)),
-                            at.transform_point3(Vec3::new(0.0, half, 0.0)),
-                            radius,
-                        ))
-                    }
-                    paragon_assets::ShapeKind::Sphere => {
-                        let centre = Vec3::from(at.translation);
-                        Some((centre, centre, radius))
-                    }
-                    _ => None,
-                }
-            })
+            .flat_map(|s| s.capsules_iter(&self.globals))
     }
 }
 
@@ -256,6 +250,15 @@ pub(super) fn creature_bodies<'a, B: IntoIterator<Item = (Vec3, Vec3, f32)>>(
         // 0x0070EBF4).
         .filter(move |(e, _, _, v)| **v != Visibility::Hidden && !faded(*e))
         .filter_map(move |(entity, drawn, at, _)| {
+            if !crate::creature::body_shapes::ray_hits_sphere(
+                ray.origin,
+                *ray.direction,
+                f32::MAX,
+                at.translation() + Vec3::Y,
+                CREATURE_PICK_BOUND,
+            ) {
+                return None;
+            }
             let c = active_creature(w, *drawn)?;
             let model = w
                 .ecs()
@@ -279,19 +282,14 @@ pub(super) fn creature_bodies<'a, B: IntoIterator<Item = (Vec3, Vec3, f32)>>(
         .flatten()
 }
 
-/// PhysX surface-entry distance into a posed capsule, including its hemispherical caps (#306, #309).
+/// Analytic surface-entry distance into a posed capsule, including its hemispherical caps (#306, #309).
 /// Uses the same surface distances as the static scene, so merging hits preserves depth order.
 pub(crate) fn body_hit(ray: Ray3d, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
     capsule_hit(ray.origin, *ray.direction, f32::MAX, a, b, radius)
 }
 
 fn capsule_hit(origin: Vec3, direction: Vec3, reach: f32, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
-    paragon_assets::Geometry::Capsule {
-        a: a.to_array(),
-        b: b.to_array(),
-        radius,
-    }
-    .raycast(origin.to_array(), direction.to_array(), reach)
+    crate::creature::body_shapes::ray_capsule(origin, direction, reach, a, b, radius)
 }
 #[cfg(test)]
 mod tests {

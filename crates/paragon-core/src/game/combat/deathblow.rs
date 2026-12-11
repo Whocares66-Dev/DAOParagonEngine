@@ -112,11 +112,12 @@ impl World {
         // Then the safe place (0x00747403-0x00747459): GetSafeLocation within 5 m of the attacker, reachable 0, no
         // creature check; a place found is where it is put (`SetPosition(found, 0)`, a place equal to its own changing
         // nothing, 0x0069555E). With no walk grid (the outer None) or nothing found it stays.
-        let Some(at) = self.place(attacker).map(|o| o.position) else {
+        let Some((at, area)) = self.place(attacker).map(|o| (o.position, o.area)) else {
             return;
         };
         let probe = crate::world::placement::safe_probe(self, tables, attacker, false);
-        if let Some(Some(found)) = tables.snap_location(at, END_SAFE_REACH, None, &probe) {
+        let grid = self.area_grids().get(area);
+        if let Some(Some(found)) = tables.snap_location(grid, at, END_SAFE_REACH, None, &probe) {
             crate::world::placement::set_position(self, tables, attacker, found, false);
         }
     }

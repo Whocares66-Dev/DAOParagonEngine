@@ -262,6 +262,9 @@ impl<'f> Struct<'f> {
         }
         let at = self.file.follow(self.slot(field)?)?;
         let count = self.file.u32(at)? as usize;
+        if count > self.file.bytes.len() {
+            return None;
+        }
         let flags = field.flags & !LIST;
         let stride = self.file.size_of(field.kind, flags)?;
         let first = at.checked_add(4)?;

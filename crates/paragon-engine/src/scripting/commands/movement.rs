@@ -132,7 +132,7 @@ pub(crate) fn carry_out_frame(frame: Option<super::ClientFrame>, mut released: O
                 .carrying
                 .movement_tick(&mut walker.controller, paragon_core::ai::movement::controller_ms(dt))
         {
-            trace_lines.push(format!("{now:.2} s: object {object} waits for a creature in its way"));
+            trace_lines.push_with(|| format!("{now:.2} s: object {object} waits for a creature in its way"));
             let pause = performer.pause;
             if let Some(mut recorded) = rows.of_mut(entity) {
                 transitions

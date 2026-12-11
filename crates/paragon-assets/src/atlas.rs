@@ -2,8 +2,21 @@
 //! rectangle), cut into the pictures the movies name (`MainMenu_I1C.dds`).
 
 use crate::Index;
+use crate::cache::LruCache;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+/// Shared decoded-sheet LRU cache budget across all cloned/fresh [`Atlases`] handles (96 MiB ≈ six 2048×2048 sheets).
+const DECODED_ATLAS_MAX_ENTRIES: usize = 64;
+const DECODED_ATLAS_MAX_BYTES: usize = 96 * 1024 * 1024;
+type DecodedAtlasCache = Arc<Mutex<LruCache<String, Option<Arc<Image>>>>>;
+
+fn new_decoded_cache() -> DecodedAtlasCache {
+    Arc::new(Mutex::new(LruCache::with_budget(
+        DECODED_ATLAS_MAX_ENTRIES,
+        DECODED_ATLAS_MAX_BYTES,
+    )))
+}
 
 /// A picture in 8-bit RGBA, not premultiplied.
 #[derive(Clone, Debug)]
@@ -16,8 +29,23 @@ pub struct Image {
 impl Image {
     /// The picture scaled to `width` by `height` (bilinear).
     pub fn scaled(&self, width: u32, height: u32) -> Self {
-        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
-        let (sw, sh) = (self.width.max(1) as f32, self.height.max(1) as f32);
+        let expected = (self.width as usize)
+            .checked_mul(self.height as usize)
+            .and_then(|px| px.checked_mul(4));
+        if self.width == 0
+            || self.height == 0
+            || width == 0
+            || height == 0
+            || expected.is_none_or(|n| self.rgba.len() < n)
+        {
+            return Self {
+                width,
+                height,
+                rgba: vec![0; (width as usize).saturating_mul(height as usize).saturating_mul(4)],
+            };
+        }
+        let mut rgba = Vec::with_capacity((width as usize).saturating_mul(height as usize).saturating_mul(4));
+        let (sw, sh) = (self.width as f32, self.height as f32);
         let at = |x: u32, y: u32, c: usize| {
             f32::from(self.rgba[((y.min(self.height - 1) * self.width + x.min(self.width - 1)) * 4) as usize + c])
         };
@@ -47,13 +75,15 @@ struct Entry {
 }
 
 /// Every picture of the install's atlases, cut out on demand.
+#[derive(Clone)]
 pub struct Atlases {
     index: Arc<Index>,
     /// Shared by the copies [`Atlases::fresh`] makes: the atlases' lists are read once.
     entries: Arc<HashMap<String, Entry>>,
-    decoded: HashMap<String, Option<Image>>,
+    /// Shared byte-bounded LRU of decoded DDS atlas sheets, preserved across [`Atlases::fresh`] and [`Clone`].
+    decoded: DecodedAtlasCache,
     /// Pictures the host makes while it runs (the portraits), by name: found before any file.
-    registered: Option<Arc<std::sync::Mutex<HashMap<String, Image>>>>,
+    registered: Option<Arc<Mutex<HashMap<String, Image>>>>,
 }
 
 /// The reader of the atlases' sheets (`ScaleformAtlasReader`): the atlas a picture is on, and every picture read so
@@ -215,24 +245,24 @@ impl Atlases {
         Self {
             index,
             entries: Arc::new(reader.entries),
-            decoded: HashMap::new(),
+            decoded: new_decoded_cache(),
             registered: None,
         }
     }
 
-    /// Another over the same lists, read once (issue #93: every movie opened read them all again), with no atlas
-    /// decoded and no pictures registered.
+    /// Another over the same lists and shared decoded-sheet cache, read once (issue #93: every movie opened read them
+    /// all again), with no host pictures registered.
     pub fn fresh(&self) -> Self {
         Self {
             index: self.index.clone(),
             entries: self.entries.clone(),
-            decoded: HashMap::new(),
+            decoded: self.decoded.clone(),
             registered: None,
         }
     }
 
     /// Pictures the host registers by name (`img://portrait_player0.dds` is the one called `portrait_player0`).
-    pub fn with_registered(mut self, registered: Arc<std::sync::Mutex<HashMap<String, Image>>>) -> Self {
+    pub fn with_registered(mut self, registered: Arc<Mutex<HashMap<String, Image>>>) -> Self {
         self.registered = Some(registered);
         self
     }
@@ -329,16 +359,29 @@ impl Atlases {
     /// A picture by the file name a movie gives it, its case exact (the table's key is the sheet's text).
     pub fn image(&mut self, name: &str) -> Option<Image> {
         let entry = self.entries.get(name)?.clone();
-        if !self.decoded.contains_key(&entry.atlas) {
-            let image = self.index.read(&entry.atlas).ok().and_then(|b| decode_dds(&b));
-            self.decoded.insert(entry.atlas.clone(), image);
+        let cached = self.decoded.lock().unwrap().get(&entry.atlas).cloned();
+        let atlas = cached.unwrap_or_else(|| {
+            let decoded = self
+                .index
+                .read(&entry.atlas)
+                .ok()
+                .and_then(|b| decode_dds(&b))
+                .map(Arc::new);
+            let bytes = decoded.as_ref().map_or(0, |img| img.rgba.len());
+            self.decoded
+                .lock()
+                .unwrap()
+                .insert(entry.atlas.clone(), decoded.clone(), bytes);
+            decoded
+        })?;
+        if atlas.width == 0 || atlas.height == 0 {
+            return None;
         }
-        let atlas = self.decoded.get(&entry.atlas)?.as_ref()?;
         let x0 = (entry.rect[0] * atlas.width as f32).round() as u32;
         let y0 = (entry.rect[1] * atlas.height as f32).round() as u32;
         let w = (entry.rect[2] * atlas.width as f32).round() as u32;
         let h = (entry.rect[3] * atlas.height as f32).round() as u32;
-        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        let mut rgba = Vec::with_capacity((w as usize).saturating_mul(h as usize).saturating_mul(4));
         for y in 0..h {
             let row = ((y0 + y).min(atlas.height - 1) * atlas.width + x0) as usize * 4;
             let end = row + (w as usize * 4).min(atlas.rgba.len().saturating_sub(row));
@@ -371,121 +414,13 @@ pub fn load_order(names: impl Iterator<Item = String>) -> Vec<String> {
     ats
 }
 
-fn rgb565(c: u16) -> [u8; 3] {
-    let (r, g, b) = ((c >> 11) & 31, (c >> 5) & 63, c & 31);
-    [
-        ((r * 255 + 15) / 31) as u8,
-        ((g * 255 + 31) / 63) as u8,
-        ((b * 255 + 15) / 31) as u8,
-    ]
-}
-
-/// The colour half of a DXT block: four colours and sixteen two-bit indices; `punch` for DXT1 (a 1-bit alpha).
-fn bc1_block(b: &[u8], punch: bool) -> [[u8; 4]; 16] {
-    let c0 = u16::from_le_bytes([b[0], b[1]]);
-    let c1 = u16::from_le_bytes([b[2], b[3]]);
-    let (p0, p1) = (rgb565(c0), rgb565(c1));
-    let mix = |a: u8, b: u8, wa: u32, wb: u32, d: u32| ((a as u32 * wa + b as u32 * wb) / d) as u8;
-    let mut pal = [[0u8; 4]; 4];
-    pal[0] = [p0[0], p0[1], p0[2], 255];
-    pal[1] = [p1[0], p1[1], p1[2], 255];
-    if c0 > c1 || !punch {
-        for i in 0..3 {
-            pal[2][i] = mix(p0[i], p1[i], 2, 1, 3);
-            pal[3][i] = mix(p0[i], p1[i], 1, 2, 3);
-        }
-        pal[2][3] = 255;
-        pal[3][3] = 255;
-    } else {
-        for i in 0..3 {
-            pal[2][i] = mix(p0[i], p1[i], 1, 1, 2);
-        }
-        pal[2][3] = 255;
-        pal[3] = [0, 0, 0, 0];
-    }
-    let bits = u32::from_le_bytes([b[4], b[5], b[6], b[7]]);
-    let mut out = [[0u8; 4]; 16];
-    for (i, px) in out.iter_mut().enumerate() {
-        *px = pal[((bits >> (2 * i)) & 3) as usize];
-    }
-    out
-}
-
-fn bc3_alpha(b: &[u8]) -> [u8; 16] {
-    let (a0, a1) = (b[0] as u32, b[1] as u32);
-    let mut pal = [0u8; 8];
-    pal[0] = a0 as u8;
-    pal[1] = a1 as u8;
-    if a0 > a1 {
-        for i in 1..7u32 {
-            pal[i as usize + 1] = (((7 - i) * a0 + i * a1) / 7) as u8;
-        }
-    } else {
-        for i in 1..5u32 {
-            pal[i as usize + 1] = (((5 - i) * a0 + i * a1) / 5) as u8;
-        }
-        pal[6] = 0;
-        pal[7] = 255;
-    }
-    let mut bits = 0u64;
-    for (i, v) in b[2..8].iter().enumerate() {
-        bits |= (*v as u64) << (8 * i);
-    }
-    let mut out = [0u8; 16];
-    for (i, o) in out.iter_mut().enumerate() {
-        *o = pal[((bits >> (3 * i)) & 7) as usize];
-    }
-    out
-}
-
-/// A DDS's first level as RGBA: DXT1, DXT3 or DXT5, or uncompressed 32-bit BGRA.
+/// A DDS's first level as RGBA: DXT1, DXT3 or DXT5, or uncompressed 16/24/32-bit formats.
 pub fn decode_dds(d: &[u8]) -> Option<Image> {
-    if d.get(..4)? != b"DDS " {
-        return None;
-    }
-    let h = u32::from_le_bytes(d[12..16].try_into().ok()?);
-    let w = u32::from_le_bytes(d[16..20].try_into().ok()?);
-    let fourcc = &d[84..88];
-    let data = &d[128..];
-    let mut rgba = vec![0u8; (w * h * 4) as usize];
-    match fourcc {
-        b"DXT1" | b"DXT3" | b"DXT5" => {
-            let (stride, colour) = if fourcc == b"DXT1" { (8, 0) } else { (16, 8) };
-            let bw = w.div_ceil(4) as usize;
-            for by in 0..h.div_ceil(4) as usize {
-                for bx in 0..bw {
-                    let block = data.get((by * bw + bx) * stride..(by * bw + bx + 1) * stride)?;
-                    let px = bc1_block(&block[colour..], fourcc == b"DXT1");
-                    let alpha: [u8; 16] = match fourcc {
-                        b"DXT5" => bc3_alpha(&block[..8]),
-                        b"DXT3" => std::array::from_fn(|i| ((block[i / 2] >> (4 * (i % 2))) & 15) * 17),
-                        _ => [255; 16],
-                    };
-                    for i in 0..16 {
-                        let (x, y) = (bx * 4 + i % 4, by * 4 + i / 4);
-                        if x < w as usize && y < h as usize {
-                            let o = (y * w as usize + x) * 4;
-                            rgba[o..o + 3].copy_from_slice(&px[i][..3]);
-                            rgba[o + 3] = if fourcc == b"DXT1" { px[i][3] } else { alpha[i] };
-                        }
-                    }
-                }
-            }
-        }
-        _ => {
-            let bits = u32::from_le_bytes(d[88..92].try_into().ok()?);
-            if bits != 32 {
-                return None;
-            }
-            for (o, p) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(data.as_chunks::<4>().0) {
-                *o = [p[2], p[1], p[0], p[3]];
-            }
-        }
-    }
+    let img = paragon_formats::dds::decode(d, 0)?;
     Some(Image {
-        width: w,
-        height: h,
-        rgba,
+        width: img.width,
+        height: img.height,
+        rgba: img.rgba,
     })
 }
 
@@ -542,8 +477,8 @@ mod tests {
         let mut atlases = Atlases {
             index: Arc::new(index),
             entries: Arc::default(),
-            decoded: HashMap::new(),
-            registered: Some(Arc::new(std::sync::Mutex::new(reg))),
+            decoded: new_decoded_cache(),
+            registered: Some(Arc::new(Mutex::new(reg))),
         };
         let (img, stage) = atlases
             .picture_for_stage("portrait_player0.dds?Width=76&Height=76", Some((146, 146)))
@@ -838,6 +773,69 @@ mod tests {
         let virt_img = atlases.image("VirtIcon.dds").expect("mod virtual atlas entry");
         assert_eq!(virt_img.rgba, vec![0x33, 0x22, 0x11, 0xff]);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn decode_dds_rejects_truncated_and_zero_sized_and_scaled_handles_zero() {
+        assert!(decode_dds(b"DDS ").is_none());
+        assert!(decode_dds(b"DDS \x00\x00\x00\x00short").is_none());
+
+        let mut zero_dim = vec![0u8; 128];
+        zero_dim[0..4].copy_from_slice(b"DDS ");
+        zero_dim[88..92].copy_from_slice(&32u32.to_le_bytes());
+        assert!(decode_dds(&zero_dim).is_none());
+
+        let mut huge_dim = vec![0u8; 128];
+        huge_dim[0..4].copy_from_slice(b"DDS ");
+        huge_dim[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+        huge_dim[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+        huge_dim[88..92].copy_from_slice(&32u32.to_le_bytes());
+        assert!(decode_dds(&huge_dim).is_none());
+
+        let empty = Image {
+            width: 0,
+            height: 0,
+            rgba: Vec::new(),
+        };
+        let scaled = empty.scaled(4, 4);
+        assert_eq!((scaled.width, scaled.height, scaled.rgba.len()), (4, 4, 64));
+        let to_zero = Image {
+            width: 2,
+            height: 2,
+            rgba: vec![255; 16],
+        }
+        .scaled(0, 4);
+        assert_eq!((to_zero.width, to_zero.height, to_zero.rgba.len()), (0, 4, 0));
+    }
+
+    #[test]
+    fn fresh_shares_decoded_sheet_cache() {
+        let dir = std::env::temp_dir().join(format!("paragon_assets_atlas_share_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let game = dir.join("game");
+        std::fs::create_dir_all(game.join("packages/core/data")).unwrap();
+
+        let mut dds = vec![0u8; 128 + 4];
+        dds[0..4].copy_from_slice(b"DDS ");
+        dds[12..16].copy_from_slice(&1u32.to_le_bytes());
+        dds[16..20].copy_from_slice(&1u32.to_le_bytes());
+        dds[88..92].copy_from_slice(&32u32.to_le_bytes());
+        dds[128..132].copy_from_slice(&[0x10, 0x20, 0x30, 0xff]);
+        let index = Arc::new(crate::Index::build(&game, None, None).expect("empty index"));
+        index.add_virtual_file("mod", "atl_shared_sheet.dds", dds);
+        index.add_virtual_file(
+            "mod",
+            "atl_shared_sheet_dat.xml",
+            br#"<Atlas><AtlasTexture Name="atl_shared_sheet.dds"/><SourceTexture Name="Icon.dds" OffsetAndScale="0 0 1 1"/></Atlas>"#.to_vec(),
+        );
+
+        let mut first = Atlases::new(index);
+        let mut second = first.fresh();
+        assert_eq!(first.image("Icon.dds").unwrap().rgba, vec![0x30, 0x20, 0x10, 0xff]);
+        assert!(Arc::ptr_eq(&first.decoded, &second.decoded));
+        assert_eq!(second.decoded.lock().unwrap().len(), 1);
+        assert_eq!(second.image("Icon.dds").unwrap().rgba, vec![0x30, 0x20, 0x10, 0xff]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

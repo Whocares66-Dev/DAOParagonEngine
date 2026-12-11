@@ -353,7 +353,7 @@ impl Machine {
                     .stack
                     .get(self.stack.len().saturating_sub(cells))
                     .ok_or("an array store past the stack")?;
-                match &self.stack[at] {
+                match self.stack.get(at).ok_or("array slot past the stack")? {
                     // The array store 0x00A2EC20 (DAOLib dev/NCS.md): an index above 1024 fails the run (above,
                     // 0x00A2EC7A); a value whose type is not the array's element type (the tag mapped by 0x00A2D010,
                     // compared at 0x00A2ECA8, the mismatch jumping to 0x00A2EE30) is not stored and the store still
@@ -391,7 +391,7 @@ impl Machine {
                 // (0x00A2F840) pushes the type's default first (lib-agent-2's reading): the scripts
                 // take `GetNearestObjectByTag(...)[0]` and test it with IsObjectValid
                 // (cir000ip_fade_jump, on a portal with no waypoint of its tag).
-                let element = match &self.stack[at] {
+                let element = match self.stack.get(at).ok_or("array slot past the stack")? {
                     Value::Array(tag, elements) => elements
                         .get(index)
                         .or_else(|| element_kind(*tag).map(Kind::default_value)),

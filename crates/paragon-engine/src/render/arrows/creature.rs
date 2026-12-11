@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use paragon_core::game::effects::projectiles::Projectile;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object::{Object, ObjectType};
-use paragon_core::world::state::object_table::Objects;
+use paragon_core::world::state::object_table::{ObjectId, Objects};
 use paragon_data::tables::Tables;
 
 /// An arrow drawn: whose it is, and whether it has arrived (`Landed` then runs it).
@@ -58,7 +58,7 @@ fn along(heading: Vec3) -> Quat {
 pub(super) fn draw_arrows(
     mut commands: Commands,
     mut seen: MessageReader<ArrowSeen>,
-    projectiles: Query<(&Projectile, &Place)>,
+    projectiles: Query<(&ObjectId, &Projectile, &Place)>,
     owners: Query<&Object>,
     table: Res<Objects>,
     install: Res<Install>,
@@ -252,12 +252,11 @@ pub(super) fn draw_arrows(
 /// The frame of each projectile a creature owns, as its world object stands: held at its owner's hand, or in flight.
 fn creatures_projectiles<'a>(
     table: &'a Objects,
-    projectiles: &'a Query<(&Projectile, &Place)>,
+    projectiles: &'a Query<(&ObjectId, &Projectile, &Place)>,
     owners: &'a Query<&Object>,
 ) -> impl Iterator<Item = ArrowSeen> + 'a {
     use paragon_core::game::effects::projectiles::{Phase, attach_to_hold_node};
-    table.iter().filter_map(|(id, entity)| {
-        let (p, place) = projectiles.get(entity).ok()?;
+    projectiles.iter().filter_map(|(&ObjectId(id), p, place)| {
         if owners.get(table.entity(p.owner)?).ok()?.kind != ObjectType::Creature {
             return None;
         }

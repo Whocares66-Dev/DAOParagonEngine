@@ -53,11 +53,12 @@ mod walking;
 pub use clock::{PhysicsClockPlugin, PhysicsStep};
 pub use placeables::blocks_sight;
 #[cfg(test)]
-pub(crate) use placeables::{KinematicNode, TestPropShape, TestPropShapeKind};
-pub(crate) use placeables::{kinematic_shapes, model_shapes, placeable_shapes, shapes_now};
+pub(crate) use placeables::{KinematicNode, TestPropShape, TestPropShapeKind, shapes_now};
+pub(crate) use placeables::{kinematic_shapes, model_shapes, placeable_shapes};
 pub(crate) use queries::{CURSOR_HITS, PlaceableContact};
-pub use queries::{CURSOR_MASK, SIGHT_MASK, controller_geometry};
+pub use queries::{CURSOR_MASK, SIGHT_MASK};
 pub(crate) use rooms::RoomLookup;
+pub(crate) use scene::clear_current;
 pub use scene::{Ground, GroundScene, attach_to_physics_scene, current, walk_scene};
 
 #[cfg(test)]

@@ -387,7 +387,7 @@ impl SoundBank {
             let line = resolve_voice_template(asked, |template| {
                 let event = &fev.events[fev.position(template)?].event;
                 match &event.property(ALL_LINES_LIST)?.value {
-                    fev::PropertyValue::Text(list) => Some(list.clone()),
+                    fev::PropertyValue::Text(list) => Some(list.as_str()),
                     fev::PropertyValue::Integer(_) | fev::PropertyValue::Float(_) => None,
                 }
             })?;

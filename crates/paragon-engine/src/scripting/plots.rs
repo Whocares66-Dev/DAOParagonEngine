@@ -3,35 +3,41 @@
 //! read and set through core's rules with the app's scripts.
 
 use paragon_core::world::plots::saves::load_plot_resources;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use super::ScriptCache;
 use bevy::log::{info, warn};
 use paragon_core::world::plots::plot::PlotFile;
 
-/// The install's plot files, read on the first world made.
-fn plot_files(install: &paragon_assets::Index) -> &'static [PlotFile] {
-    static FILES: OnceLock<Vec<PlotFile>> = OnceLock::new();
-    FILES.get_or_init(|| match paragon_data::plot_files::read_plot_files(install) {
-        Ok(read) => {
-            for (name, error) in &read.unreadable {
-                // The enciphered add-ins' copies are listed but cannot be read; anything else is worth a warning.
-                if !error.contains("readable") {
-                    warn!("{name}: {error}");
+#[derive(Default)]
+struct CachedPlots(OnceLock<Arc<[PlotFile]>>);
+
+/// The install's plot files, cached per install so runtime mod override reloads (`Index::clear_kept`) invalidate it.
+fn plot_files(install: &paragon_assets::Index) -> Arc<[PlotFile]> {
+    let cached = install.kept(CachedPlots::default);
+    cached
+        .0
+        .get_or_init(|| match paragon_data::plot_files::read_plot_files(install) {
+            Ok(read) => {
+                for (name, error) in &read.unreadable {
+                    // The enciphered add-ins' copies are listed but cannot be read; anything else is worth a warning.
+                    if !error.contains("readable") {
+                        warn!("{name}: {error}");
+                    }
                 }
+                info!(
+                    "plots: {} read, {} not readable",
+                    read.files.len(),
+                    read.unreadable.len()
+                );
+                read.files.into()
             }
-            info!(
-                "plots: {} read, {} not readable",
-                read.files.len(),
-                read.unreadable.len()
-            );
-            read.files
-        }
-        Err(e) => {
-            warn!("plots: {e}");
-            Vec::new()
-        }
-    })
+            Err(e) => {
+                warn!("plots: {e}");
+                Arc::from(Vec::new())
+            }
+        })
+        .clone()
 }
 
 /// A new world's journal and plots (`load_plot_resources`): the codex's sections, every plot entered with

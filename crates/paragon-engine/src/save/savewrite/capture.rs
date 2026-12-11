@@ -23,6 +23,12 @@ pub(super) fn loaded_name(world: &World) -> Option<&str> {
         .map(|l| l.name.as_str())
 }
 
+pub(super) fn loaded_base_bytes(world: &World) -> Option<&[u8]> {
+    world
+        .get_resource::<crate::save::savegame::LoadedGame>()
+        .and_then(|l| l.base_das.as_deref())
+}
+
 /// The running game's assigned hero folder name, if any: `HeroFolder` once assigned (by saving or hero import),
 /// else derived from `LoadedGame.name`, else `None` for a new unsaved game.
 pub fn current_hero_folder(world: &World) -> Option<String> {
@@ -99,6 +105,7 @@ fn save_own_slot_inner(
         objects: Some(script),
         cosave: cosave.as_deref().map(str::as_bytes),
         screenshot,
+        base_bytes: loaded_base_bytes(world),
     };
     let made = write_slot(save, loaded_base(world), slot, name, &deactivating, meta, &target)?;
     let load_name = format!("own:{}/{}", made.character, made.slot);

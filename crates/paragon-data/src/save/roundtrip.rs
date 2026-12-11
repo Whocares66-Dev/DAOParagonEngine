@@ -254,12 +254,9 @@ fn captured(name: &str) -> Option<(Save, Vec<u8>, World)> {
     Some((again, original, world))
 }
 
-/// The capture written over `base` as a save's write writes it (savewrite.rs's `write_slot`): DAOLib's typed writer,
-/// then each placeable's own struct by its class, then the world's story so far.
-fn written(again: &Save, world: &World, base: &[u8]) -> Vec<u8> {
-    let typed = again.write_original(base).expect("written");
-    let placed = crate::fields::write_placeables(&typed.bytes, world).expect("the placeables written");
-    crate::savegame::write_story_so_far(&placed, &world.interface().story_so_far).expect("the story written")
+/// The capture written over `base` as a save's write writes it (savewrite.rs's `write_slot`) in a single pass.
+fn written(again: &Save, _world: &World, base: &[u8]) -> Vec<u8> {
+    again.write_original(base).expect("written").bytes
 }
 
 fn report(before: &Save, after: &Save) -> BTreeMap<String, (usize, String)> {

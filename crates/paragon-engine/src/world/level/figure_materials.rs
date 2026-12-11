@@ -10,7 +10,7 @@ use crate::world::level::lights::{FigureLightRole, LevelLamp, ObjectLighting};
 use crate::world::level::loader::Loader;
 use crate::world::level::material_object::MaterialObject;
 use crate::world::level::model_tree::{MorphNodeParameters, MorphValue};
-use crate::world::level::pictures::Bake;
+use crate::world::level::pictures::FaceBake;
 use crate::world::level::surface_materials::sun_uniforms;
 use bevy::prelude::*;
 use std::borrow::Cow;
@@ -32,13 +32,6 @@ fn vector_array<const N: usize>(text: &str) -> Option<[Vec4; N]> {
         *vector = Vec4::new(values.next()?, values.next()?, values.next()?, values.next()?);
     }
     Some(vectors)
-}
-
-/// Character tint uniforms remain in authored sRGB space because DAO's tint shaders
-/// (`Ch1ArmTnt`, `Ch1MulTnt`, `Ch1`, `Eye`, `Hair`) composite with mask weights (and `.tnt`
-/// entries > 1.0 like `T3_ARM_HID.tnt`) in sRGB before decoding the final albedo once into linear HDR.
-pub(super) fn tint_mask_uniforms(tint: [Vec4; 10]) -> [Vec4; 10] {
-    tint
 }
 
 pub(super) fn set_character_lamps(params: &mut DaoCharacterParams, lamps: &[LevelLamp], lighting: &ObjectLighting) {
@@ -72,6 +65,7 @@ impl Loader<'_> {
     /// the area's sun and fog, the object's parameters over Character.mat's defaults.
     pub(super) fn character_material(
         &mut self,
+        _key: &str,
         object: &MaterialObject,
         lighting: &ObjectLighting,
     ) -> Handle<DaoCharacter> {
@@ -88,6 +82,7 @@ impl Loader<'_> {
         } else {
             defaults.black.clone()
         };
+        let face_maps = FaceMaps::none(defaults);
         let mut params = self.character_params(object, lighting);
         // Cloth.mat (Cloth1.psh) and Weapon.mat (Weapon1.psh): the heraldry map (smpHeraldry, Default_Black) in the
         // noise slot, which only hair reads besides. Weapon.mat's (SM3 Weapon1.psh pass) is `mml_tHeraldryMap` Default
@@ -106,7 +101,7 @@ impl Loader<'_> {
                 .get("mml_vtintmaskcolours")
                 .and_then(|v| vector_array(v))
         {
-            params.tint_mask = tint_mask_uniforms(tint);
+            params.tint_mask = tint;
         }
         let reflection = self.probe_cube(lighting);
         self.add_character(
@@ -121,7 +116,7 @@ impl Loader<'_> {
                 reflection,
                 emissive,
             },
-            FaceMaps::none(defaults),
+            face_maps,
         )
     }
 
@@ -179,7 +174,7 @@ impl Loader<'_> {
                 .get("mml_vtintmaskcolours")
                 .and_then(|v| vector_array(v))
         }) {
-            params.tint_mask = tint_mask_uniforms(tint);
+            params.tint_mask = tint;
         }
         let defaults = self.defaults;
         let mut texture = |slot: &str, fallback: &Handle<Image>| {
@@ -362,7 +357,7 @@ impl Loader<'_> {
                 return Some(self.eye_material_with(object, own_texture, Some(look.tint), lighting));
             }
             "face.mat" => {
-                let kind = Bake::Face {
+                let kind = FaceBake {
                     diffuse: wanted("mml_tdiffuse")?,
                     mask: wanted("mml_ttintmask")?,
                     age: wanted("mml_tagediffusemap"),
@@ -464,7 +459,7 @@ impl Loader<'_> {
                 // HairAlpha.mat's LOD2 and LOD3: Hair2.psh in one pass by Character.sta, opaque and untested.
                 params.variant.x = f32::from(paragon_core::rendering::material_instance::HAIR2_VARIANT);
             }
-            params.tint_mask = tint_mask_uniforms(look.tint);
+            params.tint_mask = look.tint;
             if let Some(hair) = object.parameters.get("mml_vhairparameters").and_then(|v| vector(v)) {
                 params.hair = hair;
             }

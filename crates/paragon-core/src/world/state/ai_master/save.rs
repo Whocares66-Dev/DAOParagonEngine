@@ -124,7 +124,7 @@ impl World {
             if SAVED_PLAIN_EVENTS.contains(&record.id) {
                 if self.restore_plain_event(record.id, record.caller, record.target, at) {
                     kept += 1;
-                    if let Some(last) = self.event_queue_mut().0.last_mut() {
+                    if let Some(last) = self.event_queue_mut().0.back_mut() {
                         last.3 = off;
                     }
                 }
@@ -145,7 +145,7 @@ impl World {
             }
             // The record's caller (field 0x40F9, which `CAIEvent::ReadBaseFromSave` 0x0079BF60 reads into the
             // node's +0xC for every id), and its day where its milliseconds are outside a day.
-            if let Some(last) = self.event_queue_mut().0.last_mut() {
+            if let Some(last) = self.event_queue_mut().0.back_mut() {
                 (last.2, last.3) = (record.caller, off);
             }
             kept += 1;

@@ -8,34 +8,35 @@ fn kinematic_bindings_follow_late_props_renamed_nodes_and_replaced_scenes() {
     const OWNER: u32 = 7;
     const PROP: u32 = 0;
     fn register(ground: &Ground) {
-        ground.0.props.lock().unwrap().insert(
-            PROP,
-            Prop {
-                owner: OWNER,
-                blocks_sight: false,
-                placed: Affine3A::IDENTITY,
-                shapes: vec![PropShape {
-                    follows: Some("doorlow".to_owned()),
-                    node: Affine3A::IDENTITY,
-                    local: Affine3A::IDENTITY,
-                    kind: PropShapeKind::Box {
-                        half_extents: Vec3::ONE,
-                        box_index: 0,
-                    },
-                    own: 4,
-                    velocity: Vec3::ZERO,
-                }],
-                written: None,
-                on: true,
-                kinematic: Some(Arc::new([KinematicNode {
-                    actor: "DoorLow".to_owned(),
-                    key: "doorlow".to_owned(),
-                }])),
-            },
-        );
+        let mut prop = Prop {
+            owner: OWNER,
+            blocks_sight: false,
+            placed: Pose::default(),
+            shapes: vec![PropShape::new(
+                Pose::default(),
+                Some("doorlow".to_owned()),
+                Pose::default(),
+                Pose::default(),
+                PropShapeKind::Box {
+                    half_extents: Vec3::ONE,
+                    box_index: 0,
+                },
+                4,
+                Vec3::ZERO,
+            )],
+            world_aabb: Aabb::EMPTY,
+            written: None,
+            on: true,
+            kinematic: Some(Arc::new([KinematicNode {
+                actor: "DoorLow".to_owned(),
+                key: "doorlow".to_owned(),
+            }])),
+        };
+        prop.refresh_bounds();
+        ground.0.props.lock().unwrap().insert(PROP, prop);
     }
     fn offset(ground: &Ground) -> Vec3 {
-        ground.0.props.lock().unwrap()[&PROP].shapes[0].node.translation.into()
+        Vec3::from_array(ground.0.props.lock().unwrap()[&PROP].shapes[0].node.translation)
     }
 
     let ground = Ground::empty();

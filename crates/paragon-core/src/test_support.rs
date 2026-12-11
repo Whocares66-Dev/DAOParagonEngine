@@ -613,11 +613,17 @@ macro_rules! collision_answers {
         fn attack_line_of_sight(&self, _: Vec3, _: Vec3, _: u32, _: Vec3, _: u32) -> Option<bool> {
             self$(.$at)?.attack_line_of_sight
         }
-        fn location_safe(&self, _: Vec3, _: &crate::world::placement::SafeProbe) -> Option<bool> {
+        fn location_safe(
+            &self,
+            _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
+            _: Vec3,
+            _: &crate::world::placement::SafeProbe,
+        ) -> Option<bool> {
             self$(.$at)?.location_safe
         }
         fn walk_straight(
             &self,
+            _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
             _: Vec3,
             _: Vec3,
             _: crate::ai::pathfinding::area_grids::PathfinderMover,
@@ -626,6 +632,7 @@ macro_rules! collision_answers {
         }
         fn snap_location(
             &self,
+            _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
             _: Vec3,
             _: f32,
             _: Option<crate::math::Vec2>,
@@ -635,6 +642,7 @@ macro_rules! collision_answers {
         }
         fn safe_location(
             &self,
+            _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
             _: Vec3,
             _: f32,
             _: &crate::world::placement::SafeProbe,

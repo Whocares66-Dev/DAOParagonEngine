@@ -2,6 +2,7 @@
 
 use super::InstanceReactions;
 use crate::math::Vec3;
+use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::objects::sound::Sound;
 use crate::world::state::activity::Activity;
@@ -250,7 +251,7 @@ pub fn add_store(
     vars: impl FnOnce(&mut Locals),
     template_fields: impl FnOnce(&mut dyn FnMut(&dyn Source)),
 ) -> Option<u32> {
-    let id = world.add_as(None, ObjectType::Store, tag, template, area_object, at);
+    let id = world.add_as(None, ObjectType::Store, tag, template, OBJECT_INVALID, at);
     let Some(tt) = template_locals else {
         // Never in the area and nothing made of it yet: it leaves no trace but its spent id, which the pool's cursor
         // keeps.
@@ -258,6 +259,7 @@ pub fn add_store(
         return None;
     };
     template_fields(&mut |s| crate::world::state::object::saved::read_fields(world, id, s));
+    world.put_in_area(id, area_object);
     world.activity_mut(id)?.active = active;
     let s = world.script_state_mut(id)?;
     s.script = tt.script;

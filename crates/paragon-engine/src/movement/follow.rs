@@ -242,9 +242,10 @@ fn party_after_talk(
             .as_deref()
             .and_then(crate::movement::ground::Ground::walk)
             .cloned();
-        let grid = crate::movement::walk::current();
         commands.queue(move |world: &mut World| {
-            let ground = |spot, toward| free_toward(grid.as_deref()?, spot, toward);
+            let ground = |grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>, spot, toward| {
+                free_toward(grid?, spot, toward)
+            };
             // IsStillPerceived asks the rooms' view and the eye-to-eye ray alone.
             let view = |w: &ScriptWorld, a, b| level.as_ref().is_none_or(|g| g.views(w, a, b));
             let ray = |w: &ScriptWorld, a, b| level.as_ref().is_none_or(|g| g.sees(w, a, b));
@@ -336,10 +337,8 @@ fn follow_party(
     }
     let seconds = scene.time.delta_secs();
     commands.queue(move |world: &mut World| {
-        let grid = std::cell::OnceCell::new();
-        let ground = |spot, toward| {
-            let grid = grid.get_or_init(crate::movement::walk::current);
-            free_toward(grid.as_deref()?, spot, toward)
+        let ground = |grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>, spot, toward| {
+            free_toward(grid?, spot, toward)
         };
         rules::with_game(world, |f| {
             paragon_core::game::party::follow::party_follow(&mut f.game, seconds, Some(&ground));

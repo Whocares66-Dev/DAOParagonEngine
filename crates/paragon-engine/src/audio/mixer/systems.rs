@@ -153,6 +153,7 @@ pub(super) fn drive(
         ..
     } = &mut *mixer;
     for (&id, entry) in voices.iter_mut() {
+        let mut step_dt = dt;
         if let State::Loading(task) = &mut entry.state {
             let Some(done) = block_on(future::poll_once(task)) else {
                 continue;
@@ -161,9 +162,12 @@ pub(super) fn drive(
                 ended.push(id);
                 continue;
             }
+            // Apply initial gain, pause, and routing on the spawn frame without advancing `age` or expiring short
+            // sounds before the backend plays them.
+            step_dt = 0.0;
         }
         if let Some(entity) = entry.step_live(
-            dt,
+            step_dt,
             &listener,
             &volumes,
             ducks,

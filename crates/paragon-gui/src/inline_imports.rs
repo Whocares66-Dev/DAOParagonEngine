@@ -85,23 +85,31 @@ fn inline_depth(swf_bytes: &[u8], load: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
                 let mut remaining_imports = Vec::new();
                 let mut exports_to_add = Vec::new();
 
-                // Pre-register every requested root so transitive references between two imported symbols share `asset.id`.
+                // Verify every transitive dependency exists in `lib.emitted` or `lib.defs` before mutating `lib.id_map`
+                // or removing the import; unsupported character tags (e.g. `DefineSound`) stay in `remaining_imports`.
+                let mut plans = Vec::with_capacity(imports.len());
                 for asset in &imports {
                     let key = asset.name.to_str_lossy(swf::UTF_8).to_ascii_lowercase();
-                    if let Some(&src_root) = lib.exports.get(&key) {
-                        lib.id_map.entry(src_root).or_insert(asset.id);
+                    let plan = lib.exports.get(&key).copied().and_then(|src_root| {
+                        let mut order = Vec::new();
+                        let mut visiting = HashSet::new();
+                        lib.collect_postorder(src_root, &mut visiting, &mut order);
+                        let complete = order
+                            .iter()
+                            .all(|id| lib.emitted.contains(id) || lib.defs.contains_key(id));
+                        complete.then_some((src_root, order))
+                    });
+                    if let Some((src_root, _)) = &plan {
+                        lib.id_map.entry(*src_root).or_insert(asset.id);
                     }
+                    plans.push((key, plan));
                 }
 
-                for asset in imports {
-                    let key = asset.name.to_str_lossy(swf::UTF_8).to_ascii_lowercase();
-                    let Some(&src_root) = lib.exports.get(&key) else {
+                for (asset, (key, plan)) in imports.into_iter().zip(plans) {
+                    let Some((src_root, order)) = plan else {
                         remaining_imports.push(asset);
                         continue;
                     };
-                    let mut order = Vec::new();
-                    let mut visiting = HashSet::new();
-                    lib.collect_postorder(src_root, &mut visiting, &mut order);
                     for src_id in order {
                         if !lib.emitted.insert(src_id) {
                             continue;
@@ -551,5 +559,58 @@ mod tests {
         assert_eq!(sprite_ids.len(), 2);
         assert!(sprite_ids.contains(&3));
         assert!(parsed.tags.iter().any(|t| matches!(t, Tag::DoInitAction { id: 3, .. })));
+    }
+
+    #[test]
+    fn preserves_import_for_unsupported_exported_define_sound() {
+        let lib_tags = vec![
+            Tag::DefineSound(swf::Sound {
+                id: 10,
+                format: swf::SoundFormat {
+                    compression: swf::AudioCompression::Uncompressed,
+                    sample_rate: 44100,
+                    is_16_bit: true,
+                    is_stereo: false,
+                },
+                num_samples: 1,
+                data: &[0, 0],
+            }),
+            Tag::ExportAssets(vec![ExportedAsset {
+                id: 10,
+                name: SwfStr::from_utf8_str("click_sfx"),
+            }]),
+            Tag::ShowFrame,
+        ];
+        let lib_bytes = build_swf(&lib_tags);
+
+        let mod_tags = vec![
+            Tag::ImportAssets {
+                url: SwfStr::from_utf8_str("sounds.swf"),
+                imports: vec![ExportedAsset {
+                    id: 5,
+                    name: SwfStr::from_utf8_str("click_sfx"),
+                }],
+            },
+            Tag::ShowFrame,
+        ];
+        let mod_bytes = build_swf(&mod_tags);
+
+        let inlined = inline_imported_assets(&mod_bytes, &mut |url| (url == "sounds.swf").then(|| lib_bytes.clone()));
+        let buf = swf::decompress_swf(inlined.as_slice()).expect("decompress");
+        let parsed = swf::parse_swf(&buf).expect("parse");
+
+        // The unsupported DefineSound must remain in ImportAssets and not emit an ExportAssets to an undefined ID.
+        let remaining = parsed.tags.iter().find_map(|t| match t {
+            Tag::ImportAssets { imports, .. } => Some(imports),
+            _ => None,
+        });
+        let remaining = remaining.expect("expected ImportAssets to remain");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, 5);
+        assert_eq!(remaining[0].name.to_str_lossy(swf::UTF_8), "click_sfx");
+        assert!(
+            !parsed.tags.iter().any(|t| matches!(t, Tag::ExportAssets(_))),
+            "must not emit ExportAssets for an unemittable character"
+        );
     }
 }

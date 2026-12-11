@@ -11,9 +11,11 @@ use super::{DirectoryData, DirectoryRead, KeptDirectory};
 /// Binary archive directory cache magic and format version.
 /// Version 2 stores mtime as nanoseconds since `UNIX_EPOCH` (distinguishing it from DAOLib C++'s version 1
 /// which used MSVC `file_time_type` ticks).
-/// Version 3 additionally persists ERF V2.2 `module_id` and `password_digest` on each archive header.
+/// Version 3 additionally persisted ERF V2.2 `module_id` and `password_digest` on each archive header.
+/// Version 4 additionally stores `(name, offset, packed, size)` per archive entry so reopening an archive requires
+/// no directory re-parse (for both plain and encrypted V2.2 archives).
 const CACHE_MAGIC: &[u8; 8] = b"DAOLIBAC";
-const CACHE_VERSION: u32 = 3;
+const CACHE_VERSION: u32 = 4;
 pub(super) const CACHE_FILE: &str = "archives.bin";
 
 pub(super) fn load_kept(folder: &Path) -> HashMap<String, KeptDirectory> {
@@ -60,8 +62,10 @@ pub(super) fn keep_directories(folder: &Path, reads: &[DirectoryRead], kept_befo
         bytes.extend_from_slice(&header.module_id.to_le_bytes());
         bytes.extend_from_slice(&header.password_digest);
         bytes.extend_from_slice(&(directory.files.len() as u32).to_le_bytes());
-        for (name, size) in &directory.files {
+        for (name, offset, packed, size) in &directory.files {
             write_str(&mut bytes, name);
+            bytes.extend_from_slice(&offset.to_le_bytes());
+            bytes.extend_from_slice(&packed.to_le_bytes());
             bytes.extend_from_slice(&size.to_le_bytes());
         }
     }
@@ -113,14 +117,8 @@ fn read_kept(bytes: &[u8]) -> Option<HashMap<String, KeptDirectory>> {
             1 => erf::Version::V22,
             _ => return None,
         };
-        if file_count > (bytes.len() - at) / 8 {
+        if file_count > (bytes.len() - at) / 16 {
             return None;
-        }
-        let mut files = Vec::with_capacity(file_count);
-        for _ in 0..file_count {
-            let name = read_str(bytes, &mut at)?;
-            let fsize = read_u32(bytes, &mut at)?;
-            files.push((name, fsize));
         }
         let header = erf::Header {
             version,
@@ -129,6 +127,22 @@ fn read_kept(bytes: &[u8]) -> Option<HashMap<String, KeptDirectory>> {
             module_id,
             password_digest,
         };
+        let readable = header.readable();
+        let mut files = Vec::with_capacity(file_count);
+        for _ in 0..file_count {
+            let name = read_str(bytes, &mut at)?;
+            let offset = read_u32(bytes, &mut at)?;
+            let packed = read_u32(bytes, &mut at)?;
+            let fsize = read_u32(bytes, &mut at)?;
+            let stored_len = if readable { fsize } else { packed };
+            if u64::from(offset)
+                .checked_add(u64::from(stored_len))
+                .is_none_or(|end| end > size)
+            {
+                return None;
+            }
+            files.push((name, offset, packed, fsize));
+        }
         dirs.insert(
             path,
             KeptDirectory {

@@ -132,6 +132,22 @@ impl Ground {
         dt: f32,
     ) -> controller::Stepped {
         let normal = self.ground_height(feet).map_or([0.0, 0.0, 1.0], |h| h.normal);
+        self.controller_step_with_normal(feet, to, capsule, others, slide, normal, dt)
+    }
+
+    /// Same as [`Self::controller_step`] using a ground normal already sampled at `feet` (avoiding a duplicate
+    /// `ground_height` raycast when `walk` has already sampled the ground normal).
+    #[allow(clippy::too_many_arguments)]
+    pub fn controller_step_with_normal(
+        &self,
+        feet: [f32; 3],
+        to: [f32; 2],
+        capsule: paragon_core::world::placement::Controller,
+        others: &[(CoreVec3, paragon_core::world::placement::Controller)],
+        slide: &mut controller::Slide,
+        normal: [f32; 3],
+        dt: f32,
+    ) -> controller::Stepped {
         let way = controller::displacement(
             CoreVec3::from_array(feet),
             paragon_core::math::Vec2::from_array(to),

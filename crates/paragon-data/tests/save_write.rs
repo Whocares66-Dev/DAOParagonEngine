@@ -719,11 +719,10 @@ fn every_save_in_a_folder_is_written_back_byte_for_byte() {
     let mut bad = Vec::new();
     for path in &saves {
         let original = std::fs::read(path).expect("read");
-        // As a save's write writes it (savewrite.rs's `write_slot`): the typed writer, then the story so far the load read.
-        let written = savegame::parse_with_story(&original).and_then(|(s, story)| {
-            let typed = s.write_original(&original).map_err(|e| e.to_string())?;
-            let bytes = savegame::write_story_so_far(&typed.bytes, &story)?;
-            Ok(paragon_assets::save::Written { bytes, ..typed })
+        // As a save's write writes it (savewrite.rs's `write_slot`): single-pass write with story carried directly.
+        let written = savegame::parse_with_story(&original).and_then(|(mut s, story)| {
+            s.story = Some(savegame::story_for_file(&story));
+            s.write_original(&original).map_err(|e| e.to_string())
         });
         match written {
             Ok(w) if w.bytes == original => {}
@@ -784,11 +783,12 @@ fn every_saves_story_so_far_round_trips() {
     let mut told = 0;
     for path in &saves {
         let original = std::fs::read(path).expect("read");
-        let Ok((_, story)) = savegame::parse_with_story(&original) else {
+        let Ok((mut save, story)) = savegame::parse_with_story(&original) else {
             continue;
         };
         told += usize::from(!story.events.is_empty() || !story.level_ups.is_empty());
-        let same = savegame::write_story_so_far(&original, &story).expect("written");
+        save.story = Some(savegame::story_for_file(&story));
+        let same = save.write_original(&original).expect("written").bytes;
         assert!(
             same == original,
             "{}: the story written back changed the file",
@@ -815,7 +815,8 @@ fn every_saves_story_so_far_round_trips() {
             logged_at: 2,
             screenshot: String::new(),
         });
-        let bytes = savegame::write_story_so_far(&original, &grown).expect("grown");
+        save.story = Some(savegame::story_for_file(&grown));
+        let bytes = save.write_original(&original).expect("grown").bytes;
         assert_eq!(
             savegame::parse_with_story(&bytes).expect("reads").1,
             grown,
@@ -823,7 +824,7 @@ fn every_saves_story_so_far_round_trips() {
             path.display()
         );
         assert!(
-            savegame::write_story_so_far(&bytes, &grown).expect("again") == bytes,
+            save.write_original(&bytes).expect("again").bytes == bytes,
             "{}: written again",
             path.display()
         );
@@ -1582,4 +1583,63 @@ fn a_placeables_changed_fields_are_written_over_its_struct() {
         others(&original),
         "the area's other placeables are as they were"
     );
+}
+
+#[test]
+fn round_trip_preserves_placeable_inline_name_id_pools_meta_story_and_looping_animation() {
+    let blank = paragon_assets::save::blank().expect("blank");
+    let mut save = paragon_assets::save::Save::from_parts(
+        paragon_assets::save::SavedCampaign::default(),
+        paragon_assets::save::SavedCreature {
+            id: 1,
+            template: "default_player".into(),
+            tag: "player".into(),
+            looping_animation: Some(912),
+            ..Default::default()
+        },
+        paragon_assets::save::SavedParty::default(),
+        vec![paragon_assets::save::SavedArea {
+            tag: "camp_area".into(),
+            id: 10,
+            whole: true,
+            placeables: vec![paragon_assets::save::SavedPlaceable {
+                id: 20,
+                template: "plc_chest".into(),
+                tag: "party_chest".into(),
+                name_text: Some("Party Storage Chest".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+        vec!["camp_area".into()],
+        10,
+        20,
+    );
+    save.id_pools = vec![(0, 20), (1, 100), (2, 200)];
+
+    let first = save.write_original(&blank).expect("write first").bytes;
+    let mut parsed = savegame::parse(&first).expect("parse first");
+    parsed.seconds_played = 99;
+    parsed.id_pools = vec![(0, 25), (1, 140), (2, 260)];
+    parsed.last_object_id = 25;
+    let second = parsed.write_original(&first).expect("write second").bytes;
+    let back = savegame::parse(&second).expect("parse second");
+
+    assert_eq!(back.hero.looping_animation, Some(912));
+    assert_eq!(
+        back.area("camp_area").unwrap().placeables[0].name_text.as_deref(),
+        Some("Party Storage Chest")
+    );
+    assert_eq!(back.id_pools, vec![(0, 25), (1, 140), (2, 260)]);
+
+    let meta = paragon_assets::save::Meta {
+        area: "Party Camp".into(),
+        character: "Warden".into(),
+        name: "Camp Save".into(),
+        story: "Journeying toward Denerim.".into(),
+        ..Default::default()
+    };
+    let met_bytes = meta.write(None).expect("write meta");
+    let met_back = savegame::meta(&met_bytes).expect("parse meta");
+    assert_eq!(met_back.story, "Journeying toward Denerim.");
 }

@@ -338,3 +338,56 @@ fn a_file_cut_short_or_not_for_the_pc_is_refused_and_a_list_past_the_end_is_none
     assert!(s.list(1).is_none() && s.numbers(1).is_empty());
     assert_eq!(s.u64(2), None);
 }
+
+#[test]
+fn rejects_zero_stride_huge_list_count_and_template_field_amplification() {
+    // A zero-sized child struct template with list count u32::MAX must be rejected instead of yielding 4B elements.
+    let zero_stride = file(
+        &[
+            Shape {
+                label: b"TOP ",
+                size: 4,
+                fields: vec![(1, 1, LIST | STRUCT, 0)],
+            },
+            Shape {
+                label: b"ZERO",
+                size: 0,
+                fields: vec![],
+            },
+        ],
+        &words(&[4, u32::MAX]),
+    );
+    let parsed = File::parse(&zero_stride).unwrap();
+    let root = parsed.root().unwrap();
+    assert!(root.list(1).is_none());
+    assert!(root.structs(1).is_empty());
+
+    // Templates pointing at an out-of-bounds field_offset must fail cleanly without panicking.
+    let mut bad_offset = zero_stride.clone();
+    // Template 0 starts at offset 28: label (4), field_count (4), field_offset (4), size (4).
+    bad_offset[36..40].copy_from_slice(&(u32::MAX - 4).to_le_bytes());
+    assert!(File::parse(&bad_offset).is_err());
+
+    // Cumulative field amplification across many templates pointing at the same field array must hit the budget.
+    let mut amp = Vec::new();
+    let template_count = 300u32;
+    let fields_per_template = 300u32; // 90_000 total fields > 65_536 budget
+    let fields_offset = 28 + template_count * 16;
+    let data_offset = fields_offset + fields_per_template * 12;
+    amp.extend_from_slice(b"GFF V4.0PC  TESTV0.1");
+    amp.extend_from_slice(&template_count.to_le_bytes());
+    amp.extend_from_slice(&data_offset.to_le_bytes());
+    for _ in 0..template_count {
+        amp.extend_from_slice(b"DUP ");
+        amp.extend_from_slice(&fields_per_template.to_le_bytes());
+        amp.extend_from_slice(&fields_offset.to_le_bytes());
+        amp.extend_from_slice(&4u32.to_le_bytes());
+    }
+    for j in 0..fields_per_template {
+        amp.extend_from_slice(&j.to_le_bytes());
+        amp.extend_from_slice(&u32::from(Type::U32 as u16).to_le_bytes());
+        amp.extend_from_slice(&0u32.to_le_bytes());
+    }
+    amp.extend_from_slice(&0u32.to_le_bytes());
+    assert!(File::parse(&amp).is_err());
+}

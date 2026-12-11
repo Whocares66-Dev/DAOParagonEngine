@@ -119,20 +119,13 @@ pub(crate) fn carry_out(
                     !orders.commands.is_empty() || !rules.command_ends(object).is_empty()
                 }
             });
-        let movement = stepping.then(|| {
+        let carrying_and_clips = stepping.then(|| {
             let carrying = paragon_core::game::carry_out::Carrying {
                 approach_timer: performer.carrying.approach_timer,
                 blocked: performer.carrying.blocked,
             };
-            let walker = Walker {
-                controller: walker.controller.clone(),
-                walk: walker.walk,
-                pause: walker.pause,
-                run: walker.run,
-                run_lean: walker.run_lean,
-                strafe: walker.strafe,
-            };
-            (carrying, walker)
+            let clips = (walker.walk, walker.pause, walker.run, walker.run_lean, walker.strafe);
+            (carrying, clips)
         });
         let (mut at, clip_tree) = (*at, tree.copied());
         let (graph, rest) = if fetch_clips {
@@ -152,7 +145,7 @@ pub(crate) fn carry_out(
                 at.rotation = crate::vector::yaw_rotation(place.orientation);
                 place.orientation
             });
-            let Some((carrying, walker)) = movement else {
+            let Some((carrying, (walk, pause, run, run_lean, strafe))) = carrying_and_clips else {
                 if let Some(facing) = began_facing
                     && let Some(mut walker) = rules.ecs_mut().get_mut::<Walker>(entity)
                     && walker.orientation != facing
@@ -161,6 +154,29 @@ pub(crate) fn carry_out(
                 }
                 return;
             };
+            let Some(controller) = rules
+                .ecs_mut()
+                .get_mut::<Walker>(entity)
+                .map(|mut w| std::mem::take(&mut w.bypass_change_detection().controller))
+            else {
+                return;
+            };
+            let mut walker = Walker {
+                controller,
+                walk,
+                pause,
+                run,
+                run_lean,
+                strafe,
+            };
+            let mut synced_facing = false;
+            if let Some(facing) = began_facing
+                && walker.orientation != facing
+            {
+                walker.orientation = facing;
+                synced_facing = true;
+            }
+            let step_began_facing = walker.orientation;
             let mut host = CommandBody {
                 holder,
                 carrying,
@@ -184,12 +200,6 @@ pub(crate) fn carry_out(
                 shots,
                 launched,
             };
-            if let Some(facing) = began_facing
-                && host.walker.orientation != facing
-            {
-                host.walker.orientation = facing;
-                host.walker_changed = true;
-            }
             with_world_functions(rules, install, cache, talks, |f| {
                 let mut cx = StepCx {
                     game: &mut f.game,
@@ -203,14 +213,21 @@ pub(crate) fn carry_out(
             });
             // A turn the step made of its controller's orientation vector is the creature's
             // (`CCObject::SetOrientation` 0x00694CE0); its place is the rules' already (a jump's
-            // `SetPositionBase`). The drawing follows both (performer/places.rs `draw_places`).
-            if began_facing.is_some_and(|began| began != host.walker.orientation) {
-                rules.move_place(object, None, Some(host.walker.orientation));
-            }
-            if host.walker_changed
-                && let Some(mut walker) = rules.ecs_mut().get_mut::<Walker>(entity)
-            {
-                walker.controller = host.walker.controller;
+            // `SetPositionBase`). If a synchronous script modified `Place::orientation` during
+            // `step_commands`, preserve the script's facing instead of overwriting it.
+            sync_step_facing(
+                rules,
+                object,
+                began_facing,
+                step_began_facing,
+                &mut host.walker.controller,
+                &mut host.walker_changed,
+            );
+            if let Some(mut walker) = rules.ecs_mut().get_mut::<Walker>(entity) {
+                walker.bypass_change_detection().controller = host.walker.controller;
+                if host.walker_changed || synced_facing {
+                    walker.set_changed();
+                }
             }
             if host.carrying_changed
                 && let Some(mut performer) = rules.ecs_mut().get_mut::<Performer>(entity)
@@ -342,8 +359,38 @@ pub(crate) struct StepClips<'w, 's> {
     performers: Query<'w, 's, &'static mut Performer>,
 }
 
+/// Reconciles `Place::orientation` and the movement controller's orientation after `step_commands`:
+/// preserves any facing written to `Place` by a synchronous script during the step, otherwise writes
+/// back an explicit turn made by the controller.
+pub(super) fn sync_step_facing(
+    rules: &mut paragon_core::world::World,
+    object: u32,
+    began_facing: Option<paragon_core::math::Vec3>,
+    step_began_facing: paragon_core::math::Vec3,
+    walker: &mut paragon_core::ai::movement::movement_controller::MovementController<AnimationNodeIndex>,
+    walker_changed: &mut bool,
+) {
+    let after_facing = rules.place(object).map(|place| place.orientation);
+    let script_reoriented = began_facing.is_some() && after_facing != began_facing;
+    if script_reoriented {
+        if let Some(facing) = after_facing
+            && walker.orientation != facing
+        {
+            walker.orientation = facing;
+            *walker_changed = true;
+        }
+    } else if began_facing.is_some() && walker.orientation != step_began_facing {
+        rules.move_place(object, None, Some(walker.orientation));
+        *walker_changed = true;
+    }
+}
+
 fn write_trace(world: &mut World, lines: &mut Vec<String>) {
     if lines.is_empty() {
+        return;
+    }
+    if !world.get_resource::<ScriptTrace>().is_some_and(ScriptTrace::is_enabled) {
+        lines.clear();
         return;
     }
     let mut trace = world.resource_mut::<ScriptTrace>();

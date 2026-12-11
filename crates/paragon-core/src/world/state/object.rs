@@ -409,28 +409,34 @@ impl World {
     }
 
     /// An object listens to another's events of a type (RegisterEventListener): appended, with no check for one already
-    /// there, so registering twice hears twice (0x0069B270, DAOLib dev/script_commands/events.md). The exe keeps one
-    /// record per type in the target (`FindEventEntry` 0x00697350, sorted by type) with the listeners' ids in order;
-    /// one list of (target, listener, type) in registration order is the same delivery order.
+    /// there, so registering twice hears twice (0x0069B270, DAOLib dev/script_commands/events.md). Stored per target on
+    /// [`ScriptState::event_listeners`](crate::world::state::script_variables::ScriptState::event_listeners) (matching
+    /// `CCObject +0x298` / `FindEventEntry` 0x00697350) so destroying or reloading the target clears its listeners.
     pub fn listen(&mut self, target: u32, listener: u32, kind: i32) {
-        self.event_listeners_mut().0.push((target, listener, kind));
+        if let Some(s) = self.script_state_mut(target) {
+            s.event_listeners.entry(kind).or_default().push(listener);
+        }
     }
 
     /// Every registration of the listener for the type taken off (`CCObject::UnregisterEventListener` 0x006983A0: the
     /// type's record found by `FindEventEntry` 0x00697350 and every copy of the id removed from it; no record or no
-    /// such listener does nothing, and an emptied record stays, which a flat list does not need).
+    /// such listener does nothing).
     pub fn unlisten(&mut self, target: u32, listener: u32, kind: i32) {
-        self.event_listeners_mut().0.retain(|l| *l != (target, listener, kind));
+        if let Some(s) = self.script_state_mut(target)
+            && let Some(list) = s.event_listeners.get_mut(&kind)
+        {
+            list.retain(|&l| l != listener);
+            if list.is_empty() {
+                s.event_listeners.remove(&kind);
+            }
+        }
     }
 
-    /// Who listens to a target's events of a type.
-    pub fn listeners_of(&self, target: u32, kind: i32) -> Vec<u32> {
-        self.event_listeners()
-            .0
-            .iter()
-            .filter(|(t, _, k)| *t == target && *k == kind)
-            .map(|(_, l, _)| *l)
-            .collect()
+    /// Who listens to a target's events of a type, in registration order.
+    pub fn listeners_of(&self, target: u32, kind: i32) -> &[u32] {
+        self.script_state(target)
+            .and_then(|s| s.event_listeners.get(&kind))
+            .map_or(&[], Vec::as_slice)
     }
 }
 

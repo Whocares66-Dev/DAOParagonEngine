@@ -1,7 +1,6 @@
 use super::{Assembly, MorphNodeParameters, MorphValue};
 use crate::convert;
 use crate::render::render_path::{PathMaterials, Vanilla};
-use crate::world::level::figure_materials::tint_mask_uniforms;
 use crate::world::level::lights::ObjectLighting;
 use crate::world::level::live_material::FigureOverrides;
 use crate::world::level::loader::{Loader, ascii_lowercase};
@@ -229,7 +228,7 @@ impl FigureOverrides {
 /// Equipment and skin tint blocks remain in authored sRGB space so `dao_character.wesl` can
 /// composite `Ch1ArmTnt`/`Ch1`/`Ch1MulTnt` in authored space and decode the final albedo once to linear HDR.
 fn equipment_tint_mask(inherited: [Vec4; 10], authored: Option<[Vec4; 10]>, skin: Option<[[f32; 4]; 4]>) -> [Vec4; 10] {
-    let mut tint = authored.map_or(inherited, tint_mask_uniforms);
+    let mut tint = authored.unwrap_or(inherited);
     if let Some(block) = skin {
         let mut colours = tint.map(|value| value.to_array());
         copy_tint_block_to_tint_mask_colors(&mut colours, block);

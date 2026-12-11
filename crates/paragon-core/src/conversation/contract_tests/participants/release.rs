@@ -409,7 +409,13 @@ impl crate::world::game::Data for Ground {
     fn controllers_overlap(&self, _: Placed, _: Placed) -> Option<bool> {
         Some(false)
     }
-    fn safe_location(&self, _: Vec3, max_radius: f32, _: &SafeProbe) -> Option<Option<Vec3>> {
+    fn safe_location(
+        &self,
+        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
+        _: Vec3,
+        max_radius: f32,
+        _: &SafeProbe,
+    ) -> Option<Option<Vec3>> {
         self.radius.set(Some(max_radius));
         Some(self.safe)
     }

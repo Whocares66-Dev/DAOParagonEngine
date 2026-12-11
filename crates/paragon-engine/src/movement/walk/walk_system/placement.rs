@@ -4,10 +4,10 @@ use crate::movement::ground::Ground;
 use crate::vector::{ToCore, ToGlam, yaw_rotation};
 use crate::world::level::Walker;
 use bevy::prelude::*;
-use paragon_core::game::combat::CreatureData;
-use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR};
+use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
 use paragon_core::world::game::Data;
-use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::placement::{self, Controller, Placed, SafeProbe};
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object_table::Objects;
 
@@ -75,173 +75,136 @@ pub(crate) fn write_place(mut place: Mut<Place>, translation: Option<Vec3>, orie
     }
 }
 
-/// Compute the accepted walk-line destination for a creature without a physics controller so the caller can write
-/// `Place` through typed ECS queries.
-pub(in crate::movement::walk) fn walk_without_capsule_move(
-    ground: &Ground,
-    tables: &dyn Data,
-    place: &Place,
-    model: &ModelState,
-    creature: Option<&CreatureData>,
-    clearance: f32,
-    target: CoreVec3,
-) -> Vec3 {
-    let radius = paragon_core::game::combat::attack::reach::per_space_of(tables, model.appearance);
-    let lift = paragon_core::world::creature::appearance::creature_height(tables, creature, Some(model));
-    let scene = crate::movement::walkgrid::SceneOf(Some(ground));
-    paragon_core::ai::movement::controller::walk_without_capsule(&scene, place, target, radius, lift, clearance)
-        .unwrap_or(place.position)
-        .glam()
-}
-
-/// Read-only preparation for a creature's movement step before mutating its `Walker`.
-#[cfg(test)]
-enum PreparedMove {
-    /// Creature has no physics controller and resolved its step along the walk line.
-    Walked(Vec3),
-    /// Creature sweeps its physics capsule against the ground and nearby obstacles.
-    Capsule {
-        capsule: paragon_core::world::placement::Controller,
-        others: Vec<(CoreVec3, paragon_core::world::placement::Controller)>,
-        manual: bool,
-    },
-}
-
-/// Read-only equivalent of `paragon_core::ai::movement::no_capsule_move`: computes the accepted walk-line destination
-/// for a creature without a physics controller so the caller can write `Place` through typed ECS queries.
-#[cfg(test)]
-fn walk_without_capsule_in(
-    ground: &Ground,
-    world: &paragon_core::world::World,
-    tables: &dyn Data,
-    object: u32,
-    target: CoreVec3,
-) -> Option<Vec3> {
-    if world.get(object)?.kind != paragon_core::world::state::object::ObjectType::Creature {
-        return None;
-    }
-    let model = world.model_state(object)?;
-    let place = world.place(object)?;
-    let area = place.area;
-    if world.get(area)?.kind != paragon_core::world::state::object::ObjectType::Area
-        || paragon_core::world::placement::controller_stands(world, tables, object)
-    {
-        return None;
-    }
-    Some(walk_without_capsule_move(
-        ground,
-        tables,
-        place,
-        model,
-        world.creature(object),
-        world.grid_clearance(area),
-        target,
-    ))
-}
-
-/// A creature's step to `next` prepared from a read-only rules world view (0x006B6880, from the creature update
-/// 0x006BBA30; the move of PATHFINDING.md, "How a walking creature gets its z"): either a direct walk-line move for a
-/// creature without a physics controller, or the capsule and nearby obstacles for [`CapsuleStep`].
-#[cfg(test)]
-fn controller_move(
-    ground: &Ground,
-    world: &paragon_core::world::World,
-    data: Option<&dyn Data>,
-    object: u32,
-    positions: &std::collections::HashMap<u32, CoreVec3>,
-    at: Vec3,
-    next: Vec2,
-) -> PreparedMove {
-    let tables = data.unwrap_or(&paragon_core::game::NoTables);
-    let standing = paragon_core::world::placement::controller_stands(world, tables, object);
-    if !standing {
-        let target = Vec3::new(next.x, next.y, at.z).core();
-        if let Some(moved) = walk_without_capsule_in(ground, world, tables, object, target) {
-            return PreparedMove::Walked(moved);
-        }
-    }
-    PreparedMove::Capsule {
-        capsule: paragon_core::world::placement::controller_of(world, tables, object),
-        others: paragon_core::ai::movement::obstacles(world, tables, object, positions, next.core()),
-        manual: world.place(object).is_some_and(|o| o.placement.manual),
-    }
-}
-
-/// Outcome of the physics capsule sweep before any airborne ground snap.
-pub(in crate::movement::walk) enum CapsuleOutcome {
-    Landed(Vec3),
-    Airborne { kept: Vec3 },
-}
-
-pub(crate) struct CapsuleStep<'a> {
+/// Inputs for the unified gather-obstacles -> capsule-step -> airborne-snap helper ([`step_and_snap`]).
+pub(crate) struct StepInput<'a> {
     pub ground: &'a Ground,
-    pub capsule: paragon_core::world::placement::Controller,
-    pub others: &'a [(CoreVec3, paragon_core::world::placement::Controller)],
-    pub walker: &'a mut Walker,
+    pub grid: Option<&'a paragon_core::ai::pathfinding::grid::WalkGrid>,
+    pub tables: &'a dyn Data,
+    pub at: Vec3,
+    pub next: Vec2,
     pub dt: f32,
+    /// Optional ground normal already sampled at `at` (reused when the capsule starts at `at`, avoiding a duplicate
+    /// `ground_height` raycast).
+    pub ground_normal: Option<[f32; 3]>,
+    pub manual: bool,
+    pub in_area: bool,
+    pub stands: bool,
+    pub has_controller: bool,
+    pub capsule: Controller,
+    pub mover_feet: CoreVec3,
+    pub radius: f32,
+    pub lift: f32,
+    pub clearance: f32,
+    pub move_direction: Option<CoreVec2>,
 }
 
-impl CapsuleStep<'_> {
-    pub(in crate::movement::walk) fn step_capsule(&mut self, at: Vec3, next: Vec2, manual: bool) -> CapsuleOutcome {
-        let Self {
-            ground,
-            capsule,
-            others,
-            walker,
-            dt,
-        } = self;
-        // A step that found no ground left the capsule apart from the creature: it starts from there.
-        let start = walker
-            .capsule
-            .take()
-            .filter(|(was, _)| was.glam() == at)
-            .map_or(at, |(_, c)| c.glam());
-        let stepped = ground.controller_step(
+/// Unified production movement step shared by `walk`, root-motion/sync-align (`Move::feet`), and `physics_tests`:
+/// 1. When the creature has no standing controller and is in an area, resolves the step along the walk-line
+///    (`walk_without_capsule`).
+/// 2. Otherwise gathers nearby standing obstacle capsules into `obstacles`, sweeps the physics capsule, and on the
+///    airborne branch runs `placement::snap_ground` + `finish_airborne`.
+pub(crate) fn step_and_snap<S>(
+    input: &StepInput<'_>,
+    place: Option<&Place>,
+    walker: &mut Walker,
+    obstacles: &mut Vec<(CoreVec3, Controller)>,
+    gather_obstacles: impl FnOnce(&mut Vec<(CoreVec3, Controller)>),
+    other_controllers: impl Fn() -> S,
+) -> Vec3
+where
+    S: Iterator<Item = Placed>,
+{
+    if !input.stands
+        && input.in_area
+        && let Some(place) = place
+    {
+        let target = input.next.extend(input.at.z).core();
+        let scene = crate::movement::walkgrid::SceneOf(Some(input.ground));
+        return paragon_core::ai::movement::controller::walk_without_capsule(
+            &scene,
+            place,
+            target,
+            input.radius,
+            input.lift,
+            input.clearance,
+        )
+        .unwrap_or(place.position)
+        .glam();
+    }
+
+    obstacles.clear();
+    gather_obstacles(obstacles);
+
+    // A step that found no ground left the capsule apart from the creature: it starts from there.
+    let start = walker
+        .capsule
+        .take()
+        .filter(|(was, _)| was.glam() == input.at)
+        .map_or(input.at, |(_, c)| c.glam());
+    let stepped = match input.ground_normal.filter(|_| start == input.at) {
+        Some(normal) => input.ground.controller_step_with_normal(
             start.to_array(),
-            [next.x, next.y],
-            *capsule,
-            others,
+            [input.next.x, input.next.y],
+            input.capsule,
+            obstacles,
             &mut walker.slide,
-            *dt,
-        );
-        // `CCCreature::SyncPositionFromController` (0x006B2220) reads nothing back while the creature's manual placement is
-        // set (+0x420, the JNZ at 0x006B2240): `UpdateController` (0x006B6880) has moved the capsule all the same (it tests
-        // only +0x770), so the creature stays where it is and its capsule where it went.
-        if manual {
-            walker.capsule = Some((at.core(), stepped.feet));
-            return CapsuleOutcome::Landed(at);
-        }
-        if stepped.grounded {
-            CapsuleOutcome::Landed(stepped.feet.glam())
-        } else {
-            // 0x006B2220's airborne branch (0x006B22B3..0x006B22DF): the creature takes the capsule's x and y and
-            // keeps its z, and the snap (0x006B1790 with 0) puts the capsule on the ground there, or at the
-            // nearest safe place where it overlaps something, which the creature then takes too.
-            CapsuleOutcome::Airborne {
-                kept: Vec3::new(stepped.feet.x, stepped.feet.y, at.z),
-            }
-        }
+            normal,
+            input.dt,
+        ),
+        None => input.ground.controller_step(
+            start.to_array(),
+            [input.next.x, input.next.y],
+            input.capsule,
+            obstacles,
+            &mut walker.slide,
+            input.dt,
+        ),
+    };
+    // `CCCreature::SyncPositionFromController` (0x006B2220) reads nothing back while the creature's manual placement is
+    // set (+0x420, the JNZ at 0x006B2240): `UpdateController` (0x006B6880) has moved the capsule all the same (it tests
+    // only +0x770), so the creature stays where it is and its capsule where it went.
+    if input.manual {
+        walker.capsule = Some((input.at.core(), stepped.feet));
+        return input.at;
     }
-
-    pub(crate) fn move_to(
-        &mut self,
-        at: Vec3,
-        next: Vec2,
-        manual: bool,
-        snap: impl FnOnce(CoreVec3) -> CoreVec3,
-    ) -> Vec3 {
-        match self.step_capsule(at, next, manual) {
-            CapsuleOutcome::Landed(feet) => feet,
-            CapsuleOutcome::Airborne { kept } => {
-                let snapped = snap(kept.core()).glam();
-                finish_airborne(self.walker, kept, snapped)
-            }
-        }
+    if stepped.grounded {
+        return stepped.feet.glam();
     }
-}
-
-/// Complete the airborne branch of `SyncPositionFromController` (0x006B2220) after snapping the capsule.
-pub(in crate::movement::walk) fn finish_airborne(walker: &mut Walker, kept: Vec3, snapped: Vec3) -> Vec3 {
+    // 0x006B2220's airborne branch (0x006B22B3..0x006B22DF): the creature takes the capsule's x and y and keeps its z,
+    // and the snap (0x006B1790 with 0) puts the capsule on the ground there, or at the nearest safe place where it
+    // overlaps something, which the creature then takes too.
+    let kept = Vec3::new(stepped.feet.x, stepped.feet.y, input.at.z);
+    let snapped = if input.has_controller {
+        placement::snap_ground(
+            input.tables,
+            input.grid,
+            kept.core(),
+            input.move_direction,
+            |g| {
+                input.in_area
+                    && placement::capsule_overlaps(
+                        input.tables,
+                        Placed {
+                            controller: input.capsule,
+                            feet: g,
+                        },
+                        other_controllers(),
+                    )
+            },
+            || SafeProbe {
+                half: (RADIUS_FACTOR * input.radius).max(MIN_RADIUS),
+                others: other_controllers().collect(),
+                mover: Some(Placed {
+                    controller: input.capsule,
+                    feet: input.mover_feet,
+                }),
+                discs: Vec::new(),
+            },
+        )
+    } else {
+        kept.core()
+    }
+    .glam();
     let creature = if snapped.truncate().distance(kept.truncate()) > 1e-3 {
         snapped
     } else {
@@ -323,28 +286,77 @@ mod physics_tests {
         to: f32,
         walker: &mut Walker,
     ) -> Vec3 {
+        let tables = data.unwrap_or(&paragon_core::game::NoTables);
         let next = Vec2::new(to, 0.0);
-        match controller_move(ground, script, data, id, &std::collections::HashMap::new(), at, next) {
-            PreparedMove::Walked(feet) => feet,
-            PreparedMove::Capsule {
-                capsule,
-                others,
-                manual,
-                ..
-            } => {
-                let tables = data.unwrap_or(&paragon_core::game::NoTables);
-                CapsuleStep {
-                    ground,
-                    capsule,
-                    others: &others,
-                    walker,
-                    dt: FRAME,
-                }
-                .move_to(at, next, manual, |kept| {
-                    paragon_core::world::placement::snap_placement(script, tables, id, kept)
-                })
-            }
-        }
+        let place = script.place(id);
+        let model = script.model_state(id);
+        let area = place.map(|p| p.area);
+        let in_area = script
+            .get(id)
+            .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
+            && area.is_some_and(|a| {
+                script
+                    .get(a)
+                    .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Area)
+            })
+            && model.is_some();
+        let appearance = model.map_or(0, |m| m.appearance);
+        let input = StepInput {
+            ground,
+            grid: area.and_then(|a| script.area_grids().get(a)),
+            tables,
+            at,
+            next,
+            dt: FRAME,
+            ground_normal: None,
+            manual: place.is_some_and(|p| p.placement.manual),
+            in_area,
+            stands: placement::controller_stands(script, tables, id),
+            has_controller: placement::has_controller(script, tables, id),
+            capsule: placement::controller_of(script, tables, id),
+            mover_feet: place.map_or(CoreVec3::ZERO, |p| p.position),
+            radius: paragon_core::game::combat::attack::reach::per_space_of(tables, appearance),
+            lift: paragon_core::world::creature::appearance::creature_height(tables, script.creature(id), model),
+            clearance: area.map_or(0.0, |a| script.grid_clearance(a)),
+            move_direction: script.moving(id).then(|| script.move_direction(id).unwrap_or_default()),
+        };
+        let mut obstacles = Vec::new();
+        let positions = std::collections::HashMap::new();
+        step_and_snap(
+            &input,
+            place,
+            walker,
+            &mut obstacles,
+            |out| {
+                out.extend(paragon_core::ai::movement::obstacles(
+                    script,
+                    tables,
+                    id,
+                    &positions,
+                    next.core(),
+                ));
+            },
+            || {
+                let Some(area) = area else {
+                    return Vec::new().into_iter();
+                };
+                script
+                    .scene_creatures()
+                    .of(area)
+                    .iter()
+                    .copied()
+                    .filter(|&other| other != id && placement::has_controller(script, tables, other))
+                    .filter_map(|other| {
+                        let p = script.place(other)?;
+                        (p.area == area).then(|| Placed {
+                            controller: placement::controller_of(script, tables, other),
+                            feet: p.position,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+                    .into_iter()
+            },
+        )
     }
 
     fn capsule_pair(walker: &Walker, msg: &str) -> (Vec3, Vec3) {

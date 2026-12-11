@@ -217,9 +217,10 @@ mod tests {
         std::fs::write(&core_path, tlk::encode(&[(42, Some("Core Dialogue Line"))])).unwrap();
         std::fs::write(&sp_path, tlk::encode(&[(99, Some("Campaign Line"))])).unwrap();
 
-        // Index both tables while healthy, then truncate the later table so reading it triggers an I/O read error.
+        // Index both tables while healthy, then replace the later table with a directory so reading it triggers an I/O read error.
         let index = Arc::new(Index::build(&root, None, None).expect("index temp install"));
-        std::fs::write(&sp_path, b"x").unwrap();
+        std::fs::remove_file(&sp_path).unwrap();
+        std::fs::create_dir(&sp_path).unwrap();
 
         let (talks, error) = Talks::new(index);
         let err = error.expect("read error on later table must be surfaced");

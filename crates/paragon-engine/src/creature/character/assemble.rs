@@ -18,13 +18,15 @@ fn model_file(install: &Index, name: &str) -> Option<String> {
         return None;
     }
     let mut file = format!("{name}_0.mmh");
-    if install.read(&file).is_ok() {
+    if install.has(&file) {
         file.truncate(name.len() + 2);
         return Some(file);
     }
     file.truncate(name.len());
     file.push_str(".mmh");
-    install.read(&file).ok()?;
+    if !install.has(&file) {
+        return None;
+    }
     file.truncate(name.len());
     Some(file)
 }

@@ -38,7 +38,7 @@ fn the_follower_would_be_location() {
     assert_eq!(would_be_of(&mut w, hero, hero, None), None);
     // The host's free ground replaces the slot's spot (the cleanup of `SlotLocation`).
     let free = w.place(hero).unwrap().position;
-    let ground = |_: Vec3, _: Vec3| Some(free);
+    let ground = |_: Option<&crate::ai::pathfinding::grid::WalkGrid>, _: Vec3, _: Vec3| Some(free);
     assert_eq!(would_be_of(&mut w, a, hero, Some(&ground)), Some(free));
 }
 

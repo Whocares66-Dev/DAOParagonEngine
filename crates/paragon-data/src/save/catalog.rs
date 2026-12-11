@@ -39,6 +39,7 @@ fn disambiguation_rank(folder_name: &str, engine_kind: i32, slot: i32, modified:
 
 /// Deduplicates entries that map to the same `(kind, slot)` pair so every row in the save/load UI resolves
 /// unambiguously to a single folder on disk.
+#[cfg(test)]
 fn deduplicate_entries(entries: Vec<(SaveEntry, String)>) -> Vec<SaveEntry> {
     let mut best: HashMap<(i32, i32), (SaveEntry, String, (bool, bool, u64, String))> = HashMap::new();
     for (entry, folder_name) in entries {
@@ -69,21 +70,46 @@ fn deduplicate_entries(entries: Vec<(SaveEntry, String)>) -> Vec<SaveEntry> {
     out
 }
 
-/// A character's `.das` saves: those of the player's profile (read-only: can be loaded, never written or deleted)
-/// and Paragon's own in its saves folder (`own_characters_dir`), which can be written, overwritten, and deleted.
-/// The four kinds' folders the proxy lists (0x006D1160 → 0x006D0A50 for kinds 0 to 3); a profile's have a kind of 10
-/// more than the engine's, an own save the engine's, and a load name with `own:` before it.
-fn original_saves(install: &paragon_assets::Index, hero: &str, talks: &Talks) -> Vec<SaveEntry> {
+/// Lightweight slot record collected by directory + `stat` scanning before any `.das.met` file is read.
+struct ScannedSlot {
+    kind: i32,
+    engine_kind: i32,
+    slot: i32,
+    folder_name: String,
+    folder_path: PathBuf,
+    das: PathBuf,
+    own: bool,
+    at: u64,
+}
+
+fn read_slot_meta(das: &Path) -> paragon_assets::save::Meta {
+    let met = PathBuf::from(format!("{}.met", das.display()));
+    // A folder with a `.das` is listed whether or not its `.met` reads: with empty metadata then, and dated by
+    // the `.das`'s own write time (`GatherSaves` 0x006D0A50, `AddSaveFileInfo` called at 0x006D0F2C regardless).
+    std::fs::read(&met)
+        .ok()
+        .and_then(|b| crate::savegame::meta(&b).ok())
+        .unwrap_or_default()
+}
+
+fn slot_screenshot(folder: &Path) -> String {
+    paragon_core::gui::panels::saves::screenshot_path(folder, true, |p| std::fs::File::open(p).is_ok())
+        .display()
+        .to_string()
+}
+
+/// Scans a single hero's profile and own `Saves` directories by `stat`ing `.das` files and deduplicating ambiguous
+/// `(kind, slot)` folders without reading any `.das.met` or probing `screen.dds`.
+fn scan_hero_slots(hero: &str) -> Vec<ScannedSlot> {
     if !is_single_folder_name(hero) {
         return Vec::new();
     }
-    let dates = super::datetime::dates(install, talks);
-    let mut candidates = Vec::new();
     let own_root = paragon_assets::save::own_characters_dir();
     let roots = paragon_assets::save::characters_dir()
         .into_iter()
         .map(|c| (c, false))
         .chain([(own_root, true)]);
+    let mut best: HashMap<(i32, i32), (ScannedSlot, (bool, bool, u64, String))> = HashMap::new();
     for (characters, own) in roots {
         let saves_dir = characters.join(hero).join("Saves");
         if own {
@@ -93,64 +119,106 @@ fn original_saves(install: &paragon_assets::Index, hero: &str, talks: &Talks) ->
             continue;
         };
         for folder in dir.filter_map(Result::ok) {
-            let name = folder.file_name().to_string_lossy().into_owned();
-            let Some((kind, number)) = original_folder(&name) else {
+            let folder_name = folder.file_name().to_string_lossy().into_owned();
+            let Some((raw_kind, number)) = original_folder(&folder_name) else {
                 continue;
             };
-            let Some(das) = paragon_assets::save::slot_file(&folder.path()) else {
+            let folder_path = folder.path();
+            let Some(das) = paragon_assets::save::slot_file(&folder_path) else {
                 continue;
             };
-            let met = PathBuf::from(format!("{}.met", das.display()));
-            // A folder with a `.das` is listed whether or not its `.met` reads: with empty metadata then, and dated by
-            // the `.das`'s own write time (`GatherSaves` 0x006D0A50, `AddSaveFileInfo` called at 0x006D0F2C
-            // regardless).
-            let meta = std::fs::read(&met)
-                .ok()
-                .and_then(|b| crate::savegame::meta(&b).ok())
-                .unwrap_or_default();
             let modified = std::fs::metadata(&das).and_then(|m| m.modified()).map_or(0, unix_of);
-            let kind = if own { kind - 10 } else { kind };
+            let kind = if own { raw_kind - 10 } else { raw_kind };
+            let engine_kind = if own { kind } else { kind - 10 };
+            let rank = disambiguation_rank(&folder_name, engine_kind, number, modified);
+            let key = (kind, number);
+            let candidate = ScannedSlot {
+                kind,
+                engine_kind,
+                slot: number,
+                folder_name,
+                folder_path,
+                das,
+                own,
+                at: modified,
+            };
+            match best.get(&key) {
+                Some((prev, prev_rank)) if *prev_rank >= rank => {
+                    warn!(
+                        "save catalog: suppressing ambiguous folder {:?} (kind {}, slot {}); keeping {:?}",
+                        candidate.folder_name, candidate.kind, candidate.slot, prev.folder_name
+                    );
+                }
+                Some((prev, _)) => {
+                    warn!(
+                        "save catalog: suppressing ambiguous folder {:?} (kind {}, slot {}); preferring {:?}",
+                        prev.folder_name, candidate.kind, candidate.slot, candidate.folder_name
+                    );
+                    best.insert(key, (candidate, rank));
+                }
+                None => {
+                    best.insert(key, (candidate, rank));
+                }
+            }
+        }
+    }
+    best.into_values().map(|(slot, _)| slot).collect()
+}
+
+/// A character's `.das` saves: those of the player's profile (read-only: can be loaded, never written or deleted)
+/// and Paragon's own in its saves folder (`own_characters_dir`), which can be written, overwritten, and deleted.
+/// The four kinds' folders the proxy lists (0x006D1160 → 0x006D0A50 for kinds 0 to 3); a profile's have a kind of 10
+/// more than the engine's, an own save the engine's, and a load name with `own:` before it.
+fn original_saves(install: &paragon_assets::Index, hero: &str, talks: &Talks) -> Vec<SaveEntry> {
+    let slots = scan_hero_slots(hero);
+    if slots.is_empty() {
+        return Vec::new();
+    }
+    let dates = super::datetime::dates(install, talks);
+    let mut out: Vec<SaveEntry> = slots
+        .into_iter()
+        .map(|slot| {
+            let meta = read_slot_meta(&slot.das);
             let label = list_name(
                 talks,
-                if own { kind } else { kind - 10 },
-                number,
+                slot.engine_kind,
+                slot.slot,
                 &meta.name,
                 &meta.area,
                 // The `.das` entry's own file name, with its extension (`GatherSaves` 0x006D0A50 hands
                 // `AddSaveFileInfo` the entry the `*.das` search found, whose name is the list name's last resort,
                 // 0x006CF6ED).
-                das.file_name().and_then(|f| f.to_str()).unwrap_or(&name),
+                slot.das
+                    .file_name()
+                    .and_then(|f| f.to_str())
+                    .unwrap_or(&slot.folder_name),
             );
-            let entry = SaveEntry {
+            SaveEntry {
                 name: label,
-                slot: number,
-                kind,
+                slot: slot.slot,
+                kind: slot.kind,
                 area: meta.area,
                 time_played: dates.format_elapsed_time(i64::from(meta.seconds_played)),
-                last_played: super::datetime::date_and_time(&dates, modified),
+                last_played: super::datetime::date_and_time(&dates, slot.at),
                 // The `.das.met`'s fields as the proxy's readers take them (0x006CF550): its SaveName (0x006CC1D0) and
                 // AreaName (0x006CC130) in the name, the time played formatted (0x006CC040), the story (0x006CC270).
                 story: meta.story,
                 class_id: meta.class,
                 level: meta.level,
-                screenshot: paragon_core::gui::panels::saves::screenshot_path(&folder.path(), true, |p| {
-                    std::fs::File::open(p).is_ok()
-                })
-                .display()
-                .to_string(),
-                load: if own {
-                    format!("own:{hero}/{name}")
+                screenshot: slot_screenshot(&slot.folder_path),
+                load: if slot.own {
+                    format!("own:{hero}/{}", slot.folder_name)
                 } else {
-                    format!("{hero}/{name}")
+                    format!("{hero}/{}", slot.folder_name)
                 },
                 hero: hero.to_owned(),
-                own,
-                at: modified,
-            };
-            candidates.push((entry, name));
-        }
-    }
-    deduplicate_entries(candidates)
+                own: slot.own,
+                at: slot.at,
+            }
+        })
+        .collect();
+    newest_first(&mut out);
+    out
 }
 
 /// The player's characters: those of the profile and those in Paragon's own characters folder, each with its newest
@@ -162,6 +230,7 @@ fn original_saves(install: &paragon_assets::Index, hero: &str, talks: &Talks) ->
 /// ([`paragon_core::gui::panels::saves::import_leaves_out`]).
 pub fn heroes(install: &paragon_assets::Index, talks: &Talks, for_import: Option<&str>) -> Vec<HeroEntry> {
     let overrides = for_import.and_then(|_| crate::install_data::module_overrides(install));
+    let dates = super::datetime::dates(install, talks);
     let mut names: Vec<String> = Vec::new();
     let own_root = paragon_assets::save::own_characters_dir();
     for characters in paragon_assets::save::characters_dir().into_iter().chain([own_root]) {
@@ -194,15 +263,25 @@ pub fn heroes(install: &paragon_assets::Index, talks: &Talks, for_import: Option
     let string = |id: u32| talks.string(id);
     let mut heroes: Vec<(u64, HeroEntry)> = Vec::new();
     for (at, hero) in names.into_iter().filter_map(|name| {
-        // The newest over the four kinds, in order (0x006CF1B8 to 0x006CF230); a character with no valid save is left
-        // out (0x006CF23C).
-        let saves = saves_of(install, &name, true, talks);
-        let mut found = None;
+        // Stat all slots first and pick the newest over the four kinds in order (0x006CF1B8..0x006CF230),
+        // reading and parsing only that single winning slot's `.das.met`.
+        let slots = scan_hero_slots(&name);
+        let mut newest: Option<&ScannedSlot> = None;
         for kind in 0..paragon_core::gui::panels::saves::FOLDER_KINDS.len() as i32 {
-            paragon_core::gui::panels::saves::find_newest_save_of_kind(&mut found, kind, &saves, save_folder);
+            let mut listed: Vec<(String, &ScannedSlot)> = slots
+                .iter()
+                .filter(|s| s.engine_kind == kind)
+                .map(|s| (s.folder_name.to_lowercase(), s))
+                .collect();
+            listed.sort_by(|a, b| a.0.cmp(&b.0));
+            for (_, slot) in listed {
+                if slot.at > newest.map_or(0, |n| n.at) {
+                    newest = Some(slot);
+                }
+            }
         }
-        let newest = found?.clone();
-        let meta = save_meta(&newest).unwrap_or_default();
+        let newest = newest?;
+        let meta = read_slot_meta(&newest.das);
         if let Some(current) = for_import {
             let current = (!current.is_empty()).then_some(current);
             if paragon_core::gui::panels::saves::import_leaves_out(
@@ -232,12 +311,12 @@ pub fn heroes(install: &paragon_assets::Index, talks: &Talks, for_import: Option
             // `ReadMetaClass` (0x006CC300): the classes' `NameStrRef` at the `.das.met`'s class (16803), by the table's
             // getter by row ID and column hash.
             class: paragon_core::gui::views::read_meta_class(meta.class, strref_cell, string),
-            class_id: newest.class_id,
-            level: newest.level,
-            time_played: newest.time_played,
-            last_played: newest.last_played,
-            location: newest.area,
-            screenshot: newest.screenshot,
+            class_id: meta.class,
+            level: meta.level,
+            time_played: dates.format_elapsed_time(i64::from(meta.seconds_played)),
+            last_played: super::datetime::date_and_time(&dates, newest.at),
+            location: meta.area,
+            screenshot: slot_screenshot(&newest.folder_path),
             // `ReadMetaName` (0x006CC090): the `.das.met`'s character name, else the folder (AddHero 0x006CEEFF).
             name: paragon_core::gui::views::read_meta_name(&meta.character, &name),
             folder: name,
@@ -248,20 +327,6 @@ pub fn heroes(install: &paragon_assets::Index, talks: &Talks, for_import: Option
         paragon_core::gui::panels::saves::add_hero(&mut heroes, at, hero);
     }
     heroes.into_iter().map(|(_, h)| h).collect()
-}
-
-/// The `.das.met` of a listed save.
-fn save_meta(e: &SaveEntry) -> Option<paragon_assets::save::Meta> {
-    let dir = paragon_assets::save::find_save(&e.load)?;
-    let met = PathBuf::from(format!("{}.met", dir.display()));
-    crate::savegame::meta(&std::fs::read(met).ok()?).ok()
-}
-
-/// A listed save's engine kind and its slot folder's name, by its load name: a profile's (`<hero>/<folder>`, its kind
-/// 10 more than the engine's) or an own save (`own:<hero>/<folder>`).
-fn save_folder(e: &SaveEntry) -> Option<(i32, &str)> {
-    let (_, folder) = e.load.rsplit_once('/')?;
-    Some((if e.own { e.kind } else { e.kind - 10 }, folder))
 }
 
 /// A character's saves, own and original, newest first (`all`: of every kind, as the load screens list them; the save

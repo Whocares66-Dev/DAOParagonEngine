@@ -522,6 +522,7 @@ fn an_acting_creatures_emitters_follow_its_model_not_its_object() {
     };
     let height = install.table_number("apr_base.gda", 1, "Height").expect("a height") as f32;
     let (mut app, entity) = emitter_app(install, false);
+    let body = held_on_body(&mut app, entity);
     let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
     // The cut moved the model; the object stays where it was.
     rules::rules_mut(app.world_mut()).place_mut(id).unwrap().position =
@@ -530,6 +531,7 @@ fn an_acting_creatures_emitters_follow_its_model_not_its_object() {
     let places = app.world().resource::<Voices>().0[&entity].places.expect("placed");
     let expected = Vec3::new(10.0, 20.0, height * 0.5);
     assert!((places.0 - expected).length() < 1e-4, "{:?}", places.0);
+    assert!((heard_at(&app, body) - expected).length() < 1e-4);
 }
 
 /// 0x006AA74C: the controlled creature's emitters are placed but their sounds are given no preset, and the
@@ -686,17 +688,37 @@ fn flush_transform_to_instances_0x005b7710_an_unmoved_emitter_leaves_its_sounds_
     assert_eq!(heard_at(&app, body), places.0);
 }
 
-/// 0x005B772C: an emitter holding no instance moves none and is placed all the same.
+/// Silent creatures with no active voices are skipped lazily by `update_sound_emitters` (no `Voice` record inserted);
+/// once an emitter's held voices end, its cached `places` are cleared so a later clip event computes a fresh pose.
 #[test]
-fn flush_transform_to_instances_0x005b7710_an_emitter_holding_nothing_is_still_placed() {
+fn flush_transform_to_instances_0x005b7710_silent_emitter_is_skipped_until_it_sounds() {
     let Some(install) = crate::test_support::install() else {
         return;
     };
     let (mut app, entity) = emitter_app(install, false);
     step(&mut app);
+    assert!(
+        !app.world().resource::<Voices>().0.contains_key(&entity),
+        "silent creature must not allocate a Voice record"
+    );
+
+    // An emitter whose voices have all ended unregisters them and clears stale cached places.
+    {
+        let mut voices = app.world_mut().resource_mut::<Voices>();
+        let state = voices.0.entry(entity).or_default();
+        state.body.push(ENDED);
+        state.places = Some((Vec3::ZERO, Vec3::ZERO));
+    }
+    step(&mut app);
     let state = &app.world().resource::<Voices>().0[&entity];
-    assert!(state.places.is_some());
     assert!(state.body.is_empty() && state.weapon.is_empty());
+    assert!(state.places.is_none(), "stale places cleared once all voices end");
+
+    // Once a live voice is held, the emitter is placed and the voice follows it.
+    let body = held_on_body(&mut app, entity);
+    step(&mut app);
+    let places = app.world().resource::<Voices>().0[&entity].places.expect("placed");
+    assert_eq!(heard_at(&app, body), places.0);
 }
 
 /// An instance that has ended: an id the mixer does not hold.

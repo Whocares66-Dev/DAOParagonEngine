@@ -136,6 +136,7 @@ unsafe extern "C" {
     pub fn dl_collision_add_trees(collision: *mut DlCollision, trees: *const DlTreeInstance, count: usize) -> i64;
     pub fn dl_collision_prop_enable(collision: *mut DlCollision, prop: u32, enabled: i32);
     pub fn dl_collision_prop_set_mask(collision: *mut DlCollision, prop: u32, mask: u32);
+    pub fn dl_collision_prop_set_pose(collision: *mut DlCollision, prop: u32, at: *const f32, turn: *const f32);
     pub fn dl_collision_prop_own_mask(collision: *const DlCollision, prop: u32) -> u32;
     pub fn dl_collision_prop_node_count(collision: *const DlCollision, prop: u32) -> u32;
     pub fn dl_collision_prop_node(collision: *const DlCollision, prop: u32, at: u32) -> *const c_char;

@@ -4,19 +4,79 @@
 
 use crate::render::dynamic_mesh::VertexWrites;
 use crate::render::material::effects::ATTRIBUTE_VFX_FRAME;
+use crate::render::vfx::emitter::fill::vertex_colour;
 use bevy::camera::primitives::Aabb;
-use bevy::mesh::Indices;
+use bevy::mesh::{Indices, MeshVertexAttribute, VertexAttributeValues};
 use bevy::prelude::*;
 use paragon_core::rendering::emitter::blueprint::Emitter;
 use paragon_core::rendering::emitter::splats::{SplatRecord, fill_splats};
 use paragon_core::rendering::splat_object_vertex_pool::splat_object_vertex_pool;
 
+const SPLAT_NORMAL: [f32; 3] = [0.0, 0.0, 1.0];
+const SPLAT_TANGENT: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+
+/// Double-buffered with the splat mesh's attributes so steady-state updates reuse storage and skip constant
+/// UV/normal/tangent/index rebuilds.
+pub(crate) struct SplatScratch {
+    attributes: [(MeshVertexAttribute, VertexAttributeValues); 6],
+    pool_key: Option<(u32, u32, usize)>,
+}
+
+impl Default for SplatScratch {
+    fn default() -> Self {
+        Self {
+            attributes: [
+                (Mesh::ATTRIBUTE_POSITION, Vec::<[f32; 3]>::new().into()),
+                (ATTRIBUTE_VFX_FRAME, Vec::<[f32; 2]>::new().into()),
+                (Mesh::ATTRIBUTE_COLOR, Vec::<[f32; 4]>::new().into()),
+                (Mesh::ATTRIBUTE_UV_0, Vec::<[f32; 2]>::new().into()),
+                (Mesh::ATTRIBUTE_NORMAL, Vec::<[f32; 3]>::new().into()),
+                (Mesh::ATTRIBUTE_TANGENT, Vec::<[f32; 4]>::new().into()),
+            ],
+            pool_key: None,
+        }
+    }
+}
+
+fn clear_vec2(values: &mut VertexAttributeValues) -> &mut Vec<[f32; 2]> {
+    if !matches!(values, VertexAttributeValues::Float32x2(_)) {
+        *values = Vec::<[f32; 2]>::new().into();
+    }
+    let VertexAttributeValues::Float32x2(vec) = values else {
+        unreachable!()
+    };
+    vec.clear();
+    vec
+}
+
+fn clear_vec3(values: &mut VertexAttributeValues) -> &mut Vec<[f32; 3]> {
+    if !matches!(values, VertexAttributeValues::Float32x3(_)) {
+        *values = Vec::<[f32; 3]>::new().into();
+    }
+    let VertexAttributeValues::Float32x3(vec) = values else {
+        unreachable!()
+    };
+    vec.clear();
+    vec
+}
+
+fn clear_vec4(values: &mut VertexAttributeValues) -> &mut Vec<[f32; 4]> {
+    if !matches!(values, VertexAttributeValues::Float32x4(_)) {
+        *values = Vec::<[f32; 4]>::new().into();
+    }
+    let VertexAttributeValues::Float32x4(vec) = values else {
+        unreachable!()
+    };
+    vec.clear();
+    vec
+}
+
 /// An emitter's splats into their mesh (`FillSplats` 0x00540090, `SetSlotColour` 0x00562C90): a slot of the vertex pool
 /// to each live splat, its uvs and triangles as the pool lays them out ([`splat_object_vertex_pool`] 0x00562760), the
-/// frame the record's, the colour [`fill_splats`]' bytes (out of 255, as the vertex's D3DCOLOR is read). With no
-/// splats, or an age map that colours none, nothing is drawn. Written over the mesh's own buffer while the splats keep
-/// their count (`render::dynamic_mesh`, #400). Returns the splats' bounding box when drawn so transparent sorting uses
-/// the splats' world centre rather than the level origin.
+/// frame the record's, the colour [`fill_splats`]' bytes (out of 255, decoded from sRGB to linear for the HDR VFX
+/// shader). With no splats, or an age map that colours none, nothing is drawn. Written over the mesh's own buffer
+/// while the splats keep their count (`render::dynamic_mesh`, #400). Returns the splats' bounding box when drawn so
+/// transparent sorting uses the splats' world centre rather than the level origin.
 pub(crate) fn draw_splats(
     records: &[SplatRecord],
     colour_multiplier: [f32; 4],
@@ -24,25 +84,30 @@ pub(crate) fn draw_splats(
     emitter: &Emitter,
     meshes: &mut Assets<Mesh>,
     writes: &mut VertexWrites,
+    scratch: &mut SplatScratch,
     visibility: &mut Query<&mut Visibility>,
 ) -> Option<Aabb> {
     let (Some((entity, handle)), Some(splat)) = (drawn, emitter.splat.as_ref()) else {
         return None;
     };
-    let colours = if records.is_empty() {
+    let raw_colours = if records.is_empty() {
         None
     } else {
         fill_splats(records, splat, colour_multiplier)
     };
-    crate::render::vfx::emitter::show(visibility, *entity, colours.is_some());
-    let colours = colours?;
-    let colours: Vec<[f32; 4]> = colours
-        .into_iter()
-        .map(|c| c.map(|x| f32::from(x) / f32::from(u8::MAX)))
-        .collect();
-    let pool = splat_object_vertex_pool(splat.samples_width, splat.samples_height, records.len() as u32);
-    let mut positions = Vec::with_capacity(colours.len());
-    let mut frames = Vec::with_capacity(colours.len());
+    crate::render::vfx::emitter::show(visibility, *entity, raw_colours.is_some());
+    let raw_colours = raw_colours?;
+    let [positions_attr, frames_attr, colours_attr, ..] = &mut scratch.attributes;
+    let positions = clear_vec3(&mut positions_attr.1);
+    let frames = clear_vec2(&mut frames_attr.1);
+    let colours = clear_vec4(&mut colours_attr.1);
+    colours.reserve(raw_colours.len());
+    for c in raw_colours {
+        let authored = Vec4::from_array(c.map(|x| f32::from(x) / f32::from(u8::MAX)));
+        colours.push(vertex_colour(authored).to_array());
+    }
+    positions.reserve(colours.len());
+    frames.reserve(colours.len());
     let mut min = Vec3::splat(f32::INFINITY);
     let mut max = Vec3::splat(f32::NEG_INFINITY);
     for record in records {
@@ -56,19 +121,28 @@ pub(crate) fn draw_splats(
         }
     }
     let n = positions.len();
-    writes.write(
-        meshes,
-        handle,
-        vec![
-            (Mesh::ATTRIBUTE_POSITION, positions.into()),
-            (Mesh::ATTRIBUTE_UV_0, pool.uvs.into()),
-            (ATTRIBUTE_VFX_FRAME, frames.into()),
-            (Mesh::ATTRIBUTE_COLOR, colours.into()),
-            (Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 0.0, 1.0]; n].into()),
-            (Mesh::ATTRIBUTE_TANGENT, vec![[1.0f32, 0.0, 0.0, 1.0]; n].into()),
-        ],
-        Some(Indices::U16(pool.indices)),
-    );
+    let pool_key = (splat.samples_width, splat.samples_height, records.len());
+    let same_pool =
+        scratch.pool_key == Some(pool_key) && meshes.get(handle).is_some_and(|mesh| mesh.count_vertices() == n);
+    if same_pool {
+        writes.write_reusing(meshes, handle, &mut scratch.attributes[..3], None);
+    } else {
+        let pool = splat_object_vertex_pool(splat.samples_width, splat.samples_height, records.len() as u32);
+        let [_, _, _, uvs_attr, normals_attr, tangents_attr] = &mut scratch.attributes;
+        let uvs = clear_vec2(&mut uvs_attr.1);
+        uvs.extend_from_slice(&pool.uvs);
+        let normals = clear_vec3(&mut normals_attr.1);
+        normals.resize(n, SPLAT_NORMAL);
+        let tangents = clear_vec4(&mut tangents_attr.1);
+        tangents.resize(n, SPLAT_TANGENT);
+        writes.write_reusing(
+            meshes,
+            handle,
+            &mut scratch.attributes,
+            Some(Indices::U16(pool.indices)),
+        );
+        scratch.pool_key = Some(pool_key);
+    }
     (n > 0).then(|| Aabb::from_min_max(min, max))
 }
 
@@ -150,6 +224,7 @@ mod tests {
                         emitter,
                         &mut meshes,
                         &mut VertexWrites::default(),
+                        &mut SplatScratch::default(),
                         &mut visibility,
                     );
                 },
@@ -210,13 +285,14 @@ mod tests {
     }
 
     /// FillSplats 0x00540090: the vertex's colour is the splat's bytes (0.5, 0.25, 0.75 cut to 127, 63, 191) out
-    /// of 255.
+    /// of 255, decoded from sRGB to linear for the HDR VFX shader.
     #[test]
     fn a_vertex_keeps_its_splats_red_green_and_blue() {
         let emitter = splat_emitter(vec![key(0.0, [0.5, 0.25, 0.75, 1.0])]);
         let (_, colours) = drawn(&emitter, vec![record(0.0, 0.0, [1.0, 0.0, 1.0, 0.0])]);
+        let expected = vertex_colour(Vec4::new(byte(127), byte(63), byte(191), 1.0)).truncate();
         for c in colours {
-            assert_eq!(c[..3], [byte(127), byte(63), byte(191)]);
+            assert!(Vec3::from_slice(&c[..3]).abs_diff_eq(expected, 1e-6));
         }
     }
 
@@ -240,8 +316,65 @@ mod tests {
         for c in &colours[..4] {
             assert_eq!(*c, [0.0, 0.0, 0.0, 1.0]);
         }
+        let mid = vertex_colour(Vec4::new(byte(127), byte(127), byte(127), 1.0));
         for c in &colours[4..] {
-            assert_eq!(*c, [byte(127), byte(127), byte(127), 1.0]);
+            assert!(Vec4::from_array(*c).abs_diff_eq(mid, 1e-6));
         }
+    }
+
+    #[test]
+    fn steady_state_splats_update_in_place_reusing_scratch() {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::mesh::PrimitiveTopology;
+
+        let emitter = splat_emitter(vec![key(0.0, [0.5, 0.5, 0.5, 1.0])]);
+        let records = vec![record(0.0, 0.25, [1.0; 4])];
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        let handle = world
+            .resource_mut::<Assets<Mesh>>()
+            .add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
+        let entity = world.spawn(Visibility::Hidden).id();
+        let mesh = (entity, handle);
+        let in_place = world
+            .run_system_once_with(
+                |(InRef(emitter), InRef(records), InRef(mesh)): (
+                    InRef<Emitter>,
+                    InRef<[SplatRecord]>,
+                    InRef<(Entity, Handle<Mesh>)>,
+                ),
+                 mut meshes: ResMut<Assets<Mesh>>,
+                 mut visibility: Query<&mut Visibility>| {
+                    let colour = paragon_core::rendering::emitter::sim::Live::of(emitter).splat_colour;
+                    let mut scratch = SplatScratch::default();
+                    let mut first_writes = VertexWrites::default();
+                    draw_splats(
+                        records,
+                        colour,
+                        Some(mesh),
+                        emitter,
+                        &mut meshes,
+                        &mut first_writes,
+                        &mut scratch,
+                        &mut visibility,
+                    );
+                    let mut second_writes = VertexWrites::default();
+                    draw_splats(
+                        records,
+                        colour,
+                        Some(mesh),
+                        emitter,
+                        &mut meshes,
+                        &mut second_writes,
+                        &mut scratch,
+                        &mut visibility,
+                    );
+                    (first_writes.is_empty(), !second_writes.is_empty())
+                },
+                (&emitter, records.as_slice(), &mesh),
+            )
+            .unwrap();
+        assert_eq!(in_place, (true, true));
     }
 }

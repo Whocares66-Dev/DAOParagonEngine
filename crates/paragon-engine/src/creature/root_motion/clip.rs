@@ -4,7 +4,7 @@ use paragon_assets::{Gad, Index};
 use paragon_core::ai::movement::root_motion::{Clip, GobClip};
 use paragon_core::math::Vec3 as CoreVec3;
 use std::borrow::Cow;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 /// A clip's root motion as the controller needs it before the clip plays.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -20,21 +20,27 @@ pub struct GadTotals {
 /// Maximum `.gad` root-motion files retained across area transitions.
 const MAX_GADS: usize = 512;
 
-/// A clip's `.gad` of the install (`<clip>.gad` beside `<clip>.ani`), cached in a bounded LRU; none for a clip without one.
+struct GadCache(Mutex<LruCache<String, Option<Arc<Gad>>>>);
+
+impl Default for GadCache {
+    fn default() -> Self {
+        Self(Mutex::new(LruCache::with_max_entries(
+            paragon_assets::cache::ram_scaled_entries(MAX_GADS),
+        )))
+    }
+}
+
+/// A clip's `.gad` of the install (`<clip>.gad` beside `<clip>.ani`), cached per install in a bounded LRU; none for a
+/// clip without one.
 pub fn gad(install: &Index, clip_file: &str) -> Option<Arc<Gad>> {
-    static GADS: OnceLock<Mutex<LruCache<String, Option<Arc<Gad>>>>> = OnceLock::new();
     let stem = clip_file.strip_suffix(".ani").unwrap_or(clip_file);
     let stem = if stem.bytes().any(|b| b.is_ascii_uppercase()) {
         Cow::Owned(stem.to_ascii_lowercase())
     } else {
         Cow::Borrowed(stem)
     };
-    let gads = GADS.get_or_init(|| {
-        Mutex::new(LruCache::with_max_entries(paragon_assets::cache::ram_scaled_entries(
-            MAX_GADS,
-        )))
-    });
-    if let Some(gad) = gads.lock().ok().and_then(|mut map| map.get(stem.as_ref()).cloned()) {
+    let gads = install.kept(GadCache::default);
+    if let Some(gad) = gads.0.lock().ok().and_then(|mut map| map.get(stem.as_ref()).cloned()) {
         return gad;
     }
     let file = format!("{stem}.gad");
@@ -42,7 +48,7 @@ pub fn gad(install: &Index, clip_file: &str) -> Option<Arc<Gad>> {
         .read(&file)
         .ok()
         .and_then(|bytes| Gad::parse(&bytes).map_err(|e| warn!("{file}: {e}")).ok().map(Arc::new));
-    if let Ok(mut map) = gads.lock() {
+    if let Ok(mut map) = gads.0.lock() {
         map.insert(stem.into_owned(), gad.clone(), 0);
     }
     gad

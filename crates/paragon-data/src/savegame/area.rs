@@ -6,7 +6,11 @@ use super::{IDENTITY, NO_STRREF, NO_TEAM, model, read};
 use paragon_assets::MapNote;
 use std::sync::Arc;
 
-fn placeable(p: read::placeable::SavedPlaceable, file: &Arc<[u8]>) -> model::SavedPlaceable {
+fn placeable(
+    p: read::placeable::SavedPlaceable,
+    file: &Arc<[u8]>,
+    schema: &paragon_formats::gff4::File<'static>,
+) -> model::SavedPlaceable {
     model::SavedPlaceable {
         plot_giver: p.plot_giver.unwrap_or(false),
         id: p.id.unwrap_or(0),
@@ -32,6 +36,7 @@ fn placeable(p: read::placeable::SavedPlaceable, file: &Arc<[u8]>) -> model::Sav
         detect_check: p.detect_check,
         disarm_check: p.disarm_check,
         name_strref: p.name_strref.filter(|s| *s != NO_STRREF),
+        name_text: p.name_text.filter(|t| !t.is_empty()),
         body_bag: p.body_bag.unwrap_or(false),
         lootable_object: p.lootable_object.filter(|&v| v != 0 && v != read::NO_OBJECT),
         lootable_appearance: p.lootable_appearance,
@@ -43,6 +48,7 @@ fn placeable(p: read::placeable::SavedPlaceable, file: &Arc<[u8]>) -> model::Sav
         current_subactions: subactions(p.current_subactions),
         fields: Some(model::SavedStruct {
             file: file.clone(),
+            schema: schema.clone(),
             template: p.source.template,
             offset: p.source.offset,
         }),
@@ -165,11 +171,15 @@ fn store(s: read::area::SavedStore) -> model::SavedStore {
     }
 }
 
-pub(super) fn area(a: read::area::SavedArea, file: &Arc<[u8]>) -> model::SavedArea {
+pub(super) fn area(
+    a: read::area::SavedArea,
+    file: &Arc<[u8]>,
+    schema: &paragon_formats::gff4::File<'static>,
+) -> model::SavedArea {
     model::SavedArea {
         tag: a.tag,
         id: a.id,
-        placeables: a.placeables.into_iter().map(|p| placeable(p, file)).collect(),
+        placeables: a.placeables.into_iter().map(|p| placeable(p, file, schema)).collect(),
         creatures: a.creatures.into_iter().map(creature).collect(),
         triggers: a.triggers.into_iter().map(trigger).collect(),
         waypoints: a.waypoints.into_iter().map(waypoint).collect(),

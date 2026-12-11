@@ -113,7 +113,14 @@ impl Data for PushTables {
     fn m2da_float(&self, _: i32, column: &str, row: i32, _: &str) -> Option<f32> {
         (column == "PerSpace").then(|| (self.per_space)(row))
     }
-    fn snap_location(&self, at: Vec3, reach: f32, _: Option<Vec2>, _: &SafeProbe) -> Option<Option<Vec3>> {
+    fn snap_location(
+        &self,
+        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
+        at: Vec3,
+        reach: f32,
+        _: Option<Vec2>,
+        _: &SafeProbe,
+    ) -> Option<Option<Vec3>> {
         self.asked.set(Some((at, reach)));
         Some(self.found.unwrap_or(Some(at)))
     }

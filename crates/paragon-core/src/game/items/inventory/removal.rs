@@ -130,7 +130,7 @@ pub(crate) fn take_item(game: &mut Game<'_>, item: u32) -> u32 {
 /// [`for_script_destroy_object`]): out of its holder at once, destroyed when its event 0xB is delivered. Setting the
 /// stack (the item's slot 0x1CC, 0x00752BA0) is the store alone: the hook the exe calls after it (CCItem slot 25,
 /// 0x005BDCF0, the same empty function a thread's exit uses) does nothing. Nothing in the exe posts the event; a save's
-/// is the only one ([`crate::world::World::stack_uses_due`]).
+/// is the only one ([`crate::world::World::next_due_event`]).
 pub(crate) fn consume_one(game: &mut Game<'_>, item: u32) {
     let Some(stack) = game.world.item(item).map(|i| i.stack) else {
         return;

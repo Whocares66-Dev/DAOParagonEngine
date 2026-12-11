@@ -140,7 +140,8 @@ impl Plugin for FrameOrderPlugin {
                     animation_time_in.before(crate::creature::clipset::advance),
                     animation_time_out
                         .after(crate::creature::clipset::expire)
-                        .after(animation_time_in),
+                        .after(animation_time_in)
+                        .before(TransformSystems::Propagate),
                 ),
             );
     }

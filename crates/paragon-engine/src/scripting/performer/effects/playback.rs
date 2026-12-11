@@ -49,15 +49,20 @@ pub(in crate::scripting) fn effect_poses(
     };
     let install = &install.0;
     let now = clock.now as f32;
-    let data = InstallData::new(install, None);
-    let transition = |row: i32| paragon_core::game::performing::row_transition(&data, row);
     // A removal for a holder with no drawing is discarded once read.
     let first_unread = cursor.clone();
     let has_releases = !first_unread.is_empty(&removed);
     cursor.clear(&removed);
+    let world_runs = paragon_core::world::World::from_ecs(access.p0()).world_runs();
+    if !world_runs && !has_releases {
+        return;
+    }
+    let data = InstallData::new(install, None);
+    let transition = |row: i32| paragon_core::game::performing::row_transition(&data, row);
     let PoseDrawings {
         creatures,
         bodied,
+        unbodied,
         impacts,
         lengths,
     } = &mut *drawings;
@@ -72,7 +77,7 @@ pub(in crate::scripting) fn effect_poses(
             }
         }
     }
-    'creatures: for &(entity, object) in creatures.iter() {
+    'creatures: for &(entity, object) in &*creatures {
         let Some(holder) = table.entity(object) else { continue };
         if has_releases
             && release_pose(
@@ -90,10 +95,17 @@ pub(in crate::scripting) fn effect_poses(
         {
             continue;
         }
+        if !world_runs {
+            continue;
+        }
         // The update's own 32 for a standing effect and the death's hold are the creature's update's
         // (`paragon_core::game::effects::animation::pending_effect`, in the world pass), and a 32 in front is begun by
         // its step ([`begin_effect_command`]).
-        let executing = access.p3().orders.get(holder).is_ok_and(effect_command_running);
+        let executing = access
+            .p3()
+            .orders
+            .get(holder)
+            .is_ok_and(|(_, _, orders)| effect_command_running(orders));
         let posed = access
             .p1()
             .creatures
@@ -299,20 +311,44 @@ pub(in crate::scripting) fn effect_poses(
             }
         }
     }
+    if !world_runs {
+        return;
+    }
     // A creature with no body shows nothing. Other object kinds begin their 32 in their own update.
-    for (object, holder) in table.iter() {
-        if bodied.contains(&object) || paragon_core::world::World::from_ecs(access.p0()).creature_dead(object) {
+    // Query only entities holding `Orders` directly instead of scanning every entry in `Objects`.
+    unbodied.clear();
+    {
+        let rules = access.p3();
+        for (holder, obj, orders) in &rules.orders {
+            if orders.current.is_none() && orders.commands.is_empty() {
+                continue;
+            }
+            if bodied.contains(&obj.id) {
+                continue;
+            }
+            let queued = obj.kind != ObjectType::Creature && effect_command_queued(orders);
+            let running = effect_command_running(orders);
+            if queued || running {
+                unbodied.push((obj.id, holder, queued));
+            }
+        }
+    }
+    if unbodied.len() > 1 {
+        unbodied.sort_unstable_by_key(|&(object, _, _)| object);
+    }
+    for &(object, holder, queued) in &*unbodied {
+        if paragon_core::world::World::from_ecs(access.p0()).creature_dead(object) {
             continue;
         }
         let mut rules = access.p3();
-        if !rules.objects.get(holder).is_ok_and(|o| o.kind == ObjectType::Creature)
-            && let Ok(mut orders) = rules.orders.get_mut(holder)
+        if queued
+            && let Ok((_, _, mut orders)) = rules.orders.get_mut(holder)
             && effect_command_queued(&orders)
         {
             orders.current = orders.commands.pop_front();
             orders.sub_actions = paragon_core::game::carry_out::SubActionList::default();
             if let Some(trace) = rules.trace.as_deref_mut() {
-                trace.push(format!("{now:.2} s: object {object} begins command 32"));
+                trace.push_with(|| format!("{now:.2} s: object {object} begins command 32"));
             }
         }
         if !rules.shows_effect(holder) {

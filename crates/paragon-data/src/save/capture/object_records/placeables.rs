@@ -56,9 +56,9 @@ pub(in crate::save::capture) fn placeable_of(
         // gave a trap.
         detect_check: Some(h.trap.checks.detection),
         disarm_check: Some(h.trap.checks.disarm),
-        // Its name's strref (16255, `CCObject::SaveToStruct` 0x00697EE0 writes the name whole), which the load reads
-        // back.
+        // Its name (16255, `CCObject::SaveToStruct` 0x00697EE0 writes both strref and inline text).
         name_strref: o.name.strref.map(|s| s as u32),
+        name_text: o.name.text.as_ref().filter(|t| !t.is_empty()).cloned(),
         // IsBodyBag (0x40D9) is the flag `SetIsBodyBag` stores (+0x600, `!= 0`, 0x0074D600), whatever the link;
         // LootableObjectId (0x40DA, +0x664) is the corpse the bag holds the loot of, -1 with none.
         body_bag: h.container.is_body_bag != 0,

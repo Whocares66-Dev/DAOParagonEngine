@@ -8,7 +8,7 @@
 //!   family) and Pass 1 (`DistortionWpnTrl.vsh` and `DistortionGeomVol.psh` under `Weapontrail.sta`, sampling the 3D
 //!   distortion volume into `DistortionMask` via [`crate::render::distortion_mask::DistortionDraw`]).
 
-use crate::render::dynamic_mesh::{VertexWrite, VertexWrites};
+use crate::render::dynamic_mesh::VertexWrites;
 use crate::render::vfx::{EffectLibrary, VfxAssets};
 use crate::scripting::Draws;
 use crate::vector::ToCore;
@@ -17,10 +17,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
-use bevy::render::mesh::allocator::{MeshAllocator, allocate_and_free_meshes};
 use bevy::render::render_resource::COPY_BUFFER_ALIGNMENT;
-use bevy::render::renderer::RenderQueue;
-use bevy::render::{ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems};
 use bevy::transform::TransformSystems;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::world::state::{object::Object, object_table::Objects};
@@ -67,7 +64,6 @@ struct TrailRibbon(Entity);
 
 pub(crate) fn register(app: &mut App) {
     app.init_resource::<VertexWrites>()
-        .init_resource::<RibbonWrites>()
         .add_systems(
             Update,
             creatures_trails
@@ -79,17 +75,6 @@ pub(crate) fn register(app: &mut App) {
             PostUpdate,
             (update_trails, drop_ribbons).after(TransformSystems::Propagate),
         );
-    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-        render_app
-            .init_resource::<RibbonWrites>()
-            .add_systems(ExtractSchedule, extract_ribbons)
-            .add_systems(
-                Render,
-                upload_ribbons
-                    .in_set(RenderSystems::PrepareAssets)
-                    .after(allocate_and_free_meshes),
-            );
-    }
 }
 
 /// Every weapon trail of a model drawn switched (0x007E7FC0's loop over the model's nodes of type 0x15).
@@ -147,14 +132,12 @@ fn update_trails(
     mut library: ResMut<EffectLibrary>,
     mut assets: VfxAssets,
     mut writes: ResMut<VertexWrites>,
-    mut ribbons: ResMut<RibbonWrites>,
     mut positions_scratch: Local<Vec<[f32; 3]>>,
     mut trails: Query<(Entity, &mut WeaponTrail, &GlobalTransform)>,
     globals: Query<&GlobalTransform>,
     mut ribbons_query: Query<(&mut Visibility, &mut bevy::camera::primitives::Aabb), With<TrailRibbon>>,
     roots: Query<(Entity, &GlobalTransform), With<LevelRoot>>,
 ) {
-    ribbons.len = 0;
     let Ok((root, root_at)) = roots.single() else {
         return;
     };
@@ -235,7 +218,7 @@ fn update_trails(
             for (held, position) in held.iter_mut().zip(positions) {
                 *held = position;
             }
-            ribbons.record(mesh.id(), asset);
+            writes.record_in_place(mesh.id(), asset);
         } else {
             positions_scratch.clear();
             positions_scratch.extend(positions);
@@ -248,52 +231,6 @@ fn update_trails(
             if let VertexAttributeValues::Float32x3(previous) = previous {
                 *positions_scratch = previous;
             }
-        }
-    }
-}
-
-/// Keep the packed vertex storage across frames. Extraction swaps the main and render buffers after the previous
-/// frame's uploads, so each world can reuse its storage while the other world runs.
-#[derive(Resource, Default)]
-struct RibbonWrites {
-    slots: Vec<VertexWrite>,
-    len: usize,
-}
-
-impl RibbonWrites {
-    fn record(&mut self, id: AssetId<Mesh>, mesh: &Mesh) {
-        if self.len == self.slots.len() {
-            self.slots.push(VertexWrite {
-                mesh: id,
-                vertex_size: 0,
-                bytes: Vec::new(),
-            });
-        }
-        let write = &mut self.slots[self.len];
-        write.mesh = id;
-        write.vertex_size = mesh.get_vertex_size();
-        write.bytes.clear();
-        write.bytes.resize(mesh.get_vertex_buffer_size(), 0);
-        mesh.write_packed_vertex_buffer_data(write.bytes.as_mut_slice().into());
-        self.len += 1;
-    }
-}
-
-fn extract_ribbons(mut main: ResMut<MainWorld>, mut ribbons: ResMut<RibbonWrites>) {
-    let mut main = main.resource_mut::<RibbonWrites>();
-    std::mem::swap(&mut *main, &mut *ribbons);
-    main.len = 0;
-}
-
-fn upload_ribbons(ribbons: Res<RibbonWrites>, allocator: Res<MeshAllocator>, queue: Res<RenderQueue>) {
-    for write in &ribbons.slots[..ribbons.len] {
-        let Some(slice) = allocator.mesh_vertex_slice(&write.mesh) else {
-            continue;
-        };
-        let vertices = u64::from(slice.range.end - slice.range.start);
-        if vertices * write.vertex_size == write.bytes.len() as u64 {
-            let offset = u64::from(slice.range.start) * write.vertex_size;
-            queue.write_buffer(slice.buffer, offset, &write.bytes);
         }
     }
 }
@@ -341,41 +278,6 @@ fn ribbon_mesh(count: usize) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::ecs::system::RunSystemOnce;
-
-    #[test]
-    fn ribbon_uploads_reuse_storage_across_extractions() {
-        let mut main = MainWorld::default();
-        main.init_resource::<RibbonWrites>();
-        let mut render = World::new();
-        render.init_resource::<RibbonWrites>();
-        render.insert_resource(main);
-        let id = AssetId::default();
-        let mut mesh = ribbon_mesh(2);
-        let mut first_buffer = None;
-
-        for frame in 0..3 {
-            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[frame as f32, 0.0, 0.0]; 4]);
-            render
-                .resource_mut::<MainWorld>()
-                .resource_mut::<RibbonWrites>()
-                .record(id, &mesh);
-            render.run_system_once(extract_ribbons).unwrap();
-
-            let writes = render.resource::<RibbonWrites>();
-            assert_eq!(writes.len, 1);
-            assert_eq!(writes.slots[0].bytes, mesh.create_packed_vertex_buffer_data());
-            let buffer = writes.slots[0].bytes.as_ptr();
-            match first_buffer {
-                None => first_buffer = Some(buffer),
-                Some(first) if frame == 2 => assert_eq!(buffer, first),
-                _ => {}
-            }
-        }
-
-        render.run_system_once(extract_ribbons).unwrap();
-        assert_eq!(render.resource::<RibbonWrites>().len, 0);
-    }
 
     #[test]
     fn ribbon_mesh_layout_satisfies_weapon_trail_distortion_pass() {

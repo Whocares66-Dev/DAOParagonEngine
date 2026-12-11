@@ -40,6 +40,15 @@ pub fn characters_dir() -> Option<std::path::PathBuf> {
         .filter(|r| r.is_dir())
 }
 
+/// Returns `true` when `s` is a single normal path component (non-empty, no `.`, `..`, root/prefix, or separators).
+pub fn is_single_normal_component(s: &str) -> bool {
+    if s.is_empty() || s.contains(['/', '\\']) {
+        return false;
+    }
+    let mut components = Path::new(s).components();
+    matches!(components.next(), Some(std::path::Component::Normal(_))) && components.next().is_none()
+}
+
 /// The `.das` of a saved game named `<character>/<slot>` (`Hero/Slot_4`, `Hero/AutoSave_1`) in the profile.
 ///
 /// A name with `own:` before it (`own:Hero/Slot_4`) is one of Paragon's own saves, in [`own_characters_dir`]; any other
@@ -50,6 +59,9 @@ pub fn find_save(name: &str) -> Option<std::path::PathBuf> {
         None => (false, name),
     };
     let (character, slot) = name.split_once(['/', '\\'])?;
+    if !is_single_normal_component(character) || !is_single_normal_component(slot) {
+        return None;
+    }
     let dir = if own {
         Some(own_characters_dir())
     } else {
@@ -286,5 +298,21 @@ mod slot_folder_tests {
         assert!(!target.join("saves/Characters/Hero").exists());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn single_normal_component_and_find_save_reject_traversal() {
+        use super::{find_save, is_single_normal_component};
+
+        assert!(is_single_normal_component("Hero"));
+        assert!(is_single_normal_component("Slot_4"));
+        assert!(is_single_normal_component("Ana Maria2"));
+        for bad in ["", ".", "..", "../Hero", "Hero/Slot_1", "Hero\\Slot_1", "/abs", "a/.."] {
+            assert!(!is_single_normal_component(bad), "should reject {bad:?}");
+        }
+        assert!(find_save("own:../Slot_1").is_none());
+        assert!(find_save("own:Hero/../../Outside").is_none());
+        assert!(find_save("own:Hero/Slot_1/extra").is_none());
+        assert!(find_save("own:Hero/..").is_none());
     }
 }

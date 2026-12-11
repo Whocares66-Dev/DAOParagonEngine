@@ -11,8 +11,7 @@ use crate::world::state::object::ObjectType;
 /// The invalid flag of effect 0 of `o`'s own current event.
 fn invalid(w: &World, o: u32) -> Option<bool> {
     w.script_state(o)?
-        .current_event
-        .as_ref()?
+        .current_event_ref()?
         .effects
         .first()
         .map(|e| e.invalid)

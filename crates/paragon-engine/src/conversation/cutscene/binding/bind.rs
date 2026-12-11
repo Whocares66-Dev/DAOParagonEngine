@@ -193,7 +193,8 @@ pub(in super::super) fn bind(
     // and the henchman's actions are applied before its own actions are told, so all the actors are told after the
     // pass.
     let random = std::cell::Cell::new(*world.random());
-    playing.with_step_ctx(&random, |ctx, _, actors, _| {
+    let grid = crate::movement::walk::shown_grid_in(world.ecs());
+    playing.with_step_ctx(&random, grid, |ctx, _, actors, _| {
         for (a, acted) in actors.iter_mut().enumerate() {
             for n in 0..ctx.actors[a].actions.len() {
                 step::action_jump_to_place_on_bind(ctx, a, n, &mut acted.state);

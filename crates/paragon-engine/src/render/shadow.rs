@@ -399,8 +399,6 @@ fn sync_enhanced_casters(
         ),
         (Or<(Added<EnhancedShadowCaster>, Added<Aabb>)>, Without<CastsShadow>),
     >,
-    parents: Query<&ChildOf>,
-    domes: Query<(), With<crate::render::sky::SkyDome>>,
     mut last_active: Local<Option<bool>>,
     mut last_camera: Local<Option<Vec3>>,
     mut last_reach: Local<Option<f32>>,
@@ -433,7 +431,7 @@ fn sync_enhanced_casters(
                          aabb: Option<&Aabb>,
                          has_not_caster: bool,
                          fadeout: bool| {
-        if !active || fadeout || parents.iter_ancestors(mesh).any(|a| domes.contains(a)) {
+        if !active || fadeout {
             if !has_not_caster {
                 commands.entity(mesh).try_insert(NotShadowCaster);
             }

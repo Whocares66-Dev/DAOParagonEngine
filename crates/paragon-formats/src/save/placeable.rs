@@ -49,6 +49,8 @@ pub struct SavedPlaceable {
     pub disarm_check: Option<i32>,
     /// The name's string reference (16255), as the file has it.
     pub name_strref: Option<u32>,
+    /// The name's inline TLK text (16255), when non-empty.
+    pub name_text: Option<String>,
     /// SavegamePlaceableIsBodybag (16601).
     pub body_bag: Option<bool>,
     /// SavegamePlaceableLootableObject (16602): a body bag's creature.
@@ -94,6 +96,7 @@ impl SavedPlaceable {
             detect_check: fields::int(s, l::DETECT_CHECK),
             disarm_check: fields::int(s, l::DISARM_CHECK),
             name_strref: s.tlk(l::OBJECT_NAME).map(|t| t.strref),
+            name_text: s.tlk_text(l::OBJECT_NAME).filter(|t| !t.is_empty()),
             body_bag: fields::flag(s, l::IS_BODYBAG),
             lootable_object: fields::dword(s, l::LOOTABLE_OBJECT),
             lootable_appearance: fields::word(s, l::LOOTABLE_APPEARANCE),

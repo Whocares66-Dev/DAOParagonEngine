@@ -426,7 +426,18 @@ impl Gui {
     /// A font for text that names it (the game's `$BodyFont` is "Dragon Text", `$TitleFont` is "Nogard"): the TTF
     /// registered under `names`, in each style, as `GFxFontMap` maps them.
     pub fn register_font(&mut self, names: &[&str], ttf: &[u8]) {
-        let data: Arc<dyn AsRef<[u8]>> = Arc::new(ttf.to_vec());
+        self.register_font_shared(names, Arc::from(ttf));
+    }
+
+    /// Registers a shared TTF byte buffer under `names` in each bold/italic style without cloning the font bytes.
+    pub fn register_font_shared(&mut self, names: &[&str], ttf: Arc<[u8]>) {
+        struct SharedBytes(Arc<[u8]>);
+        impl AsRef<[u8]> for SharedBytes {
+            fn as_ref(&self) -> &[u8] {
+                &self.0
+            }
+        }
+        let data: Arc<dyn AsRef<[u8]>> = Arc::new(SharedBytes(ttf));
         let mut player = self.player.lock().unwrap();
         for name in names {
             for (is_bold, is_italic) in [(false, false), (true, false), (false, true), (true, true)] {

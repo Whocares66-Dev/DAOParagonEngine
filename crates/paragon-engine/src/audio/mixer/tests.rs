@@ -1486,3 +1486,181 @@ fn clip_decoder_soft_limits_hot_dry_peaks_and_stays_linear_below_knee() {
         );
     }
 }
+
+#[test]
+fn short_sound_does_not_expire_on_loading_to_live_spawn_frame() {
+    let mut app = driven(test_mixer());
+    let id = {
+        let mut m = app.world_mut().resource_mut::<Mixer>();
+        let id = test_voice(&mut m, "gui");
+        // 50 ms clip (5 samples at 100 Hz), shorter than the 100 ms frame dt below.
+        let pcm = Arc::new(PcmData {
+            samples: vec![1000; 5],
+            rate: 100,
+            channels: 1,
+            markers: Vec::new(),
+        });
+        m.voices.get_mut(&id).unwrap().state =
+            State::Loading(AsyncComputeTaskPool::get().spawn(async move { Ok(pcm) }));
+        id
+    };
+    assert_eq!(app.world().resource::<Mixer>().live_entity(id), None);
+    for _ in 0..5000 {
+        app.world_mut()
+            .resource_mut::<Time<crate::frame::Frame>>()
+            .advance_by(Duration::from_millis(100));
+        app.update();
+        if !app.world().resource::<Mixer>().is_loading(id) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let m = app.world().resource::<Mixer>();
+    assert!(m.is_sounding(id), "short sound must not expire on its spawn frame");
+    assert_eq!(live(m, id).age, 0.0);
+    assert_eq!(live(m, id).controls.get(), [1.0, 1.0]);
+    let entity = m.live_entity(id).expect("live entity available once sounding");
+    assert!(app.world().get_entity(entity).is_ok());
+
+    // On the next 100 ms frame, age advances to 0.1 s >= 0.05 s and the sound finishes cleanly.
+    app.world_mut()
+        .resource_mut::<Time<crate::frame::Frame>>()
+        .advance_by(Duration::from_millis(100));
+    app.update();
+    assert!(!app.world().resource::<Mixer>().alive(id));
+    assert_eq!(app.world().resource::<Mixer>().live_entity(id), None);
+}
+
+#[test]
+fn place_listener_ignores_offscreen_camera3d_without_path_camera() {
+    let mut m = test_mixer();
+    m.settings.listener_blend = Some(0.17);
+    let mut app = App::new();
+    app.insert_resource(bevy::state::state::State::new(GameMode::Explore))
+        .insert_resource(m)
+        .init_resource::<Listener>()
+        .add_systems(Update, super::spatial::place_listener);
+
+    // Offscreen portrait/paperdoll camera: bare Camera3d far away at (100, 0, 0).
+    app.world_mut().spawn((
+        Camera3d::default(),
+        GlobalTransform::from_translation(crate::coords::to_bevy(Vec3::new(100.0, 0.0, 0.0))),
+    ));
+    app.world_mut().spawn((
+        crate::movement::follow::Controlled,
+        GlobalTransform::from_translation(crate::coords::to_bevy(Vec3::ZERO)),
+    ));
+    app.update();
+    assert_eq!(
+        app.world().resource::<Listener>().at,
+        Vec3::ZERO,
+        "offscreen Camera3d must not hijack listener placement"
+    );
+
+    // Gameplay PathCamera at (0, 10, 1.8): listener blends 0.17 from player head (0, 0, 1.8) -> (0, 1.7, 1.8).
+    app.world_mut().spawn((
+        Camera3d::default(),
+        crate::render::render_path::PathCamera,
+        GlobalTransform::from_translation(crate::coords::to_bevy(Vec3::new(0.0, 10.0, 1.8))),
+    ));
+    app.update();
+    let listener = *app.world().resource::<Listener>();
+    assert!(listener.placed);
+    assert!(
+        (listener.at - Vec3::new(0.0, 1.7, 1.8)).length() < 1e-4,
+        "expected PathCamera blend (0, 1.7, 1.8), got {:?}",
+        listener.at
+    );
+}
+
+#[test]
+fn faded_stops_and_end_voice_do_not_double_decrement_category_ducking() {
+    use paragon_core::audio::ducking::CategoryDucking;
+
+    const DUCK_PATH: &str = "audio_categories/CategoryDucking/cutscene";
+    let mut m = test_mixer();
+    m.category_ducking = CategoryDucking::load([DUCK_PATH]);
+    let event = event_named("test/line", &[]);
+
+    for kind in 0..3 {
+        let v = sounding_voice(&mut m, 0.5);
+        m.on_start(&[v], &event);
+        assert_eq!(m.category_ducking.sounding().collect::<Vec<_>>(), [DUCK_PATH]);
+        match kind {
+            0 => m.stop(v),
+            1 => m.stop_event(v),
+            _ => m.stop_sound("test/line"),
+        }
+        assert!(m.category_ducking.sounding().next().is_none());
+        // A duplicate stop while fading and final fade completion (end_voice) must not decrement again.
+        m.stop_event(v);
+        m.end_voice(v);
+        assert!(m.category_ducking.sounding().next().is_none());
+
+        let probe = sounding_voice(&mut m, 0.5);
+        m.on_start(&[probe], &event);
+        assert_eq!(
+            m.category_ducking.sounding().collect::<Vec<_>>(),
+            [DUCK_PATH],
+            "stop kind {kind} must leave category count at 0, not negative"
+        );
+        m.end_voice(probe);
+        assert!(m.category_ducking.sounding().next().is_none());
+    }
+}
+
+#[test]
+fn repeated_playback_limit_stops_do_not_drain_category_ducking_and_restart_restores_it() {
+    use super::limits::{LimitScratch, USE_MAX_PLAYBACKS_FIX};
+    use paragon_core::audio::ducking::CategoryDucking;
+
+    const DUCK_PATH: &str = "audio_categories/CategoryDucking/cutscene";
+    let mut m = test_mixer();
+    m.category_ducking = CategoryDucking::load([DUCK_PATH]);
+
+    let mut event = event_named("test/limited_fire", &[]);
+    let fev = Arc::get_mut(&mut event.fev).unwrap();
+    let ev = &mut fev.events[0].event;
+    ev.max_playbacks = 1;
+    ev.max_distance = 20.0;
+    ev.properties.push(fev::Property {
+        name: USE_MAX_PLAYBACKS_FIX.into(),
+        value: fev::PropertyValue::Integer(1),
+    });
+
+    let near = sounding_voice(&mut m, 0.5);
+    m.voices.get_mut(&near).unwrap().spec.spatial = Some(spatial(Vec3::new(1.0, 0.0, 0.0)));
+    m.on_start(&[near], &event);
+
+    let far = sounding_voice(&mut m, 0.5);
+    m.voices.get_mut(&far).unwrap().spec.spatial = Some(spatial(Vec3::new(10.0, 0.0, 0.0)));
+    m.on_start(&[far], &event);
+
+    let mut scratch = LimitScratch::default();
+    for _ in 0..10 {
+        m.update_playback_limits(Vec3::ZERO, &mut scratch);
+    }
+    assert!(!m.voices[&near].limited);
+    assert!(m.voices[&far].limited);
+    assert_eq!(
+        m.category_ducking.sounding().collect::<Vec<_>>(),
+        [DUCK_PATH],
+        "near voice keeps category ducking active (count == 1, no drain)"
+    );
+
+    m.stop_event(near);
+    m.end_voice(near);
+    assert!(m.category_ducking.sounding().next().is_none());
+
+    // Moving the listener to `far` triggers LimitOrder::Start, restoring category ducking (count 0 -> 1).
+    m.update_playback_limits(Vec3::new(10.0, 0.0, 0.0), &mut scratch);
+    assert!(!m.voices[&far].limited);
+    assert_eq!(
+        m.category_ducking.sounding().collect::<Vec<_>>(),
+        [DUCK_PATH],
+        "restarting limited voice must restore category ducking count"
+    );
+
+    m.end_voice(far);
+    assert!(m.category_ducking.sounding().next().is_none());
+}

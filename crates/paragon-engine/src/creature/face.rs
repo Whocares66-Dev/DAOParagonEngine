@@ -50,7 +50,7 @@ use paragon_core::animation::face::{
     FaceFrame, FacePose, HandedBone, Instance, Tick, Update as PlayerUpdate, bind_levels, clock_position,
     face_duration, face_time, head_base_subtree, line_of, step,
 };
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 /// MMHFacialAnimationBlueprintName on a head's model.
 const BLUEPRINT: u32 = 6248;
@@ -220,20 +220,22 @@ pub fn reset_head_base_node_to_rest(creature: &mut EntityWorldMut) {
     });
 }
 
-type Cache<T> = OnceLock<Mutex<paragon_assets::cache::LruCache<String, Option<T>>>>;
+struct FaceActorsCache(Mutex<paragon_assets::cache::LruCache<String, Option<Arc<FaceActor>>>>);
+struct FaceBlueprintCache(Mutex<paragon_assets::cache::LruCache<String, Option<String>>>);
+struct FaceSetsCache(Mutex<paragon_assets::cache::LruCache<String, Option<Arc<FaceSet>>>>);
 
-/// A value of the install cached in a bounded LRU, by a name without case.
+fn new_lru<T>(max_entries: usize) -> Mutex<paragon_assets::cache::LruCache<String, Option<T>>> {
+    Mutex::new(paragon_assets::cache::LruCache::with_max_entries(
+        paragon_assets::cache::ram_scaled_entries(max_entries),
+    ))
+}
+
+/// A value of the install cached in a per-install bounded LRU, by a name without case.
 fn cached<T: Clone>(
-    cache: &'static Cache<T>,
+    store: &Mutex<paragon_assets::cache::LruCache<String, Option<T>>>,
     name: &str,
-    max_entries: usize,
     read: impl FnOnce() -> Option<T>,
 ) -> Option<T> {
-    let store = cache.get_or_init(|| {
-        Mutex::new(paragon_assets::cache::LruCache::with_max_entries(
-            paragon_assets::cache::ram_scaled_entries(max_entries),
-        ))
-    });
     let key = if name.bytes().any(|b| b.is_ascii_uppercase()) {
         std::borrow::Cow::Owned(name.to_ascii_lowercase())
     } else {
@@ -258,8 +260,8 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &[u8]) -> bool {
 
 /// An actor of the install by its file name.
 fn actor(install: &Index, name: &str) -> Option<Arc<FaceActor>> {
-    static ACTORS: Cache<Arc<FaceActor>> = OnceLock::new();
-    cached(&ACTORS, name, 64, || {
+    let cache = install.kept(|| FaceActorsCache(new_lru(64)));
+    cached(&cache.0, name, || {
         let file = if name.contains('.') {
             name.to_owned()
         } else {
@@ -272,8 +274,8 @@ fn actor(install: &Index, name: &str) -> Option<Arc<FaceActor>> {
 
 /// The actor a head model names, where it names one.
 fn blueprint(install: &Index, model: &str) -> Option<String> {
-    static NAMES: Cache<String> = OnceLock::new();
-    cached(&NAMES, model, 512, || {
+    let cache = install.kept(|| FaceBlueprintCache(new_lru(512)));
+    cached(&cache.0, model, || {
         let file = Gff4::parse(&install.read(&format!("{model}.mmh")).ok()?).ok()?;
         file.root()?.string(BLUEPRINT).filter(|n| !n.is_empty())
     })
@@ -335,8 +337,8 @@ pub fn rig(
 
 /// A line's animation set of the install: `<line>.fxe`.
 fn set_of(install: &Index, line: &str) -> Option<Arc<FaceSet>> {
-    static SETS: Cache<Arc<FaceSet>> = OnceLock::new();
-    cached(&SETS, line, 256, || {
+    let cache = install.kept(|| FaceSetsCache(new_lru(256)));
+    cached(&cache.0, line, || {
         let file = format!("{line}.fxe");
         let bytes = install.read(&file).ok()?;
         FaceSet::parse(&bytes)
@@ -520,9 +522,12 @@ fn handed(bone: &paragon_assets::FaceBone) -> HandedBone {
 /// voice's position once it is heard, else the frame clock less the lead), its first tick past 0 starts the voice, and
 /// its pose is put on with the fade's snapshot; one that has run its length is held until its voice is stopped
 /// (`begin`) while its fade eases out; with no face playing, the fade alone.
+#[allow(clippy::too_many_arguments)]
 fn clock(
     time: Res<Time>,
-    voices: Query<(&Speaking, Option<&AudioSink>)>,
+    voices: Query<(Entity, &Speaking, Option<&crate::audio::MixerVoice>)>,
+    sinks: Query<&AudioSink>,
+    mixer: Option<Res<crate::audio::mixer::Mixer>>,
     figures: Query<&HasFigure>,
     shown: Query<&Visibility>,
     mut rigs: Query<(&FigureOf, &mut FaceRig)>,
@@ -552,10 +557,21 @@ fn clock(
             PlayerUpdate::Nothing => {}
             PlayerUpdate::Face => {
                 let Some(play) = play.as_mut() else { continue };
-                let heard = play
-                    .slot
-                    .and_then(|slot| voices.iter().find(|(s, _)| s.0 == slot))
-                    .and_then(|(_, sink)| sink.map(|s| s.position().as_secs_f32()));
+                let heard = play.slot.and_then(|slot| {
+                    let (entity, _, mv) = voices.iter().find(|(_, s, _)| s.0 == slot)?;
+                    if let Some(mv) = mv {
+                        let mixer = mixer.as_deref()?;
+                        mv.voices.iter().find_map(|&id| {
+                            mixer
+                                .live_entity(id)
+                                .and_then(|e| sinks.get(e).ok())
+                                .map(|s| s.position().as_secs_f32())
+                                .or_else(|| mixer.position_ms(id).map(|ms| ms as f32 * 0.001))
+                        })
+                    } else {
+                        sinks.get(entity).ok().map(|s| s.position().as_secs_f32())
+                    }
+                });
                 // The voice's position is the clock unless the manager's ignore flag (0x0084D370) is set, which only
                 // the `capturemovie` option does: never here.
                 let position = clock_position(heard, false).unwrap_or(-1.0);

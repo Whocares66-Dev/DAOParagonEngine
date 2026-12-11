@@ -36,22 +36,64 @@ type Converted = Result<Arc<Vec<u8>>, String>;
 pub(crate) struct MovieCache(Arc<MovieCacheInner>);
 
 #[derive(Default)]
+struct MovieCacheState {
+    overlay_generation: Option<u64>,
+    converted: HashMap<String, Arc<OnceLock<Converted>>>,
+    final_swf: HashMap<(String, bool, u64), Arc<OnceLock<Converted>>>,
+    atlases: Option<Atlases>,
+    fonts: Option<Option<(Arc<[u8]>, Arc<[u8]>)>>,
+}
+
+#[derive(Default)]
 struct MovieCacheInner {
-    converted: Mutex<HashMap<String, Arc<OnceLock<Converted>>>>,
-    atlases: OnceLock<Atlases>,
+    state: Mutex<MovieCacheState>,
 }
 
 impl MovieCache {
-    pub(super) fn atlases(&self, index: &Arc<paragon_assets::Index>) -> &Atlases {
-        self.0.atlases.get_or_init(|| Atlases::new(index.clone()))
+    fn sync_overlay(index: &paragon_assets::Index, state: &mut MovieCacheState) {
+        let generation = index.overlay_generation();
+        if state.overlay_generation != Some(generation) {
+            state.overlay_generation = Some(generation);
+            state.converted.clear();
+            state.final_swf.clear();
+            state.atlases = None;
+            state.fonts = None;
+        }
+    }
+
+    pub(super) fn fresh_atlases(&self, index: &Arc<paragon_assets::Index>) -> Atlases {
+        let mut state = self.0.state.lock().unwrap();
+        Self::sync_overlay(index, &mut state);
+        state.atlases.get_or_insert_with(|| Atlases::new(index.clone())).fresh()
+    }
+
+    /// Reads and caches `nogard_text.ttf` and `nogard.ttf` once per overlay generation as shared `Arc<[u8]>`.
+    pub(super) fn fonts(&self, index: &Arc<paragon_assets::Index>) -> Option<(Arc<[u8]>, Arc<[u8]>)> {
+        let generation = {
+            let mut state = self.0.state.lock().unwrap();
+            Self::sync_overlay(index, &mut state);
+            if let Some(cached) = &state.fonts {
+                return cached.clone();
+            }
+            index.overlay_generation()
+        };
+        let loaded = match (index.read("nogard_text.ttf"), index.read("nogard.ttf")) {
+            (Ok(text), Ok(title)) => Some((Arc::from(text), Arc::from(title))),
+            _ => None,
+        };
+        let mut state = self.0.state.lock().unwrap();
+        if state.overlay_generation == Some(generation) {
+            state.fonts = Some(loaded.clone());
+        }
+        loaded
     }
 
     /// The movie `file` (`quickbar.gfx`) as plain SWF, converted the first time it is asked for; a second asker while
     /// it is being converted waits for that conversion.
     pub(super) fn converted(&self, index: &Arc<paragon_assets::Index>, file: &str) -> Converted {
-        self.kept_movie(file, || {
+        self.kept_movie_for(Some(index), file, || {
             let _phase = paragon_assets::profile::phase("gui to_swf");
-            let mut at = self.atlases(index).fresh();
+            let mut at = self.fresh_atlases(index);
             let bytes = index.read(file).map_err(|e| e.to_string())?;
             let (mut swf, report) = gfx::to_swf(&bytes, &mut |n| at.image(n))?;
             if file.eq_ignore_ascii_case("chargen.gfx")
@@ -70,12 +112,15 @@ impl MovieCache {
         })
     }
 
-    /// Converts `file` via [`Self::converted`] and applies all mod SWF bytecode patchers registered in `scaleform`.
+    /// Converts `file` via [`Self::converted`], applies matching mod SWF patchers via `apply_movie_patches_shared`,
+    /// and optionally applies bitmap-fill smoothing, caching the final `Arc<Vec<u8>>` by
+    /// `(file, smooth_bitmaps, patch_generation)` and invalidating on `Index::overlay_generation` changes.
     pub(super) fn converted_patched(
         &self,
         index: &Arc<paragon_assets::Index>,
         file: &str,
         scaleform: Option<&paragon_plugin::gui::ModScaleform>,
+        smooth_bitmaps: bool,
     ) -> Converted {
         if let Some(sf) = scaleform
             && let Some(child) = sf.child_swf(file)
@@ -83,31 +128,58 @@ impl MovieCache {
             let swf = paragon_gui::patch::unpack(&child).unwrap_or_else(|| child.as_ref().clone());
             return Ok(Arc::new(swf));
         }
-        let base = self.converted(index, file)?;
-        let Some(sf) = scaleform else {
-            return Ok(base);
+        let patch_generation = scaleform.map_or(0, paragon_plugin::gui::ModScaleform::patch_generation);
+        let cell = {
+            let mut state = self.0.state.lock().unwrap();
+            Self::sync_overlay(index, &mut state);
+            state
+                .final_swf
+                .entry((file.to_ascii_lowercase(), smooth_bitmaps, patch_generation))
+                .or_default()
+                .clone()
         };
-        let movie_name = file
-            .strip_suffix(".gfx")
-            .or_else(|| file.strip_suffix(".swf"))
-            .unwrap_or(file);
-        let patched = sf.apply_movie_patches(movie_name, base.as_ref().clone());
-        Ok(Arc::new(patched))
+        cell.get_or_init(|| {
+            let base = self.converted(index, file)?;
+            let patched = if let Some(sf) = scaleform {
+                let movie_name = file
+                    .strip_suffix(".gfx")
+                    .or_else(|| file.strip_suffix(".swf"))
+                    .unwrap_or(file);
+                sf.apply_movie_patches_shared(movie_name, &base)
+            } else {
+                base
+            };
+            if smooth_bitmaps {
+                Ok(Arc::new(paragon_gui::smooth::smooth_bitmap_fills(&patched)))
+            } else {
+                Ok(patched)
+            }
+        })
+        .clone()
     }
 
     /// The movie `file` as `make` makes it, the first time it is asked for, then the one kept, a failure too: the
     /// definitions' map of `ScaleformManager::GetMovieDef` 0x005146E0 (+0x10), which keeps what
     /// `GFxLoader::CreateMovie` gave, none included, so that `CreateMovieView` 0x00514940 loads a movie once however
     /// many views are made of it.
+    #[cfg(test)]
     fn kept_movie(&self, file: &str, make: impl FnOnce() -> Converted) -> Converted {
-        let cell = self
-            .0
-            .converted
-            .lock()
-            .unwrap()
-            .entry(file.to_ascii_lowercase())
-            .or_default()
-            .clone();
+        self.kept_movie_for(None, file, make)
+    }
+
+    fn kept_movie_for(
+        &self,
+        index: Option<&paragon_assets::Index>,
+        file: &str,
+        make: impl FnOnce() -> Converted,
+    ) -> Converted {
+        let cell = {
+            let mut state = self.0.state.lock().unwrap();
+            if let Some(index) = index {
+                Self::sync_overlay(index, &mut state);
+            }
+            state.converted.entry(file.to_ascii_lowercase()).or_default().clone()
+        };
         cell.get_or_init(make).clone()
     }
 }
@@ -187,6 +259,23 @@ pub(super) fn blank_image(size: (u32, u32)) -> Image {
     image
 }
 
+/// Shared 1×1 transparent placeholder assigned to every [`MovieNode`] that does not currently own a full-window
+/// render-copy texture (closed movies, or all movies while `InterfaceFrame::on` composites directly over `ViewTarget`).
+pub(super) fn placeholder_image() -> Image {
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    Image::new_fill(
+        Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &[0, 0, 0, 0],
+        TextureFormat::Rgba8UnormSrgb,
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    )
+}
+
 /// The node a movie's picture is on.
 #[derive(Component)]
 pub(crate) struct MovieNode(pub(crate) String);
@@ -194,7 +283,10 @@ pub(crate) struct MovieNode(pub(crate) String);
 /// One movie: its player (once the GPU is there), the picture its node shows.
 pub(super) struct Movie {
     pub(super) name: String,
-    pub(super) image: Handle<Image>,
+    pub(super) node: Entity,
+    /// Lazily allocated full-window image owned by this movie only while `!frame.on && gui.is_some() && !hid`.
+    /// When `None`, `node`'s `ImageNode` displays the shared 1×1 transparent placeholder.
+    pub(super) image: Option<Handle<Image>>,
     pub(super) gui: Option<Gui>,
     pub(super) size: (u32, u32),
     /// Last `ViewportDimensions::scale_factor` applied to `gui`, so live UI-scale changes trigger resize + relayout.
@@ -232,6 +324,12 @@ pub(super) struct Movie {
     /// The movie is in the manager's hit list this frame: a visible shape of it is under the pointer
     /// (`MoviesUnderPoint`).
     pub(super) over: bool,
+    /// Last `_root.PauseIndicator_mc._visible` sent to `floatylayer`, avoiding per-frame AVM1 bridge calls.
+    pub(super) pause_indicator_visible: Option<bool>,
+    /// Whether the `Map_mc` fog clip overrides have been applied for the current `map` session.
+    pub(super) map_fog_applied: Option<bool>,
+    /// Cached `hit_test` answer for `(at, hit)` while the cursor is stationary and the movie's stage is unchanged.
+    pub(super) last_hit: Option<((i32, i32), bool)>,
     /// Standalone mod SWF specification when this movie is registered by a mod via `ModScaleform`.
     pub(super) mod_movie: Option<paragon_plugin::gui::ModMovieSpec>,
 }
@@ -268,7 +366,41 @@ pub(super) const PAPERDOLL_ART: [(&str, &str); 2] = [
 
 /// The players, on the main thread (Ruffle's is not Send).
 #[derive(Default)]
-pub(super) struct Movies(pub(super) Vec<Movie>);
+pub(super) struct Movies {
+    pub(super) list: Vec<Movie>,
+    placeholder: Option<Handle<Image>>,
+}
+
+impl Movies {
+    pub(super) fn placeholder(&mut self, images: &mut Assets<Image>) -> Handle<Image> {
+        self.placeholder
+            .get_or_insert_with(|| images.add(placeholder_image()))
+            .clone()
+    }
+
+    /// Releases every per-movie full-window image back to the shared 1×1 placeholder (used when `InterfaceFrame::on`
+    /// transitions to `true` and movies composite directly onto `ViewTarget`).
+    pub(super) fn release_all_images(
+        &mut self,
+        images: &mut Assets<Image>,
+        nodes: &mut Query<(&mut ImageNode, &mut Node), With<MovieNode>>,
+        shared: &crate::ui::gui::Shared,
+    ) {
+        let placeholder = self.placeholder(images);
+        let mut frames = shared.0.frames.lock().unwrap();
+        for (i, movie) in self.list.iter_mut().enumerate() {
+            if let Some(old) = movie.image.take() {
+                if let Ok((mut node, _)) = nodes.get_mut(movie.node) {
+                    node.image = placeholder.clone();
+                }
+                images.remove(old.id());
+            }
+            if let Some(slot) = frames.get_mut(i) {
+                *slot = None;
+            }
+        }
+    }
+}
 
 pub(super) fn spawn_nodes(
     mut commands: Commands,
@@ -305,23 +437,26 @@ pub(super) fn spawn_nodes(
         }
     }
     shared.0.frames.lock().unwrap().resize(entries.len(), None);
+    let placeholder = movies.placeholder(&mut images);
     for (i, (name, mod_movie)) in entries.into_iter().enumerate() {
-        let handle = images.add(blank_image(size));
-        commands.spawn((
-            MovieNode(name.clone()),
-            ImageNode::new(handle.clone()),
-            Node {
-                position_type: PositionType::Absolute,
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                ..default()
-            },
-            // Over the frame, in the order the movies are named.
-            GlobalZIndex(1000 + i as i32),
-        ));
-        movies.0.push(Movie {
+        let node = commands
+            .spawn((
+                MovieNode(name.clone()),
+                ImageNode::new(placeholder.clone()),
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: Val::Percent(100.0),
+                    height: Val::Percent(100.0),
+                    ..default()
+                },
+                // Over the frame, in the order the movies are named.
+                GlobalZIndex(1000 + i as i32),
+            ))
+            .id();
+        movies.list.push(Movie {
             name,
-            image: handle,
+            node,
+            image: None,
             gui: None,
             size,
             scale: 1.0,
@@ -341,6 +476,9 @@ pub(super) fn spawn_nodes(
             finished: false,
             hid: false,
             over: false,
+            pause_indicator_visible: None,
+            map_fog_applied: None,
+            last_hit: None,
             mod_movie,
         });
     }
@@ -348,6 +486,7 @@ pub(super) fn spawn_nodes(
 
 /// Spawns any standalone mod movies registered after `Startup` (e.g. in `ModStage::PreInput` or mid-game) and
 /// reloads mod movies whose SWF bytes changed via `ModScaleform::reload_movie_swf`.
+#[expect(clippy::too_many_arguments, reason = "Bevy system parameters")]
 pub(super) fn sync_mod_movies(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
@@ -356,10 +495,16 @@ pub(super) fn sync_mod_movies(
     frame: Res<InterfaceFrame>,
     scaleform: Option<Res<paragon_plugin::gui::ModScaleform>>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    mut seen_revision: Local<Option<u64>>,
 ) {
     let Some(sf) = scaleform else {
         return;
     };
+    let rev = sf.movies_revision();
+    if *seen_revision == Some(rev) {
+        return;
+    }
+    *seen_revision = Some(rev);
     let specs = sf.movies_snapshot();
     if specs.is_empty() {
         return;
@@ -367,38 +512,49 @@ pub(super) fn sync_mod_movies(
     let size = windows
         .single()
         .map_or((1024, 768), |w| (w.physical_width(), w.physical_height()));
+    let placeholder = movies.placeholder(&mut images);
     let mut frames_resized = false;
     for spec in specs {
-        if let Some(existing) = movies.0.iter_mut().find(|m| m.name == spec.name) {
-            if existing.mod_movie.as_ref().is_some_and(|prev| prev.swf != spec.swf) {
+        if let Some(existing) = movies.list.iter_mut().find(|m| m.name == spec.name) {
+            let swf_changed = existing
+                .mod_movie
+                .as_ref()
+                .is_some_and(|prev| prev.swf != spec.swf || prev.scale_mode != spec.scale_mode);
+            if swf_changed {
                 existing.gui = None;
                 existing.started = false;
                 existing.finished = false;
                 existing.drawn = false;
-                existing.mod_movie = Some(spec);
+                existing.pause_indicator_visible = None;
+                existing.map_fog_applied = None;
+                existing.last_hit = None;
             }
+            // Always refresh metadata (`is_hud`, `hide_in_screenshots`, etc.) even when SWF bytes are identical.
+            existing.mod_movie = Some(spec);
             continue;
         }
-        let idx = movies.0.len();
-        let handle = images.add(blank_image(size));
-        let mut image_node = ImageNode::new(handle.clone());
+        let idx = movies.list.len();
+        let mut image_node = ImageNode::new(placeholder.clone());
         if frame.on {
             image_node.color = Color::NONE;
         }
-        commands.spawn((
-            MovieNode(spec.name.clone()),
-            image_node,
-            Node {
-                position_type: PositionType::Absolute,
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                ..default()
-            },
-            GlobalZIndex(1000 + idx as i32),
-        ));
-        movies.0.push(Movie {
+        let node = commands
+            .spawn((
+                MovieNode(spec.name.clone()),
+                image_node,
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: Val::Percent(100.0),
+                    height: Val::Percent(100.0),
+                    ..default()
+                },
+                GlobalZIndex(1000 + idx as i32),
+            ))
+            .id();
+        movies.list.push(Movie {
             name: spec.name.clone(),
-            image: handle,
+            node,
+            image: None,
             gui: None,
             size,
             scale: 1.0,
@@ -418,12 +574,15 @@ pub(super) fn sync_mod_movies(
             finished: false,
             hid: false,
             over: false,
+            pause_indicator_visible: None,
+            map_fog_applied: None,
+            last_hit: None,
             mod_movie: Some(spec),
         });
         frames_resized = true;
     }
     if frames_resized {
-        shared.0.frames.lock().unwrap().resize(movies.0.len(), None);
+        shared.0.frames.lock().unwrap().resize(movies.list.len(), None);
     }
 }
 
@@ -535,6 +694,7 @@ mod playback {
                     if movie.gui.is_some() {
                         if !movie.hid {
                             movie.held = [false; 3];
+                            movie.last_hit = None;
                             for call in pointer::hide_movie(true) {
                                 match (call, movie.gui.as_mut()) {
                                     (HideCall::Move(to), Some(gui)) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
@@ -587,6 +747,7 @@ mod playback {
             if (forced_hud_hidden || (!open && !hud_closed && hidden_not_closed(&movie.name))) && movie.gui.is_some() {
                 if !movie.hid {
                     movie.held = [false; 3];
+                    movie.last_hit = None;
                     for call in pointer::hide_movie(movie.gui.is_some()) {
                         match (call, movie.gui.as_mut()) {
                             (HideCall::Move(to), Some(gui)) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
@@ -642,6 +803,9 @@ mod playback {
                     movie.picture_bound = false;
                     movie.drawn = false;
                     movie.outro_played = false;
+                    movie.pause_indicator_visible = None;
+                    movie.map_fog_applied = None;
+                    movie.last_hit = None;
                     if movie.name == "floatylayer" {
                         tree.lock().floaty_removed();
                     }
@@ -670,17 +834,15 @@ mod playback {
             // that frame (the conversation's bars and text alternated with the bare scene, #400).
             let outside = PAPERDOLL_ART.iter().any(|(m, _)| *m == movie.name);
             let over = shared.0.layers.is_on();
-            if !movie.drawn
-                || resized
-                || outside
-                || movie.drawn_over != over
-                || gui.needs_render()
-                || (over && gui.replays())
-            {
+            let stage_changed = !movie.drawn || resized || outside || movie.drawn_over != over || gui.needs_render();
+            if stage_changed || (over && gui.replays()) {
                 let _span = bevy::log::info_span!("gui render").entered();
                 gui.render();
                 movie.drawn = true;
                 movie.drawn_over = over;
+                if stage_changed {
+                    movie.last_hit = None;
+                }
             }
             if over {
                 gui.show_kept();
@@ -688,10 +850,12 @@ mod playback {
             // Drawn over the frame, the movie has no picture of its own.
             let mut frames = shared.0.frames.lock().unwrap();
             let frame = &mut frames[i];
-            if shared.0.layers.is_on() {
+            if over {
                 *frame = None;
-            } else if resized || frame.is_none() {
-                *frame = gui.texture().map(|texture| (texture, movie.image.id()));
+            } else if let Some(image) = &movie.image
+                && (resized || frame.as_ref().is_none_or(|(_, id)| *id != image.id()))
+            {
+                *frame = gui.texture().map(|texture| (texture, image.id()));
             }
         }
     }
@@ -909,7 +1073,8 @@ mod tests {
     fn test_movie(name: &str, started: bool) -> Movie {
         Movie {
             name: name.to_owned(),
-            image: Handle::default(),
+            node: Entity::PLACEHOLDER,
+            image: None,
             gui: None,
             size: (1280, 720),
             scale: 1.0,
@@ -929,6 +1094,9 @@ mod tests {
             finished: false,
             hid: false,
             over: false,
+            pause_indicator_visible: None,
+            map_fog_applied: None,
+            last_hit: None,
             mod_movie: None,
         }
     }
@@ -1002,5 +1170,113 @@ mod tests {
             assert_eq!(t.floaty.status.len(), 1);
             assert_eq!(t.floaty_generation, 0);
         }
+    }
+
+    #[test]
+    fn spawn_nodes_shares_single_placeholder_and_sync_mod_movies_updates_metadata() {
+        use paragon_plugin::gui::{ModMovieSpec, ModScaleform, ScaleformScaleMode};
+
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .init_resource::<crate::ui::gui::Shared>()
+            .init_resource::<ModScaleform>()
+            .init_non_send::<Movies>()
+            .insert_resource(MovieNames(vec![
+                "quickbar".into(),
+                "minimap".into(),
+                "inventory".into(),
+            ]))
+            .add_systems(Startup, spawn_nodes)
+            .add_systems(Update, sync_mod_movies);
+
+        // Startup spawns 3 movie nodes sharing ONE 1x1 placeholder image (zero full-window textures).
+        app.update();
+        assert_eq!(
+            app.world().resource::<Assets<Image>>().len(),
+            1,
+            "all movie nodes must share one 1x1 placeholder image"
+        );
+        let placeholder_img = app.world().resource::<Assets<Image>>().iter().next().unwrap().1;
+        assert_eq!((placeholder_img.width(), placeholder_img.height()), (1, 1));
+        assert!(app.world().non_send::<Movies>().list.iter().all(|m| m.image.is_none()));
+
+        // Register a standalone mod movie and run Update -> synced once, still 1 shared placeholder image.
+        let sf = app.world().resource::<ModScaleform>().clone();
+        sf.register_movie(ModMovieSpec {
+            name: "test_mod_hud".into(),
+            swf: vec![1, 2, 3, 4],
+            scale_mode: ScaleformScaleMode::NoScale,
+            visible: true,
+            is_hud: false,
+            hide_in_screenshots: false,
+        });
+        app.update();
+        assert_eq!(app.world().resource::<Assets<Image>>().len(), 1);
+        let mod_spec = app
+            .world()
+            .non_send::<Movies>()
+            .list
+            .iter()
+            .find(|m| m.name == "test_mod_hud")
+            .and_then(|m| m.mod_movie.as_ref())
+            .expect("mod movie synced");
+        assert!(!mod_spec.is_hud);
+        assert!(!mod_spec.hide_in_screenshots);
+
+        // Re-register with identical SWF bytes but updated metadata -> metadata must update cleanly.
+        sf.register_movie(ModMovieSpec {
+            name: "test_mod_hud".into(),
+            swf: vec![1, 2, 3, 4],
+            scale_mode: ScaleformScaleMode::NoScale,
+            visible: true,
+            is_hud: true,
+            hide_in_screenshots: true,
+        });
+        app.update();
+        let mod_spec = app
+            .world()
+            .non_send::<Movies>()
+            .list
+            .iter()
+            .find(|m| m.name == "test_mod_hud")
+            .and_then(|m| m.mod_movie.as_ref())
+            .expect("mod movie updated");
+        assert!(mod_spec.is_hud);
+        assert!(mod_spec.hide_in_screenshots);
+    }
+
+    #[test]
+    fn movie_cache_invalidates_fonts_and_converted_entries_on_overlay_reload() {
+        let root = std::env::temp_dir().join(format!("paragon_movie_cache_reload_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let overrides = root.join("mod_override");
+        std::fs::create_dir_all(&overrides).unwrap();
+        std::fs::write(overrides.join("nogard_text.ttf"), b"FONT_TEXT_V1").unwrap();
+        std::fs::write(overrides.join("nogard.ttf"), b"FONT_TITLE_V1").unwrap();
+
+        let index = Arc::new(paragon_assets::Index::build(&root, None, None).unwrap());
+        assert_eq!(index.add_override_folder("test_mod", &overrides), 2);
+
+        let cache = MovieCache::default();
+        let (t1, h1) = cache.fonts(&index).expect("fonts loaded v1");
+        assert_eq!(&*t1, b"FONT_TEXT_V1");
+        assert_eq!(&*h1, b"FONT_TITLE_V1");
+
+        // Second lookup returns identical Arc allocations without re-reading disk.
+        let (t1_again, h1_again) = cache.fonts(&index).expect("fonts cached v1");
+        assert!(Arc::ptr_eq(&t1, &t1_again));
+        assert!(Arc::ptr_eq(&h1, &h1_again));
+
+        // Update override files and reload -> overlay_generation bumps, invalidating MovieCache.
+        std::fs::write(overrides.join("nogard_text.ttf"), b"FONT_TEXT_V2").unwrap();
+        std::fs::write(overrides.join("nogard.ttf"), b"FONT_TITLE_V2").unwrap();
+        index.reload_override_folders();
+
+        let (t2, h2) = cache.fonts(&index).expect("fonts loaded v2");
+        assert_eq!(&*t2, b"FONT_TEXT_V2");
+        assert_eq!(&*h2, b"FONT_TITLE_V2");
+        assert!(!Arc::ptr_eq(&t1, &t2));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -3,6 +3,7 @@
 use crate::render::state::Draw;
 use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::SystemParamItem;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::Extract;
 use bevy::render::render_asset::RenderAssets;
@@ -62,9 +63,9 @@ impl Default for DaoStaticParams {
 /// object drawn, not of its material object (`MaterialObjectInstance::Render` takes the drawn node, +0xE4, DAOLib
 /// SCENE.md section 7; the game-side parameter provider 0x004F8A10 reads the drawn object from it). A material here is
 /// one per material object, lightmap atlas, ambient and probe cube, so that the meshes of one object batch; each mesh's
-/// lightmap place, lamps and room probe's irradiance are a row of a storage buffer, found by its `MeshTag`
-/// (`shaders/dao_static.wesl`'s `StaticInstance`). Dynamic effect lights live in the shared [`DYNAMIC_LIGHTS`] buffer
-/// evaluated per-pixel across static meshes, terrain, and trees.
+/// lightmap place, lamps, room probe's irradiance and per-instance glow/room darkness tint are a row of a storage
+/// buffer, found by its `MeshTag` (`shaders/dao_static.wesl`'s `StaticInstance`). Dynamic effect lights live in the
+/// shared [`DYNAMIC_LIGHTS`] buffer evaluated per-pixel across static meshes, terrain, and trees.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StaticInstance {
@@ -74,6 +75,8 @@ pub struct StaticInstance {
     pub irradiance: [Vec4; 12],
     /// Offset, count, moving Object selector, and number of static lamps for a moving Object.
     pub light_slice: UVec4,
+    /// Per-instance glow RGB + room/placeable darkness alpha, composed with authored `material.tint`.
+    pub tint: Vec4,
 }
 
 impl Default for StaticInstance {
@@ -82,16 +85,19 @@ impl Default for StaticInstance {
             lightmap_offset_scale: Vec4::new(0.0, 0.0, 1.0, 1.0),
             irradiance: [Vec4::ZERO; 12],
             light_slice: UVec4::ZERO,
+            tint: Vec4::ZERO,
         }
     }
 }
 
 impl StaticInstance {
-    const BYTES: usize = 224;
+    const BYTES: usize = 240;
+    const LIGHT_SLICE_OFFSET: usize = 208;
+    const TINT_OFFSET: usize = 224;
 
     fn to_bytes(self) -> [u8; Self::BYTES] {
         let mut bytes = [0; Self::BYTES];
-        let (vectors, slice) = bytes.split_at_mut(208);
+        let (vectors, rest) = bytes.split_at_mut(Self::LIGHT_SLICE_OFFSET);
         for (field, vector) in vectors
             .as_chunks_mut::<16>()
             .0
@@ -100,9 +106,11 @@ impl StaticInstance {
         {
             field.copy_from_slice(&vec4_bytes(vector));
         }
+        let (slice, tint) = rest.split_at_mut(16);
         for (dst, value) in slice.as_chunks_mut::<4>().0.iter_mut().zip(self.light_slice.to_array()) {
             dst.copy_from_slice(&value.to_ne_bytes());
         }
+        tint.copy_from_slice(&vec4_bytes(self.tint));
         bytes
     }
 }
@@ -305,7 +313,9 @@ const MIN_INSTANCE_ROWS: usize = 64;
 pub struct StaticInstances {
     rows: StorageRows<{ StaticInstance::BYTES }>,
     indices: StorageRows<4>,
-    rebound_indices: bevy::platform::collections::HashMap<Vec<u32>, u32>,
+    rebound_indices: HashMap<Vec<u32>, u32>,
+    free_slots: Vec<u32>,
+    live_entities: HashMap<Entity, u32>,
     dirty_range: Option<std::ops::Range<usize>>,
     last_upload: Option<std::ops::Range<usize>>,
     revision: u64,
@@ -317,6 +327,8 @@ impl Default for StaticInstances {
             rows: StorageRows::new(MIN_INSTANCE_ROWS),
             indices: StorageRows::new(1),
             rebound_indices: default(),
+            free_slots: Vec::new(),
+            live_entities: HashMap::default(),
             dirty_range: Some(0..StaticInstance::BYTES),
             last_upload: None,
             revision: 0,
@@ -347,10 +359,46 @@ impl StaticInstances {
         let count = u32::try_from(light_indices.len()).expect("light slice count fits u32");
         let offset = self.indices.append(light_indices.map(u32::to_ne_bytes));
         row.light_slice = UVec4::new(offset, count, 0, 0);
-        let tag = self.rows.append(std::iter::once(row.to_bytes()));
+        let bytes = row.to_bytes();
+        let tag = if let Some(reused) = self.free_slots.pop() {
+            let start = reused as usize * StaticInstance::BYTES;
+            self.rows.bytes[start..start + StaticInstance::BYTES].copy_from_slice(&bytes);
+            self.rows.dirty = true;
+            reused
+        } else {
+            self.rows.append(std::iter::once(bytes))
+        };
         let start = tag as usize * StaticInstance::BYTES;
         self.mark_dirty(start..start + StaticInstance::BYTES);
         tag
+    }
+
+    /// Tracks which entity currently owns a `StaticInstance` slot so its row can be reclaimed on despawn or rebind.
+    fn track_entity(&mut self, entity: Entity, tag: Option<u32>) {
+        match tag.filter(|&t| t != 0) {
+            Some(tag) => {
+                if let Some(prev) = self.live_entities.insert(entity, tag)
+                    && prev != tag
+                {
+                    self.free_slot(prev);
+                }
+            }
+            None => {
+                self.release_entity(entity);
+            }
+        }
+    }
+
+    fn release_entity(&mut self, entity: Entity) {
+        if let Some(tag) = self.live_entities.remove(&entity) {
+            self.free_slot(tag);
+        }
+    }
+
+    fn free_slot(&mut self, tag: u32) {
+        if tag != 0 && tag < self.rows.len {
+            self.free_slots.push(tag);
+        }
     }
 
     /// Gives a mesh its own lights, appended to the same scene buffer.
@@ -368,7 +416,7 @@ impl StaticInstances {
             .rebound_indices
             .entry(indices)
             .or_insert_with_key(|lamps| self.indices.append(lamps.iter().map(|i| i.to_ne_bytes())));
-        let start = (tag as usize + 1) * StaticInstance::BYTES - 16;
+        let start = tag as usize * StaticInstance::BYTES + StaticInstance::LIGHT_SLICE_OFFSET;
         let range = start..start + 8;
         self.rows.bytes[start..start + 4].copy_from_slice(&offset.to_ne_bytes());
         self.rows.bytes[start + 4..range.end].copy_from_slice(&count.to_ne_bytes());
@@ -376,7 +424,7 @@ impl StaticInstances {
         self.mark_dirty(range);
     }
 
-    /// Give this draw the lamps and probe selected for its moving Object.
+    /// Give this draw the lamps and probe selected for its moving Object, preserving lightmap and per-instance tint.
     pub(crate) fn set_object_lighting(
         &mut self,
         tag: u32,
@@ -391,10 +439,47 @@ impl StaticInstances {
             ..default()
         }
         .to_bytes();
-        let range = start..start + StaticInstance::BYTES - 16;
+        let range = start..tag as usize * StaticInstance::BYTES + StaticInstance::TINT_OFFSET;
         let bytes = &mut self.rows.bytes[range.clone()];
-        if bytes != &payload[16..] {
-            bytes.copy_from_slice(&payload[16..]);
+        if bytes != &payload[16..StaticInstance::TINT_OFFSET] {
+            bytes.copy_from_slice(&payload[16..StaticInstance::TINT_OFFSET]);
+            self.rows.dirty = true;
+            self.mark_dirty(range);
+        }
+    }
+
+    /// Sets per-instance glow RGB (bytes `224..236`) without cloning `DaoStatic` or touching room darkness alpha.
+    pub(crate) fn set_tint_rgb(&mut self, tag: u32, rgb: Vec3) {
+        if tag == 0 || tag >= self.rows.len {
+            return;
+        }
+        let mut clamped = [rgb.x, rgb.y, rgb.z, 0.0];
+        paragon_core::physics::object_node::set_tint_color(&mut clamped);
+        let start = tag as usize * StaticInstance::BYTES + StaticInstance::TINT_OFFSET;
+        let mut bytes = [0u8; 12];
+        for (dst, v) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(&clamped[..3]) {
+            *dst = v.to_ne_bytes();
+        }
+        let range = start..start + 12;
+        if self.rows.bytes[range.clone()] != bytes {
+            self.rows.bytes[range.clone()].copy_from_slice(&bytes);
+            self.rows.dirty = true;
+            self.mark_dirty(range);
+        }
+    }
+
+    /// Sets per-instance room/placeable darkness alpha (bytes `236..240`) without cloning `DaoStatic` or touching glow RGB.
+    pub(crate) fn set_tint_alpha(&mut self, tag: u32, alpha: f32) {
+        if tag == 0 || tag >= self.rows.len {
+            return;
+        }
+        let mut clamped = [0.0, 0.0, 0.0, alpha];
+        paragon_core::physics::object_node::set_tint_color(&mut clamped);
+        let start = tag as usize * StaticInstance::BYTES + StaticInstance::TINT_OFFSET + 12;
+        let bytes = clamped[3].to_ne_bytes();
+        let range = start..start + 4;
+        if self.rows.bytes[range.clone()] != bytes {
+            self.rows.bytes[range.clone()].copy_from_slice(&bytes);
             self.rows.dirty = true;
             self.mark_dirty(range);
         }
@@ -411,6 +496,8 @@ impl StaticInstances {
         self.rows.reset(MIN_INSTANCE_ROWS);
         self.indices.reset(1);
         self.rebound_indices.clear();
+        self.free_slots.clear();
+        self.live_entities.clear();
         self.dirty_range = Some(0..self.rows.bytes.len());
         self.add_indexed(StaticInstance::default(), std::iter::empty());
     }
@@ -539,6 +626,27 @@ impl DynamicLights {
         self.dirty = false;
         self.resized = false;
         self.revision = self.revision.wrapping_add(1);
+    }
+}
+
+pub(super) fn reclaim_static_instances(
+    mut instances: ResMut<StaticInstances>,
+    changed: Query<
+        (Entity, &crate::render::render_path::PathMaterials),
+        Changed<crate::render::render_path::PathMaterials>,
+    >,
+    mut removed_tags: RemovedComponents<bevy::mesh::MeshTag>,
+    mut removed_paths: RemovedComponents<crate::render::render_path::PathMaterials>,
+) {
+    if changed.is_empty() && removed_tags.is_empty() && removed_paths.is_empty() {
+        return;
+    }
+    let instances = instances.bypass_change_detection();
+    for (entity, materials) in &changed {
+        instances.track_entity(entity, materials.instance);
+    }
+    for entity in removed_tags.read().chain(removed_paths.read()) {
+        instances.release_entity(entity);
     }
 }
 
@@ -823,20 +931,27 @@ mod static_instance_tests {
         };
         check_layout(
             "StaticInstance",
-            224,
-            &[("lightmap_offset_scale", 0), ("irradiance", 16), ("light_slice", 208)],
+            240,
+            &[
+                ("lightmap_offset_scale", 0),
+                ("irradiance", 16),
+                ("light_slice", 208),
+                ("tint", 224),
+            ],
         );
         check_layout("SceneLight", 32, &[("pos_reach", 0), ("color", 16)]);
         check_layout("DynamicLights", 48, &[("count", 0), ("lights", 16)]);
-        assert_eq!(size_of::<StaticInstance>(), 224);
+        assert_eq!(size_of::<StaticInstance>(), 240);
         assert_eq!(offset_of!(StaticInstance, irradiance), 16);
         assert_eq!(offset_of!(StaticInstance, light_slice), 208);
+        assert_eq!(offset_of!(StaticInstance, tint), 224);
         assert_eq!(size_of::<SceneLight>(), 32);
         assert_eq!(offset_of!(SceneLight, color), 16);
 
         let mut row = StaticInstance {
             lightmap_offset_scale: Vec4::new(0.25, 0.5, 0.125, 0.0625),
             light_slice: UVec4::new(0x0102_0304, 513, 0, 0),
+            tint: Vec4::new(0.2, 0.4, 0.6, 0.5),
             ..default()
         };
         row.irradiance[11] = Vec4::splat(7.0);
@@ -845,6 +960,7 @@ mod static_instance_tests {
         assert_eq!(&bytes[192..208], &vec4_bytes(row.irradiance[11]));
         assert_eq!(word(&bytes, 208), 0x0102_0304);
         assert_eq!(word(&bytes, 212), 513);
+        assert_eq!(&bytes[224..240], &vec4_bytes(row.tint));
     }
 
     #[test]

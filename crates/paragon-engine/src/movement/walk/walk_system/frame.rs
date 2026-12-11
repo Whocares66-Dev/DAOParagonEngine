@@ -1,8 +1,7 @@
 //! Gather walkers and step their controllers in movement order.
 
 use super::animation::WalkerAnimation;
-use super::placement::{CapsuleOutcome, finish_airborne, walk_without_capsule_move};
-use super::{CapsuleStep, leave};
+use super::{StepInput, leave, step_and_snap};
 use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::RecordView;
 use crate::movement::ground::Ground;
@@ -17,7 +16,6 @@ use bevy::prelude::*;
 use paragon_core::ai::movement::controller::{OBSTACLE_REACH, capsule_included};
 use paragon_core::ai::movement::frame_step::Frame;
 use paragon_core::ai::movement::frame_update::Updated;
-use paragon_core::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR};
 use paragon_core::ai::movement::{Motion, controller_ms, speed_of};
 use paragon_core::ai::pathfinding::area_grids::{AreaGrids, NO_GRID_CLEARANCE};
 use paragon_core::animation::playing::PlayingRows;
@@ -82,6 +80,7 @@ pub(in crate::movement::walk) struct WalkReaders<'w, 's> {
     active_party: Option<Res<'w, ActiveParty>>,
     deaths: Option<Res<'w, Deaths>>,
     area_grids: Option<Res<'w, AreaGrids>>,
+    shown: Option<Res<'w, crate::world::level::ShownArea>>,
     scenes: Option<Res<'w, SceneCreatures>>,
     clock: Option<Res<'w, WorldClock>>,
     time: Option<Res<'w, Time>>,
@@ -184,7 +183,8 @@ pub(in crate::movement::walk) fn walk(
     if clock.world_held() || readers.walkers.is_empty() {
         return;
     }
-    let Some(grid) = crate::movement::walk::current() else {
+    let Some(grid) = crate::movement::walk::grid_for_area_opt(readers.area_grids.as_deref(), readers.shown.as_deref())
+    else {
         return;
     };
     if writers.motions.is_none() {
@@ -215,6 +215,8 @@ pub(in crate::movement::walk) fn walk(
             holder: crate::creature::clipset::rows_holder(entity, naming.0),
         }
     }));
+    // Deterministic sequential collision order independent of ECS archetype layout.
+    entries.sort_unstable_by_key(|e| (e.object.unwrap_or(u32::MAX), e.entity));
 
     for entry in entries.drain(..) {
         let Ok((performer, tree, gate, controlled_here)) = readers.meta.get(entry.entity) else {
@@ -517,39 +519,49 @@ pub(in crate::movement::walk) fn walk(
                     deaths,
                 };
                 let state = view.state(object);
-                let standing = state.controller_stands(tables);
-                let walked = if !standing
-                    && state.object.is_some_and(|o| o.kind == ObjectType::Creature)
-                    && state.in_area
-                    && let (Some(model), Some(place)) = (state.model, state.place)
-                {
-                    let target = Vec3::new(next.x, next.y, snapshot.at.translation.z).core();
-                    let clearance = readers
+                let area = state.place.map_or(OBJECT_INVALID, |p| p.area);
+                let appearance = state.model.map_or(0, |m| m.appearance);
+                let input = StepInput {
+                    ground,
+                    grid: Some(grid),
+                    tables,
+                    at: snapshot.at.translation,
+                    next,
+                    dt: snapshot.gated_dt,
+                    ground_normal: Some(snapshot.ground_normal.to_array()),
+                    manual: state.place.is_some_and(|p| p.placement.manual),
+                    in_area: state.object.is_some_and(|o| o.kind == ObjectType::Creature)
+                        && state.in_area
+                        && state.model.is_some(),
+                    stands: state.controller_stands(tables),
+                    has_controller: state.has_controller(tables),
+                    capsule: state.controller(tables),
+                    mover_feet: state.place.map_or(CoreVec3::ZERO, |p| p.position),
+                    radius: paragon_core::game::combat::attack::reach::per_space_of(tables, appearance),
+                    lift: paragon_core::world::creature::appearance::creature_height(
+                        tables,
+                        state.creature,
+                        state.model,
+                    ),
+                    clearance: readers
                         .area_grids
                         .as_deref()
-                        .map_or(NO_GRID_CLEARANCE, |g| g.clearance(place.area));
-                    Some(walk_without_capsule_move(
-                        ground,
-                        tables,
-                        place,
-                        model,
-                        state.creature,
-                        clearance,
-                        target,
-                    ))
-                } else {
-                    None
+                        .map_or(NO_GRID_CLEARANCE, |g| g.clearance(area)),
+                    move_direction: is_moving_now.then(|| snapshot.prev_move_dir.unwrap_or_default()),
                 };
-                if let Some(feet) = walked {
-                    feet
-                } else {
-                    let capsule = state.controller(tables);
-                    let manual = state.place.is_some_and(|p| p.placement.manual);
-                    obstacles.clear();
-                    if let (Some(place), Some(scenes)) = (state.place, readers.scenes.as_deref()) {
-                        let area = place.area;
+                let Ok((mut walker, ..)) = writers.walkers.get_mut(entry.entity) else {
+                    continue;
+                };
+                let scenes = readers.scenes.as_deref();
+                let area_creatures = scenes.map_or(&[][..], |s| s.of(area));
+                step_and_snap(
+                    &input,
+                    state.place,
+                    walker.bypass_change_detection(),
+                    &mut obstacles,
+                    |out| {
                         let toward = next.core();
-                        for &id in scenes.of(area) {
+                        for &id in area_creatures {
                             if id == object {
                                 continue;
                             }
@@ -577,89 +589,27 @@ pub(in crate::movement::walk) fn walk(
                             if !other_state.controller_stands(tables) {
                                 continue;
                             }
-                            obstacles.push((feet, other_state.controller(tables)));
+                            out.push((feet, other_state.controller(tables)));
                         }
-                    }
-                    let outcome = {
-                        let Ok((mut walker, ..)) = writers.walkers.get_mut(entry.entity) else {
-                            continue;
-                        };
-                        CapsuleStep {
-                            ground,
-                            capsule,
-                            others: &obstacles,
-                            walker: walker.bypass_change_detection(),
-                            dt: snapshot.gated_dt,
-                        }
-                        .step_capsule(snapshot.at.translation, next, manual)
-                    };
-                    match outcome {
-                        CapsuleOutcome::Landed(feet) => feet,
-                        CapsuleOutcome::Airborne { kept } => {
-                            let snapped = if state.has_controller(tables) {
-                                // A dying creature can still stand in its capsule after it stops qualifying for a
-                                // ground snap; only creatures with a controller snap.
-                                let direction = is_moving_now.then(|| snapshot.prev_move_dir.unwrap_or_default());
-                                let area = state.place.map_or(OBJECT_INVALID, |p| p.area);
-                                let other_controllers = || {
-                                    objects.iter().filter_map(|(id, entity)| {
-                                        if id == object {
-                                            return None;
-                                        }
-                                        let (other_object, ..) = readers.parts.get(entity).ok()?;
-                                        let other_place = writers.places.get(entity).ok()?;
-                                        if other_object.kind != ObjectType::Creature || other_place.area != area {
-                                            return None;
-                                        }
-                                        let other_state = view.state(id);
-                                        other_state.has_controller(tables).then(|| placement::Placed {
-                                            controller: other_state.controller(tables),
-                                            feet: other_place.position,
-                                        })
-                                    })
-                                };
-                                let mover_feet = state.place.map_or(CoreVec3::ZERO, |p| p.position);
-                                let appearance = state.model.map_or(0, |m| m.appearance);
-                                placement::snap_ground(
-                                    tables,
-                                    kept.core(),
-                                    direction,
-                                    |g| {
-                                        state.in_area
-                                            && placement::capsule_overlaps(
-                                                tables,
-                                                placement::Placed {
-                                                    controller: capsule,
-                                                    feet: g,
-                                                },
-                                                other_controllers(),
-                                            )
-                                    },
-                                    || placement::SafeProbe {
-                                        half: (RADIUS_FACTOR
-                                            * paragon_core::game::combat::attack::reach::per_space_of(
-                                                tables, appearance,
-                                            ))
-                                        .max(MIN_RADIUS),
-                                        others: other_controllers().collect(),
-                                        mover: Some(placement::Placed {
-                                            controller: capsule,
-                                            feet: mover_feet,
-                                        }),
-                                        discs: Vec::new(),
-                                    },
-                                )
-                            } else {
-                                kept.core()
+                    },
+                    || {
+                        area_creatures.iter().copied().filter_map(|id| {
+                            if id == object {
+                                return None;
                             }
-                            .glam();
-                            let Ok((mut walker, ..)) = writers.walkers.get_mut(entry.entity) else {
-                                continue;
-                            };
-                            finish_airborne(walker.bypass_change_detection(), kept, snapped)
-                        }
-                    }
-                }
+                            let other_entity = objects.entity(id)?;
+                            let other_place = writers.places.get(other_entity).ok()?;
+                            if other_place.area != area {
+                                return None;
+                            }
+                            let other_state = view.state(id);
+                            other_state.has_controller(tables).then(|| placement::Placed {
+                                controller: other_state.controller(tables),
+                                feet: other_place.position,
+                            })
+                        })
+                    },
+                )
             }
             // A walker outside the script world (a level shown alone) takes the ray.
             (Some(g), None) => next.extend(g.walk_height(snapshot.at.translation.to_array(), [next.x, next.y])),
@@ -891,6 +841,19 @@ mod dead_creature_tests {
     use paragon_core::world::state::object::ObjectType;
     use paragon_core::world::state::object_table::Objects;
 
+    struct NoPlaceableTypes;
+    impl paragon_core::world::objects::walk_patch::PlaceableTypes for NoPlaceableTypes {
+        fn walk_patches(
+            &self,
+            _appearance: i32,
+        ) -> Option<std::sync::Arc<Vec<paragon_core::ai::pathfinding::patch_stamp::WalkPatch>>> {
+            None
+        }
+        fn removed_when_dead(&self, _appearance: i32) -> bool {
+            false
+        }
+    }
+
     /// A dead creature must not be stepped by `walk`: any stale `facing_asked` and `Moving`/`MoveDirection` are
     /// cleared while its orientation, motion state, and `DIE` row remain untouched.
     #[test]
@@ -931,7 +894,13 @@ mod dead_creature_tests {
         let drawing = spawn_drawing(app.world_mut(), spider, (walker, Transform::IDENTITY));
 
         let grid = paragon_core::ai::pathfinding::grid::WalkGrid::new(Default::default());
-        crate::movement::walk::with_test_grid(grid, || app.update());
+        paragon_core::world::World::from_ecs_mut(app.world_mut()).set_walk_grid(
+            area,
+            grid,
+            std::sync::Arc::new(NoPlaceableTypes),
+        );
+        app.insert_resource(crate::world::level::ShownArea(Some(area)));
+        app.update();
 
         assert_eq!(app.world().get::<PlayingRows>(creature_entity).unwrap().current(), DIE);
         assert!(app.world().get::<Moving>(creature_entity).is_none());

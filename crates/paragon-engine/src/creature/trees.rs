@@ -9,7 +9,7 @@ use paragon_core::animation::trees::{AppearanceTrees, TreeSet};
 
 /// Whether the install has a resource of this name (the test `LoadAppearanceTree` makes of a `_fem` tree, 0x006A1470).
 pub(crate) fn has_resource(install: &paragon_assets::Index) -> impl Fn(&str) -> bool + '_ {
-    |name| install.read(name).is_ok()
+    |name| install.has(name)
 }
 
 /// The trees an appearance's model loads (`TreeSet::for_appearance`), no weapon's among them: what a creature seen only

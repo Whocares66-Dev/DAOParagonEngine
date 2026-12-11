@@ -8,24 +8,11 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <type_traits>
 #include <vector>
 
 namespace paragon::physics
 {
-// Stateless posed primitives for animated bodies and no-scene picking. `a` is
-// the centre (or capsule endpoint), `b` the box half extents or other endpoint.
-struct Geometry
-{
-    Kind kind;
-    Point a, b;
-    std::array<float, 4> rotation;
-    float radius;
-};
-
-std::optional<float> Ray(const Geometry &geometry, const Point &from, const Point &direction, float reach);
-bool OverlapsSphere(const Geometry &geometry, const Point &centre, float radius);
-bool Overlaps(const Geometry &a, const Geometry &b);
-
 struct RayHit
 {
     float distance;
@@ -37,7 +24,7 @@ struct RayHit
 using WorldBounds = std::array<Point, 2>;
 
 // The SDK's standalone bounding-volume hierarchy accelerates analytic shapes
-// without requiring a simulation scene or CUDA. Indices retain the input order.
+// without requiring a simulation scene or CUDA.
 class Bounds
 {
   public:
@@ -45,9 +32,49 @@ class Bounds
     ~Bounds();
     Bounds(const Bounds &) = delete;
     Bounds &operator=(const Bounds &) = delete;
-    std::vector<std::uint32_t> Ray(const Point &from, const Point &unit, float distance) const;
-    std::vector<std::uint32_t> Overlap(const Capsule &capsule) const;
-    std::vector<std::uint32_t> Sweep(const Capsule &capsule, const Point &motion) const;
+
+    // Invokes `visit(index, maxDistance)` for each candidate bound; writing a smaller `maxDistance` shrinks the BVH
+    // traversal in-flight, and returning false aborts.
+    void Ray(const Point &from, const Point &unit, float distance,
+             bool (*visit)(std::uint32_t index, float &maxDistance, void *ctx), void *ctx) const;
+    // Invokes `visit(index)` for each candidate bound overlapped by `capsule`; returning false aborts.
+    void Overlap(const Capsule &capsule, bool (*visit)(std::uint32_t index, void *ctx), void *ctx) const;
+    // Invokes `visit(index, maxDistance)` for each candidate bound hit by the sweep; returning false aborts.
+    void Sweep(const Capsule &capsule, const Point &motion,
+               bool (*visit)(std::uint32_t index, float &maxDistance, void *ctx), void *ctx) const;
+
+    template <class F> void Ray(const Point &from, const Point &unit, float distance, F &&visit) const
+    {
+        auto *fn = &visit;
+        Ray(
+            from, unit, distance,
+            [](std::uint32_t index, float &maxDistance, void *ctx) -> bool {
+                return (*static_cast<std::remove_reference_t<F> *>(ctx))(index, maxDistance);
+            },
+            fn);
+    }
+
+    template <class F> void Overlap(const Capsule &capsule, F &&visit) const
+    {
+        auto *fn = &visit;
+        Overlap(
+            capsule,
+            [](std::uint32_t index, void *ctx) -> bool {
+                return (*static_cast<std::remove_reference_t<F> *>(ctx))(index);
+            },
+            fn);
+    }
+
+    template <class F> void Sweep(const Capsule &capsule, const Point &motion, F &&visit) const
+    {
+        auto *fn = &visit;
+        Sweep(
+            capsule, motion,
+            [](std::uint32_t index, float &maxDistance, void *ctx) -> bool {
+                return (*static_cast<std::remove_reference_t<F> *>(ctx))(index, maxDistance);
+            },
+            fn);
+    }
 
   private:
     struct Impl;
@@ -74,6 +101,22 @@ class Mesh
     bool MeetsBox(const Point &centre, const Point &halfExtents, const Pose &pose = {}) const;
     std::optional<RayHit> Ray(const Point &from, const Point &unit, float least, float most,
                               const Pose &pose = {}) const;
+    void RayAll(const Point &from, const Point &unit, float least, float most, bool frontOnly,
+                void (*visit)(const RayHit &hit, std::uint32_t sub, void *ctx), void *ctx,
+                const Pose &pose = {}) const;
+
+    template <class F>
+    void RayAll(const Point &from, const Point &unit, float least, float most, bool frontOnly, F &&visit,
+                const Pose &pose = {}) const
+    {
+        auto *fn = &visit;
+        RayAll(
+            from, unit, least, most, frontOnly,
+            [](const RayHit &hit, std::uint32_t sub, void *ctx) {
+                (*static_cast<std::remove_reference_t<F> *>(ctx))(hit, sub);
+            },
+            fn, pose);
+    }
 
   private:
     struct Impl;
@@ -90,12 +133,17 @@ class ControllerScene
     ~ControllerScene();
     ControllerScene(const ControllerScene &) = delete;
     ControllerScene &operator=(const ControllerScene &) = delete;
-    void Add(const Mesh &mesh, std::uint32_t mask, const Pose &pose = {});
+    std::size_t Add(const Mesh &mesh, std::uint32_t mask, const Pose &pose = {}, bool enabled = true);
     // A solid; a kinematic one (a .phy cobj of MMHNodeCollisionObjType 1, which PhysicsActor::Create makes with
     // NX_BF_KINEMATIC) is a kinematic actor that SetPose moves. Its actor's number, none for a solid with no geometry.
     std::optional<std::size_t> Add(Kind kind, const Point &dimensions, float radius, float height, const Pose &pose,
-                                   std::uint32_t mask, bool kinematic = false);
-    // A kinematic actor put at a new pose, as PhysicsActor::SetGlobalPose (0x0081E860) puts one where its node is.
+                                   std::uint32_t mask, bool kinematic = false, bool enabled = true);
+    // Updates an actor's query mask or scene membership in place without rebuilding the scene.
+    void SetMask(std::size_t actor, std::uint32_t mask);
+    void SetEnabled(std::size_t actor, bool enabled);
+    // Updates a mesh actor's global pose in place.
+    void SetPose(std::size_t actor, const Pose &pose);
+    // A primitive actor put at a new pose, as PhysicsActor::SetGlobalPose (0x0081E860) puts one where its node is.
     void SetPose(std::size_t actor, Kind kind, const Point &dimensions, float radius, float height, const Pose &pose);
     std::uint32_t Move(const Point &centre, float radius, float height, const Point &motion, float step, float skin,
                        float slope, float minDistance, float dt, std::uint32_t mask, std::span<const Capsule> others,
@@ -112,4 +160,20 @@ std::optional<SweepHit> Sweep(const Capsule &capsule, const Point &motion, const
 bool Overlaps(const Capsule &capsule, Kind kind, const Point &dimensions, float radius, float height, const Pose &pose);
 std::optional<RayHit> Ray(const Point &from, const Point &unit, float least, float most, Kind kind,
                           const Point &dimensions, float radius, float height, const Pose &pose);
+void RayAll(const Point &from, const Point &unit, float least, float most, bool frontOnly, Kind kind,
+            const Point &dimensions, float radius, float height, const Pose &pose,
+            void (*visit)(const RayHit &hit, std::uint32_t sub, void *ctx), void *ctx);
+
+template <class F>
+void RayAll(const Point &from, const Point &unit, float least, float most, bool frontOnly, Kind kind,
+            const Point &dimensions, float radius, float height, const Pose &pose, F &&visit)
+{
+    auto *fn = &visit;
+    RayAll(
+        from, unit, least, most, frontOnly, kind, dimensions, radius, height, pose,
+        [](const RayHit &hit, std::uint32_t sub, void *ctx) {
+            (*static_cast<std::remove_reference_t<F> *>(ctx))(hit, sub);
+        },
+        fn);
+}
 } // namespace paragon::physics

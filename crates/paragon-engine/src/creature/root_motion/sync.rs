@@ -70,6 +70,8 @@ pub(super) fn apply_sync(
         sweep.positions.insert(creature.object, creature.at.translation.core());
         creatures.push(creature);
     }
+    // Deterministic sequential collision order independent of ECS archetype layout.
+    creatures.sort_unstable_by_key(|c| (c.object, c.entity));
     for c in &*creatures {
         let (Some(dt), Ok(mut sync)) = (c.dt, aligns.get_mut(c.held)) else {
             continue;
@@ -139,9 +141,9 @@ pub(super) fn apply_sync(
         let turned = paragon_core::ai::movement::root_motion::applied_orientation(CoreVec3::from_angle(rotation.yaw()));
         turn_walker(walker.as_mut(), turned);
         sweep.positions.insert(c.object, placed.core());
-        let ground_z = ground.map_or(placed.z, |g| g.height(placed.to_array()));
+        let ground_z = reverse.then(|| ground.map_or(placed.z, |g| g.height(placed.to_array())));
         frame.write(c.held, Some(placed), turned);
-        if reverse
+        if let Some(ground_z) = ground_z
             && sync
                 .step_to_goal(dt, model, (CoreVec3::new(left.x, left.y, ground_z), turn), -1.0)
                 .2

@@ -38,6 +38,28 @@ pub(crate) fn draw_places(
     }
 }
 
+/// The drawing of the creature whose turn it is ([`crate::scripting::world_pass::PassCreature`]) put where its
+/// rules' place stands before its command step (a place a script set before its turn, #417), in O(1) without scanning
+/// every `Place` in the world.
+pub(in crate::scripting) fn draw_pass_creature_place(
+    pass: Res<crate::scripting::world_pass::PassCreature>,
+    table: Res<paragon_core::world::state::object_table::Objects>,
+    objects: Query<(&Place, &Object, &Drawings)>,
+    mut drawings: Query<&mut Transform, (With<Draws>, Without<crate::conversation::cutscene::Acting>)>,
+) {
+    if pass.entity.is_none() {
+        return;
+    }
+    let Some((place, object, drawn)) = table.entity(pass.id).and_then(|e| objects.get(e).ok()) else {
+        return;
+    };
+    for &drawing in drawn.collection() {
+        if let Ok(at) = drawings.get_mut(drawing) {
+            draw_at(at, place, object.kind);
+        }
+    }
+}
+
 /// The drawings of each object a script placed, as the rules told it ([`Placed`]), put at its place at once, a cut's
 /// actor's too, and their effects' emitters told it was a teleport (`SetPlaceTeleport` 0x00547940): no particle is born
 /// along the move. Run once a frame, after the world's frame, as the telling was taken there.
@@ -188,13 +210,16 @@ pub(in crate::scripting) fn places_to_world(
         // Its movement controller's state (+0xB20), which the enter and the leave of combat read inside a script's
         // call.
         if let Some(mut c) = creature {
-            c.movement_state = walker.map_or(0, |w| w.sound_state());
+            let next = walker.map_or(0, |w| w.sound_state());
+            if c.movement_state != next {
+                c.movement_state = next;
+            }
         }
         // What the model's pose hands the rules, for every object it poses (a placeable's crust hooks too: a projectile
         // aims at them, `GetTargetHookNode` 0x007E6F00, and a strike lands on hook 1, `CCPlaceable::GetStrikePoint`
         // 0x0074D580).
         let Some(mut m) = model else { continue };
-        let c = &mut m.posed;
+        let c = &mut m.bypass_change_detection().posed;
         if let Some(places) = nodes.get_mut(&entity) {
             c.root_node = places.root.map(|(at, turn)| (at.core(), turn.core()));
             // Its model's crust nodes, where the animation has them (the melee rings 1 to 9 are centred on them,
@@ -494,13 +519,16 @@ mod acting_places {
         use crate::scripting::world_pass::{CreatureStep, PassCreature, schedule};
         /// Fixture: where the creature is drawn before the script places it (a pooled creature's parking, #417).
         const PARKED: Vec3 = Vec3::new(65505.0, 65505.0, 0.0);
-        /// Fixture: where the script puts it.
+        /// Fixture: where the script puts the two creatures.
         const PUT: Vec3 = Vec3::new(4.0, 5.0, 6.0);
+        const PUT_SECOND: Vec3 = Vec3::new(7.0, 8.0, 9.0);
         /// Where the creature's step found its drawing as it began.
         #[derive(Resource, Default)]
         struct Began(Option<Vec3>);
         let mut world = RulesWorld::default();
         let id = creature(&mut world, "c", PARKED);
+        let area = world.place(id).unwrap().area;
+        let second = world.add(ObjectType::Creature, "c2", "c2", area, PARKED.core());
         let mut app = App::new();
         world.move_into(app.world_mut());
         app.add_message::<crate::render::vfx::PlaceTeleport>()
@@ -510,7 +538,7 @@ mod acting_places {
             .add_systems(
                 CreatureStep,
                 (
-                    draw_places,
+                    draw_pass_creature_place,
                     |pass: Res<PassCreature>, at: Query<&Transform>, mut began: ResMut<Began>| {
                         began.0 = pass.entity.and_then(|e| at.get(e).ok()).map(|t| t.translation);
                     },
@@ -518,8 +546,11 @@ mod acting_places {
                     .chain(),
             );
         let drawn = crate::scripting::objects::spawn_drawing(app.world_mut(), id, Transform::from_translation(PARKED));
-        // The script's SetPosition, in the frame, before the creature's turn.
+        let drawn_second =
+            crate::scripting::objects::spawn_drawing(app.world_mut(), second, Transform::from_translation(PARKED));
+        // The script's SetPosition on both creatures before their turns in the same frame.
         script_place(&mut app, id, PUT);
+        script_place(&mut app, second, PUT_SECOND);
         app.world_mut().insert_resource(PassCreature {
             id,
             entity: Some(drawn),
@@ -532,7 +563,21 @@ mod acting_places {
         assert_eq!(
             app.world().resource::<Began>().0,
             Some(PUT),
-            "begun from the script's place"
+            "first creature begun from the script's place"
+        );
+        app.world_mut().insert_resource(PassCreature {
+            id: second,
+            entity: Some(drawn_second),
+            turn: paragon_core::frame::Turn {
+                id: second,
+                ..Default::default()
+            },
+        });
+        app.world_mut().run_schedule(CreatureStep);
+        assert_eq!(
+            app.world().resource::<Began>().0,
+            Some(PUT_SECOND),
+            "second creature also synced on its consecutive turn"
         );
     }
 
@@ -600,5 +645,34 @@ mod acting_places {
         app.update();
         let height = model_state(&app, id).posed.head;
         assert!(height.is_some_and(|h| (h - HEIGHT).abs() < 1e-5), "{height:?}");
+    }
+
+    /// Updating per-frame posed bone caches and unchanged movement states in `places_to_world` must not mark
+    /// `CreatureData` or `ModelState` changed, so `Changed<ModelState>` watchers (`redraw_changed`, `redraw_worn`)
+    /// stay on their fast path.
+    #[test]
+    fn places_to_world_does_not_poison_creature_or_model_state_change_detection() {
+        #[derive(Resource, Default)]
+        struct Counts(Vec<(usize, usize)>);
+        let mut world = RulesWorld::default();
+        let id = creature(&mut world, "c", Vec3::ZERO);
+        let mut app = drawn_places(world);
+        app.init_resource::<Counts>().add_systems(
+            Update,
+            (|creatures: Query<(), Changed<paragon_core::game::combat::CreatureData>>,
+              models: Query<(), Changed<paragon_core::world::state::object::model_state::ModelState>>,
+              mut counts: ResMut<Counts>| {
+                counts.0.push((creatures.iter().count(), models.iter().count()));
+            })
+            .after(places_to_world),
+        );
+        crate::scripting::objects::spawn_drawing(app.world_mut(), id, Transform::IDENTITY);
+        app.update();
+        app.update();
+        assert_eq!(
+            app.world().resource::<Counts>().0.last(),
+            Some(&(0, 0)),
+            "neither CreatureData nor ModelState changed on an idle frame"
+        );
     }
 }

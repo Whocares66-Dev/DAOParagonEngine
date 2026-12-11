@@ -254,7 +254,7 @@ mod tests {
                 .collect();
             let mut writes = VertexWrites::default();
             write_quads(&mesh, quads, &mut meshes, &mut writes, &mut scratch).unwrap();
-            in_place.push(!writes.0.is_empty());
+            in_place.push(!writes.is_empty());
         }
         let m = meshes.get(&mesh).unwrap();
         let positions = match m.attribute(Mesh::ATTRIBUTE_POSITION) {

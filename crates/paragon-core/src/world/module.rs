@@ -96,6 +96,9 @@ pub struct TagIndex {
     by_tag: BTreeMap<TagUnits, Vec<u32>>,
     /// Reverse lookup from object id to its current cut tag, avoiding O(N) scans on remove, retag, and rekey.
     by_id: HashMap<u32, TagUnits>,
+    /// Loaded area IDs in ascending ID order so area-by-tag lookups avoid scanning all `Objects` (and include empty
+    /// areas that have no entry in `AreaObjects`).
+    areas: std::collections::BTreeSet<u32>,
 }
 
 impl TagIndex {
@@ -134,6 +137,7 @@ impl TagIndex {
 
     /// `object` taken out (`CCModule::RemoveObjectFromTagIndex`, 0x00600270's first half).
     fn remove(&mut self, object: u32) {
+        self.areas.remove(&object);
         let Some(key) = self.by_id.remove(&object) else {
             return;
         };
@@ -168,6 +172,9 @@ impl TagIndex {
     pub(crate) fn rekey(&mut self, old: u32, new: u32) {
         if old == new {
             return;
+        }
+        if self.areas.remove(&old) {
+            self.areas.insert(new);
         }
         let Some(key) = self.by_id.remove(&old) else {
             return;
@@ -240,16 +247,31 @@ impl World {
         self.get_object_id_by_tag(tag, ObjectType::Waypoint, 0)
     }
 
+    /// Lowest-ID loaded area whose tag matches `tag` ASCII case-insensitively, including empty areas.
+    pub(crate) fn area_by_tag(&self, tag: &str) -> Option<u32> {
+        self.tag_index().areas.iter().copied().find(|&id| {
+            self.get(id)
+                .is_some_and(|o| o.kind == ObjectType::Area && o.tag.eq_ignore_ascii_case(tag))
+        })
+    }
+
     /// An object registered under its tag as it stands (`CCModule::AddObjectToTagIndex`, 0x00600270's second half):
     /// taken out where it was and put in ahead of every other of its tag. The party is never registered.
     pub fn register(&mut self, id: u32) {
         let encoded = self
             .get(id)
             .filter(|o| o.kind != ObjectType::Party)
-            .map(|o| TagKey::from_str(&o.tag));
+            .map(|o| (TagKey::from_str(&o.tag), o.kind == ObjectType::Area));
         let index = self.tag_index_mut();
         match encoded {
-            Some(key) => index.upsert(key.as_slice(), id),
+            Some((key, is_area)) => {
+                index.upsert(key.as_slice(), id);
+                if is_area {
+                    index.areas.insert(id);
+                } else {
+                    index.areas.remove(&id);
+                }
+            }
             None => index.remove(id),
         }
     }

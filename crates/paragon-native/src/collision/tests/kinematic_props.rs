@@ -334,3 +334,107 @@ fn kinematic_props_handle_long_node_names_interior_nuls_and_many_shapes() {
     assert!(is_near(met_along_x(&scene, 0.0, 0.0), 9.5));
     assert!(is_near(met_along_x(&scene, 0.0, 76.0), 9.5));
 }
+
+/// Moving a placeable's root pose updates static and kinematic shapes, lazy BVH bounds, and live controller-scene
+/// actors in place so the old location is clear and the new location blocks immediately.
+#[test]
+fn set_prop_pose_moves_static_and_kinematic_props_in_rays_and_controller_scene() {
+    let mut scene = Collision::new();
+    let slab = box_part(PLACEABLES, [0.0; 3], [0.2, 5.0, 5.0]);
+    let prop = modelled(&mut scene, &[("wall", STATIC, &[slab])], [10.0, 0.0, 0.0], UNTURNED);
+
+    // Build controllerScene with the prop out of the way.
+    assert!(walk_along_x(&mut scene) > 2.9);
+    assert!(is_near(met_along_x(&scene, 0.0, 0.0), 9.8));
+
+    // Move the static prop into the controller's path.
+    scene.set_prop_pose(prop, [1.5, 0.0, 0.0], UNTURNED);
+    let stopped = walk_along_x(&mut scene);
+    assert!(
+        stopped > 0.5 && stopped < 1.1,
+        "moved static prop blocks controller at x = 1.3: {stopped}"
+    );
+    assert!(is_near(met_along_x(&scene, 0.0, 0.0), 1.3));
+
+    // Turn the moved prop a quarter about z: its 0.2 half-extent now lies along y, 5.0 along x.
+    scene.set_prop_pose(prop, [10.0, 0.0, 0.0], QUARTER_Z);
+    assert!(walk_along_x(&mut scene) > 2.9, "old location is clear");
+    assert!(
+        is_near(met_along_x(&scene, 0.0, 0.0), 5.0),
+        "turned slab spans [5, 15] along x"
+    );
+
+    // Kinematic prop: moving the root preserves a prior node pose relative to the new root.
+    let mut kin = Collision::new();
+    let door = modelled(&mut kin, &[("leaf", KINEMATIC, &[cube([0.0; 3])])], [0.0; 3], UNTURNED);
+    kin.set_prop_node_pose(door, "leaf", UNTURNED, [5.0, 0.0, 0.0]);
+    assert!(is_near(met_along_x(&kin, 0.0, 0.0), 4.5));
+    kin.set_prop_pose(door, [20.0, 0.0, 0.0], QUARTER_Z);
+    assert!(
+        met_along_x(&kin, 0.0, 0.0).is_none(),
+        "node moved off y = 0 with the turned root"
+    );
+    assert!(
+        is_near(met_along_x(&kin, 5.0, 0.0), 19.5),
+        "node's +5 x offset is now +5 y around x = 20"
+    );
+}
+
+/// Enabling/disabling props, changing prop masks, and adding new props update an already-built `ControllerScene`
+/// in place without needing a scene reset.
+#[test]
+fn prop_enable_mask_and_add_update_live_controller_scene_in_place() {
+    let walk_with_mask = |scene: &mut Collision, mask: u32| {
+        scene
+            .move_controller(
+                ControllerMove {
+                    centre: [0.0, 0.0, 0.85],
+                    radius: 0.3,
+                    height: 0.9,
+                    motion: [3.0, 0.0, 0.0],
+                    step_offset: 0.5,
+                    contact_offset: 0.1,
+                    slope_limit: 0.5,
+                    min_distance: 0.001,
+                    elapsed: 1.0 / 30.0,
+                    mask,
+                },
+                &[],
+            )
+            .expect("the controller moves")
+            .centre[0]
+    };
+
+    let mut scene = Collision::new();
+    let slab = box_part(PLACEABLES, [0.0; 3], [0.2, 5.0, 5.0]);
+    let prop = modelled(&mut scene, &[("door", STATIC, &[slab])], [1.5, 0.0, 0.0], UNTURNED);
+
+    // First move builds ControllerScene; prop blocks under PLACEABLES.
+    assert!(walk_with_mask(&mut scene, PLACEABLES) < 1.1);
+
+    // Disabling removes it from controller queries immediately.
+    scene.set_prop_enabled(prop, false);
+    assert!(walk_with_mask(&mut scene, PLACEABLES) > 2.9);
+
+    // Re-enabling restores blocking immediately.
+    scene.set_prop_enabled(prop, true);
+    assert!(walk_with_mask(&mut scene, PLACEABLES) < 1.1);
+
+    // Overriding mask to STATIC_GEOMETRY lets PLACEABLES through while blocking STATIC_GEOMETRY.
+    scene.set_prop_mask(prop, STATIC_GEOMETRY);
+    assert!(walk_with_mask(&mut scene, PLACEABLES) > 2.9);
+    assert!(walk_with_mask(&mut scene, STATIC_GEOMETRY) < 1.1);
+
+    // Clearing override (0) restores the prop's own mask.
+    scene.set_prop_mask(prop, 0);
+    assert!(walk_with_mask(&mut scene, PLACEABLES) < 1.1);
+    assert!(walk_with_mask(&mut scene, STATIC_GEOMETRY) > 2.9);
+
+    // Adding a brand-new prop after ControllerScene already exists attaches it live.
+    scene.set_prop_enabled(prop, false);
+    assert!(walk_with_mask(&mut scene, PLACEABLES) > 2.9);
+    let second = modelled(&mut scene, &[("gate", STATIC, &[slab])], [1.8, 0.0, 0.0], UNTURNED);
+    assert!(walk_with_mask(&mut scene, PLACEABLES) < 1.4);
+    scene.set_prop_enabled(second, false);
+    assert!(walk_with_mask(&mut scene, PLACEABLES) > 2.9);
+}

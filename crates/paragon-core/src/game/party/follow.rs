@@ -93,7 +93,7 @@ pub struct Motion {
 /// Where the ground is free nearest a spot (the first argument) back toward the leader (the
 /// second), the host's walk grid's: the engine's IsFree and its search for a free cell within 2 m
 /// back toward the leader (0x0073E7F0); `None` keeps the spot as it is.
-pub type Ground<'a> = &'a dyn Fn(Vec3, Vec3) -> Option<Vec3>;
+pub type Ground<'a> = &'a dyn Fn(Option<&crate::ai::pathfinding::grid::WalkGrid>, Vec3, Vec3) -> Option<Vec3>;
 
 /// The walking formation (0x00C0D240): each slot's offset from the leader, metres, x to its right
 /// and y ahead.

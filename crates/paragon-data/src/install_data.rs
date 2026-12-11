@@ -9,7 +9,8 @@ use crate::talk_tables::Talks;
 use paragon_core::math::Vec3;
 use paragon_core::world::game::Data;
 use paragon_formats::gda;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 mod module_overrides;
 mod placeables;
@@ -18,16 +19,40 @@ mod templates;
 
 pub use module_overrides::{module_override_tags, module_overrides, worksheet_named};
 
+/// Cached model metadata for a `prj_base` projectile row: whether its `.mmh` loads (`AnimBase::LoadModel` 0x00A5CEB0)
+/// and, when its `.msh` also loads, its `(length, width)` bounding-box extents along Y and X
+/// (`CProjectile::LoadModel` 0x007E7390).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProjectileModel {
+    pub loads: bool,
+    pub length_and_width: Option<(f32, f32)>,
+}
+
+type CachedProjectileModel = OnceLock<Option<ProjectileModel>>;
+
+#[derive(Default)]
+struct ProjectileModelCache(Mutex<HashMap<i32, Arc<CachedProjectileModel>>>);
+
 /// The data tables as `GetM2DA*` read them: core's merged tables by their m2da_base number, or for the table -1 the
 /// table file named; and the talk tables.
 pub struct InstallData<'a> {
     install: &'a paragon_assets::Index,
+    tables: Arc<paragon_assets::GdaTables>,
     talks: Option<&'a Talks>,
 }
 
 impl<'a> InstallData<'a> {
     pub fn new(install: &'a paragon_assets::Index, talks: Option<&'a Talks>) -> Self {
-        Self { install, talks }
+        Self {
+            install,
+            tables: paragon_assets::GdaTables::of(install),
+            talks,
+        }
+    }
+
+    /// Cached model load status and `(length, width)` bounding-box extents for a `prj_base` row.
+    pub fn projectile_model(&self, projectile: i32) -> Option<ProjectileModel> {
+        projectile_model_in(self.install, &self.tables, projectile)
     }
 }
 
@@ -100,7 +125,7 @@ impl Data for InstallData<'_> {
     }
 
     fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
-        placeables::placeable_state(self.install, appearance, state)
+        placeables::placeable_state(self.install, &self.tables, appearance, state)
     }
 
     /// The state controller table's row count (`[table + 0x20]` of `PlaceableStateTable`), none for a type with no
@@ -119,11 +144,9 @@ impl Data for InstallData<'_> {
         state: i32,
     ) -> Option<paragon_core::ai::pathfinding::placeable_patch::WalkPatch> {
         let index = paragon_core::world::doors::patch_index(state)?;
-        let patches = crate::placeable_types::patches_of(self.install, appearance)?;
-        match Arc::try_unwrap(patches) {
-            Ok(patches) => patches.into_iter().nth(index),
-            Err(patches) => patches.get(index).cloned(),
-        }
+        crate::placeable_types::patches_of(self.install, appearance)?
+            .get(index)
+            .cloned()
     }
 
     /// The groups mask of a placeable type's model as `CCPlaceable::AddToScene` (0x0074F7A0) takes it
@@ -163,14 +186,14 @@ impl Data for InstallData<'_> {
 
     fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
         self.script_table(table, file)?
-            .cell(self.install, row, column)?
+            .cell(&self.tables, self.install, row, column)?
             .number()
             .map(|n| n as i32)
     }
 
     fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
         self.script_table(table, file)?
-            .cell(self.install, row, column)?
+            .cell(&self.tables, self.install, row, column)?
             .number()
             .map(|n| n as f32)
     }
@@ -180,35 +203,47 @@ impl Data for InstallData<'_> {
     /// one-byte bools together); in a table file named by a script, by its column's type there, a float, a 32-bit int,
     /// or neither, which is not said. A cell that is not there, or is text, is no float.
     fn m2da_cell_is_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<bool> {
-        self.script_table(table, file)?
-            .cell_is_float(self.install, row, paragon_formats::gda::hash(column))
+        self.script_table(table, file)?.cell_is_float(
+            &self.tables,
+            self.install,
+            row,
+            paragon_formats::gda::hash(column),
+        )
     }
 
     fn m2da_cell_is_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<bool> {
-        Some(self.install.worksheet_cell_is_float(table, row, column_hash as u32))
+        Some(tables::worksheet_cell_is_float_in(
+            &self.tables,
+            self.install,
+            table,
+            row,
+            column_hash as u32,
+        ))
+    }
+
+    /// A projectile model's length (+0x46C in `CProjectile::LoadModel` 0x007E7390), cached per install.
+    fn projectile_length(&self, projectile: i32) -> Option<f32> {
+        self.projectile_model(projectile)
+            .and_then(|model| model.length_and_width)
+            .map(|(length, _)| length)
+    }
+
+    /// A projectile model's width (+0x470 in `CProjectile::LoadModel` 0x007E7390), cached per install.
+    fn projectile_width(&self, projectile: i32) -> Option<f32> {
+        self.projectile_model(projectile)
+            .and_then(|model| model.length_and_width)
+            .map(|(_, width)| width)
     }
 
     /// Whether the row's model loads: `AnimBase::LoadModel` (0x00A5CEB0, the CALL in `CProjectile::LoadModel` before
-    /// its branch at 0x007E746D) reads the ModelName's .mmh, as [`Self::projectile_box`] does first.
+    /// its branch at 0x007E746D) reads the ModelName's `.mmh`, cached per install alongside its box extents.
     fn projectile_model_loads(&self, projectile: i32) -> Option<bool> {
-        let name = self.m2da_string(
-            paragon_core::game::combat::ability::TABLE_PROJECTILES,
-            "ModelName",
-            projectile,
-            "",
-        )?;
-        let name = tables::ascii_lowercase(name.trim());
-        Some(
-            self.install
-                .read(&format!("{name}.mmh"))
-                .ok()
-                .is_some_and(|bytes| paragon_assets::Model::parse(&bytes).is_ok()),
-        )
+        self.projectile_model(projectile).map(|model| model.loads)
     }
 
     fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
         self.script_table(table, file)?
-            .cell(self.install, row, column)?
+            .cell(&self.tables, self.install, row, column)?
             .into_text()
     }
 
@@ -217,31 +252,31 @@ impl Data for InstallData<'_> {
     }
 
     fn m2da_rows(&self, table: i32, file: &str) -> Option<i32> {
-        i32::try_from(self.script_table(table, file)?.row_count(self.install)?).ok()
+        i32::try_from(self.script_table(table, file)?.row_count(&self.tables, self.install)?).ok()
     }
 
     fn m2da_row_id(&self, table: i32, index: i32, file: &str) -> Option<i32> {
         self.script_table(table, file)?
-            .row_id(self.install, usize::try_from(index).ok()?)
+            .row_id(&self.tables, self.install, usize::try_from(index).ok()?)
     }
 
     /// The row is the row's ID, as `GetM2DAInt`'s is, whatever script.ldf says ("the 0 based index
     /// of the row"): the command calls the same getter of the table (its slot 10, 0x00654700 as
     /// 0x006544F0), and ai_main_h_2 asks the AI packages' tactics 1 to `GetM2DARows`.
     fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
-        tables::worksheet_cell(self.install, table, row, column_hash as u32)?
+        tables::worksheet_cell_in(&self.tables, self.install, table, row, column_hash as u32)?
             .number()
             .map(|n| n as i32)
     }
 
     fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
-        tables::worksheet_cell(self.install, table, row, column_hash as u32)?
+        tables::worksheet_cell_in(&self.tables, self.install, table, row, column_hash as u32)?
             .number()
             .map(|n| n as f32)
     }
 
     fn m2da_string_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<String> {
-        tables::worksheet_cell(self.install, table, row, column_hash as u32)?.into_text()
+        tables::worksheet_cell_in(&self.tables, self.install, table, row, column_hash as u32)?.into_text()
     }
 
     /// A merged table's column count is its first merged part's (`M2DA::MergePart` 0x004ECA10 takes the part's count
@@ -312,6 +347,98 @@ impl Data for InstallTable {
     }
 }
 
+/// Cached model load status and `(length, width)` bounding-box extents for a `prj_base` row.
+pub fn projectile_model(install: &paragon_assets::Index, projectile: i32) -> Option<ProjectileModel> {
+    let tables = paragon_assets::GdaTables::of(install);
+    projectile_model_in(install, &tables, projectile)
+}
+
+fn projectile_model_in(
+    install: &paragon_assets::Index,
+    tables: &paragon_assets::GdaTables,
+    projectile: i32,
+) -> Option<ProjectileModel> {
+    let cache = install.kept(ProjectileModelCache::default);
+    let slot = {
+        let mut models = cache.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        models.entry(projectile).or_default().clone()
+    };
+    *slot.get_or_init(|| {
+        let name = tables::worksheet_cell_in(
+            tables,
+            install,
+            paragon_core::game::combat::ability::TABLE_PROJECTILES,
+            projectile,
+            gda::hash("ModelName"),
+        )?
+        .into_text()?;
+        let name = tables::ascii_lowercase(name.trim());
+        let Ok(bytes) = install.read(&format!("{name}.mmh")) else {
+            return Some(ProjectileModel {
+                loads: false,
+                length_and_width: None,
+            });
+        };
+        let Ok(model) = paragon_assets::Model::parse(&bytes) else {
+            return Some(ProjectileModel {
+                loads: false,
+                length_and_width: None,
+            });
+        };
+        let mut mesh_file = model.mesh_file().trim().to_ascii_lowercase();
+        if !mesh_file.ends_with(".msh") {
+            mesh_file.push_str(".msh");
+        }
+        let length_and_width = install
+            .read(&mesh_file)
+            .ok()
+            .and_then(|mesh_bytes| paragon_assets::Mesh::parse(&mesh_bytes).ok())
+            .map(|mesh| {
+                let nodes = model.nodes();
+                model_length_and_width(&nodes, |chunk| {
+                    let c = (0..mesh.chunk_count()).find(|&c| mesh.chunk_name(c).eq_ignore_ascii_case(chunk))?;
+                    mesh.bounds(c)
+                })
+            });
+        Some(ProjectileModel {
+            loads: true,
+            length_and_width,
+        })
+    })
+}
+
+/// A projectile model's `(length, width)` extents along Y and X from its mesh chunks' stored bounding boxes
+/// (`CProjectile::LoadModel` 0x007E7390; `Object::ComputeBoundsFromMeshNodes` 0x00549140).
+fn model_length_and_width(
+    nodes: &[paragon_assets::Node],
+    bounds_of: impl Fn(&str) -> Option<([f32; 3], [f32; 3])>,
+) -> (f32, f32) {
+    let mut places: Vec<glam::Mat4> = Vec::with_capacity(nodes.len());
+    let mut boxes: Vec<paragon_core::rendering::scene_object::NodeBox> = Vec::new();
+    for node in nodes {
+        let local = glam::Mat4::from_scale_rotation_translation(
+            glam::Vec3::splat(node.scale),
+            glam::Quat::from_xyzw(node.rotation[0], node.rotation[1], node.rotation[2], node.rotation[3]).normalize(),
+            glam::Vec3::from_array(node.translation),
+        );
+        let place = node
+            .parent
+            .and_then(|p| places.get(p).copied())
+            .unwrap_or(glam::Mat4::IDENTITY)
+            * local;
+        places.push(place);
+        if let Some(mesh) = node.mesh.as_ref() {
+            boxes.push(paragon_core::rendering::scene_object::NodeBox {
+                bounds: bounds_of(&mesh.chunk).map(|(low, high)| (Vec3::from_array(low), Vec3::from_array(high))),
+                world_translation: Vec3::from_array(place.w_axis.truncate().to_array()),
+            });
+        }
+    }
+    let (low, high) = paragon_core::rendering::scene_object::bounds_from_mesh_nodes(Vec3::ZERO, &boxes);
+    let (low, high) = (low.to_array(), high.to_array());
+    (high[1] - low[1], high[0] - low[0])
+}
+
 /// Whether an appearance is a humanoid's, what the scripts' IsHumanoid answers (`ForScript_IsHumanoid`, 0x006A25A0,
 /// DAOLib dev/script_commands/item_prop.md): apr_base's `CombatModelTree` contains "combat_humanoid", with its case
 /// (`CAppearance::IsCombatHumanoid` 0x0069F030). The exe asks the appearance each time and keeps no such state on the
@@ -328,4 +455,50 @@ pub fn is_combat_humanoid(install: &paragon_assets::Index, appearance: i32) -> b
             }
             .is_combat_humanoid()
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::model_length_and_width;
+
+    fn node(parent: Option<usize>, at: [f32; 3], chunk: Option<&str>) -> paragon_assets::Node {
+        paragon_assets::Node {
+            name: String::new(),
+            kind: String::new(),
+            parent,
+            translation: at,
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: 1.0,
+            bone: None,
+            mesh: chunk.map(|c| paragon_assets::MeshRef {
+                chunk: c.to_owned(),
+                material: String::new(),
+                part: String::new(),
+                bones_used: Vec::new(),
+                cut_away: false,
+                use_variation_tint: false,
+                casts_shadow: false,
+            }),
+            trail: None,
+        }
+    }
+
+    #[test]
+    fn model_length_and_width_computes_y_and_x_extents_once() {
+        let shaft = ([-0.02, -0.5, -0.02], [0.02, 0.4, 0.02]);
+        let head = ([-0.3, -0.1, -0.05], [0.3, 0.1, 0.05]);
+        let boxes = |c: &str| match c {
+            "shaft" => Some(shaft),
+            "head" => Some(head),
+            _ => None,
+        };
+        let nodes = [
+            node(None, [0.0; 3], Some("shaft")),
+            node(Some(0), [0.5, 0.6, 0.0], Some("head")),
+        ];
+        let (length, width) = model_length_and_width(&nodes, boxes);
+        assert!((length - 1.2).abs() < 1e-6, "length={length}");
+        assert!((width - (0.3 + 0.5 - (-0.02))).abs() < 1e-6, "width={width}");
+        assert_eq!(model_length_and_width(&[], boxes), (0.0, 0.0));
+    }
 }

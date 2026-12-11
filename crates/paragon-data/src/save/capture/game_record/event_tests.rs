@@ -484,8 +484,14 @@ fn plain_events_of_every_type_survive_a_save() {
         ids(&read, save.world_timer),
         "every kept type, in the list's order, due as far on as it was"
     );
-    // Once due they are delivered and freed.
+    // Once due they are delivered and freed in queue order.
     again.clock_mut().now = LATER + f64::from(loaded.len() as i32 + 1);
-    again.stack_uses_due();
-    assert!(captured(&again).events.iter().all(|e| e.script.is_some()));
+    let mut script_events = 0;
+    while let Some(due) = again.next_due_event() {
+        if matches!(due, paragon_core::world::state::ai_master::Due::Script(..)) {
+            script_events += 1;
+        }
+    }
+    assert_eq!(script_events, 1);
+    assert!(captured(&again).events.is_empty());
 }

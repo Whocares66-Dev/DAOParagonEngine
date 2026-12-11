@@ -160,7 +160,7 @@ fn a_group_move_sends_each_mover_to_its_slot_about_the_point() {
     let (mut w, f) = group(2, BEHIND);
     let point = Vec3::new(0.0, 10.0, 0.0);
     let asked = std::cell::RefCell::new(Vec::new());
-    let ground = |spot: Vec3, toward: Vec3| {
+    let ground = |_: Option<&crate::ai::pathfinding::grid::WalkGrid>, spot: Vec3, toward: Vec3| {
         asked.borrow_mut().push((spot, toward));
         (spot.x < 0.0).then_some(Vec3::new(-0.5, 9.5, 0.0))
     };

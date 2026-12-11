@@ -192,7 +192,6 @@ impl std::fmt::Debug for World {
             .field("command_sequence", self.ecs().resource::<CommandSequence>())
             .field("dialog_deactivated", self.ecs().resource::<DialogDeactivated>())
             .field("visible_order", self.ecs().resource::<VisibleOrder>())
-            .field("event_listeners", self.ecs().resource::<EventListeners>())
             .field("plot_depth", self.ecs().resource::<PlotDepth>())
             .field("property_definitions", self.ecs().resource::<PropertyDefinitions>())
             .field("party_properties", self.ecs().resource::<PartyProperties>())
@@ -305,7 +304,6 @@ const CONCERNS: &[Concern] = &[
     Concern::new::<CommandSequence>(true),
     Concern::new::<DialogDeactivated>(true),
     Concern::new::<VisibleOrder>(true),
-    Concern::new::<EventListeners>(true),
     Concern::new::<PlotDepth>(true),
     Concern::new::<PropertyDefinitions>(true),
     Concern::new::<PartyProperties>(true),
@@ -797,11 +795,10 @@ mod tests {
         ecs.resource_mut::<AreaObjects>().0.insert(marker, Default::default());
         ecs.resource_mut::<EventQueue>()
             .0
-            .push((marker, queued.clone(), marker, Some(1)));
+            .push_back((marker, queued.clone(), marker, Some(1)));
         ecs.resource_mut::<CommandSequence>().0 = marker as u16;
         ecs.resource_mut::<DialogDeactivated>().0.push(marker);
         ecs.resource_mut::<VisibleOrder>().0.push(marker);
-        ecs.resource_mut::<EventListeners>().0.push((marker, marker, 39));
         ecs.resource_mut::<PlotDepth>().0 = marker;
         ecs.resource_mut::<PropertyDefinitions>().tables_read = true;
         let mut party = ecs.resource_mut::<PartyProperties>();
@@ -881,10 +878,6 @@ mod tests {
                 .copied()
                 .collect::<Vec<_>>(),
             marks
-        );
-        assert_eq!(
-            ecs.resource::<EventListeners>().0,
-            marks.iter().map(|&id| (id, id, 39)).collect::<Vec<_>>()
         );
         assert_eq!(ecs.resource::<PlotDepth>().0, marker.unwrap_or_default());
         assert_eq!(ecs.resource::<PropertyDefinitions>().tables_read, seeded);

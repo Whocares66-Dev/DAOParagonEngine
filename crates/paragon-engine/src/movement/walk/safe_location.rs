@@ -63,17 +63,24 @@ pub(crate) fn ray_clear(ground: Option<&Ground>, probe: &SafeProbe, at: [f32; 3]
         return false;
     }
     let s = probe.half;
-    let from = [at[0] - s, at[1] - s, at[2] + LIFT];
-    let to = [at[0] + s, at[1] + s, at[2] + 2.0 * s + LIFT];
-    let direction = Vec3::from_array(to) - Vec3::from_array(from);
+    let from = Vec3::new(at[0] - s, at[1] - s, at[2] + LIFT);
+    let to = Vec3::new(at[0] + s, at[1] + s, at[2] + 2.0 * s + LIFT);
+    let direction = to - from;
     let reach = direction.length();
-    let along = |c: Placed| crate::movement::ground::controller_geometry(c).raycast(from, direction.to_array(), reach);
+    let along = |placed: Placed| {
+        let c = placed.controller;
+        let CoreVec3 { x, y, z } = placed.feet;
+        let mid = z + c.above;
+        let a = Vec3::new(x, y, mid - c.height * 0.5);
+        let b = Vec3::new(x, y, mid + c.height * 0.5);
+        crate::creature::body_shapes::ray_capsule(from, direction, reach, a, b, c.radius)
+    };
     // The closest hit alone decides (0x0067D0A9: the scene's closest-hit ray): the segment passes where nothing is hit,
     // or the hit has the controller flag 0x10 and the mover's id (0x0067D0C9, 0x0067D0D7), the mover's own controller.
     let mover = probe.mover.and_then(along);
     let blocks = |hit: f32| !matches!(mover, Some(own) if own <= hit);
     if ground
-        .and_then(|g| g.segment_hit_distance(from, to))
+        .and_then(|g| g.segment_hit_distance(from.to_array(), to.to_array()))
         .is_some_and(blocks)
     {
         return false;

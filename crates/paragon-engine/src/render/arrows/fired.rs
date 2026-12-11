@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use paragon_core::game::effects::projectiles::Projectile;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object::{Object, ObjectType};
-use paragon_core::world::state::object_table::Objects;
+use paragon_core::world::state::object_table::{ObjectId, Objects};
 
 /// A projectile of the script world drawn: its object, its prj_base row (+0x4A4) and its crust effect (+0x4AC); whether
 /// the crust has been placed, and whether it has landed (`Landed` then runs it).
@@ -34,12 +34,11 @@ pub(super) fn draw_fired(mut commands: Commands, install: Res<Install>, shown: R
 pub(super) struct FiredFrame<'w, 's> {
     objects: Query<'w, 's, &'static Object>,
     places: Query<'w, 's, &'static Place>,
-    projectiles: Query<'w, 's, &'static Projectile>,
+    projectiles: Query<'w, 's, (&'static ObjectId, &'static Projectile, &'static Place), With<Object>>,
     table: Res<'w, Objects>,
     drawn: Query<'w, 's, (Entity, &'static mut Fired, &'static mut Transform)>,
     roots: Query<'w, 's, Entity, With<LevelRoot>>,
     ids: Local<'s, HashSet<u32>>,
-    object_ids: Local<'s, Option<Vec<u32>>>,
 }
 
 /// One frame of the script world's projectiles drawn from what the object table, `model` and `landed` reading
@@ -60,17 +59,6 @@ impl FiredFrame<'_, '_> {
         model: impl Fn(i32) -> Option<String>,
         landed: impl Fn(i32) -> crate::render::vfx::Landed,
     ) {
-        // Keep the rules' id order and reuse the snapshot between changes to the object table.
-        let object_ids = match &mut *self.object_ids {
-            Some(ids) => {
-                if self.table.is_changed() {
-                    ids.clear();
-                    ids.extend(self.table.iter().map(|(id, _)| id));
-                }
-                ids
-            }
-            ids => ids.insert(self.table.iter().map(|(id, _)| id).collect()),
-        };
         let Ok(root) = self.roots.single() else { return };
         self.ids.clear();
         for (entity, mut d, mut place) in &mut self.drawn {
@@ -87,6 +75,7 @@ impl FiredFrame<'_, '_> {
             }
             if let Some(projectile) = object
                 .and_then(|e| self.projectiles.get(e).ok())
+                .map(|(_, p, _)| p)
                 .filter(|p| p.in_flight())
             {
                 if let Some(turn) = projectile.flying.rotation() {
@@ -103,27 +92,26 @@ impl FiredFrame<'_, '_> {
         }
 
         let invalid = paragon_core::scripting::value::OBJECT_INVALID;
-        for &id in object_ids.iter() {
-            if self.ids.contains(&id) {
-                continue;
-            }
-            let Some(entity) = self.table.entity(id) else {
-                continue;
-            };
-            let (Ok(projectile), Ok(place)) = (self.projectiles.get(entity), self.places.get(entity)) else {
-                continue;
-            };
-            if !self.objects.contains(entity)
-                || !projectile.in_flight()
-                || (place.area != invalid && place.area != shown.unwrap_or(invalid))
-                || self
-                    .table
-                    .entity(projectile.owner)
-                    .and_then(|e| self.objects.get(e).ok())
-                    .is_some_and(|owner| owner.kind == ObjectType::Creature)
-            {
-                continue;
-            }
+        let mut pending: Vec<(u32, &Projectile, &Place)> = self
+            .projectiles
+            .iter()
+            .filter_map(|(&ObjectId(id), projectile, place)| {
+                if self.ids.contains(&id)
+                    || !projectile.in_flight()
+                    || (place.area != invalid && place.area != shown.unwrap_or(invalid))
+                    || self
+                        .table
+                        .entity(projectile.owner)
+                        .and_then(|e| self.objects.get(e).ok())
+                        .is_some_and(|owner| owner.kind == ObjectType::Creature)
+                {
+                    return None;
+                }
+                Some((id, projectile, place))
+            })
+            .collect();
+        pending.sort_unstable_by_key(|&(id, _, _)| id);
+        for (id, projectile, place) in pending {
             let Some(model) = model(projectile.kind) else { continue };
             let at = place.position.glam();
             let turn = projectile.flying.rotation().map_or(Quat::IDENTITY, ToGlam::glam);

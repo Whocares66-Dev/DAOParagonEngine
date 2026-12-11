@@ -172,6 +172,17 @@ pub fn restore_pending_death(world: &mut World, creature: u32) {
     world.deaths_mut().dying.push(Dying { creature, killer, due });
 }
 
+/// Cancels any pending death record for `holder` once no valid death effect remains on it
+/// (e.g. when a creature is revived during the death delay).
+pub(super) fn cancel_pending_death_if_unheld(world: &mut World, holder: u32) {
+    let still_dying = world
+        .effects(holder)
+        .is_some_and(|effects| effects.valid().any(is_valid_death_effect));
+    if !still_dying {
+        world.deaths_mut().dying.retain(|d| d.creature != holder);
+    }
+}
+
 /// The creature's ExecuteEffect (32) ended before its step was out (any end but success: a clear that takes static
 /// commands, `ClearCurrentCommand` 0x0073C730 from `ClearAllCommands(_, 1)`, or a deactivation): its death waits for
 /// the command again, which the creature's update queues for the death effect still on top (0x006BE6FF,

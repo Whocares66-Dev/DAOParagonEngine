@@ -615,7 +615,7 @@ fn get_current_event_answers_a_copy_of_the_running_objects_own() {
             (party, handled),
         ];
         for (o, e) in currents {
-            w.script_state_mut(o).unwrap().current_event = Some(e);
+            w.script_state_mut(o).unwrap().replace_current_event(e);
         }
         let caller = match runs {
             Runs::Holder => holder,
@@ -637,7 +637,7 @@ fn get_current_event_answers_a_copy_of_the_running_objects_own() {
     let c = creature(&mut w, "");
     let mut handled = event(7, c, OBJECT_INVALID);
     handled.data.set_ints(vec![11, 12]);
-    w.script_state_mut(c).unwrap().current_event = Some(handled.clone());
+    w.script_state_mut(c).unwrap().replace_current_event(handled.clone());
     let got = call(&mut w, c, GET_CURRENT_EVENT, &[]);
     let set = call(&mut w, c, SET_EVENT_INTEGER, &[one(&got).clone(), I(0), I(99)]);
     assert_eq!(

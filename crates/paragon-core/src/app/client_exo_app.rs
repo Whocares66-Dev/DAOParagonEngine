@@ -99,6 +99,11 @@ impl World {
         );
         // The movie mode is the controller's too: its no-movies byte, set once by its constructor, stays.
         ui.movie.disabled = records.movie.disabled;
+        // Keep the user's ControlledTactics enabled setting, but drop per-creature poke timestamps from the unloaded
+        // module so stale object IDs cannot throttle creatures in the next session.
+        self.ecs_mut()
+            .resource_mut::<crate::ai::tactics::controlled::ControlledTactics>()
+            .clear_pokes();
     }
 
     /// `CClientExoApp::ReturnToStartMenu` (0x005DD310): the game unpaused first (`SetPaused(0, 0)`, 0x005DD34A), then
@@ -372,5 +377,25 @@ mod tests {
         assert_eq!(w.pregame_asked().map(|d| d.scene), Some(Screen::Credits.id()));
         w.return_to_start_menu(false);
         assert_eq!(w.pregame_asked().map(|d| d.scene), Some(NO_PREGAME_SCENE));
+    }
+
+    /// `UnloadModule` preserves the user's `ControlledTactics::enabled` setting while clearing `last_poke_ms` so
+    /// creature IDs from the unloaded module cannot throttle pokes in the next session.
+    #[test]
+    fn unload_module_preserves_controlled_tactics_option_and_clears_poke_throttle() {
+        use crate::ai::tactics::controlled::ControlledTactics;
+        let mut w = World::default();
+        w.set_controlled_tactics(true);
+        w.ecs_mut()
+            .resource_mut::<ControlledTactics>()
+            .record_poke_for_test(42, 1234);
+        assert!(w.ecs().resource::<ControlledTactics>().has_pokes());
+
+        w.unload_module(World::default());
+        assert!(w.controlled_tactics(), "user setting stays enabled across unload");
+        assert!(
+            !w.ecs().resource::<ControlledTactics>().has_pokes(),
+            "stale creature poke timestamps must be cleared on unload"
+        );
     }
 }

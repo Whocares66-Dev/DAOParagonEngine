@@ -54,23 +54,15 @@ pub struct Redress(pub(super) paragon_assets::Look);
 /// A creature other than the hero whose cut or equipment changed what it wears, drawn again in place where that
 /// changes its looks (Actor::Bind's IsDifferentFrom 0x00747EF0, then SetAppearance; `OnItemEquipped` 0x006C16E0 for
 /// armour/robes/weapons). The hero's is `redraw_hero`. Its looks are core's read of the creature's equipment over the
-/// rules' world ([`crate::creature::character::worn_items`]); its writes are commands. A frame in which no object
-/// changed and no drawn creature lacks its initial snapshot is skipped.
+/// rules' world ([`crate::creature::character::worn_items`]); its writes are commands. A frame in which neither
+/// `Holdings` nor `CreatureData` changed and no drawn creature lacks its initial snapshot is skipped.
 pub fn redraw_worn(
     mut commands: Commands,
     install: Res<Install>,
-    objects: Query<(&Object, &ModelState, &Holdings, Option<&CreatureData>)>,
+    objects: Query<(&Object, &ModelState, Ref<Holdings>, Option<Ref<CreatureData>>)>,
     table: Res<Objects>,
     items: Query<(&Object, &ItemData)>,
-    changed: Query<
-        (),
-        Or<(
-            Changed<Object>,
-            Changed<CreatureData>,
-            Changed<ModelState>,
-            Changed<Holdings>,
-        )>,
-    >,
+    changed: Query<(), Or<(Changed<CreatureData>, Changed<Holdings>)>>,
     untracked: Query<(), (With<DrawnAs>, Without<Player>, Without<DrawnEquipped>)>,
     creatures: Query<(Entity, &Draws, Option<&DrawnWorn>, Option<&DrawnEquipped>), (With<DrawnAs>, Without<Player>)>,
 ) {
@@ -83,17 +75,28 @@ pub fn redraw_worn(
         let Ok((o, model, worn, creature)) = objects.get(object.0) else {
             continue;
         };
-        let now = creature.and_then(|c| c.cut_worn);
-        let was = drawn.and_then(|d| d.0);
-        let mut equipped_now: Vec<(i32, u32)> = worn.equipped.iter().map(|(&slot, &id)| (slot, id)).collect();
-        equipped_now.sort_unstable();
-        let snapshot = DrawnEquipped(equipped_now);
-        // The first look at a creature records what it was drawn wearing; any change after that is an equip, unequip,
-        // or weapon switch.
-        let equipment_changed = prev_equipped.is_some_and(|prev| *prev != snapshot);
-        if prev_equipped.is_none() || equipment_changed {
-            commands.entity(entity).insert(snapshot);
+        let needs_snapshot = prev_equipped.is_none();
+        let holdings_changed = worn.is_changed();
+        let cut_changed = creature.as_ref().is_some_and(DetectChanges::is_changed);
+        if !needs_snapshot && !holdings_changed && !cut_changed {
+            continue;
         }
+        let now = creature.as_deref().and_then(|c| c.cut_worn);
+        let was = drawn.and_then(|d| d.0);
+        let equipment_changed = if needs_snapshot || holdings_changed {
+            let mut equipped_now: Vec<(i32, u32)> = worn.equipped.iter().map(|(&slot, &id)| (slot, id)).collect();
+            equipped_now.sort_unstable();
+            let snapshot = DrawnEquipped(equipped_now);
+            // The first look at a creature records what it was drawn wearing; any change after that is an equip,
+            // unequip, or weapon switch.
+            let diff = prev_equipped.is_some_and(|prev| *prev != snapshot);
+            if needs_snapshot || diff {
+                commands.entity(entity).insert(snapshot);
+            }
+            diff
+        } else {
+            false
+        };
         if now == was && !equipment_changed {
             continue;
         }
@@ -251,7 +254,7 @@ pub fn redraw_hero(
     items: Query<(&Object, &ItemData)>,
     walked: Query<(Entity, Option<&Draws>, Option<&HeroDrawnFrom>), With<Player>>,
     hero_morphs: Option<Res<crate::creature::character::HeroMorphs>>,
-    stage: Option<Res<crate::ui::stage::Stage>>,
+    #[cfg(feature = "gui")] stage: Option<Res<crate::ui::stage::Stage>>,
 ) {
     let Some(hero) = hero else { return };
     // A hero made again or a loaded hero under the same id can have a new object entity.
@@ -266,6 +269,7 @@ pub fn redraw_hero(
     }
     // While character creation is open, the visible figure is `Paperdoll` on `char_stage`, not the off-camera
     // `Player` entity. Skip rebuilding `Player` until the stage closes.
+    #[cfg(feature = "gui")]
     if stage.as_deref().is_some_and(crate::ui::stage::Stage::is_open) {
         return;
     }

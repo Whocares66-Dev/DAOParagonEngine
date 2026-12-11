@@ -6,20 +6,29 @@
 //! stepping out EVENT_TYPE_EXIT (9), the creature the creator and target, as the scripts read them
 //! (GetEventCreator in the .utt scripts); its height is not looked at.
 
-use crate::movement::ground::{Ground, PhysicsStep, PlaceableContact};
-use crate::scripting::rules;
+use crate::movement::ground::{Ground, GroundScene, PhysicsStep, PlaceableContact};
+use crate::scripting::install_data::InstallData;
+use crate::scripting::rules::{self, RulesReplaced};
 use crate::world::level::Install;
 use bevy::ecs::system::{Deferred, SystemBuffer, SystemMeta};
 use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
+use paragon_core::game::combat::CreatureData;
 use paragon_core::game::party::{PartyData, selection::controlled};
 use paragon_core::game::traps::{self, ShapePair, TriggerReports};
 use paragon_core::math::Vec3 as CoreVec3;
-use paragon_core::world::placement;
+use paragon_core::world::ActiveParty;
+use paragon_core::world::area::creature_tree::SceneCreatures;
+use paragon_core::world::placement::{self, ControllerState};
+use paragon_core::world::properties::set::CreatureProperties;
+use paragon_core::world::state::activity::Activity;
+use paragon_core::world::state::effects_holder::Effects;
+use paragon_core::world::state::movement_controller::MovementOff;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
+use paragon_core::world::state::script_variables::ScriptState;
 use paragon_data::tables::Tables;
 use std::collections::{HashMap, HashSet};
 
@@ -36,7 +45,7 @@ pub(crate) fn register(app: &mut App) {
         (
             // The crossings of the frame's moves (`UpdateTriggerSet` 0x006AE100, from each `OnPositionChanged`).
             cross_triggers,
-            trigger_report.run_if(|step: Option<Res<PhysicsStep>>| step.is_some_and(|s| s.substeps > 0)),
+            trigger_report.after(crate::movement::ground::placeable_shapes),
         )
             .chain()
             .in_set(crate::frame::WorldLiveSet)
@@ -44,6 +53,11 @@ pub(crate) fn register(app: &mut App) {
             .before(crate::frame::ModeUpdateSet),
     );
 }
+
+/// Maximum single-frame displacement squared (m^2) treated as continuous motion for trigger sweeps.
+/// Larger jumps (e.g. `JumpToLocation`, `SetPosition`, `party_after_conversation`) are evaluated as overlap-only at
+/// the destination so they cannot sweep a chord across unrelated traps or placeables.
+const MAX_CONTINUOUS_SWEEP_SQ: f32 = 5.0 * 5.0;
 
 /// What `trigger_report` keeps between frames.
 #[derive(Default)]
@@ -58,6 +72,10 @@ struct ReportState {
     last_positions: HashMap<u32, [f32; 3]>,
     /// Controlled creature's area at the previous physics step; changing areas resets cached positions and overlaps.
     last_area: Option<u32>,
+    /// Active collision scene; replacing the scene (e.g. same-area save reload) resets cached positions and overlaps.
+    scene: std::sync::Weak<GroundScene>,
+    /// Reused per-frame active creature list to avoid allocating a `Vec` every tick.
+    active_creatures: Vec<(u32, placement::Controller, [f32; 3], [f32; 3])>,
     /// Whether a placeable_types row has a non-zero EnableCollisionEvent, by row.
     enabled: HashMap<i32, bool>,
 }
@@ -146,13 +164,16 @@ fn lerp_point(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 /// `PhysicsScene::Simulate` 0x0082CCC0), interpolating each creature from its prior step position to its current
 /// position and sweeping across each substep so thin-box crossings and multi-substep hitches still produce enter
 /// edges. None while the world's clocks stand, the scene being paused then (`SetWorldClocksStopped` 0x005D5540).
+#[allow(clippy::too_many_arguments)]
 fn trigger_report(
-    world: &World,
     install: Option<Res<Install>>,
     ground: Option<Res<Ground>>,
     step: Option<Res<PhysicsStep>>,
     party: Option<Res<PartyData>>,
+    active_party: Option<Res<ActiveParty>>,
     objects: Option<Res<Objects>>,
+    scene_creatures: Option<Res<SceneCreatures>>,
+    rules_replaced: Option<Res<RulesReplaced>>,
     shapes: ReportShapes,
     mut state: Local<ReportState>,
     mut at_end: Local<Vec<PlaceableContact>>,
@@ -162,62 +183,131 @@ fn trigger_report(
     let (Some(install), Some(ground), Some(party), Some(objects)) = (install, ground, party, objects) else {
         return;
     };
-    let substeps = step.map_or(0, |s| s.substeps);
-    if substeps == 0 {
-        return;
-    }
     let who = controlled(&party);
     let area = objects
         .entity(who)
         .and_then(|e| shapes.places.get(e).ok())
         .map(|p| p.area);
-    if area != state.last_area {
+    let scene_replaced = ground.replaces(&mut state.scene);
+    let rules_changed = rules_replaced.is_some_and(|r| r.is_changed());
+    if area != state.last_area || scene_replaced || rules_changed {
         state.previous.clear();
         state.last_positions.clear();
         state.last_area = area;
     }
+    let substeps = step.map_or(0, |s| s.substeps);
     let Some(area) = area else {
-        state.overlapping.clear();
-        state.swept.clear();
-        state.velocities.clear();
-        let mut step_report = TriggerReports::default();
-        state.finish_step(&mut step_report);
-        if !step_report.entered.is_empty() || !step_report.staying.is_empty() {
-            pending.0.push(step_report);
+        if substeps > 0 {
+            state.overlapping.clear();
+            state.swept.clear();
+            state.velocities.clear();
+            let mut step_report = TriggerReports::default();
+            state.finish_step(&mut step_report);
+            if !step_report.entered.is_empty() || !step_report.staying.is_empty() {
+                pending.0.push(step_report);
+            }
         }
         return;
     };
+    let Some(scene_creatures) = scene_creatures else {
+        return;
+    };
+    let area_valid = objects
+        .entity(area)
+        .and_then(|e| shapes.objects.get(e).ok())
+        .is_some_and(|o| o.kind == ObjectType::Area);
+    let has_party = active_party
+        .as_deref()
+        .and_then(|p| objects.entity(p.0))
+        .is_some_and(|e| shapes.objects.contains(e));
+    let data = InstallData::new(&install.0, None);
+
+    let ReportState {
+        last_positions,
+        active_creatures,
+        ..
+    } = &mut *state;
+    active_creatures.clear();
+    for &creature in scene_creatures.of(area) {
+        let Some(entity) = objects.entity(creature) else {
+            continue;
+        };
+        let Ok((object, place, model, creature_data, properties, activity, effects, script_state, movement_off)) =
+            shapes.creatures.get(entity)
+        else {
+            continue;
+        };
+        if object.kind != ObjectType::Creature || place.area != area {
+            continue;
+        }
+        let cs = ControllerState {
+            object: Some(object),
+            place: Some(place),
+            model,
+            creature: creature_data,
+            properties,
+            activity,
+            effects: effects.map(|e| &e.0),
+            script_state,
+            movement_enabled: !movement_off,
+            in_area: area_valid,
+            active_party: has_party && party.membership.active().contains(&creature),
+            dying: false,
+        };
+        if !cs.has_controller(&data) {
+            continue;
+        }
+        let curr = place.position.to_array();
+        if substeps == 0 {
+            let dummy = placement::Controller {
+                radius: 0.0,
+                height: 0.0,
+                above: 0.0,
+            };
+            active_creatures.push((creature, dummy, curr, curr));
+            continue;
+        }
+        let whole = cs.controller(&data);
+        let report = placement::Controller {
+            radius: whole.radius * traps::REPORT_CAPSULE_SCALE,
+            height: whole.height * traps::REPORT_CAPSULE_SCALE,
+            above: whole.above,
+        };
+        let prev = match last_positions.get(&creature).copied() {
+            Some(last) => {
+                let dx = curr[0] - last[0];
+                let dy = curr[1] - last[1];
+                let dz = curr[2] - last[2];
+                if dx * dx + dy * dy + dz * dz <= MAX_CONTINUOUS_SWEEP_SQ {
+                    last
+                } else {
+                    curr
+                }
+            }
+            None => curr,
+        };
+        active_creatures.push((creature, report, prev, curr));
+    }
+
+    if substeps == 0 {
+        let ReportState {
+            last_positions,
+            active_creatures,
+            ..
+        } = &mut *state;
+        last_positions.clear();
+        for &(creature, _, _, curr) in active_creatures.iter() {
+            last_positions.insert(creature, curr);
+        }
+        return;
+    }
+
     let placeable = |owner| {
         objects
             .entity(owner)
             .and_then(|e| shapes.objects.get(e).ok())
             .is_some_and(|o| o.kind == ObjectType::Placeable)
     };
-    let w = rules::rules(world);
-    let mut active_creatures: Vec<(u32, placement::Controller, [f32; 3], [f32; 3])> = Vec::new();
-    w.with_tables(|tables| {
-        let tables = tables.unwrap_or(&paragon_core::game::NoTables);
-        for (creature, entity) in objects.iter() {
-            let (Ok(object), Ok(place)) = (shapes.objects.get(entity), shapes.places.get(entity)) else {
-                continue;
-            };
-            if object.kind != ObjectType::Creature
-                || place.area != area
-                || !placement::has_controller(w, tables, creature)
-            {
-                continue;
-            }
-            let whole = placement::controller_of(w, tables, creature);
-            let report = placement::Controller {
-                radius: whole.radius * traps::REPORT_CAPSULE_SCALE,
-                height: whole.height * traps::REPORT_CAPSULE_SCALE,
-                above: whole.above,
-            };
-            let curr = place.position.to_array();
-            let prev = state.last_positions.get(&creature).copied().unwrap_or(curr);
-            active_creatures.push((creature, report, prev, curr));
-        }
-    });
     for substep_idx in 0..substeps {
         let t0 = substep_idx as f32 / substeps as f32;
         let t1 = (substep_idx + 1) as f32 / substeps as f32;
@@ -226,6 +316,7 @@ fn trigger_report(
             swept,
             velocities,
             enabled,
+            active_creatures,
             ..
         } = &mut *state;
         overlapping.clear();
@@ -244,7 +335,7 @@ fn trigger_report(
                     .is_some_and(|n| n != 0.0)
             })
         };
-        for &(creature, report, prev, curr) in &active_creatures {
+        for &(creature, report, prev, curr) in active_creatures.iter() {
             let seg_start = lerp_point(prev, curr, t0);
             let seg_end = lerp_point(prev, curr, t1);
             ground.placeable_contacts_into(
@@ -279,17 +370,35 @@ fn trigger_report(
             pending.0.push(step_report);
         }
     }
-    state.last_positions.clear();
-    for &(creature, _, _, curr) in &active_creatures {
-        state.last_positions.insert(creature, curr);
+    let ReportState {
+        last_positions,
+        active_creatures,
+        ..
+    } = &mut *state;
+    last_positions.clear();
+    for &(creature, _, _, curr) in active_creatures.iter() {
+        last_positions.insert(creature, curr);
     }
 }
+
+type CreatureReportRow<'a> = (
+    &'a Object,
+    &'a Place,
+    Option<&'a ModelState>,
+    Option<&'a CreatureData>,
+    Option<&'a CreatureProperties>,
+    Option<&'a Activity>,
+    Option<&'a Effects>,
+    Option<&'a ScriptState>,
+    Has<MovementOff>,
+);
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct ReportShapes<'w, 's> {
     objects: Query<'w, 's, &'static Object>,
     places: Query<'w, 's, &'static Place>,
     models: Query<'w, 's, &'static ModelState>,
+    creatures: Query<'w, 's, CreatureReportRow<'static>>,
 }
 
 /// Each creature's crossings of the area's triggers and areas of effect, as ENTER and EXIT to each: the one record of
@@ -612,5 +721,98 @@ mod tests {
         assert_eq!(events.len(), 1, "moving placeable must trigger trap");
         assert_eq!(events[0].0, [hero]);
         assert_eq!(events[0].1, [CoreVec3::new(4.0, 0.0, 0.0)]);
+    }
+
+    #[test]
+    fn paused_move_refreshes_last_positions_without_sweeping_on_unpause() {
+        let ground = Ground::empty();
+        let (mut app, _area, hero, trap) = test_app(ground.clone());
+        ground.insert_test_prop(
+            trap,
+            [0.0, 0.0, 0.0],
+            vec![TestPropShape {
+                kind: TestPropShapeKind::Box([0.05, 2.0, 2.0]),
+                local_position: [0.0, 0.0, 1.0],
+                mask: PLACEABLE_MASK,
+                velocity: [0.0; 3],
+                follows: None,
+            }],
+        );
+        set_pos(&mut app, hero, CoreVec3::new(-2.0, 0.0, 0.0));
+        app.world_mut().resource_mut::<PhysicsStep>().substeps = 1;
+        app.update();
+        assert!(trap_events(&app, trap).is_empty());
+
+        // Move across the thin box while paused (substeps == 0), as in a conversation/cutscene.
+        set_pos(&mut app, hero, CoreVec3::new(2.0, 0.0, 0.0));
+        app.world_mut().resource_mut::<PhysicsStep>().substeps = 0;
+        app.update();
+        assert!(trap_events(&app, trap).is_empty());
+
+        // Unpause: must not sweep a chord from the pre-pause position.
+        app.world_mut().resource_mut::<PhysicsStep>().substeps = 1;
+        app.update();
+        assert!(
+            trap_events(&app, trap).is_empty(),
+            "paused move must not sweep on unpause"
+        );
+    }
+
+    #[test]
+    fn same_area_scene_replacement_resets_report_state() {
+        let ground1 = Ground::empty();
+        let (mut app, _area, hero, trap) = test_app(ground1.clone());
+        let thin_box = || {
+            vec![TestPropShape {
+                kind: TestPropShapeKind::Box([0.05, 2.0, 2.0]),
+                local_position: [0.0, 0.0, 1.0],
+                mask: PLACEABLE_MASK,
+                velocity: [0.0; 3],
+                follows: None,
+            }]
+        };
+        ground1.insert_test_prop(trap, [0.0, 0.0, 0.0], thin_box());
+        set_pos(&mut app, hero, CoreVec3::new(-2.0, 0.0, 0.0));
+        app.update();
+        assert!(trap_events(&app, trap).is_empty());
+
+        // Simulate same-area save reload: new Ground scene and hero placed on opposite side of trap.
+        let ground2 = Ground::empty();
+        ground2.insert_test_prop(trap, [0.0, 0.0, 0.0], thin_box());
+        app.insert_resource(ground2);
+        set_pos(&mut app, hero, CoreVec3::new(2.0, 0.0, 0.0));
+        app.update();
+        assert!(
+            trap_events(&app, trap).is_empty(),
+            "same-area reload must not sweep from pre-reload position"
+        );
+    }
+
+    #[test]
+    fn teleport_across_thin_box_does_not_sweep_false_trigger() {
+        let ground = Ground::empty();
+        let (mut app, _area, hero, trap) = test_app(ground.clone());
+        ground.insert_test_prop(
+            trap,
+            [0.0, 0.0, 0.0],
+            vec![TestPropShape {
+                kind: TestPropShapeKind::Box([0.05, 2.0, 2.0]),
+                local_position: [0.0, 0.0, 1.0],
+                mask: PLACEABLE_MASK,
+                velocity: [0.0; 3],
+                follows: None,
+            }],
+        );
+        set_pos(&mut app, hero, CoreVec3::new(-10.0, 0.0, 0.0));
+        app.update();
+        assert!(trap_events(&app, trap).is_empty());
+
+        // Scripted teleport across the trap (> MAX_CONTINUOUS_SWEEP).
+        set_pos(&mut app, hero, CoreVec3::new(10.0, 0.0, 0.0));
+        app.update();
+        assert!(
+            trap_events(&app, trap).is_empty(),
+            "discontinuous teleport must be overlap-only at destination"
+        );
     }
 }

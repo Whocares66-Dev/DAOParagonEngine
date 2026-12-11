@@ -24,7 +24,7 @@ mod storage;
 pub use renderable::{
     LIT_AS_FIGURE, LightsChoice, OWNER_PROP, RENDERABLE_CLOTH, RENDERABLE_KIND_8, RENDERABLE_MESH, choice_for,
 };
-pub use storage::ListKind;
+pub use storage::{ListKind, SubsetRef};
 
 use super::LightId;
 use super::choice::{Candidate, LightGroup, Pace};
@@ -33,7 +33,7 @@ use super::node::{Body, RoomLights, SceneLight};
 use super::state::{LightState, SunRegister};
 use super::sun::{DynShadow, STRAIGHT_DOWN, SceneLayout, Sun, shadow_direction, sun_of};
 use paragon_math::math::Vec3;
-use storage::{LightStore, SubsetRef, SubsetTable};
+use storage::{LightStore, SubsetTable};
 
 /// A light's flicker, as its blueprint gives it (`IntensityVariation`, `IntensityPeriod`, `IntensityPeriodDelta`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -260,9 +260,14 @@ impl LightManager {
         self.sun
     }
 
+    /// The rooms' light lists from the current layout.
+    pub fn rooms(&self) -> &RoomLights {
+        &self.rooms
+    }
+
     /// `LightSubsetOf` (0x004622C0): the subset a body's index names while the switch is on; a body of no subset index,
     /// or any while the switch is off, has none. An index past the layout's table names an empty subset.
-    fn subset_of(&self, index: Option<usize>) -> Subset<'_> {
+    pub fn subset_of(&self, index: Option<usize>) -> Option<SubsetRef<'_>> {
         let index = index.filter(|_| self.subsets_on)?;
         Some(self.subsets.get(index))
     }

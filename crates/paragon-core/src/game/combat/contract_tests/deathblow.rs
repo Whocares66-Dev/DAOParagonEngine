@@ -120,6 +120,7 @@ struct Unsafe;
 impl crate::world::game::Data for Unsafe {
     fn snap_location(
         &self,
+        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         at: Vec3,
         reach: f32,
         toward: Option<Vec2>,
@@ -159,6 +160,7 @@ impl crate::world::game::Data for SearchedFrom {
     }
     fn snap_location(
         &self,
+        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         at: Vec3,
         _: f32,
         _: Option<Vec2>,

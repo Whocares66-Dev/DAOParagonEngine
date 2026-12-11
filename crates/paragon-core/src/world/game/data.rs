@@ -1,4 +1,5 @@
 use super::templates::{ObjectTemplate, PlaceableTransition};
+use crate::ai::pathfinding::grid::WalkGrid;
 use crate::math::{Vec2, Vec3};
 use crate::world::World;
 
@@ -142,7 +143,12 @@ pub trait Data {
     /// the walk grid's `IsFree` at `at` with the radius 0.25 (the path's 0.5 halved) and the one ray over the level's
     /// shapes and the probe's controllers ([`crate::world::placement::SafeProbe::half`] 0.5). None where the host has
     /// no walk grid: the core then takes the walk as free and tests the creatures' controllers alone.
-    fn location_safe(&self, _at: Vec3, _probe: &crate::world::placement::SafeProbe) -> Option<bool> {
+    fn location_safe(
+        &self,
+        _grid: Option<&WalkGrid>,
+        _at: Vec3,
+        _probe: &crate::world::placement::SafeProbe,
+    ) -> Option<bool> {
         None
     }
     /// The ground under a point of the area shown (the engine's GroundHeight, 0x00685430: a ray down
@@ -156,7 +162,7 @@ pub trait Data {
     /// `GetFollowerWouldBeLocation` 0x00632640 reaches through `PartyFollow::WouldBeLocation` 0x00760810): the host's
     /// walk grid's ([`crate::game::party::follow::Ground`]); None where it has none or nothing is free, and the spot
     /// stays as it is.
-    fn free_formation_spot(&self, _spot: Vec3, _toward: Vec3) -> Option<Vec3> {
+    fn free_formation_spot(&self, _grid: Option<&WalkGrid>, _spot: Vec3, _toward: Vec3) -> Option<Vec3> {
         None
     }
     /// `MovementPath::Direct(1, 1)` (0x00A626F0, which is `Pathfinding::World::CanWalkStraight` 0x00A46710 with flags 1
@@ -165,6 +171,7 @@ pub trait Data {
     /// grid.
     fn walk_straight(
         &self,
+        _grid: Option<&WalkGrid>,
         _from: Vec3,
         _to: Vec3,
         _mover: crate::ai::pathfinding::area_grids::PathfinderMover,
@@ -177,6 +184,7 @@ pub trait Data {
     /// walk grid.
     fn safe_search_beyond(
         &self,
+        _grid: Option<&WalkGrid>,
         _at: Vec3,
         _min_radius: f32,
         _max_radius: f32,
@@ -212,6 +220,7 @@ pub trait Data {
     /// nothing is found.
     fn snap_location(
         &self,
+        _grid: Option<&WalkGrid>,
         _at: Vec3,
         _max_radius: f32,
         _toward: Option<Vec2>,
@@ -246,6 +255,7 @@ pub trait Data {
     /// where it searched and found nothing (the engine then leaves the creature where it is).
     fn safe_location(
         &self,
+        _grid: Option<&WalkGrid>,
         _at: Vec3,
         _max_radius: f32,
         _probe: &crate::world::placement::SafeProbe,
@@ -258,11 +268,12 @@ pub trait Data {
     /// walk grid answering None.
     fn safe_search(
         &self,
+        grid: Option<&WalkGrid>,
         at: Vec3,
         max_radius: f32,
         probe: &crate::world::placement::SafeProbe,
     ) -> Option<crate::world::placement::SafeSearch> {
-        Some(match self.safe_location(at, max_radius, probe)? {
+        Some(match self.safe_location(grid, at, max_radius, probe)? {
             Some(spot) => crate::world::placement::SafeSearch::Found(spot),
             None => crate::world::placement::SafeSearch::Nothing,
         })

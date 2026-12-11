@@ -125,7 +125,31 @@ pub const STOP_RADIUS: f32 = 0.05;
 /// direction `Vector3::Normalized` (0x00451A30): (1, 0) for one too short ([`crate::math::NO_DIRECTION_SQUARED`]).
 /// Distances and the aims past a waypoint are across the ground: the exe's aims are three-dimensional with the path's
 /// points on the creature's ground, which Paragon's grid heights are not.
-pub fn aim_along_path(here: Vec2, path: &[Vec2], next: usize, stop_radius: f32, step: f32, previous: Vec2) -> Advance {
+/// A path waypoint whose horizontal `(x, y)` coordinates can be read directly without allocating a `Vec<Vec2>`.
+pub trait PathPoint {
+    fn xy(self) -> Vec2;
+}
+
+impl PathPoint for Vec2 {
+    fn xy(self) -> Vec2 {
+        self
+    }
+}
+
+impl PathPoint for Vec3 {
+    fn xy(self) -> Vec2 {
+        Vec2::new(self.x, self.y)
+    }
+}
+
+pub fn aim_along_path<P: PathPoint + Copy>(
+    here: Vec2,
+    path: &[P],
+    next: usize,
+    stop_radius: f32,
+    step: f32,
+    previous: Vec2,
+) -> Advance {
     let n = path.len();
     if n == 0 || next >= n {
         return Advance {
@@ -135,7 +159,7 @@ pub fn aim_along_path(here: Vec2, path: &[Vec2], next: usize, stop_radius: f32, 
             done: n == 0 || next == n,
         };
     }
-    let wp = path[next];
+    let wp = path[next].xy();
     let to = wp - here;
     let squared = f64::from(to.x) * f64::from(to.x) + f64::from(to.y) * f64::from(to.y);
     let distance = (squared as f32).sqrt();
@@ -154,7 +178,7 @@ pub fn aim_along_path(here: Vec2, path: &[Vec2], next: usize, stop_radius: f32, 
         let advanced = advance_waypoint(next, n);
         return Advance {
             position: wp,
-            direction: toward(path[advanced.unwrap_or(next)]),
+            direction: toward(path[advanced.unwrap_or(next)].xy()),
             passed: true,
             done: advanced.is_none(),
         };
@@ -171,7 +195,7 @@ pub fn aim_along_path(here: Vec2, path: &[Vec2], next: usize, stop_radius: f32, 
     let way = to.normalized();
     let position = here + way * step;
     let direction = if distance < LOOK_PAST && !last {
-        toward(path[next + 1])
+        toward(path[next + 1].xy())
     } else {
         way
     };
@@ -190,16 +214,16 @@ pub fn aim_along_path(here: Vec2, path: &[Vec2], next: usize, stop_radius: f32, 
 /// not `previous` but `Normalized(waypoint - previous)` (0x00A64064..0x00A6409E: the controller's direction taken from
 /// the waypoint as though it were a position). A path with no points writes no direction (0x00A63F84 returns before the
 /// blend): `previous` comes back as it is.
-pub fn advance_along_path(
+pub fn advance_along_path<P: PathPoint + Copy>(
     here: Vec2,
-    path: &[Vec2],
+    path: &[P],
     next: usize,
     stop_radius: f32,
     step: f32,
     previous: Vec2,
     fresh: bool,
 ) -> Advance {
-    let fresh_point = path.get(next).filter(|_| fresh);
+    let fresh_point = path.get(next).filter(|_| fresh).copied().map(PathPoint::xy);
     let held = fresh_point.map_or(previous, |wp| {
         (Vec2::new(wp.x - previous.x, wp.y - previous.y)).normalized()
     });
@@ -220,7 +244,7 @@ pub fn advance_along_path(
 /// What a frame of `MovementController::FollowPath` (0x00A64350) is given: the controller's values, and its anim
 /// controller's, as they stand where the function reads them.
 #[derive(Clone, Copy, Debug)]
-pub struct FollowPathInput<'a> {
+pub struct FollowPathInput<'a, P = Vec2> {
     /// `DistanceToEnd` (0x00A63E80), which the function keeps at +0xE8 (0x00A64373).
     pub remaining: f32,
     /// `MovementAnimController::StopTriggerGuard` (0x00A6ACF0); none where the controller has no anim controller (+0x74
@@ -232,7 +256,7 @@ pub struct FollowPathInput<'a> {
     /// The creature's position (the controller input's +0).
     pub here: Vec2,
     /// The path's points over the ground, as [`advance_along_path`] takes them.
-    pub path: &'a [Vec2],
+    pub path: &'a [P],
     /// The path's next waypoint.
     pub next: usize,
     /// The path's stop radius (+0x90).
@@ -295,7 +319,7 @@ pub struct FollowPath {
 /// `TurnTowardMovement` (0x00A644C4), run after it whatever happened. The follower's output is the stack copy of the
 /// input's facing (0x00A64453), which a path with no points would leave as the move direction: such a path has no
 /// distance left, so it does not step.
-pub fn follow_path(input: FollowPathInput<'_>) -> FollowPath {
+pub fn follow_path<P: PathPoint + Copy>(input: FollowPathInput<'_, P>) -> FollowPath {
     let remaining = input.remaining;
     let counted = match input.guard {
         Some(guard) if guard < remaining => input.travel_left,

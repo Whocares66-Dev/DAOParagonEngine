@@ -8,7 +8,7 @@ use crate::render::material::{
 use crate::render::render_path::AreaLook;
 use crate::world::level::creature_spawn::{Creature, DrawnAs, spawn_creature};
 use crate::world::level::lights::{LevelLamp, LevelLights, LevelProbe, ObjectLighting};
-use crate::world::level::loader::{Cache, Loader};
+use crate::world::level::loader::{AreaRenderCache, Loader};
 use crate::world::level::model_tree::{Assembly, spawn_model_tree};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
@@ -222,6 +222,7 @@ pub struct DrawAssets<'w> {
     pub(super) characters: ResMut<'w, Assets<crate::render::material::character::DaoCharacter>>,
     pub(super) images: ResMut<'w, Assets<Image>>,
     pub(super) picture_stats: ResMut<'w, super::pictures::PictureStats>,
+    pub(super) area_cache: ResMut<'w, AreaRenderCache>,
     pub(super) hero_morphs: Option<Res<'w, crate::creature::character::HeroMorphs>>,
 }
 
@@ -268,6 +269,7 @@ impl DrawAssets<'_> {
         defaults: &'a DefaultTextures,
         look: AreaLook,
     ) -> Loader<'a> {
+        self.area_cache.cache.material_context = None;
         Loader {
             install,
             shared: install.clone(),
@@ -294,7 +296,7 @@ impl DrawAssets<'_> {
             lamps: Vec::new(),
             probes: Vec::new(),
             look,
-            cache: Cache::default(),
+            cache: &mut self.area_cache.cache,
             pending: Vec::new(),
         }
     }

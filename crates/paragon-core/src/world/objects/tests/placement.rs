@@ -98,6 +98,7 @@ impl crate::world::game::Data for Crate {
     }
     fn snap_location(
         &self,
+        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         _: Vec3,
         reach: f32,
         toward: Option<Vec2>,
@@ -189,6 +190,7 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
         }
         fn snap_location(
             &self,
+            grid: Option<&crate::ai::pathfinding::grid::WalkGrid>,
             at: Vec3,
             reach: f32,
             toward: Option<Vec2>,
@@ -198,7 +200,7 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
             // shape overlaps it.
             let unsafe_spot = at.x >= 40.0 || Crate.capsule_overlaps(at, 0.3, 0.0, 0.0) == Some(true);
             if unsafe_spot {
-                Crate.snap_location(at, reach, toward, probe)
+                Crate.snap_location(grid, at, reach, toward, probe)
             } else {
                 Some(Some(at))
             }
@@ -250,7 +252,12 @@ fn location(area: u32, x: f32, y: f32, facing: f32) -> Vec<Op> {
 struct Walled;
 
 impl crate::world::game::Data for Walled {
-    fn location_safe(&self, at: Vec3, probe: &crate::world::placement::SafeProbe) -> Option<bool> {
+    fn location_safe(
+        &self,
+        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
+        at: Vec3,
+        probe: &crate::world::placement::SafeProbe,
+    ) -> Option<bool> {
         // The command's own radius reaches the host as the probe's half.
         assert_eq!(probe.half, 0.5);
         Some(at.x < 10.0)

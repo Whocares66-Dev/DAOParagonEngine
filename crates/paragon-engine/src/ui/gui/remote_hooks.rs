@@ -102,7 +102,7 @@ pub fn send(world: &World, text: &str) {
 fn with_movie<R>(world: &mut World, movie: &str, call: impl FnOnce(&mut Gui) -> R) -> Option<R> {
     let mut movies = world.non_send_mut::<Movies>();
     movies
-        .0
+        .list
         .iter_mut()
         .find(|m| m.name == movie)
         .and_then(|m| m.gui.as_mut())
@@ -138,7 +138,7 @@ pub fn set_variable(world: &mut World, movie: &str, path: &str, value: ExternalV
 pub fn probe(world: &mut World) -> Vec<(String, String, String)> {
     let mut movies = world.non_send_mut::<Movies>();
     movies
-        .0
+        .list
         .iter_mut()
         .filter_map(|m| {
             let gui = m.gui.as_mut()?;

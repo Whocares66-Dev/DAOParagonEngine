@@ -18,6 +18,10 @@ impl Notices {
     pub(crate) fn next(self) -> Self {
         Self(self.0.wrapping_add(1))
     }
+
+    pub(crate) fn count(self) -> u32 {
+        self.0
+    }
 }
 
 /// A value and the notices it has sent.

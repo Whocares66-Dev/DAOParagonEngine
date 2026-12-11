@@ -115,6 +115,13 @@ impl EffectLibrary {
         self.sized.clear();
     }
 
+    /// Clears all cached VFX assets, materials, images, table rows, and appearance spaces (for mod reload).
+    pub fn clear_all(&mut self) {
+        self.clear_area_assets();
+        self.rows.clear();
+        self.spaces.clear();
+    }
+
     /// A row's effect for an owner of a size (its PerSpace; 0 for anything but a creature), and
     /// the scale it is drawn at: the model of ModelName1 to 3 whose Size is nearest, scaled by
     /// size over Size ([`sized_model`]).

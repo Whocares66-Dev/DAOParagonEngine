@@ -411,7 +411,12 @@ fn prepare_sun_shafts_resources(
     scratch.active = false;
     let mode = enhancements.as_ref().map_or(SunShaftsMode::Off, |e| e.sun_shafts);
     let sun = area_look.as_ref().and_then(|look| look.sun);
-    let Some((target, view)) = views.iter().next() else {
+    let Some((target, view)) = (mode != SunShaftsMode::Off && sun.is_some())
+        .then(|| views.iter().next())
+        .flatten()
+    else {
+        scratch.shaft_tex = None;
+        scratch.half_size = None;
         return;
     };
     let size = target.main_texture().size();

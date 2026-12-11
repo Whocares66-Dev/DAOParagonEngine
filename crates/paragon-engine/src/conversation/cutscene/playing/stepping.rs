@@ -169,14 +169,15 @@ impl Playing {
     ///
     /// `play_all` is `Step`'s flag (0x007DD4C0's second argument, `playAll`): set for a frame's step, clear for a
     /// jump's (`seek_marker`) and the cut's first, which leave out the actions that skip when seeking
-    /// ([`paragon_core::conversation::cutscene::actor::skips_when_seeking`]). `dt` is `Step`'s seconds (the clock's
-    /// step): the window starts at `t - dt` (0x007DA0F0, 0x007DA145..0x007DA154).
+    /// ([`paragon_core::conversation::cutscene::actor::skips_when_seeking`]). `before` is the window's start
+    /// (`t - step.dt`, 0x007DA0F0, 0x007DA145..0x007DA154).
     pub(super) fn step_to(
         &mut self,
         t: f32,
         before: f32,
         play_all: bool,
         random: &Cell<paragon_core::random::Randoms>,
+        grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
     ) -> Vec<f32> {
         self.stepped = t;
         // The step's own time is among them (0x007DA0F0's final rule).
@@ -186,7 +187,7 @@ impl Playing {
             fog: self.fog_action,
             offset: self.offset.core(),
         };
-        self.with_step_ctx(random, |ctx, host, actors, positions| {
+        self.with_step_ctx(random, grid, |ctx, host, actors, positions| {
             step::step_substeps(ctx, host.order, &times, play_all, positions, actors, &mut player);
         });
         self.camera_id = player.camera_id;
@@ -202,6 +203,7 @@ impl Playing {
     pub(in super::super) fn with_step_ctx<R>(
         &mut self,
         random: &Cell<paragon_core::random::Randoms>,
+        grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
         f: impl FnOnce(&step::Ctx, &StepHost, &mut [Acted], &mut step::StepPositions) -> R,
     ) -> R {
         let stage = self.stage();
@@ -248,7 +250,6 @@ impl Playing {
             gad: RefCell::new(std::mem::take(&mut buffers.gad)),
             random,
         };
-        let grid = crate::movement::walk::current();
         let ctx = step::Ctx {
             actors: plain,
             stage: self.player.stage(),
@@ -257,7 +258,7 @@ impl Playing {
             conversation: self.line.is_some(),
             incoming: self.incoming.core(),
             fps: self.player.clock().fps(),
-            grid: grid.as_deref(),
+            grid,
             light_occlusion: self.cut.light_occlusion,
             has_look_at: &buffers.has_look_at,
             drawn: &buffers.has_look_at,
@@ -274,6 +275,6 @@ impl Playing {
     #[cfg(test)]
     pub(in super::super) fn run_to(&mut self, t: f32) {
         let random = std::cell::Cell::new(paragon_core::random::Randoms::default());
-        self.step_to(t, t - (t - self.stepped), true, &random);
+        self.step_to(t, t - (t - self.stepped), true, &random, None);
     }
 }

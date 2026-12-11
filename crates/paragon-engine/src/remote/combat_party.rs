@@ -1,6 +1,5 @@
 //! The remote control's commands, orders, party and tactics.
 
-use crate::remote::debug::shown_grid;
 use crate::remote::inspection::{object_component, object_component_mut};
 use crate::remote::{
     bad, float3, game, named_object, object_named, object_of, param, param_bool, param_f64, param_i64, param_str,
@@ -74,13 +73,14 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         && is_controlled
         && let Some(to) = to
     {
-        let grid = shown_grid(world).cloned();
         if param_bool(params.as_ref(), "clear").unwrap_or(false) {
             clear_commands(world, object);
         }
         let run = param_bool(params.as_ref(), "run").unwrap_or(world.resource::<PartyData>().run);
-        let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
-            crate::movement::follow::free_toward(grid.as_ref()?, spot, toward)
+        let ground = |grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
+                      spot: paragon_core::math::Vec3,
+                      toward: paragon_core::math::Vec3| {
+            crate::movement::follow::free_toward(grid?, spot, toward)
         };
         let z = object_component::<Place>(world, object).map_or(0.0, |o| o.position.z);
         with_orders(world, |f| {
@@ -323,7 +323,6 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let attack = param(params.as_ref(), "attack")
         .map(|v| object_named(world, v))
         .transpose()?;
-    let grid = order.and_then(|_| shown_grid(world).cloned());
     for (member, additive) in [(control, false), (add, true)] {
         if let Some(member) = member {
             let script = RulesWorld::from_ecs_mut(world);
@@ -359,8 +358,10 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         // What each mover was doing is hard-cleared by its new move's add behaviour (issue_move, commands.gda row 20).
         let controlled = controlled(world.resource::<PartyData>());
         let z = object_component::<Place>(world, controlled).map_or(0.0, |o| o.position.z);
-        let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
-            crate::movement::follow::free_toward(grid.as_ref()?, spot, toward)
+        let ground = |grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
+                      spot: paragon_core::math::Vec3,
+                      toward: paragon_core::math::Vec3| {
+            crate::movement::follow::free_toward(grid?, spot, toward)
         };
         // The click's group move runs whatever the toggle (`move_click`, 0x00764122).
         with_orders(world, |f| {

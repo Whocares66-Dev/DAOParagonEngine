@@ -18,18 +18,51 @@ use paragon_core::rendering::scene_object::ObjectBounds;
 use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
+/// Area-lifetime render cache persisting parsed models, uploaded meshes, derived stream variants, materials,
+/// and textures across area loads and runtime spawns.
+#[derive(Resource, Default)]
+pub(crate) struct AreaRenderCache {
+    pub(super) cache: Cache,
+}
+
+impl AreaRenderCache {
+    /// Drops every cached entry (called on level teardown or mod reload).
+    pub(crate) fn clear(&mut self) {
+        self.cache = Cache::default();
+    }
+
+    /// Drops cached material objects, materials, and per-pass counters while keeping parsed models, uploaded meshes,
+    /// derived stream meshes, images, cubes, bakes, and prepared batches across graphics-detail rebinds.
+    pub(super) fn clear_for_rebind(&mut self) {
+        let c = &mut self.cache;
+        c.material_context = None;
+        c.objects.clear();
+        c.standard.clear();
+        c.statics.clear();
+        c.terrains.clear();
+        c.skies.clear();
+        c.clouds.clear();
+        c.vistas.clear();
+        c.distortions.clear();
+        c.waters.clear();
+        c.flows.clear();
+        c.lavas.clear();
+        c.definitions.clear();
+        c.pixel_shaders.clear();
+        c.missing.clear();
+    }
+}
+
 /// What a level's spawn reads more than once: each model, mesh chunk, material and texture once.
 #[derive(Default)]
 pub(super) struct Cache {
     pub(super) material_context: Option<Arc<super::live_material::MaterialContext>>,
     pub(super) models: HashMap<String, Option<Arc<DrawModel>>>,
-    /// Each model's box as its blueprint holds it ([`Loader::model_box`]).
-    boxes: HashMap<String, [[f32; 4]; 2]>,
     meshes: HashMap<String, Option<Arc<paragon_assets::Mesh>>>,
     /// The probes' reflection cubes by file, as cube images.
     pub(super) cubes: HashMap<String, Option<Handle<Image>>>,
-    /// A chunk's mesh and its box in its node's space.
-    pub(super) chunks: HashMap<(String, String), Option<(Handle<Mesh>, Vec3, Vec3)>>,
+    /// A chunk's mesh and its box in its node's space, keyed by `(mesh_file, chunk, colours)`.
+    pub(super) chunks: HashMap<(String, String, bool), Option<(Handle<Mesh>, Vec3, Vec3)>>,
     pub(super) objects: HashMap<String, Option<Arc<MaterialObject>>>,
     pub(super) standard: HashMap<String, Handle<StandardMaterial>>,
     /// By material object, lightmap atlas, ambient and probe cube: the material of every part drawn so; its lightmap
@@ -51,7 +84,7 @@ pub(super) struct Cache {
     pub(super) gore_coordinates: HashMap<AssetId<Mesh>, Handle<Mesh>>,
     /// Chunks drawn without a skin, their joints taken off (`Loader::unskinned`).
     pub(super) unskinned: HashMap<AssetId<Mesh>, Handle<Mesh>>,
-    pub(super) images: HashMap<(String, bool, Sampler), Option<Handle<Image>>>,
+    pub(super) images: HashMap<(String, bool, Sampler, u32), Option<Handle<Image>>>,
     pub(super) definitions: HashMap<String, usize>,
     /// How many material objects of the level each of the game's pixel shaders draws.
     pub(super) pixel_shaders: HashMap<String, usize>,
@@ -133,15 +166,6 @@ pub(super) fn room_id(ids: &HashMap<Cow<'_, str>, i32>, file: &str) -> Option<i3
     ids.get(file.strip_suffix(".rml").unwrap_or(file)).copied()
 }
 
-/// Decodes the rooms and any extra data the caller needs from their bytes on the compute pool.
-pub(super) fn read_rooms<T: Send + 'static>(
-    install: &Index,
-    level: &str,
-    extra: impl Fn(&[u8]) -> T + Sync,
-) -> Vec<(String, Result<(Room, T), paragon_assets::Error>)> {
-    read_rooms_with(install, level, false, |_, bytes, _| extra(bytes))
-}
-
 /// Decodes the rooms and any extra per-room data on the compute pool (or sequentially when `sync` is true).
 pub(super) fn read_rooms_with<T: Send + 'static>(
     install: &Index,
@@ -171,15 +195,6 @@ pub(super) fn read_rooms_with<T: Send + 'static>(
             scope.spawn(async move { read_one(name) });
         }
     })
-}
-
-#[derive(Hash)]
-struct ChunkKey<'a>(&'a str, &'a str);
-
-impl Equivalent<(String, String)> for ChunkKey<'_> {
-    fn equivalent(&self, key: &(String, String)) -> bool {
-        self.0 == key.0 && self.1 == key.1
-    }
 }
 
 #[derive(Hash)]
@@ -319,7 +334,7 @@ pub(super) struct Loader<'a> {
     pub(super) probes: Vec<LevelProbe>,
     /// The level's sun and fog, from its layout.
     pub(super) look: AreaLook,
-    pub(super) cache: Cache,
+    pub(super) cache: &'a mut Cache,
     pub(super) pending: Vec<Pending>,
 }
 
@@ -356,7 +371,7 @@ impl Loader<'_> {
             prepared,
             missing,
             ..
-        } = &mut self.cache;
+        } = &mut *self.cache;
         models
             .entry_ref(key.as_ref())
             .or_insert_with(|| {
@@ -374,14 +389,8 @@ impl Loader<'_> {
     /// (`ModelHierarchyReader::ReadNodeBoundingBox` 0x0058D2F0, `paragon_formats::model`), the blueprint's zeros where
     /// the file has none or fails to read.
     pub(super) fn model_box(&mut self, name: &str) -> [[f32; 4]; 2] {
-        let key = ascii_lowercase(name);
-        *self.cache.boxes.entry_ref(key.as_ref()).or_insert_with(|| {
-            self.install
-                .read(&format!("{key}.mmh"))
-                .ok()
-                .and_then(|bytes| paragon_formats::model::read(&bytes).ok())
-                .map_or([[0.0; 4]; 2], |hierarchy| hierarchy.bounding_box)
-        })
+        self.draw_model(name)
+            .map_or([[0.0; 4]; 2], |model| model.source.bounding_box())
     }
 
     /// Instantiate the owner bounds and combine the material flags of the primary model and its merged parts.
@@ -405,14 +414,14 @@ impl Loader<'_> {
 
         let file = ascii_lowercase(mesh_file);
         let name = ascii_lowercase(chunk);
-        let key = ChunkKey(&file, &name);
+        let key = PreparedChunkKey(&file, &name, colours);
         let Cache {
             chunks,
             meshes,
             prepared,
             missing,
             ..
-        } = &mut self.cache;
+        } = &mut *self.cache;
         let entry = match chunks.entry_ref(&key) {
             EntryRef::Occupied(entry) => return entry.get().clone(),
             EntryRef::Vacant(entry) => entry,
@@ -431,7 +440,7 @@ impl Loader<'_> {
                 .ok()
         });
         let built = mesh.as_deref().and_then(|mesh| {
-            let made = match prepared.chunks.remove(&PreparedChunkKey(&file, &name, colours)) {
+            let made = match prepared.chunks.remove(&key) {
                 Some(made) => made,
                 None => build_named_chunk(mesh, chunk, colours),
             };
@@ -443,7 +452,7 @@ impl Loader<'_> {
         if built.is_none() {
             missing.push(format!("{mesh_file}: chunk {chunk}"));
         }
-        entry.insert_with_key((key.0.to_owned(), key.1.to_owned()), built.clone());
+        entry.insert_with_key((key.0.to_owned(), key.1.to_owned(), colours), built.clone());
         built
     }
 }
@@ -453,21 +462,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn borrowed_chunk_keys_match_owned_keys_and_keep_prepared_colours_distinct() {
+    fn borrowed_chunk_keys_match_owned_keys_and_keep_colours_distinct() {
         let file = ascii_lowercase("Test.MSH");
         let chunk = ascii_lowercase("Chunk01");
-        let built: HashMap<_, _> = [(("test.msh".to_owned(), "chunk01".to_owned()), 1)]
-            .into_iter()
-            .collect();
-        assert_eq!(built.get(&ChunkKey(&file, &chunk)), Some(&1));
-
-        let mut prepared: HashMap<_, _> = [
+        let mut chunks: HashMap<_, _> = [
             (("test.msh".to_owned(), "chunk01".to_owned(), false), 2),
             (("test.msh".to_owned(), "chunk01".to_owned(), true), 3),
         ]
         .into_iter()
         .collect();
-        assert_eq!(prepared.remove(&PreparedChunkKey(&file, &chunk, true)), Some(3));
-        assert_eq!(prepared.remove(&PreparedChunkKey(&file, &chunk, false)), Some(2));
+        assert_eq!(chunks.get(&PreparedChunkKey(&file, &chunk, false)), Some(&2));
+        assert_eq!(chunks.remove(&PreparedChunkKey(&file, &chunk, true)), Some(3));
+        assert_eq!(chunks.remove(&PreparedChunkKey(&file, &chunk, false)), Some(2));
     }
 }

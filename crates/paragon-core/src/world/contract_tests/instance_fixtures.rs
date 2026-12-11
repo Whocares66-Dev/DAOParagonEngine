@@ -71,7 +71,7 @@ pub(super) fn script_of(w: &World, o: u32) -> String {
 
 /// The ids listening to `o`'s events of `kind`, in their order.
 pub(super) fn listeners(w: &World, o: u32, kind: i32) -> Vec<u32> {
-    w.listeners_of(o, kind)
+    w.listeners_of(o, kind).to_vec()
 }
 
 /// `o`'s events of `kind` switched off or on behind any script's back, as its template or a save leaves them.

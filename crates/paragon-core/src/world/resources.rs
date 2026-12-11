@@ -4,7 +4,7 @@ use super::World;
 use crate::animation::clip_events::ClipEvent;
 use crate::scripting::events::Queued;
 use bevy_ecs::resource::Resource;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 /// The events raised and not yet handed out, in the order raised (`AnimationManager`'s list).
 #[derive(Debug, Default, Resource)]
@@ -25,11 +25,10 @@ impl ClipEvents {
 
     /// One owner's events taken off the list, in the order raised (`TakeEventsFor` 0x0080F380).
     pub(crate) fn take_for(&mut self, owner: u32) -> Vec<ClipEvent> {
-        let (taken, left) = std::mem::take(&mut self.raised)
-            .into_iter()
-            .partition(|e| e.owner == owner);
-        self.raised = left;
-        taken
+        if !self.raised.iter().any(|e| e.owner == owner) {
+            return Vec::new();
+        }
+        self.raised.extract_if(.., |e| e.owner == owner).collect()
     }
 
     /// What nobody took is dropped (`ClearEvents` 0x0080E3A0, the pass's call at 0x0064A4A1).
@@ -58,7 +57,7 @@ pub type WaitingEvent = (u32, Queued, u32, Option<i32>);
 /// count less that day's. `CompareTimes` (0x00A35BE0) answers -2 with such a time on either side, so the queue's
 /// walks pass it by and the drain takes it as due (world/state/ai_master.rs, `insert_later`).
 #[derive(Debug, Default, Resource)]
-pub struct EventQueue(pub Vec<WaitingEvent>);
+pub struct EventQueue(pub VecDeque<WaitingEvent>);
 
 /// The next command sequence number to give (`CommandPool::New` 0x007468C0; the handler's word +0x48).
 #[derive(Debug, Resource)]
@@ -99,10 +98,6 @@ impl VisibleOrder {
         }
     }
 }
-
-/// Objects listening to another's events: (target, listener, event type).
-#[derive(Debug, Default, Resource)]
-pub struct EventListeners(pub Vec<(u32, u32, i32)>);
 
 /// How deep plot scripts are asking one another (world/plots/flags.rs).
 #[derive(Debug, Default, Resource)]
@@ -254,14 +249,6 @@ impl World {
 
     pub(crate) fn visible_objects_mut(&mut self) -> &mut VisibleOrder {
         self.ecs_mut().resource_mut::<VisibleOrder>().into_inner()
-    }
-
-    pub(crate) fn event_listeners(&self) -> &EventListeners {
-        self.ecs().resource::<EventListeners>()
-    }
-
-    pub(crate) fn event_listeners_mut(&mut self) -> &mut EventListeners {
-        self.ecs_mut().resource_mut::<EventListeners>().into_inner()
     }
 
     pub(crate) fn plot_depth(&self) -> &PlotDepth {

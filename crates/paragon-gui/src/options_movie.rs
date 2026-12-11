@@ -1385,10 +1385,7 @@ mod tests {
                     } else {
                         Some("0".to_owned())
                     };
-                    Walk {
-                        trail: Vec::new(),
-                        text,
-                    }
+                    Walk { trail: 0, text }
                 },
             );
         };

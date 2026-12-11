@@ -79,7 +79,6 @@ fn shader_inputs_match_host_abi() {
         naga::TypeInner::Struct { span, .. } => u64::from(span),
         _ => panic!("expected shader structure {name}"),
     };
-    assert_eq!(span("Particle"), GpuParticle::min_size().get());
     assert_eq!(span("ParticleInput"), GpuInput::min_size().get());
     assert_eq!(span("Frame"), GpuFrame::min_size().get());
     assert_eq!(span("FrameBatch"), abi::BATCH_MIN_BYTES);
@@ -94,7 +93,6 @@ fn shader_inputs_match_host_abi() {
         (read_only, span("FrameBatch"), false),
         (read_only, span("ParticleInput"), true),
         (read_only, size_of::<UVec2>() as u64, true),
-        (read_write, span("Particle"), true),
         (read_write, size_of::<f32>() as u64, true),
     ];
     assert_eq!(module.global_variables.len(), expected.len());

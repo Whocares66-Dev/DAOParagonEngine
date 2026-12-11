@@ -154,7 +154,12 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
         let to = if pooled {
             let probe = placement::safe_probe(game.world, game.tables, creature, false);
             game.tables
-                .safe_location(place, GET_SAFE_LOCATION_RADIUS, &probe)
+                .safe_location(
+                    game.world.area_grids().get(area),
+                    place,
+                    GET_SAFE_LOCATION_RADIUS,
+                    &probe,
+                )
                 .flatten()
         } else if game.world.area(creature).is_some() {
             Some(Vec3::new(x, y, game.tables.ground_height(place).unwrap_or(z)))

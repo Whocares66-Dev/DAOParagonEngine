@@ -447,7 +447,12 @@ pub struct ModOptionSection {
 pub struct ModOptionsRegistry {
     sections: Vec<ModOptionSection>,
     active_keymaps: BTreeSet<String>,
+    /// Mods with committed or programmatic mutations pending INI persistence.
     dirty_mods: BTreeSet<String>,
+    /// Snapshot of `(mod_id, key) -> value` captured while the Options menu is open.
+    /// While `Some`, Options-menu edits (`handle_client_option_message`, `restore_tab_defaults`) defer
+    /// disk persistence until [`Self::commit`], and [`Self::revert`] restores the snapshot.
+    backup: Option<BTreeMap<(String, String), ModOptionValue>>,
     version: u64,
 }
 
@@ -531,7 +536,10 @@ impl ModOptionsRegistry {
             && *v != value
         {
             *v = value;
-            self.dirty_mods.insert(mod_id.to_owned());
+            self.dirty_mods.insert(section.mod_id.clone());
+            if let Some(backup) = &mut self.backup {
+                backup.insert((section.mod_id.clone(), entry.key.clone()), entry.value.clone());
+            }
             self.version = self.version.wrapping_add(1);
             return true;
         }
@@ -546,7 +554,10 @@ impl ModOptionsRegistry {
             && *selected != index
         {
             *selected = index;
-            self.dirty_mods.insert(mod_id.to_owned());
+            self.dirty_mods.insert(section.mod_id.clone());
+            if let Some(backup) = &mut self.backup {
+                backup.insert((section.mod_id.clone(), entry.key.clone()), entry.value.clone());
+            }
             self.version = self.version.wrapping_add(1);
             return true;
         }
@@ -560,18 +571,93 @@ impl ModOptionsRegistry {
             && *k != chord
         {
             *k = chord;
-            self.dirty_mods.insert(mod_id.to_owned());
+            self.dirty_mods.insert(section.mod_id.clone());
+            if let Some(backup) = &mut self.backup {
+                backup.insert((section.mod_id.clone(), entry.key.clone()), entry.value.clone());
+            }
             self.version = self.version.wrapping_add(1);
             return true;
         }
         false
     }
 
+    /// Captures a snapshot of current values when the Options menu opens.
+    ///
+    /// While a backup session is active, UI mutations through [`Self::handle_client_option_message`] and
+    /// [`Self::restore_tab_defaults`] update live values without marking mods dirty for disk persistence until
+    /// [`Self::commit`] is called; [`Self::revert`] restores the snapshot and closes the session.
+    pub fn backup(&mut self) {
+        self.backup = Some(self.snapshot_values());
+    }
+
+    /// Commits pending Options-menu changes: marks only mods whose values differ from the backup snapshot as dirty
+    /// for INI persistence, and refreshes the snapshot so a subsequent `close()` -> [`Self::revert`] is a no-op.
+    pub fn commit(&mut self) -> usize {
+        let Some(prev) = &self.backup else {
+            return 0;
+        };
+        let mut changed = 0;
+        for section in &self.sections {
+            for entry in &section.entries {
+                if prev
+                    .get(&(section.mod_id.clone(), entry.key.clone()))
+                    .is_some_and(|old| *old != entry.value)
+                {
+                    self.dirty_mods.insert(section.mod_id.clone());
+                    changed += 1;
+                }
+            }
+        }
+        self.backup = Some(self.snapshot_values());
+        changed
+    }
+
+    /// Restores values captured by [`Self::backup`] and ends the Options-menu session.
+    /// Returns the number of entries whose values changed.
+    pub fn revert(&mut self) -> usize {
+        let Some(prev) = self.backup.take() else {
+            return 0;
+        };
+        let mut changed = 0;
+        for section in &mut self.sections {
+            for entry in &mut section.entries {
+                if let Some(old) = prev.get(&(section.mod_id.clone(), entry.key.clone()))
+                    && entry.value != *old
+                {
+                    entry.value = old.clone();
+                    changed += 1;
+                }
+            }
+        }
+        if changed > 0 {
+            self.version = self.version.wrapping_add(1);
+        }
+        changed
+    }
+
+    pub fn in_menu_session(&self) -> bool {
+        self.backup.is_some()
+    }
+
+    fn snapshot_values(&self) -> BTreeMap<(String, String), ModOptionValue> {
+        let mut map = BTreeMap::new();
+        for section in &self.sections {
+            for entry in &section.entries {
+                map.insert((section.mod_id.clone(), entry.key.clone()), entry.value.clone());
+            }
+        }
+        map
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        !self.dirty_mods.is_empty()
+    }
+
     pub fn take_dirty(&mut self) -> bool {
         !self.take_dirty_mods().is_empty()
     }
 
-    /// Returns and clears the set of `mod_id`s whose option values changed since the last drain.
+    /// Returns and clears the set of `mod_id`s with committed/programmatic changes ready to be persisted to INI.
     pub fn take_dirty_mods(&mut self) -> BTreeSet<String> {
         std::mem::take(&mut self.dirty_mods)
     }
@@ -675,6 +761,7 @@ impl ModOptionsRegistry {
     /// Returns `Some(effective_value_str)` if `option` belongs to a registered mod (even when refused in combat,
     /// returning the unchanged value so `optionsmenu.swf` snaps the control back).
     pub fn handle_client_option_message(&mut self, option: &str, raw_value: &str, in_combat: bool) -> Option<String> {
+        let defer_persist = self.backup.is_some();
         for section in &mut self.sections {
             let Some(entry) = section.entries.iter_mut().find(|e| e.key == option) else {
                 continue;
@@ -688,7 +775,9 @@ impl ModOptionsRegistry {
                     let wanted = raw_value.trim() == "1" || raw_value.trim().eq_ignore_ascii_case("true");
                     if *v != wanted {
                         *v = wanted;
-                        self.dirty_mods.insert(mod_id);
+                        if !defer_persist {
+                            self.dirty_mods.insert(mod_id);
+                        }
                         self.version = self.version.wrapping_add(1);
                     }
                     return entry.client_option_string();
@@ -698,7 +787,9 @@ impl ModOptionsRegistry {
                         let idx = (parsed.round() as isize).clamp(0, labels.len().saturating_sub(1) as isize) as usize;
                         if idx < labels.len() && *selected != idx {
                             *selected = idx;
-                            self.dirty_mods.insert(mod_id);
+                            if !defer_persist {
+                                self.dirty_mods.insert(mod_id);
+                            }
                             self.version = self.version.wrapping_add(1);
                         }
                     }
@@ -715,6 +806,7 @@ impl ModOptionsRegistry {
     /// Entries marked [`ModOptionEntry::out_of_combat_only`] are preserved while `in_combat` is `true`, and
     /// their retained `(key, value)` client tokens are returned so the UI can snap those controls back.
     pub fn restore_tab_defaults(&mut self, tab: OptionsTab, in_combat: bool) -> Vec<(String, String)> {
+        let defer_persist = self.backup.is_some();
         let mut changed = false;
         let mut retained = Vec::new();
         for section in &mut self.sections {
@@ -738,8 +830,10 @@ impl ModOptionsRegistry {
                 }
             }
             if section_changed {
-                self.dirty_mods.insert(section.mod_id.clone());
                 changed = true;
+                if !defer_persist {
+                    self.dirty_mods.insert(section.mod_id.clone());
+                }
             }
         }
         if changed {

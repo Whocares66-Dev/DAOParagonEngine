@@ -50,6 +50,21 @@ impl ControlledTactics {
             self.last_poke_ms.clear();
         }
     }
+
+    /// Clears per-creature poke timestamps when unloading a module so stale object IDs cannot throttle a new session.
+    pub(crate) fn clear_pokes(&mut self) {
+        self.last_poke_ms.clear();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_pokes(&self) -> bool {
+        !self.last_poke_ms.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_poke_for_test(&mut self, creature: u32, ms: i64) {
+        self.last_poke_ms.insert(creature, ms);
+    }
 }
 
 impl World {
@@ -87,7 +102,10 @@ pub(crate) fn override_is_controlled(world: &World, caller: u32, target: u32) ->
     if caller != target || !is_active_for(world, target) {
         return false;
     }
-    let Some(event) = world.script_state(caller).and_then(|s| s.current_event.as_ref()) else {
+    let Some(event) = world
+        .script_state(caller)
+        .and_then(crate::world::state::script_variables::ScriptState::current_event_ref)
+    else {
         return false;
     };
     event.kind == COMMAND_COMPLETE && event.data.ints().get(1).copied() != Some(PATH_ACTION_REQUIRED)

@@ -24,6 +24,8 @@ const OFFSET_SCALE: f32 = 0.1;
 pub(super) const NEUTRAL: f32 = 127.0 / 255.0;
 /// Distortion.psh's `c2.x`: how near the value must be.
 pub(super) const TOLERANCE: f32 = 0.001;
+/// Consecutive empty frames before an idle `ViewMask`'s full-resolution render targets are released.
+const IDLE_FRAMES_TO_RELEASE: u32 = 120;
 
 /// A view's mask: its textures (kept while the view's size, format and samples hold) and this frame's draws.
 pub(super) struct ViewMask {
@@ -42,6 +44,7 @@ pub(super) struct ViewMask {
     draw_buffer: Option<BufferId>,
     groups: HashMap<(bool, [TextureViewId; 2]), DrawGroup>,
     pub(super) draws: Vec<PreparedDraw>,
+    empty_frames: u32,
 }
 
 struct DrawGroup {
@@ -88,6 +91,15 @@ pub(super) fn prepare_masks(
 ) {
     let Some(pipeline) = pipeline else { return };
     masks.0.retain(|entity, _| views.contains(*entity));
+    if draws.0.is_empty() {
+        masks.0.retain(|_, mask| {
+            mask.draws.clear();
+            mask.groups.clear();
+            mask.empty_frames = mask.empty_frames.saturating_add(1);
+            mask.empty_frames < IDLE_FRAMES_TO_RELEASE
+        });
+        return;
+    }
     let DrawScratch {
         order,
         offsets,
@@ -112,11 +124,8 @@ pub(super) fn prepare_masks(
                 entry.insert_entry(mask).into_mut()
             }
         };
+        mask.empty_frames = 0;
         mask.draws.clear();
-        if draws.0.is_empty() {
-            mask.groups.clear();
-            continue;
-        }
         if offsets.is_empty() {
             let Some(mut writer) = uniforms.get_writer(draws.0.len(), &device, &queue) else {
                 continue;
@@ -342,5 +351,6 @@ fn make_view_mask(
         draw_buffer: None,
         groups: HashMap::new(),
         draws: Vec::new(),
+        empty_frames: 0,
     })
 }

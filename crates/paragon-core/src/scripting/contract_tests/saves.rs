@@ -13,7 +13,9 @@ fn a_save_writes_the_running_scripts_object_as_the_caller() {
     let mut w = world();
     let a = area(&mut w);
     let [me, to, maker] = ["me", "to", "maker"].map(|tag| object_in(&mut w, a, ObjectType::Creature, tag, ""));
-    w.script_state_mut(me).unwrap().current_event = Some(event(SCRIPTS_OWN, maker, OBJECT_INVALID));
+    w.script_state_mut(me)
+        .unwrap()
+        .replace_current_event(event(SCRIPTS_OWN, maker, OBJECT_INVALID));
     let current = action(GET_CURRENT_EVENT, 0);
     // SignalEvent(to, GetCurrentEvent(), FALSE), then DelayEvent(60.0, to, GetCurrentEvent(), "").
     let signal = vec![i(0), current.clone(), Op::Const(O(to)), action(SIGNAL_EVENT, 3)];

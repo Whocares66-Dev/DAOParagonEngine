@@ -8,7 +8,6 @@ use crate::world::level::MaterialDefinitions;
 use crate::world::level::creature_spawn::Creature;
 use crate::world::level::drawing::{DrawAssets, Drawing};
 use crate::world::level::lights::LevelLights;
-use crate::world::level::loader::Cache;
 use crate::world::level::prepared::ModelChunkFlags;
 use bevy::ecs::system::SystemParam;
 use bevy::ecs::world::CommandQueue;
@@ -41,7 +40,6 @@ pub(super) struct Pen {
     root: Entity,
     // These commands must wait until the rules have built the entire list.
     queue: CommandQueue,
-    cache: Cache,
     pending: Vec<crate::world::level::pictures::Pending>,
     made_clips: Vec<(Handle<AnimationClip>, crate::world::pool::Waiting<AnimationClip>)>,
     lamps: Vec<crate::world::level::lights::LevelLamp>,
@@ -77,7 +75,6 @@ impl Pen {
         let mut pen = Self {
             root,
             queue: CommandQueue::default(),
-            cache: Cache::default(),
             pending: Vec::new(),
             made_clips: Vec::new(),
             lamps,
@@ -140,7 +137,6 @@ impl Pen {
         let (mut loader, _) = assets.loader(install, &definitions.0, &defaults, *look, None);
         loader.lamps = std::mem::take(&mut self.lamps);
         loader.probes = std::mem::take(&mut self.probes);
-        loader.cache = std::mem::take(&mut self.cache);
         loader.pending = std::mem::take(&mut self.pending);
         let mut d = Drawing {
             loader: &mut loader,
@@ -160,7 +156,6 @@ impl Pen {
         if !last {
             self.made_clips = std::mem::take(&mut d.made_clips);
             drop(d);
-            self.cache = std::mem::take(&mut loader.cache);
             self.pending = std::mem::take(&mut loader.pending);
             self.lamps = std::mem::take(&mut loader.lamps);
             self.probes = std::mem::take(&mut loader.probes);

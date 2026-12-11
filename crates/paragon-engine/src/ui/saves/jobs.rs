@@ -284,18 +284,44 @@ fn run_world_jobs(world: &mut World, back: bool, job: SaveJob) {
 }
 
 /// An own save of the original's format deleted: its slot's folder, with its `.das.met` and picture, and only ever one
-/// inside Paragon's own characters folder.
+/// inside Paragon's own characters folder. Also removes a stale `last_played` entry pointing at the deleted slot.
 fn delete_own_slot(load: &str) {
-    let Some(folder) =
-        paragon_assets::save::find_save(load).and_then(|das| das.parent().map(std::path::Path::to_path_buf))
-    else {
-        return;
+    let own_chars = paragon_assets::save::own_characters_dir();
+    let last_played = crate::save::capture::save_slots::last_played_file();
+    delete_own_slot_in(&own_chars, &last_played, load);
+}
+
+fn delete_own_slot_in(own_chars: &std::path::Path, last_played: &std::path::Path, load: &str) -> bool {
+    let Some(rest) = load.strip_prefix("own:") else {
+        warn!("save screen: refusing to delete non-own save slot {load:?}");
+        return false;
     };
-    if folder.starts_with(paragon_assets::save::own_characters_dir())
-        && let Err(e) = std::fs::remove_dir_all(&folder)
+    let Some((character, slot)) = rest.split_once(['/', '\\']) else {
+        warn!("save screen: refusing to delete invalid save slot {load:?}");
+        return false;
+    };
+    if !paragon_assets::save::is_single_normal_component(character)
+        || !paragon_assets::save::is_single_normal_component(slot)
     {
-        warn!("save screen: {}: {e}", folder.display());
+        warn!("save screen: refusing to delete invalid save slot {load:?}");
+        return false;
     }
+    let folder = paragon_assets::save::slot_folder(own_chars, character, slot);
+    if paragon_assets::save::slot_file(&folder).is_none() {
+        return false;
+    }
+    if let Err(e) = std::fs::remove_dir_all(&folder) {
+        warn!("save screen: {}: {e}", folder.display());
+        return false;
+    }
+    if let Ok(recorded) = std::fs::read_to_string(last_played) {
+        let expected = format!("own:{character}/{slot}");
+        let normalized = recorded.trim().replace('\\', "/");
+        if normalized.eq_ignore_ascii_case(&expected) {
+            let _ = std::fs::remove_file(last_played);
+        }
+    }
+    true
 }
 
 /// An own character's folder deleted under Paragon's own characters directory; vanilla profile characters
@@ -307,12 +333,7 @@ fn delete_own_hero(folder: &str) {
 }
 
 fn delete_own_hero_in(own_chars: &std::path::Path, last_played: &std::path::Path, folder: &str) -> bool {
-    let mut components = std::path::Path::new(folder).components();
-    let valid_single_component = matches!(
-        (components.next(), components.next()),
-        (Some(std::path::Component::Normal(_)), None)
-    );
-    if !valid_single_component {
+    if !paragon_assets::save::is_single_normal_component(folder) {
         warn!("save screen: refusing to delete invalid character folder {folder:?}");
         return false;
     }
@@ -328,7 +349,10 @@ fn delete_own_hero_in(own_chars: &std::path::Path, last_played: &std::path::Path
     if let Ok(recorded) = std::fs::read_to_string(last_played) {
         let prefix = format!("own:{folder}/");
         let recorded = recorded.trim();
-        if recorded.len() >= prefix.len() && recorded[..prefix.len()].eq_ignore_ascii_case(&prefix) {
+        if recorded
+            .get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(&prefix))
+        {
             let _ = std::fs::remove_file(last_played);
         }
     }
@@ -415,6 +439,82 @@ mod tests {
         assert!(delete_own_hero_in(&own_chars, &last_played, "DeleteMe"));
         assert!(!hero_dir.exists());
         assert_eq!(std::fs::read_to_string(&last_played).unwrap(), "own:OtherHero/Slot_1");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_own_slot_rejects_traversal_and_clears_matching_last_played() {
+        let root = unique_test_dir("slot_safety");
+        let own_chars = root.join("Characters");
+        let outside = root.join("Outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("savegame.das"), b"OUTSIDE").unwrap();
+
+        let slot1 = own_chars.join("Hero").join("Saves").join("Slot_1");
+        let slot2 = own_chars.join("Hero").join("Saves").join("Slot_2");
+        std::fs::create_dir_all(&slot1).unwrap();
+        std::fs::create_dir_all(&slot2).unwrap();
+        std::fs::write(slot1.join("savegame.das"), b"DAS1").unwrap();
+        std::fs::write(slot2.join("savegame.das"), b"DAS2").unwrap();
+
+        let last_played = root.join("last_played");
+        std::fs::write(&last_played, "own:Hero/Slot_1\n").unwrap();
+
+        for bad in [
+            "Hero/Slot_1",
+            "own:Hero/../../../Outside",
+            "own:../Slot_1",
+            "own:Hero/..",
+            "own:Hero/Slot_1/extra",
+            "own:Hero/",
+        ] {
+            assert!(
+                !delete_own_slot_in(&own_chars, &last_played, bad),
+                "should reject {bad:?}"
+            );
+        }
+        assert!(outside.is_dir(), "outside directory must stay untouched");
+
+        // Deleting an unrelated slot preserves last_played.
+        assert!(delete_own_slot_in(&own_chars, &last_played, "own:Hero/Slot_2"));
+        assert!(!slot2.exists());
+        assert_eq!(std::fs::read_to_string(&last_played).unwrap(), "own:Hero/Slot_1\n");
+
+        // Deleting the slot recorded in last_played removes the stale file.
+        assert!(delete_own_slot_in(&own_chars, &last_played, "own:Hero/Slot_1"));
+        assert!(!slot1.exists());
+        assert!(!last_played.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_own_hero_handles_non_ascii_last_played_without_panicking() {
+        let root = unique_test_dir("non_ascii_last_played");
+        let own_chars = root.join("Characters");
+        let ascii_hero = own_chars.join("A");
+        let utf8_hero = own_chars.join("Éléonore");
+        std::fs::create_dir_all(&ascii_hero).unwrap();
+        std::fs::create_dir_all(&utf8_hero).unwrap();
+
+        let last_played = root.join("last_played");
+        // "own:Éléonore/Slot_1": byte 4..6 is 'É', so `prefix = "own:A/"` has byte len 6 and
+        // `prefix = "own:AB/"` has byte len 7 (mid-codepoint if `'é'` sits at 6..8).
+        std::fs::write(&last_played, "own:Éé/Slot_1\n").unwrap();
+
+        let mid_hero = own_chars.join("AB");
+        std::fs::create_dir_all(&mid_hero).unwrap();
+        assert!(delete_own_hero_in(&own_chars, &last_played, "AB"));
+        assert!(!mid_hero.exists());
+        assert_eq!(std::fs::read_to_string(&last_played).unwrap(), "own:Éé/Slot_1\n");
+
+        std::fs::write(&last_played, "own:Éléonore/Slot_1\n").unwrap();
+        assert!(delete_own_hero_in(&own_chars, &last_played, "A"));
+        assert!(!ascii_hero.exists());
+        assert_eq!(std::fs::read_to_string(&last_played).unwrap(), "own:Éléonore/Slot_1\n");
+
+        assert!(delete_own_hero_in(&own_chars, &last_played, "Éléonore"));
+        assert!(!utf8_hero.exists());
+        assert!(!last_played.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

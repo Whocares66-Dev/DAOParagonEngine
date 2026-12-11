@@ -435,6 +435,7 @@ fn full_save_round_trips() {
                 detect_check: Some(0),
                 disarm_check: Some(0),
                 name_strref: Some(NULL),
+                name_text: None,
                 body_bag: Some(false),
                 lootable_object: Some(NO_OBJECT),
                 lootable_appearance: Some(0),

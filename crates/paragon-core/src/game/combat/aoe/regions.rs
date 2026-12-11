@@ -7,8 +7,6 @@ use crate::world::state::object::place::Place;
 use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::object_table::ObjectId;
 use crate::world::{World, interact};
-use bevy_ecs::entity::Entity;
-use bevy_ecs::world::EntityRef;
 
 /// Whether the creature is listed in the area of effect or trigger (IsInAOE, 0x006AE2B0 on its +0xBA8).
 pub(crate) fn listed(world: &World, creature: u32, region: u32) -> bool {
@@ -97,40 +95,13 @@ pub(super) fn queue_region_event(world: &mut World, region: u32, enter: bool, cr
 /// 0x6C, 0x00699FA0) or dead (slot 0x1D0).
 pub fn regions_at(world: &World, creature: u32) -> Vec<u32> {
     let mut regions = Vec::new();
-    let mut candidates = Vec::new();
-    fill_region_candidates(world, &mut candidates);
-    regions_among(world, creature, &candidates, &mut regions);
+    fill_regions_at(world, creature, &mut regions);
     regions
 }
 
-/// The regions that could hold a creature: every area of effect and every trigger walked, whatever their area.
-#[cfg(test)]
-pub(super) fn region_candidates(world: &World) -> Vec<(u32, Entity)> {
-    let mut candidates = Vec::new();
-    fill_region_candidates(world, &mut candidates);
-    candidates.sort_unstable_by_key(|&(id, _)| id);
-    candidates
-}
-
-fn fill_region_candidates(world: &World, candidates: &mut Vec<(u32, Entity)>) {
-    let ecs = world.ecs();
-    candidates.clear();
-    // Query each component separately: either type may not have been registered in this world yet.
-    if let Some(mut query) = ecs.try_query::<(Entity, &ObjectId, &Object, &AoeData)>() {
-        candidates.extend(query.iter(ecs).map(|(entity, id, ..)| (id.0, entity)));
-    }
-    if let Some(mut query) = ecs.try_query::<(EntityRef, &ObjectId, &Object, &TriggerOutline)>() {
-        candidates.extend(
-            query
-                .iter(ecs)
-                .filter(|(entity, _, object, _)| object.kind == ObjectType::Trigger && !entity.contains::<AoeData>())
-                .map(|(entity, id, ..)| (id.0, entity.id())),
-        );
-    }
-}
-
-/// [`regions_at`] among `candidates` only: those of the world that may be regions.
-fn regions_among(world: &World, creature: u32, candidates: &[(u32, Entity)], set: &mut Vec<u32>) {
+/// Fills `set` with the areas of effect and walked triggers in `creature`'s area containing `creature`,
+/// in the area's entry order (`Area::regions`, matching `CCArea +0x1C0`).
+fn fill_regions_at(world: &World, creature: u32, set: &mut Vec<u32>) {
     set.clear();
     let (Some(_), Some(c_place)) = (world.get(creature), world.place(creature)) else {
         return;
@@ -145,32 +116,28 @@ fn regions_among(world: &World, creature: u32, candidates: &[(u32, Entity)], set
     }
     let at = c_place.position;
     let ecs = world.ecs();
-    let Some(mut query) = ecs.try_query::<(EntityRef, &Object, &Place)>() else {
-        return;
-    };
-    set.extend(candidates.iter().filter_map(|&(id, entity)| {
-        let (entity, object, place) = query.get(ecs, entity).ok()?;
-        (place.area == c_place.area
-            && match entity.get::<AoeData>() {
-                Some(a) => a.contains(place.position, at),
-                None => {
-                    object.kind == ObjectType::Trigger
-                        && entity
-                            .get::<TriggerOutline>()
-                            .is_some_and(|outline| interact::contains_point(Vec2::new(at.x, at.y), &outline.0))
-                }
-            })
-        .then_some(id)
-    }));
-    if set.len() > 1 {
-        // The area's own order; one the area does not list (none is made so) after those it does, by id.
-        let listed = world.area_lists(c_place.area).map_or(&[][..], |a| a.statics());
-        set.sort_unstable_by_key(|id| {
-            listed
-                .iter()
-                .position(|s| s == id)
-                .map_or((1, *id as usize), |at| (0, at))
-        });
+    for &id in world.region_objects(c_place.area) {
+        let Some(entity) = world.entity_of(id).and_then(|e| ecs.get_entity(e).ok()) else {
+            continue;
+        };
+        let (Some(object), Some(place)) = (entity.get::<Object>(), entity.get::<Place>()) else {
+            continue;
+        };
+        if place.area != c_place.area {
+            continue;
+        }
+        let contains = match entity.get::<AoeData>() {
+            Some(a) => a.contains(place.position, at),
+            None => {
+                object.kind == ObjectType::Trigger
+                    && entity
+                        .get::<TriggerOutline>()
+                        .is_some_and(|outline| interact::contains_point(Vec2::new(at.x, at.y), &outline.0))
+            }
+        };
+        if contains {
+            set.push(id);
+        }
     }
 }
 
@@ -227,8 +194,7 @@ pub fn refresh_trigger_membership(world: &mut World, creature: u32) {
         return;
     }
     let mut scratch = take_region_scratch(world);
-    fill_region_candidates(world, &mut scratch.candidates);
-    regions_among(world, creature, &scratch.candidates, &mut scratch.membership);
+    fill_regions_at(world, creature, &mut scratch.membership);
     update_regions(world, creature, &mut scratch.membership);
     world.ecs_mut().insert_resource(scratch);
 }
@@ -335,7 +301,6 @@ fn creature_position(world: &World, creature: u32) -> Option<Vec3> {
 #[derive(Default, bevy_ecs::resource::Resource)]
 struct RegionScratch {
     creatures: Vec<u32>,
-    candidates: Vec<(u32, Entity)>,
     membership: Vec<u32>,
     attached: Vec<(u32, u32)>,
     owned: Vec<u32>,
@@ -382,8 +347,7 @@ pub fn regions_found_again(world: &mut World, mut creatures: Vec<u32>) {
 
 fn refresh_regions(world: &mut World, scratch: &mut RegionScratch) {
     scratch.creatures.sort_unstable();
-    // These scans only queue events, so their region candidates and owner links stay valid for the whole pass.
-    fill_region_candidates(world, &mut scratch.candidates);
+    // These scans only queue events, so owner links stay valid for the whole pass.
     scratch.attached.clear();
     let ecs = world.ecs();
     if let Some(mut query) = ecs.try_query::<(&ObjectId, &AoeData)>() {
@@ -405,7 +369,7 @@ fn refresh_regions(world: &mut World, scratch: &mut RegionScratch) {
                 set_position(world, aoe, at);
             }
         }
-        regions_among(world, creature, &scratch.candidates, &mut scratch.membership);
+        fill_regions_at(world, creature, &mut scratch.membership);
         let same = world.creature(creature).is_some_and(|c| {
             c.regions.len() == scratch.membership.len() && scratch.membership.iter().all(|r| c.regions.contains(r))
         });

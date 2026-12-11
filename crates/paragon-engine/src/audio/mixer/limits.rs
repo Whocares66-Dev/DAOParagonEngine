@@ -69,9 +69,12 @@ impl Mixer {
         }
         for (instance, stop) in orders.drain(..) {
             if stop {
+                if self.voices.get(&instance).is_none_or(|e| e.limited) {
+                    continue;
+                }
                 self.count_stop(instance);
-            } else if let Some(category) = self.voices.get(&instance).and_then(|e| e.counted.as_deref()) {
-                self.category_ducking.started(category);
+            } else {
+                self.count_start(instance);
             }
             for e in self.voices.values_mut().filter(|e| e.instance == instance) {
                 e.limited = stop;

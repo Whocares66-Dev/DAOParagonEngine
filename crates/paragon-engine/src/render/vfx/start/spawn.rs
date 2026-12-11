@@ -209,6 +209,7 @@ pub(crate) fn spawn_effect(
             });
             emitters.push(EmitterSim {
                 scratch: Default::default(),
+                splat_scratch: Default::default(),
                 sim: paragon_core::rendering::emitter::sim::EmitterSim::new(i, copy, emitter, tangents, target),
                 chunky: Vec::new(),
                 splat_mesh,

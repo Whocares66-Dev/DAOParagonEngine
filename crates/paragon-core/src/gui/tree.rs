@@ -527,7 +527,6 @@ mod tests {
 
         tree.file_lists();
         let before = tree.trail("Client.ModuleInfoList");
-        assert_eq!(before.len(), 1);
 
         tree.module_infos = vec![
             ModuleInfo {

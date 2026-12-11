@@ -4,7 +4,6 @@
 
 use crate::render::vfx::asset::EffectAsset;
 use crate::render::vfx::playing::VisualEffect;
-use crate::world::level::pictures::read_image;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use std::cell::Cell;
@@ -37,11 +36,11 @@ pub(crate) fn remote_materials(
     install: Res<crate::world::level::Install>,
     defaults: Res<crate::render::material::DefaultTextures>,
     mut images: ResMut<Assets<Image>>,
+    mut picture_stats: ResMut<crate::world::level::pictures::PictureStats>,
 ) {
     let RemoteState {
         laid,
         wanted,
-        decals,
         descendants,
     } = &mut *state;
     // Whether any material of the owner takes a remote material's decal (`mml_tRMPDecal`, 0x004FF330): every character
@@ -118,24 +117,25 @@ pub(crate) fn remote_materials(
             continue;
         };
         let file = asset.remote_decal_file();
-        let decal = match decals.get(file) {
-            Some(decal) => decal,
-            None => decals
-                .entry(file.to_owned())
-                .or_insert_with(|| match read_image(&install.0, file, true) {
-                    Ok(image) => images.add(image),
-                    Err(e) => {
-                        warn!("remote material decal {file}: {e}");
-                        defaults.white.clone()
-                    }
-                }),
+        let decal = match picture_stats.load_image(
+            &install.0,
+            &mut images,
+            file,
+            true,
+            crate::render::state::Sampler::LINEAR_WRAP,
+        ) {
+            Ok(decal) => decal,
+            Err(e) => {
+                warn!("remote material decal {file}: {e}");
+                defaults.white.clone()
+            }
         };
         // The effect's own colour (RM.owner + 0x2D4) is taken as white, its default.
         let rmp = crate::render::material::character::provide_remote_material_params(Some(&remote), None);
         let current = wanted.entry(owner).or_insert_with(|| (rmp, decal.clone()));
         current.0 = rmp;
-        if current.1 != *decal {
-            current.1 = decal.clone();
+        if current.1 != decal {
+            current.1 = decal;
         }
     }
     let mut set = |owner: Entity, rmp: [Vec4; 2], decal: &Handle<Image>| {
@@ -181,7 +181,6 @@ pub(crate) fn remote_materials(
 pub(crate) struct RemoteState {
     laid: HashMap<Entity, Entity>,
     wanted: HashMap<Entity, ([Vec4; 2], Handle<Image>)>,
-    decals: HashMap<String, Handle<Image>>,
     descendants: VecDeque<Entity>,
 }
 

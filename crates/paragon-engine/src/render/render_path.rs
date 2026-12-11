@@ -135,16 +135,7 @@ impl AreaLook {
         if (mult - 1.0).abs() <= f32::EPSILON {
             return 1.0;
         }
-        let blend = split_blend.clamp(0.0, 1.0);
-        // Quantize intermediate zoom blends to 20 steps to avoid churning material uniforms on tiny float deltas.
-        let quantized = if blend <= 0.0 {
-            0.0
-        } else if blend >= 1.0 {
-            1.0
-        } else {
-            (blend * 20.0).round() / 20.0
-        };
-        1.0 + (mult - 1.0) * quantized
+        1.0 + (mult - 1.0) * split_blend.clamp(0.0, 1.0)
     }
 }
 
@@ -317,13 +308,6 @@ impl PathMaterials {
     }
 }
 
-/// A mesh's Bevy lightmap, on the entity as `Lightmap` only where Bevy reads it: Bevy's own materials. The game's
-/// ported shaders bind the lightmap themselves, and Bevy makes a mesh bind group per lightmap and metadata slab every
-/// frame (`prepare_mesh_bind_groups`, 4 to 5 ms of the render thread in Eamon's hall).
-#[derive(Component, Clone)]
-#[component(storage = "SparseSet")]
-pub struct PathLightmap(pub bevy::pbr::Lightmap);
-
 /// The camera the game is drawn with (extracted: the distortion mask draws for it, distortion_mask.rs).
 #[derive(Component, bevy::render::extract_component::ExtractComponent, Clone)]
 #[extract_app(bevy::render::RenderApp)]
@@ -334,50 +318,20 @@ pub struct PathCamera;
 #[component(storage = "SparseSet")]
 pub(crate) struct AppliedMaterial;
 
-/// Inserts `extra`, `materials`, its concrete `MeshMaterial3d` / `MeshTag` / `Lightmap`, and its initial shadow
+/// Inserts `extra`, `materials`, its concrete `MeshMaterial3d` / `MeshTag`, and its initial shadow
 /// classification (`Sorted` + `CastsShadow` or `NotShadowCaster`) in a single ECS command so newly spawned meshes
 /// land directly in their final table instead of migrating across empty intermediate tables on later frames.
 pub(crate) fn insert_rendered_mesh(
     entity: &mut EntityCommands,
     extra: impl Bundle,
     materials: PathMaterials,
-    lightmap: Option<bevy::pbr::Lightmap>,
     casts_shadow: bool,
 ) {
     let tag = materials.instance.map(bevy::mesh::MeshTag::with_type::<StaticInstance>);
-    let standard_lightmap = lightmap
-        .as_ref()
-        .filter(|_| matches!(materials.vanilla, Vanilla::Standard(_)))
-        .cloned();
-    let path_lightmap = lightmap.map(PathLightmap);
     macro_rules! insert_one {
         ($mat:expr) => {
-            match (tag, standard_lightmap, casts_shadow) {
-                (Some(tag), Some(lm), true) => {
-                    entity.insert((
-                        extra,
-                        materials,
-                        $mat,
-                        tag,
-                        lm,
-                        AppliedMaterial,
-                        crate::render::shadow::Sorted,
-                        crate::render::shadow::CastsShadow,
-                    ));
-                }
-                (Some(tag), Some(lm), false) => {
-                    entity.insert((
-                        extra,
-                        materials,
-                        $mat,
-                        tag,
-                        lm,
-                        AppliedMaterial,
-                        crate::render::shadow::Sorted,
-                        bevy::light::NotShadowCaster,
-                    ));
-                }
-                (Some(tag), None, true) => {
+            match (tag, casts_shadow) {
+                (Some(tag), true) => {
                     entity.insert((
                         extra,
                         materials,
@@ -388,7 +342,7 @@ pub(crate) fn insert_rendered_mesh(
                         crate::render::shadow::CastsShadow,
                     ));
                 }
-                (Some(tag), None, false) => {
+                (Some(tag), false) => {
                     entity.insert((
                         extra,
                         materials,
@@ -399,29 +353,7 @@ pub(crate) fn insert_rendered_mesh(
                         bevy::light::NotShadowCaster,
                     ));
                 }
-                (None, Some(lm), true) => {
-                    entity.insert((
-                        extra,
-                        materials,
-                        $mat,
-                        lm,
-                        AppliedMaterial,
-                        crate::render::shadow::Sorted,
-                        crate::render::shadow::CastsShadow,
-                    ));
-                }
-                (None, Some(lm), false) => {
-                    entity.insert((
-                        extra,
-                        materials,
-                        $mat,
-                        lm,
-                        AppliedMaterial,
-                        crate::render::shadow::Sorted,
-                        bevy::light::NotShadowCaster,
-                    ));
-                }
-                (None, None, true) => {
+                (None, true) => {
                     entity.insert((
                         extra,
                         materials,
@@ -431,7 +363,7 @@ pub(crate) fn insert_rendered_mesh(
                         crate::render::shadow::CastsShadow,
                     ));
                 }
-                (None, None, false) => {
+                (None, false) => {
                     entity.insert((
                         extra,
                         materials,
@@ -458,9 +390,6 @@ pub(crate) fn insert_rendered_mesh(
         Vanilla::Tree(m) => insert_one!(MeshMaterial3d(m)),
         Vanilla::Standard(m) => insert_one!(MeshMaterial3d(m)),
     }
-    if let Some(lm) = path_lightmap {
-        entity.insert(lm);
-    }
 }
 
 /// Puts each mesh's material on its entity as the `MeshMaterial3d` of its kind, as it is given or changed.
@@ -471,9 +400,7 @@ fn apply_materials(
         (
             Entity,
             Ref<PathMaterials>,
-            Option<&PathLightmap>,
             Has<AppliedMaterial>,
-            Has<bevy::pbr::Lightmap>,
             Has<MeshMaterial3d<DaoStatic>>,
             Has<MeshMaterial3d<DaoCharacter>>,
             Has<MeshMaterial3d<StandardMaterial>>,
@@ -481,20 +408,11 @@ fn apply_materials(
         Changed<PathMaterials>,
     >,
 ) {
-    for (entity, materials, lightmap, applied, has_lightmap, has_static, has_char, has_std) in &added {
+    for (entity, materials, applied, has_static, has_char, has_std) in &added {
         if materials.is_added() && applied {
             continue;
         }
         let mut entity = commands.entity(entity);
-        let standard_lightmap = match lightmap {
-            Some(PathLightmap(lightmap)) if matches!(materials.vanilla, Vanilla::Standard(_)) => Some(lightmap.clone()),
-            _ => {
-                if has_lightmap {
-                    entity.remove::<bevy::pbr::Lightmap>();
-                }
-                None
-            }
-        };
         let same_family = (has_static && matches!(materials.vanilla, Vanilla::Static(_)))
             || (has_char && matches!(materials.vanilla, Vanilla::Character(_)))
             || (has_std && matches!(materials.vanilla, Vanilla::Standard(_)));
@@ -520,17 +438,11 @@ fn apply_materials(
         let tag = materials.instance.map(bevy::mesh::MeshTag::with_type::<StaticInstance>);
         macro_rules! insert_mat {
             ($mat:expr) => {
-                match (tag, standard_lightmap) {
-                    (Some(tag), Some(lm)) => {
-                        entity.insert(($mat, tag, lm, AppliedMaterial));
-                    }
-                    (Some(tag), None) => {
+                match tag {
+                    Some(tag) => {
                         entity.insert(($mat, tag, AppliedMaterial));
                     }
-                    (None, Some(lm)) => {
-                        entity.insert(($mat, lm, AppliedMaterial));
-                    }
-                    (None, None) => {
+                    None => {
                         entity.insert(($mat, AppliedMaterial));
                     }
                 }
@@ -1046,11 +958,6 @@ mod tests {
     fn apply_materials_attaches_mesh_material_same_frame_after_update_spawn() {
         let mut app = App::new();
         app.add_plugins(RenderPathPlugin)
-            .insert_resource(Assets::<DaoStatic>::default())
-            .insert_resource(Assets::<DaoTerrain>::default())
-            .insert_resource(Assets::<DaoVista>::default())
-            .insert_resource(Assets::<DaoTree>::default())
-            .insert_resource(Assets::<DaoCharacter>::default())
             .insert_resource(Assets::<DaoSky>::default())
             .insert_resource(Assets::<DaoClouds>::default());
         let spawned = std::sync::Arc::new(std::sync::Mutex::new(None));

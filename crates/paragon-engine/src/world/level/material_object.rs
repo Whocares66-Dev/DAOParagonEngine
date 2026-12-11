@@ -497,7 +497,6 @@ impl Loader<'_> {
                 bevy::camera::visibility::NoFrustumCulling,
             ),
             materials,
-            None,
             false,
         );
         source.attach(entity, mesh)
@@ -675,6 +674,7 @@ mod resolve_material_object_tests {
         world.init_resource::<StaticInstances>();
         world.init_resource::<SceneLights>();
         world.init_resource::<crate::world::level::pictures::PictureStats>();
+        world.init_resource::<crate::world::level::loader::AreaRenderCache>();
         world.insert_resource(Install(install));
         world.insert_resource(MaterialDefinitions(definitions));
         world.insert_resource(DefaultTextures {

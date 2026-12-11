@@ -45,7 +45,7 @@ pub(crate) struct LiveMaterial {
     base: PathMaterials,
     // When a pass crosses Bevy material types (e.g. a shader with a StandardMaterial stand-in),
     // keep the previous family's handles so that private overrides resume when switching back.
-    model_mesh: Option<(Handle<Mesh>, ModelStreams)>,
+    model_mesh: Option<streams::ModelMeshState>,
     dormant: Option<Handle<Mesh>>,
     passes: Option<Vec<(Entity, Vanilla)>>,
     room: Option<(super::lights::LevelBody, Option<Entity>)>,
@@ -392,6 +392,7 @@ pub(crate) fn rebind(
     for mut stage in &mut stages {
         stage.scene.manager.set_graphics_detail(definitions.0.detail());
     }
+    assets.area_cache.clear_for_rebind();
     let mut replacements = Replacements::default();
     let mut meshes: Vec<_> = meshes.iter_mut().collect();
     meshes.sort_unstable_by_key(|(_, source, _)| Arc::as_ptr(&source.context));
@@ -431,9 +432,8 @@ pub(crate) fn rebind(
     replacements.apply(&mut assets);
 }
 
-mod streams;
-use streams::ModelStreams;
 mod passes;
+mod streams;
 pub(super) use passes::PassMesh;
 
 #[cfg(test)]

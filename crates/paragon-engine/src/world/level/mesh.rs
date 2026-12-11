@@ -26,6 +26,7 @@ impl Loader<'_> {
         };
         let xy: Vec<[f32; 2]> = places.iter().map(|p| [p[0], p[1]]).collect();
         copy.insert_attribute(Mesh::ATTRIBUTE_UV_1, xy);
+        copy.asset_usage = RenderAssetUsages::RENDER_WORLD;
         let made = self.meshes.add(copy);
         self.cache.gore_coordinates.insert(mesh.id(), made.clone());
         made
@@ -52,6 +53,7 @@ impl Loader<'_> {
                 };
             }
         }
+        copy.asset_usage = RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD;
         let made = self.meshes.add(copy);
         self.cache.two_bone.insert(mesh.id(), made.clone());
         made

@@ -31,14 +31,57 @@ pub(crate) struct VertexWrite {
 }
 
 /// The vertices written in place this frame, in the order written: a later write of a mesh lands over an earlier one.
+/// Extraction swaps main and render buffers after uploads so packed byte storage is reused across frames.
 #[derive(Resource, Default, Debug)]
-pub(crate) struct VertexWrites(pub(crate) Vec<VertexWrite>);
+pub(crate) struct VertexWrites {
+    slots: Vec<VertexWrite>,
+    len: usize,
+}
 
 impl VertexWrites {
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Pack `mesh`'s current vertex data into a pooled slot for in-place GPU upload.
+    pub(crate) fn record_in_place(&mut self, id: AssetId<Mesh>, mesh: &Mesh) {
+        if self.len == self.slots.len() {
+            self.slots.push(VertexWrite {
+                mesh: id,
+                vertex_size: 0,
+                bytes: Vec::new(),
+            });
+        }
+        let write = &mut self.slots[self.len];
+        write.mesh = id;
+        write.vertex_size = mesh.get_vertex_size();
+        write.bytes.clear();
+        write.bytes.resize(mesh.get_vertex_buffer_size(), 0);
+        mesh.write_packed_vertex_buffer_data(write.bytes.as_mut_slice().into());
+        self.len += 1;
+    }
+
+    fn drop_pending(&mut self, id: AssetId<Mesh>) {
+        let mut read = 0;
+        let mut write = 0;
+        while read < self.len {
+            if self.slots[read].mesh != id {
+                if write != read {
+                    self.slots.swap(write, read);
+                }
+                write += 1;
+            }
+            read += 1;
+        }
+        self.len = write;
+    }
+
     /// A mesh's vertex attributes set, and its indices where given. In place (the asset unchanged to Bevy, the bytes
     /// recorded for the render world) when the mesh already holds every attribute in the same format, each value list
     /// is its vertex count long, its vertex size keeps a buffer write's alignment, and the indices given are the ones
     /// it has; else through the asset's change, and Bevy allocates it anew. Returns whether it was written in place.
+    #[cfg(test)]
     pub(crate) fn write(
         &mut self,
         meshes: &mut Assets<Mesh>,
@@ -64,11 +107,7 @@ impl VertexWrites {
                 return false;
             };
             swap_attributes(mesh, attributes);
-            self.0.push(VertexWrite {
-                mesh: id,
-                vertex_size: mesh.get_vertex_size(),
-                bytes: mesh.create_packed_vertex_buffer_data(),
-            });
+            self.record_in_place(id, mesh);
             return true;
         }
         let Some(mut mesh) = meshes.get_mut(id) else {
@@ -80,7 +119,7 @@ impl VertexWrites {
         }
         // The re-extraction fills the new allocation with what the asset holds at the frame's end; an earlier write of
         // this frame would land over it.
-        self.0.retain(|w| w.mesh != id);
+        self.drop_pending(id);
         false
     }
 }
@@ -117,22 +156,23 @@ fn keeps_shape(
     attributes.iter().all(same) && indices.is_none_or(|given| mesh.indices() == Some(given))
 }
 
-/// The writes made, moved to the render world.
+/// The writes made, swapped with the render world so both sides reuse their packed byte buffers.
 fn extract_writes(mut main: ResMut<MainWorld>, mut writes: ResMut<VertexWrites>) {
     if let Some(mut made) = main.get_resource_mut::<VertexWrites>() {
-        writes.0 = std::mem::take(&mut made.0);
+        std::mem::swap(&mut *made, &mut *writes);
+        made.len = 0;
     }
 }
 
 /// The main world's writes let go at the frame's start where no render world took them.
 fn clear_writes(mut writes: ResMut<VertexWrites>) {
-    writes.0.clear();
+    writes.len = 0;
 }
 
 /// Each write over its mesh's slice of its slab, after the frame's allocations (a mesh made or changed this frame is
 /// filled by them first). A mesh not allocated, or whose slice is not the write's size, is left as it is.
 fn write_vertices(writes: Res<VertexWrites>, allocator: Res<MeshAllocator>, queue: Res<RenderQueue>) {
-    for write in &writes.0 {
+    for write in &writes.slots[..writes.len] {
         let Some(slice) = allocator.mesh_vertex_slice(&write.mesh) else {
             continue;
         };
@@ -216,7 +256,7 @@ mod tests {
             let mut meshes = world.resource_mut::<Assets<Mesh>>();
             writes.write(&mut meshes, &handle, attributes, indices)
         };
-        let made = writes.0.clone();
+        let made = writes.slots[..writes.len].to_vec();
         world.insert_resource(writes);
         let mesh = world.resource::<Assets<Mesh>>().get(&handle).unwrap().clone();
         app.update();
@@ -278,7 +318,7 @@ mod tests {
         assert!(writes.write(&mut meshes, &handle, same, None));
         let more = vec![(Mesh::ATTRIBUTE_POSITION, vec![[1.0f32, 0.0, 0.0]; 8].into())];
         assert!(!writes.write(&mut meshes, &handle, more, None));
-        assert!(writes.0.is_empty());
+        assert!(writes.is_empty());
     }
 
     /// The main world's writes do not pile up where no render world takes them.
@@ -288,8 +328,48 @@ mod tests {
         let (_, _, writes, _) = written(quad(0.0), same, None);
         assert_eq!(writes.len(), 1);
         let mut app = app();
-        app.world_mut().resource_mut::<VertexWrites>().0 = writes;
+        let len = writes.len();
+        let mut res = app.world_mut().resource_mut::<VertexWrites>();
+        res.slots = writes;
+        res.len = len;
         app.update();
-        assert!(app.world().resource::<VertexWrites>().0.is_empty());
+        assert!(app.world().resource::<VertexWrites>().is_empty());
+    }
+
+    /// Double-buffered extraction swaps main and render storage so packed vertex buffers are reused across frames.
+    #[test]
+    fn in_place_uploads_reuse_storage_across_extractions() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut main = MainWorld::default();
+        main.init_resource::<VertexWrites>();
+        let mut render = World::new();
+        render.init_resource::<VertexWrites>();
+        render.insert_resource(main);
+        let id = AssetId::default();
+        let mut mesh = quad(0.0);
+        let mut first_buffer = None;
+
+        for frame in 0..3 {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[frame as f32, 0.0, 0.0]; 4]);
+            render
+                .resource_mut::<MainWorld>()
+                .resource_mut::<VertexWrites>()
+                .record_in_place(id, &mesh);
+            render.run_system_once(extract_writes).unwrap();
+
+            let writes = render.resource::<VertexWrites>();
+            assert_eq!(writes.len, 1);
+            assert_eq!(writes.slots[0].bytes, mesh.create_packed_vertex_buffer_data());
+            let buffer = writes.slots[0].bytes.as_ptr();
+            match first_buffer {
+                None => first_buffer = Some(buffer),
+                Some(first) if frame == 2 => assert_eq!(buffer, first),
+                _ => {}
+            }
+        }
+
+        render.run_system_once(extract_writes).unwrap();
+        assert!(render.resource::<VertexWrites>().is_empty());
     }
 }

@@ -68,7 +68,6 @@ pub(super) struct Kept {
     moves: Vec<Call>,
     event_targets: Vec<std::ops::Range<usize>>,
     targets: Vec<usize>,
-    resized: Vec<(AssetId<Image>, (u32, u32))>,
     /// Whether the current `GameMode::Loading` session started as an area transition, in which case the 7 HUD Ruffle
     /// players are hidden rather than closed and rebuilt (DAOLib `src/perf/fastload/Hud.cpp`).
     hud_kept_across_transition: bool,
@@ -256,10 +255,10 @@ fn drive_movies(
     let popup = tree.lock().popup;
     let popup_layer = paragon_core::gui::full_screen::Screen::PopupLayer.movie();
     let front = if popup {
-        movies.0.iter().position(|m| m.name == popup_layer)
+        movies.list.iter().position(|m| m.name == popup_layer)
     } else {
         let t = tree.lock();
-        movies.0.iter().rposition(|m| {
+        movies.list.iter().rposition(|m| {
             let is_hud = HUD.contains(&m.name.as_str()) || m.mod_movie.is_some();
             let open = mod_movie_open(m).unwrap_or_else(|| t.screen_open(&m.name));
             !is_hud && m.name != popup_layer && open
@@ -273,7 +272,7 @@ fn drive_movies(
     let keys_to = keep.pointer.front();
     let infos = &mut keep.infos;
     infos.clear();
-    infos.extend(movies.0.iter().map(|m| MovieInfo {
+    infos.extend(movies.list.iter().map(|m| MovieInfo {
         flags: pointer::scene_flags(&m.name),
         state: if m.finished {
             pointer::STATE_FINISHED
@@ -291,7 +290,7 @@ fn drive_movies(
         with_view.clear();
         {
             let t = tree.lock();
-            with_view.extend(movies.0.iter().map(|m| {
+            with_view.extend(movies.list.iter().map(|m| {
                 let open = if let Some(mod_open) = mod_movie_open(m) {
                     mod_open
                 } else {
@@ -302,8 +301,21 @@ fn drive_movies(
             }));
         }
         // The view's HitTest (CALL at 0x00515621): the bridge's `daoHit` is the visible-shapes kind.
+        // Cache per movie when cursor `at` is unchanged and `!gui.needs_render()`.
         paragon_core::gui::system::movies_under_point(at, with_view, under, |i, (x, y), _kind| {
-            movies.0[i].gui.as_mut().is_some_and(|g| g.hit_test(x, y))
+            let movie = &mut movies.list[i];
+            let Some(gui) = movie.gui.as_mut() else {
+                return false;
+            };
+            if let Some((cached_at, cached_hit)) = movie.last_hit
+                && cached_at == at
+                && !gui.needs_render()
+            {
+                return cached_hit;
+            }
+            let hit = gui.hit_test(x, y);
+            movie.last_hit = Some((at, hit));
+            hit
         });
     }
     // `Input::IsDown` of the three mouse inputs (0x36 left, 0x37 middle, 0x38 right).
@@ -317,7 +329,7 @@ fn drive_movies(
     if tree.lock().drag.active {
         dragging.extend(
             movies
-                .0
+                .list
                 .iter()
                 .enumerate()
                 .filter(|(_, m)| m.name == "tooltips")
@@ -326,7 +338,7 @@ fn drive_movies(
     }
     let moves = &mut keep.moves;
     keep.pointer.moves(at, under, infos, buttons, dragging, moves);
-    for (i, m) in movies.0.iter_mut().enumerate() {
+    for (i, m) in movies.list.iter_mut().enumerate() {
         m.over = keep.pointer.hits.contains(&i);
     }
     // Snapshot button targets before stepping any movie. Closing a movie later can change the pointer's lists.
@@ -350,7 +362,7 @@ fn drive_movies(
         let mut t = tree.lock();
         if t.drag.beginning || t.drag.ending {
             let front = movies
-                .0
+                .list
                 .iter()
                 .rfind(|m| m.gui.is_some() && m.over)
                 .map(|m| m.name.clone());
@@ -369,15 +381,13 @@ fn drive_movies(
             up && !t.loading_map,
         )
     };
-    let resized = &mut keep.resized;
-    resized.clear();
     let mod_invokes = scaleform
         .as_ref()
         .map_or_default(paragon_plugin::gui::ModScaleform::drain_invokes);
     // From here to the end of the movies' step the world is theirs to answer with.
     let lending = Lending::new(&lend, world, &mut keep.spare);
     let stepped = 'step: {
-        for (i, movie) in movies.0.iter_mut().enumerate() {
+        for (i, movie) in movies.list.iter_mut().enumerate() {
             let mod_visible = mod_movie_open(movie);
             match movie.scene(
                 &closed,
@@ -491,7 +501,7 @@ fn drive_movies(
                 gui.resize_with_scale(view, ui_scale_factor);
                 movie.size = view;
                 movie.scale = ui_scale_factor;
-                resized.push((movie.image.id(), view));
+                movie.last_hit = None;
                 gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
             }
             if !movie.started {
@@ -514,6 +524,12 @@ fn drive_movies(
                 }
                 gui.invoke("_root", "StartSceneFromGame", &[]);
                 gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+                // Strip the dead online Log In widget from the start menu and DLC manager (no BioWare servers exist).
+                if movie.name == "startmenu2" {
+                    gui.set_variable("LoginWidgetContainer_mc._visible", ExternalValue::Bool(false));
+                } else if movie.name == "prccontentmanager" {
+                    gui.set_variable("LoginWidget_mc._visible", ExternalValue::Bool(false));
+                }
                 // Load any mod child SWFs configured via `ModScaleform::load_into` into `_root.<clip_name>`.
                 if let Some(sf) = &scaleform {
                     for (idx, child) in sf.child_loads_for(&movie.name).into_iter().enumerate() {
@@ -564,6 +580,8 @@ fn drive_movies(
                 &tree,
                 &mut keep.map_batch,
                 suppress_pause_indicator,
+                &mut movie.pause_indicator_visible,
+                &mut movie.map_fog_applied,
             );
             // The engine's calls into this movie (`InvokeCallbackMessage`, the message box's buttons, a screen's show).
             {
@@ -700,18 +718,7 @@ fn drive_movies(
     drop(lending);
     ime_messages.clear();
     world.resource_mut::<GuiTaken>().set_if_neq(taken);
-    if !resized.is_empty() {
-        let mut images = world.resource_mut::<Assets<Image>>();
-        for (image, view) in resized.drain(..) {
-            if images
-                .get(image)
-                .is_some_and(|current| (current.width(), current.height()) != view)
-                && let Some(mut image) = images.get_mut(image)
-            {
-                *image = blank_image(view);
-            }
-        }
-    }
+    sync_movie_textures(world, movies, &shared, view, loading_cover);
     if stepped {
         updates::publish(
             world,
@@ -725,6 +732,60 @@ fn drive_movies(
                 talk_asked,
             },
         );
+    }
+}
+
+/// Lazily allocates a full-window copy-target `Image` only for movies that are actively rendered via UI nodes
+/// (`!frame.on && gui.is_some() && !hid`), resizing when `view` changes, and releases every other movie's `Image`
+/// back to the shared 1×1 transparent placeholder (freeing VRAM).
+fn sync_movie_textures(world: &mut World, movies: &mut Movies, shared: &Shared, view: (u32, u32), loading_cover: bool) {
+    let over = shared.0.layers.is_on();
+    let placeholder = {
+        let mut images = world.resource_mut::<Assets<Image>>();
+        movies.placeholder(&mut images)
+    };
+    let mut frames = shared.0.frames.lock().unwrap();
+    for (i, movie) in movies.list.iter_mut().enumerate() {
+        let want_texture = !over && movie.gui.is_some() && !movie.hid;
+        if want_texture {
+            let needs_alloc = movie.image.as_ref().is_none_or(|handle| {
+                world
+                    .resource::<Assets<Image>>()
+                    .get(handle)
+                    .is_none_or(|img| (img.width(), img.height()) != view)
+            });
+            if needs_alloc {
+                let old = movie.image.take();
+                let new_handle = {
+                    let mut images = world.resource_mut::<Assets<Image>>();
+                    if let Some(old_handle) = old {
+                        images.remove(old_handle.id());
+                    }
+                    images.add(blank_image(view))
+                };
+                if let Some(mut node) = world.get_mut::<ImageNode>(movie.node) {
+                    node.image = new_handle.clone();
+                }
+                movie.image = Some(new_handle);
+            }
+            let visible_in_frame = !loading_cover || pointer::scene_flags(&movie.name) & pointer::FLAG_LOADING != 0;
+            if visible_in_frame
+                && let Some(handle) = &movie.image
+                && let Some(gui) = movie.gui.as_mut()
+                && let Some(slot) = frames.get_mut(i)
+                && slot.as_ref().is_none_or(|(_, id)| *id != handle.id())
+            {
+                *slot = gui.texture().map(|texture| (texture, handle.id()));
+            }
+        } else if let Some(old_handle) = movie.image.take() {
+            if let Some(mut node) = world.get_mut::<ImageNode>(movie.node) {
+                node.image = placeholder.clone();
+            }
+            world.resource_mut::<Assets<Image>>().remove(old_handle.id());
+            if let Some(slot) = frames.get_mut(i) {
+                *slot = None;
+            }
+        }
     }
 }
 

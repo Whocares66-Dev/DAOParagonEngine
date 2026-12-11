@@ -7,10 +7,11 @@ use crate::game::commands::Location;
 use crate::game::effects::EffectData;
 use crate::scripting::events::EventData;
 use crate::world::World;
+use crate::world::state::engine_structures::EngineData;
 use std::borrow::Borrow;
-use std::collections::HashMap;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hash;
+use std::sync::Arc;
 
 /// What an object's script works with (`CCObject`'s): the script its events go to, its local variables, the event types
 /// switched off for it and the event it is handling now. A component of the object's entity beside its
@@ -26,12 +27,39 @@ pub struct ScriptState {
     pub locals: Locals,
     /// The event types its script is not sent (EnablevEvent): `CCObject` +0x28C ([`World::set_event_enabled`]).
     pub disabled_events: HashSet<i32>,
+    /// Objects listening to this object's events, by event type in registration order (`CCObject` +0x298,
+    /// `FindEventEntry` 0x00697350): registering twice keeps both entries so the listener hears twice.
+    pub event_listeners: BTreeMap<i32, Vec<u32>>,
     /// The event its script is handling now (`CCObject +0x2A8`, `currentScriptEvent`, which `GetCurrentEvent`
     /// 0x00658210 reads for the object running the script; an area's is +0x3C4, the module's +0x390):
     /// `DeliverEventScript` (0x006985F0) sets it before the script runs (0x00698669) and puts back what it was after
-    /// (0x00698828), so a script run on another object reads that object's own, none outside a delivery. Set by
-    /// [`run_event`](crate::scripting::events::run_event).
-    pub current_event: Option<EventData>,
+    /// (0x00698828), so a script run on another object reads that object's own, none outside a delivery. Stored as a
+    /// shared `Arc<EngineData>` so `GetCurrentEvent` clones only the handle while copy-on-write (`Arc::make_mut`)
+    /// preserves value semantics on mutation. Set by [`run_event`](crate::scripting::events::run_event).
+    pub current_event: Option<Arc<EngineData>>,
+}
+
+impl ScriptState {
+    /// The event this object's script is currently handling, if any.
+    pub fn current_event_ref(&self) -> Option<&EventData> {
+        match self.current_event.as_deref() {
+            Some(EngineData::Event(data)) => Some(data),
+            _ => None,
+        }
+    }
+
+    /// Mutable access to this object's current event via copy-on-write if shared with a VM handle.
+    pub fn current_event_mut(&mut self) -> Option<&mut EventData> {
+        match self.current_event.as_mut().map(Arc::make_mut) {
+            Some(EngineData::Event(data)) => Some(data),
+            _ => None,
+        }
+    }
+
+    /// Replaces this object's current event, returning the previous handle to restore after the run.
+    pub fn replace_current_event(&mut self, event: EventData) -> Option<Arc<EngineData>> {
+        self.current_event.replace(Arc::new(EngineData::Event(event)))
+    }
 }
 
 impl World {

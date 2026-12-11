@@ -6,8 +6,95 @@ use paragon_core::gui::panels::item_list::{self, ItemFilter, NewlyAcquiredShown}
 use paragon_core::gui::system::handle_message_show_container_gui_message;
 use paragon_core::gui::tree::{ContainerView, ItemView, Tree};
 use paragon_data::item_views::{ItemCache, item_view};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::sync::LazyLock;
 
+/// Fingerprints of the last built item lists so idle frames while Inventory, Store, Container, or Upgrade screens
+/// are open skip per-frame `ItemView` construction, grouping, and sorting.
+#[derive(Default)]
+pub(super) struct InventoryCache {
+    last_container: Option<u32>,
+    talks_generation: u64,
+    backpack: Option<u64>,
+    plot: Option<u64>,
+    store: Option<(u32, u64)>,
+    container: Option<(u32, u64)>,
+    upgrade: Option<u64>,
+}
+
+impl InventoryCache {
+    pub(super) fn invalidate_localized(&mut self) {
+        self.talks_generation = self.talks_generation.wrapping_add(1);
+        self.backpack = None;
+        self.plot = None;
+        self.store = None;
+        self.container = None;
+        self.upgrade = None;
+    }
+}
+
+fn hash_item_state(w: &paragon_core::world::World, id: u32, hasher: &mut DefaultHasher) {
+    id.hash(hasher);
+    let (Some(o), Some(d)) = (w.get(id), w.item(id)) else {
+        0u8.hash(hasher);
+        return;
+    };
+    1u8.hash(hasher);
+    o.tag.hash(hasher);
+    o.resref.hash(hasher);
+    d.base_item.hash(hasher);
+    d.variation.hash(hasher);
+    d.sub_group.hash(hasher);
+    d.material.hash(hasher);
+    d.material_progress.hash(hasher);
+    d.stack.hash(hasher);
+    d.value.hash(hasher);
+    d.unique.hash(hasher);
+    d.damaged.hash(hasher);
+    d.plot.hash(hasher);
+    d.store_mark.flag().hash(hasher);
+    d.newly_acquired.hash(hasher);
+    d.indestructible.hash(hasher);
+    d.made.hash(hasher);
+    d.ability.hash(hasher);
+    d.irremovable.hash(hasher);
+    d.props.stacking_group.to_bits().hash(hasher);
+    d.props.crafting_recipe.hash(hasher);
+    d.props.infinite.hash(hasher);
+    d.props.properties.hash(hasher);
+    d.props.powers.hash(hasher);
+    d.runes.len().hash(hasher);
+    for &rune in &d.runes {
+        hash_item_state(w, rune, hasher);
+    }
+}
+
+fn list_fingerprint(
+    w: &paragon_core::world::World,
+    ids: impl IntoIterator<Item = u32>,
+    hero: u32,
+    category: i32,
+    sort: i32,
+    recipes: &[i32],
+    talks_generation: u64,
+) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    hero.hash(&mut hasher);
+    category.hash(&mut hasher);
+    sort.hash(&mut hasher);
+    recipes.hash(&mut hasher);
+    talks_generation.hash(&mut hasher);
+    let mut count = 0usize;
+    for id in ids {
+        count += 1;
+        hash_item_state(w, id, &mut hasher);
+    }
+    count.hash(&mut hasher);
+    hasher.finish()
+}
+
+#[expect(clippy::too_many_arguments, reason = "tree refresh sub-pass state")]
 pub(super) fn refresh(
     tree: &mut Tree,
     w: &paragon_core::world::World,
@@ -15,11 +102,14 @@ pub(super) fn refresh(
     talks: &Talks,
     text: &mut TalkStrings,
     item_names: &mut ItemCache,
-    last_container: &mut Option<u32>,
+    cache: &mut InventoryCache,
     fake: bool,
 ) {
     let mut view = |id| item_view(w, install, talks, item_names, id);
-    refresh_container(tree, w, text, &mut view, fake);
+    let hero = tree.hero;
+    let recipes = w.party_recipes();
+    let talks_gen = cache.talks_generation;
+    refresh_container(tree, w, text, &mut view, &mut cache.container, hero, talks_gen, fake);
 
     // Party.BackpackSize and BackpackMaxSize (0x0063AEA8, 0x0063AF2B) exclude the plot and copper locations.
     tree.backpack = (
@@ -28,33 +118,53 @@ pub(super) fn refresh(
     );
     let inventory_up = tree.container.is_some() || tree.full_screens.base() == Screen::Inventory;
     if fake {
+        cache.backpack = None;
         if tree.backpack_items != *FAKE_BACKPACK {
             tree.backpack_items.clone_from(&FAKE_BACKPACK);
         }
     } else if inventory_up || tree.full_screens.base() == Screen::Store {
-        // The inventory and store's backpack views use the backpack location alone (0x00731330, 0x007296B0).
-        refresh_list(
-            &mut tree.backpack_items,
+        let sig = list_fingerprint(
+            w,
             w.party_backpack(),
-            &mut view,
-            ItemFilter::from_key(tree.category),
-            w.party_recipes(),
+            hero,
+            tree.category,
             tree.sort,
+            recipes,
+            talks_gen,
         );
+        if cache.backpack != Some(sig) {
+            // The inventory and store's backpack views use the backpack location alone (0x00731330, 0x007296B0).
+            refresh_list(
+                &mut tree.backpack_items,
+                w.party_backpack(),
+                &mut view,
+                ItemFilter::from_key(tree.category),
+                recipes,
+                tree.sort,
+            );
+            cache.backpack = Some(sig);
+        }
     } else {
+        cache.backpack = None;
         tree.backpack_items.clear();
     }
     // The inventory's plot location (0x007313A2) has no tab filter and keeps its constructor's sort.
     if inventory_up && !fake {
-        refresh_list(
-            &mut tree.plot_items,
-            w.party_plot_items(),
-            &mut view,
-            ItemFilter::All,
-            w.party_recipes(),
-            paragon_core::gui::panels::item_order::SORT_BY_TYPE,
-        );
+        let sort = paragon_core::gui::panels::item_order::SORT_BY_TYPE;
+        let sig = list_fingerprint(w, w.party_plot_items(), hero, 0, sort, recipes, talks_gen);
+        if cache.plot != Some(sig) {
+            refresh_list(
+                &mut tree.plot_items,
+                w.party_plot_items(),
+                &mut view,
+                ItemFilter::All,
+                recipes,
+                sort,
+            );
+            cache.plot = Some(sig);
+        }
     } else {
+        cache.plot = None;
         tree.plot_items.clear();
     }
 
@@ -68,33 +178,65 @@ pub(super) fn refresh(
         replace_text(&mut shown.name, text.resolve(&object.name));
         shown.markup = markup;
         shown.markdown = markdown;
-        refresh_list(
-            &mut shown.items,
+        let sig = list_fingerprint(
+            w,
             w.backpack(store).iter().copied(),
-            &mut view,
-            ItemFilter::from_key(tree.category),
-            w.party_recipes(),
+            hero,
+            tree.category,
             0,
+            recipes,
+            talks_gen,
         );
+        if cache.store != Some((store, sig)) {
+            refresh_list(
+                &mut shown.items,
+                w.backpack(store).iter().copied(),
+                &mut view,
+                ItemFilter::from_key(tree.category),
+                recipes,
+                0,
+            );
+            cache.store = Some((store, sig));
+        }
     } else {
+        cache.store = None;
         tree.store = None;
     }
 
     // GUIItemUpgrade::OnShow (0x00730280) fills the backpack and the pool's inactive weapon sets in their own order.
     // Close (0x00730440) empties both lists.
     if tree.up(Screen::ItemUpgrade) {
-        let upgrade = tree.upgrade.get_or_insert_with(Default::default);
-        upgrade.backpack.clear();
-        upgrade
-            .backpack
-            .extend(w.backpack(w.party()).iter().copied().filter_map(&mut view));
-        upgrade.inactive.clear();
-        upgrade.inactive.extend(
-            paragon_core::gui::panels::upgrade::gui_item_upgrade_on_show(w)
-                .into_iter()
-                .filter_map(|(item, owner)| Some((view(item)?, owner))),
-        );
+        let inactive_ids = paragon_core::gui::panels::upgrade::gui_item_upgrade_on_show(w);
+        let mut hasher = DefaultHasher::new();
+        hero.hash(&mut hasher);
+        talks_gen.hash(&mut hasher);
+        let party_items = w.backpack(w.party());
+        party_items.len().hash(&mut hasher);
+        for &item in party_items {
+            hash_item_state(w, item, &mut hasher);
+        }
+        inactive_ids.len().hash(&mut hasher);
+        for &(item, owner) in &inactive_ids {
+            owner.hash(&mut hasher);
+            hash_item_state(w, item, &mut hasher);
+        }
+        let sig = hasher.finish();
+        if cache.upgrade != Some(sig) || tree.upgrade.is_none() {
+            let upgrade = tree.upgrade.get_or_insert_with(Default::default);
+            upgrade.backpack.clear();
+            upgrade
+                .backpack
+                .extend(party_items.iter().copied().filter_map(&mut view));
+            upgrade.inactive.clear();
+            upgrade.inactive.extend(
+                inactive_ids
+                    .into_iter()
+                    .filter_map(|(item, owner)| Some((view(item)?, owner))),
+            );
+            cache.upgrade = Some(sig);
+        }
     } else {
+        cache.upgrade = None;
         tree.upgrade = None;
     }
     tree.money = if fake {
@@ -103,7 +245,7 @@ pub(super) fn refresh(
         w.holdings(w.party()).map_or(0, |p| p.purse.money)
     };
     if let Some(c) = &tree.container
-        && *last_container != Some(c.id)
+        && cache.last_container != Some(c.id)
     {
         info!(
             "gui: loot panel: {} {:?}, {} items, {} in the backpack",
@@ -113,18 +255,23 @@ pub(super) fn refresh(
             tree.backpack_items.len()
         );
     }
-    *last_container = tree.container.as_ref().map(|c| c.id);
+    cache.last_container = tree.container.as_ref().map(|c| c.id);
 }
 
+#[expect(clippy::too_many_arguments, reason = "container view refresh parameters")]
 fn refresh_container(
     tree: &mut Tree,
     w: &paragon_core::world::World,
     text: &mut TalkStrings,
     view: &mut impl FnMut(u32) -> Option<ItemView>,
+    cached: &mut Option<(u32, u64)>,
+    hero: u32,
+    talks_generation: u64,
     fake: bool,
 ) {
     // The loot panel's container and its canAdd: what OpenInventory opened, while it is still there.
     let Some((id, can_add)) = handle_message_show_container_gui_message(w) else {
+        *cached = None;
         if fake {
             if tree.container.as_ref() != Some(&*FAKE_CONTAINER) {
                 tree.container = Some(FAKE_CONTAINER.clone());
@@ -135,6 +282,28 @@ fn refresh_container(
         return;
     };
 
+    let recipes = w.party_recipes();
+    let sig = list_fingerprint(
+        w,
+        w.backpack(id).iter().copied(),
+        hero,
+        i32::from(can_add),
+        0,
+        recipes,
+        talks_generation,
+    );
+    if *cached == Some((id, sig))
+        && let Some(shown) = tree.container.as_mut()
+        && shown.id == id
+    {
+        shown.can_add = can_add;
+        if let Some(object) = w.get(id) {
+            replace_text(&mut shown.tag, &object.tag);
+            replace_text(&mut shown.name, text.resolve(&object.name));
+        }
+        return;
+    }
+
     let mut held = tree
         .container
         .as_mut()
@@ -142,7 +311,7 @@ fn refresh_container(
     held.clear();
     held.extend(w.backpack(id).iter().copied().filter_map(view));
     // ContainerHasPlotItems is set at GUIInventory::OnShow (0x00731280) and kept while the same container stays up.
-    let has_plot_items = item_list::gui_inventory_on_show(tree.container.as_ref(), id, &held, w.party_recipes(), false);
+    let has_plot_items = item_list::gui_inventory_on_show(tree.container.as_ref(), id, &held, recipes, false);
     let shown = tree.container.get_or_insert_with(ContainerView::default);
     shown.id = id;
     shown.can_add = can_add;
@@ -155,7 +324,8 @@ fn refresh_container(
         shown.name.clear();
     }
     // ContainerView is a FilteredGroupedItemView (+0x21C), with its own location's sort 0 and no tab filter.
-    shown.items = item_list::refresh(held, ItemFilter::All, w.party_recipes(), 0, false);
+    shown.items = item_list::refresh(held, ItemFilter::All, recipes, 0, false);
+    *cached = Some((id, sig));
 }
 
 fn refresh_list(

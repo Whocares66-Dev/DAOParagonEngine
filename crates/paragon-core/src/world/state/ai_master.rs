@@ -18,6 +18,7 @@ pub use save::{ReadEvent, ReadScriptEvent, WrittenEvent};
 /// What one turn of the drain took from the queue's front ([`World::next_due_event`]; `AIMaster::ProcessEvent`
 /// 0x0064A8C0 hands each event to its target's handler, slot +0xC8).
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)] // Returned immediately on the stack and never stored in a collection.
 pub enum Due {
     /// An engine event its handler has taken already, with no script: a destroy (0xB, `CCObject::EventHandler`
     /// 0x00698A50), a creature's event 0x18.
@@ -27,7 +28,7 @@ pub enum Due {
     /// (`Functions::area_of_effect_destroy_event`).
     AreaOfEffectDestroy(u32),
     /// An event for the object's script, with the object it is delivered to.
-    Script(u32, Box<Queued>),
+    Script(u32, Queued),
 }
 
 /// The engine's event id 24 (`SavegameEventID`; `CMP EAX, 0x18` at 0x006A2630 in `CCCreature::EventHandler`,
@@ -67,7 +68,7 @@ impl World {
     /// 0x006A25CC, taken at 0x006A25D4), which calls the net layer's slot 0x40 with it (`CNetLayer::RemovePlayer`,
     /// which returns at once with no session; the call at 0x006A25D6) and runs no script, so it changes nothing a
     /// single-player game holds. 16 (0x10) is the item's: `CCItem::EventHandler` (0x00753B10, `param_1 == 0x10` at its
-    /// head) uses one of its stack up, or destroys it below 2 ([`World::stack_uses_due`]); the creature's handler
+    /// head) uses one of its stack up, or destroys it below 2 ([`World::next_due_event`]); the creature's handler
     /// passes 16 on (0x006A2633 is taken) and `CCObject::EventHandler` ends without a case for it, so for any other
     /// target it comes to nothing. Those are put back as nothing.
     ///
@@ -87,7 +88,7 @@ impl World {
     /// `caller` is the event's caller (`CAIEvent` +0x14, the save's `caller`), which the next save writes again. Every
     /// id but the destroy (0xB) included, goes into the queue, as the list read back is ([`World::queue_restored`],
     /// which `GameModeLoading::UpdateGameLoad` calls at 0x006C820E), marked [`EventData::plain`]: it is never handed to
-    /// a script, and is freed when due ([`World::stack_uses_due`]).
+    /// a script, and is handled in queue order when due ([`World::next_due_event`]).
     pub fn restore_plain_event(&mut self, id: i32, caller: u32, target: u32, at: i64) -> bool {
         if !SAVED_PLAIN_EVENTS.contains(&id) {
             return false; // CAIEvent::ReadFromSave, the switch at 0x0079C0F0: deleted at 0x0064ABBF
@@ -104,35 +105,6 @@ impl World {
             },
         );
         true
-    }
-
-    /// The plain events due by now, taken off the queue in its order (`AIMaster::ProcessEvent` 0x0064A8C0 delivers and
-    /// frees each): the 0x10 ones are `CCItem::EventHandler`'s (0x00753B10): an item that is in the world loses one of
-    /// its stack ([`consume_one`](crate::game::items::inventory::consume_one), the stack set through the slot 0x1CC,
-    /// 0x00752BA0), or, below 2, is taken from its holder and its destroy queued (slot 0x198 with 0, 0x00752C90). A
-    /// target that is not there is dropped, as `AIMaster::ProcessEvent` drops an event no object answers (0x0064A9B5),
-    /// and one that is not an item gets the base handler's nothing. The others do nothing here (see
-    /// [`World::restore_plain_event`]). The event 0x1D ([`NAMED_SCRIPT_EVENT`]) is not one of them: it runs a script,
-    /// so it stays for the drain.
-    pub fn stack_uses_due(&mut self) {
-        let now = self.world_ms();
-        // Remove the whole batch before consuming any stacks. Consumption can queue more events.
-        let uses: Vec<_> = self
-            .event_queue_mut()
-            .0
-            .extract_if(.., |(_, q, _, off)| {
-                q.event
-                    .plain
-                    .is_some_and(|id| !matches!(id, LOCATION_EVENT | destroy::DESTROY_EVENT | NAMED_SCRIPT_EVENT))
-                    && (off.is_some() || q.at <= now)
-            })
-            .filter_map(|(target, q, ..)| (q.event.kind == 0x10).then_some(target))
-            .collect();
-        for target in uses {
-            if self.get(target).is_some_and(|o| o.kind == ObjectType::Item) {
-                self.with_installed_tables(|f| crate::game::items::inventory::consume_one(f, target));
-            }
-        }
     }
 
     /// A save's engine event 24 read back (`SavegameEventID` 24, a script event's record, SCE1, read by 0x0079C000;
@@ -304,7 +276,7 @@ impl World {
     pub(crate) fn take_last_queued(&mut self, to: u32, kind: i32) -> Option<Queued> {
         let i = self.event_queue().0.iter().rposition(|(t, ..)| *t == to)?;
         (self.event_queue().0[i].1.event.plain.is_none() && self.event_queue().0[i].1.event.kind == kind)
-            .then(|| self.event_queue_mut().0.remove(i).1)
+            .then(|| self.event_queue_mut().0.remove(i).unwrap().1)
     }
 
     /// `AIMaster::AddEventDeltaTime` (0x0064ACE0) with its delay as the exe takes it, whole days and milliseconds
@@ -436,7 +408,7 @@ impl World {
     /// the exe's do. Its caller is the event's creator; [`World::load`] gives the record's own.
     pub fn queue_restored(&mut self, to: u32, queued: Queued) {
         let caller = queued.event.creator;
-        self.event_queue_mut().0.push((to, queued, caller, None)); // AIEventList::PushBack, CALL 0x0064ABD9
+        self.event_queue_mut().0.push_back((to, queued, caller, None)); // AIEventList::PushBack, CALL 0x0064ABD9
     }
 
     /// Whether an event of this kind waits in the queue (a load ends its game mode when its last event has run).
@@ -453,7 +425,7 @@ impl World {
     #[cfg(test)]
     pub(crate) fn destroy_due(&mut self) {
         let now = self.world_ms();
-        let (due, kept): (Vec<_>, Vec<_>) =
+        let (due, kept): (std::collections::VecDeque<_>, std::collections::VecDeque<_>) =
             std::mem::take(&mut self.event_queue_mut().0)
                 .into_iter()
                 .partition(|(to, q, ..)| {
@@ -487,7 +459,7 @@ impl World {
                         crate::game::combat::aoe::area_of_effect_destroy_event(f, aoe);
                     });
                 }
-                Due::Script(to, queued) => return Some((to, *queued)),
+                Due::Script(to, queued) => return Some((to, queued)),
             }
         }
     }
@@ -495,19 +467,21 @@ impl World {
     /// One turn of the drain's loop in `AIMaster::UpdateState` (0x0064AE30): while an event is pending (`EventPending`
     /// 0x0064A850, [`Self::is_front_event_due`]) the front is popped (`PopEvent` 0x0064A8A0, the call at 0x0064AEC4)
     /// and delivered (`AIMaster::ProcessEvent` 0x0064A8C0, the call at 0x0064AED4), whatever its kind: a destroy (0xB)
-    /// is an event at its place in the list as any other, so the events queued to an object ahead of its destroy reach
-    /// it first, and each event taken is one the budget's test stood before. None when none is due.
+    /// or a plain item stack use (0x10) is an event at its place in the list as any other, so events ahead of it reach
+    /// their targets first, held worlds pause it, and each event taken is one the budget's test stood before. None when
+    /// none is due.
     ///
     /// The engine events whose handler needs nothing of the caller are delivered here and answered as [`Due::Handled`]:
-    /// the destroy of any object but an area of effect ([`destroy::deliver`]) and a creature's event 0x18
-    /// ([`Self::handle_location_event`]). The rest are the caller's to deliver.
+    /// the destroy of any object but an area of effect ([`destroy::deliver`]), a creature's event 0x18
+    /// ([`Self::handle_location_event`]), an item's stack use 0x10
+    /// ([`consume_one`](crate::game::items::inventory::consume_one)), and no-op saved plain events. The rest are the
+    /// caller's to deliver.
     pub fn next_due_event(&mut self) -> Option<Due> {
-        self.stack_uses_due();
         let Some(at) = self.is_front_event_due() else {
             self.load_step_pause(None); // GameModeLoading::Update's AreaLoadSteps, CALL 0x006C9705
             return None;
         };
-        let (to, queued, ..) = self.event_queue_mut().0.remove(at);
+        let (to, queued, ..) = self.event_queue_mut().0.remove(at)?;
         Some(match queued.event.plain {
             // An engine event is the creature handler's own and runs no script, in the queue's order (0x006A2633).
             Some(LOCATION_EVENT) => {
@@ -522,9 +496,16 @@ impl World {
                     Due::Handled
                 }
             }
-            _ => {
+            Some(NAMED_SCRIPT_EVENT) | None => {
                 self.load_step_pause(Some(queued.event.kind)); // AreaLoadSteps, CALL 0x006C9705
-                Due::Script(to, Box::new(queued))
+                Due::Script(to, queued)
+            }
+            // Restored plain events (0x10 item stack use and saved no-ops 6, 7, 12, 13, 27) are handled in queue order.
+            Some(id) => {
+                if id == 0x10 && self.get(to).is_some_and(|o| o.kind == ObjectType::Item) {
+                    self.with_installed_tables(|f| crate::game::items::inventory::consume_one(f, to));
+                }
+                Due::Handled
             }
         })
     }
@@ -553,23 +534,46 @@ impl World {
 mod tests {
     use super::*;
 
+    /// Plain/0x10 engine events stay in queue order behind earlier events and wait while the world is held,
+    /// rather than jumping ahead of the queue's front.
     #[test]
-    fn stack_use_sweep_keeps_the_queue_allocation_and_remaining_order() {
+    fn plain_events_respect_queue_order_and_world_held() {
         let mut world = World::default();
         let to = world.module();
+        let item = world.add(ObjectType::Item, "potion", "", OBJECT_INVALID, Vec3::ZERO);
+        world.insert_part(
+            item,
+            crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
+                stack: 3,
+                ..Default::default()
+            }),
+        );
         let now = world.world_ms();
-        world.add_event_now(to, EventData::new(100));
-        assert!(world.restore_plain_event(6, to, to, now));
-        world.add_event_now(to, EventData::new(101));
-        assert!(world.restore_plain_event(0x10, to, to, now + 1));
 
-        let allocation = world.event_queue().0.as_ptr();
-        for _ in 0..2 {
-            world.stack_uses_due();
-            let queue = &world.event_queue().0;
-            assert_eq!(queue.as_ptr(), allocation);
-            let kinds: Vec<_> = queue.iter().map(|(_, queued, ..)| queued.event.kind).collect();
-            assert_eq!(kinds, [100, 101, 0x10]);
-        }
+        // Script event 100 due now, followed by a plain 0x10 item stack-use due now, followed by script event 101.
+        world.add_event_now(to, EventData::new(100));
+        assert!(world.restore_plain_event(0x10, to, item, now));
+        world.add_event_now(to, EventData::new(101));
+
+        // While the world is held, nothing pops — not even the plain 0x10 event.
+        world.set_held(true);
+        assert!(world.next_due_event().is_none());
+        assert_eq!(world.item(item).unwrap().stack, 3);
+        assert_eq!(world.queue_len(), 3);
+
+        // Once unheld, events pop in strict front-of-queue order: 100 -> 0x10 (consumes 1 stack) -> 101.
+        world.set_held(false);
+        assert!(matches!(
+            world.next_due_event(),
+            Some(Due::Script(t, q)) if t == to && q.event.kind == 100
+        ));
+        assert_eq!(world.item(item).unwrap().stack, 3, "0x10 must not jump ahead of 100");
+        assert!(matches!(world.next_due_event(), Some(Due::Handled)));
+        assert_eq!(world.item(item).unwrap().stack, 2, "0x10 runs at its own turn");
+        assert!(matches!(
+            world.next_due_event(),
+            Some(Due::Script(t, q)) if t == to && q.event.kind == 101
+        ));
+        assert!(world.next_due_event().is_none());
     }
 }

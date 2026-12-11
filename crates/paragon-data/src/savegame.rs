@@ -33,7 +33,7 @@ mod creature;
 mod records;
 mod story;
 
-pub use story::write_story_so_far;
+pub use story::story_for_file;
 
 use area::area;
 use campaign::{campaign, party};
@@ -60,13 +60,14 @@ pub fn parse(bytes: &[u8]) -> Result<model::Save, String> {
     parse_with_story(bytes).map(|(save, _)| save)
 }
 
-/// [`parse`], with the save's story so far as core holds it (16008, [`paragon_core::save::story_so_far`]), which the
-/// model of a save has no room for: the load puts it into the world, and a save writes it ([`write_story_so_far`]).
+/// [`parse`], with the save's story so far as core holds it (16008, [`paragon_core::save::story_so_far`]).
 pub fn parse_with_story(bytes: &[u8]) -> Result<(model::Save, StorySoFar), String> {
-    let mut save = read::Save::parse(bytes).map_err(|e| e.to_string())?;
+    let gff = paragon_formats::gff4::File::parse(bytes).map_err(|e| e.to_string())?;
+    let mut save = read::Save::parse_file(&gff).map_err(|e| e.to_string())?;
     let story = story_of(std::mem::take(&mut save.story));
+    let schema = gff.over(&[]);
     let file: Arc<[u8]> = Arc::from(bytes);
-    Ok((save_of(save, &file)?, story))
+    Ok((save_of(save, &file, &schema)?, story))
 }
 
 /// A save's `.das` file, read whole.
@@ -94,7 +95,11 @@ pub fn meta(bytes: &[u8]) -> Result<model::Meta, String> {
     })
 }
 
-fn save_of(s: read::Save, file: &Arc<[u8]>) -> Result<model::Save, String> {
+fn save_of(
+    s: read::Save,
+    file: &Arc<[u8]>,
+    schema: &paragon_formats::gff4::File<'static>,
+) -> Result<model::Save, String> {
     let last_object_id = s.last_object_id();
     let area_tags = s.area_tags().map(str::to_owned).collect();
     let hero = s.hero.ok_or("the save has no hero (SavegamePlayerCharChar)")?;
@@ -105,7 +110,7 @@ fn save_of(s: read::Save, file: &Arc<[u8]>) -> Result<model::Save, String> {
         campaign(s.campaign),
         creature(hero),
         s.party.map_or_default(party),
-        s.areas.into_iter().map(|a| area(a, file)).collect(),
+        s.areas.into_iter().map(|a| area(a, file, schema)).collect(),
         area_tags,
         s.seconds_played,
         last_object_id,

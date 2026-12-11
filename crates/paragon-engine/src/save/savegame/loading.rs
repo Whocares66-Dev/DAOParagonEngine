@@ -501,11 +501,12 @@ pub(crate) fn spawn_save_background_prep(
         let arl_bytes = install
             .read(&format!("{level_lower}.arl"))
             .map_err(|e| format!("walk grid {level_lower}.arl: {e}"))?;
-        let expects_grid = crate::movement::walkgrid::read_optional(&arl_bytes)
-            .map_err(|e| format!("walk grid {level_lower}.arl: {e}"))?
-            .is_some();
-        let prepared_grid =
-            crate::movement::walk::grid_overlay::prepare_grid(&install, &level_lower, collision_enabled);
+        let (expects_grid, prepared_grid) = crate::movement::walk::grid_overlay::prepare_grid_from_arl(
+            &install,
+            Some(&arl_bytes),
+            &level_lower,
+            collision_enabled,
+        );
         if expects_grid && let Err(ref e) = prepared_grid.grid {
             return Err(format!("walk grid {level_lower}.arl: {e}"));
         }
@@ -517,6 +518,26 @@ pub(crate) fn spawn_save_background_prep(
             expects_grid,
         })
     })
+}
+
+/// Shared teardown run before replacing the active module world (save load or exit to start menu):
+/// drops queued conversation requests and any active line cutscene, resets session-scoped bark and
+/// cutscene state so stale IDs/scripts cannot leak into the next world, and despawns level entities.
+fn teardown_session(world: &mut World, operation: &str) {
+    crate::conversation::dialogue::open_conversation::let_go_requests(world);
+    if let Err(e) = world.run_system_cached(crate::conversation::cutscene::loading::let_go_line) {
+        warn!("{operation}: the line's cut: {e}");
+    }
+    if let Some(mut barks) = world.get_resource_mut::<crate::conversation::dialogue::barks::Barks>() {
+        *barks = Default::default();
+    }
+    if let Some(mut cutscenes) = world.get_resource_mut::<crate::conversation::cutscene::Cutscenes>() {
+        *cutscenes = Default::default();
+    }
+    if let Some(mut followed) = world.get_resource_mut::<crate::conversation::cutscene::FollowedLine>() {
+        *followed = Default::default();
+    }
+    crate::world::transition::despawn_level(world);
 }
 
 /// Teardown and level spawn step of a saved game load's atomic swap: tear down conversations/cutscenes/level,
@@ -535,11 +556,7 @@ pub(crate) fn teardown_and_level_from_save(
     // behind its opening cutscene, was taken in Flemeth's hut once the save was loaded, its owner's id another object's
     // there); the conversation and the cut that were playing were left by their modes' leaves before the loading mode
     // was entered (`GameModeController::SwitchMode` 0x00641D30), so a line's cut is all that can remain.
-    crate::conversation::dialogue::open_conversation::let_go_requests(world);
-    if let Err(e) = world.run_system_cached(crate::conversation::cutscene::loading::let_go_line) {
-        warn!("load: the line's cut: {e}");
-    }
-    crate::world::transition::despawn_level(world);
+    teardown_session(world, "load");
     let now = world.resource::<Time>().elapsed_secs_f64();
     let frame_clock = world.resource::<Time<crate::frame::Frame>>().elapsed_secs_f64();
     let game = &world.resource::<GameDir>().0;
@@ -613,12 +630,7 @@ pub fn start_over(world: &mut World) -> Result<(), String> {
         dialogue.stop(world);
         *world.resource_mut::<Dialogue>() = dialogue;
     }
-    crate::conversation::dialogue::open_conversation::let_go_requests(world);
-    if let Err(e) = world.run_system_cached(crate::conversation::cutscene::loading::let_go_line) {
-        warn!("start menu: the line's cut: {e}");
-    }
-    world.resource_mut::<crate::conversation::cutscene::Cutscenes>().playing = None;
-    crate::world::transition::despawn_level(world);
+    teardown_session(world, "start menu");
     let game = &world.resource::<GameDir>().0;
     let profile = crate::save::profile::profile_file_in(world);
     let active_module = world.get_resource::<ActiveCampaign>().map_or_else(
@@ -849,6 +861,7 @@ mod tests {
             name: "refused".into(),
             save: Arc::new(save),
             story: Default::default(),
+            base_das: None,
         })));
         load_routine(&mut world);
         assert_eq!(world.resource::<Objects>().iter().collect::<Vec<_>>(), objects);
@@ -973,6 +986,7 @@ mod tests {
             name: "corrupt_grid".into(),
             save: Arc::new(save),
             story: Default::default(),
+            base_das: None,
         })));
         load_routine(&mut world);
 

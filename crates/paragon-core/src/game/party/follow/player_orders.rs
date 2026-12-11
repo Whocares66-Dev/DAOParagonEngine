@@ -210,7 +210,9 @@ pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool, ground: Option<Gr
             continue;
         };
         let spot = slot_offset_location(slot_offset(slot, false, swapped), point, way);
-        let spot = ground.and_then(|g| g(spot, point)).unwrap_or(spot);
+        let spot = ground
+            .and_then(|g| g(game.world.area_grids().get(area), spot, point))
+            .unwrap_or(spot);
         let mut delay = (slot as i32 + 1).min(count) * STAGGER_MS + extra;
         if fighting {
             delay /= 5;

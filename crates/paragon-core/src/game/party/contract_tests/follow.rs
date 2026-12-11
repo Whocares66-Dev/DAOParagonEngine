@@ -161,11 +161,17 @@ impl crate::world::game::Data for SlotGrid {
         // commands.gda's add behaviours, as the follow's commands are queued with them.
         crate::world::game::Data::m2da_int(&crate::game::commands::queue::CommandsGda, table, column, row, label)
     }
-    fn free_formation_spot(&self, _: Vec3, _: Vec3) -> Option<Vec3> {
+    fn free_formation_spot(
+        &self,
+        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
+        _: Vec3,
+        _: Vec3,
+    ) -> Option<Vec3> {
         self.free
     }
     fn walk_straight(
         &self,
+        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         from: Vec3,
         to: Vec3,
         _: crate::ai::pathfinding::area_grids::PathfinderMover,
@@ -175,6 +181,7 @@ impl crate::world::game::Data for SlotGrid {
     }
     fn safe_search_beyond(
         &self,
+        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         at: Vec3,
         min: f32,
         max: f32,

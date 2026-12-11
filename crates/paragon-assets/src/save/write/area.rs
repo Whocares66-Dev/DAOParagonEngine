@@ -37,6 +37,7 @@ fn placeable(
         detect_check: p.detect_check,
         disarm_check: p.disarm_check,
         name_strref: overlay_no_strref(base.and_then(|b| b.name_strref), p.name_strref),
+        name_text: p.name_text.as_ref().filter(|t| !t.is_empty()).cloned(),
         body_bag: overlay_opt(hb, base.and_then(|b| b.body_bag.as_ref()), p.body_bag, &false),
         lootable_object: overlay_no_object(hb, base.and_then(|b| b.lootable_object), p.lootable_object),
         lootable_appearance: p.lootable_appearance,

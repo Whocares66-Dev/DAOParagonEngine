@@ -37,6 +37,7 @@ impl crate::world::game::Data for Ground {
     }
     fn snap_location(
         &self,
+        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         _: Vec3,
         _: f32,
         _: Option<Vec2>,

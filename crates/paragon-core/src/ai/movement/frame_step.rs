@@ -141,7 +141,6 @@ impl<N> MovementController<N> {
         // `FollowPath`'s slope is asked along the creature's facing (the frame's +0x10, 0x00A64434).
         self.slope_factor(length, frame.ground_normal, frame.orientation, frame.in_combat);
         let slope = self.slope.unwrap_or(1.0);
-        let points: Vec<Vec2> = self.path.iter().map(|p| p.xy()).collect();
         let first = self.path.first().copied();
         let walked_to = self.path.get(self.next).copied();
         let target_direction = self.move_target.and_then(|_| (frame.aim)(frame.position));
@@ -150,7 +149,7 @@ impl<N> MovementController<N> {
             guard,
             travel_left,
             here: frame.position.xy(),
-            path: &points,
+            path: &self.path,
             next: self.next,
             stop_radius: STOP_RADIUS,
             step: length,

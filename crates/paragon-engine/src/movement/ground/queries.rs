@@ -4,12 +4,11 @@ use super::Ground;
 use super::walking::WALK_MASK;
 use crate::vector::ToCore;
 use bevy::prelude::*;
-use paragon_assets::{Geometry, Hit};
+use paragon_assets::Hit;
 use paragon_core::input::pick::SELECTION;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::physics::physics_scene::raycast_all_segment_casts;
 use paragon_core::world::placement::Controller;
-use std::collections::HashSet;
 
 /// The mask 0x0067CFA0 casts under for any flag but 0 (0x0067CFF0..0x0067D03A, DAOLib dev/PATHFINDING.md :636;
 /// 0x0067D038 leaves ECX at it for a nonzero flag: 0x2011134 less the creature controllers' 0x10).
@@ -38,21 +37,6 @@ const PARTICLE_MASK: u32 = 0x20;
 const SPLAT_RAY: f32 = 1000.0;
 pub(super) const REACH: f32 = 100_000.0;
 
-// Keep the owned-set signature available even though the frame system uses caller-owned scratch.
-const _: fn(&Ground, Controller, [f32; 3], f32, &dyn Fn(u32) -> bool) -> HashSet<(u32, u32)> = Ground::box_overlaps;
-
-/// A controller's posed capsule for stateless PhysX queries (0x006B1600, DAOLib dev/COLLISION.md section 5).
-pub fn controller_geometry(placed: paragon_core::world::placement::Placed) -> Geometry {
-    let c = placed.controller;
-    let CoreVec3 { x, y, z } = placed.feet;
-    let mid = z + c.above;
-    Geometry::Capsule {
-        a: [x, y, mid - c.height * 0.5],
-        b: [x, y, mid + c.height * 0.5],
-        radius: c.radius,
-    }
-}
-
 /// A placeable shape contact found by [`Ground::placeable_contacts_into`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PlaceableContact {
@@ -62,91 +46,10 @@ pub(crate) struct PlaceableContact {
 }
 
 impl Ground {
-    /// The boxes of the placeables `wanted` names that a creature's capsule at `feet` overlaps, each grown by `margin`
-    /// on every half extent, as (script object, box number) pairs: the two shapes the trigger report pairs with a
-    /// controller (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0, paragon_core's `traps`), a placeable's own boxes with
-    /// no margin and their trigger twins with `TRIGGER_MARGIN` (`PhysicsActor::CreateTriggerShapes` 0x00820120,
-    /// `MakeTriggerBoxShapeDesc` 0x0081C9B0: the box at its pose, its half extents grown). A box counts where the mask
-    /// its shapes hold now has `PLACEABLE_MASK`: the one `SetCollisionBlocking` (0x0074D350) last wrote over every
-    /// shape of the placeable, twins included, else the box's own (`PhysicsActor::SetGroupsMask` 0x0081E5F0), so an
-    /// open door or a removed dead placeable (Items alone) is met by no report; and only while the placeable's shapes
-    /// are in the scene. The capsule is the creature's vertical one about its controller's centre. Boxes only: a
-    /// placeable's spheres, capsules and meshes, which the report's first half also meets, are not asked (the twins are
-    /// boxes alone).
-    pub fn box_overlaps(
-        &self,
-        capsule: Controller,
-        feet: [f32; 3],
-        margin: f32,
-        wanted: &dyn Fn(u32) -> bool,
-    ) -> HashSet<(u32, u32)> {
-        let mut found = HashSet::new();
-        self.for_each_box_overlap(capsule, feet, margin, wanted, |pair| {
-            found.insert(pair);
-        });
-        found
-    }
-
-    /// Replaces `out` with the hits of [`Self::box_overlaps`], retaining its capacity for the next query.
-    /// Hits are in scene traversal order and can repeat when an owner has multiple registered props.
-    pub fn box_overlaps_into(
-        &self,
-        capsule: Controller,
-        feet: [f32; 3],
-        margin: f32,
-        wanted: impl FnMut(u32) -> bool,
-        out: &mut Vec<(u32, u32)>,
-    ) {
-        out.clear();
-        self.for_each_box_overlap(capsule, feet, margin, wanted, |pair| out.push(pair));
-    }
-
-    fn for_each_box_overlap(
-        &self,
-        capsule: Controller,
-        feet: [f32; 3],
-        margin: f32,
-        mut wanted: impl FnMut(u32) -> bool,
-        mut visit: impl FnMut((u32, u32)),
-    ) {
-        use super::placeables::PropShapeKind;
-        use paragon_core::game::traps::PLACEABLE_MASK;
-        use paragon_core::physics::physics_actor::{shape_groups_mask, trigger_twin_half_extents};
-        let Ok(props) = self.0.props.lock() else {
-            return;
-        };
-        let creature = controller_geometry(paragon_core::world::placement::Placed {
-            controller: capsule,
-            feet: CoreVec3::from_array(feet),
-        });
-        for prop in props.values().filter(|p| p.on && wanted(p.owner)) {
-            for s in &prop.shapes {
-                let PropShapeKind::Box {
-                    half_extents,
-                    box_index,
-                } = s.kind
-                else {
-                    continue;
-                };
-                if shape_groups_mask(s.own, prop.written) & PLACEABLE_MASK == 0 {
-                    continue;
-                }
-                let (_, rotation, centre) = (prop.placed * s.node * s.local).to_scale_rotation_translation();
-                let twin = Geometry::Box {
-                    centre: centre.to_array(),
-                    rotation: rotation.to_array(),
-                    half_extents: trigger_twin_half_extents(half_extents.core(), margin).to_array(),
-                };
-                if twin.overlaps(creature) {
-                    visit((prop.owner, box_index));
-                }
-            }
-        }
-    }
-
     /// Queries all placeable shapes (`Own`: boxes, spheres, capsules, meshes; `Twin`: trigger boxes grown by
     /// `TRIGGER_MARGIN`) that a creature's report capsule either overlaps at `to_feet` (`at_end`) or sweeps through
     /// while moving from `from_feet` to `to_feet` (`swept`, only when not overlapping at `to_feet`).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn placeable_contacts_into(
         &self,
         capsule: Controller,
@@ -157,11 +60,11 @@ impl Ground {
         at_end: &mut Vec<PlaceableContact>,
         swept: &mut Vec<PlaceableContact>,
     ) {
-        use super::placeables::PropShapeKind;
+        use super::placeables::{Aabb, PropShapeKind};
         use paragon_core::game::traps::{PLACEABLE_MASK, PlaceableShape, TRIGGER_MARGIN};
         use paragon_core::physics::physics_actor::{shape_groups_mask, trigger_twin_half_extents};
         use paragon_formats::collision::{
-            Kind, creature_capsule, overlaps_mesh, overlaps_shape, pose_of, sweep_mesh, sweep_shape,
+            Kind, creature_capsule, overlaps_mesh, overlaps_shape, sweep_mesh, sweep_shape,
         };
 
         at_end.clear();
@@ -177,21 +80,51 @@ impl Ground {
         ];
         let moving = motion[0] * motion[0] + motion[1] * motion[1] + motion[2] * motion[2] > 1e-12;
         let start_capsule = creature_capsule(from_feet, capsule.radius, capsule.height, capsule.above);
+        let r = capsule.radius.max(0.0);
+        let half_h = capsule.height * 0.5;
+        let end_min = Vec3::new(to_feet[0] - r, to_feet[1] - r, to_feet[2] + capsule.above - half_h - r);
+        let end_max = Vec3::new(to_feet[0] + r, to_feet[1] + r, to_feet[2] + capsule.above + half_h + r);
+        let query_aabb = if moving {
+            let start_min = Vec3::new(
+                from_feet[0] - r,
+                from_feet[1] - r,
+                from_feet[2] + capsule.above - half_h - r,
+            );
+            let start_max = Vec3::new(
+                from_feet[0] + r,
+                from_feet[1] + r,
+                from_feet[2] + capsule.above + half_h + r,
+            );
+            Aabb {
+                min: start_min.min(end_min),
+                max: start_max.max(end_max),
+            }
+        } else {
+            Aabb {
+                min: end_min,
+                max: end_max,
+            }
+        };
 
         for prop in props.values().filter(|p| p.on) {
+            if !prop.world_aabb.grown(TRIGGER_MARGIN).intersects(query_aabb) {
+                continue;
+            }
             let check_own = own_wanted(prop.owner);
             let check_twin = twin_wanted(prop.owner);
             if !check_own && !check_twin {
+                continue;
+            }
+            if !check_twin && !prop.world_aabb.intersects(query_aabb) {
                 continue;
             }
             for (shape_index, s) in (0u32..).zip(&prop.shapes) {
                 if shape_groups_mask(s.own, prop.written) & PLACEABLE_MASK == 0 {
                     continue;
                 }
-                let (_, rotation, centre) = (prop.placed * s.node * s.local).to_scale_rotation_translation();
-                let pose = pose_of(rotation.to_array(), centre.to_array());
+                let pose = s.world_pose;
                 let velocity = s.velocity.to_array();
-                if check_own {
+                if check_own && s.world_aabb.intersects(query_aabb) {
                     let overlaps_end = match &s.kind {
                         PropShapeKind::Box { half_extents, .. } => {
                             overlaps_shape(end_capsule, Kind::Box, half_extents.to_array(), 0.0, 0.0, pose)
@@ -245,6 +178,7 @@ impl Ground {
                         half_extents,
                         box_index,
                     } = s.kind
+                    && s.world_aabb.grown(TRIGGER_MARGIN).intersects(query_aabb)
                 {
                     let grown = trigger_twin_half_extents(half_extents.core(), TRIGGER_MARGIN).to_array();
                     if overlaps_shape(end_capsule, Kind::Box, grown, 0.0, 0.0, pose) {

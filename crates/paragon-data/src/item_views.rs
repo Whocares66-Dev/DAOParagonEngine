@@ -9,7 +9,7 @@ use crate::talk_tables::Talks;
 use paragon_formats::template::Template;
 
 /// What an item template (`.uti`) gives the views: its name, icon and description.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct TemplateTexts {
     name: Option<String>,
     /// The template's Icon cut at its last '.', where the Icon is not empty ([`icon_stem`]).
@@ -19,7 +19,7 @@ struct TemplateTexts {
 
 /// What a base item (bitm_base) gives the views: the name and icon an item without its own has, the equipment slots'
 /// mask, the store panel, the slots a rune fits and its inventory size.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct BaseTexts {
     name: Option<String>,
     icon: String,
@@ -61,21 +61,23 @@ fn icon_stem(icon: &str) -> &str {
 }
 
 impl ItemCache {
-    fn template(&mut self, install: &paragon_assets::Index, talks: &Talks, resref: &str) -> &TemplateTexts {
-        self.templates.entry(resref.to_owned()).or_insert_with(|| {
-            let bytes = install.read(&format!("{resref}.uti")).ok();
-            let file = bytes.as_deref().and_then(|b| Template::parse(b).ok());
-            let item = file.as_ref().map(Template::item);
-            TemplateTexts {
-                name: item.as_ref().and_then(|g| talks.text_of(g.localized_name())),
-                icon: item
-                    .as_ref()
-                    .and_then(paragon_formats::template::Item::icon)
-                    .filter(|i| !i.is_empty())
-                    .map(|i| icon_stem(&i).to_owned()),
-                description: item.as_ref().and_then(|g| talks.text_of(g.description())),
-            }
-        })
+    fn ensure_template(&mut self, install: &paragon_assets::Index, talks: &Talks, resref: &str) {
+        if self.templates.contains_key(resref) {
+            return;
+        }
+        let bytes = install.read(&format!("{resref}.uti")).ok();
+        let file = bytes.as_deref().and_then(|b| Template::parse(b).ok());
+        let item = file.as_ref().map(Template::item);
+        let texts = TemplateTexts {
+            name: item.as_ref().and_then(|g| talks.text_of(g.localized_name())),
+            icon: item
+                .as_ref()
+                .and_then(paragon_formats::template::Item::icon)
+                .filter(|i| !i.is_empty())
+                .map(|i| icon_stem(&i).to_owned()),
+            description: item.as_ref().and_then(|g| talks.text_of(g.description())),
+        };
+        self.templates.insert(resref.to_owned(), texts);
     }
 
     /// Whether an item property is a restriction (itemprps `IPType`, hash 0x4FE5E973).
@@ -92,7 +94,7 @@ impl ItemCache {
     /// The icon a variation of a base item names (`Items::GetVariationNames` 0x00A665C0): none for variation 0 or base
     /// item 0 (the test at its head), for a base item with no Variation_Worksheet (hash 0x43B54707) or a sheet the game
     /// has not, and for a row with no IconName.
-    fn variation_icon(&mut self, install: &paragon_assets::Index, base_item: i32, variation: i32) -> &str {
+    fn ensure_variation_icon(&mut self, install: &paragon_assets::Index, base_item: i32, variation: i32) {
         self.variation_icons.entry((base_item, variation)).or_insert_with(|| {
             if variation <= 0 || base_item == 0 {
                 return String::new();
@@ -104,10 +106,10 @@ impl ItemCache {
                 .and_then(|sheet| install.worksheet_cell(sheet as i32, variation, "IconName").ok())
                 .and_then(|c| c.text().map(str::to_owned))
                 .unwrap_or_default()
-        })
+        });
     }
 
-    fn base(&mut self, install: &paragon_assets::Index, talks: &Talks, base_item: i32) -> &BaseTexts {
+    fn ensure_base(&mut self, install: &paragon_assets::Index, talks: &Talks, base_item: i32) {
         self.bases.entry(base_item).or_insert_with(|| {
             let cell = |column: &str| install.worksheet_cell(6, base_item, column).ok();
             let number = |column: &str| cell(column).and_then(|c| c.number()).map_or(0, |n| n as i32);
@@ -126,7 +128,7 @@ impl ItemCache {
                     base_item,
                 ),
             }
-        })
+        });
     }
 }
 
@@ -141,11 +143,9 @@ pub fn item_view(
 ) -> Option<paragon_core::gui::tree::ItemView> {
     let o = w.get(id)?;
     let data = w.item(id)?;
-    let template = cache.template(install, talks, &o.resref).clone();
-    let base = cache.base(install, talks, data.base_item).clone();
-    let name = template.name.or(base.name).unwrap_or_else(|| o.tag.clone());
-    let variation_icon = cache.variation_icon(install, data.base_item, data.variation);
-    let icon = icon_of(template.icon.as_deref(), variation_icon, &base.icon);
+    cache.ensure_template(install, talks, &o.resref);
+    cache.ensure_base(install, talks, data.base_item);
+    cache.ensure_variation_icon(install, data.base_item, data.variation);
     let restrictions = data
         .props
         .properties
@@ -153,17 +153,32 @@ pub fn item_view(
         .copied()
         .filter(|&p| cache.is_restriction(install, p))
         .collect();
+    let template = &cache.templates[o.resref.as_str()];
+    let base = &cache.bases[&data.base_item];
+    let variation_icon = cache.variation_icons[&(data.base_item, data.variation)].as_str();
+    let name = template
+        .name
+        .as_deref()
+        .or(base.name.as_deref())
+        .unwrap_or(&o.tag)
+        .to_owned();
+    let icon = icon_of(template.icon.as_deref(), variation_icon, &base.icon);
+    let description = template.description.clone().unwrap_or_default();
+    let slots = base.slots;
+    let panel = base.panel;
+    let size = base.size;
+    let rune_mask = base.rune_mask;
     Some(paragon_core::gui::tree::ItemView {
         id,
         tag: o.tag.clone(),
         name,
-        description: template.description.unwrap_or_default(),
-        slots: base.slots,
-        panel: base.panel,
+        description,
+        slots,
+        panel,
         sub_group: data.sub_group,
         material: data.material,
         material_progress: data.material_progress,
-        size: base.size,
+        size,
         properties: data.props.properties.clone(),
         powers: data.props.powers.clone(),
         restrictions,
@@ -185,7 +200,7 @@ pub fn item_view(
         group_size: 0,
         instance_key: Default::default(),
         infinite: data.props.infinite,
-        rune_mask: base.rune_mask,
+        rune_mask,
         runes: data
             .runes
             .iter()
@@ -203,7 +218,8 @@ pub fn gone_item_view(
     id: u32,
     copy: &paragon_core::gui::quickbar::QuickSlot,
 ) -> paragon_core::gui::tree::ItemView {
-    let template = cache.template(install, talks, &copy.template);
+    cache.ensure_template(install, talks, &copy.template);
+    let template = &cache.templates[copy.template.as_str()];
     paragon_core::gui::tree::ItemView {
         id,
         tag: copy.tag.clone(),

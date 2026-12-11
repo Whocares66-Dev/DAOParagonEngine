@@ -14,7 +14,7 @@ use bevy::math::Affine3A;
 use bevy::prelude::*;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::rendering::lights::choice::{FADE_RATE, FADE_SECONDS};
-use paragon_core::rendering::lights::manager::SHADED_SUN;
+use paragon_core::rendering::lights::manager::{SHADED_SUN, SubsetRef};
 use paragon_core::rendering::lights::node::Body;
 use paragon_core::rendering::lights::subset::light_subset_of;
 use paragon_core::rendering::material_instance::OBJECT_CHARACTER;
@@ -25,9 +25,9 @@ use std::ops::Range;
 use std::sync::Arc;
 
 impl FigureLit {
-    fn update(&mut self, scene: &SceneLights, body: &Body, subset: Option<&[i32]>, dt: f32) {
+    fn update(&mut self, scene: &SceneLights, body: &Body, subset: Option<SubsetRef<'_>>, dt: f32) {
         let stamp = scene.manager.layout_stamp();
-        let shaded = scene.manager.sun().occludable && subset.is_some_and(|ids| ids.first() != Some(&-1));
+        let shaded = scene.manager.sun().occludable && subset.is_some_and(|ids| !ids.lets_sun_in());
         let target = if shaded { SHADED_SUN } else { 1.0 };
         let layout_changed = self.layout_stamp != stamp;
         if layout_changed {

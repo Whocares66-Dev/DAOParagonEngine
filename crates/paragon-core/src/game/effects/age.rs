@@ -142,12 +142,16 @@ fn holder_effects_mut(world: &mut World, holder: u32) -> Option<Mut<'_, Effects>
 /// Not ported: the marker's step is not run for a marker this update has just ended (the exe tests no validity at
 /// 0x007A0BB1, so a temporary marker would have its visual made again as it ends); the markers the engine makes are
 /// innate (`AddInteractiveEffect` 0x0069B900) and never end here.
-pub(super) fn age_one(game: &mut Game<'_>, holder: u32, id: i32, at: usize) -> Walked {
-    let step = game.world.activity(holder).map(|o| {
-        game.world
+fn holder_effect_step(world: &World, holder: u32) -> Option<u32> {
+    world.activity(holder).map(|o| {
+        world
             .effect_clock()
             .current_holder_effect_step(holder, o.timer.step_ms())
-    });
+    })
+}
+
+pub(super) fn age_one(game: &mut Game<'_>, holder: u32, id: i32, at: usize) -> Walked {
+    let step = holder_effect_step(game.world, holder);
     let Some(mut effects) = holder_effects_mut(game.world, holder) else {
         return Walked::Keep;
     };
@@ -193,9 +197,7 @@ pub(super) fn age_one(game: &mut Game<'_>, holder: u32, id: i32, at: usize) -> W
 /// Used for scripted and death effects, whose duration type is preserved when starting.
 pub(super) fn may_expire(world: &World, holder: u32, effect: &EffectData) -> bool {
     effect.duration_type == DURATION_TEMPORARY
-        && world
-            .activity(holder)
-            .is_some_and(|o| effect.elapsed_after(o.timer.step_ms()) >= effect.duration_ms)
+        && holder_effect_step(world, holder).is_some_and(|step| effect.elapsed_after(step) >= effect.duration_ms)
 }
 
 /// An effect's time.

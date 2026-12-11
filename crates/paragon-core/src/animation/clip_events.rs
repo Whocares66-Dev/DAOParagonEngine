@@ -252,7 +252,7 @@ pub trait ClipEventBody {
 /// stopped nothing is handed out and nothing dropped (the paused branch returns first, 0x0064A30B); else each object
 /// on the shown list hears its events, and what is left is dropped (0x0064A4A1).
 pub fn hand_out_clip_events(game: &mut Game<'_>, body: &mut dyn ClipEventBody) {
-    if game.world.client_update_held() {
+    if game.world.client_update_held() || game.world.ecs().resource::<ClipEvents>().waiting() == 0 {
         return;
     }
     for object in game.world.visible_order().to_vec() {

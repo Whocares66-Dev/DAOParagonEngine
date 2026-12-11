@@ -6,15 +6,14 @@
 
 use crate::render::enhancements::GraphicsEnhancements;
 use crate::render::material::character::{
-    CharacterLights, assign_character_light_slots, face_heads, flush_character_lights_after_lights,
-    sync_character_lights, write_character_lights,
+    CharacterLights, face_heads, flush_character_lights_after_lights, sync_character_lights, write_character_lights,
 };
 use crate::render::material::effects::{DaoVfx, DaoVfxMesh};
 use crate::render::material::scene_fog::{SceneFogs, sync_scene_fog, write_scene_fog};
 use crate::render::material::sky::{DaoClouds, DaoSky};
 use crate::render::material::static_mesh::{
-    DynamicLights, SceneLights, StaticInstances, flush_static_lighting_after_lights, upload_static_lighting,
-    write_dynamic_lights, write_scene_lights, write_static_instances,
+    DynamicLights, SceneLights, StaticInstances, flush_static_lighting_after_lights, reclaim_static_instances,
+    upload_static_lighting, write_dynamic_lights, write_scene_lights, write_static_instances,
 };
 use crate::render::material::terrain::{DaoTerrain, DaoVista};
 use crate::render::material::tree::DaoTree;
@@ -147,7 +146,8 @@ impl Plugin for DaoMaterialPlugin {
             .init_resource::<SceneLights>()
             .init_resource::<DynamicLights>()
             .init_resource::<CharacterLights>()
-            .init_resource::<SceneFogs>();
+            .init_resource::<SceneFogs>()
+            .init_resource::<crate::world::level::loader::AreaRenderCache>();
         app.add_plugins((
             MaterialPlugin::<DaoStatic>::default(),
             MaterialPlugin::<DaoCharacter>::default(),
@@ -181,8 +181,8 @@ impl Plugin for DaoMaterialPlugin {
         .add_systems(
             PostUpdate,
             (
-                upload_static_lighting,
-                (assign_character_light_slots, sync_character_lights).chain(),
+                (reclaim_static_instances, upload_static_lighting).chain(),
+                sync_character_lights,
                 sync_scene_fog,
             )
                 .before(bevy::asset::AssetEventSystems),
@@ -191,10 +191,10 @@ impl Plugin for DaoMaterialPlugin {
             PostUpdate,
             face_heads
                 .after(TransformSystems::Propagate)
-                .before(bevy::asset::AssetEventSystems),
+                .before(flush_character_lights_after_lights),
         )
         // Flush same-frame in-place updates from `LightApplySet` (`flicker_statics`, `fill_figures`,
-        // `light_level_meshes`) so `ExtractSchedule` uploads them via `queue.write_buffer` this frame.
+        // `light_level_meshes`) and `face_heads` so `ExtractSchedule` uploads them via `queue.write_buffer` this frame.
         .add_systems(
             PostUpdate,
             (flush_static_lighting_after_lights, flush_character_lights_after_lights)

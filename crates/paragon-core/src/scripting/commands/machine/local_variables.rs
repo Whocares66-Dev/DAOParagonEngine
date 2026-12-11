@@ -52,7 +52,7 @@ impl Functions<'_> {
         // type, which makes FindOrCreateVariable answer null (the `JZ` at 0x00703E03 then writes nothing), is left
         // alone (DAOLib dev/script_commands/vars.md).
         let object = m.pop_object()?;
-        let name = m.pop_string()?.to_string();
+        let name = m.pop_string()?;
         // The value's typed pop comes before the object is looked up (SETLOCALINT 0x00656120: StackPopInteger at
         // 0x006561C5, GetGameObjectById at 0x006561D9; the other three alike): a value of the wrong type fails
         // the script whatever the object.
@@ -70,10 +70,14 @@ impl Functions<'_> {
             // The setters' flag argument is 1 (0x0065685C): the variable's changed byte is set, which every
             // write through `Vars` does.
             match value {
-                Value::Int(v) => store(&mut l.ints, name, v),
-                Value::Float(v) => store(&mut l.floats, name, v),
-                Value::String(v) => store(&mut l.strings, name, v.to_string()),
-                Value::Object(v) => store(&mut l.objects, name, v),
+                Value::Int(v) => store(&mut l.ints, &name, v),
+                Value::Float(v) => store(&mut l.floats, &name, v),
+                Value::String(v) => {
+                    if let Some(slot) = l.strings.get_mut(&name) {
+                        v.as_ref().clone_into(slot);
+                    }
+                }
+                Value::Object(v) => store(&mut l.objects, &name, v),
                 _ => unreachable!("matched above"),
             }
         }

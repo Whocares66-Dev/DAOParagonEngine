@@ -298,7 +298,10 @@ mod tests {
             event: EventData::new(final_step),
             script: None,
         };
-        world.resource_mut::<EventQueue>().0.push((0, queued.clone(), 0, None));
+        world
+            .resource_mut::<EventQueue>()
+            .0
+            .push_back((0, queued.clone(), 0, None));
 
         world.run_system_cached(update_loading_mode).unwrap();
         let interface = world.resource::<Interface>();
@@ -307,7 +310,7 @@ mod tests {
         assert!(!interface.loading_lod);
 
         queued.event.plain = Some(final_step);
-        world.resource_mut::<EventQueue>().0 = vec![(0, queued, 0, None)];
+        world.resource_mut::<EventQueue>().0 = std::collections::VecDeque::from([(0, queued, 0, None)]);
         world.run_system_cached(update_loading_mode).unwrap();
         let interface = world.resource::<Interface>();
         assert_eq!(interface.loading_kind, LOAD_KIND_NO_ARRIVAL);

@@ -308,21 +308,25 @@ fn physics_object_create_trigger_shapes_grows_every_actors_boxes_by_the_margin()
 fn add_to_scene_0x0074f7a0_makes_trigger_twins_only_with_the_collision_event() {
     let g = boxes_at(&[(OWNER, [0.0; 3])]);
     let feet = [HALF_EXTENT + CAPSULE.radius + 0.1, 0.0, 0.0];
-    let twins = |wanted: &dyn Fn(u32) -> bool| g.box_overlaps(CAPSULE, feet, TRIGGER_MARGIN, wanted);
-    assert!(twins(&|_| false).is_empty());
-    assert_eq!(twins(&|owner| owner == OWNER), [(OWNER, 0)].into());
+    assert!(twin_overlaps(&g, feet, |_| false).is_empty());
+    assert_eq!(twin_overlaps(&g, feet, |owner| owner == OWNER), [(OWNER, 0)].into());
 }
 
 #[test]
-fn box_overlaps_into_reuses_storage_and_replaces_previous_hits() {
+fn placeable_contacts_into_reuses_storage_and_replaces_previous_hits() {
     let g = boxes_at(&[(OWNER, [0.0; 3]), (OWNER, [0.0; 3])]);
     let mut hits = Vec::with_capacity(4);
+    let mut swept = Vec::with_capacity(4);
     let storage = hits.as_ptr();
-    g.box_overlaps_into(CAPSULE, [0.0; 3], 0.0, |_| true, &mut hits);
-    assert_eq!(hits, [(OWNER, 0), (OWNER, 0)]);
-    assert_eq!(g.box_overlaps(CAPSULE, [0.0; 3], 0.0, &|_| true), [(OWNER, 0)].into());
+    g.placeable_contacts_into(CAPSULE, [0.0; 3], [0.0; 3], |_| true, |_| false, &mut hits, &mut swept);
+    assert_eq!(hits.len(), 2);
+    assert!(
+        hits.iter()
+            .all(|c| c.owner == OWNER && c.shape == PlaceableShape::Own(0))
+    );
+    assert_eq!(own_overlaps(&g, [0.0; 3], |_| true), [(OWNER, 0)].into());
 
-    g.box_overlaps_into(CAPSULE, [0.0; 3], TRIGGER_MARGIN, |_| false, &mut hits);
+    g.placeable_contacts_into(CAPSULE, [0.0; 3], [0.0; 3], |_| false, |_| false, &mut hits, &mut swept);
     assert!(hits.is_empty());
     assert_eq!(hits.as_ptr(), storage);
 }
@@ -344,7 +348,7 @@ fn physics_object_create_trigger_shapes_of_no_actors_makes_no_trigger() {
         )
         .is_none()
     );
-    assert!(g.box_overlaps(CAPSULE, [0.0; 3], 0.0, &|_| true).is_empty());
+    assert!(own_overlaps(&g, [0.0; 3], |_| true).is_empty());
 }
 
 /// `CCPlaceable::SetCollisionBlocking` (0x0074D350) -> `PhysicsObject::SetGroupsMask` (0x008398A0) ->
@@ -362,8 +366,8 @@ fn set_collision_blocking_0x0074d350_writes_the_twins_mask_too() {
     let in_box = [HALF_EXTENT + CAPSULE.radius - 0.1, 0.0, 0.0];
     let met = |g: &Ground| {
         (
-            !g.box_overlaps(CAPSULE, in_twin, TRIGGER_MARGIN, &|_| true).is_empty(),
-            !g.box_overlaps(CAPSULE, in_box, 0.0, &|_| true).is_empty(),
+            !twin_overlaps(g, in_twin, |_| true).is_empty(),
+            !own_overlaps(g, in_box, |_| true).is_empty(),
         )
     };
     assert_eq!(met(&g), (true, true), "as made, each shape its own");
@@ -385,20 +389,17 @@ fn a_blocking_doors_mask_gives_every_box_the_placeables_bit() {
     let phy = phy_of_shapes(&[(PHY_BOX, [0.0; 3], true), (PHY_BOX, [0.0, 5.0, 0.0], false)]);
     let prop = add(&g, OWNER, &phy, &[], [0.0; 3], false);
     let at_second = [HALF_EXTENT + CAPSULE.radius + 0.1, 5.0, 0.0];
-    assert!(g.box_overlaps(CAPSULE, at_second, TRIGGER_MARGIN, &|_| true).is_empty());
+    assert!(twin_overlaps(&g, at_second, |_| true).is_empty());
     g.apply_shapes(prop, Shapes::Door { blocks: true }, Some(&(phy, Vec::new())));
-    assert_eq!(
-        g.box_overlaps(CAPSULE, at_second, TRIGGER_MARGIN, &|_| true),
-        [(OWNER, 1)].into()
-    );
+    assert_eq!(twin_overlaps(&g, at_second, |_| true), [(OWNER, 1)].into());
 }
 
 /// A box's actor is posed by its `.mmh` node's place in the model, its parents' turns and translations composed
-/// from the top down (DAOLib's `ShapesOf` with the model): a child a metre along its parent's x, under a parent
-/// turned a right angle about z and standing at (0, 0, 2), is at (0, 1, 2); a name the model lacks leaves the box
-/// where the `.phy` puts it.
+/// from the top down (`paragon_formats::collision::shapes_of_with_model`): a child a metre along its parent's x, under
+/// a parent turned a right angle about z and standing at (0, 0, 2), is at (0, 1, 2).
 #[test]
 fn a_boxs_node_frame_composes_its_parents_from_the_top() {
+    use paragon_formats::collision::{Pose, apply, shapes_of_with_model};
     use paragon_formats::model::{Hierarchy, Node};
     let model = Hierarchy {
         nodes: vec![
@@ -417,9 +418,16 @@ fn a_boxs_node_frame_composes_its_parents_from_the_top() {
         ],
         ..Hierarchy::default()
     };
-    let at = node_frame(&model, "Leaf").transform_point3(Vec3::ZERO);
+    let phy = phy_of_actors(&[[0.0; 3]]);
+    let file = paragon_formats::gff4::File::parse(&phy).unwrap();
+    let shapes = shapes_of_with_model(&file, &model);
+    assert_eq!(shapes[0].frame, Pose::default(), "unknown node keeps identity frame");
+    // Verify composition via Pose directly through shapes_of_with_model on a hierarchy matching the node name.
+    let mut named_model = model;
+    named_model.nodes[1].name = shapes[0].node.clone();
+    let posed = shapes_of_with_model(&file, &named_model);
+    let at = Vec3::from_array(apply(posed[0].frame, [0.0; 3]));
     assert!(at.distance(Vec3::new(0.0, 1.0, 2.0)) < 1e-5, "{at}");
-    assert_eq!(node_frame(&model, "Nowhere"), Affine3A::IDENTITY);
 }
 
 /// #256's exit (`plc_invisowide_01_0`, one box of 0x81000004, met level with its middle 1.7 m up at its place): a
@@ -436,7 +444,10 @@ fn an_open_exits_twin_springs_nothing() {
     let prop = add(&g, 7, &model.0, &model.1, [10.0, 0.0, 0.0], true);
     let feet = [10.0, 0.0, 1.7 - CAPSULE.above];
     let met = |g: &Ground| {
-        [TRIGGER_MARGIN, 0.0].map(|margin| g.box_overlaps(CAPSULE, feet, margin, &|_| true) == [(7, 0)].into())
+        [
+            twin_overlaps(g, feet, |_| true) == [(7, 0)].into(),
+            own_overlaps(g, feet, |_| true) == [(7, 0)].into(),
+        ]
     };
     assert_eq!(met(&g), [true; 2], "its own mask has the Placeables bit");
     for (shapes, wanted) in [
@@ -457,11 +468,8 @@ fn create_trigger_shapes_0x00820120_makes_no_twin_of_a_sphere() {
     let g = scene(&[]);
     let phy = phy_of_shapes(&[(PHY_SPHERE, [0.0; 3], true), (PHY_BOX, [10.0, 0.0, 0.0], true)]);
     add(&g, OWNER, &phy, &[], [0.0; 3], false);
-    assert!(g.box_overlaps(CAPSULE, [0.0; 3], TRIGGER_MARGIN, &|_| true).is_empty());
-    assert_eq!(
-        g.box_overlaps(CAPSULE, [10.0, 0.0, 0.0], TRIGGER_MARGIN, &|_| true),
-        [(OWNER, 0)].into()
-    );
+    assert!(twin_overlaps(&g, [0.0; 3], |_| true).is_empty());
+    assert_eq!(twin_overlaps(&g, [10.0, 0.0, 0.0], |_| true), [(OWNER, 0)].into());
 }
 
 /// `MakeTriggerBoxShapeDesc` copies the box's local pose (0x0081CB11-0x0081CB30) and `CreateTriggerShapes` makes
@@ -483,7 +491,7 @@ fn create_trigger_shapes_0x00820120_puts_the_twin_at_its_box_in_the_placeable() 
     )
     .expect("a prop");
     add(&g, OWNER + 1, &phy_of_actors(&[[0.0; 3]]), &[], [20.0, 0.0, 0.0], false);
-    let met = |feet: [f32; 3]| g.box_overlaps(CAPSULE, feet, TRIGGER_MARGIN, &|_| true);
+    let met = |feet: [f32; 3]| twin_overlaps(&g, feet, |_| true);
     let above = |x: f32, y: f32, z: f32| [x, y, z - CAPSULE.above];
     assert_eq!(met(above(0.0, 5.0, 3.0)), [(OWNER, 0)].into());
     assert!(
@@ -492,6 +500,28 @@ fn create_trigger_shapes_0x00820120_puts_the_twin_at_its_box_in_the_placeable() 
     );
     assert!(met(above(0.0, 5.0, 0.0)).is_empty(), "nor below the placeable's place");
     assert_eq!(met(above(20.0, 0.0, 0.0)), [(OWNER + 1, 0)].into());
+}
+
+/// Moving a registered prop via [`Ground::set_prop_pose`] moves both its native ray/sweep collider and its cached
+/// world pose + AABB used by [`Ground::placeable_contacts_into`].
+#[test]
+fn set_prop_pose_moves_collider_and_cached_trigger_aabb() {
+    let g = scene(&[]);
+    let phy = phy_of_actors(&[[0.0; 3]]);
+    let prop = add(&g, OWNER, &phy, &[], [0.0; 3], true);
+    assert_eq!(twin_overlaps(&g, [0.0; 3], |_| true), [(OWNER, 0)].into());
+    assert!(twin_overlaps(&g, [15.0, 0.0, 0.0], |_| true).is_empty());
+
+    g.set_prop_pose(prop, [15.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]);
+    assert!(twin_overlaps(&g, [0.0; 3], |_| true).is_empty(), "old position cleared");
+    assert_eq!(
+        twin_overlaps(&g, [15.0, 0.0, 0.0], |_| true),
+        [(OWNER, 0)].into(),
+        "new position overlaps"
+    );
+    // Sight ray at old position passes; sight ray through new position is blocked.
+    assert!(g.line_of_sight([0.0, -5.0, 0.0], [0.0, 5.0, 0.0]));
+    assert!(!g.line_of_sight([15.0, -5.0, 0.0], [15.0, 5.0, 0.0]));
 }
 
 /// Every body bag whose corpse decays must register its corpse model's picking shapes in `Ground`, not only the first

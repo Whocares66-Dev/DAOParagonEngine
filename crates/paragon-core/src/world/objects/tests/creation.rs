@@ -361,3 +361,55 @@ fn create_object_placeable_loads_template_item_list() {
         .collect();
     assert_eq!(items, vec!["gen_im_arm_bot_lgt_df1"]);
 }
+
+/// `CreateObject` (`make_object`) registers any template `TeamId` in the area's team map once template fields are
+/// loaded, so dynamically spawned reinforcements are found by `GetTeam` / `Area::team`.
+#[test]
+fn create_object_registers_template_team_id_in_area_teams() {
+    const CREATURE_TYPE: i32 = 32;
+    const TEAM_ID: i32 = 17;
+
+    struct TeamTemplateData;
+    impl crate::world::game::Data for TeamTemplateData {
+        fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
+            (resref == "guard.utc").then(Default::default)
+        }
+
+        fn with_template_fields(
+            &self,
+            resref: &str,
+            read: &mut dyn FnMut(&dyn crate::world::state::record::Source),
+        ) -> bool {
+            use crate::world::state::record::{Label, Value as Field};
+            if resref != "guard.utc" {
+                return false;
+            }
+            let fields = crate::test_support::Fields::of([(Label::Name("TeamId"), Field::Int(TEAM_ID))]);
+            read(&fields);
+            true
+        }
+    }
+
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let mut f = crate::scripting::delivery::functions(&mut world);
+    f.game.tables = &TeamTemplateData;
+    let guard = crate::world::objects::create::create_object(
+        &mut f.game,
+        CREATURE_TYPE,
+        "guard.utc",
+        here(area),
+        "",
+        true,
+        NO_PERM_DEATH_CLEAR,
+    );
+    assert_ne!(guard, OBJECT_INVALID);
+    assert_eq!(world.team_of(guard), TEAM_ID);
+    assert_eq!(
+        world
+            .area_lists(area)
+            .unwrap()
+            .team(ObjectType::Creature.type_byte(), TEAM_ID),
+        [guard]
+    );
+}

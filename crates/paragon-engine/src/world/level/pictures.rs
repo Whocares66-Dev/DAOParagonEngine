@@ -131,9 +131,9 @@ fn detected_gpu_memory() -> Option<GpuMemory> {
 /// Cache key for immutable level/figure textures retained across area loads.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum TextureKey {
-    File(String, bool, Sampler),
+    File(String, bool, Sampler, u32),
     Cube(String),
-    Bake(String),
+    Bake(String, u32),
 }
 
 pub(super) fn image_bytes(image: &Image) -> usize {
@@ -187,6 +187,33 @@ impl PictureStats {
         self.cache.insert(key, handle, bytes);
     }
 
+    /// Drops all cached GPU texture handles (e.g. on mod reload or texture-quality change).
+    #[cfg(any(feature = "remote", test))]
+    pub fn clear(&mut self) {
+        self.cache.clear();
+    }
+
+    /// Reads and caches a texture synchronously in the cross-load LRU cache.
+    pub(crate) fn load_image(
+        &mut self,
+        install: &Index,
+        images: &mut Assets<Image>,
+        file: &str,
+        srgb: bool,
+        sampler: Sampler,
+    ) -> Result<Handle<Image>, String> {
+        let mip_skip = paragon_assets::mip_skip();
+        let key = TextureKey::File(file.to_ascii_lowercase(), srgb, sampler, mip_skip);
+        if let Some(hit) = self.cache.get(&key).cloned() {
+            return Ok(hit);
+        }
+        let img = read_image_sampled(install, file, srgb, sampler, mip_skip)?;
+        let bytes = image_bytes(&img);
+        let handle = images.add(img);
+        self.cache.insert(key, handle.clone(), bytes);
+        Ok(handle)
+    }
+
     /// Current GPU texture cache usage `(used_bytes, budget_bytes)`.
     pub(crate) fn cache_usage(&self) -> (usize, usize) {
         (self.cache.bytes(), self.cache.max_bytes())
@@ -200,47 +227,34 @@ impl PictureStats {
 
 /// What a figure's face is baked from: the files of its textures.
 #[derive(Clone, Debug)]
-pub(super) enum Bake {
-    Face {
-        diffuse: String,
-        mask: String,
-        age: Option<String>,
-        stubble: Option<String>,
-        emotions: [Option<String>; 2],
-        tattoo: Option<String>,
-    },
+pub(super) struct FaceBake {
+    pub(super) diffuse: String,
+    pub(super) mask: String,
+    pub(super) age: Option<String>,
+    pub(super) stubble: Option<String>,
+    pub(super) emotions: [Option<String>; 2],
+    pub(super) tattoo: Option<String>,
 }
 
 /// A figure's tinted bake (convert.rs), in sRGB.
-fn baked(install: &Index, kind: Bake, look: &convert::FaceLook) -> Result<Image, String> {
+fn baked(install: &Index, face: FaceBake, look: &convert::FaceLook) -> Result<Image, String> {
     let _phase = paragon_assets::profile::phase("tinted bake (pool)");
     let read = |file: &str| install.read(file).map_err(|e| e.to_string());
-    match kind {
-        Bake::Face {
-            diffuse,
-            mask,
-            age,
-            stubble,
-            emotions,
-            tattoo,
-        } => {
-            let optional = |f: Option<String>| f.and_then(|f| read(&f).ok());
-            let (age, stubble, tattoo) = (optional(age), optional(stubble), optional(tattoo));
-            let emotions = emotions.map(optional);
-            let (diffuse, mask) = (read(&diffuse)?, read(&mask)?);
-            convert::tinted_face(
-                &convert::FaceTextures {
-                    diffuse: &diffuse,
-                    mask: &mask,
-                    age: age.as_deref(),
-                    stubble: stubble.as_deref(),
-                    emotions: [emotions[0].as_deref(), emotions[1].as_deref()],
-                    tattoo: tattoo.as_deref(),
-                },
-                look,
-            )
-        }
-    }
+    let optional = |f: Option<String>| f.and_then(|f| read(&f).ok());
+    let (age, stubble, tattoo) = (optional(face.age), optional(face.stubble), optional(face.tattoo));
+    let emotions = face.emotions.map(optional);
+    let (diffuse, mask) = (read(&face.diffuse)?, read(&face.mask)?);
+    convert::tinted_face(
+        &convert::FaceTextures {
+            diffuse: &diffuse,
+            mask: &mask,
+            age: age.as_deref(),
+            stubble: stubble.as_deref(),
+            emotions: [emotions[0].as_deref(), emotions[1].as_deref()],
+            tattoo: tattoo.as_deref(),
+        },
+        look,
+    )
     .map_err(|e| e.to_string())
 }
 
@@ -365,36 +379,32 @@ impl Loader<'_> {
     /// source of the install has: the game draws them so, a flat grey. Read with DefaultState.sta's sampler, for a
     /// picture no pass of the game's samples ([`Self::object_image`] takes a pass's).
     fn image(&mut self, name: &str, srgb: bool) -> Option<Handle<Image>> {
-        self.image_sampled(name, srgb, Sampler::LINEAR_WRAP)
+        self.find_image(name, srgb, Sampler::LINEAR_WRAP)
     }
 
     /// The texture `name` a material object binds to its parameter `slot`, with the sampler its pass gives that
     /// parameter ([`MaterialObject::sampler`]). The slot determines whether the RGB channels carry color.
     pub(super) fn object_image(&mut self, object: &MaterialObject, slot: &str, name: &str) -> Option<Handle<Image>> {
-        self.image_sampled(name, slot_is_color_texture(slot), object.sampler(slot))
-    }
-
-    /// [`Self::image`] with a sampler: the Image holds the sampler in Bevy, so it is part of the cache's key.
-    fn image_sampled(&mut self, name: &str, srgb: bool, sampler: Sampler) -> Option<Handle<Image>> {
-        self.find_image(name, srgb, sampler)
+        self.find_image(name, slot_is_color_texture(slot), object.sampler(slot))
     }
 
     /// TextureManager::Load 0x00845D80: core's `texture_manager_load` over the install, kept under core's
-    /// `texture_cache_name` (with the decoding and sampler Bevy's Image holds). A name with no resource is the missing
-    /// texture's own load (0x008461D4), kept under this name too (0x00846246). A blank texture (an empty name) is none
-    /// here: no picture to bind.
+    /// `texture_cache_name` (with the decoding, sampler, and mip skip Bevy's Image holds). A name with no resource is
+    /// the missing texture's own load (0x008461D4), kept under this name too (0x00846246). A blank texture (an empty
+    /// name) is none here: no picture to bind.
     ///
     /// Not here, as Paragon's Loader is the one owner of its cache and reads every texture on its task pool: the
     /// loading mode (`flags`, 0x00845DC0; `allowAsync` and the queue's tests, 0x0084635F), which gives the same
     /// texture either way; the lock on the cache (0x00845E77) and the two threads' loading names (0x00845EBD); and the
     /// blank texture's own fields (0x00846032).
     fn find_image(&mut self, name: &str, srgb: bool, sampler: Sampler) -> Option<Handle<Image>> {
-        let key = (texture_cache_name(name), srgb, sampler);
+        let mip_skip = paragon_assets::mip_skip();
+        let key = (texture_cache_name(name), srgb, sampler, mip_skip);
         if let Some(found) = self.cache.images.get(&key) {
             return found.clone();
         }
         let image = match texture_manager_load(name, |f| self.install.has(f)) {
-            TextureLoad::File(file) => Some(self.read_image_later(file, srgb, sampler)),
+            TextureLoad::File(file) => Some(self.read_image_later(file, srgb, sampler, mip_skip)),
             TextureLoad::Missing => {
                 self.cache
                     .missing
@@ -414,17 +424,14 @@ impl Loader<'_> {
     /// A texture, or none where the install has no copy of it: what Paragon names itself (a room's lightmap atlas),
     /// whose absence it answers with its own default.
     pub(super) fn image_or_none(&mut self, name: &str, srgb: bool, sampler: Sampler) -> Option<Handle<Image>> {
-        self.find_image_or_none(name, srgb, sampler)
-    }
-
-    fn find_image_or_none(&mut self, name: &str, srgb: bool, sampler: Sampler) -> Option<Handle<Image>> {
-        let key = (Self::dds(name), srgb, sampler);
+        let mip_skip = paragon_assets::mip_skip();
+        let key = (Self::dds(name), srgb, sampler, mip_skip);
         if let Some(found) = self.cache.images.get(&key) {
             return found.clone();
         }
         // A texture the install has no copy of is missing now, as it was.
         let image = if self.install.has(&key.0) {
-            Some(self.read_image_later(key.0.clone(), srgb, sampler))
+            Some(self.read_image_later(key.0.clone(), srgb, sampler, mip_skip))
         } else {
             self.cache.missing.push(format!("{}: no resource {}", key.0, key.0));
             None
@@ -434,13 +441,13 @@ impl Loader<'_> {
     }
 
     /// The texture `file` of the install, reused from the cross-load cache or read and decoded on the pool.
-    fn read_image_later(&mut self, file: String, srgb: bool, sampler: Sampler) -> Handle<Image> {
-        let key = TextureKey::File(file.clone(), srgb, sampler);
+    fn read_image_later(&mut self, file: String, srgb: bool, sampler: Sampler, mip_skip: u32) -> Handle<Image> {
+        let key = TextureKey::File(file.clone(), srgb, sampler, mip_skip);
         if let Some(hit) = self.picture_stats.get_cached(&key) {
             return hit;
         }
         self.later(Some(key), move |install| {
-            read_image_sampled(install, &file, srgb, sampler)
+            read_image_sampled(install, &file, srgb, sampler, mip_skip)
         })
     }
 
@@ -509,13 +516,13 @@ impl Loader<'_> {
     }
 
     /// A tinted sRGB bake made on the pool and retained in the bounded cross-load texture cache under `cache_key`.
-    pub(super) fn bake(&mut self, cache_key: String, kind: Bake, look: &convert::FaceLook) -> Handle<Image> {
-        let key = TextureKey::Bake(cache_key);
+    pub(super) fn bake(&mut self, cache_key: String, face: FaceBake, look: &convert::FaceLook) -> Handle<Image> {
+        let key = TextureKey::Bake(cache_key, paragon_assets::mip_skip());
         if let Some(hit) = self.picture_stats.get_cached(&key) {
             return hit;
         }
         let look = look.clone();
-        self.later(Some(key), move |install| baked(install, kind, &look))
+        self.later(Some(key), move |install| baked(install, face, &look))
     }
 }
 
@@ -527,11 +534,17 @@ fn picture_sampler(sampler: Sampler) -> ImageSampler {
 
 /// A texture of the game's (`<name>.dds`), with optional sRGB decoding and DefaultState.sta's linear tiling sampler.
 pub fn read_image(install: &Index, file: &str, srgb: bool) -> Result<Image, String> {
-    read_image_sampled(install, file, srgb, Sampler::LINEAR_WRAP)
+    read_image_sampled(install, file, srgb, Sampler::LINEAR_WRAP, paragon_assets::mip_skip())
 }
 
-/// [`read_image`] with the sampler its pass gives it.
-fn read_image_sampled(install: &Index, file: &str, srgb: bool, sampler: Sampler) -> Result<Image, String> {
+/// [`read_image`] with the sampler its pass gives it and the texture quality's mip skip.
+fn read_image_sampled(
+    install: &Index,
+    file: &str,
+    srgb: bool,
+    sampler: Sampler,
+    mip_skip: u32,
+) -> Result<Image, String> {
     let _phase = paragon_assets::profile::phase("read_image (Bevy dds decode)");
     let bytes = install.read(file).map_err(|e| e.to_string())?;
     if let Some(volume) = read_volume(&bytes) {
@@ -563,7 +576,7 @@ fn read_image_sampled(install: &Index, file: &str, srgb: bool, sampler: Sampler)
     }
     // By the file's own extension: TextureManager::Load 0x00845D80 takes a .tga, .png or .jpg where there is no .dds.
     let extension = file.rsplit_once('.').map_or("dds", |(_, extension)| extension);
-    Image::from_buffer(
+    let mut image = Image::from_buffer(
         &bytes,
         ImageType::Extension(extension),
         CompressedImageFormats::BC,
@@ -573,7 +586,67 @@ fn read_image_sampled(install: &Index, file: &str, srgb: bool, sampler: Sampler)
         picture_sampler(sampler),
         RenderAssetUsages::RENDER_WORLD,
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    if mip_skip > 0 {
+        trim_bc_mips(&mut image, mip_skip);
+    }
+    Ok(image)
+}
+
+/// Drops up to `mip_skip` top mip levels from a 2D single-layer block-compressed image in place while the halved
+/// dimensions stay multiples of the block size (matching DAO's `0x0084BFA0` BC mip-skip loop).
+fn trim_bc_mips(image: &mut Image, mip_skip: u32) {
+    use bevy::render::render_resource::TextureDimension;
+
+    let desc = &image.texture_descriptor;
+    if mip_skip == 0
+        || desc.dimension != TextureDimension::D2
+        || desc.size.depth_or_array_layers != 1
+        || !desc.format.is_bcn()
+    {
+        return;
+    }
+    let (bw, bh) = desc.format.block_dimensions();
+    let Some(block_bytes) = desc.format.block_copy_size(None).map(|n| n as usize) else {
+        return;
+    };
+    let Some(data) = image.data.as_mut() else {
+        return;
+    };
+    let mut w = desc.size.width;
+    let mut h = desc.size.height;
+    let mut mips = desc.mip_level_count;
+    let mut offset = 0usize;
+    for _ in 0..mip_skip {
+        if mips <= 1 {
+            break;
+        }
+        let (nw, nh) = (w / 2, h / 2);
+        if nw == 0 || nh == 0 || !nw.is_multiple_of(bw) || !nh.is_multiple_of(bh) {
+            break;
+        }
+        let blocks_x = w.div_ceil(bw) as usize;
+        let blocks_y = h.div_ceil(bh) as usize;
+        let Some(mip_bytes) = blocks_x.checked_mul(blocks_y).and_then(|n| n.checked_mul(block_bytes)) else {
+            break;
+        };
+        let Some(next_offset) = offset.checked_add(mip_bytes) else {
+            break;
+        };
+        if next_offset >= data.len() {
+            break;
+        }
+        offset = next_offset;
+        w = nw;
+        h = nh;
+        mips -= 1;
+    }
+    if offset > 0 {
+        data.drain(..offset);
+        image.texture_descriptor.size.width = w;
+        image.texture_descriptor.size.height = h;
+        image.texture_descriptor.mip_level_count = mips;
+    }
 }
 
 /// A volume texture (a DDS with the volume cap, `DDSCAPS2_VOLUME`) of one 8-bit channel with no mips, as
@@ -714,7 +787,7 @@ mod tests {
         let mut images = Assets::<Image>::default();
         let mut stats = PictureStats::default();
         let ok_handle = images.reserve_handle();
-        let ok_key = TextureKey::File("test.dds".into(), true, crate::render::state::Sampler::LINEAR_WRAP);
+        let ok_key = TextureKey::File("test.dds".into(), true, crate::render::state::Sampler::LINEAR_WRAP, 0);
         put_pictures(
             &mut images,
             &mut stats,
@@ -724,8 +797,16 @@ mod tests {
         );
         assert_eq!(stats.get_cached(&ok_key), Some(ok_handle));
 
+        stats.clear();
+        assert_eq!(stats.get_cached(&ok_key), None);
+
         let err_handle = images.reserve_handle();
-        let err_key = TextureKey::File("missing.dds".into(), true, crate::render::state::Sampler::LINEAR_WRAP);
+        let err_key = TextureKey::File(
+            "missing.dds".into(),
+            true,
+            crate::render::state::Sampler::LINEAR_WRAP,
+            0,
+        );
         put_pictures(
             &mut images,
             &mut stats,
@@ -734,6 +815,110 @@ mod tests {
             Err("boom".into()),
         );
         assert_eq!(stats.get_cached(&err_key), None);
+    }
+
+    #[test]
+    fn trim_bc_mips_drops_top_mips_for_bc1_and_bc3_and_stops_at_block_limit() {
+        use super::trim_bc_mips;
+        use bevy::asset::RenderAssetUsages;
+        use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+
+        let make_bc = |width: u32, height: u32, format: TextureFormat, mip_bytes: &[(usize, u8)]| {
+            let mut data = Vec::new();
+            for &(len, byte) in mip_bytes {
+                data.extend(std::iter::repeat_n(byte, len));
+            }
+            let mut img = Image::new(
+                Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                TextureDimension::D2,
+                data,
+                format,
+                RenderAssetUsages::RENDER_WORLD,
+            );
+            img.texture_descriptor.mip_level_count = mip_bytes.len() as u32;
+            img
+        };
+
+        // BC1 (8 bytes / 4x4 block): 16x16 (128 B) -> 8x8 (32 B) -> 4x4 (8 B).
+        let mut bc1 = make_bc(
+            16,
+            16,
+            TextureFormat::Bc1RgbaUnorm,
+            &[(128, 0x11), (32, 0x22), (8, 0x33)],
+        );
+        trim_bc_mips(&mut bc1, 1);
+        assert_eq!(
+            (bc1.texture_descriptor.size.width, bc1.texture_descriptor.size.height),
+            (8, 8)
+        );
+        assert_eq!(bc1.texture_descriptor.mip_level_count, 2);
+        let data = bc1.data.as_deref().unwrap();
+        assert_eq!(data.len(), 40);
+        assert!(data[..32].iter().all(|&b| b == 0x22));
+        assert!(data[32..].iter().all(|&b| b == 0x33));
+
+        // Skipping again reaches 4x4 (1 mip); a further skip is a no-op.
+        trim_bc_mips(&mut bc1, 2);
+        assert_eq!(
+            (bc1.texture_descriptor.size.width, bc1.texture_descriptor.size.height),
+            (4, 4)
+        );
+        assert_eq!(bc1.texture_descriptor.mip_level_count, 1);
+        assert_eq!(bc1.data.as_deref(), Some([0x33; 8].as_slice()));
+
+        // BC3 (16 bytes / 4x4 block): 16x16 (256 B) -> 8x8 (64 B) -> 4x4 (16 B).
+        let mut bc3 = make_bc(
+            16,
+            16,
+            TextureFormat::Bc3RgbaUnormSrgb,
+            &[(256, 0xAA), (64, 0xBB), (16, 0xCC)],
+        );
+        trim_bc_mips(&mut bc3, 1);
+        assert_eq!(
+            (bc3.texture_descriptor.size.width, bc3.texture_descriptor.size.height),
+            (8, 8)
+        );
+        assert_eq!(bc3.texture_descriptor.mip_level_count, 2);
+        let data = bc3.data.as_deref().unwrap();
+        assert_eq!(data.len(), 80);
+        assert!(data[..64].iter().all(|&b| b == 0xBB));
+        assert!(data[64..].iter().all(|&b| b == 0xCC));
+
+        // 8x4 BC3: halving height gives 2 (not a multiple of 4), so trimming stops immediately.
+        let mut small = make_bc(8, 4, TextureFormat::Bc3RgbaUnorm, &[(32, 0x55), (16, 0x66)]);
+        trim_bc_mips(&mut small, 1);
+        assert_eq!(
+            (
+                small.texture_descriptor.size.width,
+                small.texture_descriptor.size.height
+            ),
+            (8, 4)
+        );
+        assert_eq!(small.texture_descriptor.mip_level_count, 2);
+        assert_eq!(small.data.as_deref().unwrap().len(), 48);
+
+        // Uncompressed 2D image is untouched.
+        let mut plain = Image::new_fill(
+            Extent3d {
+                width: 16,
+                height: 16,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            &[1, 2, 3, 4],
+            TextureFormat::Rgba8Unorm,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        plain.texture_descriptor.mip_level_count = 2;
+        let orig_len = plain.data.as_ref().unwrap().len();
+        trim_bc_mips(&mut plain, 1);
+        assert_eq!(plain.texture_descriptor.size.width, 16);
+        assert_eq!(plain.texture_descriptor.mip_level_count, 2);
+        assert_eq!(plain.data.as_ref().unwrap().len(), orig_len);
     }
 
     #[test]
@@ -796,9 +981,17 @@ mod picture_sampler_tests {
 
     #[test]
     fn default_picture_samplers_keep_their_address_modes_and_anisotropy_of_one() {
+        let mut clamp_states = [None; paragon_assets::SAMPLER_STATE_COUNT];
+        // SAMP_ADDRESS_U/V/W = TEXADD_CLAMP (2); MAG/MIN/MIP = TEXFILT_LINEAR (7).
+        clamp_states[0] = Some(2);
+        clamp_states[1] = Some(2);
+        clamp_states[2] = Some(2);
+        clamp_states[3] = Some(7);
+        clamp_states[4] = Some(7);
+        clamp_states[5] = Some(7);
         for (sampler, mode) in [
             (Sampler::LINEAR_WRAP, ImageAddressMode::Repeat),
-            (Sampler::LINEAR_CLAMP, ImageAddressMode::ClampToEdge),
+            (Sampler::of(&clamp_states), ImageAddressMode::ClampToEdge),
         ] {
             let ImageSampler::Descriptor(sampler) = picture_sampler(sampler) else {
                 panic!("a picture has its own sampler");

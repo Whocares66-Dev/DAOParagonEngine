@@ -95,8 +95,7 @@ fn the_looping_animation_is_written_and_read_back_for_the_hero_the_pool_and_an_a
     });
     let blank = paragon_assets::save::blank().expect("core makes a blank");
     let written = save.write_original(&blank).expect("written");
-    let bytes = crate::fields::write_looping_animations(&written.bytes, &save).expect("laid over");
-    let back = crate::savegame::parse(&bytes).expect("reads");
+    let back = crate::savegame::parse(&written.bytes).expect("reads");
     let area = back.area("bhn100ar_castle_cousland").expect("the area reads back");
     assert_eq!(back.hero.looping_animation, Some(SITTING), "the hero");
     assert_eq!(

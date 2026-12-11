@@ -17,9 +17,10 @@ use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::{object::model_state::ModelState, object_table::ObjectId};
 
 use paragon_core::world::game::Data;
+use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object::{Object, ObjectType};
 
-use super::emitters::game_at;
+use super::emitters::{compute_emitter_places, game_at};
 use super::events::PLACEABLE_SOUND;
 use super::{CLIP_RELEASE_FADE, ClipNames, ClipSound, ModelCentre, Voices, play_event, start_event};
 use crate::audio::mixer::{Listener, Mixer, VoiceId};
@@ -70,6 +71,8 @@ pub(super) struct ClipInputs<'w, 's> {
     object_table: Option<Res<'w, Objects>>,
     party: Option<Res<'w, PartyData>>,
     mode: Option<Res<'w, GameModeController>>,
+    area_grids: Option<Res<'w, paragon_core::ai::pathfinding::area_grids::AreaGrids>>,
+    shown: Option<Res<'w, crate::world::level::ShownArea>>,
     hit_targets: Query<
         'w,
         's,
@@ -98,8 +101,12 @@ pub(super) struct ClipInputs<'w, 's> {
             Option<&'static CreatureData>,
             Option<&'static ModelLevel>,
             Option<&'static MovementSoundState>,
+            Has<Place>,
         ),
     >,
+    transforms: bevy::transform::helper::TransformHelper<'w, 's>,
+    weapons: crate::creature::figure::Figured<'w, 's, &'static crate::world::level::creature_spawn::Weapons>,
+    models: Query<'w, 's, &'static GlobalTransform>,
 }
 
 fn weapon_action_spec(id: u32, left: bool) -> Option<(bool, &'static str, &'static str)> {
@@ -183,7 +190,7 @@ pub(super) fn clip_sounds(
     let data = InstallData::new(&install.0, None);
     let controlled = inputs.party.as_deref().map(controlled);
     // The layout's sound bytes, of the world's grid of the area shown.
-    let grid = crate::movement::walk::current();
+    let grid = crate::movement::walk::grid_for_area_opt(inputs.area_grids.as_deref(), inputs.shown.as_deref());
     for ev in events.read() {
         let Ok((g, draws, name, centre)) = inputs.drawings.get(ev.entity) else {
             continue;
@@ -192,7 +199,8 @@ pub(super) fn clip_sounds(
             "sound: clip event {} {:?} of {:?} {:?} (weight {:.2})",
             ev.id, ev.text, ev.entity, name, ev.weight
         );
-        let Ok((&ObjectId(object), model, creature, level, movement_state)) = inputs.objects.get(draws.0) else {
+        let Ok((&ObjectId(object), model, creature, level, movement_state, placed)) = inputs.objects.get(draws.0)
+        else {
             continue;
         };
         if ev.id == PLACEABLE_SOUND {
@@ -226,7 +234,8 @@ pub(super) fn clip_sounds(
         {
             continue;
         }
-        let ground = game_at(g);
+        let world_g = crate::transforms::world_transform(&inputs.transforms, ev.entity).unwrap_or(*g);
+        let ground = game_at(&world_g);
         // A spider's foot downs each take a new instance on the body's emitter, not a foot's slot (0x006B6445).
         let new_step = ev.id == 14 && sound_tables::steps_take_new_instances(&m);
         // The footsteps and the foley play in the movement slots (`PlayMovementSoundInstance` 0x006AA940), whose
@@ -248,14 +257,25 @@ pub(super) fn clip_sounds(
         } else {
             None
         };
-        let surface = sound_tables::surface_of(surface_byte(grid.as_deref(), ground));
+        let surface = sound_tables::surface_of(surface_byte(grid, ground));
         let gait = movement_state.map_or(0.0, |state| state.gait);
         let stealthed = creature.concealment.stealth_mode != 0;
         let state = voices.0.entry(ev.entity).or_default();
-        // The emitter the event's sound plays on, where `update_sound_emitters` last put it (an object that is no
-        // creature has none: its own place).
+        // The emitter the event's sound plays on: reuse what `update_sound_emitters` placed this frame for an active
+        // emitter, or compute lazily for a creature that was silent before this clip event.
         let on_weapon = plays_on_weapon_emitter(ev.id);
-        let (body, weapon) = state.places.unwrap_or((ground, ground));
+        let (body, weapon) = *state.places.get_or_insert_with(|| {
+            compute_emitter_places(
+                ev.entity,
+                ground,
+                Some(model),
+                Some(creature),
+                placed,
+                &data,
+                &inputs.weapons,
+                &inputs.models,
+            )
+        });
         let at = if on_weapon { weapon } else { body };
         // `sound_settings` row 0, through the manager's settings (audio/mixer.rs): none where the table lacks it.
         let stealth_db = mixer.settings.stealth_db.unwrap_or(0.0);

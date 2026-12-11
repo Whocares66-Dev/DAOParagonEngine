@@ -109,6 +109,14 @@ pub(super) struct DispatchCache {
     pub(super) packed_values: Vec<Option<PassValues>>,
 }
 
+impl DispatchCache {
+    fn clear_step_resources(&mut self) {
+        self.groups.clear();
+        self.compute_groups.clear();
+        self.depth = None;
+    }
+}
+
 /// The depth-only view for DoF. The pipeline binds either single-sample or multisampled depth.
 fn depth_view(depth: &ViewDepthStencilTexture) -> Option<TextureView> {
     let texture = depth.texture();
@@ -216,6 +224,11 @@ fn draw_effects(
         masks,
     } = effects;
     if plan.steps.is_empty() {
+        pipelines
+            .dispatch
+            .lock()
+            .expect("frame dispatch cache")
+            .clear_step_resources();
         return false;
     }
     let Some(binding) = pipelines.values.binding() else {
@@ -236,6 +249,7 @@ fn draw_effects(
         }
         depth.texture().sample_count() > 1
     } else {
+        dispatch.depth = None;
         false
     };
     let DispatchCache {
@@ -265,6 +279,8 @@ fn draw_effects(
     };
     run_planned_steps(&plan.steps, written, |at, step| match step {
         PlannedStep::Copy { source, destination } => {
+            groups[at] = None;
+            compute_groups[at] = None;
             let (Surface::BackBuffer, Surface::Target(name)) = (source, destination) else {
                 return false;
             };
@@ -322,6 +338,7 @@ fn draw_effects(
                     output: Some(output.view.id()),
                     ..key
                 };
+                groups[at] = None;
                 let cached = &mut compute_groups[at];
                 if cached.as_ref().is_none_or(|(previous, _)| *previous != key) {
                     let layout = cache.get_bind_group_layout(compute.layouts.get(semantic.family, multisampled_depth));
@@ -372,6 +389,7 @@ fn draw_effects(
             else {
                 return false;
             };
+            compute_groups[at] = None;
             let cached = &mut groups[at];
             if cached.as_ref().is_none_or(|(previous, _)| *previous != key) {
                 let layout = cache.get_bind_group_layout(pipelines.layouts.get(semantic.family, multisampled_depth));

@@ -4,14 +4,29 @@
 //! On capture, Paragon flips [`ModSaveLifecycle::capturing`] and runs the `OnSaveCapture` stage;
 //! on load, Paragon decodes any sidecar into [`ModCoSave`] and fires `OnSaveRestore` + [`GameLoaded`].
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
-use bevy::ecs::schedule::{FixedBitSet, Schedules, SystemExecutor, SystemSchedule};
+use bevy::ecs::schedule::graph::DiGraph;
+use bevy::ecs::schedule::{
+    BoxedCondition, Chain, FlattenedDependencies, NodeId, ScheduleBuildError, ScheduleBuildPass, ScheduleCleanupPolicy,
+    ScheduleConfigs, ScheduleGraph, ScheduleLabel, Schedules, SystemKey, SystemSetKey, SystemWithAccess,
+};
+use bevy::ecs::system::ScheduleSystem;
+use bevy::platform::hash::FixedHasher;
 use bevy::prelude::*;
+use indexmap::IndexSet;
 use paragon_core::modding::ModCoreEvents;
 use paragon_plugin::ModStage;
 use paragon_plugin::hooks::ModSaveLifecycle;
 use paragon_plugin::options::ModCoSave;
+
+/// Dedicated schedule running [`ModStage::OnSaveCapture`] systems both during `Update` (when
+/// [`ModSaveLifecycle::capturing`] is raised) and synchronously from [`capture_cosave_now`] / [`ensure_captured`],
+/// without touching `Update`'s executor or evaluating unrelated `Update` conditions.
+#[derive(ScheduleLabel, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ModSaveCaptureSchedule;
 
 /// Returns the deterministic JSON sidecar path (`<save_path>.cosave.json`) for a saved game file or directory.
 pub(crate) fn sidecar_path(save_path: &Path) -> PathBuf {
@@ -39,47 +54,137 @@ pub(crate) fn begin_save_capture(world: &mut World) {
     }
 }
 
-/// Minimal executor that runs only the system indices belonging to [`ModStage::OnSaveCapture`] in topological order
-/// without ticking any other system in `Update`.
-struct CaptureOnlyExecutor {
-    indices: Vec<usize>,
+/// One-shot build pass that moves every [`ModStage::OnSaveCapture`] system (and its run conditions) out of `Update`
+/// in topological order so they can be hosted on [`ModSaveCaptureSchedule`] without `unsafe` or executor swapping.
+struct ExtractCaptureSystemsPass {
+    keys: HashSet<SystemKey>,
+    out: Arc<Mutex<Vec<(SystemWithAccess, Vec<BoxedCondition>)>>>,
 }
 
-impl SystemExecutor for CaptureOnlyExecutor {
-    fn init(&mut self, _schedule: &SystemSchedule) {}
+impl std::fmt::Debug for ExtractCaptureSystemsPass {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExtractCaptureSystemsPass")
+            .field("keys", &self.keys.len())
+            .finish()
+    }
+}
 
-    fn run(
+impl ScheduleBuildPass for ExtractCaptureSystemsPass {
+    type EdgeOptions = ();
+
+    fn add_dependency(&mut self, _from: NodeId, _to: NodeId, _options: Option<&Self::EdgeOptions>) {}
+
+    fn collapse_set(
         &mut self,
-        schedule: &mut SystemSchedule,
-        world: &mut World,
-        _skip_systems: Option<&FixedBitSet>,
-        error_handler: fn(bevy::ecs::error::BevyError, bevy::ecs::error::ErrorContext),
-    ) {
-        // SAFETY: We only run existing systems in-place and apply their deferred buffers; we never replace or
-        // reorder entries in the returned Vec.
-        let systems = unsafe { schedule.systems_mut() };
-        for &idx in &self.indices {
-            let Some(entry) = systems.get_mut(idx) else {
-                continue;
-            };
-            if let Err(bevy::ecs::system::RunSystemError::Failed(err)) = entry.run((), world) {
-                error_handler(
-                    err,
-                    bevy::ecs::error::ErrorContext::System {
-                        name: entry.name(),
-                        last_run: entry.get_last_run(),
-                    },
-                );
-            }
-            entry.apply_deferred(world);
-        }
+        _set: SystemSetKey,
+        _systems: &IndexSet<SystemKey, FixedHasher>,
+        _dependency_flattening: &DiGraph<NodeId>,
+    ) -> impl Iterator<Item = (NodeId, NodeId)> {
+        std::iter::empty()
     }
 
-    fn set_apply_final_deferred(&mut self, _value: bool) {}
+    fn build(
+        &mut self,
+        world: &mut World,
+        graph: &mut ScheduleGraph,
+        mut dependency_flattened: FlattenedDependencies<'_>,
+    ) -> Result<(), ScheduleBuildError> {
+        let ordered: Vec<SystemKey> = dependency_flattened
+            .toposort()
+            .map_err(ScheduleBuildError::FlatDependencySort)?
+            .iter()
+            .copied()
+            .filter(|key| self.keys.contains(key))
+            .collect();
+
+        let mut extracted = self.out.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for key in ordered {
+            let Some(slot) = graph.systems.get_mut(key) else {
+                continue;
+            };
+            let mut placeholder = SystemWithAccess::new(Box::new(IntoSystem::into_system(|| {})));
+            placeholder.initialize(world);
+            let system = std::mem::replace(slot, placeholder);
+            let conditions = graph
+                .systems
+                .get_conditions_mut(key)
+                .map_or_else(Vec::new, |conds| conds.drain(..).map(|c| c.condition).collect());
+            extracted.push((system, conditions));
+        }
+        Ok(())
+    }
 }
 
-/// Synchronously runs [`begin_save_capture`], executes every system registered in [`ModStage::OnSaveCapture`] inside
-/// the `Update` schedule, and clears [`ModSaveLifecycle::capturing`].
+/// Moves any systems registered in `Update`'s [`ModStage::OnSaveCapture`] set into [`ModSaveCaptureSchedule`] in
+/// topological order, preserving run conditions and leaving `Update`'s executor intact.
+pub(super) fn migrate_capture_systems(world: &mut World) {
+    if !world.get_resource::<Schedules>().is_some_and(|s| s.contains(Update)) {
+        return;
+    }
+
+    let extracted = Arc::new(Mutex::new(Vec::<(SystemWithAccess, Vec<BoxedCondition>)>::new()));
+
+    world.schedule_scope(Update, |world, schedule| {
+        if let Err(err) = schedule.initialize(world) {
+            warn!("mod cosave capture: Update schedule init failed: {err}");
+            return;
+        }
+        let Ok(capture_keys) = schedule.graph().systems_in_set(ModStage::OnSaveCapture.intern()) else {
+            return;
+        };
+        if capture_keys.is_empty() {
+            return;
+        }
+        let keys: HashSet<SystemKey> = capture_keys.iter().copied().collect();
+
+        schedule.add_build_pass(ExtractCaptureSystemsPass {
+            keys,
+            out: Arc::clone(&extracted),
+        });
+        schedule.configure_sets(ModStage::OnSaveCapture);
+        if let Err(err) = schedule.initialize(world) {
+            warn!("mod cosave capture: Update schedule extract failed: {err}");
+        }
+        schedule.remove_build_pass::<ExtractCaptureSystemsPass>();
+        if let Err(err) =
+            schedule.remove_systems_in_set(ModStage::OnSaveCapture, world, ScheduleCleanupPolicy::RemoveSystemsOnly)
+        {
+            warn!("mod cosave capture: failed to remove migrated systems from Update: {err}");
+        } else if let Err(err) = schedule.initialize(world) {
+            warn!("mod cosave capture: Update schedule re-init failed: {err}");
+        }
+    });
+
+    let systems = std::mem::take(&mut *extracted.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    if systems.is_empty() {
+        return;
+    }
+
+    let configs: Vec<ScheduleConfigs<ScheduleSystem>> = systems
+        .into_iter()
+        .map(|(system, conditions)| {
+            let mut cfg = (Box::new(system) as ScheduleSystem).into_configs();
+            for condition in conditions {
+                cfg.run_if_dyn(condition);
+            }
+            cfg
+        })
+        .collect();
+
+    let group = ScheduleConfigs::Configs {
+        configs,
+        collective_conditions: Vec::new(),
+        metadata: Chain::default(),
+    }
+    .chain();
+
+    world
+        .get_resource_or_init::<Schedules>()
+        .add_systems(ModSaveCaptureSchedule, group);
+}
+
+/// Synchronously runs [`begin_save_capture`], executes [`ModSaveCaptureSchedule`], and clears
+/// [`ModSaveLifecycle::capturing`].
 ///
 /// Direct remote saves use this so mod co-save payloads reflect live mod state rather than stale entries left over
 /// from a prior load or menu save.
@@ -93,7 +198,7 @@ pub(crate) fn capture_cosave_now(world: &mut World) {
 }
 
 /// If a save capture was started by [`begin_save_capture`] and `Update` has not yet run [`ModStage::OnSaveCapture`]
-/// (e.g. headless tests that only step `Last`), runs it synchronously before serialization.
+/// (e.g. headless tests that only step `Last`), runs [`ModSaveCaptureSchedule`] synchronously before serialization.
 pub(crate) fn ensure_captured(world: &mut World) {
     if world.get_resource::<ModSaveLifecycle>().is_some_and(|l| l.capturing) {
         run_capture_stage(world);
@@ -104,34 +209,13 @@ pub(crate) fn ensure_captured(world: &mut World) {
 }
 
 fn run_capture_stage(world: &mut World) {
-    if !world.get_resource::<Schedules>().is_some_and(|s| s.contains(Update)) {
-        return;
-    }
-    world.schedule_scope(Update, |world, schedule| {
-        if let Err(err) = schedule.initialize(world) {
-            warn!("mod cosave capture: Update schedule init failed: {err}");
-            return;
-        }
-        let Ok(capture_keys) = schedule.graph().systems_in_set(ModStage::OnSaveCapture.intern()) else {
-            return;
-        };
-        let Ok(systems) = schedule.systems() else {
-            return;
-        };
-        let indices: Vec<usize> = systems
-            .enumerate()
-            .filter_map(|(idx, (key, _))| capture_keys.contains(&key).then_some(idx))
-            .collect();
-        if indices.is_empty() {
-            return;
-        }
-        schedule.set_executor(CaptureOnlyExecutor { indices });
-        schedule.run(world);
-        #[cfg(not(target_arch = "wasm32"))]
-        schedule.set_executor(bevy::ecs::schedule::MultiThreadedExecutor::new());
-        #[cfg(target_arch = "wasm32")]
-        schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
-    });
+    migrate_capture_systems(world);
+    let _ = world.try_run_schedule(ModSaveCaptureSchedule);
+}
+
+/// Runs [`ModSaveCaptureSchedule`] inside `Update` when [`ModSaveLifecycle::capturing`] is active.
+pub(super) fn run_save_capture_in_update(world: &mut World) {
+    let _ = world.try_run_schedule(ModSaveCaptureSchedule);
 }
 
 /// Clears the one-frame capture/restore flags after the save stage systems have run.
@@ -241,6 +325,163 @@ mod tests {
         assert_eq!(
             decoded.read_value("test_mod"),
             Some(&serde_json::json!({ "tactics": "aggressive" }))
+        );
+    }
+
+    #[test]
+    fn capture_cosave_now_preserves_update_executor_and_skips_update_conditions() {
+        use bevy::ecs::schedule::{FixedBitSet, SingleThreadedExecutor, SystemExecutor, SystemSchedule};
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        struct CountingExecutor {
+            inner: SingleThreadedExecutor,
+            runs: Arc<AtomicU32>,
+        }
+
+        impl SystemExecutor for CountingExecutor {
+            fn init(&mut self, schedule: &SystemSchedule) {
+                self.inner.init(schedule);
+            }
+
+            fn run(
+                &mut self,
+                schedule: &mut SystemSchedule,
+                world: &mut World,
+                skip_systems: Option<&FixedBitSet>,
+                error_handler: fn(bevy::ecs::error::BevyError, bevy::ecs::error::ErrorContext),
+            ) {
+                self.runs.fetch_add(1, Ordering::Relaxed);
+                self.inner.run(schedule, world, skip_systems, error_handler);
+            }
+
+            fn set_apply_final_deferred(&mut self, value: bool) {
+                self.inner.set_apply_final_deferred(value);
+            }
+        }
+
+        let executor_runs = Arc::new(AtomicU32::new(0));
+        let condition_ticks = Arc::new(AtomicU32::new(0));
+        let cond_counter = Arc::clone(&condition_ticks);
+
+        let mut app = App::new();
+        app.add_plugins(paragon_plugin::ParagonModHostPlugin)
+            .insert_resource(LiveModState {
+                tactics: "cautious".into(),
+            })
+            .init_resource::<OtherUpdateRan>()
+            .add_systems(
+                Update,
+                (|mut ran: ResMut<OtherUpdateRan>| ran.0 = true)
+                    .in_set(ModStage::PostWorldTick)
+                    .run_if(move || {
+                        cond_counter.fetch_add(1, Ordering::Relaxed);
+                        true
+                    }),
+            )
+            .add_systems(
+                Update,
+                (|state: Res<LiveModState>, mut cosave: ResMut<ModCoSave>| {
+                    cosave.write_value("test_mod", serde_json::json!({ "tactics": state.tactics }));
+                })
+                .in_set(ModStage::OnSaveCapture)
+                .run_if(paragon_plugin::hooks::on_save_capture),
+            );
+
+        app.world_mut()
+            .resource_mut::<Schedules>()
+            .entry(Update)
+            .set_executor(CountingExecutor {
+                inner: SingleThreadedExecutor::new(),
+                runs: Arc::clone(&executor_runs),
+            });
+
+        capture_cosave_now(app.world_mut());
+
+        assert_eq!(executor_runs.load(Ordering::Relaxed), 0, "Update executor must not run");
+        assert_eq!(
+            condition_ticks.load(Ordering::Relaxed),
+            0,
+            "unrelated Update run conditions must not tick during synchronous capture"
+        );
+        assert!(!app.world().resource::<OtherUpdateRan>().0);
+        assert_eq!(
+            app.world().resource::<ModCoSave>().read_value("test_mod"),
+            Some(&serde_json::json!({ "tactics": "cautious" }))
+        );
+
+        // Subsequent normal update must still run our custom CountingExecutor on Update.
+        app.update();
+        assert_eq!(
+            executor_runs.load(Ordering::Relaxed),
+            1,
+            "Update's custom executor must be preserved after capture_cosave_now"
+        );
+        assert_eq!(condition_ticks.load(Ordering::Relaxed), 1);
+        assert!(app.world().resource::<OtherUpdateRan>().0);
+    }
+
+    #[test]
+    fn migrated_capture_runs_in_update_and_preserves_order() {
+        #[derive(Resource, Default)]
+        struct CaptureOrder(Vec<&'static str>);
+
+        let mut app = App::new();
+        app.add_plugins((
+            AssetPlugin::default(),
+            bevy::gizmos::GizmoPlugin,
+            crate::frame::FrameOrderPlugin,
+            crate::mods::ModsHostPlugin,
+        ))
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_asset::<Mesh>()
+        .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+        .init_asset::<Image>()
+        .init_asset::<StandardMaterial>()
+        .init_resource::<CaptureOrder>();
+        paragon_core::world::World::install(app.world_mut());
+
+        app.add_systems(
+            Update,
+            (
+                (|mut order: ResMut<CaptureOrder>| order.0.push("first")),
+                (|mut order: ResMut<CaptureOrder>, mut cosave: ResMut<ModCoSave>| {
+                    order.0.push("second");
+                    cosave.write_value("ordered_mod", serde_json::json!(order.0.len()));
+                }),
+            )
+                .chain()
+                .in_set(ModStage::OnSaveCapture)
+                .run_if(paragon_plugin::hooks::on_save_capture),
+        );
+
+        // Idle frame: PostStartup migrates the systems; Update does not run them.
+        app.update();
+        assert!(app.world().resource::<CaptureOrder>().0.is_empty());
+
+        // Capturing frame in Update: runs migrated schedule once in order and clears capturing flag.
+        begin_save_capture(app.world_mut());
+        app.update();
+        assert_eq!(app.world().resource::<CaptureOrder>().0, vec!["first", "second"]);
+        assert!(!app.world().resource::<ModSaveLifecycle>().capturing);
+        assert_eq!(
+            app.world().resource::<ModCoSave>().read_value("ordered_mod"),
+            Some(&serde_json::json!(2))
+        );
+
+        // Subsequent idle frame does not re-run capture.
+        app.update();
+        assert_eq!(app.world().resource::<CaptureOrder>().0, vec!["first", "second"]);
+
+        // Synchronous capture also runs the migrated schedule in the same order.
+        capture_cosave_now(app.world_mut());
+        assert_eq!(
+            app.world().resource::<CaptureOrder>().0,
+            vec!["first", "second", "first", "second"]
+        );
+        assert!(!app.world().resource::<ModSaveLifecycle>().capturing);
+        assert_eq!(
+            app.world().resource::<ModCoSave>().read_value("ordered_mod"),
+            Some(&serde_json::json!(4))
         );
     }
 }

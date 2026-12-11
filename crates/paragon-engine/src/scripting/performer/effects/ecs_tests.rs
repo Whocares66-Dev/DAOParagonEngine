@@ -205,3 +205,88 @@ fn effect_start_matches_core_and_runs_once() {
         );
     }
 }
+
+/// When the world is paused or held (`!world.world_runs()`), `effect_poses` must not advance poses or mutate
+/// command queues, while still draining and applying pending `Released` messages cleanly.
+#[test]
+fn effect_poses_gates_on_world_runs_while_still_handling_releases() {
+    let mut world = paragon_core::world::World::default();
+    let creature = world.add(
+        ObjectType::Creature,
+        "c",
+        "",
+        world.module(),
+        paragon_core::math::Vec3::ZERO,
+    );
+    let placeable = world.add(
+        ObjectType::Placeable,
+        "p",
+        "",
+        world.module(),
+        paragon_core::math::Vec3::ZERO,
+    );
+    world.add_command(
+        placeable,
+        CommandData {
+            kind: EXECUTE_EFFECT,
+            ..default()
+        },
+    );
+    world.set_paused(true);
+
+    let index =
+        paragon_assets::Index::build(&std::env::temp_dir().join("paragon-empty-pose-paused"), None, None).unwrap();
+    let mut app = App::new();
+    rules::rules_into(app.world_mut(), world);
+    app.insert_resource(crate::world::level::Install(std::sync::Arc::new(index)))
+        .init_resource::<Assets<AnimationGraph>>()
+        .init_resource::<Assets<AnimationClip>>()
+        .init_resource::<crate::audio::creature_sound::ClipNames>()
+        .init_resource::<crate::creature::anim::ClipCache>()
+        .add_message::<Released>()
+        .add_systems(Update, effect_poses);
+
+    let mut performer = Performer::new(AnimationNodeIndex::new(0), default());
+    performer.borrowed = Some("sync-tree".into());
+    let drawing = crate::scripting::objects::spawn_drawing(
+        app.world_mut(),
+        creature,
+        (
+            performer,
+            AnimationPlayer::default(),
+            ClipSet::new(),
+            crate::world::level::Walker::default(),
+            AnimationGraphHandle::default(),
+            crate::world::level::ClipRest(default(), Vec3::ONE, default()),
+            crate::world::level::ClipTree {
+                appearance: 0,
+                gender: 0,
+            },
+            Transform::IDENTITY,
+        ),
+    );
+    app.world_mut().write_message(Released {
+        holder: creature,
+        tree: Some("sync-tree".into()),
+        pause: false,
+    });
+
+    app.update();
+    assert!(
+        app.world().get::<Performer>(drawing).unwrap().borrowed.is_none(),
+        "pending Released message must still be handled while paused"
+    );
+    let orders = rules::rules(app.world()).orders(placeable).unwrap();
+    assert!(
+        orders.current.is_none() && orders.commands.len() == 1,
+        "paused world must not pop queued ExecuteEffect command"
+    );
+
+    rules::rules_mut(app.world_mut()).set_paused(false);
+    app.update();
+    let orders = rules::rules(app.world()).orders(placeable).unwrap();
+    assert!(
+        orders.current.as_ref().is_some_and(|c| c.kind == EXECUTE_EFFECT) && orders.commands.is_empty(),
+        "unpaused world pops queued ExecuteEffect on unbodied placeable"
+    );
+}

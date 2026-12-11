@@ -16,13 +16,16 @@ pub(super) fn carry_by_x(ids: &mut [u32], x_of: impl Fn(u32) -> Option<f32>) {
     // The owned read usually follows the frame's carry. Skip the sort if the positions still agree with it.
     if ids.iter().copied().map(&x_of).is_sorted_by(|a, b| match (a, b) {
         (Some(a), Some(b)) => a.total_cmp(b).is_le(),
-        _ => false,
+        (_, None) => true,
+        (None, Some(_)) => false,
     }) {
         return;
     }
     ids.sort_by(|&a, &b| match (x_of(a), x_of(b)) {
         (Some(a), Some(b)) => a.total_cmp(&b),
-        _ => std::cmp::Ordering::Equal,
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
     });
 }
 
@@ -107,5 +110,51 @@ mod tests {
         assert_eq!(ids, [6, 3, 2, 4, 1, 0, 5]);
         scratch.carry(&mut ids, x_of);
         assert_eq!(ids, [6, 3, 2, 4, 1, 0, 5]);
+    }
+
+    /// `carry_by_x` uses a strict total preorder even when missing (`None`) positions are mixed among present ones,
+    /// avoiding driftsort panics and placing missing entries after valid ones in their original relative order.
+    #[test]
+    fn carry_by_x_orders_missing_positions_transitively_without_panicking() {
+        let mut ids: Vec<u32> = (0..32).collect();
+        let x_of = |id: u32| (!id.is_multiple_of(3)).then_some((31 - id) as f32);
+        let mut scratch = XOrderScratch::default();
+        scratch.carry(&mut ids, x_of);
+        let (present, missing): (Vec<u32>, Vec<u32>) = ids.iter().copied().partition(|&id| x_of(id).is_some());
+        assert!(present.windows(2).all(|w| x_of(w[0]).unwrap() <= x_of(w[1]).unwrap()));
+        assert_eq!(missing, (0..32).filter(|id| id % 3 == 0).collect::<Vec<_>>());
+    }
+
+    /// A failed `add_store` (missing `.utm` template) spends its ID cleanly without leaving dangling entries in
+    /// `TagIndex`, `VisibleOrder`, or the area's spatial/static lists.
+    #[test]
+    fn failed_store_template_leaves_no_dangling_id_in_indices_or_area_lists() {
+        use crate::math::Vec3;
+        use crate::world::World;
+        use crate::world::area::add_store;
+        use crate::world::state::object::ObjectType;
+
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c1 = world.add(ObjectType::Creature, "c1", "", area, Vec3::new(10.0, 0.0, 0.0));
+        let c2 = world.add(ObjectType::Creature, "c2", "", area, Vec3::new(2.0, 0.0, 0.0));
+
+        let missing = add_store(
+            &mut world,
+            area,
+            "missing_store",
+            "missing_store",
+            Vec3::new(5.0, 0.0, 0.0),
+            true,
+            None,
+            |_| {},
+            |_| {},
+        );
+        assert!(missing.is_none());
+        assert!(world.tagged("missing_store").is_empty());
+        assert!(world.visible_order().iter().all(|&id| world.get(id).is_some()));
+        assert!(world.area_lists(area).unwrap().statics().is_empty());
+        world.carry_areas_by_x();
+        assert_eq!(world.objects_by_x(area), [c2, c1]);
     }
 }

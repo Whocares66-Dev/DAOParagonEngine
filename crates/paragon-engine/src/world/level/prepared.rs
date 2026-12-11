@@ -35,7 +35,7 @@ impl ModelChunkFlags {
 
 /// A unit of pool work, or its result already evaluated when `PARAGON_LOAD_SYNC` is set.
 enum PendingWork<T> {
-    Pool(crate::world::pool::Waiting<T>),
+    Pool(std::sync::Mutex<crate::world::pool::Waiting<T>>),
     Done(T),
 }
 
@@ -44,19 +44,21 @@ impl<T: Send + 'static> PendingWork<T> {
         if sync {
             Self::Done(work())
         } else {
-            Self::Pool(crate::world::pool::spawn(move || {
+            Self::Pool(std::sync::Mutex::new(crate::world::pool::spawn(move || {
                 paragon_assets::profile::on_pool(work)
-            }))
+            })))
         }
     }
 
     fn wait(self) -> Option<T> {
         match self {
-            Self::Pool(waiting) => waiting.wait(),
+            Self::Pool(waiting) => waiting.into_inner().ok().and_then(crate::world::pool::Waiting::wait),
             Self::Done(made) => Some(made),
         }
     }
 }
+
+type CreatureParts = Option<Result<crate::creature::character::CharacterParts, String>>;
 
 /// What the rooms, placeables, and creatures about to be drawn read and build from the install that is theirs alone
 /// and needs no world (issue #93): templates assembled, models and mesh files parsed, Bevy mesh chunks built, and
@@ -65,8 +67,12 @@ impl<T: Send + 'static> PendingWork<T> {
 /// were.
 #[derive(Default)]
 pub(super) struct Prepared {
-    /// Each creature asked for: its template or model, its looks, and the pool's work on it.
-    asked: HashMap<(String, Option<paragon_assets::Look>), PendingWork<PreparedCreature>>,
+    /// Pending deduplicated creature batches (assembled parts + shared model/mesh/chunk batch) on the pool.
+    creature_batches: Vec<PendingWork<PreparedCreaturesBatch>>,
+    /// Assembled creature parts from completed batches, keyed by `(file, look)`.
+    parts: HashMap<(String, Option<paragon_assets::Look>), CreatureParts>,
+    /// Creature keys already queued or materialized in `parts`, preventing duplicate assembly work.
+    asked_creatures: HashSet<(String, Option<paragon_assets::Look>)>,
     /// Asynchronous model batches (e.g. area placeables prepared in parallel with creatures).
     batches: Vec<PendingWork<PreparedBatch>>,
     /// By the keys of [`Cache::models`] and [`Cache::meshes`], and of [`Cache::chunks`] with whether it takes colours.
@@ -97,10 +103,9 @@ pub(super) struct PreparedBatch {
     pub(super) chunks: Vec<((String, String, bool), Option<(Mesh, Vec3, Vec3)>)>,
 }
 
-/// One creature's part of [`Prepared`].
-struct PreparedCreature {
-    /// What `spawn_creature` assembles it from: none for a model drawn alone.
-    parts: Option<Result<crate::creature::character::CharacterParts, String>>,
+/// Deduplicated result of preparing a batch of creatures: each creature's assembled parts plus one shared model batch.
+struct PreparedCreaturesBatch {
+    parts: Vec<((String, Option<paragon_assets::Look>), CreatureParts)>,
     batch: PreparedBatch,
 }
 
@@ -154,11 +159,12 @@ fn deduplicate_model_requests(
 
 /// Batch-prepare unique models on `ComputeTaskPool` (or sequentially when `sync` is true):
 /// 1. Parse each unique `.mmh` and extract its node list into `DrawModel`.
-/// 2. Parse each unique referenced `.msh` AND warm each unique referenced `.mao` `MaterialObject` in parallel.
+/// 2. Parse each unique referenced `.msh` AND (when `definitions` is provided) warm each unique referenced `.mao`
+///    `MaterialObject` in parallel.
 /// 3. Build each unique `(mesh_file, chunk, colours)` Bevy `Mesh` chunk in parallel.
 pub(super) fn prepare_model_batch(
     install: &Index,
-    definitions: &Materials,
+    definitions: Option<&Materials>,
     requests: impl IntoIterator<Item = (String, ModelChunkFlags)>,
     sync: bool,
 ) -> PreparedBatch {
@@ -195,11 +201,14 @@ pub(super) fn prepare_model_batch(
         for (index, node) in model.nodes().iter().enumerate() {
             if let Some(m) = &node.mesh {
                 has_mesh = true;
-                let mao = object_key(&m.material);
-                if !mao.is_empty() && seen_maos.insert(mao.clone()) {
-                    stage2_work.push(Stage2Work::Material(mao));
+                if definitions.is_some() {
+                    let mao = object_key(&m.material);
+                    if !mao.is_empty() && seen_maos.insert(mao.clone()) {
+                        stage2_work.push(Stage2Work::Material(mao));
+                    }
                 }
             } else if node.kind == "nclt"
+                && definitions.is_some()
                 && let Some(cloth) = model.source.cloth(index)
             {
                 let mao = object_key(&cloth.material);
@@ -223,7 +232,9 @@ pub(super) fn prepare_model_batch(
             Stage2Done::Mesh(key, made)
         }
         Stage2Work::Material(key) => {
-            let is_water = resolve_material_object(install, definitions, &key).is_some_and(|o| o.is_water());
+            let is_water = definitions
+                .and_then(|defs| resolve_material_object(install, defs, &key))
+                .is_some_and(|o| o.is_water());
             Stage2Done::Material(key, is_water)
         }
     });
@@ -287,18 +298,14 @@ pub(super) fn prepare_model_batch(
     }
 }
 
-/// What `spawn_creature` reads and builds for a creature (`file` its template or model, `look` its looks): its parts as
-/// it assembles them, and the models it spawns (each part, its levels of detail and its weapons) with their mesh files,
-/// chunks, and warmed `.mao` material objects. The levels of detail are made whether or not the drawing takes them
-/// (`lod_drawable` asks the materials).
-fn prepare_creature(
+/// Resolves a creature's assembled parts and all model + LOD names it will spawn (`skeleton`, `pieces`, `head`,
+/// `weapons`, and LOD 2/3 files).
+fn assemble_creature_models(
     install: &Index,
-    definitions: Option<&Materials>,
     file: &str,
     look: Option<&paragon_assets::Look>,
     morphs: Option<&crate::creature::character::HeroMorphs>,
-) -> PreparedCreature {
-    let _phase = paragon_assets::profile::phase("prepare creature");
+) -> (CreatureParts, Vec<String>) {
     let parts = match look {
         Some(look) => Some(crate::creature::character::assemble_look(install, look, morphs)),
         None => crate::creature::character::has_template(install, file)
@@ -325,74 +332,14 @@ fn prepare_creature(
             names.extend(crate::creature::character::lod_file(install, undrawn, &at0, lod));
         }
     }
-    let mut batch = PreparedBatch::default();
-    let mut seen_models = HashSet::new();
-    let mut meshes: HashMap<String, Made<Arc<paragon_assets::Mesh>>> = HashMap::default();
-    let mut chunks = HashSet::new();
-    let mut warmed_materials = HashSet::new();
-    for name in names {
-        if name.is_empty() {
-            continue;
-        }
-        let key = name.to_ascii_lowercase();
-        if !seen_models.insert(key.clone()) {
-            continue;
-        }
-        let model = read_model(install, &key);
-        match model {
-            Ok(source) => {
-                let nodes = source.nodes();
-                let mut has_mesh = false;
-                for (index, node) in nodes.iter().enumerate() {
-                    if let Some(m) = &node.mesh {
-                        has_mesh = true;
-                        if let Some(definitions) = definitions {
-                            let mao = object_key(&m.material);
-                            if !mao.is_empty() && warmed_materials.insert(mao.clone()) {
-                                resolve_material_object(install, definitions, &mao);
-                            }
-                        }
-                    } else if node.kind == "nclt"
-                        && let Some(definitions) = definitions
-                        && let Some(cloth) = source.cloth(index)
-                    {
-                        let mao = object_key(&cloth.material);
-                        if !mao.is_empty() && warmed_materials.insert(mao.clone()) {
-                            resolve_material_object(install, definitions, &mao);
-                        }
-                    }
-                }
-                let file_name = source.mesh_file();
-                if has_mesh && !file_name.is_empty() {
-                    let mesh_key = msh_key(&file_name);
-                    let mesh = meshes
-                        .entry(mesh_key.clone())
-                        .or_insert_with(|| read_mesh(install, &mesh_key));
-                    if let Ok(mesh) = mesh {
-                        let file_lower = file_name.to_ascii_lowercase();
-                        for node in &nodes {
-                            let Some(m) = &node.mesh else { continue };
-                            let chunk_key = (file_lower.clone(), m.chunk.to_ascii_lowercase(), false);
-                            if chunks.insert(chunk_key.clone()) {
-                                batch.chunks.push((chunk_key, build_named_chunk(mesh, &m.chunk, false)));
-                            }
-                        }
-                    }
-                }
-                batch.models.push((key, Ok(DrawModel::from_prepared(source, nodes))));
-            }
-            Err(e) => batch.models.push((key, Err(e))),
-        }
-    }
-    batch.meshes = meshes.into_iter().collect();
-    PreparedCreature { parts, batch }
+    (parts, names)
 }
 
 impl Loader<'_> {
     /// Batch-prepare models, their meshes, Bevy mesh chunks, and `.mao` material objects on `ComputeTaskPool`
     /// (or sequentially when `sync` is true) and store them in [`Cache::prepared`].
     pub(super) fn prepare_models(&mut self, sync: bool, models: impl IntoIterator<Item = (String, ModelChunkFlags)>) {
-        let batch = prepare_model_batch(self.install, self.definitions, models, sync);
+        let batch = prepare_model_batch(self.install, Some(self.definitions), models, sync);
         self.cache.prepared.ingest_batch(batch);
     }
 
@@ -412,7 +359,7 @@ impl Loader<'_> {
         let definitions = Arc::clone(definitions);
         let work = PendingWork::start(sync, move || {
             let _phase = paragon_assets::profile::phase("prepare models (pool)");
-            prepare_model_batch(&install, &definitions, requests, sync)
+            prepare_model_batch(&install, Some(&definitions), requests, sync)
         });
         self.cache.prepared.batches.push(work);
     }
@@ -432,7 +379,7 @@ impl Loader<'_> {
     }
 
     /// The creatures about to be drawn (each its template or model and its looks, as `spawn_creature` is given them)
-    /// made ready on the pool, one piece of work a creature not asked for already.
+    /// made ready on the pool in one deduplicated batch across all creatures not asked for already.
     pub(super) fn prepare_creatures(
         &mut self,
         creatures: impl IntoIterator<Item = (String, Option<paragon_assets::Look>)>,
@@ -441,47 +388,64 @@ impl Loader<'_> {
     }
 
     /// [`Self::prepare_creatures`], also pre-warming `.mao` material objects when `definitions` is supplied and
-    /// respecting `PARAGON_LOAD_SYNC` when `sync` is true.
+    /// respecting `PARAGON_LOAD_SYNC` when `sync` is true. Resolves parts/model names in parallel per unique
+    /// `(file, look)`, unions all model+LOD names, and builds shared geometry once via [`prepare_model_batch`].
     pub(super) fn prepare_creatures_with(
         &mut self,
         definitions: Option<&Arc<Materials>>,
         sync: bool,
         creatures: impl IntoIterator<Item = (String, Option<paragon_assets::Look>)>,
     ) {
-        for (file, look) in creatures {
-            let key = (file, look);
-            if self.cache.prepared.asked.contains_key(&key) {
-                continue;
+        let mut unique = Vec::new();
+        for key in creatures {
+            if self.cache.prepared.asked_creatures.insert(key.clone()) {
+                unique.push(key);
             }
-            let (install, definitions, f, l, morphs) = (
-                self.shared.clone(),
-                definitions.cloned(),
-                key.0.clone(),
-                key.1.clone(),
-                self.hero_morphs.cloned(),
-            );
-            let waiting = PendingWork::start(sync, move || {
-                prepare_creature(&install, definitions.as_deref(), &f, l.as_ref(), morphs.as_ref())
-            });
-            self.cache.prepared.asked.insert(key, waiting);
         }
+        if unique.is_empty() {
+            return;
+        }
+        let install = self.shared.clone();
+        let definitions = definitions.cloned();
+        let morphs = self.hero_morphs.cloned();
+        let work = PendingWork::start(sync, move || {
+            let _phase = paragon_assets::profile::phase("prepare creatures (pool)");
+            let assembled = map_batch(unique, sync, |(file, look)| {
+                let (parts, names) = assemble_creature_models(&install, &file, look.as_ref(), morphs.as_ref());
+                ((file, look), parts, names)
+            });
+            let mut parts = Vec::with_capacity(assembled.len());
+            let mut model_requests = Vec::new();
+            for (key, creature_parts, names) in assembled {
+                parts.push((key, creature_parts));
+                for name in names {
+                    model_requests.push((name, ModelChunkFlags::PLAIN));
+                }
+            }
+            let batch = prepare_model_batch(&install, definitions.as_deref(), model_requests, sync);
+            PreparedCreaturesBatch { parts, batch }
+        });
+        self.cache.prepared.creature_batches.push(work);
     }
 
     /// A creature's parts as [`Self::prepare_creatures`] made them, waited for, its files put where the drawing takes
     /// them; none where it was not asked for (or its work failed): the drawing assembles it itself.
-    pub(super) fn prepared_parts(
-        &mut self,
-        file: &str,
-        look: Option<&paragon_assets::Look>,
-    ) -> Option<Option<Result<crate::creature::character::CharacterParts, String>>> {
+    pub(super) fn prepared_parts(&mut self, file: &str, look: Option<&paragon_assets::Look>) -> Option<CreatureParts> {
         let prepared = &mut self.cache.prepared;
-        let waiting = prepared.asked.remove(&(file.to_owned(), look.cloned()))?;
-        let made = {
-            let _phase = paragon_assets::profile::phase("waiting for the prepared creature");
-            waiting.wait()?
-        };
-        prepared.ingest_batch(made.batch);
-        Some(made.parts)
+        if !prepared.creature_batches.is_empty() {
+            let _phase = paragon_assets::profile::phase("waiting for prepared creatures");
+            for waiting in std::mem::take(&mut prepared.creature_batches) {
+                if let Some(done) = waiting.wait() {
+                    prepared.ingest_batch(done.batch);
+                    for (key, parts) in done.parts {
+                        prepared.parts.insert(key, parts);
+                    }
+                }
+            }
+        }
+        let key = (file.to_owned(), look.cloned());
+        prepared.asked_creatures.remove(&key);
+        prepared.parts.remove(&key)
     }
 }
 
@@ -546,8 +510,8 @@ mod tests {
         }
         requests.push(("nonexistent_model_for_test".into(), ModelChunkFlags::PLAIN));
 
-        let parallel = prepare_model_batch(&install, &definitions, requests.clone(), false);
-        let sequential = prepare_model_batch(&install, &definitions, requests, true);
+        let parallel = prepare_model_batch(&install, Some(&definitions), requests.clone(), false);
+        let sequential = prepare_model_batch(&install, Some(&definitions), requests, true);
 
         assert_eq!(parallel.models.len(), sample_models.len() + 1);
         assert_eq!(sequential.models.len(), parallel.models.len());

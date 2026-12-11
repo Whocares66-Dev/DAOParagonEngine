@@ -44,12 +44,13 @@ impl paragon_core::world::state::record::Source for PlaceableRecord<'_> {
             l::OBJECT_EVENT_SCRIPT => return Some(Value::Text(p.event_script.clone())),
             l::OBJECT_INTERACTION_RADIUS => return p.interaction_radius.map(Value::Float),
             l::OBJECT_NAME => {
-                return p.name_strref.map(|s| {
-                    Value::Tlk(TlkString {
-                        strref: Some(s as i32),
-                        text: None,
-                    })
-                });
+                if p.name_strref.is_none() && p.name_text.is_none() {
+                    return None;
+                }
+                return Some(Value::Tlk(TlkString {
+                    strref: p.name_strref.map(|s| s as i32),
+                    text: p.name_text.clone(),
+                }));
             }
             l::OBJECT_ID => Some(p.id as i32),
             l::AREA_PLACEABLE_STATE => Some(p.state.max(0)),

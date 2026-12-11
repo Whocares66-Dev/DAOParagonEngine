@@ -114,8 +114,10 @@ fn snap_to_ground(world: &World, tables: &dyn Data, object: u32, at: Vec3, force
     let direction = world
         .moving(object)
         .then(|| world.move_direction(object).unwrap_or(Vec2::ZERO));
+    let grid = world.place(object).and_then(|p| world.area_grids().get(p.area));
     snap_ground(
         tables,
+        grid,
         at,
         direction,
         |ground| forced || placement_overlaps(world, tables, object, ground),
@@ -127,6 +129,7 @@ fn snap_to_ground(world: &World, tables: &dyn Data, object: u32, at: Vec3, force
 /// collision data only if a search runs. A movement direction selects NearestFree, including a zero direction.
 pub fn snap_ground(
     tables: &dyn Data,
+    grid: Option<&crate::ai::pathfinding::grid::WalkGrid>,
     at: Vec3,
     direction: Option<Vec2>,
     search_needed: impl FnOnce(Vec3) -> bool,
@@ -144,7 +147,7 @@ pub fn snap_ground(
             } else {
                 SNAP_REACH
             };
-            tables.snap_location(ground, reach, toward, &probe())
+            tables.snap_location(grid, ground, reach, toward, &probe())
         }
     {
         return spot;

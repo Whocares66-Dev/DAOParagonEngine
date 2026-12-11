@@ -34,6 +34,8 @@ pub struct LoadedGame {
     pub save: Arc<Save>,
     /// The save's story so far (16008), which Paragon's model of a save carries separately from `Save`.
     pub story: paragon_core::save::story_so_far::StorySoFar,
+    /// Cached raw `.das` bytes of the loaded save so subsequent saves can lay over it without re-reading disk.
+    pub base_das: Option<Arc<[u8]>>,
 }
 
 impl LoadedGame {
@@ -86,6 +88,7 @@ pub fn open(name: &str) -> Result<LoadedGame, String> {
         name: file.name,
         save: file.save,
         story: file.story,
+        base_das: Some(file.base_das),
     })
 }
 

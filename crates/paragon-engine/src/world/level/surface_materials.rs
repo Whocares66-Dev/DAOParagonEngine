@@ -67,7 +67,7 @@ impl Loader<'_> {
             Some(object)
                 if paragon_core::rendering::material_instance::character_variant(&object.pixel_shader).is_some() =>
             {
-                Vanilla::Character(self.character_material(object, lighting))
+                Vanilla::Character(self.character_material(key, object, lighting))
             }
             Some(object) if matches!(object.pixel_shader.as_str(), "eye0.psh" | "eyelash0.psh") => {
                 Vanilla::Character(self.eye_material(object, &[], None, lighting))

@@ -13,6 +13,20 @@ pub(super) struct PartyViewCache {
     class: HashMap<i32, String>,
     tints: HashMap<String, i32>,
     race: HashMap<i32, String>,
+    equipment_layout: HashMap<String, paragon_core::game::items::can_use::EquipmentLayout>,
+    uses_mana: HashMap<i32, bool>,
+    effect_hostile: HashMap<i32, bool>,
+}
+
+impl PartyViewCache {
+    pub(super) fn clear(&mut self) {
+        self.class.clear();
+        self.tints.clear();
+        self.race.clear();
+        self.equipment_layout.clear();
+        self.uses_mana.clear();
+        self.effect_hostile.clear();
+    }
 }
 
 pub(super) fn refresh(
@@ -30,9 +44,13 @@ pub(super) fn refresh(
         class: class_names,
         race: race_names,
         tints,
+        equipment_layout: equipment_layouts,
+        uses_mana,
+        effect_hostile,
     } = cache;
 
     let screen_up = tree.any_screen() || tree.container.is_some();
+    let pool_screen_up = tree.picker.is_some() || screen_up;
     // What the party bar says a command is (`Party.Members.<n>.CurrentAction` and `CurrentActionIcon`, the portraits'
     // party action beside each portrait in combat, Portrait.as `UpdateCurrentCommand`), as the engine makes them:
     // `CCCreature::RefreshCommandDisplayStrings` (0x006AE550, called at 0x0062FF67 by `CCParty::UpdateMemberGuiStats`)
@@ -61,7 +79,7 @@ pub(super) fn refresh(
     let defined_properties = paragon_core::world::properties::property_ids(w);
     let heroic_properties = paragon_core::world::properties::heroic_property_ids(w);
     let party_properties = paragon_core::world::properties::party_property_ids(w);
-    let mut view = |id: u32, member: &mut Member| -> Option<()> {
+    let mut view = |id: u32, member: &mut Member, names: &mut TalkStrings| -> Option<()> {
         let o = w.get(id)?;
         // A member is a creature: its own fields.
         let c = w.creature(id)?;
@@ -102,7 +120,13 @@ pub(super) fn refresh(
         // or talent points, or a specialisation point with a specialisation open (#302). The achievements it asks are
         // the script world's, seeded from the player's profile at the world's start (scripting.rs `seed_achievements`).
         let can_level_up = paragon_core::world::properties::can_level_up(w, &data, id);
-        let layout = paragon_core::game::items::can_use::equipment_layout(&data, &o.tag); // 0x006A3EB0, called at 0x006AC064
+        let layout = if let Some(&cached) = equipment_layouts.get(o.tag.as_str()) {
+            cached
+        } else {
+            let computed = paragon_core::game::items::can_use::equipment_layout(&data, &o.tag); // 0x006A3EB0, called at 0x006AC064
+            equipment_layouts.insert(o.tag.clone(), computed);
+            computed
+        };
         let commands = paragon_core::gui::views::refresh_command_display_strings(
             orders.current.as_ref(),
             &orders.commands,
@@ -139,9 +163,12 @@ pub(super) fn refresh(
         if member.tactics.as_ref() != tactics {
             member.tactics = tactics.cloned();
         }
-        member.effects = effect_icons(effects.valid(), |kind| {
-            paragon_core::game::effects::queries::considers_hostile(&data, kind)
-        });
+        for effect in effects.valid() {
+            effect_hostile
+                .entry(effect.kind)
+                .or_insert_with(|| paragon_core::game::effects::queries::considers_hostile(&data, effect.kind));
+        }
+        member.effects = effect_icons(effects.valid(), |kind| effect_hostile[&kind]);
         member.quickbar_locked = w.interface().quickbars.get(&id).is_some_and(|b| b.locked);
         member.id = id;
         replace_text(&mut member.name, names.resolve(&o.name));
@@ -158,10 +185,10 @@ pub(super) fn refresh(
             tint
         });
         // CCCreatureStats::SetClassHasMana (0x0071A070) uses the base class; the displayed class name uses the total.
-        member.class_has_mana = paragon_core::game::abilities::gate::uses_mana(
-            &data,
-            w.property(id, 27, paragon_core::world::properties::PropertyValue::Base) as i32,
-        );
+        let base_class = w.property(id, 27, paragon_core::world::properties::PropertyValue::Base) as i32;
+        member.class_has_mana = *uses_mana
+            .entry(base_class)
+            .or_insert_with(|| paragon_core::game::abilities::gate::uses_mana(&data, base_class));
         member.class_name.clone_from(
             class_names
                 .entry(w.property(id, 27, paragon_core::world::properties::PropertyValue::Total) as i32)
@@ -176,22 +203,38 @@ pub(super) fn refresh(
         );
         Some(())
     };
-    refresh_members(&mut tree.members, ids, &mut view);
-    // A pool member on the bar uses the view just made there. Summons retain their position in the four bar slots.
-    refresh_members(
-        &mut tree.pool_members,
-        w.party_state().membership.pool(),
-        |id, member| {
+    refresh_members(&mut tree.members, ids, |id, member| view(id, member, names));
+    // A pool member on the bar reuses the view just made there; inactive camp-pool members skip full rebuilds
+    // while no pool-consuming screen (`party_picker`, `characterrecord`, `inventory`, etc.) is open.
+    let pool = w.party_state().membership.pool();
+    if pool_screen_up {
+        refresh_members(&mut tree.pool_members, pool, |id, member| {
             if let Some(source) = tree.members.iter().find(|m| m.id == id) {
-                copy_member(member, source);
+                member.clone_from(source);
                 Some(())
             } else {
-                view(id, member)
+                view(id, member, names)
             }
-        },
-    );
+        });
+    } else {
+        refresh_members(&mut tree.pool_members, pool, |id, member| {
+            if let Some(source) = tree.members.iter().find(|m| m.id == id) {
+                member.id = source.id;
+                replace_text(&mut member.name, &source.name);
+                if member.effects != source.effects {
+                    member.effects.clone_from(&source.effects);
+                }
+                Some(())
+            } else {
+                let o = w.get(id)?;
+                member.id = id;
+                replace_text(&mut member.name, names.resolve(&o.name));
+                Some(())
+            }
+        });
+    }
     for (summon, id) in tree.summons.iter_mut().zip(bar.summon_slots()) {
-        refresh_optional(summon, Some(id), &mut view);
+        refresh_optional(summon, Some(id), |id, member| view(id, member, names));
     }
     tree.selectable_members = bar.selectable;
     tree.selected_count = bar.selected;
@@ -203,7 +246,7 @@ pub(super) fn refresh(
     refresh_optional(
         &mut tree.chargen_creature,
         (tree.front_end == 1).then(|| w.hero()),
-        &mut view,
+        |id, member| view(id, member, names),
     );
 
     let controlled = paragon_core::game::party::selection::controlled(w.party_state());
@@ -219,7 +262,7 @@ pub(super) fn refresh(
     refresh_optional(
         &mut tree.outsider,
         (tree.selected == usize::MAX).then_some(selected_id),
-        view,
+        |id, member| view(id, member, names),
     );
 
     // `GuiFSCommand::GetObjectNameByID` (0x007160B0) answers any object's name (`GetObjectById`, its +0xD4 attribute):
@@ -285,45 +328,6 @@ fn refresh_optional(
     {
         *member = None;
     }
-}
-
-/// Copy an already refreshed bar member into the pool's own view, reusing its owned fields.
-fn copy_member(target: &mut Member, source: &Member) {
-    target.id = source.id;
-    target.name.clone_from(&source.name);
-    target.tag.clone_from(&source.tag);
-    target.portrait.clone_from(&source.portrait);
-    target.portrait_tint = source.portrait_tint;
-    target.attributes.clone_from(&source.attributes);
-    target.bases.clone_from(&source.bases);
-    target.quickbar_locked_out = source.quickbar_locked_out;
-    target.class_has_mana = source.class_has_mana;
-    target.class_name.clone_from(&source.class_name);
-    target.race = source.race;
-    target.race_name.clone_from(&source.race_name);
-    target.gender = source.gender;
-    target.in_combat = source.in_combat;
-    target.ability_upkeep_cost = source.ability_upkeep_cost;
-    target.equipment_locked = source.equipment_locked;
-    target.equipment_layout = source.equipment_layout;
-    target.can_switch_weapon_sets = source.can_switch_weapon_sets;
-    target.auto_level = source.auto_level;
-    target.can_level_up = source.can_level_up;
-    target.portrait_level_up = source.portrait_level_up;
-    if target.equipment != source.equipment {
-        target.equipment.clone_from(&source.equipment);
-    }
-    target.weapon_set = source.weapon_set;
-    target.abilities.clone_from(&source.abilities);
-    target.quickbar_locked = source.quickbar_locked;
-    target.action.0.clone_from(&source.action.0);
-    target.action.1.clone_from(&source.action.1);
-    target.pending.0.clone_from(&source.pending.0);
-    target.pending.1.clone_from(&source.pending.1);
-    if target.tactics != source.tactics {
-        target.tactics.clone_from(&source.tactics);
-    }
-    target.effects.clone_from(&source.effects);
 }
 
 fn publish_name(names: &mut Vec<(u32, String)>, count: &mut usize, id: u32, text: &str) {

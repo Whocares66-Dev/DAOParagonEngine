@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,13 +14,11 @@ use super::{
 /// Number of archive file handles kept open in the LRU read cache.
 const OPEN_KEPT: usize = 32;
 
-/// An open ERF/RIM archive kept in the LRU cache. Positioned reads (`read_at` / `seek_read`) on `file`
-/// require no lock once the `Arc<OpenArchive>` is cloned out of the cache.
+/// An open ERF/RIM archive kept in the LRU cache along with its metadata file length.
+/// Positioned reads (`read_at` / `seek_read`) on `file` require no lock once the `Arc<OpenArchive>` is cloned out.
 pub(super) struct OpenArchive {
     pub(super) file: File,
-    pub(super) header: erf::Header,
-    /// `(offset, packed, size)` for each entry in directory order.
-    pub(super) entries: Vec<(u32, u32, u32)>,
+    pub(super) len: u64,
 }
 
 pub(super) fn read_directory(pending: &PendingArchive, kept: &HashMap<String, KeptDirectory>) -> DirectoryRead {
@@ -56,7 +54,7 @@ pub(super) fn read_directory(pending: &PendingArchive, kept: &HashMap<String, Ke
         .into_iter()
         .map(|mut entry| {
             entry.name.make_ascii_lowercase();
-            (entry.name, entry.size)
+            (entry.name, entry.offset, entry.packed, entry.size)
         })
         .collect();
     out.directory = Some(Arc::new(DirectoryData {
@@ -72,6 +70,7 @@ fn read_erf_directory(path: &Path) -> Option<erf::Directory> {
 }
 
 pub(crate) fn read_erf_directory_from_file(file: &File) -> io::Result<erf::Directory> {
+    let file_len = file.metadata()?.len();
     let mut head_buf = [0u8; erf::HEADER_SIZE_V22];
     let mut len = 0;
     while len < head_buf.len() {
@@ -86,9 +85,27 @@ pub(crate) fn read_erf_directory_from_file(file: &File) -> io::Result<erf::Direc
     let dir_size = header
         .directory_size()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid archive directory size"))?;
+    if (dir_size as u64) > file_len {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "archive directory exceeds file size",
+        ));
+    }
     let mut dir_buf = vec![0u8; dir_size];
     read_exact_at(file, 0, &mut dir_buf)?;
-    erf::Directory::read(&dir_buf).map_err(invalid)
+    let dir = erf::Directory::read(&dir_buf).map_err(invalid)?;
+    let readable = dir.header.readable();
+    for entry in &dir.entries {
+        let stored_len = if readable { entry.size } else { entry.packed };
+        let end = u64::from(entry.offset).checked_add(u64::from(stored_len));
+        if end.is_none_or(|e| e > file_len) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "archive entry exceeds file size",
+            ));
+        }
+    }
+    Ok(dir)
 }
 
 fn read_failed(path: &Path, detail: impl std::fmt::Display) -> String {
@@ -195,12 +212,7 @@ impl InstallIndex {
             return Ok(None);
         }
         if let Some(path) = self.file_of(copy) {
-            let Some(mut file) = optional_file(&path, File::open(&path))? else {
-                return Ok(None);
-            };
-            let mut buf = vec![0u8; copy.size as usize];
-            file.read_exact(&mut buf).map_err(|e| read_failed(&path, e))?;
-            return Ok(Some(buf));
+            return optional_file(&path, fs::read(&path));
         }
 
         let record = &self.archives[copy.archive as usize];
@@ -219,33 +231,63 @@ impl InstallIndex {
         let Some(opened) = opened else {
             return Ok(None);
         };
-        let Some(&(offset, packed, size)) = opened.entries.get(copy.entry as usize) else {
-            return Err(read_failed(
-                &archive_path(),
-                format_args!("missing archive entry {}", copy.entry),
-            ));
-        };
-        if opened.header.readable() {
-            let mut buf = vec![0u8; size as usize];
-            read_exact_at(&opened.file, u64::from(offset), &mut buf).map_err(|e| read_failed(&archive_path(), e))?;
-            Ok(Some(buf))
-        } else if let Some(cipher) = self.keys.cipher_for(&opened.header) {
-            if !packed.is_multiple_of(8) || size > packed {
+        if record.header.readable() {
+            let end = u64::from(copy.offset).checked_add(u64::from(copy.size));
+            if end.is_none_or(|e| e > opened.len) {
+                self.evict_open_archive(copy.archive);
                 return Err(read_failed(
                     &archive_path(),
-                    format_args!("invalid encrypted entry sizes: size={size}, packed={packed}"),
+                    format_args!(
+                        "archive entry {} ({}..+{}) exceeds file size {}",
+                        copy.entry, copy.offset, copy.size, opened.len
+                    ),
                 ));
             }
-            let mut buf = vec![0u8; packed as usize];
-            read_exact_at(&opened.file, u64::from(offset), &mut buf).map_err(|e| read_failed(&archive_path(), e))?;
+            let mut buf = vec![0u8; copy.size as usize];
+            if let Err(e) = read_exact_at(&opened.file, u64::from(copy.offset), &mut buf) {
+                self.evict_open_archive(copy.archive);
+                return Err(read_failed(&archive_path(), e));
+            }
+            Ok(Some(buf))
+        } else if let Some(cipher) = self.keys.cipher_for(&record.header) {
+            if !copy.packed.is_multiple_of(8) || copy.size > copy.packed {
+                return Err(read_failed(
+                    &archive_path(),
+                    format_args!(
+                        "invalid encrypted entry sizes: size={}, packed={}",
+                        copy.size, copy.packed
+                    ),
+                ));
+            }
+            let end = u64::from(copy.offset).checked_add(u64::from(copy.packed));
+            if end.is_none_or(|e| e > opened.len) {
+                self.evict_open_archive(copy.archive);
+                return Err(read_failed(
+                    &archive_path(),
+                    format_args!(
+                        "archive entry {} ({}..+{}) exceeds file size {}",
+                        copy.entry, copy.offset, copy.packed, opened.len
+                    ),
+                ));
+            }
+            let mut buf = vec![0u8; copy.packed as usize];
+            if let Err(e) = read_exact_at(&opened.file, u64::from(copy.offset), &mut buf) {
+                self.evict_open_archive(copy.archive);
+                return Err(read_failed(&archive_path(), e));
+            }
             cipher
                 .decrypt_in_place(&mut buf)
                 .map_err(|e| read_failed(&archive_path(), e))?;
-            buf.truncate(size as usize);
+            buf.truncate(copy.size as usize);
             Ok(Some(buf))
         } else {
             Ok(None)
         }
+    }
+
+    fn evict_open_archive(&self, archive_idx: u32) {
+        let mut open = self.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        open.retain(|(idx, _)| *idx != archive_idx);
     }
 
     fn get_or_open_archive(
@@ -263,21 +305,13 @@ impl InstallIndex {
             }
         }
 
-        // Open and parse directory outside the lock so concurrent reads of different archives overlap.
+        // Open outside the lock so concurrent reads of different archives overlap.
         let path = path();
         let Some(file) = optional_file(&path, File::open(&path))? else {
             return Ok(None);
         };
-        let dir = read_erf_directory_from_file(&file).map_err(|e| read_failed(&path, e))?;
-        let opened = OpenArchive {
-            file,
-            header: dir.header,
-            entries: dir
-                .entries
-                .into_iter()
-                .map(|entry| (entry.offset, entry.packed, entry.size))
-                .collect(),
-        };
+        let len = file.metadata().map_err(|e| read_failed(&path, e))?.len();
+        let opened = OpenArchive { file, len };
         {
             let mut open = self.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(pos) = open.iter().position(|(idx, _)| *idx == archive_idx) {

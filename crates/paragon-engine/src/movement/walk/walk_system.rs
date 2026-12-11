@@ -13,7 +13,7 @@ mod placement;
 
 pub use animation::step_move_weights;
 pub(super) use frame::*;
-pub(crate) use placement::{CapsuleStep, leave, leave_object, write_place};
+pub(crate) use placement::{StepInput, leave, leave_object, step_and_snap, write_place};
 
 use crate::movement::walk::grid_overlay::Route;
 

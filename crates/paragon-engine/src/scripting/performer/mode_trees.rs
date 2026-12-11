@@ -80,27 +80,23 @@ pub(in crate::scripting) fn apply_mode_trees(
             continue;
         };
         let mut weapon_set = None;
-        if let Ok(mut creature) = trees.data.get_mut(object) {
+        if let Ok((_, mut creature)) = trees.data.get_mut(object) {
             weapon_set = Some(creature.combat.weapon_set());
             if !creature.tree_orders.is_empty() {
+                orders.extend(paragon_core::game::performing::due_tree_orders(&mut creature));
+            }
+            if new_figure && let Some(abilities) = abilities {
+                orders.extend(abilities.reapply_tree_orders());
+            }
+            if !creature.blend_tree_changes.is_empty() {
                 orders.extend(
-                    creature
-                        .tree_orders
-                        .drain(..)
-                        .filter(|order| !matches!(order, TreeOrder::Apply { name, .. } if name.is_empty())),
+                    paragon_core::game::performing::due_blend_tree_changes(&mut creature)
+                        .into_iter()
+                        .map(|(name, kind)| TreeOrder::Apply { kind, name }),
                 );
             }
-        }
-        if new_figure && let Some(abilities) = abilities {
+        } else if new_figure && let Some(abilities) = abilities {
             orders.extend(abilities.reapply_tree_orders());
-        }
-        if let Ok(mut creature) = trees.data.get_mut(object)
-            && !creature.blend_tree_changes.is_empty()
-        {
-            orders.extend(creature.blend_tree_changes.drain(..).map(|change| TreeOrder::Apply {
-                kind: paragon_core::animation::trees::REMOVE,
-                name: change.tree,
-            }));
         }
         if orders.is_empty() {
             continue;
@@ -160,25 +156,36 @@ pub(in crate::scripting) fn apply_mode_trees(
         }
     }
 
-    for (id, entity) in table.iter() {
+    for (&ObjectId(id), mut creature) in &mut trees.data {
         if drawn.contains(&id) {
             continue;
         }
-        let Ok(mut creature) = trees.data.get_mut(entity) else {
+        // Inspect via `Deref` first so undrawn creatures with nothing to trim (including a lone kept
+        // `WeaponTrees` entry) do not trigger `Changed<CreatureData>` (`performing::drop_undrawn_blend_trees`).
+        let ro = &*creature;
+        let has_blend_changes = !ro.blend_tree_changes.is_empty();
+        let needs_order_trim = !matches!(ro.tree_orders.as_slice(), [] | [TreeOrder::WeaponTrees { .. }]);
+        if !has_blend_changes && !needs_order_trim {
             continue;
-        };
-        if !creature.blend_tree_changes.is_empty() {
+        }
+        if has_blend_changes {
             creature.blend_tree_changes.clear();
         }
-        // A new figure rebuilds its ability and wield trees. Keep only the last asked draw or sheathe.
-        if !creature.tree_orders.is_empty() {
+        if needs_order_trim {
+            // A new figure rebuilds its ability and wield trees. Keep only the last asked draw or sheathe.
             let last = creature
                 .tree_orders
                 .iter()
                 .rposition(|order| matches!(order, TreeOrder::WeaponTrees { .. }));
-            let kept = last.map(|index| creature.tree_orders.swap_remove(index));
-            creature.tree_orders.clear();
-            creature.tree_orders.extend(kept);
+            match last {
+                Some(at) => {
+                    if at != 0 {
+                        creature.tree_orders.swap(0, at);
+                    }
+                    creature.tree_orders.truncate(1);
+                }
+                None => creature.tree_orders.clear(),
+            }
         }
     }
 }
@@ -194,7 +201,7 @@ pub(in crate::scripting) struct ModeTreeScratch {
 #[derive(SystemParam)]
 pub(in crate::scripting) struct ModeTrees<'w, 's> {
     rows: MessageWriter<'w, PlayRow>,
-    data: Query<'w, 's, &'static mut CreatureData>,
+    data: Query<'w, 's, (&'static ObjectId, &'static mut CreatureData)>,
     creatures: Query<
         'w,
         's,
@@ -302,5 +309,57 @@ pub(in crate::scripting) fn appear_clips(
             transitions.play(&mut recorded, &mut player, row, node, Duration::ZERO);
             debug!("object {object} appears: row {row} ({length:.2} s)");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::math::Vec3 as CoreVec3;
+    use paragon_core::world::state::object::ObjectType;
+
+    #[test]
+    fn undrawn_creature_holding_lone_weapon_trees_does_not_trigger_change_detection() {
+        #[derive(Resource, Default)]
+        struct ChangedCount(Vec<usize>);
+
+        let mut world = paragon_core::world::World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), CoreVec3::ZERO);
+        let id = world.add(ObjectType::Creature, "c", "", area, CoreVec3::ZERO);
+        world.creature_mut(id).unwrap().tree_orders = vec![
+            TreeOrder::Apply {
+                kind: paragon_core::animation::trees::APPLY,
+                name: "temp_tree".to_owned(),
+            },
+            TreeOrder::WeaponTrees { equip: true },
+        ];
+        let mut app = App::new();
+        world.move_into(app.world_mut());
+        app.add_message::<PlayRow>()
+            .init_resource::<ChangedCount>()
+            .add_systems(
+                Update,
+                (
+                    apply_mode_trees,
+                    |changed: Query<(), Changed<CreatureData>>, mut seen: ResMut<ChangedCount>| {
+                        seen.0.push(changed.iter().count());
+                    },
+                )
+                    .chain(),
+            );
+        // Frame 1 trims the Apply order and leaves only [WeaponTrees { equip: true }].
+        app.update();
+        let entity = app.world().resource::<Objects>().entity(id).unwrap();
+        assert_eq!(
+            app.world().get::<CreatureData>(entity).unwrap().tree_orders,
+            vec![TreeOrder::WeaponTrees { equip: true }]
+        );
+        // Frame 2 must not mutate CreatureData when only the lone WeaponTrees entry remains.
+        app.update();
+        assert_eq!(
+            app.world().resource::<ChangedCount>().0.last(),
+            Some(&0),
+            "undrawn creature with lone WeaponTrees must not poison Changed<CreatureData>"
+        );
     }
 }

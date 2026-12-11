@@ -157,14 +157,14 @@ pub fn update_cursor(
         // ground judged by CanMoveTo. The attribute's id is the object as it stands: the exe does not look it up
         // (0x0070F2C0).
         let mover = w.get(controlled).is_some();
-        let grid = crate::movement::walk::current();
+        let grid = crate::movement::walk::shown_grid_in(world);
         let found = match paragon_core::input::pick::update_cursor(f.over.targeted_player, picked, |at, byte| {
             if !byte || !mover {
                 return false;
             }
             let tables = crate::scripting::install_data::InstallData::new(&f.install.0, None);
             let probe = paragon_core::world::placement::safe_probe(w, &tables, controlled, false);
-            can_move_to(byte, mover, at, &probe, grid.as_deref())
+            can_move_to(byte, mover, at, &probe, grid)
         }) {
             Picked::Object(target) => UnderCursor::Object(target),
             Picked::Ground { walkable, at } => UnderCursor::Ground {

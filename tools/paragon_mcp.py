@@ -283,8 +283,7 @@ def screenshot(args):
 
 # Eluvian's REST port in the game (its README: POST /api/tool/<name>); an instance of its own answers on another.
 ELUVIAN_PORT = int(os.environ.get("ELUVIAN_PORT", "8930"))
-# How long a save's load may take: from the main menu one took 14 s in the game (DAOEluvianMCP's bridge, load_save), and
-# Paragon's load answers when its area is up.
+# How long a save's load may take: from the main menu one took 14 s in the game (DAOEluvianMCP's bridge, load_save).
 LOAD_SECONDS = 180.0
 # How long a picture or the interface key may take to show: a frame or a few, the movies stepping after the key.
 SETTLE_SECONDS = 10.0
@@ -328,6 +327,29 @@ def eluvian_load(save, port):
         if isinstance(event, dict) and event.get("found"):
             return
     raise RuntimeError("the game took the load but did not end it in time (a Force Load dialog?)")
+
+
+def paragon_load(g, save):
+    """Ask Paragon to load `save` and poll `paragon/status` until that request finishes."""
+    queued = rpc("paragon/load", save, timeout=LOAD_SECONDS, port=g["port"])
+    request_id = queued.get("requestId") if isinstance(queued, dict) else None
+    if request_id is None:
+        raise RuntimeError(f"paragon/load did not return a requestId: {queued!r}")
+    deadline = time.time() + LOAD_SECONDS
+    while time.time() < deadline:
+        status = rpc("paragon/status", port=g["port"])
+        load = status.get("load") if isinstance(status, dict) else None
+        if isinstance(load, dict) and load.get("requestId") == request_id:
+            state = load.get("status")
+            if state == "loaded" and not status.get("loading"):
+                return
+            if state == "failed":
+                error = load.get("error") or "unknown error"
+                raise RuntimeError(f"paragon/load failed for {save!r}: {error}")
+            if state == "interrupted":
+                raise RuntimeError(f"paragon/load was interrupted for {save!r}")
+        time.sleep(0.2)
+    raise RuntimeError(f"paragon/load did not finish in time for {save!r}")
 
 
 def wait_for(test, what):
@@ -390,7 +412,7 @@ def compare(args):
     save = args.get("save")
     if save:
         eluvian_load(save, port)
-        rpc("paragon/load", save, timeout=LOAD_SECONDS, port=g["port"])
+        paragon_load(g, save)
 
     folder = os.path.join(g["root"], "scratch", "compare", str(int(time.time() * 1000)))
     os.makedirs(folder, exist_ok=True)

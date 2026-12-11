@@ -232,12 +232,13 @@ pub(crate) fn simulate_emitters(
                 .unwrap_or_default();
             sim.fade_by_distance(real_seconds, eye.at, reach);
             if let Some(aabb) = draw_splats(
-                sim.splats(),
-                sim.live().splat_colour,
+                sim.sim.splats(),
+                sim.sim.live().splat_colour,
                 sim.splat_mesh.as_ref(),
                 emitter,
                 meshes,
                 writes,
+                &mut sim.splat_scratch,
                 &mut visibility,
             ) && let Some((splat_entity, _)) = sim.splat_mesh.as_ref()
                 && let Ok(mut current) = bounds.get_mut(*splat_entity)
@@ -258,6 +259,7 @@ pub(crate) fn simulate_emitters(
                     root_entity,
                     effect_entity,
                     mesh_materials,
+                    &mut visibility,
                 );
                 continue;
             }

@@ -361,7 +361,7 @@ pub(crate) fn event_of(v: &Value) -> EventData {
 
 /// The event current on `o`, as GetCurrentEvent reads it.
 pub(crate) fn current_event(w: &World, o: u32) -> Option<EventData> {
-    w.script_state(o).and_then(|x| x.current_event.clone())
+    w.script_state(o).and_then(|x| x.current_event_ref().cloned())
 }
 
 /// `e` queued for `to` by the engine, `ms` after now (0: no delay), as `AddEventDeltaTime` queues it.

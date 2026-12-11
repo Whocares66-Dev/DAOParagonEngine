@@ -3,12 +3,6 @@
 use paragon_core::save::story_so_far::{StoryEvent, StoryItem, StoryLevelUp, StorySoFar};
 use paragon_formats::save as read;
 
-/// A save's bytes with the story so far written over them (paragon-formats' `story::write`): a list that reads as given
-/// is left byte for byte, one that does not is written anew at the end of the data.
-pub fn write_story_so_far(bytes: &[u8], story: &StorySoFar) -> Result<Vec<u8>, String> {
-    read::story::write(bytes, &story_for_file(story)).map_err(|e| e.to_string())
-}
-
 /// The file's story so far as core holds it, field for field.
 pub(super) fn story_of(s: read::story::StorySoFar) -> StorySoFar {
     StorySoFar {
@@ -57,7 +51,7 @@ pub(super) fn story_of(s: read::story::StorySoFar) -> StorySoFar {
 }
 
 /// Core's story so far as the file's records, field for field ([`story_of`]'s inverse).
-fn story_for_file(s: &StorySoFar) -> read::story::StorySoFar {
+pub fn story_for_file(s: &StorySoFar) -> read::story::StorySoFar {
     read::story::StorySoFar {
         events: s
             .events

@@ -52,6 +52,41 @@ pub(crate) struct PreparedWalkGrid {
 #[derive(Resource, Default)]
 pub(crate) struct PreparsedWalkGrid(pub(crate) Option<PreparedWalkGrid>);
 
+/// Pure CPU parse of `<level>.arl` (walk grid and static collision / room graph) from already-read `.arl` bytes, safe
+/// to run on the task pool. Parses the `.arl` walkgrid once (sharing embedded `EnvStatPhysData` collision bytes with
+/// `Ground`). Returns `(expects_grid, prepared)` where `expects_grid` is `false` only for legitimate gridless layouts
+/// or missing `.arl` bytes, and `true` when a grid was parsed or a corrupt `.arl` failed to parse.
+pub(crate) fn prepare_grid_from_arl(
+    install: &std::sync::Arc<paragon_assets::Index>,
+    arl: Option<&[u8]>,
+    level: &str,
+    collision_enabled: bool,
+) -> (bool, PreparedWalkGrid) {
+    let (expects_grid, grid, arl_collision) = match arl {
+        Some(bytes) => match crate::movement::walkgrid::read_optional_with_collision(bytes) {
+            Ok(Some((walk_grid, collision))) => (true, Ok(walk_grid), Some(collision)),
+            Ok(None) => (false, Err("no walk grid in layout".to_string()), None),
+            Err(e) => (true, Err(e.to_string()), None),
+        },
+        None => (false, Err(format!("missing {level}.arl")), None),
+    };
+    let ground = Some(crate::movement::ground::Ground::prepare_with_collision_arl(
+        install,
+        level,
+        collision_enabled,
+        arl,
+        arl_collision.as_deref(),
+    ));
+    (
+        expects_grid,
+        PreparedWalkGrid {
+            level: level.to_owned(),
+            ground,
+            grid,
+        },
+    )
+}
+
 /// Pure I/O and CPU parse of `<level>.arl` (walk grid and static collision / room graph), safe to run on the task
 /// pool. The debug overlay mesh is constructed lazily only when the overlay is enabled.
 pub(crate) fn prepare_grid(
@@ -59,20 +94,8 @@ pub(crate) fn prepare_grid(
     level: &str,
     collision_enabled: bool,
 ) -> PreparedWalkGrid {
-    let ground = Some(crate::movement::ground::Ground::prepare_with_collision(
-        install,
-        level,
-        collision_enabled,
-    ));
-    let grid = install
-        .read(&format!("{level}.arl"))
-        .and_then(|b| crate::movement::walkgrid::read(&b))
-        .map_err(|e| e.to_string());
-    PreparedWalkGrid {
-        level: level.to_owned(),
-        ground,
-        grid,
-    }
+    let arl = install.read(&format!("{level}.arl")).ok();
+    prepare_grid_from_arl(install, arl.as_deref(), level, collision_enabled).1
 }
 
 pub fn read_grid(
@@ -329,6 +352,8 @@ pub(super) fn toggle_overlay(keys: Res<ButtonInput<KeyCode>>, mut overlay: Query
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct ClickScene<'w, 's> {
     ground_click: Res<'w, crate::input::controls::GroundClick>,
+    area_grids: Option<Res<'w, paragon_core::ai::pathfinding::area_grids::AreaGrids>>,
+    shown: Option<Res<'w, crate::world::level::ShownArea>>,
     walkers: Query<
         'w,
         's,
@@ -353,7 +378,8 @@ pub(crate) fn click_route(
         return;
     };
     let Some(at) = scene.ground_click.0 else { return };
-    let Some(grid) = crate::movement::walk::current() else {
+    let Some(grid) = crate::movement::walk::grid_for_area_opt(scene.area_grids.as_deref(), scene.shown.as_deref())
+    else {
         return;
     };
     let hit = at.truncate();
@@ -365,7 +391,9 @@ pub(crate) fn click_route(
                     return;
                 }
                 // The click's repeat/goal filters and group move run with the script host's tables and events.
-                let ground = |spot, toward| crate::movement::follow::free_toward(&grid, spot, toward);
+                let ground = |grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>, spot, toward| {
+                    crate::movement::follow::free_toward(grid?, spot, toward)
+                };
                 let order = |game: &mut paragon_core::game::Game<'_>| {
                     paragon_core::game::party::follow::move_click(game, at.core(), Some(&ground));
                 };

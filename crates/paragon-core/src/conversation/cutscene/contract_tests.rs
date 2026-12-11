@@ -440,7 +440,7 @@ fn a_skip_jumps_to_the_next_marker_and_with_none_left_ends_the_cut() {
         actions: vec![action(ActionKind::SpeakLine, 2.0, 3.0)],
         ..actor(1, NO_STAGE, Vec::new())
     };
-    assert!(starts(&[line], &[4.0], 4.0, 4.0, step.play_all, &mut HashSet::new()).is_empty());
+    assert!(starts(&[line], &[0], &[4.0], 4.0, step.play_all, &mut HashSet::new()).is_empty());
     assert_eq!(CutsceneMode::skip(&mut p), CutsceneSkip::ToEnd);
     assert!(p.skipped_to_end());
     assert_eq!(p.update(0.1, &mut w), PlayerUpdate::Over, "over, no step");

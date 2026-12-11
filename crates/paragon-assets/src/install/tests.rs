@@ -260,14 +260,15 @@ fn read_error_vs_not_found() {
     let missing = index.read("does_not_exist.gda").unwrap_err();
     assert!(!missing.is_read_error());
 
-    // Truncated file that still exists -> ReadError
-    fs::write(&loose, b"short").unwrap();
+    // Replacing an indexed loose file with a directory -> ReadError (IsADirectory / PermissionDenied)
+    fs::remove_file(&loose).unwrap();
+    fs::create_dir(&loose).unwrap();
     let err = index.read("shrink.dat").unwrap_err();
     assert!(err.is_read_error());
     assert!(err.to_string().starts_with("read error: "));
 
     // Deleted file -> NotFound (vanished since index)
-    fs::remove_file(&loose).unwrap();
+    fs::remove_dir(&loose).unwrap();
     let gone = index.read("shrink.dat").unwrap_err();
     assert!(!gone.is_read_error());
 
@@ -499,8 +500,8 @@ fn make_encrypted_erf(module_id: u32, password_ascii: &[u8], files: &[(&str, &[u
 }
 
 #[test]
-fn keyring_decrypts_v22_archive_and_cache_v3_preserves_header_fields() {
-    let root = temp_dir("keyring_cache_v3");
+fn keyring_decrypts_v22_archive_and_cache_preserves_header_fields() {
+    let root = temp_dir("keyring_cache_v4");
     let game = root.join("game");
     let cache = root.join("cache");
 
@@ -523,7 +524,7 @@ fn keyring_decrypts_v22_archive_and_cache_v3_preserves_header_fields() {
     let enc = make_encrypted_erf(100, b"12345678", &[("test_dlc.ncs", plain)]);
     write(&game.join("Addins/dao_test_dlc/module/data/test_dlc.erf"), &enc);
 
-    // First build: cold scan populates cache V3.
+    // First build: cold scan populates cache V4.
     let idx1 = InstallIndex::build(&game, None, Some(&cache), None).unwrap();
     assert!(idx1.whole("DAO_TEST_DLC"));
     assert_eq!(idx1.addins().len(), 1);
@@ -532,11 +533,96 @@ fn keyring_decrypts_v22_archive_and_cache_v3_preserves_header_fields() {
     assert_eq!(idx1.read("test_dlc.ncs").unwrap(), plain);
     assert!(cache.join(CACHE_FILE).is_file());
 
-    // Second build: reads header (including module_id + password_digest) from cache V3.
+    // Second build: reads header (including module_id + password_digest) and entry offsets/packed from cache V4.
     let idx2 = InstallIndex::build(&game, None, Some(&cache), None).unwrap();
     assert!(idx2.whole("DAO_TEST_DLC"));
     assert!(idx2.has("test_dlc.ncs"));
     assert_eq!(idx2.read("test_dlc.ncs").unwrap(), plain);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn erf_directory_reader_rejects_oversized_directory_and_out_of_bounds_entry() {
+    let root = temp_dir("malformed_erf");
+
+    // 1. Header claims 100_000 entries in a 32-byte file -> rejected before allocating dir_buf.
+    let mut huge_dir = vec![0u8; erf::HEADER_SIZE_V20];
+    for (i, &b) in b"ERF V2.0".iter().enumerate() {
+        huge_dir[i * 2] = b;
+    }
+    huge_dir[16..20].copy_from_slice(&100_000u32.to_le_bytes());
+    let huge_path = root.join("huge_dir.erf");
+    write(&huge_path, &huge_dir);
+    let err = read_erf_directory_from_file(&fs::File::open(&huge_path).unwrap()).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+
+    // 2. Entry claims offset + size past EOF -> rejected cleanly.
+    let mut bad_entry = make_erf(erf::Version::V20, 0, &[("a.txt", b"hello")]);
+    // Entry 0's size is at HEADER_SIZE_V20 + 64 + 4.
+    let size_at = erf::HEADER_SIZE_V20 + 68;
+    bad_entry[size_at..size_at + 4].copy_from_slice(&999_999u32.to_le_bytes());
+    let bad_path = root.join("bad_entry.erf");
+    write(&bad_path, &bad_entry);
+    let err = read_erf_directory_from_file(&fs::File::open(&bad_path).unwrap()).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn loose_file_read_picks_up_grown_and_shrunk_files_without_stale_size() {
+    let root = temp_dir("loose_resize");
+    let game = root.join("game");
+    let path = game.join("packages/core/override/live.txt");
+    write(&path, b"init");
+
+    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    assert_eq!(index.read("live.txt").unwrap(), b"init");
+
+    // Growing or shrinking the loose file after indexing reads its current bytes whole.
+    fs::write(&path, b"much longer updated payload").unwrap();
+    assert_eq!(index.read("live.txt").unwrap(), b"much longer updated payload");
+    fs::write(&path, b"hi").unwrap();
+    assert_eq!(index.read("live.txt").unwrap(), b"hi");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cif_selection_respects_override_priority_before_ranking_packages() {
+    let root = temp_dir("cif_prio");
+    let game = root.join("game");
+    let docs = root.join("docs");
+
+    let make_cif = |pkgs: &[&str]| {
+        let mut w = paragon_formats::gff4_writer::Writer::new("CIF ", "V0.1");
+        let root_s = w.root(
+            "CIF ",
+            &[paragon_formats::gff4_writer::FieldSpec::typed(
+                17_124,
+                paragon_formats::gff4::Type::String,
+                paragon_formats::gff4::LIST,
+            )],
+        );
+        w.strings(root_s, 17_124, pkgs);
+        w.save()
+    };
+
+    // Campaign CIF lists pkg_a before pkg_b; Documents override CIF reverses them to pkg_b before pkg_a.
+    write(
+        &game.join("modules/single player/singleplayer.cif"),
+        &make_cif(&["pkg_a", "pkg_b"]),
+    );
+    write(
+        &docs.join("packages/core/override/singleplayer.cif"),
+        &make_cif(&["pkg_b", "pkg_a"]),
+    );
+    write(&game.join("packages/pkg_a/data/shared.txt"), b"from_a");
+    write(&game.join("packages/pkg_b/data/shared.txt"), b"from_b");
+
+    let index = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+    assert_eq!(index.read("shared.txt").unwrap(), b"from_b");
 
     let _ = fs::remove_dir_all(&root);
 }
@@ -590,6 +676,41 @@ fn addins_fallback_uses_userdocs_then_manifest_xml() {
     write(&docs.join("Settings/AddIns.xml"), docs_xml.as_bytes());
     let idx_docs = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
     assert_eq!(idx_docs.addins()[0].name, "DocsDlc");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn disabled_addin_tlk_does_not_mask_core_en_us_fallback() {
+    let root = temp_dir("disabled_tlk_fallback");
+    let game = root.join("game");
+    let docs = root.join("docs");
+
+    // Disabled add-in has a higher-priority numeric slot than core, containing `core_en-us.tlk`.
+    write(
+        &docs.join("Settings/AddIns.xml"),
+        br#"<AddInsList><AddInItem UID="dao_disabled" Name="Disabled" Enabled="0" Priority="100" /></AddInsList>"#,
+    );
+    write(
+        &game.join("Addins/dao_disabled/core/data/talktables/core_en-us.tlk"),
+        b"disabled_tlk",
+    );
+    write(
+        &game.join("packages/core/data/talktables/core_en-us.tlk"),
+        b"core_en_us_tlk",
+    );
+
+    let index = InstallIndex::build_with_options(
+        &game,
+        Some(&docs),
+        Options {
+            language: "fr-fr".to_owned(),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    assert!(index.has_text_copy("core_en-us.tlk"));
+    assert_eq!(index.read_text_copy("core_en-us.tlk").unwrap(), b"core_en_us_tlk");
 
     let _ = fs::remove_dir_all(&root);
 }

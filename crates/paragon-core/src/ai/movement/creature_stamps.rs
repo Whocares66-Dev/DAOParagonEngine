@@ -72,6 +72,16 @@ pub struct StampComponents {
     pub creature: Option<&'static CreatureData>,
 }
 
+struct StampBody<'a> {
+    object: &'a Object,
+    place: &'a Place,
+    model: &'a ModelState,
+    properties: Option<&'a CreatureProperties>,
+    activity: Option<&'a Activity>,
+    effects: Option<&'a Effects>,
+    creature: Option<&'a CreatureData>,
+}
+
 /// The sync's keeping from one frame to the next: the apr_base rows read so far, by appearance, and the creatures seen
 /// in the frame (its set kept so its room is made once).
 #[derive(Default)]
@@ -98,15 +108,22 @@ impl StampSync {
                 let Some(grid) = grids.get_mut(area) else {
                     return 0;
                 };
-                let query = ecs.query::<StampComponents>();
                 let world = World::from_ecs(ecs);
-                sync_stamps(
+                sync_stamps_inner(
                     self,
                     grid,
                     data,
                     creatures.into_iter().filter_map(|(id, walker)| {
-                        let entity = world.entity_of(id)?;
-                        let body = query.get_manual(ecs, entity).ok()?;
+                        let entity = ecs.get_entity(world.entity_of(id)?).ok()?;
+                        let body = StampBody {
+                            object: entity.get::<Object>()?,
+                            place: entity.get::<Place>()?,
+                            model: entity.get::<ModelState>()?,
+                            properties: entity.get::<CreatureProperties>(),
+                            activity: entity.get::<Activity>(),
+                            effects: entity.get::<Effects>(),
+                            creature: entity.get::<CreatureData>(),
+                        };
                         Some((id, body, walker))
                     }),
                 )
@@ -120,6 +137,34 @@ pub fn sync_stamps<'a, 'c, N: 'c>(
     grid: &mut WalkGrid,
     data: &dyn Data,
     creatures: impl IntoIterator<Item = (u32, StampComponentsItem<'a, 'a>, Option<&'c mut MovementController<N>>)>,
+) -> u64 {
+    sync_stamps_inner(
+        sync,
+        grid,
+        data,
+        creatures.into_iter().map(|(id, body, walker)| {
+            (
+                id,
+                StampBody {
+                    object: body.object,
+                    place: body.place,
+                    model: body.model,
+                    properties: body.properties,
+                    activity: body.activity,
+                    effects: body.effects,
+                    creature: body.creature,
+                },
+                walker,
+            )
+        }),
+    )
+}
+
+fn sync_stamps_inner<'a, 'c, N: 'c>(
+    sync: &mut StampSync,
+    grid: &mut WalkGrid,
+    data: &dyn Data,
+    creatures: impl IntoIterator<Item = (u32, StampBody<'a>, Option<&'c mut MovementController<N>>)>,
 ) -> u64 {
     let mut placed_now = 0;
     sync.seen.clear();

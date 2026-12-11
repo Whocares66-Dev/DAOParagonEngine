@@ -120,24 +120,6 @@ extern "C"
     // Thread-local error message set when a physics/collision call fails.
     const char *dl_last_error(void);
 
-    // -- Stateless CPU PhysX primitives, posed in any one consistent coordinate frame.
-    // A sphere's centre is a; a box's centre is a and half extents b; a capsule's
-    // spine endpoints are a and b (equal for a sphere). Only a box uses rotation.
-    typedef struct dl_geometry
-    {
-        int32_t kind;                  // 1 sphere, 2 box, 3 capsule
-        float a[3], b[3], rotation[4]; // quaternion x, y, z, w
-        float radius;
-    } dl_geometry;
-
-    // Surface-entry distance in metres, 0 when starting inside (SDK semantics).
-    // Direction is normalized internally; reach 0 tests containment at from.
-    // Returns 1 on hit with *distance written, 0 for a miss or invalid input.
-    int dl_geometry_ray(const dl_geometry *geometry, const float from[3], const float direction[3], float reach,
-                        float *distance);
-    int dl_geometry_overlaps_sphere(const dl_geometry *geometry, const float centre[3], float radius);
-    int dl_geometry_overlaps(const dl_geometry *a, const dl_geometry *b);
-
     // -- Collision scene: CPU PhysX queries over pre-parsed level static shapes, SpeedTree actors, and placeables.
     typedef struct dl_collision dl_collision;
 
@@ -247,6 +229,7 @@ extern "C"
     int64_t dl_collision_add_trees(dl_collision *collision, const dl_tree_instance *trees, size_t count);
     void dl_collision_prop_enable(dl_collision *collision, uint32_t prop, int enabled);
     void dl_collision_prop_set_mask(dl_collision *collision, uint32_t prop, uint32_t mask);
+    void dl_collision_prop_set_pose(dl_collision *collision, uint32_t prop, const float at[3], const float turn[4]);
     uint32_t dl_collision_prop_own_mask(const dl_collision *collision, uint32_t prop);
     uint32_t dl_collision_prop_node_count(const dl_collision *collision, uint32_t prop);
     const char *dl_collision_prop_node(const dl_collision *collision, uint32_t prop, uint32_t at);

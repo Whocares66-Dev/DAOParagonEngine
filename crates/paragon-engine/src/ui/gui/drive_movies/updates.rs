@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use paragon_core::game::party::PartyData;
 use paragon_gui::player::{ExternalValue, Gui};
 
+#[expect(clippy::too_many_arguments, reason = "per-movie frame delivery state")]
 pub(super) fn deliver(
     name: &str,
     started: bool,
@@ -16,15 +17,9 @@ pub(super) fn deliver(
     tree: &SharedTree,
     map_batch: &mut (u64, u64),
     suppress_pause_indicator: bool,
+    pause_indicator_visible: &mut Option<bool>,
+    map_fog_applied: &mut Option<bool>,
 ) {
-    // Strip the dead online Log In widget from the start menu and DLC manager (no BioWare servers exist).
-    if started {
-        if name == "startmenu2" {
-            gui.set_variable("LoginWidgetContainer_mc._visible", ExternalValue::Bool(false));
-        } else if name == "prccontentmanager" {
-            gui.set_variable("LoginWidget_mc._visible", ExternalValue::Bool(false));
-        }
-    }
     // A travel's leg: the engine's load step 7 asks the world map's movie whether it is still travelling and
     // animating its route (GUIWorldMap 0x0072EDC0, WorldMap.as's `GetTravelling` and `GetAnimating`);
     // gui_map.rs's `travel` holds the load.
@@ -48,10 +43,12 @@ pub(super) fn deliver(
     // kept while the movie cannot take them.
     if name == "floatylayer" {
         if started {
-            gui.set_variable(
-                "_root.PauseIndicator_mc._visible",
-                ExternalValue::Bool(!suppress_pause_indicator),
-            );
+            let want = !suppress_pause_indicator;
+            if *pause_indicator_visible != Some(want)
+                && gui.set_variable_took("_root.PauseIndicator_mc._visible", ExternalValue::Bool(want))
+            {
+                *pause_indicator_visible = Some(want);
+            }
         }
         let batch = {
             let mut t = tree.lock();
@@ -100,18 +97,25 @@ pub(super) fn deliver(
     // The area map's fog: the clip for `mapmask` holds the picture through the explored ground (gui_map.rs,
     // fog.rs), shown as it is, in the place of the three layers' `alpha` and `erase` blends, which Ruffle does
     // not make of them what the game's Scaleform does: that clip is drawn normally and the two copies of the
-    // picture are hidden. The host's own, set each frame the map's movie is up (no part of the batch).
+    // picture are hidden. Sent only on transition once the target clips resolve.
     if fogged {
-        gui.set_variable(
-            "Map.cm_MapContainer.Map_mc.MapMask_mc.blendMode",
-            ExternalValue::String("normal".into()),
-        );
-        for path in [
-            "Map.cm_MapContainer.Map_mc.MapImage_mc._visible",
-            "Map.cm_MapContainer.Map_mc.MapImageAlpha_mc._visible",
-        ] {
-            gui.set_variable(path, ExternalValue::Bool(false));
+        if *map_fog_applied != Some(true) {
+            let applied = gui.set_variable_took(
+                "Map.cm_MapContainer.Map_mc.MapMask_mc.blendMode",
+                ExternalValue::String("normal".into()),
+            ) && gui.set_variable_took(
+                "Map.cm_MapContainer.Map_mc.MapImage_mc._visible",
+                ExternalValue::Bool(false),
+            ) && gui.set_variable_took(
+                "Map.cm_MapContainer.Map_mc.MapImageAlpha_mc._visible",
+                ExternalValue::Bool(false),
+            );
+            if applied {
+                *map_fog_applied = Some(true);
+            }
         }
+    } else if *map_fog_applied == Some(true) {
+        *map_fog_applied = Some(false);
     }
     if let Some((ids, positions, flags)) = pending {
         gui.set_variable("SharedLibrary.SharedMap.BatchCreatureIDs", ids);
@@ -172,7 +176,7 @@ fn publish_input(
         // `GUI.Dragging` (StartDraggingMessage 0x0060F3D0 sets it, StopDragging clears it).
         pointer_over.asked.append(&mut t.cursor_asks);
         let of = |at: Option<usize>| {
-            let movie = movies.0.get(at?).filter(|m| m.gui.is_some())?;
+            let movie = movies.list.get(at?).filter(|m| m.gui.is_some())?;
             Some(t.cursors.get(&movie.name).map_or(GUI_MOVIE_CURSOR, String::as_str))
         };
         let capture = of(keep.pointer.capture);
@@ -213,7 +217,7 @@ fn deliver_callbacks(tree: &SharedTree, movies: &mut Movies, keep: &mut Kept, at
         .extend(tree.lock().invokes.extract_if(.., |call| call.argument.is_some()));
     for call in keep.invokes.drain(..) {
         if let Some(gui) = movies
-            .0
+            .list
             .iter_mut()
             .find(|m| m.name == call.movie)
             .and_then(|m| m.gui.as_mut())
@@ -230,7 +234,7 @@ fn deliver_callbacks(tree: &SharedTree, movies: &mut Movies, keep: &mut Kept, at
     keep.invokes
         .extend(tree.lock().invokes.extract_if(.., |call| call.is_stop_movie()));
     for stop in keep.invokes.drain(..) {
-        if let Some(movie) = movies.0.iter_mut().find(|m| m.gui.is_some() && m.name == stop.movie) {
+        if let Some(movie) = movies.list.iter_mut().find(|m| m.gui.is_some() && m.name == stop.movie) {
             stop_movie(movie, at);
         } else {
             debug!("gui: no movie {} to stop", stop.movie);
@@ -240,7 +244,7 @@ fn deliver_callbacks(tree: &SharedTree, movies: &mut Movies, keep: &mut Kept, at
 
 /// Scripted input for pictures and tests: `PARAGON_GUI_CLICK="x,y[,seconds]"` clicks the first movie.
 fn scripted(movies: &mut Movies, x: f64, y: f64, at: f32) {
-    let Some(movie) = movies.0.first_mut() else { return };
+    let Some(movie) = movies.list.first_mut() else { return };
     let (elapsed, started) = (movie.elapsed, movie.started);
     let Some(gui) = movie.gui.as_mut() else { return };
     if !started {

@@ -1,18 +1,17 @@
 //! Shared fixtures for the ground scene tests.
 
-use super::placeables::{bound_actor, node_frame};
+use super::placeables::bound_actor;
 use super::queries::SAFE_FLAG_MASK;
 use super::walking::{LIFT, RAY2_LIFT, WALK_MASK, WALKABLE};
 use super::*;
 use crate::scripting::install_data::InstallData;
 use crate::vector::ToCore;
-use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::{Collision, Index, TreeActor};
 use paragon_core::ai::movement::controller;
 use paragon_core::ai::pathfinding::placement::WALK_SEGMENT_LIFT;
-use paragon_core::game::traps::TRIGGER_MARGIN;
+use paragon_core::game::traps::{PlaceableShape, TRIGGER_MARGIN};
 use paragon_core::input::pick::{NONWALKABLE, SELECTION};
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::scripting::value::OBJECT_INVALID;
@@ -405,11 +404,39 @@ fn phy_of_shapes(shapes: &[(u32, [f32; 3], bool)]) -> Vec<u8> {
     b
 }
 
+/// Query helper for box trigger-twin overlaps via [`Ground::placeable_contacts_into`].
+fn twin_overlaps(g: &Ground, feet: [f32; 3], wanted: impl FnMut(u32) -> bool) -> HashSet<(u32, u32)> {
+    let mut at_end = Vec::new();
+    let mut swept = Vec::new();
+    g.placeable_contacts_into(CAPSULE, feet, feet, |_| false, wanted, &mut at_end, &mut swept);
+    at_end
+        .into_iter()
+        .filter_map(|c| match c.shape {
+            PlaceableShape::Twin(idx) => Some((c.owner, idx)),
+            PlaceableShape::Own(_) => None,
+        })
+        .collect()
+}
+
+/// Query helper for own-shape overlaps via [`Ground::placeable_contacts_into`].
+fn own_overlaps(g: &Ground, feet: [f32; 3], wanted: impl FnMut(u32) -> bool) -> HashSet<(u32, u32)> {
+    let mut at_end = Vec::new();
+    let mut swept = Vec::new();
+    g.placeable_contacts_into(CAPSULE, feet, feet, wanted, |_| false, &mut at_end, &mut swept);
+    at_end
+        .into_iter()
+        .filter_map(|c| match c.shape {
+            PlaceableShape::Own(idx) => Some((c.owner, idx)),
+            PlaceableShape::Twin(_) => None,
+        })
+        .collect()
+}
+
 /// The trigger boxes of a placeable of `boxes` (one actor each, at the origin) a creature at `feet` overlaps.
 fn triggers_met(boxes: &[[f32; 3]], feet: [f32; 3]) -> HashSet<(u32, u32)> {
     let g = scene(&[]);
     add(&g, OWNER, &phy_of_actors(boxes), &[], [0.0; 3], false);
-    g.box_overlaps(CAPSULE, feet, TRIGGER_MARGIN, &|_| true)
+    twin_overlaps(&g, feet, |_| true)
 }
 
 /// The group a `.phy` shape's Placeables flag puts it in: bit 2 (`shr edx, 2; test dl, 1` at 0x005D1F13).

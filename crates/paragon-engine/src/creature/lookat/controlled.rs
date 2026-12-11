@@ -12,6 +12,14 @@ use crate::input::cursor::ResetCursor;
 use crate::scripting::Draws;
 use crate::vector::ToCore;
 
+#[derive(Default)]
+pub(crate) struct ControlledLookState {
+    hover: CursorHover,
+    was_active: bool,
+    last_selected: Option<u32>,
+    prev_lead: Option<Entity>,
+}
+
 /// The controlled creature's look, from the explore mode after the world pass: each frame in explore (not in combat,
 /// whose slot is empty) the resting offset from the camera (`GameModeExplore::UpdateLookAtOffset` 0x0070B7D0, from
 /// `UpdateCamera` 0x0070B6C0: [`controlled_look_offset`]), every other creature's at 0 (`CCParty::SetSelection`
@@ -23,6 +31,7 @@ use crate::vector::ToCore;
 ///
 /// The creature under the cursor is read from the rules' objects first ([`cursor_spot`]); the hover's draws are the
 /// world's random's.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn controlled_look(
     In(spot): In<Option<(u32, bool)>>,
     time: Res<Time>,
@@ -40,9 +49,7 @@ pub(crate) fn controlled_look(
     >,
     ids: Query<&ObjectId>,
     mut figures: Query<(&FigureOf, &mut LookAt)>,
-    mut hover: Local<CursorHover>,
-    mut was_active: Local<bool>,
-    mut last_selected: Local<Option<u32>>,
+    mut state: Local<ControlledLookState>,
     mut resets: MessageWriter<ResetCursor>,
 ) {
     let dt = time.delta_secs().min(0.1);
@@ -85,23 +92,23 @@ pub(crate) fn controlled_look(
         };
         let hovered = match cursor_hover_step(panning, over_interface, object, selecting, aiming) {
             HoverStep::Untouched => None,
-            HoverStep::Clear => hover.clear_cursor_look_target(),
+            HoverStep::Clear => state.hover.clear_cursor_look_target(),
             HoverStep::Hover => {
                 let globals = lead_figure
                     .and_then(|figure| figures.get(figure.entity()).ok())
                     .map_or_else(Globals::shipped, |(_, look)| *look.look.globals());
-                hover.update(dt, spot, &globals, &mut random)
+                state.hover.update(dt, spot, &globals, &mut random)
             }
         };
         cursor_cleared |= hovered == Some(Slot2::Clear);
         writes[0] = hovered;
         let now = input.explore.selected_target;
-        if now != *last_selected {
-            *last_selected = now;
+        if now != state.last_selected {
+            state.last_selected = now;
             writes[1] = Some(now.map_or(Slot2::Clear, Slot2::Set));
         }
-    } else if std::mem::take(&mut *was_active) {
-        let cleared = hover.clear_cursor_look_target();
+    } else if std::mem::take(&mut state.was_active) {
+        let cleared = state.hover.clear_cursor_look_target();
         cursor_cleared |= cleared.is_some();
         writes[0] = cleared;
     }
@@ -110,20 +117,28 @@ pub(crate) fn controlled_look(
     if cursor_cleared {
         resets.write(ResetCursor);
     }
-    *was_active = active;
+    state.was_active = active;
     let lead_entity = lead.map(|l| l.0);
+    let lead_figure = lead.and_then(|l| l.3).map(HasFigure::entity);
     let lead_object = lead
         .and_then(|l| l.1)
         .and_then(|d| ids.get(d.0).ok())
         .map_or(OBJECT_INVALID, |id| id.0);
-    for (of, mut look) in &mut figures {
-        let mine = Some(of.0) == lead_entity;
-        let (yaw, pitch) = if mine { offset } else { (0.0, 0.0) };
-        look.look.set_look_at_offset(yaw, pitch);
-        if mine {
-            for write in writes.into_iter().flatten() {
-                look.look.set_cursor_target(lead_object, write);
-            }
+    if state.prev_lead != lead_figure {
+        if let Some(old_figure) = state.prev_lead
+            && let Ok((_, mut old_look)) = figures.get_mut(old_figure)
+        {
+            old_look.look.set_look_at_offset(0.0, 0.0);
+        }
+        state.prev_lead = lead_figure;
+    }
+    if let Some(figure) = lead_figure
+        && let Ok((of, mut look)) = figures.get_mut(figure)
+        && Some(of.0) == lead_entity
+    {
+        look.look.set_look_at_offset(offset.0, offset.1);
+        for write in writes.into_iter().flatten() {
+            look.look.set_cursor_target(lead_object, write);
         }
     }
 }

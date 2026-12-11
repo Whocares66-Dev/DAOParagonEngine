@@ -3,8 +3,7 @@
 
 #[cfg(feature = "native")]
 pub use paragon_native::{
-    Collision, ControllerMove, ControllerMoved, Decoded, Geometry, Hit, SweepHit, TreeActor, TreeObject, Video,
-    VideoInfo,
+    Collision, ControllerMove, ControllerMoved, Decoded, Hit, SweepHit, TreeActor, TreeObject, Video, VideoInfo,
 };
 pub mod atlas;
 pub mod cache;

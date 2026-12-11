@@ -89,11 +89,12 @@ impl SavedObject {
     }
 }
 
-/// The model and story read from a save file.
+/// The model, story, and raw `.das` bytes read from a save file.
 pub struct SaveFile {
     pub name: String,
     pub save: Arc<Save>,
     pub story: paragon_core::save::story_so_far::StorySoFar,
+    pub base_das: Arc<[u8]>,
 }
 
 /// Resolves the on-disk `.das` file path for a save name (`<character>/<slot>` or `own:<character>/<slot>`).
@@ -162,6 +163,7 @@ pub fn open(name: &str, remember_played: impl FnOnce(&str)) -> Result<SaveFile, 
         name: name.to_owned(),
         save: Arc::new(save),
         story,
+        base_das: Arc::from(bytes),
     })
 }
 

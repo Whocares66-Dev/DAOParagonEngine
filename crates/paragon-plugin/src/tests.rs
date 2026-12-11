@@ -328,7 +328,6 @@ fn core_installs_module_resources_for_parallel_sdk_systems() {
         add_resource_system::<CommandSequence>(&mut app),
         add_resource_system::<CreaturePools>(&mut app),
         add_resource_system::<DialogDeactivated>(&mut app),
-        add_resource_system::<EventListeners>(&mut app),
         add_resource_system::<EventQueue>(&mut app),
         add_resource_system::<InventoryFlags>(&mut app),
         add_resource_system::<ModulePackages>(&mut app),
@@ -649,4 +648,100 @@ fn mod_host_plugin_installs_all_sdk_resources() {
     assert!(world.contains_resource::<ModOptionsRegistry>());
     assert!(world.contains_resource::<ModCoSave>());
     assert!(world.contains_resource::<ModTables>());
+}
+
+#[test]
+fn mod_options_registry_backup_revert_commit_and_per_mod_dirty() {
+    let mut reg = ModOptionsRegistry::default();
+    reg.register_section(ModOptionSection {
+        mod_id: "mod_a".into(),
+        title: "Mod A".into(),
+        tab: ModOptionsTab::Paragon,
+        entries: vec![ModOptionEntry::toggle("OptA", "Option A", "", false)],
+        ..Default::default()
+    });
+    reg.register_section(ModOptionSection {
+        mod_id: "mod_b".into(),
+        title: "Mod B".into(),
+        tab: ModOptionsTab::Paragon,
+        entries: vec![ModOptionEntry::toggle("OptB", "Option B", "", true)],
+        ..Default::default()
+    });
+
+    // Opening the Options menu starts a transactional session; UI edits don't dirty disk writes.
+    reg.backup();
+    assert!(reg.in_menu_session());
+    assert_eq!(
+        reg.handle_client_option_message("OptA", "1", false).as_deref(),
+        Some("1")
+    );
+    assert_eq!(reg.get_bool("mod_a", "OptA"), Some(true));
+    assert!(!reg.is_dirty());
+    assert!(reg.take_dirty_mods().is_empty());
+
+    // Cancel reverts live values and leaves dirty_mods empty.
+    let v_before_revert = reg.version();
+    assert_eq!(reg.revert(), 1);
+    assert!(!reg.in_menu_session());
+    assert_eq!(reg.get_bool("mod_a", "OptA"), Some(false));
+    assert!(reg.version() > v_before_revert);
+    assert!(!reg.is_dirty());
+
+    // OK commits only the modified mod, and the subsequent close->revert is a no-op.
+    reg.backup();
+    assert_eq!(
+        reg.handle_client_option_message("OptA", "1", false).as_deref(),
+        Some("1")
+    );
+    assert_eq!(reg.commit(), 1);
+    assert_eq!(
+        reg.take_dirty_mods(),
+        std::collections::BTreeSet::from(["mod_a".to_owned()])
+    );
+    assert_eq!(reg.revert(), 0);
+    assert_eq!(reg.get_bool("mod_a", "OptA"), Some(true));
+    assert_eq!(reg.get_bool("mod_b", "OptB"), Some(true));
+
+    // Programmatic writes outside a menu session dirty only that mod immediately.
+    assert!(reg.set_bool("mod_b", "OptB", false));
+    assert_eq!(
+        reg.take_dirty_mods(),
+        std::collections::BTreeSet::from(["mod_b".to_owned()])
+    );
+}
+
+#[test]
+fn mod_scaleform_revision_and_targeted_patches_avoid_cloning() {
+    let sf = crate::gui::ModScaleform::default();
+    assert_eq!(sf.movies_revision(), 0);
+    sf.register_movie(crate::gui::ModMovieSpec {
+        name: "hud_ext".into(),
+        swf: vec![1, 2, 3],
+        scale_mode: crate::gui::ScaleformScaleMode::NoScale,
+        visible: true,
+        is_hud: true,
+        hide_in_screenshots: false,
+    });
+    assert_eq!(sf.movies_revision(), 1);
+    assert!(sf.reload_movie_swf("hud_ext", vec![4, 5, 6]));
+    assert_eq!(sf.movies_revision(), 2);
+
+    sf.add_movie_patch_for(
+        "only_options",
+        "optionsmenu",
+        0,
+        std::sync::Arc::new(|_, mut b| {
+            b.push(9);
+            b
+        }),
+    );
+    assert!(sf.has_patches_for("optionsmenu"));
+    assert!(sf.has_patches_for("OptionsMenu"));
+    assert!(!sf.has_patches_for("hud"));
+
+    let base = std::sync::Arc::new(vec![10, 20]);
+    let same = sf.apply_movie_patches_shared("hud", &base);
+    assert!(std::sync::Arc::ptr_eq(&base, &same));
+    let patched = sf.apply_movie_patches_shared("optionsmenu", &base);
+    assert_eq!(&*patched, &[10, 20, 9]);
 }

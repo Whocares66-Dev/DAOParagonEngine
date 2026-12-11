@@ -258,6 +258,12 @@ impl Collision {
         unsafe { sys::dl_collision_prop_set_mask(self.0, prop, mask) }
     }
 
+    /// Moves a placeable's root pose to `at` turned by quaternion `turn` (x, y, z, w), updating its static and
+    /// kinematic shapes and controller-scene actors in place without resetting the scene.
+    pub fn set_prop_pose(&mut self, prop: u32, at: [f32; 3], turn: [f32; 4]) {
+        unsafe { sys::dl_collision_prop_set_pose(self.0, prop, at.as_ptr(), turn.as_ptr()) }
+    }
+
     /// The OR of a placeable's shapes' own masks, 0 for no such placeable: one actor's groups mask
     /// (`PhysicsActor::GetGroupsMask` 0x0081E6C0) where the shapes are all one node's. The placeable's own (+0x6D8)
     /// is `paragon_assets::physics_object_get_groups_mask`, the first of its node actors' that is not 0.

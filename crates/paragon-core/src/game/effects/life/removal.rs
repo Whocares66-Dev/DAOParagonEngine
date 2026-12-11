@@ -145,8 +145,10 @@ pub(in crate::game::effects) fn remove(game: &mut Game<'_>, holder: u32, id: i32
                 }
             }
         }
-        // `RemoveDeathEffectHandler` 0x007A1410: the script told, then the holder's innate visuals shown again.
+        // `RemoveDeathEffectHandler` 0x007A1410: cancel pending death if no valid death effect remains, tell the
+        // script, then show the holder's innate visuals again.
         Some(EngineType::Death) => {
+            super::super::death::cancel_pending_death_if_unheld(game.world, holder);
             raise_remove_effect(game, holder, id, at, notify);
             super::super::death::restart_innate_visuals(game, holder, notify);
         }

@@ -120,7 +120,8 @@ impl Plugin for ParagonRemotePlugin {
         app.add_plugins((remote, RemoteHttpPlugin::default().with_port(port)))
             .init_resource::<Recording>()
             .init_resource::<input::PendingInput>()
-            .add_systems(First, input::drain_input)
+            .init_resource::<status::DeferredRemoteMessages>()
+            .add_systems(First, (status::drain_deferred_messages, input::drain_input))
             .add_systems(Last, record_frames);
     }
 }

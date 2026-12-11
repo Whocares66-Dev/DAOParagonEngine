@@ -29,6 +29,7 @@ pub(crate) fn draw_mesh_particles(
     root: Entity,
     effect: Entity,
     materials: &mut Assets<DaoVfxMesh>,
+    visibility: &mut Query<&mut Visibility>,
 ) {
     let up = paragon_core::math::Vec3::from_array(emitter.mesh_up_axis);
     let shown = object_node_emitter_mesh_shown(opacity, sim.particles().len());
@@ -43,13 +44,19 @@ pub(crate) fn draw_mesh_particles(
         let look = object_node_emitter_mesh_render(&emitter.age_map, up, live, p, opacity, tint);
         let colour = rgba_in_frame_space(Vec4::from_array(look.colour));
         let colour_bits = colour.to_array().map(f32::to_bits);
-        let slot = if let Some((slot, material)) = chunky.get(i) {
+        let transform = Transform {
+            translation: look.at.glam(),
+            rotation: look.turn.glam(),
+            scale: Vec3::splat(look.scale),
+        };
+        if let Some((slot, material)) = chunky.get(i) {
             if let Some(mut m) = materials.get_mut(material)
                 && m.params.external_colour.to_array().map(f32::to_bits) != colour_bits
             {
                 m.params.external_colour = colour;
             }
-            *slot
+            crate::render::vfx::emitter::show(visibility, *slot, true);
+            commands.entity(*slot).try_insert(transform);
         } else {
             let Some(mut material) = materials.get(base).cloned() else {
                 return;
@@ -59,8 +66,8 @@ pub(crate) fn draw_mesh_particles(
             let slot = commands
                 .spawn((
                     Name::new("mesh particle"),
-                    Transform::IDENTITY,
-                    Visibility::Hidden,
+                    transform,
+                    Visibility::Inherited,
                     ChildOf(root),
                     PartOf(effect),
                 ))
@@ -75,18 +82,9 @@ pub(crate) fn draw_mesh_particles(
                 ));
             }
             chunky.push((slot, material));
-            slot
-        };
-        commands.entity(slot).try_insert((
-            Visibility::Inherited,
-            Transform {
-                translation: look.at.glam(),
-                rotation: look.turn.glam(),
-                scale: Vec3::splat(look.scale),
-            },
-        ));
+        }
     }
     for (slot, _) in &chunky[shown..] {
-        commands.entity(*slot).try_insert(Visibility::Hidden);
+        crate::render::vfx::emitter::show(visibility, *slot, false);
     }
 }

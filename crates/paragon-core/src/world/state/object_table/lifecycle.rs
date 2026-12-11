@@ -228,8 +228,12 @@ impl World {
     }
 
     /// The object of id `id` taken out of the table and its entity despawned, with none of a destruction's steps: what
-    /// is made and never placed leaves no trace but its spent id, which its pool's cursor keeps.
+    /// is made and never placed leaves no trace in indices, area lists, or visible order — only its spent id, which
+    /// its pool's cursor keeps.
     pub(crate) fn despawn_object(&mut self, id: u32) -> Option<Object> {
+        self.unregister(id);
+        self.forget_in_area(id);
+        self.visible_objects_mut().0.retain(|&v| v != id);
         let entity = self.entity_of(id)?;
         let o = self.0.entity_mut(entity).take::<Object>();
         // The despawn discards the id, whose hook takes the entity off `Objects`.

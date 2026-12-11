@@ -213,8 +213,7 @@ fn raise_effect_event(game: &mut Game<'_>, object: u32, event: EventData) -> boo
 pub(crate) fn current_effect(world: &World, caller: u32) -> Option<&EffectData> {
     world
         .kept_script_state(caller)?
-        .current_event
-        .as_ref()
+        .current_event_ref()
         .filter(|e| e.kind == EVENT_APPLY || e.kind == EVENT_REMOVE)
         .and_then(|e| e.effects.first())
 }

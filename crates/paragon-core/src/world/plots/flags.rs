@@ -172,7 +172,7 @@ fn run_for_answer(game: &mut Game<'_>, name: &str, caller: u32, event: EventData
             .game
             .world
             .script_state_mut(caller)
-            .map(|o| o.current_event.replace(event));
+            .map(|o| o.replace_current_event(event));
         let mut machine = Machine::default();
         machine.caller = caller;
         let result = machine.run(&script, inner);

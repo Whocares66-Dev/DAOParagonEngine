@@ -8,7 +8,8 @@ pub(super) struct TalkStrings {
 }
 
 impl TalkStrings {
-    pub(super) fn update_tables(&mut self, talks: &Talks) {
+    /// Updates the cached talk-table snapshot and returns `true` when the active `Strings` table changed.
+    pub(super) fn update_tables(&mut self, talks: &Talks) -> bool {
         let current = talks.strings();
         let same = match (&self.tables, &current) {
             (Some(before), Some(after)) => Arc::ptr_eq(before, after),
@@ -19,6 +20,7 @@ impl TalkStrings {
             self.strings.clear();
             self.tables = current;
         }
+        !same
     }
 
     pub(super) fn resolve<'a>(&'a mut self, name: &'a paragon_core::world::state::object::TlkString) -> &'a str {

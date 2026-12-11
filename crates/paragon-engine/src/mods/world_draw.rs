@@ -2,7 +2,9 @@
 //! glowing trail rings matching `DAOTurnBased`) plus Gizmo primitives submitted by mods in
 //! [`ModWorldDraw`] in game coordinates.
 
+use std::collections::HashMap;
 use std::f32::consts::TAU;
+use std::sync::{Arc, Weak};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::light::NotShadowCaster;
@@ -25,13 +27,35 @@ fn rgba_image(width: u32, height: u32, rgba: Vec<u8>) -> Image {
 }
 
 use crate::coords::to_bevy;
-use crate::movement::ground::Ground;
+use crate::movement::ground::{Ground, GroundScene};
 use crate::vector::ToGlam;
 use crate::world::level::Install;
 use crate::world::level::pictures::read_image;
 
 /// Vertical lift in game meters along the terrain normal above the ground surface to avoid clipping/z-fighting.
 const GROUND_LIFT_M: f32 = 0.09;
+
+/// Maximum cached ring sample entries retained across frames before pruning inactive entries.
+const MAX_RING_CACHE_ENTRIES: usize = 64;
+
+/// Cache key for terrain-projected ring sample points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct RingCacheKey {
+    center_bits: [u32; 3],
+    radius_bits: u32,
+    segments: usize,
+}
+
+impl RingCacheKey {
+    fn new(center: Vec3, radius: f32, segments: usize) -> Self {
+        let bits = |v: f32| if v == 0.0 { 0.0f32.to_bits() } else { v.to_bits() };
+        Self {
+            center_bits: [bits(center.x), bits(center.y), bits(center.z)],
+            radius_bits: bits(radius),
+            segments,
+        }
+    }
+}
 
 /// Palette key for pooled ground decal materials (avoids allocating new materials every frame).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -51,7 +75,7 @@ impl DecalTone {
     }
 }
 
-/// Cached flat unit quad mesh, textures, tinted unlit materials, and pooled decal entities.
+/// Cached flat unit quad mesh, textures, tinted unlit materials, pooled decal entities, and ring terrain samples.
 #[derive(Resource, Default)]
 pub(super) struct ModWorldDecalPool {
     initialized: bool,
@@ -61,6 +85,33 @@ pub(super) struct ModWorldDecalPool {
     target_gold: Option<Handle<StandardMaterial>>,
     target_red: Option<Handle<StandardMaterial>>,
     pool: Vec<Entity>,
+    active_count: usize,
+    ring_scene: Option<Weak<GroundScene>>,
+    ring_cache: HashMap<RingCacheKey, (Vec<Vec3>, u64)>,
+    frame: u64,
+}
+
+impl ModWorldDecalPool {
+    fn sync_ring_scene(&mut self, ground: Option<&Ground>) {
+        match ground {
+            Some(g) => {
+                let same = self
+                    .ring_scene
+                    .as_ref()
+                    .is_some_and(|w| w.strong_count() > 0 && std::ptr::eq(w.as_ptr(), Arc::as_ptr(&g.0)));
+                if !same {
+                    self.ring_cache.clear();
+                    self.ring_scene = Some(Arc::downgrade(&g.0));
+                }
+            }
+            None => {
+                if self.ring_scene.is_some() {
+                    self.ring_cache.clear();
+                    self.ring_scene = None;
+                }
+            }
+        }
+    }
 }
 
 /// Draws all queued [`ModWorldDraw`] overlays for this frame.
@@ -76,10 +127,18 @@ pub(super) fn draw_mod_world_overlays(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut transforms: Query<(&mut Transform, &mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
-    let mut decals: Vec<(Vec3, f32, GroundDecalKind, DecalTone)> = Vec::new();
-    let ground_ref = ground.as_deref();
+    let overlays = draw.overlays();
+    if overlays.is_empty() && pool.active_count == 0 {
+        return;
+    }
 
-    for overlay in draw.overlays() {
+    let ground_ref = ground.as_deref();
+    pool.sync_ring_scene(ground_ref);
+    pool.frame = pool.frame.wrapping_add(1);
+    let frame = pool.frame;
+
+    let mut decals: Vec<(Vec3, f32, GroundDecalKind, DecalTone)> = Vec::new();
+    for overlay in overlays {
         match overlay {
             WorldOverlay::Path { points, color } => {
                 if points.len() < 2 {
@@ -93,12 +152,39 @@ pub(super) fn draw_mod_world_overlays(
                 }
             }
             WorldOverlay::Ring { center, radius, color } => {
-                draw_ring(&mut gizmos, ground_ref, center.glam(), *radius, 28, *color);
+                draw_ring(
+                    &mut gizmos,
+                    &mut pool.ring_cache,
+                    frame,
+                    ground_ref,
+                    center.glam(),
+                    *radius,
+                    28,
+                    *color,
+                );
             }
             WorldOverlay::Marker { center, radius, color } => {
                 let c = center.glam();
-                draw_ring(&mut gizmos, ground_ref, c, *radius, 24, *color);
-                draw_ring(&mut gizmos, ground_ref, c, *radius * 0.45, 16, *color);
+                draw_ring(
+                    &mut gizmos,
+                    &mut pool.ring_cache,
+                    frame,
+                    ground_ref,
+                    c,
+                    *radius,
+                    24,
+                    *color,
+                );
+                draw_ring(
+                    &mut gizmos,
+                    &mut pool.ring_cache,
+                    frame,
+                    ground_ref,
+                    c,
+                    *radius * 0.45,
+                    16,
+                    *color,
+                );
             }
             WorldOverlay::GroundDecal {
                 center,
@@ -109,6 +195,14 @@ pub(super) fn draw_mod_world_overlays(
                 decals.push((center.glam(), *radius, *kind, DecalTone::from_color(*color)));
             }
         }
+    }
+
+    if pool.ring_cache.len() > MAX_RING_CACHE_ENTRIES {
+        pool.ring_cache.retain(|_, (_, last_frame)| *last_frame == frame);
+    }
+
+    if decals.is_empty() && pool.active_count == 0 {
+        return;
     }
 
     if !decals.is_empty() && !pool.initialized {
@@ -141,24 +235,30 @@ pub(super) fn draw_mod_world_overlays(
         pool.pool.push(entity);
     }
 
-    for (idx, &entity) in pool.pool.iter().enumerate() {
+    let touch_end = decals.len().max(pool.active_count).min(pool.pool.len());
+    for (idx, &entity) in pool.pool[..touch_end].iter().enumerate() {
         let Ok((mut tf, mut vis, mut mat)) = transforms.get_mut(entity) else {
             continue;
         };
         if let Some(&(center_game, radius, kind, tone)) = decals.get(idx) {
             let (pos, rot) = sample_surface(ground_ref, center_game, radius);
             let diameter = radius * 2.0;
-            tf.translation = pos;
-            tf.rotation = rot;
-            tf.scale = Vec3::new(diameter, 1.0, diameter);
-            if let Some(handle) = material_for(&pool, kind, tone) {
+            tf.set_if_neq(Transform {
+                translation: pos,
+                rotation: rot,
+                scale: Vec3::new(diameter, 1.0, diameter),
+            });
+            if let Some(handle) = material_for(&pool, kind, tone)
+                && mat.0 != handle
+            {
                 mat.0 = handle;
             }
-            *vis = Visibility::Visible;
+            vis.set_if_neq(Visibility::Visible);
         } else {
-            *vis = Visibility::Hidden;
+            vis.set_if_neq(Visibility::Hidden);
         }
     }
+    pool.active_count = decals.len().min(pool.pool.len());
 }
 
 fn material_for(pool: &ModWorldDecalPool, kind: GroundDecalKind, tone: DecalTone) -> Option<Handle<StandardMaterial>> {
@@ -327,20 +427,32 @@ fn sample_surface(ground: Option<&Ground>, at: Vec3, radius: f32) -> (Vec3, Quat
 
 fn draw_ring(
     gizmos: &mut Gizmos,
+    ring_cache: &mut HashMap<RingCacheKey, (Vec<Vec3>, u64)>,
+    frame: u64,
     ground: Option<&Ground>,
     center_game: Vec3,
     radius: f32,
     segments: usize,
     color: Color,
 ) {
-    if radius <= 0.01 {
+    if radius <= 0.01 || segments == 0 {
         return;
     }
-    let mut prev = ring_point(ground, center_game, radius, 0, segments);
-    for i in 1..=segments {
-        let cur = ring_point(ground, center_game, radius, i % segments, segments);
-        gizmos.line(prev, cur, color);
-        prev = cur;
+    let key = RingCacheKey::new(center_game, radius, segments);
+    let (points, last_frame) = ring_cache.entry(key).or_insert_with(|| {
+        let sampled = (0..segments)
+            .map(|i| ring_point(ground, center_game, radius, i, segments))
+            .collect();
+        (sampled, frame)
+    });
+    *last_frame = frame;
+    if let Some(&first) = points.first() {
+        let mut prev = first;
+        for &cur in &points[1..] {
+            gizmos.line(prev, cur, color);
+            prev = cur;
+        }
+        gizmos.line(prev, first, color);
     }
 }
 
@@ -352,4 +464,105 @@ fn ring_point(ground: Option<&Ground>, center_game: Vec3, radius: f32, index: us
         center_game.z,
     );
     sample_surface(ground, p, 0.0).0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_frames_do_not_dirty_pooled_decals() {
+        #[derive(Resource, Default)]
+        struct DirtyCounts {
+            transform: u32,
+            visibility: u32,
+            material: u32,
+        }
+
+        let mut app = App::new();
+        app.add_plugins((AssetPlugin::default(), bevy::gizmos::GizmoPlugin))
+            .init_resource::<ModWorldDraw>()
+            .init_resource::<DirtyCounts>()
+            .init_asset::<Mesh>()
+            .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+            .init_asset::<Image>()
+            .init_asset::<StandardMaterial>()
+            .add_systems(
+                Update,
+                (
+                    draw_mod_world_overlays,
+                    |query: Query<(Ref<Transform>, Ref<Visibility>, Ref<MeshMaterial3d<StandardMaterial>>)>,
+                     mut counts: ResMut<DirtyCounts>| {
+                        for (tf, vis, mat) in &query {
+                            if tf.is_changed() {
+                                counts.transform += 1;
+                            }
+                            if vis.is_changed() {
+                                counts.visibility += 1;
+                            }
+                            if mat.is_changed() {
+                                counts.material += 1;
+                            }
+                        }
+                    },
+                )
+                    .chain(),
+            );
+
+        // Submit one decal and run two frames so the pooled entity spawns and becomes visible.
+        app.world_mut().resource_mut::<ModWorldDraw>().ground_decal(
+            paragon_plugin::prelude::Vec3::new(1.0, 2.0, 0.0),
+            0.5,
+            GroundDecalKind::TrailRing,
+            Color::WHITE,
+        );
+        app.update();
+        app.update();
+
+        // Clear overlays: one transition frame hides the decal and sets active_count to 0.
+        app.world_mut().resource_mut::<ModWorldDraw>().clear();
+        app.update();
+
+        let (tf_before, vis_before, mat_before) = {
+            let c = app.world().resource::<DirtyCounts>();
+            (c.transform, c.visibility, c.material)
+        };
+
+        // Subsequent idle frames must touch zero pooled decal entities.
+        app.update();
+        app.update();
+        let c = app.world().resource::<DirtyCounts>();
+        assert_eq!(c.transform, tf_before, "idle frames must not dirty Transform");
+        assert_eq!(c.visibility, vis_before, "idle frames must not dirty Visibility");
+        assert_eq!(c.material, mat_before, "idle frames must not dirty MeshMaterial3d");
+    }
+
+    #[test]
+    fn ring_cache_invalidates_on_ground_replace_and_normalizes_zero() {
+        assert_eq!(
+            RingCacheKey::new(Vec3::new(-0.0, 1.0, -0.0), 2.0, 28),
+            RingCacheKey::new(Vec3::new(0.0, 1.0, 0.0), 2.0, 28)
+        );
+
+        let mut pool = ModWorldDecalPool::default();
+        let scene_a = Ground::empty();
+        let scene_b = Ground::empty();
+        let key = RingCacheKey::new(Vec3::ZERO, 1.5, 28);
+
+        pool.sync_ring_scene(Some(&scene_a));
+        pool.ring_cache.insert(key, (vec![Vec3::ZERO], 1));
+
+        // Same scene retains cached ring points.
+        pool.sync_ring_scene(Some(&scene_a));
+        assert!(pool.ring_cache.contains_key(&key));
+
+        // Replacing Ground clears cached ring points.
+        pool.sync_ring_scene(Some(&scene_b));
+        assert!(pool.ring_cache.is_empty());
+
+        // Removing Ground also clears cached ring points.
+        pool.ring_cache.insert(key, (vec![Vec3::ZERO], 2));
+        pool.sync_ring_scene(None);
+        assert!(pool.ring_cache.is_empty());
+    }
 }

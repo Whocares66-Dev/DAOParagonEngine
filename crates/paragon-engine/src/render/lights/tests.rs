@@ -383,7 +383,8 @@ fn a_visible_static_mesh_uses_its_character_owners_lamps_and_probe() {
     }
     let (handle, tag) = &draws[2];
     assert_eq!(materials.get(handle).unwrap().reflection, Handle::default());
-    assert_eq!(instances.row_bytes(*tag)[208..], [0; 16]);
+    assert_eq!(instances.row_bytes(*tag)[208..224], [0; 16]);
+    assert_eq!(instances.row_bytes(*tag)[224..240], [0; 16]);
     assert!(app.world().get::<FigureLit>(static_only).is_none());
 }
 

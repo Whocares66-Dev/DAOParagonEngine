@@ -171,6 +171,14 @@ impl Mixer {
         Some(voice_position_ms(l.age, l.start, l.lead, l.seconds))
     }
 
+    /// The Bevy entity holding the live [`AudioSink`] of a sounding voice, or `None` while loading.
+    pub fn live_entity(&self, id: VoiceId) -> Option<Entity> {
+        let State::Live(l) = &self.voices.get(&id)?.state else {
+            return None;
+        };
+        Some(l.entity)
+    }
+
     /// Whether a category is held: paused itself or under a paused parent.
     #[cfg(test)]
     pub(super) fn category_held(&self, category: &str) -> bool {

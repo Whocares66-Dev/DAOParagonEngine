@@ -748,7 +748,14 @@ fn despawn_matching<F: QueryFilter>(world: &mut World) {
 /// Tear down the current level and reset all per-area ECS caches and room state before spawning the next scene.
 pub(crate) fn despawn_level(world: &mut World) {
     despawn_matching::<With<LevelRoot>>(world);
-    despawn_matching::<Or<(With<Player>, With<crate::movement::walk::grid_overlay::Overlay>)>>(world);
+    despawn_matching::<
+        Or<(
+            With<Player>,
+            With<crate::movement::walk::grid_overlay::Overlay>,
+            With<crate::conversation::dialogue::barks::Bark>,
+            With<crate::conversation::cutscene::Figure>,
+        )>,
+    >(world);
     #[cfg(feature = "gui")]
     despawn_matching::<With<crate::world::level::Paperdoll>>(world);
     let orphaned_effects: Vec<Entity> = {
@@ -764,12 +771,15 @@ pub(crate) fn despawn_level(world: &mut World) {
         }
     }
     crate::world::rooms::reset_area_rooms(world);
-    crate::movement::walk::clear_current();
+    crate::movement::ground::clear_current();
     if let Some(mut orders) = world.get_resource_mut::<paragon_core::app::host_orders::HostOrders>() {
         orders.clear_hero_placement();
     }
     if let Some(mut library) = world.get_resource_mut::<crate::render::vfx::EffectLibrary>() {
         library.clear_area_assets();
+    }
+    if let Some(mut cache) = world.get_resource_mut::<crate::world::level::loader::AreaRenderCache>() {
+        cache.clear();
     }
     if let Some(mut cache) = world.get_resource_mut::<crate::creature::anim::ClipCache>() {
         cache.clear();

@@ -96,7 +96,7 @@ pub(super) fn place_listener(
     mode: Res<bevy::state::state::State<paragon_core::gui::GameMode>>,
     mixer: Res<Mixer>,
     mut listener: ResMut<Listener>,
-    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    cameras: Query<&GlobalTransform, With<crate::render::render_path::PathCamera>>,
     player: Query<&GlobalTransform, With<crate::movement::follow::Controlled>>,
 ) {
     use paragon_core::gui::GameMode;

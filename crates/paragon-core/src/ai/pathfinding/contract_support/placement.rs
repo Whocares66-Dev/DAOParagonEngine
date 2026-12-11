@@ -55,7 +55,14 @@ impl Data for SnapHost {
     ) -> Option<bool> {
         Some(false)
     }
-    fn snap_location(&self, at: Vec3, reach: f32, toward: Option<Vec2>, _: &SafeProbe) -> Option<Option<Vec3>> {
+    fn snap_location(
+        &self,
+        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
+        at: Vec3,
+        reach: f32,
+        toward: Option<Vec2>,
+        _: &SafeProbe,
+    ) -> Option<Option<Vec3>> {
         self.asked.lock().unwrap().push((at, reach, toward));
         Some(self.answer)
     }

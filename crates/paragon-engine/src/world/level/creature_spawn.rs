@@ -4,7 +4,9 @@ mod appearance;
 mod equipment;
 mod lod;
 
-pub use appearance::{appearance_height, appearance_size, creature_look, creature_look_from_parts};
+#[cfg(feature = "gui")]
+pub use appearance::creature_look_from_parts;
+pub use appearance::{appearance_height, appearance_size, creature_look};
 pub use equipment::{MAIN_HAND_SLOT, Weapons, Wielded};
 
 use self::appearance::{Appearance, load_appearance};

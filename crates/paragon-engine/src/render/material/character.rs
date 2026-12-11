@@ -18,9 +18,7 @@ mod remote;
 pub(super) use face::face_heads;
 pub use face::{FaceHead, FaceMaps};
 pub use lights::{CHARACTER_LIGHT_SLICES, CHARACTER_LIGHTS, CharacterLightData, CharacterLights};
-pub(super) use lights::{
-    assign_character_light_slots, flush_character_lights_after_lights, sync_character_lights, write_character_lights,
-};
+pub(super) use lights::{flush_character_lights_after_lights, sync_character_lights, write_character_lights};
 pub use remote::provide_remote_material_params;
 
 /// The tint and the owner's colour with no remote material, or no owner (0x004F8FC7, 0x004F8FFA): white.
@@ -90,16 +88,10 @@ character_params! {
     hair: Vec4,
     /// The dynamic light, as [`DaoStaticParams::dynamic_light`].
     dynamic_light: [Vec4; 2],
-    /// Face0.psh (variant 4): xyz the head bone's place in Bevy's space, w 1 where it is known
-    /// (v_HeadBonePositionAndIndex), set each frame by `FaceHead`'s system.
-    head: Vec4,
     /// g_vScatterData.
     scatter: Vec4,
     /// x g_fRimPower, y g_fBaseMultiplier.
     face: Vec4,
-    /// mml_fEmotionsMapWeight, the eight weights a face animation writes (face.rs): against the two emotion masks
-    /// (variant 4), how much of the emotions' normal map, the face's creases, is added to its own.
-    emotions: [Vec4; 2],
     /// g_vSpecularExponents (variant 4): the face's roughness by region, the emotion masks' eight channels, then the
     /// tint mask's red (the lips) and the rest.
     specular_exponents: [Vec4; 3],
@@ -148,13 +140,11 @@ impl Default for DaoCharacterParams {
             fog_scene: crate::render::material::scene_fog::FogScene::None.uniform(),
             hair: Vec4::new(1.0, 1.0, 1.0, 1.0),
             dynamic_light: [Vec4::ZERO; 2],
-            head: Vec4::ZERO,
             // Face.mat's values as the unmodified game's draw gave them (elgara-agent's capture,
             // 2026-10-19).
             scatter: Vec4::new(1.0, 0.2, 0.2, 0.2),
             // g_fRimPower and g_fBaseMultiplier, which the pass of Face0 and Face2 gives (Face.mat: 2.00 and its own).
             face: Vec4::ZERO,
-            emotions: [Vec4::ZERO; 2],
             // Face.mat's default (face.mat.xml, CommonFace).
             specular_exponents: [
                 Vec4::new(0.17, 0.17, 0.15, 0.15),
@@ -277,7 +267,6 @@ character_material! {
     normal_map: Handle<Image>,
     #[texture(7)]
     #[sampler(8)]
-    /// (An eye's cornea normal map, Eye0.psh's smpCorneaNormalMap, s6: an eye has no specular mask.)
     specular_mask: Handle<Image>,
     /// A hair card's noise texture (mml_tTintNoise); unused by the other variants.
     #[texture(9)]
@@ -293,7 +282,7 @@ character_material! {
     #[sampler(14)]
     emissive: Handle<Image>,
     /// Face0.psh's smpEmotionsMask0 and smpEmotionsMask1 (s11, s14) and smpEmotionsNormalMap (s12): a face's
-    /// regions for the emotion weights and its creases (variant 4); black, black and flat for the rest.
+    /// regions for the emotion weights and its creases (variant 4).
     /// All six face maps share `emotions_mask0`'s sampler (binding 16) so the fragment stage stays within Metal's
     /// 16-sampler hardware limit.
     #[texture(15)]
@@ -304,7 +293,7 @@ character_material! {
     #[texture(19)]
     emotions_normal: Handle<Image>,
     /// Face0.psh's smpAgeNormalMap (s9), smpBrowStubble (s3) and smpBrowStubbleNormalMap (s4): the age's normal map,
-    /// the brows' and stubble's cover and their normal map (variant 4); flat, black and flat for the rest.
+    /// the brows' and stubble's cover and their normal map (variant 4).
     #[texture(21)]
     age_normal: Handle<Image>,
     #[texture(23)]

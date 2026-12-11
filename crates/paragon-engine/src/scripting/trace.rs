@@ -9,12 +9,26 @@ use paragon_core::world::resources::WorldNotes;
 pub struct ScriptTrace {
     lines: std::collections::VecDeque<(u64, String)>,
     next: u64,
+    enabled: bool,
 }
 
-// Read by the remote control alone (remote.rs).
-#[cfg_attr(not(feature = "remote"), allow(dead_code))]
 impl ScriptTrace {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            lines: std::collections::VecDeque::new(),
+            next: 0,
+            enabled,
+        }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
     pub fn push(&mut self, line: String) {
+        if !self.enabled {
+            return;
+        }
         self.next += 1;
         self.lines.push_back((self.next, line));
         if self.lines.len() > 1000 {
@@ -22,7 +36,15 @@ impl ScriptTrace {
         }
     }
 
+    /// Formats and records a trace line only when tracing is enabled, avoiding allocations otherwise.
+    pub fn push_with(&mut self, line: impl FnOnce() -> String) {
+        if self.enabled {
+            self.push(line());
+        }
+    }
+
     /// The lines after the `after`th.
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     pub fn since(&self, after: u64) -> impl Iterator<Item = (u64, &str)> {
         self.lines
             .iter()
@@ -30,6 +52,7 @@ impl ScriptTrace {
             .map(|(n, l)| (*n, l.as_str()))
     }
 
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     pub fn last(&self) -> u64 {
         self.next
     }
@@ -46,17 +69,24 @@ pub(super) fn log_notes(notes: Option<ResMut<WorldNotes>>) {
     }
 }
 
-/// The scripts a dispatch ran, traced (PARAGON_SCRIPT_TRACE's lines) and their failures logged.
+/// The scripts a dispatch ran: traced when `ScriptTrace` is enabled, and their failures always logged.
 pub(crate) fn trace_ran(
-    trace: &mut ScriptTrace,
+    mut trace: Option<&mut ScriptTrace>,
     now: f64,
-    ran: Vec<(String, u32, i32, Result<(), paragon_core::scripting::machine::Error>)>,
+    ran: impl IntoIterator<Item = (String, u32, i32, Result<(), paragon_core::scripting::machine::Error>)>,
 ) {
+    let tracing = trace.as_deref().is_some_and(ScriptTrace::is_enabled);
     for (name, target, kind, result) in ran {
         match result {
-            Ok(()) => trace.push(format!("{now:.2} s: event {kind} to {target}: {name}")),
+            Ok(()) => {
+                if tracing && let Some(lines) = trace.as_deref_mut() {
+                    lines.push(format!("{now:.2} s: event {kind} to {target}: {name}"));
+                }
+            }
             Err(e) => {
-                trace.push(format!("{now:.2} s: event {kind} to {target}: {name} failed: {e}"));
+                if tracing && let Some(lines) = trace.as_deref_mut() {
+                    lines.push(format!("{now:.2} s: event {kind} to {target}: {name} failed: {e}"));
+                }
                 warn!("script {name} on event {kind} of {target}: {e}");
             }
         }
@@ -90,5 +120,31 @@ pub(crate) fn log_slice(report: &paragon_core::ai::ai_slice::FrameReport, at: f3
             if parts.is_empty() { "" } else { "; " },
             parts.join(", ")
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabled_script_trace_skips_recording_and_lazy_formatting() {
+        let mut trace = ScriptTrace::new(false);
+        assert!(!trace.is_enabled());
+        trace.push("ignored".to_owned());
+        let mut formatted = false;
+        trace.push_with(|| {
+            formatted = true;
+            "lazy".to_owned()
+        });
+        assert!(!formatted, "disabled trace must not format lazy lines");
+        assert_eq!(trace.last(), 0);
+        assert_eq!(trace.since(0).count(), 0);
+
+        let mut enabled = ScriptTrace::new(true);
+        assert!(enabled.is_enabled());
+        enabled.push_with(|| "recorded".to_owned());
+        assert_eq!(enabled.last(), 1);
+        assert_eq!(enabled.since(0).collect::<Vec<_>>(), vec![(1, "recorded")]);
     }
 }

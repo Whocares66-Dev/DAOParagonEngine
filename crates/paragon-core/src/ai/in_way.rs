@@ -483,7 +483,8 @@ fn push(
     let spot = p + (away * spaces);
     let reach = PUSH_REACH * b_space;
     let probe_b = placement::safe_probe(game.world, game.tables, b, false);
-    let Some(Some(found)) = game.tables.snap_location(spot, reach, None, &probe_b) else {
+    let grid = game.world.area_grids().get(area);
+    let Some(Some(found)) = game.tables.snap_location(grid, spot, reach, None, &probe_b) else {
         return false;
     };
     // QueueMoveToLocation (CALL 0x006AC20B, its arguments pushed at 0x006AC1EC-0x006AC202): run 1, distance 0, flag 6

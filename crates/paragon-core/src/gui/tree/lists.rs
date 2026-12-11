@@ -80,10 +80,10 @@ pub enum List {
     StoreRoot,
 }
 
-/// The lists' attributes, each holding its members' identities.
+/// The lists' attributes, each holding a fingerprint of its members' identities.
 #[derive(Clone, Debug, Default)]
 pub struct Lists {
-    by_list: HashMap<List, Attribute<Vec<u64>>>,
+    by_list: HashMap<List, Attribute<(usize, u64)>>,
     /// `GUI.SelectedChar` (+0x15C): the screens' creature, none where there is none.
     selected_char: Attribute<Option<u32>>,
 }
@@ -91,8 +91,13 @@ pub struct Lists {
 impl Lists {
     /// The list set to these members (`Set`: it tells only when they differ).
     pub fn set<M: Hash>(&mut self, list: List, members: impl IntoIterator<Item = M>) {
-        let members = members.into_iter().map(identity).collect();
-        self.by_list.entry(list).or_default().set(members);
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let mut len = 0usize;
+        for member in members {
+            identity(member).hash(&mut h);
+            len += 1;
+        }
+        self.by_list.entry(list).or_default().set((len, h.finish()));
     }
 
     /// The list told to its observers whatever it holds (`NotifyObservers`).
@@ -121,6 +126,21 @@ fn identity(member: impl Hash) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     member.hash(&mut h);
     h.finish()
+}
+
+/// Folds one [`Notices`] count into a running path-trail fingerprint, preserving both order and presence.
+fn fold_notice(hash: u64, notice: Notices) -> u64 {
+    (hash ^ (u64::from(notice.count()) + 1))
+        .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        .rotate_left(17)
+}
+
+fn quest_identity(q: &super::QuestView) -> (&str, bool, usize, bool) {
+    (q.resref.as_str(), q.completed, q.description.len(), q.updated)
+}
+
+fn pin_identity(o: &crate::gui::panels::map::MapObject) -> (&str, bool) {
+    (o.name.as_str(), o.visible)
 }
 
 /// The chain kind a level-up list's token names (`TalentChains` 1, `SpellChains` 2, `SkillChains` 3), the key of
@@ -157,25 +177,26 @@ impl Tree {
             l.set(List::Effects(m.id), m.effects.iter().map(|i| (i.ability, i.hostile)));
         }
         let j = &self.journal;
-        let quest = |q: &super::QuestView| (q.resref.clone(), q.completed, q.description.len(), q.updated);
-        l.set(List::ActiveQuests, j.plots.iter().map(quest));
-        l.set(List::CompletedQuests, j.completed.iter().map(quest));
-        l.set(List::CodexGroups, j.codex.iter().map(|g| g.name.clone()));
-        l.set(List::Conversations, j.conversations.iter().cloned());
+        l.set(List::ActiveQuests, j.plots.iter().map(quest_identity));
+        l.set(List::CompletedQuests, j.completed.iter().map(quest_identity));
+        l.set(List::CodexGroups, j.codex.iter().map(|g| g.name.as_str()));
+        l.set(List::Conversations, j.conversations.iter());
         let map = &self.mapview;
-        let pin = |o: &crate::gui::panels::map::MapObject| (o.name.clone(), o.visible);
-        l.set(List::PlotGivers, map.givers.iter().map(pin));
-        l.set(List::PlotDestinations, map.destinations.iter().map(|d| pin(&d.object)));
-        l.set(List::MapNotes, map.notes.iter().map(|n| pin(&n.at)));
+        l.set(List::PlotGivers, map.givers.iter().map(pin_identity));
+        l.set(
+            List::PlotDestinations,
+            map.destinations.iter().map(|d| pin_identity(&d.object)),
+        );
+        l.set(List::MapNotes, map.notes.iter().map(|n| pin_identity(&n.at)));
         l.set(
             List::WorldMapLocations,
-            self.worldmap.pins.iter().map(|p| (p.tag.clone(), p.state)),
+            self.worldmap.pins.iter().map(|p| (p.tag.as_str(), p.state)),
         );
         l.set(
             List::SaveFiles,
-            self.saves.files.iter().map(|e| (e.slot, e.kind, e.name.clone())),
+            self.saves.files.iter().map(|e| (e.slot, e.kind, e.name.as_str())),
         );
-        l.set(List::Heroes, self.saves.heroes.iter().map(|h| h.name.clone()));
+        l.set(List::Heroes, self.saves.heroes.iter().map(|h| h.name.as_str()));
         let entry = |i: &super::ItemView| (i.id, i.stack, i.group_size);
         let container = self.container.as_ref();
         l.set(List::ContainerRoot, container.map(|c| c.id));
@@ -196,7 +217,7 @@ impl Tree {
         l.set(List::ModuleInfoList, self.module_infos.iter());
         l.set(
             List::Responses,
-            self.conversation.iter().flat_map(|c| c.responses.iter().cloned()),
+            self.conversation.iter().flat_map(|c| c.responses.iter()),
         );
     }
 
@@ -207,12 +228,17 @@ impl Tree {
         self.lists.notify(List::Chains(kind));
     }
 
-    /// The notices of the lists and the pointer a path passes, in the path's order: what its observer observes on the
-    /// way to the value.
-    pub fn trail(&self, path: &str) -> Vec<Notices> {
+    /// Folded hash of the notices of the lists and the pointer a path passes, in the path's order: what its observer
+    /// observes on the way to the value.
+    pub fn trail(&self, path: &str) -> u64 {
         super::with_parts(path, |segments| {
             let l = &self.lists;
-            let mut trail = Vec::new();
+            let mut trail = 0u64;
+            match segments.first() {
+                Some(&"Container") => trail = fold_notice(trail, l.notices(List::ContainerRoot)),
+                Some(&"Store") => trail = fold_notice(trail, l.notices(List::StoreRoot)),
+                _ => {}
+            }
             let creature_notice = |member: Option<&Member>, rest: &[&str]| match rest {
                 ["EffectList", ..] => member.map(|m| l.notices(List::Effects(m.id))),
                 ["Tactics", "TacticsList", ..] => member?.tactics.as_ref().map(PartyTactics::list_notices),
@@ -221,8 +247,10 @@ impl Tree {
             };
             match segments {
                 ["GUI", "SelectedChar", rest @ ..] | ["SelectedChar", rest @ ..] => {
-                    trail.push(l.selected_char_notices());
-                    trail.extend(creature_notice(self.screens_member(), rest));
+                    trail = fold_notice(trail, l.selected_char_notices());
+                    if let Some(n) = creature_notice(self.screens_member(), rest) {
+                        trail = fold_notice(trail, n);
+                    }
                 }
                 ["Party", name @ ("Members" | "Summons" | "PoolMembers"), rest @ ..] => {
                     let list = match *name {
@@ -230,13 +258,19 @@ impl Tree {
                         "Summons" => List::PartySummons,
                         _ => List::PoolMembers,
                     };
-                    trail.push(l.notices(list));
+                    trail = fold_notice(trail, l.notices(list));
                     if let [n, tail @ ..] = rest {
                         let creature = n.parse().ok().and_then(|n| self.party_list_member(name, n));
-                        trail.extend(creature_notice(creature, tail));
+                        if let Some(n) = creature_notice(creature, tail) {
+                            trail = fold_notice(trail, n);
+                        }
                     }
                 }
-                ["CharGenCreature", rest @ ..] => trail.extend(creature_notice(None, rest)),
+                ["CharGenCreature", rest @ ..] => {
+                    if let Some(n) = creature_notice(None, rest) {
+                        trail = fold_notice(trail, n);
+                    }
+                }
                 [root, list, ..] => {
                     let list = match (*root, *list) {
                         ("Journal", "PlotList") => Some(List::ActiveQuests),
@@ -260,13 +294,10 @@ impl Tree {
                         ("Conversation", "Responses") => Some(List::Responses),
                         _ => None,
                     };
-                    trail.extend(list.map(|list| l.notices(list)));
+                    if let Some(list) = list {
+                        trail = fold_notice(trail, l.notices(list));
+                    }
                 }
-                _ => {}
-            }
-            match segments.first() {
-                Some(&"Container") => trail.insert(0, l.notices(List::ContainerRoot)),
-                Some(&"Store") => trail.insert(0, l.notices(List::StoreRoot)),
                 _ => {}
             }
             trail

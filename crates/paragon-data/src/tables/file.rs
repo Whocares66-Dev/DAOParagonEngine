@@ -30,20 +30,21 @@ impl File {
     pub(crate) fn of(index: &Index, name: &str) -> Option<Arc<Self>> {
         let name = ascii_lowercase(name);
         let cache = index.kept(FileCache::default);
-        let mut files = cache.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match name.strip_suffix(".gda") {
-            Some(stem) => cached(&mut files.by_stem, stem, || Self::load(index, &name)),
-            None => cached(&mut files.by_name, &name, || Self::load(index, &name)),
+            Some(stem) => cached(&cache, |files| &mut files.by_stem, stem, || Self::load(index, &name)),
+            None => cached(&cache, |files| &mut files.by_name, &name, || Self::load(index, &name)),
         }
     }
 
     /// The same cache entry as a filename ending in `.gda`, with the extension built only on a miss.
     pub(crate) fn gda(index: &Index, lower_stem: &str) -> Option<Arc<Self>> {
         let cache = index.kept(FileCache::default);
-        let mut files = cache.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        cached(&mut files.by_stem, lower_stem, || {
-            Self::load(index, &format!("{lower_stem}.gda"))
-        })
+        cached(
+            &cache,
+            |files| &mut files.by_stem,
+            lower_stem,
+            || Self::load(index, &format!("{lower_stem}.gda")),
+        )
     }
 
     fn load(index: &Index, name: &str) -> Option<Arc<Self>> {
@@ -105,24 +106,34 @@ impl File {
     }
 }
 
+type CachedFile = OnceLock<Option<Arc<File>>>;
+
 #[derive(Default)]
 struct FileCache(Mutex<Files>);
 
 #[derive(Default)]
 struct Files {
-    by_stem: HashMap<String, Option<Arc<File>>>,
-    by_name: HashMap<String, Option<Arc<File>>>,
+    by_stem: HashMap<String, Arc<CachedFile>>,
+    by_name: HashMap<String, Arc<CachedFile>>,
 }
 
 fn cached(
-    files: &mut HashMap<String, Option<Arc<File>>>,
+    cache: &FileCache,
+    select: impl FnOnce(&mut Files) -> &mut HashMap<String, Arc<CachedFile>>,
     key: &str,
     load: impl FnOnce() -> Option<Arc<File>>,
 ) -> Option<Arc<File>> {
-    if let Some(file) = files.get(key) {
-        return file.clone();
-    }
-    let file = load();
-    files.insert(key.to_owned(), file.clone());
-    file
+    // Release the map lock before reading/parsing so concurrent table loads do not serialize I/O.
+    let slot = {
+        let mut files = cache.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let map = select(&mut files);
+        if let Some(slot) = map.get(key) {
+            slot.clone()
+        } else {
+            let slot = Arc::new(OnceLock::new());
+            map.insert(key.to_owned(), slot.clone());
+            slot
+        }
+    };
+    slot.get_or_init(load).clone()
 }

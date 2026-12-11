@@ -129,17 +129,10 @@ pub(super) fn spawn_meshes(
                 &mut entity,
                 (Mesh3d(handle), skin, bevy::camera::visibility::DynamicSkinnedMeshBounds),
                 materials,
-                None,
                 casts_shadow,
             );
         } else {
-            crate::render::render_path::insert_rendered_mesh(
-                &mut entity,
-                Mesh3d(handle),
-                materials,
-                None,
-                casts_shadow,
-            );
+            crate::render::render_path::insert_rendered_mesh(&mut entity, Mesh3d(handle), materials, casts_shadow);
         }
         source.attach(&mut entity, mesh_handle);
         if mesh.cut_away {

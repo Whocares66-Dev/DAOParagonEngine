@@ -316,7 +316,6 @@ pub(crate) fn exit_area(world: &mut bevy::ecs::world::World) {
         debug!("script: {line}");
     }
     let now = world.resource::<WorldClock>().now;
-    if let Some(mut trace) = world.get_resource_mut::<ScriptTrace>() {
-        trace_ran(&mut trace, now, done.ran);
-    }
+    let mut trace = world.get_resource_mut::<ScriptTrace>();
+    trace_ran(trace.as_deref_mut(), now, done.ran);
 }

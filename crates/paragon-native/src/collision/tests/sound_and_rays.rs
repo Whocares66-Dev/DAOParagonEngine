@@ -275,3 +275,77 @@ fn raycast_all_ray_reports_every_shape_the_ray_meets() {
     met.sort_by(f32::total_cmp);
     assert_eq!(met, vec![9.0, 19.0, 29.0], "{hits:?}");
 }
+
+/// Single-pass `CastAll`: distinct co-distant surfaces are all reported (never skipped by an epsilon step), and a
+/// rejected back-face never hides a co-distant or nearby valid front-face in `cast_all_front`.
+#[test]
+fn cast_all_keeps_co_distant_hits_and_back_faces_never_hide_front_faces() {
+    // Level box spans [-1, 1] along x; prop A shares the exact same front face at x = -1; prop B starts at x = 1,
+    // touching the level box's back face.
+    let mut scene = level(None);
+    let prop_same_front = placeable(
+        &mut scene,
+        &[box_part(PLACEABLES, [0.0; 3], [1.0; 3])],
+        [0.0, 0.0, 0.0],
+        UNTURNED,
+    );
+    let prop_behind_exit = placeable(
+        &mut scene,
+        &[box_part(PLACEABLES, [0.0; 3], [1.0; 3])],
+        [2.0, 0.0, 0.0],
+        UNTURNED,
+    );
+    let both = STATIC_GEOMETRY | PLACEABLES;
+
+    // Ray from outside: level box and prop_same_front share entry at distance 3.0 (x = -1).
+    let front_hits = scene.cast_all_front([-4.0, 0.0, 0.0], [6.0, 0.0, 0.0], both, 8);
+    let at_entry: Vec<Option<u32>> = front_hits
+        .iter()
+        .filter(|h| (h.distance - 3.0).abs() < 1e-3)
+        .map(|h| h.prop)
+        .collect();
+    assert_eq!(
+        at_entry,
+        vec![None, Some(prop_same_front)],
+        "both co-distant front faces kept deterministically: {front_hits:?}"
+    );
+    assert!(
+        front_hits
+            .iter()
+            .any(|h| h.prop == Some(prop_behind_exit) && (h.distance - 5.0).abs() < 1e-3),
+        "back face at x = 1 must not hide prop_behind_exit's front face at x = 1: {front_hits:?}"
+    );
+
+    // Ray starting inside the level box and prop_same_front at x = 0: their exit faces are back-faces at x = 1,
+    // co-distant with prop_behind_exit's front face at x = 1.
+    let inside_front = scene.cast_all_front([0.0, 0.0, 0.0], [6.0, 0.0, 0.0], both, 8);
+    assert_eq!(
+        inside_front.len(),
+        1,
+        "only prop_behind_exit's front face: {inside_front:?}"
+    );
+    assert_eq!(inside_front[0].prop, Some(prop_behind_exit));
+    assert!((inside_front[0].distance - 1.0).abs() < 1e-3, "{inside_front:?}");
+
+    // Two-sided cast_all from x = 0 reports both back-face exits and prop_behind_exit's entry + exit.
+    let inside_all = scene.cast_all([0.0, 0.0, 0.0], [6.0, 0.0, 0.0], both, 8);
+    assert_eq!(inside_all.len(), 4, "two exits + entry + exit: {inside_all:?}");
+}
+
+/// `dl_collision_room_hits` queries level shapes alone and skips placeables: even 80 stacked placeables with
+/// `STATIC_GEOMETRY` above a room floor cannot mask the level's room or exhaust a 64-hit cap.
+#[test]
+fn room_hits_ignores_stacked_props_above_level_floor() {
+    let mut scene = level(Some([-1, 0, 7, 9]));
+    for i in 0..80 {
+        placeable(
+            &mut scene,
+            &[box_part(STATIC_GEOMETRY, [0.0; 3], [1.0, 1.0, 0.02])],
+            [0.0, 0.0, 1.5 + i as f32 * 0.05],
+            UNTURNED,
+        );
+    }
+    assert_eq!(scene.room_at([0.0, 0.0, 10.0]), Some(7));
+    let hits = scene.room_hits([0.0, 0.0, 10.0]);
+    assert!(!hits.is_empty() && hits.iter().all(|&r| r == 7), "{hits:?}");
+}

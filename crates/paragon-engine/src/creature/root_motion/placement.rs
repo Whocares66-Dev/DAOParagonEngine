@@ -1,7 +1,7 @@
 use super::frame::SteppedRecords;
 use super::sync::sync_running;
 use crate::movement::ground::Ground;
-use crate::movement::walk::walk_system::{CapsuleStep, write_place};
+use crate::movement::walk::walk_system::{StepInput, step_and_snap, write_place};
 use crate::scripting::install_data::{InstallData, as_data};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::hero::Walker;
@@ -9,7 +9,6 @@ use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::ai::movement::controller::{OBSTACLE_REACH, capsule_included, walk_without_capsule};
-use paragon_core::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR};
 use paragon_core::ai::pathfinding::area_grids::AreaGrids;
 use paragon_core::animation::sync_align::SyncAlign;
 use paragon_core::game::combat::CreatureData;
@@ -18,7 +17,7 @@ use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::ActiveParty;
 use paragon_core::world::area::creature_tree::SceneCreatures;
 use paragon_core::world::game::Data;
-use paragon_core::world::placement::{self, Controller, ControllerState, SafeProbe};
+use paragon_core::world::placement::{self, Controller, ControllerState};
 use paragon_core::world::properties::{is_dead_creature, set::CreatureProperties};
 use paragon_core::world::state::{
     activity::Activity,
@@ -173,6 +172,7 @@ pub(super) fn read_capsules(
 pub(super) struct Placement<'w, 's> {
     pub(super) places: Query<'w, 's, &'static mut Place>,
     pub(super) ground: Option<Res<'w, Ground>>,
+    pub(super) area_grids: Option<Res<'w, AreaGrids>>,
     pub(super) install: Option<Res<'w, crate::world::level::Install>>,
     bodies: Res<'w, CapsuleBodies>,
     scenes: Res<'w, SceneCreatures>,
@@ -232,7 +232,6 @@ type Positions = HashMap<u32, CoreVec3>;
 pub(super) struct Sweep {
     pub(super) positions: Positions,
     obstacles: Vec<(CoreVec3, Controller)>,
-    probe: SafeProbe,
 }
 
 /// The inputs common to the controller moves of root motion and sync alignment.
@@ -252,105 +251,67 @@ impl Move<'_> {
         let Ok(place) = frame.places.get(body.entity) else {
             return self.at;
         };
-        let target = to.extend(self.at.z).core();
-        if let Some(at) = body.without_capsule(Some(self.ground), place, target) {
-            return at.glam();
-        }
-        sweep.obstacles.clear();
-        for &id in frame.scenes.of(place.area) {
-            if id == self.object {
-                continue;
-            }
-            let Some(other) = frame.bodies.by_id.get(&id).filter(|b| b.stands && b.included) else {
-                continue;
-            };
-            let Ok(at) = frame.places.get(other.entity) else {
-                continue;
-            };
-            let feet = sweep.positions.get(&id).copied().unwrap_or(at.position);
-            // The core controller's sweep only includes capsules within six metres of its target.
-            if at.area == place.area && (feet.x - to.x).hypot(feet.y - to.y) <= OBSTACLE_REACH {
-                sweep.obstacles.push((feet, other.capsule));
-            }
-        }
-        CapsuleStep {
+        let move_direction =
+            frame.motion.get(body.entity).ok().and_then(|(moving, direction)| {
+                moving.then(|| direction.map_or(paragon_core::math::Vec2::ZERO, |d| d.0))
+            });
+        let input = StepInput {
             ground: self.ground,
-            capsule: body.capsule,
-            others: &sweep.obstacles,
-            walker,
+            grid: frame.area_grids.as_deref().and_then(|g| g.get(place.area)),
+            tables: self.tables,
+            at: self.at,
+            next: to,
             dt: self.dt,
-        }
-        .move_to(self.at, to, place.placement.manual, |kept| {
-            self.snap(frame, body, place, kept, &mut sweep.probe)
-        })
-    }
-
-    /// The airborne branch of SnapToGround. Build the probe only if the ground position overlaps a shape.
-    fn snap(
-        &self,
-        frame: &Placement,
-        body: &CapsuleBody,
-        place: &Place,
-        mut feet: CoreVec3,
-        probe: &mut SafeProbe,
-    ) -> CoreVec3 {
-        if !body.has_controller {
-            return feet;
-        }
-        if let Some(z) = self.tables.ground_height(feet) {
-            feet.z = z;
-        }
-        let placed = placement::Placed {
-            feet,
-            controller: body.capsule,
+            ground_normal: None,
+            manual: place.placement.manual,
+            in_area: body.area.is_some(),
+            stands: body.stands,
+            has_controller: body.has_controller,
+            capsule: body.capsule,
+            mover_feet: place.position,
+            radius: body.radius,
+            lift: body.lift,
+            clearance: body.clearance,
+            move_direction,
         };
-        let others = || {
-            frame.bodies.in_order.iter().filter_map(|id| {
-                let other = &frame.bodies.by_id[id];
-                if *id == self.object || !other.has_controller {
-                    return None;
+        let positions = &sweep.positions;
+        step_and_snap(
+            &input,
+            Some(place),
+            walker,
+            &mut sweep.obstacles,
+            |out| {
+                for &id in frame.scenes.of(place.area) {
+                    if id == self.object {
+                        continue;
+                    }
+                    let Some(other) = frame.bodies.by_id.get(&id).filter(|b| b.stands && b.included) else {
+                        continue;
+                    };
+                    let Ok(at) = frame.places.get(other.entity) else {
+                        continue;
+                    };
+                    let feet = positions.get(&id).copied().unwrap_or(at.position);
+                    // The core controller's sweep only includes capsules within six metres of its target.
+                    if at.area == place.area && (feet.x - to.x).hypot(feet.y - to.y) <= OBSTACLE_REACH {
+                        out.push((feet, other.capsule));
+                    }
                 }
-                let at = frame.places.get(other.entity).ok()?;
-                (at.area == place.area).then_some(placement::Placed {
-                    controller: other.capsule,
-                    feet: at.position,
+            },
+            || {
+                frame.bodies.in_order.iter().filter_map(|id| {
+                    let other = &frame.bodies.by_id[id];
+                    if *id == self.object || !other.has_controller {
+                        return None;
+                    }
+                    let at = frame.places.get(other.entity).ok()?;
+                    (at.area == place.area).then_some(placement::Placed {
+                        controller: other.capsule,
+                        feet: at.position,
+                    })
                 })
-            })
-        };
-        if !self
-            .tables
-            .capsule_overlaps(feet, body.capsule.radius, body.capsule.height, body.capsule.above)
-            .unwrap_or(false)
-            && !others().any(|other| {
-                self.tables
-                    .controllers_overlap(placed, other)
-                    .unwrap_or_else(|| body.capsule.overlaps(feet, &other.controller, other.feet))
-            })
-        {
-            return feet;
-        }
-        let toward = frame.motion.get(body.entity).ok().and_then(|(moving, direction)| {
-            moving.then(|| {
-                let flat = direction.map_or(paragon_core::math::Vec2::ZERO, |d| d.0);
-                -CoreVec3::new(flat.x, flat.y, 0.0).normalized().xy()
-            })
-        });
-        let reach = if toward.is_some() {
-            placement::NEAREST_FREE_REACH
-        } else {
-            placement::SNAP_REACH
-        };
-        probe.half = (body.radius * RADIUS_FACTOR).max(MIN_RADIUS);
-        probe.others.clear();
-        probe.others.extend(others());
-        probe.mover = Some(placement::Placed {
-            controller: body.capsule,
-            feet: place.position,
-        });
-        self.tables
-            .snap_location(feet, reach, toward, probe)
-            .flatten()
-            .unwrap_or(feet)
+            },
+        )
     }
 }
 

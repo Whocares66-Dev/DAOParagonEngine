@@ -70,6 +70,7 @@ pub(super) fn finish_layers(shared: Res<Shared>) {
 
 /// Whether the movies are drawn over the game's frame this frame (#179). With no active game view, each movie is
 /// laid over the frame by its node.
+#[expect(clippy::too_many_arguments, reason = "Bevy system parameters")]
 pub(super) fn over_frame(
     shared: Res<Shared>,
     views: Query<&Camera, With<crate::render::frame::GameFrameEffects>>,
@@ -77,6 +78,8 @@ pub(super) fn over_frame(
     load: Option<ResMut<crate::ui::loadscreen::LoadScreen>>,
     pillarbox: Res<crate::render::pillarbox::Pillarbox>,
     mut frame: ResMut<InterfaceFrame>,
+    mut images: ResMut<Assets<Image>>,
+    mut movies: NonSendMut<crate::ui::gui::movies::Movies>,
     mut nodes: Query<(&mut ImageNode, &mut Node), With<MovieNode>>,
 ) {
     let Some(device) = shared.0.device.lock().unwrap().clone() else {
@@ -97,6 +100,9 @@ pub(super) fn over_frame(
         frame.on = on;
         for (mut node, _) in &mut nodes {
             node.color = if on { Color::NONE } else { Color::WHITE };
+        }
+        if on {
+            movies.release_all_images(&mut images, &mut nodes, &shared);
         }
     }
     // A movie with a picture of its own (not drawn over the frame) lies in the interface's rectangle too.

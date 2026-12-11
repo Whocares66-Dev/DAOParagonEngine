@@ -203,9 +203,16 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
                     o.position = landed;
                 }
             }
-            // Added to the area (0x006861F0 → the class's add-to-area), which queues a creature's or a placeable's
-            // SPAWN on its first entry (DAOLib dev/LOAD_EVENTS.md "SPAWN at the first entry").
+            // Added to the area (0x006861F0 → the class's add-to-area / SetLocation): queues a creature's or a
+            // placeable's SPAWN on its first entry (DAOLib dev/LOAD_EVENTS.md "SPAWN at the first entry"), registers
+            // its template TeamId in the area's team map, and for placeables registers door sight and stamps an active
+            // walk patch onto the area grid.
             game.world.add_to_area(id);
+            game.world.add_to_team(id);
+            if k == ObjectType::Placeable {
+                game.world.register_placeable_door(l.area, id, game.tables);
+                game.world.placeable_entered(id);
+            }
             if made_active {
                 scene::active_changed(game, id, true);
             }

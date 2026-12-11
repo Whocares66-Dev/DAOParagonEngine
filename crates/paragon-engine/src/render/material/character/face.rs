@@ -1,6 +1,6 @@
 //! Face textures and the head and expression inputs read by the face shader.
 
-use super::DaoCharacter;
+use super::{CharacterLights, DaoCharacter};
 use crate::render::material::DefaultTextures;
 use bevy::prelude::*;
 
@@ -12,19 +12,20 @@ pub struct FaceHead {
     pub material: Handle<DaoCharacter>,
 }
 
-/// Gives each face material its head bone's place, in Bevy's space, as the frame draws it.
+/// Gives each visible face material's storage slot its head bone position and expression weights without mutating
+/// `Assets<DaoCharacter>` or triggering bind-group rebuilds.
 pub(in crate::render::material) fn face_heads(
-    faces: Query<(Entity, &FaceHead)>,
+    faces: Query<(Entity, &FaceHead, Option<&ViewVisibility>)>,
     places: Query<&GlobalTransform>,
     parents: Query<&ChildOf>,
     players: Query<&crate::creature::face::FaceRig>,
-    mut materials: ResMut<Assets<DaoCharacter>>,
+    mut lights: ResMut<CharacterLights>,
 ) {
-    let mut changed = false;
-    for (entity, face) in &faces {
-        let Some(mut material) = materials.bypass_change_detection().get_mut(&face.material) else {
+    let lights = lights.bypass_change_detection();
+    for (entity, face, visibility) in &faces {
+        if visibility.is_some_and(|v| !v.get()) {
             continue;
-        };
+        }
         // The weights the face player of the figure this face belongs to last gave its material (`ApplyPose`
         // 0x0084F550).
         let weights = std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent))
@@ -34,21 +35,11 @@ pub(in crate::render::material) fn face_heads(
             Vec4::new(weights[0], weights[1], weights[2], weights[3]),
             Vec4::new(weights[4], weights[5], weights[6], weights[7]),
         ];
-        if material.params.emotions != emotions {
-            material.params.emotions = emotions;
-            changed = true;
-        }
-        let Ok(place) = places.get(face.head) else { continue };
-        let head = place.translation().extend(1.0);
-        if material.params.head != head {
-            material.params.head = head;
-            changed = true;
-        }
-    }
-    if changed {
-        materials.set_changed();
+        let head = places.get(face.head).ok().map(|place| place.translation().extend(1.0));
+        lights.update_face(face.material.id(), head, emotions);
     }
 }
+
 /// A face's own maps, as [`DaoCharacter`] binds them: the emotions' two masks and normal map, the age's normal map,
 /// the brows' and stubble's cover and normal map.
 pub struct FaceMaps {

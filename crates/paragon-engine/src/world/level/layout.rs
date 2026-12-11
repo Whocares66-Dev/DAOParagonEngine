@@ -19,7 +19,7 @@ use paragon_assets::LevelLayout;
 use std::f32::consts::FRAC_PI_2;
 use std::time::Instant;
 
-mod rooms;
+pub(super) mod rooms;
 mod trees;
 
 /// With no atlas records and a nonempty EnvModelInstanceID, the object tells its mesh nodes that texture variant
@@ -116,7 +116,6 @@ pub fn spawn_level(
         ))
         .id();
 
-    let lightmap_srgb = true;
     let graphics = settings.as_ref().map(|s| &s.graphics);
     let load_sync = settings.as_ref().is_some_and(|s| s.load_sync);
     let lightmaps = graphics.is_none_or(|g| !g.no_lightmaps);
@@ -291,9 +290,14 @@ pub fn spawn_level(
         room_models,
         &ids,
         &scene,
-        override_ambient,
-        lightmaps,
-        lightmap_srgb,
+        rooms::RoomSpawnOptions {
+            parent_matrix: Mat4::IDENTITY,
+            stage: None,
+            override_ambient,
+            lightmaps,
+            room_markers: true,
+            cut_away: true,
+        },
     );
 
     trees::spawn(

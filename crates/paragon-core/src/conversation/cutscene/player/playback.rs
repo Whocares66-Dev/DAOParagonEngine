@@ -20,8 +20,9 @@ pub enum Started {
 }
 
 /// The movies, spoken lines, sounds and face animations whose start the step's `times` in (`before`, `t`] have reached,
-/// once each (`started` keeps which have), in a line's cut as in a script's. What a skip passed over, to its stop, is
-/// not started.
+/// once each (`started` keeps which have), in a line's cut as in a script's, walking `times` outer and the player's
+/// sorted `order` inner (`CutscenePlayer::Step` 0x007DD4C0 over +0x1CC, matching [`step::step_substeps`]). What a skip
+/// passed over, to its stop, is not started.
 ///
 /// A face (`ActionAnimateFace::Update` 0x007CE9A0) is asked for at a run in the first-run window
 /// ([`crate::conversation::cutscene::actions::first_run_starts`]); the drive marks it begun (+0x60, 0x007CEA3E) only
@@ -60,9 +61,9 @@ pub enum Started {
 /// steps passed over, as a seek does, never sounds.
 pub fn starts(
     actors: &[step::Actor],
+    order: &[usize],
     times: &[f32],
     before: f32,
-    _t: f32,
     play_all: bool,
     started: &mut HashSet<(usize, usize)>,
 ) -> Vec<Started> {
@@ -70,28 +71,33 @@ pub fn starts(
     const PLAY_MOVIE: u8 = ActionKind::PlayMovie as u8;
     const SPEAK_LINE: u8 = ActionKind::SpeakLine as u8;
     const SOUND: u8 = ActionKind::Sound as u8;
-    // Each run's `dt` is the time since the run before it (the first has none before it).
-    let live_steps = |start: f32, stop: f32| {
-        let mut previous = before;
-        times.iter().filter_map(move |&s| {
-            let dt = s - std::mem::replace(&mut previous, s);
-            crate::conversation::cutscene::actor::live(start, stop, s).then_some((s, dt))
-        })
-    };
-    let first_run =
-        |x: &step::Action| live_steps(x.start, x.stop).any(|(s, dt)| actions::first_run_starts(s - x.start, dt));
     let mut out = Vec::new();
     if !play_all {
         return out;
     }
-    for (a, actor) in actors.iter().enumerate() {
-        for (n, x) in actor.actions.iter().enumerate() {
-            match x.kind_type {
-                ANIMATE_FACE if x.text != u32::MAX && !started.contains(&(a, n)) && first_run(x) => {
-                    out.push(Started::Face(a, n));
+    // Each run's `dt` is the time since the run before it (the first has `before` before it). Walk `times` outer and
+    // `order` inner to match `CutscenePlayer::Step` (0x007DD4C0), so later substeps and later actors in `order` stand.
+    let mut previous = before;
+    for &s in times {
+        let dt = s - std::mem::replace(&mut previous, s);
+        for &a in order {
+            let Some(actor) = actors.get(a) else {
+                continue;
+            };
+            for (n, x) in actor.actions.iter().enumerate() {
+                if !crate::conversation::cutscene::actor::live(x.start, x.stop, s) {
+                    continue;
                 }
-                PLAY_MOVIE => {
-                    for (s, dt) in live_steps(x.start, x.stop) {
+                match x.kind_type {
+                    ANIMATE_FACE
+                        if x.text != u32::MAX
+                            && !started.contains(&(a, n))
+                            && actions::first_run_starts(s - x.start, dt)
+                            && !out.contains(&Started::Face(a, n)) =>
+                    {
+                        out.push(Started::Face(a, n));
+                    }
+                    PLAY_MOVIE => {
                         let begun = started.contains(&(a, n));
                         match actions::movie_step(begun, s - x.start, dt, x.stop - x.start) {
                             MovieStep::StartAndAdvance => {
@@ -105,23 +111,21 @@ pub fn starts(
                             MovieStep::Advance => {}
                         }
                     }
-                }
-                // Not playing and not begun (0x007D3230..0x007D324D), at any run while live: started (0x007D32CB).
-                SOUND => {
-                    for (time, _) in live_steps(x.start, x.stop) {
+                    // Not playing and not begun (0x007D3230..0x007D324D), at any run while live: started (0x007D32CB).
+                    SOUND => {
                         if started.insert((a, n)) {
                             out.push(Started::Sound(a, n));
                         }
                         if x.curves.iter().any(|c| !c.is_empty()) {
-                            out.push(Started::SoundCurves(a, n, time));
+                            out.push(Started::SoundCurves(a, n, s));
                         }
                     }
+                    SPEAK_LINE if !started.contains(&(a, n)) && actions::first_run_starts(s - x.start, dt) => {
+                        started.insert((a, n));
+                        out.push(Started::Line(a, n));
+                    }
+                    _ => {}
                 }
-                SPEAK_LINE if !started.contains(&(a, n)) && first_run(x) => {
-                    started.insert((a, n));
-                    out.push(Started::Line(a, n));
-                }
-                _ => {}
             }
         }
     }

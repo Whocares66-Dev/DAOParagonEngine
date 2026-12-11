@@ -7,8 +7,6 @@ use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::model_state::ModelState;
 use crate::world::state::object::place::Place as ObjectPlace;
-use crate::world::state::object_table::ObjectId;
-use bevy_ecs::entity::Entity;
 
 /// The bound `MeleeRingOffset` is clamped to, either way (`s_meleeRingOffsetLimit`, the float at `0x00C02204`;
 /// `CreateMeleeRings` 0x006AC346..0x006AC393).
@@ -138,7 +136,7 @@ pub fn update_ring_centres(place: &ObjectPlace, model: &ModelState, creature: &m
 }
 
 #[derive(Default, bevy_ecs::resource::Resource)]
-struct ShownRings(Vec<(u32, Entity)>);
+struct ShownRings(Vec<u32>);
 
 /// The client update's part of the rings (`CCCreature::AIUpdate` 0x006BD4D0: every ring's centre, the loop 0x006BD5D2
 /// to 0x006BD5F4 calling `UpdateMeleeRingCentre` 0x006A3060, after the movement (slot 0x110) and the corpse's decay,
@@ -152,20 +150,19 @@ pub fn update_melee_ring_centres_shown(world: &mut World, seconds: f32) {
     let ecs = world.ecs_mut();
     let mut shown = std::mem::take(&mut ecs.get_resource_or_init::<ShownRings>().0);
     shown.clear();
-    ecs.resource_scope(
-        |ecs, slice: bevy_ecs::change_detection::Mut<crate::ai::ai_slice::SliceState>| {
-            let mut query = ecs.query::<(Entity, &ObjectId, &ObjectPlace, &ModelState, &mut CreatureData)>();
-            shown.extend(query.iter(ecs).filter_map(|(entity, id, _, model, _)| {
-                slice
-                    .client_secs(id.0, model.scene.listed(), seconds)
-                    .map(|_| (id.0, entity))
-            }));
-            shown.sort_unstable_by_key(|&(id, _)| id);
-            for &(_, entity) in &shown {
-                let (_, _, place, model, mut creature) = query.get_mut(ecs, entity).unwrap();
-                update_ring_centres(place, model, &mut creature);
-            }
-        },
-    );
-    ecs.resource_mut::<ShownRings>().0 = shown;
+    {
+        let world = World::from_ecs(ecs);
+        shown.extend(
+            world
+                .visible_order()
+                .iter()
+                .copied()
+                .filter(|&id| world.client_secs(id, seconds).is_some() && world.creature(id).is_some()),
+        );
+    }
+    shown.sort_unstable();
+    for &id in &shown {
+        update_melee_ring_centre(world, id);
+    }
+    world.ecs_mut().resource_mut::<ShownRings>().0 = shown;
 }

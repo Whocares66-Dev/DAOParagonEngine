@@ -18,22 +18,28 @@ use paragon_core::game::swing::carry_out::AttackHost;
 use paragon_core::world::World;
 use std::time::Duration;
 
+#[derive(Default)]
+struct SwingRows(std::sync::OnceLock<std::sync::Arc<[i32]>>);
+
 /// The rows a creature is given clips for, for its swings: those the table's hit, miss and backstab rows play, and the
-/// side turn attacks'.
-pub fn swings(install: &paragon_assets::Index) -> &'static [i32] {
-    static ROWS: std::sync::OnceLock<Vec<i32>> = std::sync::OnceLock::new();
-    ROWS.get_or_init(|| {
-        // And the side turn attacks' (`AttackPendingTurn` 0x007A3440: 179 and 180), which are swings with their own
-        // events.
-        let mut rows = paragon_core::game::combat::attack::swing_row::swing_animations(
-            &super::install_data::InstallData::new(install, None),
-        );
-        rows.extend([
-            paragon_core::game::combat::attack::turn_toward::PENDING_TURN_RIGHT,
-            paragon_core::game::combat::attack::turn_toward::PENDING_TURN_LEFT,
-        ]);
-        rows
-    })
+/// side turn attacks'. Cached per install so runtime mod override reloads (`Index::clear_kept`) invalidate it.
+pub fn swings(install: &paragon_assets::Index) -> std::sync::Arc<[i32]> {
+    let cached = install.kept(SwingRows::default);
+    cached
+        .0
+        .get_or_init(|| {
+            // And the side turn attacks' (`AttackPendingTurn` 0x007A3440: 179 and 180), which are swings with their
+            // own events.
+            let mut rows = paragon_core::game::combat::attack::swing_row::swing_animations(
+                &super::install_data::InstallData::new(install, None),
+            );
+            rows.extend([
+                paragon_core::game::combat::attack::turn_toward::PENDING_TURN_RIGHT,
+                paragon_core::game::combat::attack::turn_toward::PENDING_TURN_LEFT,
+            ]);
+            rows.into()
+        })
+        .clone()
 }
 
 /// Whether a use sees its target (`Combat::LineOfSight`, 0x0067C750), shared by a ranged attack's approach (sub-action

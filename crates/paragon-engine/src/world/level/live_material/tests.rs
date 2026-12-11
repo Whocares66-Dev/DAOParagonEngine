@@ -80,6 +80,7 @@ fn scene() -> Option<World> {
     world.init_resource::<StaticInstances>();
     world.init_resource::<SceneLights>();
     world.init_resource::<super::super::pictures::PictureStats>();
+    world.init_resource::<super::super::loader::AreaRenderCache>();
     world.insert_resource(Install(install));
     world.insert_resource(MaterialDefinitions(Arc::new(definitions)));
     world.insert_resource(DefaultTextures {
@@ -207,4 +208,88 @@ fn changing_detail_reselects_the_lamps_in_the_existing_room_draw_row() {
     assert_eq!(count(&world), 1);
     detail(&mut world, 3);
     assert_eq!(count(&world), 3);
+}
+
+#[test]
+fn rebinding_figure_streams_after_render_extraction_does_not_panic_and_reuses_handles() {
+    use super::streams::ModelStreams;
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
+
+    let Some(mut world) = scene() else { return };
+
+    // Build a skinned figure mesh starting as RENDER_WORLD-only (matching `build_chunk`).
+    let skinned_mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(
+            Mesh::ATTRIBUTE_POSITION,
+            vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; 3])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; 3])
+        .with_inserted_attribute(
+            Mesh::ATTRIBUTE_JOINT_INDEX,
+            VertexAttributeValues::Uint16x4(vec![[0, 1, 2, 3]; 3]),
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, vec![[0.4, 0.4, 0.1, 0.1]; 3])
+        .with_inserted_indices(Indices::U32(vec![0, 1, 2]));
+    let original = world.resource_mut::<Assets<Mesh>>().add(skinned_mesh);
+
+    let make_live = move |install: Res<Install>,
+                          definitions: Res<MaterialDefinitions>,
+                          defaults: Res<DefaultTextures>,
+                          mut assets: DrawAssets| {
+        let mut loader = assets.scene_loader(&install.0, &definitions.0, &defaults, AreaLook::default());
+        let lighting = ObjectLighting {
+            lamps: Vec::new(),
+            figure_roles: Vec::new(),
+            ambient: Vec3::ZERO,
+            probe: None,
+            owner_prop: false,
+        };
+        let (_, mut source) = loader.bind_material("c_ashwraith", None, &lighting, None, false);
+        let initial = source.model_mesh(&mut loader, original.clone(), true);
+        (source, initial)
+    };
+    let (mut live, initial) = world.run_system_once(make_live).unwrap();
+
+    // Simulate Bevy's render extraction (`RenderAsset::take_gpu_data` strips every `RENDER_WORLD`-only mesh).
+    {
+        let mut meshes = world.resource_mut::<Assets<Mesh>>();
+        let ids: Vec<_> = meshes.iter().map(|(id, _)| id).collect();
+        for id in ids {
+            if let Some(mesh) = meshes.get_mut_untracked(id)
+                && mesh.asset_usage == RenderAssetUsages::RENDER_WORLD
+            {
+                let _ = mesh.take_gpu_data();
+            }
+        }
+    }
+
+    // Clear material cache as on `RebindMaterials`, then switch to `two_bone + gore_uv` and round-trip.
+    world
+        .resource_mut::<super::super::loader::AreaRenderCache>()
+        .clear_for_rebind();
+    let initial_streams = live.active_streams_for_test().unwrap();
+    let other_streams = ModelStreams {
+        skinned: true,
+        two_bone: !initial_streams.two_bone,
+        gore_uv: true,
+    };
+    let (other_handle, back_handle, other_again) = world
+        .run_system_once(
+            move |install: Res<Install>,
+                  definitions: Res<MaterialDefinitions>,
+                  defaults: Res<DefaultTextures>,
+                  mut assets: DrawAssets| {
+                let mut loader = assets.scene_loader(&install.0, &definitions.0, &defaults, AreaLook::default());
+                let other = live.resolve_streams_for_test(&mut loader, other_streams).unwrap();
+                let back = live.resolve_streams_for_test(&mut loader, initial_streams).unwrap();
+                let other2 = live.resolve_streams_for_test(&mut loader, other_streams).unwrap();
+                (other, back, other2)
+            },
+        )
+        .unwrap();
+    assert_eq!(back_handle, initial);
+    assert_eq!(other_again, other_handle);
+    assert_ne!(other_handle, initial);
 }

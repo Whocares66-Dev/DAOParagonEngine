@@ -730,3 +730,108 @@ fn cosave_sidecar_is_staged_and_replaced_atomically_with_slot() {
     assert!(!made2.folder.join("Camp.das.cosave.json").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn recover_saves_dir_restores_valid_backup_over_truncated_live_and_cleans_dead_pid_staging() {
+    let dir = scratch("safe-recovery");
+    let saves = dir.join("TestHero").join("Saves");
+    let staging = saves.join(".staging");
+    let valid_das = paragon_assets::save::blank().expect("blank");
+
+    // 1. Live slot has a truncated/corrupt `.das`, backup has a valid GFF4 `SAVE` -> backup must replace live!
+    let live_corrupt = saves.join("Slot_1");
+    let backup_valid = staging.join("backup.Slot_1");
+    std::fs::create_dir_all(&live_corrupt).unwrap();
+    std::fs::create_dir_all(&backup_valid).unwrap();
+    std::fs::write(live_corrupt.join("Bad.das"), b"GFF truncated").unwrap();
+    std::fs::write(backup_valid.join("Good.das"), &valid_das).unwrap();
+
+    // 2. Live slot is corrupt AND backup is also corrupt -> preserve BOTH (never delete live blindly).
+    let live_bad2 = saves.join("Slot_2");
+    let backup_bad2 = staging.join("backup.Slot_2");
+    std::fs::create_dir_all(&live_bad2).unwrap();
+    std::fs::create_dir_all(&backup_bad2).unwrap();
+    std::fs::write(live_bad2.join("Bad.das"), b"corrupt1").unwrap();
+    std::fs::write(backup_bad2.join("Bad.das"), b"corrupt2").unwrap();
+
+    // 3. Dead-PID staging directory is cleaned up while current-PID staging directory is preserved.
+    let dead_pid = std::process::id().wrapping_add(1);
+    let dead_stage = staging.join(format!("stage-{dead_pid}-99"));
+    let live_stage = staging.join(format!("stage-{}-100", std::process::id()));
+    std::fs::create_dir_all(&dead_stage).unwrap();
+    std::fs::write(dead_stage.join("Partial.das"), b"abandoned").unwrap();
+    std::fs::create_dir_all(&live_stage).unwrap();
+    std::fs::write(live_stage.join("Active.das"), b"in-flight").unwrap();
+
+    super::recover_saves_dir(&saves);
+
+    assert_eq!(std::fs::read(saves.join("Slot_1").join("Good.das")).unwrap(), valid_das);
+    assert!(!backup_valid.exists());
+    assert!(
+        live_bad2.join("Bad.das").is_file(),
+        "corrupt live preserved when backup invalid"
+    );
+    assert!(
+        backup_bad2.join("Bad.das").is_file(),
+        "corrupt backup preserved when both invalid"
+    );
+    assert!(!dead_stage.exists(), "dead-PID staging dir reclaimed");
+    assert!(
+        live_stage.join("Active.das").is_file(),
+        "current-PID staging dir preserved"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn write_slot_preserves_meta_story_inactive_placeable_inline_name_and_id_pools() {
+    let dir = scratch("story-pools-name");
+    let blank = paragon_assets::save::blank().expect("blank");
+
+    // First save: an inactive area with a placeable carrying an inline display name, plus all 3 ID pools.
+    let mut base_save = hero_save();
+    base_save.id_pools = vec![(0, 100), (1, 200), (2, 300)];
+    base_save.areas.push(SavedArea {
+        tag: "inactive_area".into(),
+        id: 10,
+        whole: true,
+        placeables: vec![SavedPlaceable {
+            id: 50,
+            template: "plc_chest".into(),
+            tag: "chest_custom".into(),
+            name_strref: None,
+            name_text: Some("Ornate Relic Chest".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let first_bytes = base_save.write_original(&blank).expect("first").bytes;
+
+    // Resave over `first_bytes` with updated seconds_played and advanced ID pools 1 & 2.
+    let mut resaved = crate::savegame::parse(&first_bytes).expect("parse first");
+    resaved.seconds_played = 42;
+    resaved.id_pools = vec![(0, 105), (1, 250), (2, 390)];
+    resaved.last_object_id = 105;
+    let second_bytes = resaved.write_original(&first_bytes).expect("resave").bytes;
+    let back = crate::savegame::parse(&second_bytes).expect("parse second");
+
+    let area = back.area("inactive_area").expect("inactive area");
+    assert_eq!(area.placeables[0].name_text.as_deref(), Some("Ornate Relic Chest"));
+    assert_eq!(back.id_pools, vec![(0, 105), (1, 250), (2, 390)]);
+
+    // Meta::write(None) preserves non-empty story text on newly written slots.
+    let meta = Meta {
+        area: "Ostagar".into(),
+        character: "Warden".into(),
+        story: "The Joining awaits at Ostagar.".into(),
+        level: 3,
+        ..Default::default()
+    };
+    let made = write_with(&dir, "StorySlot", meta, true, Some("TestHero")).expect("write_slot");
+    let met_bytes = std::fs::read(made.folder.join("StorySlot.das.met")).expect("met");
+    let met_back = crate::savegame::meta(&met_bytes).expect("parse met");
+    assert_eq!(met_back.story, "The Joining awaits at Ostagar.");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

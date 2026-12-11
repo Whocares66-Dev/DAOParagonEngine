@@ -94,12 +94,10 @@ struct DaoCharacter {
     // g_vLightParams[9] (place, reach) and [11] (colour; w 1 where there is one): an effect's light,
     // lit as the lamps are and summed with them (Ch1ArmTnt.psh's r3 and r4)
     dynamic_light: array<vec4<f32>, 2>,
-    // Face0.psh (variant 4): xyz the head bone's place in Bevy's space, w 1 where it is known
-    // (v_HeadBonePositionAndIndex); g_vScatterData; x g_fRimPower, y g_fBaseMultiplier
-    head: vec4<f32>,
+    // Face0.psh (variant 4): g_vScatterData; x g_fRimPower, y g_fBaseMultiplier.
+    // Per-frame face head bone position and emotion weights live in CharacterSlot (binding 32).
     scatter: vec4<f32>,
     face: vec4<f32>,
-    emotions: array<vec4<f32>, 2>,      // mml_fEmotionsMapWeight
     specular_exponents: array<vec4<f32>, 3>, // g_vSpecularExponents
     // mml_vRMPSettings (the remote material, c22 and c23): (tint.rgb x the effect's tint.rgb, the effect's tint.w),
     // then (alpha, fresnel falloff, inverted fresnel 0 or 1, 1). Alpha 0 is none.
@@ -115,6 +113,12 @@ struct DaoCharacter {
 struct CharacterLightData {
     pos_reach: vec4<f32>,
     color: vec4<f32>,
+};
+
+struct CharacterSlot {
+    light_slice: vec4<u32>,
+    head: vec4<f32>,
+    emotions: array<vec4<f32>, 2>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoCharacter;
@@ -146,14 +150,18 @@ struct CharacterLightData {
 @group(constants::MATERIAL_BIND_GROUP) @binding(29) var remote_decal_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(30) var remote_decal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(31) var<storage, read> character_lights: array<CharacterLightData>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(32) var<storage, read> character_light_slices: array<vec4<u32>>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(32) var<storage, read> character_light_slices: array<CharacterSlot>;
 
-fn character_light_slice() -> vec2<u32> {
+fn character_slot() -> CharacterSlot {
     let slot = material.light_slice.x;
     if (slot >= arrayLength(&character_light_slices)) {
-        return vec2<u32>(0u, 0u);
+        return CharacterSlot(vec4<u32>(0u), vec4<f32>(0.0), array<vec4<f32>, 2>(vec4<f32>(0.0), vec4<f32>(0.0)));
     }
-    let raw = character_light_slices[slot].xy;
+    return character_light_slices[slot];
+}
+
+fn character_light_slice() -> vec2<u32> {
+    let raw = character_slot().light_slice.xy;
     let lights_len = arrayLength(&character_lights);
     if (raw.x >= lights_len) {
         return vec2<u32>(0u, 0u);
@@ -259,8 +267,9 @@ fn face_light(
         return out;
     }
     var shadow = 1.0;
-    if (material.head.w > 0.0) {
-        let from_head = p - material.head.xyz;
+    let head = character_slot().head;
+    if (head.w > 0.0) {
+        let from_head = p - head.xyz;
         let z = saturate((length(from_head) - 0.08) * -16.666666 + 1.0);
         let k = clamp(5.0 * saturate(dot(l, normalize(from_head)) + 0.5), 0.2, 1.0);
         shadow = 1.0 + z * (k - 1.0);
@@ -292,8 +301,9 @@ fn face_lit(
     // The rim's view factor: sat(1.5 - distance to the eye) x max(sat(w), 0.01), w from the head
     // axis (the vertical here): pow(sat(1 - V.radial), 1.5).
     var radial_view = 0.0;
-    if (material.head.w > 0.0) {
-        let from_head = p - material.head.xyz;
+    let head = character_slot().head;
+    if (head.w > 0.0) {
+        let from_head = p - head.xyz;
         let radial = normalize(from_head - dot(from_head, vec3<f32>(0.0, 1.0, 0.0)) * vec3<f32>(0.0, 1.0, 0.0));
         radial_view = pow(saturate(1.0 - dot(v, radial)), 1.5);
     }
@@ -639,7 +649,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let aged = min(dot(mask0, an[0]) + dot(mask1, an[1]) + an[2].w, 1.0);
         raw = mix(raw, textureSample(age_normal_texture, emotions_mask0_sampler, in.uv).ag, aged);
         let crease = textureSample(emotions_normal_texture, emotions_mask0_sampler, in.uv).ag - vec2<f32>(0.5);
-        raw += crease * (dot(mask0, material.emotions[0]) + dot(mask1, material.emotions[1]));
+        let emotions = character_slot().emotions;
+        raw += crease * (dot(mask0, emotions[0]) + dot(mask1, emotions[1]));
         let stubble = textureSampleBias(brow_stubble_texture, emotions_mask0_sampler, in.uv, -1.0);
         let brows = saturate(dot(mask1.rgb, vec3<f32>(1.0)));
         let hair = saturate(mix(dot(stubble, material.facial_hair[1]), dot(stubble, material.facial_hair[0]), brows));

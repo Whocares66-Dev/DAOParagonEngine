@@ -156,6 +156,8 @@ impl<'a> File<'a> {
             });
         }
         let mut templates = Vec::with_capacity(count);
+        let max_total_fields = (bytes.len() / FIELD_SIZE).saturating_mul(4).max(65_536);
+        let mut total_fields: usize = 0;
         for i in 0..count {
             let t = at + i * TEMPLATE_SIZE;
             let label = four(t, "GFF4 template label")?;
@@ -170,10 +172,30 @@ impl<'a> File<'a> {
                         what: "GFF4 field count past the end",
                     });
                 }
+                total_fields = total_fields.saturating_add(field_count);
+                if total_fields > max_total_fields {
+                    return Err(ReadError {
+                        at: t + 4,
+                        what: "GFF4 total field count exceeds budget",
+                    });
+                }
+                let base = field_offset as usize;
+                let end = base.checked_add(field_count * FIELD_SIZE).ok_or(ReadError {
+                    at: t + 8,
+                    what: "GFF4 field offset overflow",
+                })?;
+                if end > bytes.len() {
+                    return Err(ReadError {
+                        at: t + 8,
+                        what: "GFF4 field array past the end",
+                    });
+                }
                 fields.reserve(field_count);
                 for j in 0..field_count {
-                    // Both terms are under the file's size, so the sum cannot overflow.
-                    let f = field_offset as usize + j * FIELD_SIZE;
+                    let f = base.checked_add(j * FIELD_SIZE).ok_or(ReadError {
+                        at: t + 8,
+                        what: "GFF4 field offset overflow",
+                    })?;
                     let label = bytes::u32_at(bytes, f, "GFF4 field label")?;
                     let word = bytes::u32_at(bytes, f + 4, "GFF4 field type")?;
                     let offset = bytes::u32_at(bytes, f + 8, "GFF4 field offset")?;

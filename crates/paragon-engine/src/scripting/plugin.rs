@@ -24,11 +24,11 @@ use paragon_core::world::World;
 use performer::effects::effect_poses;
 use performer::{
     clips::fetch_clips, combat_moves::additive_animations, combat_moves::evade, level_of_detail::lod_bands,
-    level_of_detail::scene_fades, mode_trees::appear_clips, mode_trees::apply_mode_trees, places::draw_places,
-    places::mark_named_nodes, places::places_to_world, places::teleport_drawings, play_rows::PlayRow,
-    play_rows::animation_requests, play_rows::freeze_statues, play_rows::give_kept_rows, play_rows::idle_twitch,
-    play_rows::play_rows, play_rows::saved_animations, play_rows::start_rows, play_rows::statues,
-    stepping::trace_clips, weapons::hang_weapons, weapons::move_weapons,
+    level_of_detail::scene_fades, mode_trees::appear_clips, mode_trees::apply_mode_trees,
+    places::draw_pass_creature_place, places::draw_places, places::mark_named_nodes, places::places_to_world,
+    places::teleport_drawings, play_rows::PlayRow, play_rows::animation_requests, play_rows::freeze_statues,
+    play_rows::give_kept_rows, play_rows::idle_twitch, play_rows::play_rows, play_rows::saved_animations,
+    play_rows::start_rows, play_rows::statues, stepping::trace_clips, weapons::hang_weapons, weapons::move_weapons,
 };
 
 /// [`show_active`] with the reading of the rules it is piped from (`active_wanted`): a piped system is named by a set,
@@ -46,11 +46,17 @@ impl Plugin for ScriptPlugin {
             World::install(app.world_mut());
         }
         crate::save::saving::register(app);
+        let trace_enabled = cfg!(feature = "remote")
+            || crate::settings::Settings::in_world(app.world())
+                .diagnostics
+                .script_trace;
+        if !app.world().contains_resource::<ScriptTrace>() {
+            app.insert_resource(ScriptTrace::new(trace_enabled));
+        }
         app.add_observer(objects::mark_gone)
             .add_observer(death_noticed)
             .add_observer(death_restarted)
             .init_resource::<ScriptCache>()
-            .init_resource::<ScriptTrace>()
             .init_resource::<HostOrders>()
             .init_resource::<crate::frame::ClockHolds>()
             .init_resource::<crate::creature::character::HeroMorphs>()
@@ -188,7 +194,7 @@ impl Plugin for ScriptPlugin {
                     stance,
                     // The creature's drawing put where its place is before its step (a script's place, #417); the step
                     // itself reads the rules' place.
-                    draw_places,
+                    draw_pass_creature_place,
                     fetch_clips,
                     carry_out,
                     performer::effects::begin_effect_command,

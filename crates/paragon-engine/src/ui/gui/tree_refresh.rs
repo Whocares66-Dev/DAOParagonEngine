@@ -53,9 +53,24 @@ pub(super) struct RefreshCache {
     slots: HashMap<i32, Slot>,
     area_names: (String, String),
     items: ItemCache,
-    last_container: Option<u32>,
+    inventory: inventory::InventoryCache,
     party: party::PartyViewCache,
     text: text::TalkStrings,
+}
+
+impl RefreshCache {
+    fn sync_talks(&mut self, talks: &Talks) -> bool {
+        if !self.text.update_tables(talks) {
+            return false;
+        }
+        self.slots.clear();
+        self.area_names.0.clear();
+        self.area_names.1.clear();
+        self.items = ItemCache::default();
+        self.inventory.invalidate_localized();
+        self.party.clear();
+        true
+    }
 }
 
 /// The data tree made again from the rules, each frame.
@@ -76,12 +91,13 @@ pub(super) fn refresh_tree(
     under_cursor: Option<Res<crate::input::controls::UnderCursor>>,
     mut cache: Local<RefreshCache>,
 ) -> Refreshed {
+    cache.sync_talks(&talks);
     let RefreshCache {
         install: cached_install,
         slots,
         area_names,
         items,
-        last_container,
+        inventory,
         party,
         text,
     } = &mut *cache;
@@ -97,7 +113,6 @@ pub(super) fn refresh_tree(
     }
     let gui = &crate::settings::Settings::in_world(world).gui;
     let w = rules::rules(world);
-    text.update_tables(&talks);
     let mut tree = tree.lock();
     tree.hero = w.hero();
     tree.partyless = w.get(w.party()).is_none();
@@ -135,7 +150,7 @@ pub(super) fn refresh_tree(
     tree.paused = w.paused();
     let suppress_pause = world
         .get_resource::<paragon_plugin::hooks::ModHudOverrides>()
-        .is_some_and(|o| o.suppress_pause_indicator);
+        .is_some_and(paragon_plugin::hooks::ModHudOverrides::is_pause_indicator_suppressed);
     tree.user_paused = w.user_paused() && !suppress_pause;
     tree.survival_skill = w.tracking().survival.rank;
     tree.mapview.pending_target = pending_target_view(w, under_cursor.as_deref(), &talks);
@@ -164,16 +179,7 @@ pub(super) fn refresh_tree(
         debug!("gui: reply icons {:?}", c.responses);
     }
 
-    inventory::refresh(
-        &mut tree,
-        w,
-        &install.0,
-        &talks,
-        text,
-        items,
-        last_container,
-        gui.fake_loot,
-    );
+    inventory::refresh(&mut tree, w, &install.0, &talks, text, items, inventory, gui.fake_loot);
 
     // The cutscene mode's subtitle (`Cutscene.SubtitleText`, `GameModeCutscene::SetSubtitle` 0x00691FF0), while a
     // script's cut plays.
@@ -314,5 +320,37 @@ mod tests {
         world.clear_trackers();
         refresh(&mut world, true, true);
         assert!(!world.resource_ref::<LoadScreen>().is_changed());
+    }
+
+    #[test]
+    fn refresh_cache_clears_localized_caches_when_talks_change() {
+        let mut cache = RefreshCache::default();
+        let talks_empty = Talks::default();
+        assert!(!cache.sync_talks(&talks_empty), "initial None -> None does not churn");
+
+        // Populate every localized cache entry.
+        cache.slots.insert(1, Slot::default());
+        cache.area_names = ("lothering".into(), "Lothering".into());
+        assert_eq!(cache.slots.len(), 1);
+
+        // Swap to an active TalkTables instance.
+        let talks = Talks::from_tables(paragon_formats::talk_tables::TalkTables::default());
+        assert!(cache.sync_talks(&talks));
+        assert!(cache.slots.is_empty());
+        assert!(cache.area_names.0.is_empty());
+        assert!(cache.area_names.1.is_empty());
+
+        // Same Talks Arc does not invalidate again.
+        cache.slots.insert(2, Slot::default());
+        cache.area_names = ("camp".into(), "Party Camp".into());
+        assert!(!cache.sync_talks(&talks));
+        assert_eq!(cache.slots.len(), 1);
+        assert_eq!(cache.area_names.1, "Party Camp");
+
+        // Switching gender publishes a fresh Arc<Strings>, invalidating all localized caches.
+        talks.set_gender(true);
+        assert!(cache.sync_talks(&talks));
+        assert!(cache.slots.is_empty());
+        assert!(cache.area_names.0.is_empty());
     }
 }

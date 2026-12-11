@@ -3,8 +3,7 @@
 use super::Frame;
 use crate::game::Game;
 use crate::scripting::events::Dispatched;
-use crate::world::state::object::{Object, ObjectType};
-use crate::world::state::object_table::Objects;
+use crate::world::state::object::ObjectType;
 
 /// The shared head of every object's StepCommands (0x0073D320): finish its previous command and record the
 /// synchronous COMMAND_COMPLETE delivery before the host or the bodyless command step continues.
@@ -83,13 +82,7 @@ pub fn update_step(f: &mut Game<'_>) -> bool {
         f.world.module_lists_mut().area_cursor = 0; // 0x006FA77D
         return false;
     };
-    // The database iterates by object ID, so the first matching area has the lowest ID.
-    let ecs = world.ecs();
-    let area = ecs.resource::<Objects>().iter().find_map(|(id, entity)| {
-        ecs.get::<Object>(entity)
-            .filter(|o| o.kind == ObjectType::Area && o.tag.eq_ignore_ascii_case(&entry.area))
-            .map(|_| id)
-    });
+    let area = world.area_by_tag(&entry.area);
     if let Some(area) = area {
         crate::game::effects::age::age_area_effects(f, area); // CALL 0x006FA76A
     }

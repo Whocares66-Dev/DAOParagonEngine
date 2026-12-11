@@ -20,13 +20,11 @@
 //! walk differs from the one it last saw. The value at the end is read from its owner's view, which the frame's refresh
 //! writes once: its `Set` (0x007358C0, a different value only) is the text compared with the one last told.
 
-use super::attribute::Notices;
-
-/// What a path's walk reaches: the notices of the lists and pointers it passes, in order, and the text of the value at
-/// its end (none where the path does not resolve).
+/// What a path's walk reaches: a folded hash of the notices of the lists and pointers it passes, in order, and the
+/// text of the value at its end (none where the path does not resolve).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Walk {
-    pub trail: Vec<Notices>,
+    pub trail: u64,
     pub text: Option<String>,
 }
 
@@ -134,7 +132,7 @@ mod tests {
 
     fn walk(text: &str) -> Walk {
         Walk {
-            trail: Vec::new(),
+            trail: 0,
             text: Some(text.to_owned()),
         }
     }
