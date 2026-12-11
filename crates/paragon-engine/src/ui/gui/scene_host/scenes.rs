@@ -74,7 +74,7 @@ pub(in crate::ui::gui) fn scene_events(
                 rules::with_game(world, |f| {
                     paragon_core::gui::system::gui_opened(&mut f.game, scene, container)
                 });
-                info!("gui: scene {scene} shown (GUI_OPENED)");
+                debug!("gui: scene {scene} shown (GUI_OPENED)");
             }
         });
     }

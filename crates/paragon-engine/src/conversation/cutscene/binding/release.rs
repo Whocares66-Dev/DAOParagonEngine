@@ -198,5 +198,5 @@ pub(in super::super) fn release(
         // `CCArea::ResumeAfterCutscene` (0x0067CAD0, CALL at 0x007E1784).
         paragon_core::world::creature::room_visibility::resume_after_cutscene(world, area);
     }
-    info!("cutscene {} let go at {:.2} s", playing.name, playing.player.time());
+    debug!("cutscene {} let go at {:.2} s", playing.name, playing.player.time());
 }

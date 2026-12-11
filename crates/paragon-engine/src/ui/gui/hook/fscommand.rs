@@ -255,7 +255,7 @@ impl Hook {
                 None
             }
             "SendMessage" => {
-                info!("gui {}: SendMessage {args}", self.movie);
+                debug!("gui {}: SendMessage {args}", self.movie);
                 self.send_message(args);
                 None
             }

@@ -211,7 +211,7 @@ pub(in super::super) fn bind(
         erase(world, &erased);
     }
     suspend_area(world, playing);
-    info!(
+    debug!(
         "cutscene {}: {} actors bound to the area's creatures, {} figures",
         playing.name,
         playing.actors.iter().filter(|a| a.object.is_some()).count(),

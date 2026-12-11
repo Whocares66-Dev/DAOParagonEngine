@@ -296,7 +296,7 @@ fn stage_line(
                 } else {
                     cut_name.to_owned()
                 };
-                info!(
+                debug!(
                     "line cut {name} for {file} line {at}: {:.1} s, {} actors, stage {:?}",
                     cut.run_time,
                     cut.actors.len(),

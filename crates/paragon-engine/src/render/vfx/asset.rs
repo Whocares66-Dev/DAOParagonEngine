@@ -335,7 +335,7 @@ impl EffectLibrary {
         } else {
             Vec::new()
         };
-        info!(
+        debug!(
             "visual effect {id} {}: {model}, {} emitters, {} meshes, phases {:?}",
             row.label,
             effect.items.iter().filter(|i| i.emitter.is_some()).count(),

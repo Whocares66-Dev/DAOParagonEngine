@@ -35,6 +35,7 @@ pub(super) fn add_engine_plugins(app: &mut App) {
             // polled.
             .disable::<bevy::gilrs::GilrsPlugin>()
             .set(bevy::log::LogPlugin {
+                filter: format!("{},ruffle_core=warn", bevy::log::DEFAULT_FILTER),
                 // PARAGON_LOG_JSON=<file>: the log as JSON lines too, whole, for paragon/log (#86).
                 custom_layer: log_json::layer,
                 ..default()

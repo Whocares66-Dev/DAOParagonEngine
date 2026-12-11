@@ -193,17 +193,17 @@ pub(super) fn script_requests(
             // sound list that the area's load made (level.rs) and the audio host follows.
             SoundRequest::StartObject(o) => {
                 let n = output.ambience.play(*o);
-                info!("sound object {o}: played ({n} objects)");
+                debug!("sound object {o}: played ({n} objects)");
             }
             SoundRequest::StopObject(o) => {
                 for v in output.ambience.stop(*o) {
                     output.mixer.stop_event(v);
                 }
-                info!("sound object {o}: stopped");
+                debug!("sound object {o}: stopped");
             }
             SoundRequest::ActivateObject { object, active } => {
                 let n = output.ambience.set_active(*object, *active);
-                info!(
+                debug!(
                     "sound object {object}: {} ({n} objects)",
                     if *active { "activated" } else { "deactivated" }
                 );
@@ -323,7 +323,7 @@ fn play_sound_set_request(
         return;
     }
     if let Some(clip) = r.voices.voice(&set, strref, female) {
-        info!("sound set: {creature} entry {entry}: {}", clip.name);
+        debug!("sound set: {creature} entry {entry}: {}", clip.name);
         output.speak.write(Speak {
             slot: creature_voice,
             clip,
@@ -349,7 +349,7 @@ fn play_sound_set_request(
         output.mixer.stop_sound(&voice.event);
     }
     if order.start {
-        info!("sound set: {creature} entry {entry}: event {}", voice.event);
+        debug!("sound set: {creature} entry {entry}: event {}", voice.event);
         let at = crate::coords::to_game(at.translation());
         let ids = crate::audio::creature_sound::start_event(
             &mut output.mixer,

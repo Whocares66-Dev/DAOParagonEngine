@@ -323,7 +323,7 @@ pub fn rig(
         levels.push(node.and_then(|n| node_levels[n]));
         head_base.push(node.is_some_and(|n| node_under_head_base[n]));
     }
-    info!("face {name}: {found_count} of {} bones found", found.len());
+    debug!("face {name}: {found_count} of {} bones found", found.len());
     Some(FaceRig {
         actor,
         bones: found,
@@ -491,7 +491,7 @@ fn begin(
             }
         };
         let Some((entity, set, anim)) = face else { continue };
-        info!("face {line}: {:.1} s", set.anim_end(anim));
+        debug!("face {line}: {:.1} s", set.anim_end(anim));
         let face = FacePlay {
             instance: Instance::play(set.anim_start(anim), set.anim_end(anim)),
             end: set.anim_end(anim),

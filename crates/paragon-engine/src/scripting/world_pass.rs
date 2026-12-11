@@ -109,7 +109,7 @@ fn begin(world: &mut World) -> FrameRun {
     if let Some(orders) = world.get_resource_mut::<HostOrders>() {
         let mut orders = std::mem::take(orders.into_inner());
         for line in orders.apply(rules::rules_mut(world)) {
-            info!("{line}");
+            debug!("{line}");
         }
     }
     crate::conversation::mode_host::begin_frame(world, elapsed, seconds).expect("the frame head's resources")
@@ -234,7 +234,7 @@ fn next(world: &mut World, run: &mut FrameRun, trace: &mut FrameTrace) -> Option
         lines.push(format!("{now:.2} s: event 4 to {id}: {script}"));
     }
     for line in done.log {
-        info!("script: {line}");
+        debug!("script: {line}");
     }
     trace_ran(&mut lines, now, done.ran);
     part

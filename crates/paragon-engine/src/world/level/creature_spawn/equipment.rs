@@ -304,7 +304,7 @@ pub(super) fn draw_weapons(
     let record = weapon_record(install, appearance, main, offhand);
     let arrangements = built_arrangements(install, appearance, gender, main, record);
     if !wielded.is_empty() {
-        info!("{file}: fights in the weapon set record {record:?}");
+        debug!("{file}: fights in the weapon set record {record:?}");
         commands.entity(body_node).insert(Weapons(wielded));
     }
 

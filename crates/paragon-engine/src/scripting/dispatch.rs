@@ -119,7 +119,7 @@ pub(crate) fn run_now_in(
     machine.caller = caller;
     let result = machine.run(&script, &mut functions);
     for line in functions.game.take_printed() {
-        info!("script: {line}");
+        debug!("script: {line}");
     }
     result.map_err(|e| e.to_string())?;
     // A run that left more than a returned value counts as not run (0x00A32075, `RunScript` answers 0).
@@ -204,7 +204,7 @@ pub(crate) fn queue_player_order(
     let (queued, log) =
         paragon_core::game::combat::modal::queue_player_command_now(world, &mut scripts, &data, object, command);
     for line in log {
-        info!("script: {line}");
+        debug!("script: {line}");
     }
     queued
 }
@@ -231,7 +231,7 @@ pub(crate) fn with_world_functions<T>(
     functions.game.tables = &data;
     let answer = call(&mut functions);
     for line in functions.game.take_printed() {
-        info!("script: {line}");
+        debug!("script: {line}");
     }
     answer
 }
@@ -293,7 +293,7 @@ pub(crate) fn exit_area(world: &mut bevy::ecs::world::World) {
         return;
     };
     for line in done.log {
-        info!("script: {line}");
+        debug!("script: {line}");
     }
     let now = world.resource::<WorldClock>().now;
     if let Some(mut trace) = world.get_resource_mut::<ScriptTrace>() {

@@ -103,7 +103,7 @@ pub(super) fn play_media(
                     dialogue.cut_is_silent(&key.0, key.1, now);
                     continue;
                 };
-                info!(
+                debug!(
                     "line cut {}: voice {} ({:.2} s) at {:.2} s",
                     playing.name,
                     clip.name,

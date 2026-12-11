@@ -218,7 +218,7 @@ impl Entry {
                 PlaybackSettings::ONCE,
             ))
             .id();
-        info!(
+        debug!(
             "sound: {} ({}#{}, {:.1} s{})",
             spec.label,
             spec.wave.bank,

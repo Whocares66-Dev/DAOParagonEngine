@@ -128,7 +128,7 @@ pub fn make(
         head.unwrap_or_else(empty),
         body.unwrap_or_else(empty),
     );
-    info!(
+    debug!(
         "look-at: {} head, {} eye and {} body bones keyed of {} found",
         head.set[0].len(),
         eyes.set[0].len(),

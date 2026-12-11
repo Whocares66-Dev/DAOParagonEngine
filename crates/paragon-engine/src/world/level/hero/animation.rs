@@ -109,7 +109,7 @@ pub(super) fn animate_hero(
         Ok(clip) => {
             state.walk = Some(maker.node(walk_file, &clip));
             animated = true;
-            info!(
+            debug!(
                 "walk cycle {walk_file}: {} s, {} channels",
                 clip.length,
                 clip.channels.len()
@@ -333,11 +333,11 @@ pub(super) fn animate_hero(
             commands.entity(built.figure).insert(face);
         }
     }
-    info!(
+    debug!(
         "appearance {appearance}: walks at {} m/s, its cycle covering {} m/s",
         state.walk_speed, state.clip_speed
     );
-    info!(
+    debug!(
         "appearance {appearance} clips: pause {:?}, walk {:?}, run {:?}",
         if built.appearance.is_some() {
             pause_file
