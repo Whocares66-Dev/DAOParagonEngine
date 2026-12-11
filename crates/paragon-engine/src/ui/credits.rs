@@ -77,14 +77,14 @@ fn refresh_credit_entries(
 pub(crate) fn pregame(
     tree: Res<SharedTree>,
     interface: Res<paragon_core::gui::Interface>,
-    controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
+    mode: Res<State<GameMode>>,
     install: Res<Install>,
     mut music: MessageWriter<MusicCommand>,
     mut in_menu: Local<bool>,
 ) {
     let mut t = tree.lock();
     let i = &*interface;
-    if t.front_end == 2 && controller.mode() == GameMode::Pregame && !t.to_start_menu {
+    if t.front_end == 2 && *mode.get() == GameMode::Pregame && !t.to_start_menu {
         info!(
             "front end: ShowStartMenu (credits music {}, scene {})",
             i.end_credits_music, i.pregame.scene

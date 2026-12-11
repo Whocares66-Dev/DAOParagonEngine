@@ -137,16 +137,13 @@ pub fn build_app(mods: &[&dyn paragon_plugin::ParagonMod]) -> Result<App, String
 /// (`GameModeController::Update` 0x00641F90, the switch at its head), so the area is built in the loading mode with the
 /// from-a-save mark set, as a load from the game's own screens builds it. With no load asked for, nothing waits and
 /// nothing changes. The switch is published as the frame's head publishes its own ([`modes::publish_switch`]).
-fn take_the_load(controller: Res<GameModeController>, mut commands: Commands) {
-    if !controller.has_loading_request() {
+fn take_the_load(world: &mut World) {
+    if !world.resource::<GameModeController>().has_loading_request() {
         return;
     }
-    // The startup chain applies this command before building the level and its area.
-    commands.queue(|world: &mut World| {
-        if let Some(switch) = RulesWorld::from_ecs_mut(world).update_game_mode(&mut NoHost) {
-            modes::publish_switch(world, switch);
-        }
-    });
+    if let Some(switch) = RulesWorld::from_ecs_mut(world).update_game_mode(&mut NoHost) {
+        modes::publish_switch(world, switch);
+    }
 }
 
 /// Where the game starts: a loaded game's hero where the save left it, facing as it did, its module's events and its

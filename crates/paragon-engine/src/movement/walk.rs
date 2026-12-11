@@ -60,8 +60,14 @@ impl Plugin for WalkPlugin {
                     // pass.
                     click_route.in_set(crate::frame::InputDispatchSet),
                     draw_route,
-                    crate::movement::ground::placeable_shapes.in_set(crate::frame::WorldLiveSet),
-                    keep_current,
+                    crate::movement::ground::placeable_shapes
+                        .in_set(crate::frame::WorldLiveSet)
+                        .after(crate::frame::WorldPassSet)
+                        .before(crate::frame::ModeUpdateSet),
+                    keep_current
+                        .in_set(crate::frame::WorldLiveSet)
+                        .after(crate::frame::WorldPassSet)
+                        .before(crate::frame::ModeUpdateSet),
                 ),
             )
             // The movement controller is the client pass's (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160's

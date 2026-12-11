@@ -221,6 +221,14 @@ fn raise_module_presave(world: &mut World) {
     });
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct SaveTakeParams<'w> {
+    cosave: Option<ResMut<'w, paragon_plugin::options::ModCoSave>>,
+    lifecycle: Option<ResMut<'w, paragon_plugin::hooks::ModSaveLifecycle>>,
+    #[cfg(feature = "gui")]
+    picture: Option<Res<'w, crate::ui::picture::Picture>>,
+}
+
 /// Advance the save in Last. Taking the save and counting its wait need only the loading mode's mark.
 /// The full-world write is deferred to the command flush.
 fn advance_save(
@@ -228,10 +236,11 @@ fn advance_save(
     controller: Res<GameModeController>,
     marks: Res<SaveMarks>,
     time: Res<Time<Real>>,
+    mut take_params: SaveTakeParams,
     mut commands: Commands,
 ) {
     if saving.run.is_none() {
-        take(&mut saving, &controller, &marks, &mut commands);
+        take(&mut saving, &controller, &marks, &mut take_params);
         return;
     }
     if Saving::show_screen(&mut saving) {
@@ -258,7 +267,7 @@ fn advance_save(
 /// The save asked for, once the controller's update has taken its request (`TakeRequest` 0x00640C60 asking the loading
 /// mode's `AcceptData` 0x006C6D90): taken, the loading mode marks the save and the clock is paused and the picture
 /// asked for; dropped, no request and no mark remain.
-fn take(saving: &mut ResMut<Saving>, controller: &GameModeController, marks: &SaveMarks, commands: &mut Commands) {
+fn take(saving: &mut ResMut<Saving>, controller: &GameModeController, marks: &SaveMarks, params: &mut SaveTakeParams) {
     if saving.asked.is_none() {
         return;
     }
@@ -273,11 +282,18 @@ fn take(saving: &mut ResMut<Saving>, controller: &GameModeController, marks: &Sa
         return;
     }
     let what = saving.asked.take().expect("save request is pending");
-    commands.queue(crate::mods::cosave::begin_save_capture);
+    if let Some(cosave) = params.cosave.as_deref_mut() {
+        cosave.clear();
+    }
+    if let Some(life) = params.lifecycle.as_deref_mut() {
+        life.capturing = true;
+    }
     #[cfg(feature = "gui")]
     let picture = what.asked.kind.takes_picture().then(|| {
         let picture = Arc::new(Mutex::new(None));
-        commands.run_system_cached_with(request_picture, picture.clone());
+        if let Some(res) = params.picture.as_deref() {
+            res.ask(picture.clone());
+        }
         picture
     });
     saving.screen.key_frame = false;
@@ -290,11 +306,6 @@ fn take(saving: &mut ResMut<Saving>, controller: &GameModeController, marks: &Sa
         first: true,
         waited: 0.0,
     });
-}
-
-#[cfg(feature = "gui")]
-fn request_picture(In(picture): In<crate::ui::picture::Destination>, world: &World) {
-    crate::ui::saves::shot_into(world, picture);
 }
 
 /// The worker's steps 2 to 10: the game written (`SaveGame::Write`), its `.das.met`, its `screen.dds`, and its mod

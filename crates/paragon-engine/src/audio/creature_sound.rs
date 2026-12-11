@@ -53,7 +53,12 @@ impl Plugin for CreatureSoundPlugin {
         app.init_resource::<Voices>()
             .init_resource::<ClipNames>()
             .init_resource::<crate::creature::anim::ClipCache>()
-            .add_systems(Update, cache_model_centres)
+            .add_systems(
+                Update,
+                cache_model_centres
+                    .in_set(crate::frame::WorldLiveSet)
+                    .before(update_sound_emitters),
+            )
             .init_resource::<Flights>()
             .add_message::<ProjectileSound>()
             .add_message::<StopAllSounds>()
@@ -85,7 +90,9 @@ impl Plugin for CreatureSoundPlugin {
             // In the frame the scripts launch or land a projectile (carry_out).
             .add_systems(
                 Update,
-                projectile_sounds.after(crate::scripting::world_pass::world_frame),
+                projectile_sounds
+                    .after(crate::frame::WorldPassSet)
+                    .before(crate::frame::ModeUpdateSet),
             );
     }
 }

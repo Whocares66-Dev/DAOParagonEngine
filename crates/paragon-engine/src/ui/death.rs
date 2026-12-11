@@ -25,7 +25,6 @@ use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
-use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::{GameMode, Interface};
 
 /// Whether the death screen was active on the previous frame, used to gate [`tell`] so it only borrows `&World` while
@@ -45,14 +44,14 @@ pub(crate) fn sync_captured(tree: Res<SharedTree>, interface: Res<Interface>) {
 /// [`leave`], which writes it.
 pub(crate) fn tell(
     tree: Res<SharedTree>,
-    mode: Res<GameModeController>,
+    mode: Res<State<GameMode>>,
     interface: Res<Interface>,
     up: Res<DeathScreenUp>,
     world: &World,
     install: Res<Install>,
     talks: Res<Talks>,
 ) -> (bool, bool) {
-    let dead = mode.mode() == GameMode::Dead && tree.lock().front_end == 2;
+    let dead = *mode.get() == GameMode::Dead && tree.lock().front_end == 2;
     if dead && !up.0 {
         // SetDeathHint's row was resolved when it was called (core): the text of the StrRef kept.
         let hint = interface

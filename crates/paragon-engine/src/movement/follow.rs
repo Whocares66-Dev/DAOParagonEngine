@@ -75,7 +75,9 @@ pub(crate) fn register(app: &mut App) {
     // world's frame (0x00412EB0).
     app.add_systems(
         Update,
-        (party_keys.in_set(crate::frame::InputDispatchSet), mark_controlled).chain(),
+        (party_keys, mark_controlled)
+            .chain()
+            .in_set(crate::frame::InputDispatchSet),
     )
     .add_systems(
         crate::scripting::world_pass::FrameSwitched,

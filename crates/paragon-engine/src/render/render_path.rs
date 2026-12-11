@@ -43,7 +43,10 @@ impl Plugin for RenderPathPlugin {
                 Update,
                 (
                     set_up_cameras,
-                    (atmosphere_sets.pipe(script_atmosphere), update_sky).chain(),
+                    (atmosphere_sets.pipe(script_atmosphere), update_sky)
+                        .chain()
+                        .after(crate::frame::WorldPassSet)
+                        .before(crate::frame::ModeUpdateSet),
                 ),
             )
             // Attach `MeshMaterial3d` after all `Update` figure spawns/redraws (such as `CutsceneDressSet`

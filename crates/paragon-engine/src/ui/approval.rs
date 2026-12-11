@@ -99,7 +99,7 @@ pub(crate) fn refresh(
     table: Res<Objects>,
     objects: Query<&Object>,
     mut previous: Local<Vec<ApprovalRecord>>,
-    controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
+    mode: Res<State<paragon_core::gui::GameMode>>,
     tree: Res<SharedTree>,
     talks: Res<Talks>,
     portraits: Res<crate::ui::portrait::PortraitNames>,
@@ -141,7 +141,7 @@ pub(crate) fn refresh(
     }
     // The exe's callers of the alert functions: `AddMoney` 0x00629690, `AddTacticsSlotAlert` 0x00629870 and
     // `AddUberAbilityAlert` 0x006291C0 (the portrait is the creature's string, +0x4C0).
-    let mode = controller.mode();
+    let mode = *mode.get();
     for r in told.alerts.read() {
         match *r {
             AlertRequest::Money(amount) => tree.alerts.add_money(mode, amount),
@@ -241,7 +241,7 @@ mod tests {
     fn a_notice_raised_on_a_paused_screen_is_shown_once() {
         const AMOUNT: i32 = 5;
         let mut app = App::new();
-        app.add_plugins(bevy::time::TimePlugin)
+        app.add_plugins((bevy::time::TimePlugin, crate::modes::ModesPlugin))
             .init_resource::<SharedTree>()
             .init_resource::<Talks>()
             .init_resource::<crate::ui::portrait::PortraitNames>()

@@ -118,5 +118,10 @@ pub fn set_model_gore_threshold(
 }
 
 pub(crate) fn register(app: &mut App) {
-    app.add_systems(PostUpdate, drive_gore.before(TransformSystems::Propagate));
+    app.add_systems(
+        PostUpdate,
+        drive_gore
+            .after(crate::camera::CameraSystems::Update)
+            .before(TransformSystems::Propagate),
+    );
 }

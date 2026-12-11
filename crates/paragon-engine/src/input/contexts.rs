@@ -128,16 +128,14 @@ pub fn training(
 
 /// `CCCreature::RefreshInputEffectGroups` (0x0069F200) on the gate for each creature the party asked it of (core's
 /// `World::refresh_input_effect_groups`), with the install's tables. Every frame, its list nearly always empty.
-pub fn effect_groups(mut commands: Commands, object_table: Option<Res<Objects>>) {
-    if object_table.is_some() {
-        // The pending refreshes and their effect queries are owned by core.
-        commands.queue(|world: &mut World| {
-            let install = crate::world::level::Install::of(world);
-            let data = InstallData::of(install.as_deref());
-            RulesWorld::from_ecs_mut(world)
-                .refresh_input_effect_groups(as_data(data.as_ref()).unwrap_or(&paragon_core::game::NO_TABLES));
-        });
+pub fn effect_groups(world: &mut World) {
+    if !world.contains_resource::<Objects>() {
+        return;
     }
+    let install = crate::world::level::Install::of(world);
+    let data = InstallData::of(install.as_deref());
+    RulesWorld::from_ecs_mut(world)
+        .refresh_input_effect_groups(as_data(data.as_ref()).unwrap_or(&paragon_core::game::NO_TABLES));
 }
 
 /// The cursor's group each frame (`UpdateInputContext` 0x00710120 in the explore and combat modes, 0x00694730 in the

@@ -55,7 +55,6 @@ impl Plugin for ModesPlugin {
 
 /// A run condition: the published mode answers `rule`, one of core's answers of a mode (`GameMode`); false with no
 /// published mode.
-#[cfg(feature = "gui")]
 pub fn mode_is(rule: fn(GameMode) -> bool) -> impl FnMut(Option<Res<State<GameMode>>>) -> bool + Clone {
     move |mode: Option<Res<State<GameMode>>>| mode.is_some_and(|mode| rule(*mode.get()))
 }

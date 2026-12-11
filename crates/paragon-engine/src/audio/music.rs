@@ -88,9 +88,12 @@ pub struct Music {
 }
 
 pub(crate) fn register(app: &mut App) {
-    app.init_resource::<Music>()
-        .add_message::<MusicCommand>()
-        .add_systems(Update, (area_theme, commands, regions, update).chain());
+    app.init_resource::<Music>().add_message::<MusicCommand>().add_systems(
+        Update,
+        (area_theme, commands, regions, update)
+            .chain()
+            .after(crate::audio::gamesound::start_music),
+    );
 }
 
 impl Music {
@@ -204,7 +207,7 @@ fn regions(
     party: Res<PartyData>,
     objects: Res<Objects>,
     places: Query<&Place>,
-    controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
+    mode: Res<State<paragon_core::gui::GameMode>>,
     player: Query<Entity, With<crate::movement::follow::Controlled>>,
     transforms: bevy::transform::helper::TransformHelper,
     mut seen: Local<u64>,
@@ -227,7 +230,7 @@ fn regions(
             .core()
     });
     let at = paragon_core::math::Vec2::new(at.x, at.y);
-    let mode = controller.mode();
+    let mode = *mode.get();
     let music = &mut *music;
     if switched {
         music.regions.change_controlled(at, mode, &mut music.controller);

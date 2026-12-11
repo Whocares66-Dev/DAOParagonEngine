@@ -180,6 +180,18 @@ fn every_frame_schedule_of_the_game_initializes() {
     }
 }
 
+#[test]
+fn post_update_has_no_unordered_world_writers() {
+    let mut app = game_app();
+    #[cfg(feature = "gui")]
+    app.add_plugins(crate::ui::gui::GuiPlugin(Vec::new()));
+    let post_pairs = unordered_world_writers(app.world_mut(), PostUpdate);
+    assert!(
+        post_pairs.is_empty(),
+        "PostUpdate has unordered rules-world access pairs: {post_pairs:#?}"
+    );
+}
+
 /// Stands for the world pass's draws (core's rules in `GameModeController::Update` 0x00641F90): a system of the pass's
 /// set that takes the world's random streams.
 fn a_world_pass_draw(_random: ResMut<paragon_core::random::Randoms>) {}

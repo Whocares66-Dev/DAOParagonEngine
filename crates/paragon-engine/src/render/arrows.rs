@@ -82,8 +82,12 @@ pub(crate) fn register(app: &mut App) {
         .add_systems(
             Update,
             (
-                draw_arrows.after(crate::scripting::world_pass::world_frame),
-                draw_fired.after(crate::scripting::world_pass::world_frame),
+                draw_arrows
+                    .after(crate::frame::WorldPassSet)
+                    .before(crate::frame::ModeUpdateSet),
+                draw_fired
+                    .after(crate::frame::WorldPassSet)
+                    .before(crate::frame::ModeUpdateSet),
                 unstick_arrows.after(draw_arrows),
                 clear_drawings.after(draw_arrows).after(draw_fired),
                 remove_projectiles.after(clear_drawings),

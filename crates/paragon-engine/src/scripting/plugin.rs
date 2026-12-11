@@ -94,6 +94,7 @@ impl Plugin for ScriptPlugin {
                     hero_at_camera
                         .in_set(crate::frame::WorldLiveSet)
                         .run_if(super::ambient::not_loading),
+                    new_game.run_if(chargen::new_game_due),
                     // The world's frame: core's walk, the app's parts at their places (world_pass.rs).
                     world_pass::world_frame,
                     log_notes,
@@ -110,48 +111,39 @@ impl Plugin for ScriptPlugin {
                     crate::movement::creature_stamps::sync,
                     crate::save::capture::save_slots::autosave,
                     crate::save::capture::save_slots::post_campaign_save,
+                    chargen::auto_level_party
+                        .run_if(resource_exists::<crate::world::level::Install>)
+                        .run_if(chargen::auto_level_requested),
                 )
                     .chain()
                     .in_set(crate::frame::WorldPassSet),
             )
             .add_systems(
                 Update,
-                chargen::auto_level_party
-                    .after(world_pass::world_frame)
-                    .run_if(resource_exists::<crate::world::level::Install>)
-                    .run_if(chargen::auto_level_requested),
-            )
-            .add_systems(Update, mark_named_nodes.before(places_to_world))
-            .add_systems(Update, start_rows.before(play_rows).after(appear_clips))
-            // A restored creature's saved looping row is its load's, before the world's frame resumes its commands; a
-            // row kept while a creature was not drawn is given to its drawing first.
-            .add_systems(Update, give_kept_rows.before(saved_animations))
-            .add_systems(
-                Update,
-                saved_animations
-                    .before(world_pass::world_frame)
-                    .run_if(resource_exists::<crate::world::level::Install>),
-            )
-            .add_systems(
-                Update,
                 (
+                    mark_named_nodes.before(places_to_world),
+                    start_rows.before(play_rows).after(appear_clips),
+                    // A restored creature's saved looping row is its load's, before the world's frame resumes its
+                    // commands; a row kept while a creature was not drawn is given to its drawing first.
+                    (
+                        give_kept_rows,
+                        saved_animations.run_if(resource_exists::<crate::world::level::Install>),
+                    )
+                        .chain()
+                        .before(world_pass::world_frame),
                     statues.after(world_pass::world_frame).before(play_rows),
                     freeze_statues.after(play_rows),
-                ),
-            )
-            // What the script world asked of the host: the modes' blend trees, a simulated death's hooks and the
-            // physics let go. `death_hooks` runs before `die` so its `hard_stop` does not wipe the death clip's root
-            // motion queued by `start_death`.
-            .add_systems(
-                Update,
-                (
+                    // What the script world asked of the host: the modes' blend trees, a simulated death's hooks and
+                    // the physics let go. `death_hooks` runs before `die` so its `hard_stop` does not wipe the death
+                    // clip's root motion queued by `start_death`.
                     apply_mode_trees.after(world_pass::world_frame).before(play_rows),
                     death_hooks.after(world_pass::world_frame).before(die),
-                ),
-            )
-            .add_systems(
-                Update,
-                (controller_off, clear_paths, hard_stops, setup_movement_paths).after(die),
+                    (controller_off, clear_paths, hard_stops, setup_movement_paths)
+                        .chain()
+                        .after(die)
+                        .before(chargen::auto_level_party),
+                )
+                    .in_set(crate::frame::WorldPassSet),
             )
             // The combat trees switch where the combat state changes (`SetCombatState`'s enter calls `SetCombatTrees`
             // 0x006A7F30 at once, 0x006ABA40), before this frame's commands begin: a move that begins in the frame the
@@ -209,26 +201,37 @@ impl Plugin for ScriptPlugin {
                     test_move
                         .after(crate::frame::WorldPassSet)
                         .before(crate::frame::ModeUpdateSet),
-                    new_game.run_if(chargen::new_game_due),
-                    active_wanted.pipe(show_active).in_set(ShowActiveSet),
+                    active_wanted
+                        .pipe(show_active)
+                        .in_set(ShowActiveSet)
+                        .after(crate::frame::WorldPassSet)
+                        .before(crate::frame::ModeUpdateSet),
                     // The pause's speed is drawn as the pause becomes the main clip (0x0069B478), the animation's.
                     // A draw's or a sheathing's clip events are handed out at the head of the client pass
                     // (`CCObject::DispatchAnimationEvents` 0x0069A600 to `OnEquipAnimationEvent` 0x006AAC00), before
                     // any creature's update of the frame.
-                    move_weapons.before(world_pass::world_frame),
+                    move_weapons
+                        .in_set(crate::frame::WorldPassSet)
+                        .before(world_pass::world_frame),
                     // The requests the pass queued are run in its frame (`CCObject::UpdateMovement` 0x00697C90).
                     animation_requests
-                        .after(world_pass::world_frame)
+                        .after(crate::frame::WorldPassSet)
                         .before(crate::frame::ModeUpdateSet),
-                    hang_weapons.after(move_weapons),
+                    hang_weapons
+                        .in_set(crate::frame::WorldPassSet)
+                        .after(world_pass::world_frame),
                     additive_animations
-                        .after(world_pass::world_frame)
+                        .after(crate::frame::WorldPassSet)
                         .before(crate::frame::ModeUpdateSet),
                     (body_overlay::attach, body_overlay::overlay)
                         .chain()
-                        .after(world_pass::world_frame)
+                        .after(crate::frame::WorldPassSet)
                         .before(crate::frame::ModeUpdateSet),
-                    corpse_fades.pipe(fade_corpses),
+                    corpse_fades
+                        .pipe(fade_corpses)
+                        .in_set(crate::frame::WorldLiveSet)
+                        .after(crate::frame::WorldPassSet)
+                        .before(crate::frame::ModeUpdateSet),
                     // FrameUpdate's tail (0x005D7560), after the mode's update, whose clip events (the game speed) are
                     // read first: the scale of the frame, before `FrameStep`; and `LodManager::Update` (0x00619060)
                     // after the camera's update.
@@ -238,7 +241,11 @@ impl Plugin for ScriptPlugin {
                     lod_bands
                         .in_set(crate::frame::ModeUpdateSet)
                         .after(crate::camera::CameraUpdateSet),
-                    scene_model::scene_states.pipe(scene_model::scene_model),
+                    scene_model::scene_states
+                        .pipe(scene_model::scene_model)
+                        .in_set(crate::frame::WorldLiveSet)
+                        .after(crate::frame::WorldPassSet)
+                        .before(crate::frame::ModeUpdateSet),
                     #[cfg(feature = "gui")]
                     // Read back the training seen this frame and hand the option to the next world pass.
                     tutorial_option.in_set(crate::frame::InterfaceUpdateSet),

@@ -128,7 +128,7 @@ pub(super) fn play_sounds(
     frame: SoundsFrame,
     mut ambience: ResMut<Ambience>,
     mut mixer: ResMut<Mixer>,
-    mode: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
+    mode: Res<State<paragon_core::gui::GameMode>>,
     mut random: ResMut<paragon_core::random::Randoms>,
     mut sounds: SoundObjects,
 ) {
@@ -158,7 +158,7 @@ pub(super) fn play_sounds(
         &mut mixer,
         &frame.listener,
         frame.time.delta_secs(),
-        mode.mode(),
+        *mode.get(),
     );
     if let Some(area) = ambience.linked {
         for o in &ambience.objects {

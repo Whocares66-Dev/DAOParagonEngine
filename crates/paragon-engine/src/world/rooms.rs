@@ -89,7 +89,7 @@ pub(crate) fn register(app: &mut App) {
             )
                 .chain()
                 .in_set(crate::frame::WorldLiveSet)
-                .after(crate::scripting::world_pass::world_frame)
+                .after(crate::frame::WorldPassSet)
                 .before(crate::scripting::ShowActiveSet),
         );
 }

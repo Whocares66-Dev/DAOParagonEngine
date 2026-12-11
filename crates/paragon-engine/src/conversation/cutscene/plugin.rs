@@ -110,7 +110,9 @@ impl Plugin for CutscenePlugin {
                     drive_camera
                         .run_if(cutscene_active)
                         .in_set(crate::camera::CameraSystems::Write),
-                    drive_frame_effects.run_if(cutscene_active),
+                    drive_frame_effects
+                        .run_if(cutscene_active)
+                        .before(crate::render::frame::cache_frame_parameters),
                 ),
             );
     }

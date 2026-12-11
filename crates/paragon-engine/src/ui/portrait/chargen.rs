@@ -4,7 +4,7 @@ use super::{PAPERDOLL, PortraitNames, Registered};
 use crate::scripting::rules;
 use crate::world::level::Install;
 use bevy::prelude::*;
-use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::gui::GameMode;
 use paragon_core::world::ActiveHero;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
@@ -75,7 +75,7 @@ pub(super) type SaveInfoSteps = Vec<paragon_core::game_modes::chargen::gui_char_
 /// steps name it (made in the characters folder where it is new) answered with them, for the caller to keep.
 pub(super) fn save_info_steps(
     chargen: Res<crate::ui::gui::chargen_messages::CharGenState>,
-    controller: Res<GameModeController>,
+    mode: Res<State<GameMode>>,
     hero: Res<ActiveHero>,
     table: Res<Objects>,
     objects: Query<&Object>,
@@ -86,7 +86,7 @@ pub(super) fn save_info_steps(
         return None;
     }
     let mut named = folder.0.clone();
-    if controller.mode() != paragon_core::gui::GameMode::CharGen {
+    if *mode.get() != GameMode::CharGen {
         return Some((Vec::new(), named));
     }
     let players = paragon_assets::save::own_characters_dir();

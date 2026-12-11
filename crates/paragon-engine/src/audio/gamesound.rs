@@ -73,7 +73,7 @@ impl Plugin for GameSoundPlugin {
 /// The tracks the events started hand the music controller (`SoundEventInstance::Start` 0x005BAC80 → `PlayTrack`
 /// 0x005B70C0, core's `start_track`), whoever started them (a line, a cut's sound, a script, a creature), as the
 /// music's commands.
-fn start_music(mut mixer: ResMut<Mixer>, mut music: MessageWriter<MusicCommand>) {
+pub(super) fn start_music(mut mixer: ResMut<Mixer>, mut music: MessageWriter<MusicCommand>) {
     let _phase = paragon_assets::profile::phase("sys gamesound::start_music");
     let orders = mixer.bypass_change_detection().take_music_orders();
     if orders.is_empty() {

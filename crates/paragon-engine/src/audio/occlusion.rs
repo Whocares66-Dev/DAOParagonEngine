@@ -38,7 +38,7 @@ pub(crate) fn register(app: &mut App) {
     app.add_systems(
         PostUpdate,
         occlude
-            .after(TransformSystems::Propagate)
+            .after(crate::camera::CameraFadeSystems)
             .before(crate::audio::mixer::DriveSet),
     );
 }
@@ -81,7 +81,7 @@ fn occlude(
     listener: Res<Listener>,
     objects: Res<Objects>,
     models: Query<&ModelState>,
-    controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
+    mode: Res<State<paragon_core::gui::GameMode>>,
     install: Res<Install>,
     volumes: Res<crate::audio::mixer::Volumes>,
     ground: Option<Res<crate::movement::ground::Ground>>,
@@ -94,7 +94,7 @@ fn occlude(
         return;
     }
     let dt = time.delta_secs();
-    let mode = controller.mode();
+    let mode = *mode.get();
     mixer.each_spatial(
         &volumes,
         |spec: &Spatial, state: &mut OcclusionState, gain: f32, rng| {

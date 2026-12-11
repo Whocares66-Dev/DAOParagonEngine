@@ -45,7 +45,7 @@ use crate::render::material::{character::DaoCharacter, static_mesh::DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::scripting::{Draws, rules};
 use bevy::prelude::*;
-use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::gui::GameMode;
 use paragon_core::input::InputState;
 use std::collections::VecDeque;
 
@@ -81,14 +81,14 @@ pub struct GlowPlugin;
 impl Plugin for GlowPlugin {
     fn build(&self, app: &mut App) {
         let hover_active = |input: Option<Res<InputState>>,
-                            controller: Option<Res<GameModeController>>,
+                            mode: Option<Res<State<GameMode>>>,
                             under: Option<Res<UnderCursor>>,
                             over: Option<Res<crate::ui::hud::PointerOverGui>>,
                             glow: Res<ObjectGlow>| {
             let Some(input) = input else { return false };
             glow.hover.is_some()
                 || input.explore.selected_target.is_some()
-                || (controller.is_some_and(|c| c.mode().is_explore_or_combat())
+                || (mode.is_some_and(|m| m.get().is_explore_or_combat())
                     && under.is_some_and(|u| u.object().is_some())
                     && !over.is_some_and(|o| o.over))
         };
@@ -105,7 +105,10 @@ impl Plugin for GlowPlugin {
         app.init_resource::<ObjectGlow>()
             .add_systems(
                 Update,
-                (highlight_key, hover.run_if(hover_active), draw.run_if(draw_active)).chain(),
+                (highlight_key, hover.run_if(hover_active), draw.run_if(draw_active))
+                    .chain()
+                    .in_set(crate::frame::ModeUpdateSet)
+                    .in_set(crate::frame::WorldLiveSet),
             )
             .add_systems(OnEnter(crate::modes::ExploreOrCombat), enter_explore)
             .add_systems(OnExit(crate::modes::ExploreOrCombat), leave_explore);
@@ -149,7 +152,7 @@ fn highlight_key(mut messages: MessageReader<crate::input::KeyMessage>, mut glow
 /// [`set_hover`].
 fn hover(
     input: Res<InputState>,
-    controller: Res<GameModeController>,
+    mode: Res<State<GameMode>>,
     under: Res<UnderCursor>,
     over: Res<crate::ui::hud::PointerOverGui>,
     install: Res<crate::world::level::Install>,
@@ -162,7 +165,7 @@ fn hover(
     } else {
         selected
     };
-    let now = if !controller.mode().is_explore_or_combat() {
+    let now = if !mode.get().is_explore_or_combat() {
         None
     } else if selected.is_some() {
         before

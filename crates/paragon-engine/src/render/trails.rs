@@ -69,7 +69,13 @@ struct TrailRibbon(Entity);
 pub(crate) fn register(app: &mut App) {
     app.init_resource::<VertexWrites>()
         .init_resource::<RibbonWrites>()
-        .add_systems(Update, creatures_trails)
+        .add_systems(
+            Update,
+            creatures_trails
+                .in_set(crate::frame::WorldLiveSet)
+                .after(crate::frame::WorldPassSet)
+                .before(crate::frame::ModeUpdateSet),
+        )
         .add_systems(
             PostUpdate,
             (update_trails, drop_ribbons).after(TransformSystems::Propagate),

@@ -386,7 +386,7 @@ fn follow_curve(
 /// to `scene_focalplane` (0x00BF2200), left as it was with no camera (0x00455D66). Its effect delta time
 /// (`g_graphics+0x3C` to 0x00C1E8B8) is the real frame time [`tick`] passes. Paragon also keeps the camera's near
 /// plane, which turns the depth buffer's depth into a distance (dof.rs).
-fn cache_frame_parameters(
+pub(crate) fn cache_frame_parameters(
     cameras: Query<&Projection, With<GameFrameEffects>>,
     mut effects: ResMut<FrameEffects>,
     mut last: Local<Option<(u32, u32)>>,

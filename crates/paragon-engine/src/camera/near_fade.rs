@@ -113,7 +113,7 @@ pub(super) fn fade_near(
     mut shapes: NearShapes,
     pass: NearPass,
     object_table: Option<Res<Objects>>,
-    controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
+    mode: Res<State<paragon_core::gui::GameMode>>,
     near: Option<ResMut<NearFade>>,
     mut object_fades: Query<(&Object, &mut ModelState)>,
     visible: Option<ResMut<VisibleOrder>>,
@@ -141,7 +141,7 @@ pub(super) fn fade_near(
     let (Some(time), Some(game)) = (&pass.time, &pass.game) else {
         return;
     };
-    let mode = controller.mode();
+    let mode = *mode.get();
     state.hits.clear();
     if !matches!(
         mode,

@@ -230,6 +230,7 @@ impl Plugin for GuiPlugin {
             .add_systems(
                 Update,
                 hud_on_mode_change
+                    .in_set(crate::frame::InterfaceUpdateSet)
                     .after(crate::conversation::dialogue::DialogueSystems)
                     .before(crate::ui::approval::refresh),
             )
@@ -271,12 +272,13 @@ impl Plugin for GuiPlugin {
                     (
                         crate::ui::death::sync_captured,
                         crate::ui::death::tell.pipe(crate::ui::death::leave).run_if(
-                            |mode: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
+                            |mode: Res<State<paragon_core::gui::GameMode>>,
                              up: Res<crate::ui::death::DeathScreenUp>| {
-                                mode.mode() == paragon_core::gui::GameMode::Dead || up.0
+                                *mode.get() == paragon_core::gui::GameMode::Dead || up.0
                             },
                         ),
-                    ),
+                    )
+                        .chain(),
                     actions,
                     appearance_head,
                     portrait_talk.pipe(talk_to),
