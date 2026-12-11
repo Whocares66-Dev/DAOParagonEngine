@@ -33,6 +33,7 @@ pub(crate) fn scaled_figure_size(base: (u32, u32), ui_scale_factor: f64) -> (u32
 #[derive(SystemParam)]
 pub(crate) struct DisplayScale<'w, 's> {
     window: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    render_resolution: Option<Res<'w, crate::render::render_scale::RenderResolution>>,
     pillarbox: Option<Res<'w, crate::render::pillarbox::Pillarbox>>,
     ui_scale: Option<Res<'w, paragon_plugin::gui::UiScale>>,
 }
@@ -42,7 +43,10 @@ impl DisplayScale<'_, '_> {
         let Ok(window) = self.window.single() else {
             return 1.0;
         };
-        let size = (window.physical_width(), window.physical_height());
+        let size = self.render_resolution.as_deref().map_or_else(
+            || (window.physical_width(), window.physical_height()),
+            |res| res.effective_size(window),
+        );
         if size.0 == 0 || size.1 == 0 {
             return 1.0;
         }

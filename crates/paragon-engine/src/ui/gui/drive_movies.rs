@@ -160,11 +160,17 @@ fn drive_movies(
     if taken.0 {
         taken.0 = false;
     }
+    let render_res = world
+        .get_resource::<crate::render::render_scale::RenderResolution>()
+        .copied();
     let windows = windows.query(world);
     let Ok(window) = windows.single() else {
         return;
     };
-    let size = (window.physical_width(), window.physical_height());
+    let size = render_res.map_or_else(
+        || (window.physical_width(), window.physical_height()),
+        |res| res.effective_size(window),
+    );
     if size.0 == 0 || size.1 == 0 {
         // A minimised window drives no movie: the floaty layer waits with it (floaty.rs stops at `floaty_ready`)
         // rather than gathering every frame's lists for the movie to take all at once when the window comes back (#617).
@@ -184,11 +190,15 @@ fn drive_movies(
     let dt = delta.min(GUI_FRAME_STEP_LIMIT);
     // The pointer: the window's, or what the remote control set (a test with no window to point at), in the interface's
     // rectangle (`MouseToViewport` 0x00510850); outside it, or with the pointer out of the window, there is none.
-    let raw_pointer = world.resource::<GuiInput>().cursor.or_else(|| {
-        window
-            .physical_cursor_position()
-            .map(|c| (f64::from(c.x), f64::from(c.y)))
-    });
+    let raw_pointer = world
+        .resource::<GuiInput>()
+        .cursor
+        .or_else(|| {
+            window
+                .physical_cursor_position()
+                .map(|c| (f64::from(c.x), f64::from(c.y)))
+        })
+        .map(|pos| render_res.map_or(pos, |res| res.window_to_render_pos(window, pos)));
     let viewport = Viewport {
         enabled: true,
         left: view_x as i32,

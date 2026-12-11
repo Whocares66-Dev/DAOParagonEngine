@@ -379,8 +379,12 @@ fn update(
     };
     let size = size.as_vec2();
     // Without a window the viewport is the back buffer.
+    let render_res = world
+        .get_resource::<crate::render::render_scale::RenderResolution>()
+        .copied();
     let back_buffer = windows.single().map_or(size, |w| {
-        Vec2::new(w.physical_width() as f32, w.physical_height() as f32)
+        let (bw, bh) = render_res.map_or_else(|| (w.physical_width(), w.physical_height()), |r| r.effective_size(w));
+        Vec2::new(bw as f32, bh as f32)
     });
     let level = roots
         .single()

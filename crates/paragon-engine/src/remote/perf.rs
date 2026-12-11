@@ -59,6 +59,20 @@ pub(super) fn perf(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
     let by_total: Vec<Value> = spans.iter().take(top).map(to_json).collect();
 
     let mut out = Map::new();
+    if let Ok(window) = world
+        .query_filtered::<&Window, With<bevy::window::PrimaryWindow>>()
+        .single(world)
+    {
+        let win = (window.physical_width(), window.physical_height());
+        let render_res = world
+            .get_resource::<crate::render::render_scale::RenderResolution>()
+            .copied();
+        let eff = render_res.map_or(win, |r| r.effective_size(window));
+        let sel = render_res.map_or(UVec2::ZERO, |r| r.selected());
+        out.insert("windowPhysicalSize".into(), json!([win.0, win.1]));
+        out.insert("renderSize".into(), json!([eff.0, eff.1]));
+        out.insert("selectedResolution".into(), json!([sel.x, sel.y]));
+    }
     out.insert("windowMs".into(), json!((window.as_secs_f64() * 1000.0).round()));
     out.insert("spanCount".into(), json!(spans.len()));
     out.insert("diagnostics".into(), Value::Object(diagnostics));

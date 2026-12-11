@@ -23,6 +23,7 @@ pub mod occlusion;
 pub mod pillarbox;
 pub(crate) mod pre_render;
 pub mod render_path;
+pub mod render_scale;
 pub mod screenshot;
 #[cfg(test)]
 mod shader_validation;
@@ -79,6 +80,7 @@ pub struct CoreRenderPlugin;
 impl Plugin for CoreRenderPlugin {
     fn build(&self, app: &mut App) {
         pre_render::register(app);
+        render_scale::register(app);
         frame::register(app);
         vignette::register(app);
         pillarbox::register(app);

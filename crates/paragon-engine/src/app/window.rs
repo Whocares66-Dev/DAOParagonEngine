@@ -10,6 +10,9 @@ pub(super) fn add_window_systems(
 ) {
     app.insert_resource(Platform::from_options(options))
         .insert_resource(StartupWindowSize(startup_size))
+        .insert_resource(crate::render::render_scale::RenderResolution::with_selected(
+            startup_size,
+        ))
         .add_systems(First, ((on_window_message, pump_messages).chain(), on_activate_app))
         .add_systems(
             Update,

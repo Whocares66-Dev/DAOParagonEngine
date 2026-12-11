@@ -195,6 +195,7 @@ fn spawn_overlay(
         .spawn((
             StatsOverlayCamera,
             Camera2d,
+            bevy::render::view::Msaa::Off,
             Camera {
                 order: OVERLAY_CAMERA_ORDER,
                 clear_color: ClearColorConfig::None,

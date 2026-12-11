@@ -25,6 +25,7 @@ pub(super) fn setup_text(mut commands: Commands) {
     // blends over the frame.
     commands.spawn((
         Camera2d,
+        bevy::render::view::Msaa::Off,
         Camera {
             order: 1,
             clear_color: ClearColorConfig::Custom(Color::NONE),

@@ -157,6 +157,7 @@ pub struct ApplyFrame<'w, 's> {
     shadows: ResMut<'w, crate::render::shadow::Quality>,
     windows: Query<'w, 's, &'static mut Window, With<bevy::window::PrimaryWindow>>,
     monitors: Query<'w, 's, &'static bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
+    render_resolution: Option<ResMut<'w, crate::render::render_scale::RenderResolution>>,
 }
 
 /// What the options tell the rules ([`apply`]): the difficulty, an OK's OPTIONS_CHANGED, the gore and the loot's
@@ -264,6 +265,7 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
         mut shadows,
         mut windows,
         monitors,
+        mut render_resolution,
     } = frame;
     let mut t = tree.lock();
     if !t.options.loaded() {
@@ -312,6 +314,11 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
         && let Ok(monitor) = monitors.single()
         && let Some(change) = t.options.take_display_change()
     {
+        if let DisplayChange::Mode(mode) = change
+            && let Some(res) = render_resolution.as_deref_mut()
+        {
+            res.set_selected(UVec2::new(mode.width, mode.height));
+        }
         apply_display_change(&mut primary, change, t.options.vsync(), monitor);
     }
     // The sun's shadow maps' flag and level, from the changed options (`ApplyChangedOptions` 0x005E1370:

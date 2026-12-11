@@ -402,6 +402,7 @@ impl Movies {
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "Bevy system parameters")]
 pub(super) fn spawn_nodes(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
@@ -410,10 +411,14 @@ pub(super) fn spawn_nodes(
     shared: Res<crate::ui::gui::Shared>,
     scaleform: Option<Res<paragon_plugin::gui::ModScaleform>>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    render_resolution: Option<Res<crate::render::render_scale::RenderResolution>>,
 ) {
-    let size = windows
-        .single()
-        .map_or((1024, 768), |w| (w.physical_width(), w.physical_height()));
+    let size = windows.single().map_or((1024, 768), |w| {
+        render_resolution.as_deref().map_or_else(
+            || (w.physical_width(), w.physical_height()),
+            |res| res.effective_size(w),
+        )
+    });
     commands.init_resource::<InterfaceFrame>();
     let mut entries: Vec<(String, Option<paragon_plugin::gui::ModMovieSpec>)> =
         names.0.iter().cloned().map(|n| (n, None)).collect();
@@ -495,6 +500,7 @@ pub(super) fn sync_mod_movies(
     frame: Res<InterfaceFrame>,
     scaleform: Option<Res<paragon_plugin::gui::ModScaleform>>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    render_resolution: Option<Res<crate::render::render_scale::RenderResolution>>,
     mut seen_revision: Local<Option<u64>>,
 ) {
     let Some(sf) = scaleform else {
@@ -509,9 +515,12 @@ pub(super) fn sync_mod_movies(
     if specs.is_empty() {
         return;
     }
-    let size = windows
-        .single()
-        .map_or((1024, 768), |w| (w.physical_width(), w.physical_height()));
+    let size = windows.single().map_or((1024, 768), |w| {
+        render_resolution.as_deref().map_or_else(
+            || (w.physical_width(), w.physical_height()),
+            |res| res.effective_size(w),
+        )
+    });
     let placeholder = movies.placeholder(&mut images);
     let mut frames_resized = false;
     for spec in specs {

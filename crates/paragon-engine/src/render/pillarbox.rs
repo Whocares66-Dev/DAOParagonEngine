@@ -59,12 +59,17 @@ impl std::ops::DerefMut for Pillarbox {
 fn follow_modes(
     mode: Res<State<paragon_core::gui::GameMode>>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    render_resolution: Option<Res<crate::render::render_scale::RenderResolution>>,
     mut cameras: Query<&mut Camera, With<PathCamera>>,
     mut pillarbox: ResMut<Pillarbox>,
 ) {
     let Ok(window) = windows.single() else { return };
     let in_mode = matches!(*mode.get(), GameMode::Dialog | GameMode::Cutscene);
-    pillarbox.step(in_mode, (window.physical_width(), window.physical_height()));
+    let size = render_resolution.as_deref().map_or_else(
+        || (window.physical_width(), window.physical_height()),
+        |res| res.effective_size(window),
+    );
+    pillarbox.step(in_mode, size);
     let wanted = pillarbox
         .camera
         .map(|r| (UVec2::new(r.x, 0), UVec2::new(r.width, r.height)));

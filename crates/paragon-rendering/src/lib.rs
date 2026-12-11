@@ -11,6 +11,7 @@ pub mod lights;
 pub mod material_instance;
 pub mod model_node;
 pub mod remote_material;
+pub mod render_scale;
 pub mod scene_camera;
 pub mod scene_object;
 pub mod shadow_maps;

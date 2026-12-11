@@ -79,6 +79,7 @@ pub(super) fn over_frame(
     shared: Res<Shared>,
     views: Query<&Camera, With<crate::render::frame::GameFrameEffects>>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    render_resolution: Option<Res<crate::render::render_scale::RenderResolution>>,
     load: Option<ResMut<crate::ui::loadscreen::LoadScreen>>,
     pillarbox: Res<crate::render::pillarbox::Pillarbox>,
     mut frame: ResMut<InterfaceFrame>,
@@ -90,7 +91,10 @@ pub(super) fn over_frame(
         return;
     };
     let Ok(window) = windows.single() else { return };
-    let size = (window.physical_width(), window.physical_height());
+    let size = render_resolution.as_deref().map_or_else(
+        || (window.physical_width(), window.physical_height()),
+        |res| res.effective_size(window),
+    );
     let on = views.iter().any(|camera| camera.is_active);
     let blank = load.as_ref().is_some_and(|l| l.world_hidden());
     if let Some(mut load) = load
