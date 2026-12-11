@@ -23,10 +23,11 @@ use paragon_plugin::paragon_gui::options_movie::{self, KeySection, Section, Tab}
 const PARAGON_INI_FILE: &str = "paragon.ini";
 
 /// Built-in Paragon option `mod_id`s mapped to their canonical `[Section]` headers in `paragon.ini`.
-const BUILTIN_PARAGON_SECTIONS: [(&str, &str); 4] = [
+const BUILTIN_PARAGON_SECTIONS: &[(&str, &str)] = &[
     (crate::mods::gameplay_options::GAMEPLAY_MOD_ID, "Gameplay"),
     (crate::render::enhancements::GRAPHICS_MOD_ID, "Graphics"),
     (crate::ui::stats_overlay::DEBUG_MOD_ID, "Debug"),
+    #[cfg(feature = "gui")]
     (crate::ui::ui_scale::UI_MOD_ID, "UI"),
 ];
 
@@ -89,7 +90,7 @@ fn mod_ini_path(mod_id: &str, options_file: Option<&Path>) -> Option<PathBuf> {
 }
 
 fn serialize_paragon_ini(registry: &ModOptionsRegistry, existing_ini: Option<&str>) -> Option<String> {
-    let mut out = registry.serialize_ini_sections(&BUILTIN_PARAGON_SECTIONS)?;
+    let mut out = registry.serialize_ini_sections(BUILTIN_PARAGON_SECTIONS)?;
     let Some(existing) = existing_ini else {
         return Some(out);
     };
@@ -457,7 +458,7 @@ mod tests {
         app.update();
 
         assert!(dir.paragon_ini().is_file(), "paragon.ini must sit beside options.ini");
-        for &(mod_id, _) in &BUILTIN_PARAGON_SECTIONS {
+        for &(mod_id, _) in BUILTIN_PARAGON_SECTIONS {
             assert!(
                 !dir.mod_ini(mod_id).exists(),
                 "built-in section {mod_id} must never write mods/{mod_id}.ini"

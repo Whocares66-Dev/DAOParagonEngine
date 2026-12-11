@@ -24,6 +24,7 @@ use std::sync::Arc;
 use viewer::spawn_camera;
 
 pub use window::{Platform, create_main_window};
+#[cfg(feature = "gui")]
 pub(crate) use window::{listed_modes, set_device_window};
 
 /// The game's app: the start's files read (a save asked for, the install, the area, the materials, the talk tables,
