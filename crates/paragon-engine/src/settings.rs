@@ -20,6 +20,7 @@ pub struct Settings {
     pub(crate) sound_off: bool,
     pub(crate) no_character: bool,
     pub(crate) no_ground: bool,
+    pub(crate) no_mods: bool,
     pub(crate) load_sync: bool,
 }
 
@@ -237,6 +238,12 @@ impl Settings {
             sound_off: text("PARAGON_SOUND").as_deref() == Some("off"),
             no_character: present("PARAGON_NO_CHARACTER"),
             no_ground: present("PARAGON_NO_GROUND"),
+            no_mods: lookup("PARAGON_NO_MODS").is_some_and(|raw| {
+                !matches!(
+                    raw.to_string_lossy().trim().to_ascii_lowercase().as_str(),
+                    "0" | "false" | "off"
+                )
+            }),
             load_sync: present("PARAGON_LOAD_SYNC"),
         }
     }
