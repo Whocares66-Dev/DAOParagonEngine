@@ -119,6 +119,7 @@ pub(super) fn appearance_sliders(
     tree.written
         .retain(|path, _| !path.starts_with("GUICharGen.AppearanceSliders."));
     state.head_made = None;
+    state.last_head_error = None;
 }
 
 /// The head the appearance sliders make, made again when the movie moves one (GUIPaperdoll's setters queue
@@ -147,6 +148,21 @@ pub(super) fn make_appearance_head(
     install: &paragon_assets::Index,
     talks: &Talks,
     morphs: &mut crate::creature::character::HeroMorphs,
+) {
+    make_appearance_head_with(state, looks, t, install, talks, morphs, crate::ui::appearance::compose);
+}
+
+fn make_appearance_head_with(
+    state: &mut CharGenState,
+    looks: Looks,
+    t: &mut Tree,
+    install: &paragon_assets::Index,
+    talks: &Talks,
+    morphs: &mut crate::creature::character::HeroMorphs,
+    compose_head: impl FnOnce(
+        &paragon_assets::Index,
+        &crate::ui::appearance::HeadOf<'_>,
+    ) -> Result<(paragon_assets::Morph, Vec<u8>), String>,
 ) {
     if t.front_end != 1 || looks.race == 0 || t.appearance.sliders.is_empty() {
         return;
@@ -182,10 +198,21 @@ pub(super) fn make_appearance_head(
         moved: &key.1,
     };
     let beard = crate::ui::appearance::head_bearded(&head);
-    match crate::ui::appearance::compose(install, &head) {
-        Ok(morph) => morphs.make_head(Some(morph)),
-        Err(e) => warn!("character creation: the head: {e}"),
-    }
+    let morph = match compose_head(install, &head) {
+        Ok(morph) => {
+            state.last_head_error = None;
+            morph
+        }
+        Err(e) => {
+            let failed = (key, e);
+            if state.last_head_error.as_ref() != Some(&failed) {
+                warn!("character creation: the head: {}", failed.1);
+                state.last_head_error = Some(failed);
+            }
+            return;
+        }
+    };
+    morphs.make_head(Some(morph));
     t.appearance.beard = beard;
     // A beard sets the mouth's, the cheeks', the chin's and the jaw's sliders to 0 in the editor (0x00809980's
     // setters), which the movie is shown (seen in the game: they stay 0 when the beard is taken off again). The build's
@@ -312,4 +339,114 @@ pub(super) fn appearance_message(
         _ => return false,
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::gui::panels::appearance::Slider;
+
+    fn empty_mop_preset() -> Vec<u8> {
+        let mut out = Vec::with_capacity(44);
+        out.extend_from_slice(b"GFF V4.0PC  MOP V0.1");
+        out.extend_from_slice(&1u32.to_le_bytes()); // 1 template
+        out.extend_from_slice(&44u32.to_le_bytes()); // data offset
+        out.extend_from_slice(b"MOP ");
+        out.extend_from_slice(&0u32.to_le_bytes()); // field count
+        out.extend_from_slice(&u32::MAX.to_le_bytes()); // field offset
+        out.extend_from_slice(&0u32.to_le_bytes()); // struct size
+        out
+    }
+
+    #[test]
+    fn failed_head_compose_does_not_record_head_made_and_retries_without_moving_slider() {
+        let dir = std::env::temp_dir().join(format!("paragon_chargen_head_retry_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = paragon_assets::Index::build(&dir, None, None).expect("empty index");
+        let talks = Talks::default();
+        let looks = Looks {
+            race: 3,
+            gender: 1,
+            background: 1,
+        };
+        let mut tree = Tree {
+            front_end: 1,
+            ..Tree::default()
+        };
+        tree.appearance.sliders.push(Slider {
+            id: 0x05,
+            group: 1,
+            name: "Eye Size".to_owned(),
+            stored: 0.0,
+            value: 0.0,
+            min: -1.0,
+            max: 1.0,
+            integral: false,
+        });
+        let mut state = CharGenState {
+            morph_config: Some(paragon_assets::MorphConfig::load(b"<morph_config/>")),
+            preset: empty_mop_preset(),
+            ..CharGenState::default()
+        };
+        let mut morphs = crate::creature::character::HeroMorphs::default();
+
+        let fake_compose = |install: &paragon_assets::Index, head: &crate::ui::appearance::HeadOf<'_>| {
+            let morph = paragon_assets::Morph::compose(install, head.preset).map_err(|e| e.to_string())?;
+            Ok((morph, vec![1, 2, 3]))
+        };
+
+        // 1. Initial compose succeeds and records `head_made`.
+        make_appearance_head_with(
+            &mut state,
+            looks,
+            &mut tree,
+            &install,
+            &talks,
+            &mut morphs,
+            fake_compose,
+        );
+        let first_head = morphs.made_head().expect("initial head composed");
+        assert_eq!(state.head_made, Some((0.0, Vec::new())));
+
+        // 2. Move a slider while the preset data is unreadable: compose fails, keeps previous head, and does NOT
+        //    record the new slider key in `head_made`.
+        tree.written
+            .insert("GUICharGen.AppearanceSliders.0.Value".to_owned(), "0.5".to_owned());
+        state.preset = b"not a valid mop preset".to_vec();
+        make_appearance_head_with(
+            &mut state,
+            looks,
+            &mut tree,
+            &install,
+            &talks,
+            &mut morphs,
+            fake_compose,
+        );
+        assert_eq!(morphs.made_head().as_deref(), Some(first_head.as_str()));
+        assert_eq!(state.head_made, Some((0.0, Vec::new())));
+
+        // 3. Preset becomes readable again: retrying WITHOUT moving any slider succeeds and updates the head.
+        state.preset = empty_mop_preset();
+        make_appearance_head_with(
+            &mut state,
+            looks,
+            &mut tree,
+            &install,
+            &talks,
+            &mut morphs,
+            fake_compose,
+        );
+        let second_head = morphs.made_head().expect("retried head composed");
+        assert_ne!(second_head, first_head);
+        assert_eq!(state.head_made, Some((0.0, vec![(0x05, 0.5)])));
+        assert!(state.last_head_error.is_none());
+
+        // 4. Also verify real `make_appearance_head` fails cleanly without recording `head_made` when `HEAD_FILE_BASE` is missing.
+        state.head_made = None;
+        make_appearance_head(&mut state, looks, &mut tree, &install, &talks, &mut morphs);
+        assert_eq!(state.head_made, None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -28,8 +28,8 @@ mod tests;
 
 pub use placeable::{cooked_mesh_of, local_pose_of, mask_of, mask_of_struct, shapes_of, shapes_of_with_model};
 pub use query::{
-    creature_capsule, overlaps_placeable, overlaps_shape, overlaps_sphere, overlaps_static, picked_centre, sphere_at,
-    sweep_all_placeable, sweep_all_static, sweep_shape, swept_capsule,
+    creature_capsule, overlaps_mesh, overlaps_placeable, overlaps_shape, overlaps_sphere, overlaps_static,
+    picked_centre, sphere_at, sweep_all_placeable, sweep_all_static, sweep_mesh, sweep_shape, swept_capsule,
 };
 pub use static_physics::static_physics_of;
 

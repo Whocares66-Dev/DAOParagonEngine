@@ -49,13 +49,9 @@
 //! None of them is a requirement until it is settled; the tests each names state Paragon's side of it as the code
 //! has it today, and are the ones its settling may change.
 //!
-//! 1. An instant effect of a type naming its visual row in its engine arguments (a scripted type, a paralysis, an area
-//!    of effect, the death): the exe makes the visual at the apply (`StartEffectVisual` 0x0079FC10) and, unless its
-//!    tree is an impact alone, takes it away at the effect's first update (`FitDurationToVisual` 0x0079FA70, from
-//!    0x0079FBDC); Paragon tells the host of none (`visuals::make_named`). Tests: visuals::
-//!    a_visual_effects_first_update_fits_its_duration_to_its_visual (the row "an instant scripted one is started and
-//!    goes"), visuals::an_effect_that_cannot_show_its_row_has_it_cleared (the rows "an instant scripted effect far
-//!    off", "an instant paralysis far off").
+//! 1. (Settled: instant effects naming a visual row in their engine arguments now emit their visual at apply via
+//!    `visuals::make_named`, and at their first update `FitDurationToVisual` 0x0079FBDC stops non-impact-only visuals
+//!    while allowing impact-only visuals to play out.)
 //! 2. A visual whose handle the visual effects manager no longer finds is made again by `IsVisualUnstarted` 0x0079F330
 //!    (0x0079F369); Paragon's host keeps every picture it is told to show, so the branch is not ported. Tests: none
 //!    states it; suspension::effects_applied_again_show_their_stopped_visuals (the row "a scripted type's still made,

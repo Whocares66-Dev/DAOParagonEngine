@@ -15,6 +15,21 @@ use paragon_core::ai::pathfinding::{area_grids::AreaGrids, grid::WalkGrid};
 #[derive(Component)]
 pub(crate) struct Overlay;
 
+/// The `AreaGrids` revision from which an [`Overlay`] entity's mesh was last built.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct OverlayMeshRevision(u64);
+
+fn overlay_material(materials: &mut Assets<StandardMaterial>) -> Handle<StandardMaterial> {
+    materials.add(StandardMaterial {
+        base_color: Color::srgba(0.2, 0.9, 0.3, 0.35),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    })
+}
+
 /// The clicked ends and the path between them, in the level's space.
 #[derive(Resource, Default)]
 pub struct Route {
@@ -26,20 +41,19 @@ fn bevy_space(p: Vec3) -> Vec3 {
     crate::coords::to_bevy(p)
 }
 
-/// A walk grid, its debug overlay mesh, and static collision scene parsed off the main thread during background load
-/// preparation.
+/// A walk grid and static collision scene parsed off the main thread during background load preparation.
 pub(crate) struct PreparedWalkGrid {
     pub(crate) level: String,
     pub(crate) ground: Option<crate::movement::ground::Ground>,
-    pub(crate) grid: Result<(WalkGrid, Mesh), String>,
+    pub(crate) grid: Result<WalkGrid, String>,
 }
 
 /// Holds a background-parsed walk grid until the load swap installs it into ECS.
 #[derive(Resource, Default)]
 pub(crate) struct PreparsedWalkGrid(pub(crate) Option<PreparedWalkGrid>);
 
-/// Pure I/O and CPU parse of `<level>.arl` (walk grid, overlay mesh, and static collision / room graph), safe to run
-/// on the task pool.
+/// Pure I/O and CPU parse of `<level>.arl` (walk grid and static collision / room graph), safe to run on the task
+/// pool. The debug overlay mesh is constructed lazily only when the overlay is enabled.
 pub(crate) fn prepare_grid(
     install: &std::sync::Arc<paragon_assets::Index>,
     level: &str,
@@ -53,10 +67,6 @@ pub(crate) fn prepare_grid(
     let grid = install
         .read(&format!("{level}.arl"))
         .and_then(|b| crate::movement::walkgrid::read(&b))
-        .map(|grid| {
-            let mesh = overlay_mesh(&grid);
-            (grid, mesh)
-        })
         .map_err(|e| e.to_string());
     PreparedWalkGrid {
         level: level.to_owned(),
@@ -114,13 +124,9 @@ pub fn read_grid(
             .0
             .read(&format!("{}.arl", level.0))
             .and_then(|b| crate::movement::walkgrid::read(&b))
-            .map(|grid| {
-                let mesh = overlay_mesh(&grid);
-                (grid, mesh)
-            })
             .map_err(|e| e.to_string()),
     });
-    let (grid, overlay) = match prepared.grid {
+    let grid = match prepared.grid {
         Ok(parsed) => parsed,
         Err(e) => {
             warn!("{}: no walk grid: {e}", level.0);
@@ -138,34 +144,34 @@ pub fn read_grid(
             .map(|l| (l.columns, l.rows, l.blocks.iter().map(Vec::len).sum::<usize>()))
             .collect::<Vec<_>>()
     );
-    let visibility = if settings.as_ref().is_some_and(|s| s.diagnostics.overlay) {
+    let show_overlay = settings.as_ref().is_some_and(|s| s.diagnostics.overlay);
+    let visibility = if show_overlay {
         Visibility::Visible
     } else {
         Visibility::Hidden
     };
-    let overlay_bundle = (
-        Name::new("walk grid overlay"),
-        Mesh3d(meshes.add(overlay)),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgba(0.2, 0.9, 0.3, 0.35),
-            alpha_mode: AlphaMode::Blend,
-            unlit: true,
-            double_sided: true,
-            cull_mode: None,
-            ..default()
-        })),
-        visibility,
-        Overlay,
-    );
-    if let Ok(level_root) = roots.single() {
+    let mut overlay_entity = if let Ok(level_root) = roots.single() {
         commands.spawn((
-            overlay_bundle,
+            Name::new("walk grid overlay"),
+            visibility,
+            Overlay,
             // Cancel `LevelRoot`'s `-FRAC_PI_2` X rotation because `overlay_mesh` writes vertices in Bevy space.
             Transform::from_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
             ChildOf(level_root),
-        ));
+        ))
     } else {
-        commands.spawn((overlay_bundle, Transform::default()));
+        commands.spawn((
+            Name::new("walk grid overlay"),
+            visibility,
+            Overlay,
+            Transform::default(),
+        ))
+    };
+    if show_overlay {
+        overlay_entity.insert((
+            Mesh3d(meshes.add(overlay_mesh(&grid))),
+            MeshMaterial3d(overlay_material(&mut materials)),
+        ));
     }
     // PARAGON_ROUTE="x1,y1,x2,y2": a route between two points of the level, found at the start, for
     // a look without clicking.
@@ -188,39 +194,97 @@ pub fn read_grid(
     commands.insert_resource(LevelGrid(Some(grid)));
 }
 
-/// The overlay's cells made again from the world's grid of the area shown whenever a stamp the grid's copies follow has
-/// changed it (a door opened or shut, a placeable put down or taken away, a trap detected): the overlay shows the grid
-/// as the searches read it. Read over the rules (the grids are the world's); the cells are given to the overlay by
-/// [`refresh_overlay`].
+/// The overlay's cells made again from the world's grid of the area shown whenever the overlay is visible and either
+/// has no mesh yet or a stamp the grid's copies follow has changed it (a door opened or shut, a placeable put down or
+/// taken away, a trap detected): the overlay shows the grid as the searches read it, without allocating or rebuilding
+/// mesh geometry while hidden.
 pub(super) fn overlay_cells(
     grids: Option<Res<AreaGrids>>,
+    level_grid: Option<Res<LevelGrid>>,
     shown: Option<Res<crate::world::level::ShownArea>>,
-    mut drawn: Local<Option<u64>>,
-) -> Option<Mesh> {
-    let grids = grids?;
-    let revision = grids.revision();
-    if *drawn == Some(revision) {
+    overlays: Query<(&Visibility, Option<&Mesh3d>, Option<&OverlayMeshRevision>), With<Overlay>>,
+) -> Option<(Mesh, Option<u64>)> {
+    let mut any_visible = false;
+    let mut any_missing_mesh = false;
+    for (vis, mesh, _) in &overlays {
+        if *vis != Visibility::Hidden {
+            any_visible = true;
+            if mesh.is_none() {
+                any_missing_mesh = true;
+            }
+        }
+    }
+    if !any_visible {
         return None;
     }
-    let grid = super::grid_for_area(&grids, shown.as_deref())?;
-    *drawn = Some(revision);
-    Some(overlay_mesh(grid))
+    if let Some(grids) = grids.as_deref()
+        && let Some(grid) = super::grid_for_area(grids, shown.as_deref())
+    {
+        let revision = grids.revision();
+        let needs_build = any_missing_mesh
+            || overlays
+                .iter()
+                .any(|(vis, _, rev)| *vis != Visibility::Hidden && rev.copied() != Some(OverlayMeshRevision(revision)));
+        if !needs_build {
+            return None;
+        }
+        return Some((overlay_mesh(grid), Some(revision)));
+    }
+    if any_missing_mesh && let Some(grid) = level_grid.as_deref().and_then(|lg| lg.0.as_ref()) {
+        return Some((overlay_mesh(grid), None));
+    }
+    None
 }
 
-/// The overlay's cells as [`overlay_cells`] made them again, given to each overlay.
+/// Applies the rebuilt overlay mesh to visible overlays and releases mesh assets from hidden overlays.
 pub(super) fn refresh_overlay(
-    In(cells): In<Option<Mesh>>,
-    overlay: Query<&Mesh3d, With<Overlay>>,
+    In(cells): In<Option<(Mesh, Option<u64>)>>,
+    mut commands: Commands,
+    overlay: Query<
+        (
+            Entity,
+            &Visibility,
+            Option<&Mesh3d>,
+            Option<&MeshMaterial3d<StandardMaterial>>,
+        ),
+        With<Overlay>,
+    >,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let Some(cells) = cells else { return };
-    let mut handles = overlay.iter().peekable();
-    while let Some(mesh) = handles.next() {
-        if handles.peek().is_none() {
-            _ = meshes.insert(&mesh.0, cells);
-            break;
+    for (entity, vis, mesh, _) in &overlay {
+        if *vis == Visibility::Hidden && mesh.is_some() {
+            commands
+                .entity(entity)
+                .remove::<(Mesh3d, MeshMaterial3d<StandardMaterial>, OverlayMeshRevision)>();
         }
-        _ = meshes.insert(&mesh.0, cells.clone());
+    }
+    let Some((cells, revision)) = cells else { return };
+    let mut cells = Some(cells);
+    let visible: Vec<_> = overlay
+        .iter()
+        .filter(|(_, vis, _, _)| **vis != Visibility::Hidden)
+        .collect();
+    let last = visible.len().saturating_sub(1);
+    for (idx, (entity, _, mesh, material)) in visible.into_iter().enumerate() {
+        let Some(next_mesh) = (if idx == last { cells.take() } else { cells.clone() }) else {
+            break;
+        };
+        if let Some(existing) = mesh {
+            _ = meshes.insert(&existing.0, next_mesh);
+        } else {
+            commands.entity(entity).insert(Mesh3d(meshes.add(next_mesh)));
+        }
+        if material.is_none() {
+            commands
+                .entity(entity)
+                .insert(MeshMaterial3d(overlay_material(&mut materials)));
+        }
+        if let Some(rev) = revision {
+            commands.entity(entity).insert(OverlayMeshRevision(rev));
+        } else {
+            commands.entity(entity).remove::<OverlayMeshRevision>();
+        }
     }
 }
 
@@ -374,5 +438,129 @@ pub(super) fn draw_route(route: Res<Route>, mut gizmos: Gizmos) {
             route.path.iter().map(|p| bevy_space(*p + lift)),
             Color::srgb(1.0, 0.6, 0.1),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::ai::pathfinding::grid::WalkGrid;
+    use paragon_core::ai::pathfinding::placeable_patch::WalkPatch;
+    use paragon_core::world::objects::walk_patch::PlaceableTypes;
+    use std::sync::Arc;
+
+    struct NoTypes;
+
+    impl PlaceableTypes for NoTypes {
+        fn walk_patches(&self, _: i32) -> Option<Arc<Vec<WalkPatch>>> {
+            None
+        }
+
+        fn removed_when_dead(&self, _: i32) -> bool {
+            false
+        }
+    }
+
+    fn tiny_grid(walkable: [bool; 4]) -> WalkGrid {
+        WalkGrid::new(paragon_core::ai::pathfinding::grid::Grid {
+            columns: 2,
+            rows: 2,
+            cell_size: 1.0,
+            cells: walkable.into_iter().map(|ok| if ok { 0 } else { 7 }).collect(),
+            heights: vec![0; 4],
+            sounds: vec![0; 4],
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn hidden_overlay_defers_mesh_creation_until_shown_and_releases_when_hidden() {
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.init_resource::<Assets<Mesh>>();
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.insert_resource(crate::world::level::ShownArea(Some(1)));
+        paragon_core::world::World::from_ecs_mut(app.world_mut()).set_walk_grid(
+            1,
+            tiny_grid([true, true, false, false]),
+            Arc::new(NoTypes),
+        );
+        app.add_systems(Update, (toggle_overlay, overlay_cells.pipe(refresh_overlay)).chain());
+
+        let entity = app.world_mut().spawn((Overlay, Visibility::Hidden)).id();
+
+        // While hidden, no mesh is created even as revisions change.
+        app.update();
+        assert!(app.world().entity(entity).get::<Mesh3d>().is_none());
+        assert_eq!(app.world().resource::<Assets<Mesh>>().len(), 0);
+
+        paragon_core::world::World::from_ecs_mut(app.world_mut()).set_walk_grid(
+            1,
+            tiny_grid([true, true, true, false]),
+            Arc::new(NoTypes),
+        );
+        app.update();
+        assert!(app.world().entity(entity).get::<Mesh3d>().is_none());
+        assert_eq!(app.world().resource::<Assets<Mesh>>().len(), 0);
+
+        // Ctrl+F3 turns the overlay on and lazily builds the mesh for the latest revision (3 walkable cells -> 12 verts).
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.press(KeyCode::ControlLeft);
+            keys.press(KeyCode::F3);
+        }
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+
+        assert_eq!(
+            *app.world().entity(entity).get::<Visibility>().unwrap(),
+            Visibility::Visible
+        );
+        let handle = app
+            .world()
+            .entity(entity)
+            .get::<Mesh3d>()
+            .expect("mesh built lazily")
+            .0
+            .clone();
+        assert_eq!(
+            app.world()
+                .resource::<Assets<Mesh>>()
+                .get(&handle)
+                .unwrap()
+                .count_vertices(),
+            12
+        );
+
+        // Revision change while visible updates the mesh (4 walkable cells -> 16 verts).
+        paragon_core::world::World::from_ecs_mut(app.world_mut()).set_walk_grid(
+            1,
+            tiny_grid([true, true, true, true]),
+            Arc::new(NoTypes),
+        );
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<Assets<Mesh>>()
+                .get(&handle)
+                .unwrap()
+                .count_vertices(),
+            16
+        );
+
+        // Ctrl+F3 again hides the overlay and releases its Mesh3d component.
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.press(KeyCode::ControlLeft);
+            keys.press(KeyCode::F3);
+        }
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        assert_eq!(
+            *app.world().entity(entity).get::<Visibility>().unwrap(),
+            Visibility::Hidden
+        );
+        assert!(app.world().entity(entity).get::<Mesh3d>().is_none());
     }
 }

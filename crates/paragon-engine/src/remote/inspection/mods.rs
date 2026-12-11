@@ -21,6 +21,9 @@ pub(in crate::remote) fn mods(In(params): In<Option<Value>>, world: &mut World) 
         .unwrap_or(false);
     if reload && let Some(install) = world.get_resource::<Install>() {
         install.0.reload_override_folders();
+        if let Some(cache) = world.get_resource::<crate::scripting::ScriptCache>() {
+            cache.clear();
+        }
         if let Some(sf) = world.get_resource::<ModScaleform>() {
             sf.bump_patch_generation();
         }
@@ -157,4 +160,88 @@ pub(in crate::remote) fn mods(In(params): In<Option<Value>>, world: &mut World) 
         "hooks": hooks,
         "override_folders": override_folders,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn ncs_returning(value: i32) -> Vec<u8> {
+        let mut out = Vec::with_capacity(21);
+        out.extend_from_slice(b"NCS V1.0B");
+        out.extend_from_slice(&21u32.to_be_bytes());
+        out.extend_from_slice(&[0x04, 0x03]); // CONST INT
+        out.extend_from_slice(&value.to_be_bytes());
+        out.extend_from_slice(&[0x20, 0x00]); // RETN
+        out
+    }
+
+    #[test]
+    fn reload_invalidates_both_successful_and_failed_script_cache_entries() {
+        let root = std::env::temp_dir().join(format!("paragon_mods_reload_scripts_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let overrides = root.join("mod_override");
+        std::fs::create_dir_all(&overrides).unwrap();
+        std::fs::write(overrides.join("existing_script.ncs"), ncs_returning(11)).unwrap();
+
+        let index = Arc::new(paragon_assets::Index::build(&root, None, None).expect("empty index"));
+        assert_eq!(index.add_override_folder("test_mod", &overrides), 1);
+
+        let mut world = World::new();
+        paragon_core::world::World::install(&mut world);
+        let cache = crate::scripting::ScriptCache::default();
+        world.insert_resource(Install(Arc::clone(&index)));
+        world.insert_resource(cache.clone());
+
+        let caller = paragon_core::world::World::from_ecs(&world).module();
+
+        // Populate cache with one hit (value 11) and one miss (`added_later` absent).
+        let first = crate::scripting::run_now_in(
+            paragon_core::world::World::from_ecs_mut(&mut world),
+            &index,
+            &cache,
+            None,
+            "existing_script",
+            caller,
+        );
+        assert_eq!(first, Ok(Some(11)));
+        let missing = crate::scripting::run_now_in(
+            paragon_core::world::World::from_ecs_mut(&mut world),
+            &index,
+            &cache,
+            None,
+            "added_later",
+            caller,
+        );
+        assert!(missing.is_err());
+
+        // Replace existing script and add the previously missing script on disk, then trigger reload.
+        std::fs::write(overrides.join("existing_script.ncs"), ncs_returning(42)).unwrap();
+        std::fs::write(overrides.join("added_later.ncs"), ncs_returning(99)).unwrap();
+
+        let reply = mods(In(Some(json!({ "reload": true }))), &mut world).expect("reload ok");
+        assert_eq!(reply["reloaded"], true);
+
+        let updated = crate::scripting::run_now_in(
+            paragon_core::world::World::from_ecs_mut(&mut world),
+            &index,
+            &cache,
+            None,
+            "existing_script",
+            caller,
+        );
+        assert_eq!(updated, Ok(Some(42)));
+        let now_present = crate::scripting::run_now_in(
+            paragon_core::world::World::from_ecs_mut(&mut world),
+            &index,
+            &cache,
+            None,
+            "added_later",
+            caller,
+        );
+        assert_eq!(now_present, Ok(Some(99)));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -18,6 +18,14 @@ pub struct ScriptCache(pub(super) Arc<CachedScripts>);
 
 type CachedScripts = std::sync::Mutex<HashMap<String, Option<Arc<paragon_core::scripting::machine::Script>>>>;
 
+impl ScriptCache {
+    /// Clears all cached script lookups (both decoded bytecode and cached misses) so later lookups re-read
+    /// from the asset index after override reloads or index replacement.
+    pub fn clear(&self) {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+    }
+}
+
 #[cfg(test)]
 impl ScriptCache {
     /// A cache holding `script` under its name, as a read from the install leaves one: for a test that gives a creature
@@ -68,8 +76,12 @@ pub(super) fn ensure_script_host(
     let (Some(install), Some(cache), Some(mut delivery)) = (install, cache, delivery) else {
         return;
     };
-    if delivery.host.is_some() && *with_talks == talks.is_some() {
+    let install_changed = delivery.host.is_some() && install.is_changed();
+    if delivery.host.is_some() && *with_talks == talks.is_some() && !install_changed {
         return;
+    }
+    if install_changed {
+        cache.clear();
     }
     *with_talks = talks.is_some();
     let host = super::InstallHost {

@@ -232,12 +232,13 @@ fn play_sound_set_request(
             .entity(creature)
             .and_then(|e| r.creatures.get(e).ok())
             .and_then(|entity| Some((entity, crate::transforms::world_transform(&r.transforms, entity)?)));
-        // The creature's model's voice (0x006B579D, `IsVoicePlaying` 0x00A5C9E0): none tested where
-        // it has no model in the scene. A forced line replaces the slot's voice, as a new one
-        // always does.
+        // The creature's model's voice (0x006B579D, `IsVoicePlaying` 0x00A5C9E0): checks all active voices owned by
+        // this speaker across cries, ambient barks, and dialogue.
         let voice_playing = found.is_some_and(|(entity, _)| {
             let creature_voice = crate::audio::VoiceSlot::Bark(entity);
-            r.barking.iter().any(|s| s.0 == creature_voice)
+            r.barking
+                .iter()
+                .any(|(s, speaker)| s.0 == creature_voice || speaker == Some(&crate::audio::VoiceSpeaker(creature)))
         });
         let forced = paragon_core::audio::sound_set::for_script_play_sound_set_gate(
             entry,
@@ -302,6 +303,12 @@ fn play_sound_set_request(
     if voice.stop_previous {
         output.cancel_fade.write(crate::audio::CancelFadeOut(creature_voice));
         output.hush.write(crate::audio::Hush(creature_voice));
+        for (active_slot, active_speaker) in &r.barking {
+            if active_slot.0 != creature_voice && active_speaker == Some(&crate::audio::VoiceSpeaker(creature)) {
+                output.cancel_fade.write(crate::audio::CancelFadeOut(active_slot.0));
+                output.hush.write(crate::audio::Hush(active_slot.0));
+            }
+        }
     }
     // A line of its own event of the ambient voice categories is refused while `sound_settings` row
     // 1's limit play (`Resolve` 0x005BA530 at 0x005BA66C; DAOLib AUDIO.md Q10); a line played
@@ -356,8 +363,19 @@ fn play_sound_set_request(
             &[],
             "sound set",
         );
-        for id in ids {
+        for &id in &ids {
             output.mixer.set_reverb_preset_name(id, &voice.reverb); // PlayVoice's SetReverbPresetName, 0x00A5DB7A
+        }
+        if !ids.is_empty() {
+            output.commands.spawn((
+                crate::audio::Speaking(creature_voice),
+                crate::audio::VoiceSpeaker(creature),
+                crate::audio::MixerVoice {
+                    voices: ids,
+                    speaker: Some(creature),
+                    at_listener: false,
+                },
+            ));
         }
     } else {
         debug!("sound set: object {creature} entry {entry}: no voice for {set} {strref}");
@@ -367,6 +385,7 @@ fn play_sound_set_request(
 /// Resources, component writes and messages produced by script sound requests.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct RequestOutput<'w, 's> {
+    commands: Commands<'w, 's>,
     mixer: ResMut<'w, Mixer>,
     ambience: ResMut<'w, crate::audio::ambience::Ambience>,
     random: ResMut<'w, paragon_core::random::Randoms>,
@@ -396,6 +415,13 @@ pub(super) struct RequestReads<'w, 's> {
     objects: crate::scripting::ObjectDrawings<'w, 's>,
     #[cfg(feature = "gui")]
     stage: Query<'w, 's, (&'static crate::ui::picker_stage::PickerClone, Entity)>,
-    barking: Query<'w, 's, &'static crate::audio::Speaking>,
+    barking: Query<
+        'w,
+        's,
+        (
+            &'static crate::audio::Speaking,
+            Option<&'static crate::audio::VoiceSpeaker>,
+        ),
+    >,
     interface: Res<'w, InterfaceSounds>,
 }

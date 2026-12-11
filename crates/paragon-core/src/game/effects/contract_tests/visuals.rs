@@ -391,6 +391,48 @@ fn an_effect_naming_a_row_in_its_engine_arguments_shows_it() {
     }
 }
 
+/// When an instant effect naming a visual row in its engine arguments is applied to a near holder, the effects
+/// manager shall emit `Order::Show` for that row; at its first update, an impact-only visual plays out (no stop
+/// order), whereas a lasting/non-impact-only visual is stopped so it does not outlive the dropped instant effect.
+/// [StartEffectVisual 0x0079FC10; FitDurationToVisual 0x0079FA70 at 0x0079FBDC]
+#[test]
+fn an_instant_named_visual_effect_shows_its_visual_and_stops_non_impact_on_first_update() {
+    for (name, kind) in [
+        ("instant scripted effect", SCRIPTED_TYPE),
+        ("instant paralysis", TYPE_PARALYZE),
+    ] {
+        // Impact-only visual: emitted at apply and allowed to play out when the instant effect drops.
+        let impact = Files(impact_alone());
+        let (mut w, c) = standing(Stands::Near, "");
+        hand(&mut w, Some(&impact), c, naming(kind, INSTANT, ROW));
+        assert_eq!(told(&w), Told::Keep(ROW), "{name}: impact-only shown at apply");
+        assert!(added(&w, c).visual.is_made(), "{name}: visual marked made");
+        w.visuals_mut().forget_shown();
+
+        update(&mut w, Some(&impact), c);
+        assert_eq!(after(&w, c), Dropped, "{name}: instant effect drops at first update");
+        assert!(
+            w.visuals().stops().is_empty(),
+            "{name}: impact-only visual plays out without a stop order"
+        );
+
+        // Lasting visual (has duration clip): emitted at apply and stopped on first update so it does not leak.
+        let lasting_files = Files(lasting());
+        let (mut w, c) = standing(Stands::Near, "");
+        hand(&mut w, Some(&lasting_files), c, naming(kind, INSTANT, ROW));
+        assert_eq!(told(&w), Told::Keep(ROW), "{name}: lasting shown at apply");
+        w.visuals_mut().forget_shown();
+
+        update(&mut w, Some(&lasting_files), c);
+        assert_eq!(after(&w, c), Dropped, "{name}: instant effect drops at first update");
+        assert_eq!(
+            w.visuals().stops(),
+            [(c, ID, false)],
+            "{name}: non-impact-only visual is stopped at first update"
+        );
+    }
+}
+
 /// If an effect of a scripted type or a paralysis cannot show the row it names, then the effects manager shall
 /// immediately write its engine integer 2 as 0. [StartEffectVisual 0x0079FC10: 0x0079FC4B, 0x0079FC55, 0x0079FC67,
 /// 0x0079FCD5; the rows: no row above 0, refused by its APPLY_EFFECT, instant on a holder drawn above level 2]

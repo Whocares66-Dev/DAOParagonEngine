@@ -32,12 +32,14 @@ pub enum TableKind {
 }
 
 impl Strings {
-    /// Reads the tables in load order (`CTlkTable::LoadTables` 0x004E5A80, before any [`Self::set_gender`] call).
-    pub fn load(index: &Index) -> Result<Self> {
+    /// Reads all readable talk tables in load order (`CTlkTable::LoadTables` 0x004E5A80, before any
+    /// [`Self::set_gender`] call), preserving every table that loaded cleanly alongside any I/O read errors
+    /// encountered on individual tables (each preserving the failed path and detail).
+    pub fn load_with_errors(index: &Index) -> (Self, Vec<Error>) {
         let _phase = profile::phase("Strings::load");
         let language = index.language();
         let mut tables = talk_tables::TalkTables::new();
-        let mut read_error = None;
+        let mut errors = Vec::new();
         for stem in index.talk_table_stems() {
             tables.load_tables(
                 &stem,
@@ -46,19 +48,23 @@ impl Strings {
                 |name| match index.read_text_copy(name) {
                     Ok(bytes) => tlk::Table::parse(bytes).ok().map(Arc::new),
                     Err(err) if err.is_read_error() => {
-                        if read_error.is_none() {
-                            read_error = Some(err);
-                        }
+                        errors.push(err);
                         None
                     }
                     Err(_) => None,
                 },
             );
-            if let Some(err) = read_error {
-                return Err(err);
-            }
         }
-        Ok(Self { tables })
+        (Self { tables }, errors)
+    }
+
+    /// Reads the tables in load order (`CTlkTable::LoadTables` 0x004E5A80, before any [`Self::set_gender`] call).
+    pub fn load(index: &Index) -> Result<Self> {
+        let (strings, errors) = Self::load_with_errors(index);
+        if let Some(err) = errors.into_iter().next() {
+            return Err(err);
+        }
+        Ok(strings)
     }
 
     /// Wraps an already-loaded [`talk_tables::TalkTables`].

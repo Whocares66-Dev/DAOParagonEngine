@@ -37,7 +37,7 @@
 //! peeled off before the next frame's look-at, then put on again after it, so a bone nothing animates (the jaw, the
 //! lips) does not gather it up.
 
-use crate::audio::{CancelFadeOut, Hush, RestartVoice, Speak, Speaking, StartVoice, VoiceSlot};
+use crate::audio::{CancelFadeOut, Hush, RestartVoice, Speak, Speaking, StartVoice, VoiceSlot, VoiceSpeaker};
 use crate::creature::figure::{FigureOf, HasFigure};
 use crate::vector::ToGlam;
 use bevy::app::AnimationSystems;
@@ -418,6 +418,7 @@ fn begin(
     objects: crate::scripting::ObjectDrawings,
     rigs: Query<(), With<FaceRig>>,
     playing: Query<(Entity, &FacePlay)>,
+    active_voices: Query<(&Speaking, Option<&VoiceSpeaker>)>,
 ) {
     if cancels.is_empty() && hushes.is_empty() && speaks.is_empty() {
         return;
@@ -434,7 +435,9 @@ fn begin(
             stop_animation(&mut creature, false, false, cancel_fade);
         });
     };
+    let mut hushed_slots = Vec::new();
     for Hush(slot) in hushes.read() {
+        hushed_slots.push(*slot);
         for (e, p) in &playing {
             if p.slot == Some(*slot) {
                 stop(&mut commands, e, p);
@@ -442,8 +445,17 @@ fn begin(
         }
     }
     for s in speaks.read() {
+        if s.keep_previous == Some(true)
+            && active_voices.iter().any(|(slot, speaker)| {
+                !hushed_slots.contains(&slot.0)
+                    && (slot.0 == s.slot || s.speaker.is_some_and(|who| speaker == Some(&VoiceSpeaker(who))))
+            })
+        {
+            continue;
+        }
+        let speaker_entity = s.speaker.and_then(|who| objects.entity(who));
         for (e, p) in &playing {
-            if p.slot == Some(s.slot) {
+            if p.slot == Some(s.slot) || speaker_entity == Some(e) {
                 stop(&mut commands, e, p);
             }
         }

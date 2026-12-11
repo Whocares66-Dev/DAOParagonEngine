@@ -79,17 +79,23 @@ pub(crate) fn message(
             // The purse as the movie reads it, before the send returns.
             let party = world.party();
             tree.lock().money = world.money(party);
-            match done {
-                Ok(copper) => info!("gui: {name} {item} x{count}: {copper} copper"),
-                Err(why) => {
+            if let Some(why) = done.refused {
+                if done.count > 0 {
+                    info!(
+                        "gui: {name} {item} x{}/{count}: {} copper, stopped: {why:?}",
+                        done.count, done.copper
+                    );
+                } else {
                     info!("gui: {name} {item} x{count} refused: {why:?}");
-                    // A purchase the backpack refused flashes the store's full overlay (`Store::BuyItem` 0x007ECF00).
-                    if why == paragon_core::game::store::Refused::NoRoom && name == "Store.BuyItem" {
-                        tree.lock()
-                            .invokes
-                            .push(paragon_core::gui::panels::store::flash_full_overlay());
-                    }
                 }
+                // A purchase the backpack refused flashes the store's full overlay (`Store::BuyItem` 0x007ECF00).
+                if why == paragon_core::game::store::Refused::NoRoom && name == "Store.BuyItem" {
+                    tree.lock()
+                        .invokes
+                        .push(paragon_core::gui::panels::store::flash_full_overlay());
+                }
+            } else {
+                info!("gui: {name} {item} x{}: {} copper", done.count, done.copper);
             }
         }
         // `SetItemListFilterMessage` (GUIStore's handler 0x00729A00): both views (the party's backpack and the store's)

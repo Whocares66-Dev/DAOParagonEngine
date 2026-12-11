@@ -41,63 +41,130 @@ const PURCHASE: u32 = DELIVER_NOW | NO_ALERT;
 /// The flags a sale runs under (`|= 0x400`, 0x007EC33F): the owners' events delivered at once.
 const SALE: u32 = DELIVER_NOW;
 
-/// The buyer buys `count` of an item from the store (the screen's BuyItemMessage): the copper paid.
-pub fn buy(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -> Result<i32, Refused> {
+/// Outcome of a store purchase or sale ([`buy`] or [`sell`]).
+///
+/// Multi-item trades of non-stacking goods commit one lot at a time, so a request can commit several units before a
+/// later lot stops with a refusal (`refused: Some(_)`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TradeOutcome {
+    /// Units committed before the trade completed or stopped.
+    pub count: i32,
+    /// Total copper paid (purchase) or received (sale) for the committed units.
+    pub copper: i32,
+    /// Why the trade stopped, if a lot (or the whole request) was refused.
+    pub refused: Option<Refused>,
+}
+
+impl TradeOutcome {
+    pub const fn completed(count: i32, copper: i32) -> Self {
+        Self {
+            count,
+            copper,
+            refused: None,
+        }
+    }
+
+    pub const fn stopped(count: i32, copper: i32, reason: Refused) -> Self {
+        Self {
+            count,
+            copper,
+            refused: Some(reason),
+        }
+    }
+
+    pub const fn refused(reason: Refused) -> Self {
+        Self::stopped(0, 0, reason)
+    }
+
+    pub const fn is_ok(self) -> bool {
+        self.refused.is_none()
+    }
+
+    pub const fn is_err(self) -> bool {
+        self.refused.is_some()
+    }
+}
+
+/// The buyer buys `count` of an item from the store (the screen's BuyItemMessage): the units bought, copper paid, and
+/// any refusal that ended the trade.
+pub fn buy(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -> TradeOutcome {
     if game.world.store(store).is_none() {
-        return Err(Refused::NotAStore);
+        return TradeOutcome::refused(Refused::NotAStore);
     }
     if !is_creature(game.world, buyer) || game.world.item(item).is_none() {
-        return Err(Refused::Missing);
+        return TradeOutcome::refused(Refused::Missing);
     }
     if count < 2 || stacking::stacks(game.world, game.tables, item) {
-        return buy_lot(game, store, buyer, item, count);
+        return match buy_lot(game, store, buyer, item, count) {
+            Ok((paid, taken)) => TradeOutcome::completed(taken, paid),
+            Err(why) => TradeOutcome::refused(why),
+        };
     }
-    let (mut paid, mut bought) = (0_i32, 0);
+    let (mut paid, mut bought) = (0_i32, 0_i32);
     for one in same_group(game.world, game.tables, store, item) {
         if game.world.item(one).is_some_and(|i| i.props.infinite) {
             // An endless item gives the whole rest, one at a time (0x007ED4A4), and ends the walk.
             while bought < count {
-                paid = paid.wrapping_add(buy_lot(game, store, buyer, one, 1)?);
-                bought += 1;
+                match buy_lot(game, store, buyer, one, 1) {
+                    Ok((lot_paid, taken)) => {
+                        paid = paid.wrapping_add(lot_paid);
+                        bought += taken;
+                    }
+                    Err(why) => return TradeOutcome::stopped(bought, paid, why),
+                }
             }
-            return Ok(paid);
+            return TradeOutcome::completed(bought, paid);
         }
-        paid = paid.wrapping_add(buy_lot(game, store, buyer, one, 1)?);
-        bought += 1;
+        match buy_lot(game, store, buyer, one, 1) {
+            Ok((lot_paid, taken)) => {
+                paid = paid.wrapping_add(lot_paid);
+                bought += taken;
+            }
+            Err(why) => return TradeOutcome::stopped(bought, paid, why),
+        }
         if bought >= count {
             break;
         }
     }
-    Ok(paid)
+    TradeOutcome::completed(bought, paid)
 }
 
-/// The seller sells `count` of an item to the store (the screen's SellItemMessage): the copper received.
-pub fn sell(game: &mut Game<'_>, store: u32, seller: u32, item: u32, count: i32) -> Result<i32, Refused> {
+/// The seller sells `count` of an item to the store (the screen's SellItemMessage): the units sold, copper received,
+/// and any refusal that ended the trade.
+pub fn sell(game: &mut Game<'_>, store: u32, seller: u32, item: u32, count: i32) -> TradeOutcome {
     if game.world.store(store).is_none() {
-        return Err(Refused::NotAStore);
+        return TradeOutcome::refused(Refused::NotAStore);
     }
     let Some(holder) = game.world.item(item).map(|i| i.owner) else {
-        return Err(Refused::Missing);
+        return TradeOutcome::refused(Refused::Missing);
     };
     if !is_creature(game.world, seller) {
-        return Err(Refused::Missing);
+        return TradeOutcome::refused(Refused::Missing);
     }
     if count < 2 || stacking::stacks(game.world, game.tables, item) {
-        return sell_lot(game, store, seller, item, count);
+        return match sell_lot(game, store, seller, item, count) {
+            Ok((received, taken)) => TradeOutcome::completed(taken, received),
+            Err(why) => TradeOutcome::refused(why),
+        };
     }
-    let (mut received, mut sold) = (0_i32, 0);
+    let (mut received, mut sold) = (0_i32, 0_i32);
     for one in same_group(game.world, game.tables, holder, item) {
-        received = received.wrapping_add(sell_lot(game, store, seller, one, 1)?);
-        sold += 1;
+        match sell_lot(game, store, seller, one, 1) {
+            Ok((lot_received, taken)) => {
+                received = received.wrapping_add(lot_received);
+                sold += taken;
+            }
+            Err(why) => return TradeOutcome::stopped(sold, received, why),
+        }
         if sold >= count {
             break;
         }
     }
-    Ok(received)
+    TradeOutcome::completed(sold, received)
 }
 
-/// One purchase of `count` of one item (`Store::BuyItem` 0x007ECF00).
-fn buy_lot(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -> Result<i32, Refused> {
+/// One purchase of `count` of one item (`Store::BuyItem` 0x007ECF00): returns `(price, taken_count)`.
+fn buy_lot(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -> Result<(i32, i32), Refused> {
     let price = super::charges(game.world, store, item, count);
     if price > game.world.money(buyer) {
         return Err(Refused::TooDear);
@@ -105,6 +172,7 @@ fn buy_lot(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -
     inventory::with_flags(game, PURCHASE, |game| {
         let mark = mark_of(game.world, item);
         let taken = take(game, item, count).ok_or(Refused::Missing)?;
+        let taken_count = game.world.item(taken).map_or(0, |i| i.stack);
         if let Some(i) = game.world.item_mut(taken) {
             i.props.infinite = false;
         }
@@ -114,7 +182,7 @@ fn buy_lot(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -
                 s.receive(price);
             }
             game.world.purse_add(buyer, price.wrapping_neg()); // `Money::Subtract` 0x007CA020
-            return Ok(price);
+            return Ok((price, taken_count));
         }
         // No room (0x007ED0B8): the part of an endless item is destroyed; anything else goes back unchanged and merges
         // again.
@@ -128,8 +196,8 @@ fn buy_lot(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -
     })
 }
 
-/// One sale of `count` of one item (`Store::SellItem` 0x007EC2C0).
-fn sell_lot(game: &mut Game<'_>, store: u32, seller: u32, item: u32, count: i32) -> Result<i32, Refused> {
+/// One sale of `count` of one item (`Store::SellItem` 0x007EC2C0): returns `(price, taken_count)`.
+fn sell_lot(game: &mut Game<'_>, store: u32, seller: u32, item: u32, count: i32) -> Result<(i32, i32), Refused> {
     let price = super::pays(game.world, store, item, count);
     let base_item = game.world.item(item).map_or(0, |i| i.base_item);
     if !game.world.store(store).is_some_and(|s| s.will_buy(base_item, price)) {
@@ -138,13 +206,14 @@ fn sell_lot(game: &mut Game<'_>, store: u32, seller: u32, item: u32, count: i32)
     inventory::with_flags(game, SALE, |game| {
         let mark = mark_of(game.world, item);
         let taken = take(game, item, count).ok_or(Refused::Missing)?;
+        let taken_count = game.world.item(taken).map_or(0, |i| i.stack);
         set_mark(game.world, taken, mark.after_sale());
         if inventory::move_into(game, taken, store) {
             if let Some(s) = game.world.store_mut(store) {
                 s.pay_out(price);
             }
             game.world.purse_add(seller, price); // `Money::Add` 0x007C9FE0
-            return Ok(price);
+            return Ok((price, taken_count));
         }
         // Not placed (0x007EC454): back into the seller's inventory, then its mark as it was.
         inventory::move_into(game, taken, seller);

@@ -59,7 +59,8 @@ fn unapply(pose: Pose, point: Point) -> Point {
     unturn(pose, minus(point, pose.translation))
 }
 
-fn mesh_overlaps(capsule: Capsule, mesh: &TriangleMesh, pose: Pose) -> bool {
+/// Returns whether a capsule shares a point with a triangle mesh placed at `pose`.
+pub fn overlaps_mesh(capsule: Capsule, mesh: &TriangleMesh, pose: Pose) -> bool {
     let local = Capsule {
         p0: unapply(pose, capsule.p0),
         p1: unapply(pose, capsule.p1),
@@ -166,7 +167,7 @@ pub fn overlaps_static(physics: &StaticPhysics, capsule: Capsule, mask: u32) -> 
     ];
     let half = [capsule.radius, capsule.radius, capsule.p1[2] - capsule.p0[2]];
     any_shape_met(physics, capsule, mask, |mesh, pose| {
-        mesh_overlaps(capsule, mesh, pose) && mesh_meets_box(mesh, pose, centre, half)
+        overlaps_mesh(capsule, mesh, pose) && mesh_meets_box(mesh, pose, centre, half)
     })
 }
 
@@ -174,7 +175,7 @@ pub fn overlaps_static(physics: &StaticPhysics, capsule: Capsule, mask: u32) -> 
 /// (`0x0082E980`) asks.
 pub fn overlaps_sphere(physics: &StaticPhysics, centre: Point, radius: f32, mask: u32) -> bool {
     let sphere = sphere_at(centre, radius);
-    any_shape_met(physics, sphere, mask, |mesh, pose| mesh_overlaps(sphere, mesh, pose))
+    any_shape_met(physics, sphere, mask, |mesh, pose| overlaps_mesh(sphere, mesh, pose))
 }
 
 /// Returns whether a capsule overlaps a placeable's shapes that `mask` meets.
@@ -201,7 +202,8 @@ fn placed_hit(pose: Pose, local: SweepHit) -> SweepHit {
     }
 }
 
-fn mesh_sweep(capsule: Capsule, motion: Point, mesh: &TriangleMesh, pose: Pose) -> Option<SweepHit> {
+/// Returns where a capsule moved by `motion` first touches a triangle mesh placed at `pose`.
+pub fn sweep_mesh(capsule: Capsule, motion: Point, mesh: &TriangleMesh, pose: Pose) -> Option<SweepHit> {
     let local = Capsule {
         p0: unapply(pose, capsule.p0),
         p1: unapply(pose, capsule.p1),
@@ -281,7 +283,7 @@ pub fn sweep_all_static(physics: &StaticPhysics, capsule: Capsule, motion: Point
                 usize::try_from(shape.mesh)
                     .ok()
                     .and_then(|idx| physics.meshes.get(idx))
-                    .and_then(|mesh| mesh_sweep(capsule, motion, mesh, pose))
+                    .and_then(|mesh| sweep_mesh(capsule, motion, mesh, pose))
             } else {
                 sweep_shape(
                     capsule,

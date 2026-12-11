@@ -53,6 +53,14 @@ pub fn controller_geometry(placed: paragon_core::world::placement::Placed) -> Ge
     }
 }
 
+/// A placeable shape contact found by [`Ground::placeable_contacts_into`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PlaceableContact {
+    pub(crate) owner: u32,
+    pub(crate) shape: paragon_core::game::traps::PlaceableShape,
+    pub(crate) velocity: [f32; 3],
+}
+
 impl Ground {
     /// The boxes of the placeables `wanted` names that a creature's capsule at `feet` overlaps, each grown by `margin`
     /// on every half extent, as (script object, box number) pairs: the two shapes the trigger report pairs with a
@@ -101,6 +109,7 @@ impl Ground {
         mut wanted: impl FnMut(u32) -> bool,
         mut visit: impl FnMut((u32, u32)),
     ) {
+        use super::placeables::PropShapeKind;
         use paragon_core::game::traps::PLACEABLE_MASK;
         use paragon_core::physics::physics_actor::{shape_groups_mask, trigger_twin_half_extents};
         let Ok(props) = self.0.props.lock() else {
@@ -111,18 +120,146 @@ impl Ground {
             feet: CoreVec3::from_array(feet),
         });
         for prop in props.values().filter(|p| p.on && wanted(p.owner)) {
-            for (number, b) in (0u32..).zip(&prop.boxes) {
-                if shape_groups_mask(b.own, prop.written) & PLACEABLE_MASK == 0 {
+            for s in &prop.shapes {
+                let PropShapeKind::Box {
+                    half_extents,
+                    box_index,
+                } = s.kind
+                else {
+                    continue;
+                };
+                if shape_groups_mask(s.own, prop.written) & PLACEABLE_MASK == 0 {
                     continue;
                 }
-                let (_, rotation, centre) = (prop.placed * b.node * b.local).to_scale_rotation_translation();
+                let (_, rotation, centre) = (prop.placed * s.node * s.local).to_scale_rotation_translation();
                 let twin = Geometry::Box {
                     centre: centre.to_array(),
                     rotation: rotation.to_array(),
-                    half_extents: trigger_twin_half_extents(b.half_extents.core(), margin).to_array(),
+                    half_extents: trigger_twin_half_extents(half_extents.core(), margin).to_array(),
                 };
                 if twin.overlaps(creature) {
-                    visit((prop.owner, number));
+                    visit((prop.owner, box_index));
+                }
+            }
+        }
+    }
+
+    /// Queries all placeable shapes (`Own`: boxes, spheres, capsules, meshes; `Twin`: trigger boxes grown by
+    /// `TRIGGER_MARGIN`) that a creature's report capsule either overlaps at `to_feet` (`at_end`) or sweeps through
+    /// while moving from `from_feet` to `to_feet` (`swept`, only when not overlapping at `to_feet`).
+    pub(crate) fn placeable_contacts_into(
+        &self,
+        capsule: Controller,
+        from_feet: [f32; 3],
+        to_feet: [f32; 3],
+        mut own_wanted: impl FnMut(u32) -> bool,
+        mut twin_wanted: impl FnMut(u32) -> bool,
+        at_end: &mut Vec<PlaceableContact>,
+        swept: &mut Vec<PlaceableContact>,
+    ) {
+        use super::placeables::PropShapeKind;
+        use paragon_core::game::traps::{PLACEABLE_MASK, PlaceableShape, TRIGGER_MARGIN};
+        use paragon_core::physics::physics_actor::{shape_groups_mask, trigger_twin_half_extents};
+        use paragon_formats::collision::{
+            Kind, creature_capsule, overlaps_mesh, overlaps_shape, pose_of, sweep_mesh, sweep_shape,
+        };
+
+        at_end.clear();
+        swept.clear();
+        let Ok(props) = self.0.props.lock() else {
+            return;
+        };
+        let end_capsule = creature_capsule(to_feet, capsule.radius, capsule.height, capsule.above);
+        let motion = [
+            to_feet[0] - from_feet[0],
+            to_feet[1] - from_feet[1],
+            to_feet[2] - from_feet[2],
+        ];
+        let moving = motion[0] * motion[0] + motion[1] * motion[1] + motion[2] * motion[2] > 1e-12;
+        let start_capsule = creature_capsule(from_feet, capsule.radius, capsule.height, capsule.above);
+
+        for prop in props.values().filter(|p| p.on) {
+            let check_own = own_wanted(prop.owner);
+            let check_twin = twin_wanted(prop.owner);
+            if !check_own && !check_twin {
+                continue;
+            }
+            for (shape_index, s) in (0u32..).zip(&prop.shapes) {
+                if shape_groups_mask(s.own, prop.written) & PLACEABLE_MASK == 0 {
+                    continue;
+                }
+                let (_, rotation, centre) = (prop.placed * s.node * s.local).to_scale_rotation_translation();
+                let pose = pose_of(rotation.to_array(), centre.to_array());
+                let velocity = s.velocity.to_array();
+                if check_own {
+                    let overlaps_end = match &s.kind {
+                        PropShapeKind::Box { half_extents, .. } => {
+                            overlaps_shape(end_capsule, Kind::Box, half_extents.to_array(), 0.0, 0.0, pose)
+                        }
+                        PropShapeKind::Sphere { radius } => {
+                            overlaps_shape(end_capsule, Kind::Sphere, [0.0; 3], *radius, 0.0, pose)
+                        }
+                        PropShapeKind::Capsule { radius, height } => {
+                            overlaps_shape(end_capsule, Kind::Capsule, [0.0; 3], *radius, *height, pose)
+                        }
+                        PropShapeKind::Mesh { mesh } => overlaps_mesh(end_capsule, mesh, pose),
+                    };
+                    if overlaps_end {
+                        at_end.push(PlaceableContact {
+                            owner: prop.owner,
+                            shape: PlaceableShape::Own(shape_index),
+                            velocity,
+                        });
+                    } else if moving {
+                        let swept_hit = match &s.kind {
+                            PropShapeKind::Box { half_extents, .. } => sweep_shape(
+                                start_capsule,
+                                motion,
+                                Kind::Box,
+                                half_extents.to_array(),
+                                0.0,
+                                0.0,
+                                pose,
+                            )
+                            .is_some(),
+                            PropShapeKind::Sphere { radius } => {
+                                sweep_shape(start_capsule, motion, Kind::Sphere, [0.0; 3], *radius, 0.0, pose).is_some()
+                            }
+                            PropShapeKind::Capsule { radius, height } => {
+                                sweep_shape(start_capsule, motion, Kind::Capsule, [0.0; 3], *radius, *height, pose)
+                                    .is_some()
+                            }
+                            PropShapeKind::Mesh { mesh } => sweep_mesh(start_capsule, motion, mesh, pose).is_some(),
+                        };
+                        if swept_hit {
+                            swept.push(PlaceableContact {
+                                owner: prop.owner,
+                                shape: PlaceableShape::Own(shape_index),
+                                velocity,
+                            });
+                        }
+                    }
+                }
+                if check_twin
+                    && let PropShapeKind::Box {
+                        half_extents,
+                        box_index,
+                    } = s.kind
+                {
+                    let grown = trigger_twin_half_extents(half_extents.core(), TRIGGER_MARGIN).to_array();
+                    if overlaps_shape(end_capsule, Kind::Box, grown, 0.0, 0.0, pose) {
+                        at_end.push(PlaceableContact {
+                            owner: prop.owner,
+                            shape: PlaceableShape::Twin(box_index),
+                            velocity,
+                        });
+                    } else if moving && sweep_shape(start_capsule, motion, Kind::Box, grown, 0.0, 0.0, pose).is_some() {
+                        swept.push(PlaceableContact {
+                            owner: prop.owner,
+                            shape: PlaceableShape::Twin(box_index),
+                            velocity,
+                        });
+                    }
                 }
             }
         }

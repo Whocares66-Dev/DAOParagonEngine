@@ -82,10 +82,23 @@ pub fn read_journal_from_save(game: &mut Game<'_>, saved: SavedJournal) {
     for entry in saved.in_progress {
         journal.update_entry(entry, &text);
     }
+    let mut deferred_parts = Vec::new();
     for entry in saved.completed {
-        let resref = entry.resref.clone();
-        journal.update_entry(JournalEntry { updated: true, ..entry }, &text);
-        journal.complete_plot(&resref, &text);
+        if journal.is_completed_descendant(&entry) {
+            journal.file_completed_entry(entry, &text);
+        } else {
+            let resref = entry.resref.clone();
+            let has_parent = !entry.parent.is_empty() && !journal.has_group(&entry.parent);
+            journal.update_entry(JournalEntry { updated: true, ..entry }, &text);
+            if has_parent {
+                deferred_parts.push(resref);
+            } else {
+                journal.complete_plot(&resref, &text);
+            }
+        }
+    }
+    for resref in deferred_parts {
+        journal.move_in_progress_to_completed(&resref);
     }
     for entry in saved.orphans {
         journal.add_entry(entry);

@@ -89,13 +89,14 @@ pub struct PlayVoice {
 /// The reverb preset the caller gives (non-null, 0x00A5DB75) is the new instance's (`SetReverbPresetName` 0x005B69A0 at
 /// 0x00A5DB7A); with none it keeps the empty one it was made with, so the host hands the name, empty for none.
 ///
-/// Left: the host keeps a voice by the slot that asked for it (the conversation, a bark, a creature), not by its model,
-/// so `previous_playing` and the old voice stopped are the slot's: a model's voice from another slot (a creature's cry
-/// as its ambient line begins, 0x006FE71B, or as it speaks in a conversation, 0x0068E916) neither refuses the line nor
-/// is stopped by it. The emitter made once and left where it was put for a model at the listener (0x00A5DB86,
-/// 0x00A5DBD7): the host places each voice anew ([`play_voice_emitter`]), the same while the paperdoll's listener
-/// stays where it is. The emitter's facing (0x00A5DBD2) aims a cone, and the mixer has none. The empty face names
-/// (0x00A5DC5B, 0x00A5DC69): each caller's are a line's `<strref>_m` or a sound set's name it has tested (0x0069FE82).
+/// The host tracks each playing voice by both its playback slot and its speaking object (`VoiceSpeaker`), so
+/// switching between a cry, an ambient bark, and a conversation line checks `previous_playing` and interrupts the
+/// same speaker's prior voice without interrupting other actors.
+///
+/// Left: the emitter made once and left where it was put for a model at the listener (0x00A5DB86, 0x00A5DBD7): the
+/// host places each voice anew ([`play_voice_emitter`]), the same while the paperdoll's listener stays where it is.
+/// The emitter's facing (0x00A5DBD2) aims a cone, and the mixer has none. The empty face names (0x00A5DC5B,
+/// 0x00A5DC69): each caller's are a line's `<strref>_m` or a sound set's name it has tested (0x0069FE82).
 pub fn play_voice(keep_previous: bool, previous_playing: bool, resolves: bool) -> PlayVoice {
     if keep_previous && previous_playing {
         return PlayVoice {

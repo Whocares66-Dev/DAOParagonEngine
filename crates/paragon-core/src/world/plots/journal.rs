@@ -232,6 +232,50 @@ impl Journal {
         Some(name)
     }
 
+    /// Whether `entry` is a sub-part whose parent quest is already listed in `completed`.
+    pub(crate) fn is_completed_descendant(&self, entry: &JournalEntry) -> bool {
+        !entry.parent.is_empty()
+            && !self.has_group(&entry.parent)
+            && self
+                .completed
+                .iter()
+                .any(|e| e.resref.eq_ignore_ascii_case(&entry.parent))
+    }
+
+    /// Files a saved completed sub-part directly into `completed` (with `updated` cleared and its saved
+    /// `completed` flag preserved) when its parent quest is already in `completed`.
+    pub(crate) fn file_completed_entry(&mut self, entry: JournalEntry, text: TalkText) {
+        if self.find_by_name(&self.completed, &entry, text).is_some() {
+            return;
+        }
+        if let Some(at) = Self::find_entry_index_by_resref(&self.in_progress, &entry.resref) {
+            self.in_progress.remove(at);
+            if self.active_quest == entry.resref {
+                self.active_quest.clear();
+            }
+        }
+        self.completed.push(JournalEntry {
+            updated: false,
+            ..entry
+        });
+    }
+
+    /// Moves a saved completed sub-part still in `in_progress` (for example whose parent was absent from the save)
+    /// into `completed` with `updated` cleared.
+    pub(crate) fn move_in_progress_to_completed(&mut self, resref: &str) {
+        let Some(at) = Self::find_entry_index_by_resref(&self.in_progress, resref) else {
+            return;
+        };
+        let entry = self.in_progress.remove(at);
+        if self.active_quest == entry.resref {
+            self.active_quest.clear();
+        }
+        self.completed.push(JournalEntry {
+            updated: false,
+            ..entry
+        });
+    }
+
     /// Every quest in progress filed under a heading completed (`Journal::CompletePlotGroup` 0x006F5DA0, the heading
     /// compared exactly), in the list's order. Answers the names of the quests that moved, for the events.
     pub fn complete_plot_group(&mut self, group: &str, text: TalkText) -> Vec<String> {

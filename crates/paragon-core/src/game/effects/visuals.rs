@@ -359,9 +359,9 @@ pub(super) fn make_listed(world: &mut World, holder: u32, id: i32, effect_type: 
 /// arguments made to name none (`SetInteger(2, 0)` at 0x0079FCD5, reached from 0x0079FC4B, 0x0079FC55 and
 /// 0x0079FC67), so that it never has a visual.
 ///
-/// Not ported: the visual of an instant effect of these types. The exe makes it and, unless its tree has only an
-/// impact, takes it away again at the effect's first update (`FitDurationToVisual` 0x0079FA70, the branch for a held
-/// or non-visual effect); the host is told of none.
+/// An instant effect of these types shows its visual at apply as well; at its first update
+/// (`FitDurationToVisual` 0x0079FA70, from 0x0079FBDC), a visual whose tree is not impact-only is stopped so it does
+/// not outlive the dropped instant effect, while an impact-only visual plays out to completion.
 pub(crate) fn make_named(world: &mut World, holder: u32, e: &mut EffectData) -> Option<i32> {
     let row = e.visual_row_named();
     if row <= 0
@@ -373,9 +373,7 @@ pub(crate) fn make_named(world: &mut World, holder: u32, e: &mut EffectData) -> 
         return None;
     }
     e.visual = Visual::Made;
-    if e.duration_type != DURATION_INSTANT {
-        show(world, holder, e);
-    }
+    show(world, holder, e);
     Some(row)
 }
 
@@ -406,23 +404,38 @@ pub fn start_held_visual_effect(world: &mut World, holder: u32, id: i32) {
     }
 }
 
+/// Outcome of [`start`]: whether the effect is now started, and whether its visual must be stopped immediately
+/// (`FitDurationToVisual` 0x0079FBDC for an instant non-visual or held effect whose visual is not impact-only).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct StartOutcome {
+    pub(super) started: bool,
+    pub(super) stop_visual: bool,
+}
+
 /// Starts an effect at its holder's first update of it, and says whether it is started now: step 3 of the module's
 /// head (`AgeEffect` 0x007A0B10 from 0x007A0B2E: the started byte +0x50 tested, set at 0x007A0B71). An effect that
 /// names a visual (the test at 0x007A0B46) whose visual is made and has not begun is left as it is, to be asked
 /// again at the next update (`IsVisualUnstarted`, the jump at 0x007A0B55); any other that names one has its duration
 /// fitted to the visual ([`fit_duration`], the call at 0x007A0B6C) and is started. An effect that is not started
 /// counts no time and, instant, is not dropped.
-pub(super) fn start(data: &dyn crate::world::game::Data, e: &mut EffectData) -> bool {
+pub(super) fn start(data: &dyn crate::world::game::Data, e: &mut EffectData) -> StartOutcome {
+    let mut stop_visual = false;
     if !e.started {
         if e.visual_row_named() != 0 {
             if e.visual_unstarted() {
-                return false;
+                return StartOutcome {
+                    started: false,
+                    stop_visual: false,
+                };
             }
-            fit_duration(data, e);
+            stop_visual = fit_duration(data, e);
         }
         e.started = true;
     }
-    true
+    StartOutcome {
+        started: true,
+        stop_visual,
+    }
 }
 
 /// Fits a visual effect's duration to the clips of its visual, as it is started (`EffectsManager::FitDurationToVisual`
@@ -433,15 +446,25 @@ pub(super) fn start(data: &dyn crate::world::game::Data, e: &mut EffectData) -> 
 /// becomes temporary for it; a temporary one ends the cessation's length early. The lengths are the files' of the row
 /// the effect's engine arguments name; without them (no files, no such row) nothing is fitted.
 ///
-/// Not ported: the other branch, for an effect that keeps its duration (from 0x0079FBDC): the exe takes the visual of
-/// an instant one away again unless the visual is an impact alone. Here an instant effect of such a type is told to the
-/// host with no visual at all ([`make_named`]), and a held visual effect is the conjure's, which is not instant.
-fn fit_duration(data: &dyn crate::world::game::Data, e: &mut EffectData) {
-    if !e.visual.is_made() || e.keeps_its_duration() {
-        return;
+/// For an effect that keeps its duration (from 0x0079FBDC), an instant effect whose visual is not impact-only has its
+/// visual cleared and returns `true` so the caller tells the host to stop it; an impact-only visual plays out.
+fn fit_duration(data: &dyn crate::world::game::Data, e: &mut EffectData) -> bool {
+    if !e.visual.is_made() {
+        return false;
+    }
+    if e.keeps_its_duration() {
+        if e.duration_type == DURATION_INSTANT
+            && !data
+                .visual_clip_seconds(e.visual_row_named())
+                .is_some_and(|clips| clips.impact_only())
+        {
+            e.visual = Visual::None;
+            return true;
+        }
+        return false;
     }
     let Some(clips) = data.visual_clip_seconds(e.visual_row_named()) else {
-        return;
+        return false;
     };
     // The clips' lengths are seconds as the files give them; the effect's duration is whole milliseconds, and the fit
     // works in them, as the exe's `AnimationLength` (0x00694E50) answers each clip (0x0079FA70).
@@ -449,6 +472,7 @@ fn fit_duration(data: &dyn crate::world::game::Data, e: &mut EffectData) {
         e.duration_type = duration_type;
         e.duration_ms = fitted;
     }
+    false
 }
 
 /// Stops the visual of a holder's effect of an id, the effect staying as it is: step 4 of the module's head

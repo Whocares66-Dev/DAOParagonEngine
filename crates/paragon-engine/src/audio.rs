@@ -342,6 +342,11 @@ pub struct CancelFadeOut(pub VoiceSlot);
 #[derive(Component)]
 pub struct Speaking(pub VoiceSlot);
 
+/// The script object currently speaking a voice entity, used to enforce one voice per speaking model across
+/// sound-set cries, ambient barks, and conversation dialogue without interrupting other actors.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoiceSpeaker(pub u32);
+
 /// A voice played by the mixer as its event (`<bank>/VO/<strref>_m`), 3-D at its speaker where the event is: its
 /// voices, and the script object whose emitter it follows.
 #[derive(Component, Clone, Debug)]
@@ -401,7 +406,7 @@ pub(crate) struct SpeakScratch {
     parked: Vec<Speak>,
     sounding: Vec<Speak>,
     due: Vec<Speak>,
-    stopped: Vec<VoiceSlot>,
+    stopped: Vec<Entity>,
 }
 
 pub(crate) fn speak(
@@ -415,7 +420,7 @@ pub(crate) fn speak(
         MessageWriter<VoiceBegan>,
     ),
     mut state: Local<SpeakScratch>,
-    playing: Query<(Entity, &Speaking, Option<&MixerVoice>)>,
+    playing: Query<(Entity, &Speaking, Option<&VoiceSpeaker>, Option<&MixerVoice>)>,
     mut pcm: ResMut<Assets<Pcm>>,
     volumes: Option<Res<crate::audio::mixer::Volumes>>,
     mut mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
@@ -427,7 +432,9 @@ pub(crate) fn speak(
     let state = &mut *state;
     if hushes.is_empty() && speaks.is_empty() && restarts.is_empty() && starts.is_empty() {
         if !state.sounding.is_empty() {
-            state.sounding.retain(|p| playing.iter().any(|(_, s, _)| s.0 == p.slot));
+            state
+                .sounding
+                .retain(|p| playing.iter().any(|(_, s, _, _)| s.0 == p.slot));
         }
         return;
     }
@@ -436,16 +443,13 @@ pub(crate) fn speak(
     state.due.clear();
     // A voice stopped is stopped as its event is (`StopVO` 0x00A5D360 deletes the content, which stops the event by its
     // own fade-out): the mixer's voices of it fade out, the others end with their entity.
-    let stop = |slot: VoiceSlot,
-                stopped: &mut Vec<VoiceSlot>,
-                commands: &mut Commands,
-                mixer: &mut Option<ResMut<crate::audio::mixer::Mixer>>| {
-        if stopped.contains(&slot) {
-            return;
-        }
-        stopped.push(slot);
-        for (e, s, m) in &playing {
-            if s.0 == slot {
+    let stop_where = |matches: &dyn Fn(&Speaking, Option<&VoiceSpeaker>) -> bool,
+                      stopped: &mut Vec<Entity>,
+                      commands: &mut Commands,
+                      mixer: &mut Option<ResMut<crate::audio::mixer::Mixer>>| {
+        for (e, s, speaker, m) in &playing {
+            if !stopped.contains(&e) && matches(s, speaker) {
+                stopped.push(e);
                 // A bark's voice may be gone already, its bark ended this frame (`hush_orphans`).
                 commands.entity(e).try_despawn();
                 if let (Some(mixer), Some(m)) = (mixer.as_mut(), m) {
@@ -456,32 +460,68 @@ pub(crate) fn speak(
             }
         }
     };
+    let same_voice = |slot: VoiceSlot, speaker: Option<u32>, s: &Speaking, active_speaker: Option<&VoiceSpeaker>| {
+        s.0 == slot || speaker.is_some_and(|who| active_speaker == Some(&VoiceSpeaker(who)))
+    };
     for Hush(slot) in hushes.read() {
-        stop(*slot, &mut state.stopped, &mut commands, &mut mixer);
-        state.parked.retain(|p| p.slot != *slot);
-        state.sounding.retain(|p| p.slot != *slot);
+        let slot = *slot;
+        stop_where(&|s, _| s.0 == slot, &mut state.stopped, &mut commands, &mut mixer);
+        state.parked.retain(|p| p.slot != slot);
+        state.sounding.retain(|p| p.slot != slot);
     }
     // What has stopped sounding is not restarted.
     if !state.sounding.is_empty() {
-        state
-            .sounding
-            .retain(|p| !state.stopped.contains(&p.slot) && playing.iter().any(|(_, s, _)| s.0 == p.slot));
+        state.sounding.retain(|p| {
+            playing
+                .iter()
+                .any(|(e, s, _, _)| !state.stopped.contains(&e) && s.0 == p.slot)
+        });
     }
     for s in speaks.read() {
-        stop(s.slot, &mut state.stopped, &mut commands, &mut mixer);
-        state.parked.retain(|p| p.slot != s.slot);
-        state.sounding.retain(|p| p.slot != s.slot);
-        // `PlayVoice` 0x00A5DA60 stops every instance of the line's event playing, whoever started it, in its own call
-        // (`ForScript_StopSound`, 0x00A5DADD or 0x00A5DB64), before the face or the call starts the new one. The slot's
-        // voice no longer plays: it was stopped just above.
-        if let (Some(keep_previous), Some(mixer), Some(path)) =
-            (s.keep_previous, mixer.as_mut(), voice_event_path(&s.clip.name))
-        {
-            // `Resolve` 0x005BA530: the line's own event or its template, unless an ambient voice beyond the limit.
-            let resolves = mixer.bank.event(&path).is_some_and(|e| !mixer.refuses_ambient_vo(&e));
-            if paragon_core::audio::voice_play::play_voice(keep_previous, false, resolves).stop_previous {
-                mixer.stop_sound(&path);
+        let matches_request = |other_slot: VoiceSlot, other_speaker: Option<u32>| {
+            other_slot == s.slot || s.speaker.is_some_and(|who| other_speaker == Some(who))
+        };
+        let previous_playing = playing.iter().any(|(e, active_slot, active_speaker, _)| {
+            !state.stopped.contains(&e) && same_voice(s.slot, s.speaker, active_slot, active_speaker)
+        }) || state.parked.iter().any(|p| matches_request(p.slot, p.speaker))
+            || state.due.iter().any(|p| matches_request(p.slot, p.speaker));
+        // `PlayVoice` 0x00A5DA60 checks the speaking model's active voice across all slots: when `keep_previous` is
+        // set, an active voice refuses the new one without stopping anything; when not keeping, the speaker's (and
+        // slot's) previous voice and any matching event instances are stopped before the new voice starts.
+        if let Some(keep_previous) = s.keep_previous {
+            let path = voice_event_path(&s.clip.name);
+            let resolves = match (mixer.as_deref(), path.as_deref()) {
+                (Some(mixer), Some(path)) => mixer.bank.event(path).is_some_and(|e| !mixer.refuses_ambient_vo(&e)),
+                _ => true,
+            };
+            let order = paragon_core::audio::voice_play::play_voice(keep_previous, previous_playing, resolves);
+            if order.stop_previous {
+                stop_where(
+                    &|active_slot, active_speaker| same_voice(s.slot, s.speaker, active_slot, active_speaker),
+                    &mut state.stopped,
+                    &mut commands,
+                    &mut mixer,
+                );
+                state.parked.retain(|p| !matches_request(p.slot, p.speaker));
+                state.sounding.retain(|p| !matches_request(p.slot, p.speaker));
+                state.due.retain(|p| !matches_request(p.slot, p.speaker));
+                if let (Some(mixer), Some(path)) = (mixer.as_mut(), path.as_deref()) {
+                    mixer.stop_sound(path);
+                }
             }
+            if !order.start {
+                continue;
+            }
+        } else {
+            stop_where(
+                &|active_slot, active_speaker| same_voice(s.slot, s.speaker, active_slot, active_speaker),
+                &mut state.stopped,
+                &mut commands,
+                &mut mixer,
+            );
+            state.parked.retain(|p| !matches_request(p.slot, p.speaker));
+            state.sounding.retain(|p| !matches_request(p.slot, p.speaker));
+            state.due.retain(|p| !matches_request(p.slot, p.speaker));
         }
         if s.speaker.is_some() {
             state.parked.push(s.clone());
@@ -490,8 +530,9 @@ pub(crate) fn speak(
         }
     }
     for RestartVoice(slot) in restarts.read() {
-        stop(*slot, &mut state.stopped, &mut commands, &mut mixer);
-        if let Some(i) = state.sounding.iter().position(|p| p.slot == *slot) {
+        let slot = *slot;
+        stop_where(&|s, _| s.0 == slot, &mut state.stopped, &mut commands, &mut mixer);
+        if let Some(i) = state.sounding.iter().position(|p| p.slot == slot) {
             state.parked.push(state.sounding.remove(i));
         }
     }
@@ -531,7 +572,7 @@ pub(crate) fn speak(
             // `PlayVoice`, from a line, a sound set's voice (CALL 0x0069FF54) or an ambient line (CALL 0x006FE71B).
             let started = crate::audio::creature_sound::start_voice(mixer, listener, &path, at, &s.reverb); // CALL 0x0068E916
             if let Some(ids) = started {
-                commands.spawn((
+                let mut entity = commands.spawn((
                     Speaking(s.slot),
                     MixerVoice {
                         voices: ids,
@@ -539,16 +580,22 @@ pub(crate) fn speak(
                         at_listener,
                     },
                 ));
+                if let Some(who) = s.speaker {
+                    entity.insert(VoiceSpeaker(who));
+                }
                 state.sounding.push(s);
                 continue;
             }
         }
         if let Some(tone) = &s.clip.tone {
-            commands.spawn((
+            let mut entity = commands.spawn((
                 Speaking(s.slot),
                 PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(dialog)),
                 AudioPlayer::<Pcm>(pcm.add(tone.clone())),
             ));
+            if let Some(who) = s.speaker {
+                entity.insert(VoiceSpeaker(who));
+            }
         }
         state.sounding.push(s);
     }
@@ -674,5 +721,100 @@ mod tests {
         // A female hero hears the male line where the bank has no female one.
         assert!(voices.voice("bhm100_jowan", 36667, true).is_some());
         assert!(voices.voice("bhm100_jowan", 1, false).is_none());
+    }
+
+    #[test]
+    fn switching_between_bark_and_dialogue_keeps_one_voice_per_speaker_without_interrupting_other_actors() {
+        const ACTOR_A: u32 = 101;
+        const ACTOR_B: u32 = 202;
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.init_resource::<Assets<Pcm>>()
+            .add_message::<Speak>()
+            .add_message::<Hush>()
+            .add_message::<StartVoice>()
+            .add_message::<RestartVoice>()
+            .add_message::<VoiceBegan>()
+            .add_systems(Update, paper_creature.pipe(speak));
+
+        let clip = |name: &str| VoiceClip {
+            name: name.to_owned(),
+            seconds: 1.5,
+            tone: Some(Pcm::tone(330.0, 1.5, 24_000)),
+        };
+        let bark_a = app.world_mut().spawn_empty().id();
+        let bark_b = app.world_mut().spawn_empty().id();
+        let bark_a2 = app.world_mut().spawn_empty().id();
+
+        // 1. Both actors start barks simultaneously.
+        app.world_mut().write_message(Speak {
+            slot: VoiceSlot::Bark(bark_a),
+            clip: clip("bank/1_m.wav"),
+            speaker: Some(ACTOR_A),
+            reverb: String::new(),
+            keep_previous: Some(true),
+        });
+        app.world_mut().write_message(StartVoice {
+            slot: VoiceSlot::Bark(bark_a),
+        });
+        app.world_mut().write_message(Speak {
+            slot: VoiceSlot::Bark(bark_b),
+            clip: clip("bank/2_m.wav"),
+            speaker: Some(ACTOR_B),
+            reverb: String::new(),
+            keep_previous: Some(true),
+        });
+        app.world_mut().write_message(StartVoice {
+            slot: VoiceSlot::Bark(bark_b),
+        });
+        app.update();
+
+        let active = |app: &mut App| -> Vec<(VoiceSlot, Option<u32>)> {
+            let mut q = app.world_mut().query::<(&Speaking, Option<&VoiceSpeaker>)>();
+            q.iter(app.world()).map(|(s, sp)| (s.0, sp.map(|v| v.0))).collect()
+        };
+        let voices = active(&mut app);
+        assert_eq!(voices.len(), 2);
+        assert!(voices.contains(&(VoiceSlot::Bark(bark_a), Some(ACTOR_A))));
+        assert!(voices.contains(&(VoiceSlot::Bark(bark_b), Some(ACTOR_B))));
+
+        // 2. Actor A switches from its bark to a conversation line: Actor A's bark is interrupted,
+        //    while Actor B's bark keeps playing.
+        app.world_mut().write_message(Speak {
+            slot: VoiceSlot::Conversation,
+            clip: clip("bank/3_m.wav"),
+            speaker: Some(ACTOR_A),
+            reverb: String::new(),
+            keep_previous: Some(false),
+        });
+        app.world_mut().write_message(StartVoice {
+            slot: VoiceSlot::Conversation,
+        });
+        app.update();
+
+        let voices = active(&mut app);
+        assert_eq!(voices.len(), 2, "each actor has exactly one voice: {voices:?}");
+        assert!(voices.contains(&(VoiceSlot::Conversation, Some(ACTOR_A))));
+        assert!(voices.contains(&(VoiceSlot::Bark(bark_b), Some(ACTOR_B))));
+        assert!(!voices.contains(&(VoiceSlot::Bark(bark_a), Some(ACTOR_A))));
+
+        // 3. While Actor A speaks in dialogue, an ambient bark with keep_previous=true for Actor A
+        //    is refused instead of starting a second voice on Actor A.
+        app.world_mut().write_message(Speak {
+            slot: VoiceSlot::Bark(bark_a2),
+            clip: clip("bank/4_m.wav"),
+            speaker: Some(ACTOR_A),
+            reverb: String::new(),
+            keep_previous: Some(true),
+        });
+        app.world_mut().write_message(StartVoice {
+            slot: VoiceSlot::Bark(bark_a2),
+        });
+        app.update();
+
+        let voices = active(&mut app);
+        assert_eq!(voices.len(), 2, "refused bark must not add a second voice: {voices:?}");
+        assert!(voices.contains(&(VoiceSlot::Conversation, Some(ACTOR_A))));
+        assert!(voices.contains(&(VoiceSlot::Bark(bark_b), Some(ACTOR_B))));
     }
 }

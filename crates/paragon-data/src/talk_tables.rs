@@ -27,16 +27,19 @@ struct TalkState {
 
 impl Talks {
     /// The game's tables for the install the index reads, in raw load order (`CTlkTable::LoadTables` 0x004E5A80) until
-    /// [`Self::set_gender`] reorders them. Where they cannot be read there are none, and the error comes back with
-    /// them.
+    /// [`Self::set_gender`] reorders them. If an individual table fails to read, every other readable table is still
+    /// kept and the failed path(s) and error(s) are returned alongside the loaded tables.
     pub fn new(index: Arc<Index>) -> (Self, Option<paragon_assets::Error>) {
-        let (strings, unread) = match Strings::load(&index) {
-            Ok(strings) => (Some(Arc::new(strings)), None),
-            Err(e) => (None, Some(e)),
+        let (strings, errors) = Strings::load_with_errors(&index);
+        let unread = if errors.is_empty() {
+            None
+        } else {
+            let combined = errors.into_iter().map(|e| e.0).collect::<Vec<_>>().join("; ");
+            Some(paragon_assets::Error(combined))
         };
         let talks = Self(Arc::new(Mutex::new(TalkState {
             index: Some(index),
-            strings,
+            strings: Some(Arc::new(strings)),
         })));
         (talks, unread)
     }
@@ -182,5 +185,40 @@ mod tests {
             talks.set_gender(female);
             assert!(!Arc::ptr_eq(&strings, &talks.strings().unwrap()));
         }
+    }
+
+    #[test]
+    fn later_talk_table_read_error_preserves_loaded_core_strings_and_reports_path() {
+        let root = std::env::temp_dir().join(format!("paragon_talk_table_partial_err_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let core_tlk = root.join("packages/core/data/talktables");
+        let sp_tlk = root.join("modules/single player/data/talktables");
+        std::fs::create_dir_all(&core_tlk).unwrap();
+        std::fs::create_dir_all(&sp_tlk).unwrap();
+
+        let core_path = core_tlk.join("core_en-us.tlk");
+        let sp_path = sp_tlk.join("singleplayer_en-us.tlk");
+        std::fs::write(&core_path, tlk::encode(&[(42, Some("Core Dialogue Line"))])).unwrap();
+        std::fs::write(&sp_path, tlk::encode(&[(99, Some("Campaign Line"))])).unwrap();
+
+        // Index both tables while healthy, then truncate the later table so reading it triggers an I/O read error.
+        let index = Arc::new(Index::build(&root, None, None).expect("index temp install"));
+        std::fs::write(&sp_path, b"x").unwrap();
+
+        let (talks, error) = Talks::new(index);
+        let err = error.expect("read error on later table must be surfaced");
+        assert!(
+            err.0.contains("singleplayer_en-us.tlk"),
+            "error should name failed table path: {}",
+            err.0
+        );
+        assert_eq!(
+            talks.string(42).as_deref(),
+            Some("Core Dialogue Line"),
+            "core talk table strings must survive a later table read error"
+        );
+        assert_eq!(talks.string(99), None);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

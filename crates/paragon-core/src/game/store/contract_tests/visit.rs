@@ -2,6 +2,7 @@
 //! its close (`GUI::GUIStore::Close` 0x00729820, `Store::HandleMessage_CloseStoreMessage` 0x007EC8B0).
 
 use super::*;
+use crate::game::store::trade::TradeOutcome;
 use StoreMark::{Bought, Sold, Unmarked};
 
 /// A scene with the party (`GetParty()`+0x20C, whose backpack the close walks) made.
@@ -46,23 +47,23 @@ fn a_trade_undone_in_the_same_visit_returns_the_purse() {
         let (store, hero) = (s.store, s.hero);
         let item = if buy_first {
             let shelf = s.b.w.backpack(store)[0];
-            let price =
-                s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, shelf, n))
-                    .unwrap();
+            let bought =
+                s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, shelf, n));
+            assert!(bought.is_ok(), "{case}");
             assert_eq!(
                 s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, shelf, n)),
-                Ok(price),
+                TradeOutcome::completed(n, bought.copper),
                 "{case}"
             );
             shelf
         } else {
             let own = s.b.give(hero, resref, n);
-            let price =
-                s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, own, n))
-                    .unwrap();
+            let sold =
+                s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, own, n));
+            assert!(sold.is_ok(), "{case}");
             assert_eq!(
                 s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, own, n)),
-                Ok(price),
+                TradeOutcome::completed(n, sold.copper),
                 "{case}"
             );
             own

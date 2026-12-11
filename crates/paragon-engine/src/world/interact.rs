@@ -6,14 +6,15 @@
 //! stepping out EVENT_TYPE_EXIT (9), the creature the creator and target, as the scripts read them
 //! (GetEventCreator in the .utt scripts); its height is not looked at.
 
-use crate::movement::ground::{Ground, PhysicsStep};
+use crate::movement::ground::{Ground, PhysicsStep, PlaceableContact};
 use crate::scripting::rules;
 use crate::world::level::Install;
 use bevy::ecs::system::{Deferred, SystemBuffer, SystemMeta};
 use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
 use paragon_core::game::party::{PartyData, selection::controlled};
-use paragon_core::game::traps::{self, PlaceableShape, ShapePair, TriggerReports};
+use paragon_core::game::traps::{self, ShapePair, TriggerReports};
+use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::placement;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
@@ -49,6 +50,14 @@ pub(crate) fn register(app: &mut App) {
 struct ReportState {
     previous: HashSet<ShapePair>,
     overlapping: HashSet<ShapePair>,
+    /// Pairs touched along a substep's motion that were no longer overlapping at the substep's end.
+    swept: HashSet<ShapePair>,
+    /// Non-zero linear velocities of moving placeables seen during the current substep.
+    velocities: HashMap<ShapePair, CoreVec3>,
+    /// Each creature's foot position at the end of the previous physics step, for substep interpolation/sweeps.
+    last_positions: HashMap<u32, [f32; 3]>,
+    /// Controlled creature's area at the previous physics step; changing areas resets cached positions and overlaps.
+    last_area: Option<u32>,
     /// Whether a placeable_types row has a non-zero EnableCollisionEvent, by row.
     enabled: HashMap<i32, bool>,
 }
@@ -60,26 +69,38 @@ impl ReportState {
                 reports.staying.push(pair);
             } else {
                 reports.entered.push(pair);
+                if let Some(&velocity) = self.velocities.get(&pair) {
+                    reports.entered_velocities.insert(pair, velocity);
+                }
+            }
+        }
+        for &pair in &self.swept {
+            if !self.previous.contains(&pair) && !self.overlapping.contains(&pair) {
+                reports.entered.push(pair);
+                if let Some(&velocity) = self.velocities.get(&pair) {
+                    reports.entered_velocities.insert(pair, velocity);
+                }
             }
         }
         reports.entered.sort_unstable();
         reports.staying.sort_unstable();
+        self.swept.clear();
+        self.velocities.clear();
         std::mem::swap(&mut self.previous, &mut self.overlapping);
     }
 }
 
 #[derive(Default)]
-struct PendingReports(TriggerReports);
+struct PendingReports(Vec<TriggerReports>);
 
 impl SystemBuffer for PendingReports {
     fn apply(&mut self, _meta: &SystemMeta, world: &mut World) {
         deliver_reports(world, &self.0);
-        self.0.entered.clear();
-        self.0.staying.clear();
+        self.0.clear();
     }
 
     fn queue(&mut self, _meta: &SystemMeta, mut world: DeferredWorld) {
-        if self.0.entered.is_empty() && self.0.staying.is_empty() {
+        if self.0.is_empty() {
             return;
         }
         let reports = std::mem::take(&mut self.0);
@@ -89,29 +110,42 @@ impl SystemBuffer for PendingReports {
     }
 }
 
-fn deliver_reports(world: &mut World, reports: &TriggerReports) {
-    if !reports.entered.is_empty() || !reports.staying.is_empty() {
-        rules::rules_mut(world).with_installed_tables(|f| traps::on_trigger(f.world, f.tables, reports));
+fn deliver_reports(world: &mut World, reports: &[TriggerReports]) {
+    if reports.is_empty() {
+        return;
     }
+    rules::rules_mut(world).with_installed_tables(|f| {
+        for step in reports {
+            if !step.entered.is_empty() || !step.staying.is_empty() {
+                traps::on_trigger(f.world, f.tables, step);
+            }
+        }
+    });
+}
+
+fn lerp_point(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
 }
 
 /// The physics scene's trigger report (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0), both its branches from one
 /// capsule: each creature of the controlled creature's area that has a controller, its capsule at
 /// `REPORT_CAPSULE_SCALE` of the controller's radius and height about the same centre (the controller's kinematic
-/// actor, the shape PhysX reports for), against each placeable's own boxes (the first branch: a trap on enter, a still
-/// door's put-back on stay) and against the trigger twins of the placeables whose `placeable_types` row has a non-zero
-/// EnableCollisionEvent (`CCPlaceable::AddToScene` 0x0074F7A0 makes them, `PhysicsActor::CreateTriggerShapes`
-/// 0x00820120 with 0.2; the second branch: EVENT_TYPE_PLACEABLE_COLLISION, 77). Both under the mask last written over
-/// the placeable's shapes (`Ground::box_overlaps_into`). The edges and the rules on them are paragon_core's
-/// (`traps::TriggerReport`, `traps::on_trigger`).
+/// actor, the shape PhysX reports for), against each placeable's own shapes (boxes, spheres, capsules, and meshes —
+/// the first branch: a trap on enter with the placeable actor's linear velocity, a still door's put-back on stay) and
+/// against the trigger twins of the placeables whose `placeable_types` row has a non-zero EnableCollisionEvent
+/// (`CCPlaceable::AddToScene` 0x0074F7A0 makes them, `PhysicsActor::CreateTriggerShapes` 0x00820120 with 0.2; the
+/// second branch: EVENT_TYPE_PLACEABLE_COLLISION, 77). Both under the mask last written over the placeable's shapes
+/// (`Ground::placeable_contacts_into`). The edges and the rules on them are paragon_core's (`traps::TriggerReport`,
+/// `traps::on_trigger`).
 ///
-/// The report is made on the frames the physics scene takes a substep (`PhysicsStep`, the scene's fixed 1/30 s step,
-/// `PhysicsScene::Simulate` 0x0082CCC0), none while the world's clocks stand, the scene being paused then
-/// (`SetWorldClocksStopped` 0x005D5540): an overlap test at the substep stands for PhysX's reports (INFERRED). The
-/// events are delivered at the next drain, `AIMaster::Update` coming before the physics step in the world pass, so this
-/// runs after the world's frame. Left: a placeable's spheres, capsules and meshes, which the first branch also meets,
-/// and the vector the trap event carries (the placeable actor's velocity, zero for one not being moved: zero is given
-/// always). The overlap query is read-only. The reports can queue events or snap creatures and are applied afterward.
+/// The report steps once per elapsed physics substep (`PhysicsStep`, the scene's fixed 1/30 s step,
+/// `PhysicsScene::Simulate` 0x0082CCC0), interpolating each creature from its prior step position to its current
+/// position and sweeping across each substep so thin-box crossings and multi-substep hitches still produce enter
+/// edges. None while the world's clocks stand, the scene being paused then (`SetWorldClocksStopped` 0x005D5540).
 fn trigger_report(
     world: &World,
     install: Option<Res<Install>>,
@@ -121,31 +155,82 @@ fn trigger_report(
     objects: Option<Res<Objects>>,
     shapes: ReportShapes,
     mut state: Local<ReportState>,
-    mut boxes: Local<Vec<(u32, u32)>>,
+    mut at_end: Local<Vec<PlaceableContact>>,
+    mut swept_hits: Local<Vec<PlaceableContact>>,
     mut pending: Deferred<PendingReports>,
 ) {
     let (Some(install), Some(ground), Some(party), Some(objects)) = (install, ground, party, objects) else {
         return;
     };
-    if step.is_none_or(|step| step.substeps == 0) {
+    let substeps = step.map_or(0, |s| s.substeps);
+    if substeps == 0 {
         return;
     }
-    let ReportState {
-        overlapping, enabled, ..
-    } = &mut *state;
-    overlapping.clear();
     let who = controlled(&party);
-    if let Some(area) = objects
+    let area = objects
         .entity(who)
         .and_then(|e| shapes.places.get(e).ok())
-        .map(|p| p.area)
-    {
-        let placeable = |owner| {
-            objects
-                .entity(owner)
-                .and_then(|e| shapes.objects.get(e).ok())
-                .is_some_and(|o| o.kind == ObjectType::Placeable)
-        };
+        .map(|p| p.area);
+    if area != state.last_area {
+        state.previous.clear();
+        state.last_positions.clear();
+        state.last_area = area;
+    }
+    let Some(area) = area else {
+        state.overlapping.clear();
+        state.swept.clear();
+        state.velocities.clear();
+        let mut step_report = TriggerReports::default();
+        state.finish_step(&mut step_report);
+        if !step_report.entered.is_empty() || !step_report.staying.is_empty() {
+            pending.0.push(step_report);
+        }
+        return;
+    };
+    let placeable = |owner| {
+        objects
+            .entity(owner)
+            .and_then(|e| shapes.objects.get(e).ok())
+            .is_some_and(|o| o.kind == ObjectType::Placeable)
+    };
+    let w = rules::rules(world);
+    let mut active_creatures: Vec<(u32, placement::Controller, [f32; 3], [f32; 3])> = Vec::new();
+    w.with_tables(|tables| {
+        let tables = tables.unwrap_or(&paragon_core::game::NoTables);
+        for (creature, entity) in objects.iter() {
+            let (Ok(object), Ok(place)) = (shapes.objects.get(entity), shapes.places.get(entity)) else {
+                continue;
+            };
+            if object.kind != ObjectType::Creature
+                || place.area != area
+                || !placement::has_controller(w, tables, creature)
+            {
+                continue;
+            }
+            let whole = placement::controller_of(w, tables, creature);
+            let report = placement::Controller {
+                radius: whole.radius * traps::REPORT_CAPSULE_SCALE,
+                height: whole.height * traps::REPORT_CAPSULE_SCALE,
+                above: whole.above,
+            };
+            let curr = place.position.to_array();
+            let prev = state.last_positions.get(&creature).copied().unwrap_or(curr);
+            active_creatures.push((creature, report, prev, curr));
+        }
+    });
+    for substep_idx in 0..substeps {
+        let t0 = substep_idx as f32 / substeps as f32;
+        let t1 = (substep_idx + 1) as f32 / substeps as f32;
+        let ReportState {
+            overlapping,
+            swept,
+            velocities,
+            enabled,
+            ..
+        } = &mut *state;
+        overlapping.clear();
+        swept.clear();
+        velocities.clear();
         let mut twinned = |owner| {
             let Some(model) = objects.entity(owner).and_then(|e| shapes.models.get(e).ok()) else {
                 return false;
@@ -159,38 +244,45 @@ fn trigger_report(
                     .is_some_and(|n| n != 0.0)
             })
         };
-        let w = rules::rules(world);
-        w.with_tables(|tables| {
-            let tables = tables.unwrap_or(&paragon_core::game::NoTables);
-            for (creature, entity) in objects.iter() {
-                let (Ok(object), Ok(place)) = (shapes.objects.get(entity), shapes.places.get(entity)) else {
-                    continue;
-                };
-                if object.kind != ObjectType::Creature
-                    || place.area != area
-                    || !placement::has_controller(w, tables, creature)
-                {
-                    continue;
-                }
-                let whole = placement::controller_of(w, tables, creature);
-                let report = placement::Controller {
-                    radius: whole.radius * traps::REPORT_CAPSULE_SCALE,
-                    height: whole.height * traps::REPORT_CAPSULE_SCALE,
-                    above: whole.above,
-                };
-                let feet = place.position.to_array();
-                ground.box_overlaps_into(report, feet, 0.0, &placeable, &mut boxes);
-                for &(owner, number) in &*boxes {
-                    overlapping.insert((creature, owner, PlaceableShape::Own(number)));
-                }
-                ground.box_overlaps_into(report, feet, traps::TRIGGER_MARGIN, &mut twinned, &mut boxes);
-                for &(owner, number) in &*boxes {
-                    overlapping.insert((creature, owner, PlaceableShape::Twin(number)));
+        for &(creature, report, prev, curr) in &active_creatures {
+            let seg_start = lerp_point(prev, curr, t0);
+            let seg_end = lerp_point(prev, curr, t1);
+            ground.placeable_contacts_into(
+                report,
+                seg_start,
+                seg_end,
+                placeable,
+                &mut twinned,
+                &mut at_end,
+                &mut swept_hits,
+            );
+            for contact in &*at_end {
+                let pair = (creature, contact.owner, contact.shape);
+                overlapping.insert(pair);
+                let vel = CoreVec3::from_array(contact.velocity);
+                if vel != CoreVec3::ZERO {
+                    velocities.insert(pair, vel);
                 }
             }
-        });
+            for contact in &*swept_hits {
+                let pair = (creature, contact.owner, contact.shape);
+                swept.insert(pair);
+                let vel = CoreVec3::from_array(contact.velocity);
+                if vel != CoreVec3::ZERO {
+                    velocities.entry(pair).or_insert(vel);
+                }
+            }
+        }
+        let mut step_report = TriggerReports::default();
+        state.finish_step(&mut step_report);
+        if !step_report.entered.is_empty() || !step_report.staying.is_empty() {
+            pending.0.push(step_report);
+        }
     }
-    state.finish_step(&mut pending.0);
+    state.last_positions.clear();
+    for &(creature, _, _, curr) in &active_creatures {
+        state.last_positions.insert(creature, curr);
+    }
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -293,6 +385,62 @@ pub fn placeable_action_of(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::movement::ground::{TestPropShape, TestPropShapeKind};
+    use paragon_core::game::traps::{PLACEABLE_MASK, PlaceableShape, TRAP_TRIGGERED};
+
+    fn test_app(ground: Ground) -> (App, u32, u32, u32) {
+        let dir = std::env::temp_dir().join(format!("paragon_interact_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = std::sync::Arc::new(paragon_assets::Index::build(&dir, None, None).expect("empty index"));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        let (area, hero, trap) = {
+            let w = paragon_core::world::World::from_ecs_mut(app.world_mut());
+            let module = w.module();
+            let area = w.add(ObjectType::Area, "a", "a", module, CoreVec3::ZERO);
+            let hero = w.add(
+                ObjectType::Creature,
+                "hero",
+                "hero",
+                area,
+                CoreVec3::new(-3.0, 0.0, 0.0),
+            );
+            paragon_core::game::party::selection::set_selection(w, hero, false);
+            let trap = w.add(ObjectType::Placeable, "trap", "trap", area, CoreVec3::ZERO);
+            (area, hero, trap)
+        };
+        app.insert_resource(Install(install));
+        app.insert_resource(ground);
+        let mut step = PhysicsStep::default();
+        step.substeps = 1;
+        app.insert_resource(step);
+        app.add_systems(Update, trigger_report);
+        (app, area, hero, trap)
+    }
+
+    fn set_pos(app: &mut App, object: u32, pos: CoreVec3) {
+        paragon_core::world::World::from_ecs_mut(app.world_mut())
+            .place_mut(object)
+            .unwrap()
+            .position = pos;
+    }
+
+    fn trap_events(app: &App, trap: u32) -> Vec<(Vec<u32>, Vec<CoreVec3>)> {
+        let w = paragon_core::world::World::from_ecs(app.world());
+        w.pending_events()
+            .into_iter()
+            .filter(|(target, queued)| *target == trap && queued.event.kind == TRAP_TRIGGERED)
+            .map(|(_, queued)| {
+                (
+                    queued.event.data.objects().to_vec(),
+                    queued.event.data.vectors().to_vec(),
+                )
+            })
+            .collect()
+    }
 
     #[test]
     fn reusing_overlap_buffers_keeps_the_core_reports_and_their_order() {
@@ -310,6 +458,159 @@ mod tests {
             assert_eq!(reports, expected);
             reports.entered.clear();
             reports.staying.clear();
+            reports.entered_velocities.clear();
         }
+    }
+
+    #[test]
+    fn sphere_capsule_and_mesh_placeables_report_own_contacts_and_trigger_traps() {
+        let ground = Ground::empty();
+        let (mut app, _area, hero, trap) = test_app(ground.clone());
+        // Sphere at (0, 0, 0.9), radius 0.6.
+        ground.insert_test_prop(
+            trap,
+            [0.0, 0.0, 0.0],
+            vec![TestPropShape {
+                kind: TestPropShapeKind::Sphere(0.6),
+                local_position: [0.0, 0.0, 0.9],
+                mask: PLACEABLE_MASK,
+                velocity: [0.0; 3],
+                follows: None,
+            }],
+        );
+        app.update();
+        assert!(trap_events(&app, trap).is_empty(), "outside sphere");
+
+        // Move hero into sphere.
+        set_pos(&mut app, hero, CoreVec3::new(0.0, 0.0, 0.0));
+        app.update();
+        let events = trap_events(&app, trap);
+        assert_eq!(events.len(), 1, "sphere contact must trigger trap");
+        assert_eq!(events[0].0, [hero]);
+
+        // Now test a mesh-only placeable (vertical quad at x = 5.0).
+        let ground2 = Ground::empty();
+        let (mut app2, _area, hero2, trap2) = test_app(ground2.clone());
+        let quad = paragon_formats::collision::TriangleMesh {
+            id: "quad".to_owned(),
+            points: vec![[0.0, -1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 1.0, 2.0], [0.0, -1.0, 2.0]],
+            triangles: vec![[0, 1, 2], [0, 2, 3]],
+        };
+        ground2.insert_test_prop(
+            trap2,
+            [5.0, 0.0, 0.0],
+            vec![TestPropShape {
+                kind: TestPropShapeKind::Mesh(quad),
+                local_position: [0.0; 3],
+                mask: PLACEABLE_MASK,
+                velocity: [0.0; 3],
+                follows: None,
+            }],
+        );
+        app2.update();
+        set_pos(&mut app2, hero2, CoreVec3::new(5.0, 0.0, 0.0));
+        app2.update();
+        let events = trap_events(&app2, trap2);
+        assert_eq!(events.len(), 1, "mesh-only contact must trigger trap");
+        assert_eq!(events[0].0, [hero2]);
+
+        // And a capsule-only placeable at x = 8.0.
+        let ground3 = Ground::empty();
+        let (mut app3, _area, hero3, trap3) = test_app(ground3.clone());
+        ground3.insert_test_prop(
+            trap3,
+            [8.0, 0.0, 0.0],
+            vec![TestPropShape {
+                kind: TestPropShapeKind::Capsule {
+                    radius: 0.4,
+                    height: 1.0,
+                },
+                local_position: [0.0, 0.0, 0.9],
+                mask: PLACEABLE_MASK,
+                velocity: [0.0; 3],
+                follows: None,
+            }],
+        );
+        app3.update();
+        set_pos(&mut app3, hero3, CoreVec3::new(8.0, 0.0, 0.0));
+        app3.update();
+        let events = trap_events(&app3, trap3);
+        assert_eq!(events.len(), 1, "capsule-only contact must trigger trap");
+        assert_eq!(events[0].0, [hero3]);
+    }
+
+    #[test]
+    fn crossing_a_thin_box_triggers_at_steady_rate_and_across_multi_substep_hitch() {
+        for substeps in [1u32, 4u32] {
+            let ground = Ground::empty();
+            let (mut app, _area, hero, trap) = test_app(ground.clone());
+            // Very thin box at x = 0.0 (half-width 0.05 m).
+            ground.insert_test_prop(
+                trap,
+                [0.0, 0.0, 0.0],
+                vec![TestPropShape {
+                    kind: TestPropShapeKind::Box([0.05, 2.0, 2.0]),
+                    local_position: [0.0, 0.0, 1.0],
+                    mask: PLACEABLE_MASK,
+                    velocity: [0.0; 3],
+                    follows: None,
+                }],
+            );
+            // Frame 1: hero starts outside at x = -2.0.
+            set_pos(&mut app, hero, CoreVec3::new(-2.0, 0.0, 0.0));
+            app.world_mut().resource_mut::<PhysicsStep>().substeps = 1;
+            app.update();
+            assert!(trap_events(&app, trap).is_empty());
+
+            // Frame 2: hero crosses cleanly from x = -2.0 to x = +2.0 (starting and ending outside the thin box).
+            set_pos(&mut app, hero, CoreVec3::new(2.0, 0.0, 0.0));
+            app.world_mut().resource_mut::<PhysicsStep>().substeps = substeps;
+            app.update();
+            let events = trap_events(&app, trap);
+            assert_eq!(
+                events.len(),
+                1,
+                "crossing thin box must emit an enter edge (substeps={substeps})"
+            );
+            assert_eq!(events[0].0, [hero], "substeps={substeps}");
+
+            // Frame 3: staying outside at x = +2.0 emits nothing further.
+            app.world_mut().resource_mut::<PhysicsStep>().substeps = 1;
+            app.update();
+            assert_eq!(
+                trap_events(&app, trap).len(),
+                1,
+                "no duplicate trigger while outside (substeps={substeps})"
+            );
+        }
+    }
+
+    #[test]
+    fn moving_placeable_delivers_actor_linear_velocity_to_trap_event() {
+        let ground = Ground::empty();
+        let (mut app, _area, hero, trap) = test_app(ground.clone());
+        let prop = ground.insert_test_prop(
+            trap,
+            [0.0, 0.0, 0.0],
+            vec![TestPropShape {
+                kind: TestPropShapeKind::Box([0.5, 0.5, 1.0]),
+                local_position: [0.0, 0.0, 1.0],
+                mask: PLACEABLE_MASK,
+                velocity: [0.0; 3],
+                follows: Some("doorleaf".to_owned()),
+            }],
+        );
+        // Hero stands at (1.0, 0.0, 0.0), initially clear of the box at x = 0.0.
+        set_pos(&mut app, hero, CoreVec3::new(1.0, 0.0, 0.0));
+        app.update();
+        assert!(trap_events(&app, trap).is_empty());
+
+        // Kinematic leaf moves +1.0 m along +X in 0.25 s => velocity (4.0, 0.0, 0.0), sweeping onto the hero.
+        ground.set_node_pose_with_dt(prop, "doorleaf", Quat::IDENTITY, Vec3::new(1.0, 0.0, 0.0), 0.25);
+        app.update();
+        let events = trap_events(&app, trap);
+        assert_eq!(events.len(), 1, "moving placeable must trigger trap");
+        assert_eq!(events[0].0, [hero]);
+        assert_eq!(events[0].1, [CoreVec3::new(4.0, 0.0, 0.0)]);
     }
 }

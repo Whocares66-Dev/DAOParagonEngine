@@ -2,6 +2,7 @@
 //! the one sale it makes of an item (`Store::SellItem` 0x007EC2C0).
 
 use super::*;
+use crate::game::store::trade::TradeOutcome;
 use crate::math::Vec3;
 use crate::world::state::object::ObjectType;
 
@@ -71,7 +72,7 @@ fn a_sale_takes_the_count_for_its_price() {
         s.b.w.item_mut(arrows).unwrap().props.infinite = infinite;
         assert_eq!(
             s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, arrows, count)),
-            Ok(price),
+            TradeOutcome::completed(sold, price),
             "{case}"
         );
         assert_eq!((s.purse(), s.gold()), (PURSE + price, -1), "{case}");
@@ -90,7 +91,7 @@ fn a_sale_takes_the_count_for_its_price() {
     let arrows = s.b.give(hero, "arrows", 2);
     assert_eq!(
         s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, arrows, 2)),
-        Ok(2 * ARROW)
+        TradeOutcome::completed(2, 2 * ARROW)
     );
     assert_eq!(
         (s.gold(), s.purse()),
@@ -146,7 +147,7 @@ fn an_item_bought_and_sold_back_merges_into_the_stock() {
     let bought = s.b.w.backpack(hero)[0];
     assert_eq!(
         s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, bought, 3)),
-        Ok(3 * ARROW_CHARGED),
+        TradeOutcome::completed(3, 3 * ARROW_CHARGED),
         "paid at MarkUp"
     );
     assert_eq!(stack(&s, bought), 5);
@@ -165,7 +166,7 @@ fn a_sale_pays_the_messages_creature() {
     let arrows = s.b.give(other, "arrows", 2);
     assert_eq!(
         s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, arrows, 2)),
-        Ok(2 * ARROW)
+        TradeOutcome::completed(2, 2 * ARROW)
     );
     assert_eq!((s.purse(), s.b.w.money(other)), (PURSE + 2 * ARROW, 0), "one sale");
     let made = swords(&mut s, other, &[7.0, 7.0]);
@@ -202,7 +203,7 @@ fn a_sale_the_store_will_not_buy_changes_nothing() {
         let item = s.b.give(hero, resref, n);
         assert_eq!(
             s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, item, count)),
-            Err(Refused::WillNotBuy),
+            TradeOutcome::refused(Refused::WillNotBuy),
             "{case}"
         );
         assert_eq!((s.purse(), s.gold()), (PURSE, 500), "{case}");
@@ -321,7 +322,7 @@ fn a_refusal_ends_a_sell_messages_walk() {
     let list = s.b.w.backpack(hero).to_vec();
     assert_eq!(
         s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, made[0], 3)),
-        Err(Refused::WillNotBuy)
+        TradeOutcome::stopped(1, SWORD_COST, Refused::WillNotBuy)
     );
     assert_eq!(s.b.w.backpack(store), [list[0]]);
     assert_eq!(s.b.w.backpack(hero), &list[1..]);
@@ -345,7 +346,7 @@ fn a_sale_does_not_filter_plot_or_loot_flags() {
             item.irremovable = true;
             assert_eq!(
                 s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, sword, 1)),
-                Ok(SWORD_COST)
+                TradeOutcome::completed(1, SWORD_COST)
             );
             assert_eq!(s.b.owner(sword), store);
             assert_eq!(mark(&s, sword), StoreMark::Sold);
@@ -367,7 +368,7 @@ fn a_group_sale_wraps_the_total_copper_received() {
     }
     assert_eq!(
         s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, made[0], 2)),
-        Ok(-1_294_967_296)
+        TradeOutcome::completed(2, -1_294_967_296)
     );
     assert_eq!(s.purse(), PURSE.wrapping_add(-1_294_967_296));
     assert_eq!(s.b.w.backpack(store).len(), 2);

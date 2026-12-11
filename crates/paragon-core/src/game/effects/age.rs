@@ -96,17 +96,14 @@ fn age_listed(game: &mut Game<'_>, holder: u32) {
     // through the manager. The expiring effect's elapsed time is written at its turn in that walk.
     let mut changed = false;
     let next = effects.bypass_change_detection().list.iter_mut().position(|e| {
-        if e.invalid || e.kind == TYPE_INTERACTIVE_MARKER {
+        if e.invalid || e.kind == TYPE_INTERACTIVE_MARKER || e.duration_type == DURATION_INSTANT {
             return true;
         }
         if !e.started {
             changed = true;
-            if !super::visuals::start(data, e) {
+            if !super::visuals::start(data, e).started {
                 return false;
             }
-        }
-        if e.duration_type == DURATION_INSTANT {
-            return true;
         }
         let Some(step) = step.filter(|_| e.duration_type == DURATION_TEMPORARY) else {
             return false;
@@ -160,7 +157,9 @@ pub(super) fn age_one(game: &mut Game<'_>, holder: u32, id: i32, at: usize) -> W
     }
     let marker = effect.kind == TYPE_INTERACTIVE_MARKER;
     let mut changed = !effect.started;
-    let started = super::visuals::start(game.tables, effect);
+    let outcome = super::visuals::start(game.tables, effect);
+    let started = outcome.started;
+    let stop_visual = outcome.stop_visual;
     // Starting can fit the visual's duration and make the effect temporary.
     let mut expired = false;
     if let Some(step) = step.filter(|_| started && effect.duration_type == DURATION_TEMPORARY) {
@@ -171,6 +170,9 @@ pub(super) fn age_one(game: &mut Game<'_>, holder: u32, id: i32, at: usize) -> W
     let drop = started && effect.duration_type == DURATION_INSTANT;
     if changed {
         effects.set_changed();
+    }
+    if stop_visual {
+        super::visuals::stop_picture(game.world, holder, id);
     }
     if expired {
         super::life::end_listed_effect(game, holder, id, at, Notify::Told);

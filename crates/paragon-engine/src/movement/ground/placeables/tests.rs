@@ -14,12 +14,16 @@ fn kinematic_bindings_follow_late_props_renamed_nodes_and_replaced_scenes() {
                 owner: OWNER,
                 blocks_sight: false,
                 placed: Affine3A::IDENTITY,
-                boxes: vec![PropBox {
+                shapes: vec![PropShape {
                     follows: Some("doorlow".to_owned()),
                     node: Affine3A::IDENTITY,
                     local: Affine3A::IDENTITY,
-                    half_extents: Vec3::ONE,
+                    kind: PropShapeKind::Box {
+                        half_extents: Vec3::ONE,
+                        box_index: 0,
+                    },
                     own: 4,
+                    velocity: Vec3::ZERO,
                 }],
                 written: None,
                 on: true,
@@ -31,7 +35,7 @@ fn kinematic_bindings_follow_late_props_renamed_nodes_and_replaced_scenes() {
         );
     }
     fn offset(ground: &Ground) -> Vec3 {
-        ground.0.props.lock().unwrap()[&PROP].boxes[0].node.translation.into()
+        ground.0.props.lock().unwrap()[&PROP].shapes[0].node.translation.into()
     }
 
     let ground = Ground::empty();

@@ -31,7 +31,7 @@
 //! groups), so the smaller one comes to overlap a placeable's shape only where the shape comes onto the creature (a
 //! door swinging, a placeable made or moved there) or the creature is put into it (a SetPosition, a spawn, a scene).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::math::Vec3;
 use crate::scripting::event_types::{placeable_collision, trap_triggered};
@@ -99,12 +99,14 @@ pub type ShapePair = (u32, u32, PlaceableShape);
 
 /// What one step of the physics scene reports ([`TriggerReport::step`]): each pair of shapes entered and each stayed
 /// in, in the order of the ids (PhysX's own order is unread).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TriggerReports {
     /// `NX_TRIGGER_ON_ENTER` (the report's status bit 1): a pair that did not overlap at the last step.
     pub entered: Vec<ShapePair>,
     /// `NX_TRIGGER_ON_STAY` (status bit 2): a pair that overlapped then and overlaps still.
     pub staying: Vec<ShapePair>,
+    /// Linear velocities of moving placeable actors for entered `Own` shapes; absent pairs use [`Vec3::ZERO`].
+    pub entered_velocities: HashMap<ShapePair, Vec3>,
 }
 
 /// The scene's trigger report (`CPhysicsTriggerReport`, `setUserTriggerReport` in `PhysicsScene`'s constructor
@@ -143,6 +145,7 @@ impl TriggerReport {
             return TriggerReports {
                 entered,
                 staying: Vec::new(),
+                entered_velocities: HashMap::new(),
             };
         }
         let mut reports = TriggerReports::default();
@@ -203,7 +206,14 @@ pub fn on_trigger(world: &mut World, tables: &dyn Data, reports: &TriggerReports
     let mut raised = RaisedPlaceables::default();
     for &(creature, placeable, shape) in &reports.entered {
         match shape {
-            PlaceableShape::Own(_) => _ = controller_entered(world, creature, placeable, Vec3::ZERO),
+            PlaceableShape::Own(_) => {
+                let velocity = reports
+                    .entered_velocities
+                    .get(&(creature, placeable, shape))
+                    .copied()
+                    .unwrap_or(Vec3::ZERO);
+                _ = controller_entered(world, creature, placeable, velocity);
+            }
             PlaceableShape::Twin(_) => raise_placeable_collision(world, placeable, creature, &mut raised),
         }
     }

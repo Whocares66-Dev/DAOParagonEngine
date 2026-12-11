@@ -32,6 +32,9 @@ pub(crate) struct CharGenState {
     loaded: Vec<paragon_core::gui::panels::appearance::Edit>,
     /// What the head was last made from (the preset and the sliders moved), so that it is made again only on a change.
     head_made: Option<(f32, Vec<(u8, f32)>)>,
+    /// Last failed head composition key and error message, used only to avoid repeating identical warnings every frame
+    /// while still allowing retries without recording the failed state in `head_made`.
+    last_head_error: Option<((f32, Vec<(u8, f32)>), String)>,
     /// Creation's end has asked for the hero's pictures (`GUIPaperdoll::UpdateCharacterPortrait` 0x007B2AF0 at
     /// 0x007FCD02), or the review page's Save has (through `RefreshPaperdoll` 0x00719490 at 0x00737249), and they are
     /// not written yet: the portraits' studio, which has the paper creature's picture, writes them (portrait.rs's

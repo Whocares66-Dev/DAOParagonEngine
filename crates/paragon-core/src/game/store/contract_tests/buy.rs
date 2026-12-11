@@ -2,6 +2,7 @@
 //! and the one purchase it makes of an item (`Store::BuyItem` 0x007ECF00).
 
 use super::*;
+use crate::game::store::trade::TradeOutcome;
 
 /// A purchase's case.
 struct Lot {
@@ -63,7 +64,7 @@ fn a_purchase_gives_the_count_for_its_price() {
         let item = s.b.w.backpack(store)[0];
         assert_eq!(
             s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, item, count)),
-            Ok(price),
+            TradeOutcome::completed(got, price),
             "{case}"
         );
         assert_eq!((s.purse(), s.gold()), (PURSE - price, 500 + price), "{case}");
@@ -79,7 +80,7 @@ fn a_purchase_gives_the_count_for_its_price() {
     let sword = s.b.w.backpack(store)[0];
     assert_eq!(
         s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, sword, 1)),
-        Ok(SWORD_CHARGED)
+        TradeOutcome::completed(1, SWORD_CHARGED)
     );
     assert_eq!(
         (s.gold(), s.purse()),
@@ -92,7 +93,7 @@ fn a_purchase_gives_the_count_for_its_price() {
     let sword = s.b.w.backpack(store)[0];
     assert_eq!(
         s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, sword, 1)),
-        Ok(SWORD_CHARGED),
+        TradeOutcome::completed(1, SWORD_CHARGED),
         "a price equal to the purse"
     );
     assert_eq!(s.purse(), 0);
@@ -158,7 +159,7 @@ fn an_infinite_item_is_bought_as_a_copy_of_the_count() {
         let item = s.b.w.backpack(store)[0];
         assert_eq!(
             s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, item, count)),
-            Ok(price),
+            TradeOutcome::completed(copy.1, price),
             "{case}"
         );
         assert_eq!(s.held(hero), [(copy.0.to_owned(), copy.1)], "{case}");
@@ -188,7 +189,7 @@ fn a_purchase_above_the_purse_changes_nothing() {
         let stock = s.b.w.backpack(store).to_vec();
         assert_eq!(
             s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, stock[0], count)),
-            Err(Refused::TooDear),
+            TradeOutcome::refused(Refused::TooDear),
             "{case}"
         );
         assert_eq!((s.purse(), s.gold()), (purse, 500), "{case}");
@@ -217,7 +218,7 @@ fn a_purchase_the_pack_refuses_leaves_the_stock_as_it_was() {
         set_mark(&mut s.b.w, item, was);
         assert_eq!(
             s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, item, count)),
-            Err(Refused::NoRoom),
+            TradeOutcome::refused(Refused::NoRoom),
             "{case}"
         );
         assert_eq!(s.b.w.backpack(store), [item], "{case}");
@@ -268,7 +269,7 @@ fn a_purchase_raises_no_items_received_alert() {
     let sword = s.world_first(store);
     assert_eq!(
         s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, sword, 1)),
-        Ok(SWORD_CHARGED)
+        TradeOutcome::completed(1, SWORD_CHARGED)
     );
     assert!(s.b.w.backpack(hero).contains(&sword));
     assert!(!crate::gui::interface_queues::items_alert_told(&s.b.w));
@@ -310,7 +311,7 @@ fn a_buy_message_without_its_creature_or_its_item_changes_nothing() {
     for (case, buyer, item) in cases {
         assert_eq!(
             s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, buyer, item, 2)),
-            Err(Refused::Missing),
+            TradeOutcome::refused(Refused::Missing),
             "{case}"
         );
         assert_eq!((s.b.w.backpack(store), s.purse()), (&[sword][..], PURSE), "{case}");
@@ -414,14 +415,15 @@ fn a_walk_buys_the_rest_from_an_infinite_item() {
     let sword = s.b.w.backpack(store)[0];
     assert_eq!(
         s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, sword, 4)),
-        Ok(4 * SWORD_CHARGED),
+        TradeOutcome::completed(4, 4 * SWORD_CHARGED),
         "an infinite sword"
     );
     assert_eq!((s.b.w.backpack(hero).len(), s.b.w.backpack(store)), (4, &[sword][..]));
 }
 
-/// If a purchase in a buy message's walk is refused, then the store shall immediately end the walk refused, those
-/// bought before it kept. [HandleMessage_BuyItemMessage 0x007ED478..0x007ED4D2]
+/// If a purchase in a buy message's walk is refused, then the store shall immediately end the walk with the
+/// stopping refusal while reporting the units and copper already committed. [HandleMessage_BuyItemMessage
+/// 0x007ED478..0x007ED4D2]
 #[test]
 fn a_refusal_ends_a_buy_messages_walk() {
     let cases = [
@@ -436,9 +438,23 @@ fn a_refusal_ends_a_buy_messages_walk() {
         s.b.w.set_money(hero, purse);
         assert_eq!(
             s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, items[0], count)),
-            Err(Refused::TooDear),
+            TradeOutcome::stopped(got as i32, purse - left, Refused::TooDear),
             "{case}"
         );
         assert_eq!((s.b.w.backpack(hero).len(), s.purse()), (got, left), "{case}");
     }
+    // Partial commit stopped by backpack capacity reports the committed items and NoRoom.
+    let mut s = scene(stock_of(&[("sword", 1, false); 3], |_| {}));
+    let (store, hero) = (s.store, s.hero);
+    let items = grouped(&mut s, &[7.0, 7.0, 7.0]);
+    for _ in 0..(FULL - 2) {
+        s.b.give(hero, "sword", 1);
+    }
+    assert_eq!(
+        s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, items[0], 3)),
+        TradeOutcome::stopped(2, 2 * SWORD_CHARGED, Refused::NoRoom),
+        "pack fills after two swords"
+    );
+    assert_eq!(s.b.w.backpack(hero).len(), FULL);
+    assert_eq!(s.purse(), PURSE - 2 * SWORD_CHARGED);
 }

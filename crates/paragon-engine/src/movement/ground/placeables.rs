@@ -31,8 +31,9 @@ pub(super) struct Prop {
     pub(super) blocks_sight: bool,
     /// Where it is placed: its place, turned by its facing.
     pub(super) placed: Affine3A,
-    /// Its `.phy`'s boxes, each with the trigger twin `CreateTriggerShapes` (0x00820120) would make of it.
-    pub(super) boxes: Vec<PropBox>,
+    /// Its `.phy`'s shapes (boxes, spheres, capsules, and meshes), each posed under its node; box shapes also carry
+    /// their box index for trigger twins (`CreateTriggerShapes` 0x00820120).
+    pub(super) shapes: Vec<PropShape>,
     /// The mask `SetGroupsMask` (0x0081E5F0) last wrote over every shape, twins included; none while each keeps its own
     /// ([`paragon_core::world::objects::placeables::Shapes::written_mask`]).
     pub(super) written: Option<u32>,
@@ -42,18 +43,38 @@ pub(super) struct Prop {
     kinematic: Option<Arc<[KinematicNode]>>,
 }
 
-/// A box of a placeable's `.phy` as its actor holds it.
-pub(super) struct PropBox {
+/// Geometry of a placeable's `.phy` shape.
+pub(super) enum PropShapeKind {
+    Box {
+        half_extents: Vec3,
+        box_index: u32,
+    },
+    Sphere {
+        radius: f32,
+    },
+    Capsule {
+        radius: f32,
+        height: f32,
+    },
+    Mesh {
+        mesh: Arc<paragon_formats::collision::TriangleMesh>,
+    },
+}
+
+/// One shape of a placeable's `.phy` as its actor holds it.
+pub(super) struct PropShape {
     /// The model node it hangs under, lower case, where that node's actor is kinematic (a door's leaf) and follows it
     /// ([`Ground::set_node_pose`]).
     pub(super) follows: Option<String>,
     /// Its node's pose in the model: the `.mmh`'s rest pose ([`node_frame`]), or where a kinematic node now is.
     pub(super) node: Affine3A,
-    /// Its own pose under its node, the `.phy`'s.
+    /// Its own pose under its node, the `.phy`'s (with a capsule stood up along its local Y axis).
     pub(super) local: Affine3A,
-    pub(super) half_extents: Vec3,
+    pub(super) kind: PropShapeKind,
     /// Its own groups mask, the `.phy`'s bits0.
     pub(super) own: u32,
+    /// Current world-space linear velocity (m/s) of this shape's actor; zero for static or resting placeables.
+    pub(super) velocity: Vec3,
 }
 
 /// A node a placeable's kinematic shapes hang under: its name as the `.phy` gives it, the actor's name
@@ -99,7 +120,7 @@ impl Ground {
         c.set_prop_enabled(prop, on);
         let keys = c.prop_nodes(prop);
         let shapes = paragon_assets::physics_shapes(phy);
-        let boxes = prop_boxes(&shapes, mmh, &keys);
+        let prop_shapes = prop_shapes(phy, mmh, &keys);
         if let Ok(mut props) = self.0.props.lock() {
             props.insert(
                 prop,
@@ -107,7 +128,7 @@ impl Ground {
                     owner,
                     blocks_sight,
                     placed: Affine3A::from_rotation_translation(Quat::from_array(turn), Vec3::from_array(position)),
-                    boxes,
+                    shapes: prop_shapes,
                     written: None,
                     on,
                     kinematic: (!keys.is_empty()).then(|| kinematic_nodes_of(&shapes, keys)),
@@ -153,6 +174,11 @@ impl Ground {
     /// (`Collision::set_prop_node_pose`), its boxes' trigger twins with them: a twin is a shape of its box's actor
     /// (`CreateTriggerShapes` 0x00820120), which `PhysicsActor::SetGlobalPose` (0x0081E860) moves whole.
     pub fn set_node_pose(&self, prop: u32, node: &str, turn: Quat, at: Vec3) {
+        self.set_node_pose_with_dt(prop, node, turn, at, 0.0);
+    }
+
+    /// Updates a kinematic node pose and computes world-space linear velocity when `dt > 0.0`.
+    pub fn set_node_pose_with_dt(&self, prop: u32, node: &str, turn: Quat, at: Vec3, dt: f32) {
         if let Ok(mut c) = self.0.collision.write() {
             c.set_prop_node_pose(prop, node, turn.to_array(), at.to_array());
         }
@@ -160,11 +186,93 @@ impl Ground {
             && let Some(p) = props.get_mut(&prop)
         {
             let pose = Affine3A::from_rotation_translation(turn, at);
-            for b in p.boxes.iter_mut().filter(|b| b.follows.as_deref() == Some(node)) {
-                b.node = pose;
+            let placed = p.placed;
+            for s in p.shapes.iter_mut().filter(|s| s.follows.as_deref() == Some(node)) {
+                let old_world = Vec3::from((placed * s.node * s.local).translation);
+                s.node = pose;
+                let new_world = Vec3::from((placed * s.node * s.local).translation);
+                s.velocity = if dt > 0.0 {
+                    (new_world - old_world) / dt
+                } else {
+                    Vec3::ZERO
+                };
             }
         }
     }
+
+    /// Resets the linear velocity of kinematic shapes under `node` to zero when the node rests.
+    fn clear_node_velocity(&self, prop: u32, node: &str) {
+        if let Ok(mut props) = self.0.props.lock()
+            && let Some(p) = props.get_mut(&prop)
+        {
+            for s in p.shapes.iter_mut().filter(|s| s.follows.as_deref() == Some(node)) {
+                s.velocity = Vec3::ZERO;
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_test_prop(&self, owner: u32, position: [f32; 3], shapes: Vec<TestPropShape>) -> u32 {
+        let mut props = self.0.props.lock().unwrap();
+        let id = props.keys().copied().max().map_or(0, |k| k + 1);
+        let mut box_index = 0u32;
+        let built = shapes
+            .into_iter()
+            .map(|s| {
+                let kind = match s.kind {
+                    TestPropShapeKind::Box(half_extents) => {
+                        let idx = box_index;
+                        box_index += 1;
+                        PropShapeKind::Box {
+                            half_extents: Vec3::from_array(half_extents),
+                            box_index: idx,
+                        }
+                    }
+                    TestPropShapeKind::Sphere(radius) => PropShapeKind::Sphere { radius },
+                    TestPropShapeKind::Capsule { radius, height } => PropShapeKind::Capsule { radius, height },
+                    TestPropShapeKind::Mesh(mesh) => PropShapeKind::Mesh { mesh: Arc::new(mesh) },
+                };
+                PropShape {
+                    follows: s.follows,
+                    node: Affine3A::IDENTITY,
+                    local: Affine3A::from_translation(Vec3::from_array(s.local_position)),
+                    kind,
+                    own: s.mask,
+                    velocity: Vec3::from_array(s.velocity),
+                }
+            })
+            .collect();
+        props.insert(
+            id,
+            Prop {
+                owner,
+                blocks_sight: false,
+                placed: Affine3A::from_translation(Vec3::from_array(position)),
+                shapes: built,
+                written: None,
+                on: true,
+                kinematic: None,
+            },
+        );
+        id
+    }
+}
+
+#[cfg(test)]
+pub(crate) enum TestPropShapeKind {
+    Box([f32; 3]),
+    Sphere(f32),
+    Capsule { radius: f32, height: f32 },
+    Mesh(paragon_formats::collision::TriangleMesh),
+}
+
+#[cfg(test)]
+pub(crate) struct TestPropShape {
+    pub(crate) kind: TestPropShapeKind,
+    pub(crate) local_position: [f32; 3],
+    pub(crate) mask: u32,
+    pub(crate) velocity: [f32; 3],
+    pub(crate) follows: Option<String>,
 }
 
 type PhysicsModels = HashMap<i32, HashMap<String, Option<(Vec<u8>, Vec<u8>)>>>;
@@ -373,15 +481,17 @@ struct KinematicProp {
     actors: Arc<[KinematicNode]>,
     bindings: HashMap<String, Option<usize>>,
     sent: Vec<Option<(Quat, Vec3)>>,
+    moving: Vec<bool>,
 }
 
 impl KinematicProp {
     fn new(actors: Arc<[KinematicNode]>) -> Self {
-        let sent = vec![None; actors.len()];
+        let len = actors.len();
         Self {
             actors,
             bindings: HashMap::default(),
-            sent,
+            sent: vec![None; len],
+            moving: vec![false; len],
         }
     }
 }
@@ -405,6 +515,7 @@ pub(crate) struct KinematicScratch {
 /// doorway for the cursor's ray.
 pub(crate) fn kinematic_shapes(
     ground: Option<Res<Ground>>,
+    time: Option<Res<Time>>,
     placeables: Query<(Entity, &crate::scripting::Draws, &GlobalTransform), With<crate::world::doors::PlaceableRest>>,
     ids: Query<&paragon_core::world::state::object_table::ObjectId>,
     children: Query<&Children>,
@@ -446,11 +557,17 @@ pub(crate) fn kinematic_shapes(
     if owned.is_empty() {
         return;
     }
+    let dt = time.as_deref().map_or(0.0, Time::delta_secs);
     for (entity, object, place) in &placeables {
         let Some(&prop) = ids.get(object.0).ok().and_then(|id| owned.get(&id.0)) else {
             continue;
         };
-        let KinematicProp { actors, bindings, sent } = props.get_mut(&prop).expect("registered kinematic prop");
+        let KinematicProp {
+            actors,
+            bindings,
+            sent,
+            moving,
+        } = props.get_mut(&prop).expect("registered kinematic prop");
         let from = place.affine().inverse();
         descendants.extend(children.get(entity).into_iter().flat_map(RelationshipTarget::iter));
         while let Some(node) = descendants.pop_front() {
@@ -464,9 +581,15 @@ pub(crate) fn kinematic_shapes(
             };
             let (_, turn, offset) = (from * at.affine()).to_scale_rotation_translation();
             if sent[actor].is_some_and(|(t, o)| t.dot(turn).abs() > 0.999_999 && o.distance(offset) < 1e-4) {
+                if moving[actor] {
+                    ground.clear_node_velocity(prop, &actors[actor].key);
+                    moving[actor] = false;
+                }
                 continue;
             }
-            ground.set_node_pose(prop, &actors[actor].key, turn, offset);
+            let step_dt = if sent[actor].is_some() { dt } else { 0.0 };
+            ground.set_node_pose_with_dt(prop, &actors[actor].key, turn, offset, step_dt);
+            moving[actor] = step_dt > 0.0;
             sent[actor] = Some((turn, offset));
         }
     }
@@ -502,30 +625,66 @@ pub fn blocks_sight(install: &Index, appearance: i32) -> bool {
     ))
 }
 
-/// A placeable's boxes as its actors hold them ([`PropBox`]): each box shape of its `.phy`
-/// (`paragon_assets::physics_shapes`), in the frame of the `.mmh` node of its name ([`node_frame`]; none without the
-/// model), following that node where its actor is kinematic (`kinematic`, the collision scene's `prop_nodes`: a cobj of
-/// `MMHNodeCollisionObjType` 1), as the collision scene's `add_prop` takes the same shapes.
-fn prop_boxes(shapes: &[PhysicsShape], mmh: &[u8], kinematic: &[String]) -> Vec<PropBox> {
+/// A placeable's shapes as its actors hold them ([`PropShape`]): boxes, spheres, capsules, and triangle meshes of
+/// its `.phy`, each in the frame of the `.mmh` node of its name ([`node_frame`]; none without the model), following
+/// that node where its actor is kinematic (`kinematic`, the collision scene's `prop_nodes`: a cobj of
+/// `MMHNodeCollisionObjType` 1).
+fn prop_shapes(phy: &[u8], mmh: &[u8], kinematic: &[String]) -> Vec<PropShape> {
+    use paragon_formats::collision::{Kind, shapes_of};
+    let Ok(file) = paragon_formats::gff4::File::parse(phy) else {
+        return Vec::new();
+    };
     let model = if mmh.is_empty() {
         None
     } else {
         paragon_formats::model::read(mmh).ok()
     };
-    shapes
-        .iter()
-        .filter(|s| s.kind == paragon_assets::ShapeKind::Box)
-        .map(|s| PropBox {
+    let mut box_index = 0u32;
+    let mut out = Vec::new();
+    for s in shapes_of(&file) {
+        let kind = match s.kind {
+            Kind::Box => {
+                let idx = box_index;
+                box_index += 1;
+                PropShapeKind::Box {
+                    half_extents: Vec3::from_array(s.dimensions),
+                    box_index: idx,
+                }
+            }
+            Kind::Sphere => PropShapeKind::Sphere { radius: s.radius },
+            Kind::Capsule => PropShapeKind::Capsule {
+                radius: s.radius,
+                height: s.height,
+            },
+            Kind::Mesh => {
+                if s.mesh.triangles.is_empty() {
+                    continue;
+                }
+                PropShapeKind::Mesh { mesh: Arc::new(s.mesh) }
+            }
+            Kind::Convex | Kind::Unknown => continue,
+        };
+        let mut local = Affine3A::from_rotation_translation(Quat::from_array(s.rotation), Vec3::from_array(s.position));
+        if s.kind == Kind::Capsule {
+            const HALF_ROOT_2: f32 = std::f32::consts::FRAC_1_SQRT_2;
+            local *= Affine3A::from_rotation_translation(
+                Quat::from_xyzw(-HALF_ROOT_2, 0.0, 0.0, HALF_ROOT_2),
+                Vec3::new(0.0, 0.0, s.radius + s.height * 0.5),
+            );
+        }
+        out.push(PropShape {
             follows: model
                 .as_ref()
                 .and_then(|_| kinematic.iter().find(|key| key.eq_ignore_ascii_case(&s.node)))
                 .cloned(),
             node: model.as_ref().map_or(Affine3A::IDENTITY, |m| node_frame(m, &s.node)),
-            local: Affine3A::from_rotation_translation(Quat::from_array(s.rotation), Vec3::from_array(s.position)),
-            half_extents: Vec3::from_array(s.dimensions),
+            local,
+            kind,
             own: s.mask,
-        })
-        .collect()
+            velocity: Vec3::ZERO,
+        });
+    }
+    out
 }
 
 /// A model node's rest pose in its model: the first node of the name in the file's order, its parents' rotations and
