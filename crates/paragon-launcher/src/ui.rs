@@ -1,6 +1,7 @@
 //! Bevy 0.20 UI for the Dragon Age: Origins — Paragon Launcher.
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
@@ -14,7 +15,23 @@ use bevy::window::{EnabledButtons, Monitor, MonitorSelection, PresentMode, Prima
 
 use crate::config::{ConfigPaths, LauncherConfig, build_resolution_list, env_game_dir, env_options_file};
 use crate::folder_picker::{FolderPickerHandle, spawn_folder_picker};
-use crate::install::{InstallStatus, launch_paragon, validate_install};
+use crate::install::{InstallStatus, LaunchPlan, prepare_launch, validate_install};
+
+/// Shared slot populated when the user clicks Play so `lib::run` can hand off to `paragon` after the window closes.
+#[derive(Resource, Clone, Default)]
+pub struct PendingLaunch(Arc<Mutex<Option<LaunchPlan>>>);
+
+impl PendingLaunch {
+    fn set(&self, plan: LaunchPlan) {
+        if let Ok(mut guard) = self.0.lock() {
+            *guard = Some(plan);
+        }
+    }
+
+    pub fn take(&self) -> Option<LaunchPlan> {
+        self.0.lock().ok().and_then(|mut guard| guard.take())
+    }
+}
 
 /// Launcher window width in logical pixels (matches the 765×538 Orzammar concept art aspect ratio).
 pub const WINDOW_WIDTH: u32 = 880;
@@ -1305,6 +1322,7 @@ fn on_button_click(
     mut event: On<PointerClick>,
     actions: Query<&ButtonAction>,
     mut state: ResMut<LauncherState>,
+    pending_launch: Option<Res<PendingLaunch>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     if event.button != PointerButton::Primary {
@@ -1335,8 +1353,11 @@ fn on_button_click(
                 state.dirty = true;
                 return;
             }
-            match launch_paragon(&state.committed.paragon.game_dir) {
-                Ok(()) => {
+            match prepare_launch(&state.committed.paragon.game_dir) {
+                Ok(plan) => {
+                    if let Some(pending) = pending_launch {
+                        pending.set(plan);
+                    }
                     exit.write(AppExit::Success);
                 }
                 Err(err) => {

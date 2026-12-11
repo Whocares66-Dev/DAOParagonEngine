@@ -139,6 +139,13 @@ pub fn auto_detect_install() -> Option<PathBuf> {
     candidates.into_iter().find(|path| validate_install(path).is_valid())
 }
 
+/// Validated executable + game directory ready to launch once the launcher window closes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaunchPlan {
+    pub binary: PathBuf,
+    pub game_dir: PathBuf,
+}
+
 /// Resolves the sibling `paragon` executable next to `current_exe`, falling back to `"paragon"` on `PATH`.
 pub fn resolve_paragon_binary(current_exe: Option<&Path>) -> PathBuf {
     let binary_name = if cfg!(windows) { "paragon.exe" } else { "paragon" };
@@ -151,18 +158,57 @@ pub fn resolve_paragon_binary(current_exe: Option<&Path>) -> PathBuf {
     PathBuf::from(binary_name)
 }
 
-/// Spawns `paragon` detached, passing `PARAGON_GAME` when `game_dir` is non-empty and inheriting `PARAGON_OPTIONS`.
-pub fn launch_paragon(game_dir: &Path) -> Result<(), String> {
+/// Resolves and verifies that the `paragon` executable can be located before closing the launcher window.
+pub fn prepare_launch(game_dir: &Path) -> Result<LaunchPlan, String> {
     let current_exe = std::env::current_exe().ok();
     let binary = resolve_paragon_binary(current_exe.as_deref());
-    let mut command = std::process::Command::new(&binary);
-    if !game_dir.as_os_str().is_empty() {
-        command.env("PARAGON_GAME", game_dir);
+    let found = if binary.components().count() > 1 {
+        binary.is_file()
+    } else {
+        std::env::var_os("PATH")
+            .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(&binary).is_file()))
+    };
+    if !found {
+        return Err(format!(
+            "Could not find {} next to the launcher or on PATH",
+            binary.display()
+        ));
     }
-    command
-        .spawn()
-        .map(|_child| ())
-        .map_err(|err| format!("Could not launch {}: {err}", binary.display()))
+    Ok(LaunchPlan {
+        binary,
+        game_dir: game_dir.to_path_buf(),
+    })
+}
+
+/// Launches `paragon` after the launcher window has closed, passing `PARAGON_GAME` when `game_dir` is non-empty
+/// and inheriting `PARAGON_OPTIONS`.
+///
+/// On Unix/macOS, `exec` replaces the launcher process in-place so the game inherits foreground focus, stdout/stderr,
+/// and survives process-group supervisors (terminals, IDEs, runners) without being killed when the launcher exits.
+pub fn exec_paragon(plan: &LaunchPlan) -> Result<(), String> {
+    let mut command = std::process::Command::new(&plan.binary);
+    if !plan.game_dir.as_os_str().is_empty() {
+        command.env("PARAGON_GAME", &plan.game_dir);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let err = command.exec();
+        Err(format!("Could not launch {}: {err}", plan.binary.display()))
+    }
+    #[cfg(not(unix))]
+    {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+            command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+        }
+        command
+            .spawn()
+            .map(|_child| ())
+            .map_err(|err| format!("Could not launch {}: {err}", plan.binary.display()))
+    }
 }
 
 fn find_path_ci(root: &Path, segments: &[&str]) -> Option<PathBuf> {
