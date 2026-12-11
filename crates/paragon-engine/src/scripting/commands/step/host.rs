@@ -204,6 +204,20 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
             .map(CoreVec3::from_array)
     }
 
+    fn row_root_clip(
+        &self,
+        world: &paragon_core::world::World,
+        row: i32,
+    ) -> Option<paragon_core::ai::movement::root_motion::Clip> {
+        // The row's clip as the creature plays it (its own tree, or one lent), kept where its `.gad` holds a gob track
+        // (field 4008, `AnimClip::HasGobAnim` 0x00A38F20), as an effect's clip is (`effects::start_motion`).
+        let performer = world.ecs().get::<Performer>(self.entity)?;
+        let (file, _) = crate::scripting::performer::clips::row_file(self.install, *self.clip_tree?, performer, row)?;
+        crate::creature::root_motion::gad(self.install, &file)
+            .filter(|g| g.has_gob_anim())
+            .map(crate::creature::root_motion::record_clip)
+    }
+
     fn sees(&self, ray: Option<paragon_core::game::combat::attack::line_of_sight::SightRay>, target: u32) -> bool {
         let ground = crate::movement::ground::walk_scene();
         crate::scripting::attack::shot_sight(ground.as_ref(), ray, target)

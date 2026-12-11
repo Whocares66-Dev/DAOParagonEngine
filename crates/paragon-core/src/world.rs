@@ -223,7 +223,6 @@ impl std::fmt::Debug for World {
             .field("chanter_board", self.chanter_board())
             .field("random", self.random())
             .field("layout_origin", &self.layout_origin())
-            .field("cutscenes_asked", &self.cutscenes_asked())
             .field("clip_events", self.ecs().resource::<ClipEvents>())
             .field("sync_requests", &self.ecs().resource::<SyncRequests>().0)
             .field("combat_body", &combat_body)
@@ -290,7 +289,6 @@ const CONCERNS: &[Concern] = &[
     Concern::new::<crate::game::effects::Running>(false),
     Concern::new::<Randoms>(false),
     Concern::new::<crate::game::performing::LayoutOrigin>(false),
-    Concern::new::<crate::game_modes::game_mode_controller::CutscenesAsked>(false),
     Concern::new::<crate::modding::ModHooks>(false),
     Concern::new::<crate::modding::ModCoreEvents>(false),
     Concern::new::<crate::modding::EffectClockControl>(false),

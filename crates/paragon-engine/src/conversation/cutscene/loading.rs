@@ -8,7 +8,7 @@ use crate::creature::anim::Layers;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptCache, rules as seam};
 use crate::world::level::{AreaToShow, Install};
-use bevy::ecs::system::{InMut, SystemParam, SystemState};
+use bevy::ecs::system::{InMut, SystemParam};
 use bevy::ecs::world::CommandQueue;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -23,8 +23,8 @@ use paragon_core::conversation::scene_objects;
 use paragon_core::conversation::state::ConversationState;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::game::party::PartyData;
-use paragon_core::game_modes::game_mode_controller::{CutscenesAsked, FrameHost, GameModeController};
-use paragon_core::gui::{GameMode, ModeData};
+use paragon_core::game_modes::game_mode_controller::{FrameHost, GameModeController};
+use paragon_core::gui::GameMode;
 use paragon_core::world::World as ScriptWorld;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::Objects;
@@ -52,48 +52,6 @@ pub(super) fn read_line_cut(conversation: &[u8], line: u32) -> Result<Cutscene, 
         .ok_or_else(|| format!("line {line} holds no cutscene"))
 }
 
-/// A script's LoadCutscene asks (`World::ask_cutscene`): the player is built before the mode is requested
-/// (`GameModeCutsceneData::Create` 0x00692150), so a cut that fails to load, or needs an area when none is current,
-/// asks for none and nothing happens (no event 60, #367 review 3.4); one that loads asks for mode 5
-/// (`World::load_cutscene`), taken by the controller's next update, or on the stack behind the mode playing.
-pub(crate) fn take_asked(world: &mut paragon_core::world::World, install: &paragon_assets::Index, area_shown: bool) {
-    if !world.cutscenes_asked().is_empty() {
-        let world = world.ecs_mut();
-        let mut state = SystemState::<(ResMut<CutscenesAsked>, ResMut<GameModeController>)>::new(world);
-        let (mut asked, mut controller) = state.get_mut(world).expect("cutscene request resources");
-        drain_asked(&mut asked, &mut controller, install, area_shown);
-    }
-}
-
-fn drain_asked(
-    asked: &mut CutscenesAsked,
-    controller: &mut GameModeController,
-    install: &paragon_assets::Index,
-    area_shown: bool,
-) {
-    for (name, replacements) in asked.0.drain(..) {
-        let stem = name.strip_suffix(".cut").unwrap_or(&name);
-        let bytes = install.read(&format!("{stem}.cut")).ok();
-        // `Load` reads the file's area-required byte (field 5019, 1 where unwritten); a file Paragon's reader cannot
-        // read loads nothing.
-        let parsed = bytes.as_deref().map(Cutscene::parse);
-        let area_required = || {
-            parsed
-                .as_ref()
-                .is_none_or(|c| c.as_ref().is_ok_and(|c| c.area_required))
-        };
-        if loads(bytes.as_deref(), area_required, area_shown) && parsed.as_ref().is_some_and(Result::is_ok) {
-            controller.set_game_mode(
-                GameMode::Cutscene,
-                true,
-                Some(ModeData::Cutscene { name, replacements }),
-            );
-        } else {
-            warn!("cutscene {stem}: not loaded");
-        }
-    }
-}
-
 /// What the cutscene mode's enter reads of the app beside the rules: the drawings its actors are bound to, the
 /// controlled creature's walker it stops, and the commands that stop it.
 #[derive(SystemParam)]
@@ -105,32 +63,21 @@ pub(crate) struct EnterFrame<'w, 's> {
         Query<'w, 's, (Entity, &'static mut crate::world::level::Walker), With<crate::scripting::performer::Performer>>,
 }
 
-/// Read the queued cuts and take the request accepted by `GameModeCutscene::Enter` (0x00692980).
+/// Take the request accepted by `GameModeCutscene::Enter` (0x00692980).
 pub(crate) fn load(
     mut commands: Commands,
     install: Option<Res<Install>>,
     cache: Option<Res<ScriptCache>>,
     shown: Option<Res<AreaToShow>>,
-    asked: Option<ResMut<CutscenesAsked>>,
-    controller: Option<ResMut<GameModeController>>,
+    controller: Option<Res<GameModeController>>,
     conversation: Option<ResMut<ConversationState>>,
     cutscenes: Option<ResMut<Cutscenes>>,
 ) {
-    let (
-        Some(install),
-        Some(_),
-        Some(shown),
-        Some(mut asked),
-        Some(mut controller),
-        Some(mut conversation),
-        Some(mut cutscenes),
-    ) = (install, cache, shown, asked, controller, conversation, cutscenes)
+    let (Some(install), Some(_), Some(_), Some(controller), Some(mut conversation), Some(mut cutscenes)) =
+        (install, cache, shown, controller, conversation, cutscenes)
     else {
         return;
     };
-    if !asked.0.is_empty() {
-        drain_asked(&mut asked, &mut controller, &install.0, shown.0.is_some());
-    }
     let Some(request) = conversation.bypass_change_detection().cutscene_mode.take_request() else {
         return;
     };
@@ -227,7 +174,7 @@ fn enter_drawings(
 /// (`MarkFinished` 0x00691F40) and the player held in `finished` until the controller's next update leaves the mode,
 /// whose leave runs [`CutsceneEnd`] ([`crate::conversation::mode_host::ModeHost`]). Where the mode is no longer 5 there
 /// is no leave to come, and the cut is ended now.
-pub(super) fn finish(queue: &mut CommandQueue, playing: Playing, world: &mut World, area_shown: bool) {
+pub(super) fn finish(queue: &mut CommandQueue, playing: Playing, world: &mut World) {
     if mark_finished(world) {
         world.resource_mut::<Cutscenes>().finished = Some(playing);
         return;
@@ -239,7 +186,6 @@ pub(super) fn finish(queue: &mut CommandQueue, playing: Playing, world: &mut Wor
             install,
             cache,
             talks,
-            area_shown,
         }
         .end_cutscene(world);
     });
@@ -259,16 +205,15 @@ fn mark_finished(world: &mut World) -> bool {
 /// `GameModeCutscene::Leave` (0x00692450) from the player's teardown to its end script, as the controller's switch
 /// calls it ([`FrameHost::end_cutscene`]): the mode still 5 and the world held, each bound creature placed and released
 /// in turn (`ReleaseObjectFromScene` 0x007F2800, core's `release_look_at`, its clip for `settle`), then the end script
-/// run on no object (`CVirtualMachine::RunScript(script, -1, 0, -1)` at 0x006925E9). A LoadCutscene the script makes is
-/// read now, so its request is on the queue for the switch's second take, with no explore between (one event 60). Its
-/// writes to the app go to `queue`, applied after the rule.
+/// run on no object (`CVirtualMachine::RunScript(script, -1, 0, -1)` at 0x006925E9). A LoadCutscene the script makes
+/// asks for its mode in the call, so its request is on the queue for the switch's second take, with no explore between
+/// (one event 60). Its writes to the app go to `queue`, applied after the rule.
 pub(crate) struct CutsceneEnd<'a> {
     pub queue: &'a mut CommandQueue,
     pub playing: Option<Playing>,
     pub install: &'a paragon_assets::Index,
     pub cache: &'a mut ScriptCache,
     pub talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
-    pub area_shown: bool,
 }
 
 impl FrameHost for CutsceneEnd<'_> {
@@ -296,7 +241,6 @@ impl FrameHost for CutsceneEnd<'_> {
         ) {
             warn!("cutscene end script {script}: {e}");
         }
-        take_asked(world, install, self.area_shown);
     }
 }
 
@@ -312,6 +256,34 @@ pub fn let_go_line(mut commands: Commands, cutscenes: Option<ResMut<Cutscenes>>,
     {
         queue_release(&mut commands, old);
     }
+}
+
+/// The line's cut the dialogue mode holds, let go in the call that ends its conversation, as the exe deletes it there:
+/// `~Conversation` (0x007F0F50) releases its participants (`ReleaseAllParticipants(0)`) and puts back their look-ats,
+/// then `LeaveDialogueMode(0)` (0x007EED70) calls `GameModeDialog::AbortConversation` (0x0068F470), whose first act
+/// deletes the mode's line cut (+lineCutscene, `~CutscenePlayer` 0x007E10A0 placing each bound object). No creature
+/// update comes between, so a creature the conversation has just released still stands as the cut's bind recorded it,
+/// and the cut sends it to its stage end place (`Vector3::Equals` 0x004D4EB0 is exact). Let go a frame later, by
+/// `follow_dialogue`, the released creatures had been placed by their capsules in between (a turn back to their
+/// look-at moves a creature, its z the floor its capsule stands on), so the cut found them moved and left them on its
+/// stage: Redcliffe's arrival talk kept the party on its stage above the road (#606).
+pub fn let_go_line_with_conversation(world: &mut World) {
+    let mut later = CommandQueue::default();
+    if let_go_line_into(world, &mut later) {
+        later.apply(world);
+    }
+}
+
+/// Release any active conversation line cutscene into `later`, returning whether one was held.
+pub(crate) fn let_go_line_into(world: &mut World, later: &mut CommandQueue) -> bool {
+    let Some(old) = world
+        .get_resource_mut::<Cutscenes>()
+        .and_then(|mut c| c.playing.take_if(|p| p.line.is_some()))
+    else {
+        return false;
+    };
+    release_line(world, later, old, None);
+    true
 }
 
 /// Restoring visibility and moving bound actors can call script-side effects.
@@ -615,48 +587,6 @@ pub(super) fn prepare(
             playing.name,
             actor.name,
             acted.clips.len()
-        );
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Fixture: the frames that pass before the loader can run, more than a message's two updates.
-    const FRAMES_WAITED: usize = 3;
-    /// Fixture: a cut the install has none of.
-    const ASKED: &str = "no_such_cut.cut";
-
-    /// When a script asks for a cut (LoadCutscene) before the host's loader can read it (no install or no area to show
-    /// yet: the app's start, a load's frames), the request shall wait for it through the frames that pass, and be read
-    /// when the loader first runs: a request made before its taker exists is not lost (plan-boundary §4).
-    #[test]
-    fn a_cutscene_asked_before_its_loader_runs_is_read_when_it_runs() {
-        let mut app = App::new();
-        seam::rules_into(app.world_mut(), paragon_core::world::World::default());
-        app.init_resource::<Cutscenes>().add_systems(Update, load);
-        app.world_mut()
-            .resource_mut::<CutscenesAsked>()
-            .0
-            .push((ASKED.to_owned(), Vec::new()));
-        for _ in 0..FRAMES_WAITED {
-            app.update();
-        }
-        assert_eq!(
-            app.world().resource::<CutscenesAsked>().0,
-            [(ASKED.to_owned(), Vec::<(String, u32)>::new())],
-            "kept for the loader"
-        );
-        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
-        let install = paragon_assets::Index::build(&empty, None, None).expect("empty install index");
-        app.insert_resource(Install(std::sync::Arc::new(install)))
-            .insert_resource(crate::world::level::AreaToShow(None))
-            .init_resource::<ScriptCache>();
-        app.update();
-        assert!(
-            app.world().resource::<CutscenesAsked>().0.is_empty(),
-            "read by the loader once it runs"
         );
     }
 }

@@ -48,6 +48,39 @@ pub fn create_object(
     else {
         return OBJECT_INVALID;
     };
+    // The handler hands the factory not the mask but its exe type, `(int)(log(nType) / log(2)) + 1` (0x006696A3 to
+    // 0x006696C4): the mask's highest set bit alone, so a combined mask makes the type of its highest bit (creature and
+    // placeable together a placeable), and a mask of 0 or less (a log of -inf or NaN, truncated to the integer
+    // indefinite) none.
+    let kind = if kind > 0 { 1 << kind.ilog2() } else { 0 };
+    // A creature taken from the area's pool keeps a non-zero `bNoPermDeath` (the handler, after the area's call).
+    let pooled = game.world.pool(area, &name).is_some();
+    let id = create_in_area(game, area, kind, template, l, script, active);
+    if pooled
+        && no_perm_death != 0
+        && let Some(c) = game.world.creature_mut(id)
+    {
+        c.profile.no_permanent_death = true;
+    }
+    id
+}
+
+/// `CCArea::CreateObject` (0x00687830) on `area`, for an object of type `kind` (an object type's bit) from `template`:
+/// where the area has a pool of the template (+0x1D0, [`crate::world::pool`]) the first creature available in it
+/// (`take_pooled`, then `ResetPooledCreature`), else a new object from the template (`CreateObjectFromTemplate`
+/// 0x006861F0, [`make_object`]), made in `area` whatever area the location names; OBJECT_INVALID where neither is
+/// made. The script's CreateObject (0x00669550) calls it on the controlled creature's area, SpawnBodyBag
+/// (0x006A91E0, CALL at 0x006A92D3) on the dead creature's.
+pub(crate) fn create_in_area(
+    game: &mut Game<'_>,
+    area: u32,
+    kind: i32,
+    template: &str,
+    l: Location,
+    script: &str,
+    active: bool,
+) -> u32 {
+    let name = pool::pool_key(template);
     // The pool map (+0x1D0) is looked up whatever the type asked (0x0068789F tests only the map's answer; the type
     // matters to the factory alone): a placeable asked for by a pooled creature's name takes a pooled creature, or
     // nothing when none is available.
@@ -55,21 +88,10 @@ pub fn create_object(
         let id = take_pooled(game, area, &name, l, script, active);
         if id != OBJECT_INVALID {
             reset_pooled_creature(game, id);
-            if no_perm_death != 0
-                && let Some(c) = game.world.creature_mut(id)
-            {
-                c.profile.no_permanent_death = true;
-            }
         }
         return id;
     }
-    // The handler hands the factory not the mask but its exe type, `(int)(log(nType) / log(2)) + 1` (0x006696A3 to
-    // 0x006696C4): the mask's highest set bit alone, so a combined mask makes the type of its highest bit (creature and
-    // placeable together a placeable), and a mask of 0 or less (a log of -inf or NaN, truncated to the integer
-    // indefinite) none.
-    let kind = if kind > 0 { 1 << kind.ilog2() } else { 0 };
-    // The factory is called on `this`, the controlled creature's area, with the type, the template and the position
-    // (the CALL at 0x0068793B): the object is made in that area, whatever area the location names.
+    // The factory is called on `this` with the type, the template and the position (the CALL at 0x0068793B).
     make_object(game, kind, template, Location { area, ..l }, script, active)
 }
 

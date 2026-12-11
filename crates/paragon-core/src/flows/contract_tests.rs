@@ -213,6 +213,10 @@ pub(super) struct Scene {
     deaths_played: Vec<u32>,
 }
 
+/// A human's personal space for every creature, and the body bag's template.
+const HUMAN_SPACES_AND_BAG: crate::test_support::BodyBagInstall =
+    crate::test_support::BodyBagInstall(crate::world::game::HUMAN_SPACES);
+
 /// The flows' one set-up: the stage on open ground, the hero at [`START`] made a creature of the stage (alive, active,
 /// its timer stepped as by an update behind it, a bare body), its script the scene's; and for a [`Role::Fighter`] its
 /// recorded body with the swing clip and the foe [`IN_REACH`] along +x carrying [`LOOT_COPPER`], every creature's
@@ -220,6 +224,8 @@ pub(super) struct Scene {
 pub(super) fn scene(role: Role) -> Scene {
     let mut stage = Stage::new();
     stage.give_open_ground();
+    // The install's body bag template, which the foe's death makes its bag from (#596).
+    stage.data = Some(&crate::test_support::BodyBagInstall::BARE);
     // The module's sequence counter, declared as the campaign declares the module's variables.
     let module = stage.w.module();
     crate::test_support::declare_ints(&mut stage.w, module, &[SEQUENCE]);
@@ -246,7 +252,7 @@ pub(super) fn scene(role: Role) -> Scene {
             scene.stage.listen(hero, heard());
         }
         Role::Fighter => {
-            scene.stage.data = Some(&crate::world::game::HUMAN_SPACES);
+            scene.stage.data = Some(&HUMAN_SPACES_AND_BAG);
             let foe = scene.stage.creature(START + Vec3::X * IN_REACH);
             crate::test_support::set_health(&mut scene.stage.w, foe, HEALTH);
             scene.stage.w.set_money(foe, LOOT_COPPER);

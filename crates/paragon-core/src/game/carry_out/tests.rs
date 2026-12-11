@@ -37,6 +37,8 @@ pub(crate) struct Bare {
     pub(crate) weapon_modes: Vec<i32>,
     /// The safe spot it finds for a jump: none by default.
     pub(crate) landing: Option<Vec3>,
+    /// The rows whose clips hold a gob track, and the clip ([`CommandHost::row_root_clip`]): none by default.
+    pub(crate) root_clips: std::collections::HashMap<i32, crate::ai::movement::root_motion::Clip>,
     /// What the last jump's safe spot was asked: the centre, the reach, whether reachable, and the creatures'
     /// discs.
     pub(crate) jump_asked: std::cell::RefCell<Option<(Vec3, f32, bool, Vec<u32>)>>,
@@ -158,6 +160,9 @@ impl CommandHost<()> for Bare {
         let discs = probe.discs.iter().map(|d| d.id).collect();
         *self.jump_asked.borrow_mut() = Some((at, reach, reachable, discs));
         self.landing
+    }
+    fn row_root_clip(&self, _: &World, row: i32) -> Option<crate::ai::movement::root_motion::Clip> {
+        self.root_clips.get(&row).cloned()
     }
     fn sees(&self, _: Option<crate::game::combat::attack::line_of_sight::SightRay>, _: u32) -> bool {
         true

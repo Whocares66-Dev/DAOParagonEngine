@@ -6,16 +6,18 @@ use crate::conversation::dialogue::{
     lines::select_reply,
     open_conversation::{Dialogue, OpenAt, RepliesHeld},
     rules_host::InstallFiles,
-    talks::Talks,
+    talks::{Talks, dialog_tags},
 };
 use crate::remote::{bad, object_by_tag, param, param_bool, param_str, param_u64};
+use crate::scripting::rules as seam;
 use crate::ui::video::Movies;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use paragon_core::audio::ducking::ON_MOVIE;
 use paragon_core::conversation::dialogue_mode::SelectReplyError;
-use paragon_core::game_modes::game_mode_controller::{CutscenesAsked, GameModeController};
+use paragon_core::conversation::text::plain_line;
+use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::{GameMode, Interface, sound::SoundRequest};
 use paragon_core::world::ActiveModule;
 use paragon_core::world::module::TagIndex;
@@ -63,15 +65,27 @@ pub(super) fn talk(
     Ok(json!({ "owner": object }))
 }
 
-/// The conversation playing: who speaks, the line, and the replies offered (numbered from 1).
+/// The conversation playing: who speaks, the line, and the replies offered (numbered from 1), their text as the screen
+/// shows it: the designer tags replaced and the hero's names put in (`plain_line`, as the dialogue's own text has it).
 #[expect(
     clippy::unnecessary_wraps,
     reason = "a remote method's handler, registered with Bevy's remote plugin, answers a BrpResult whether or not it can fail"
 )]
-pub(super) fn dialogue(In(_): In<Option<Value>>, dialogue: Res<Dialogue>, talks: Res<Talks>) -> BrpResult {
-    let view = dialogue.view(&talks);
-    Ok(match view {
-        Some((speaker, line, replies)) => json!({ "speaker": speaker, "line": line, "replies": replies }),
+pub(super) fn dialogue(
+    In(_): In<Option<Value>>,
+    world: &World,
+    dialogue: Res<Dialogue>,
+    talks: Res<Talks>,
+    install: Res<Install>,
+) -> BrpResult {
+    let tags = install.0.kept(|| dialog_tags(&install.0));
+    let rules = seam::has_rules(world).then(|| seam::rules(world));
+    let shown = |text: String| rules.map_or_else(|| text.clone(), |w| plain_line(&tags, w, &text));
+    Ok(match dialogue.view(&talks) {
+        Some((speaker, line, replies)) => {
+            let replies: Vec<String> = replies.into_iter().map(&shown).collect();
+            json!({ "speaker": speaker, "line": shown(line), "replies": replies })
+        }
         None => Value::Null,
     })
 }
@@ -130,26 +144,24 @@ pub(super) fn choose(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
 }
 
 /// The cutscene playing: its name, time, run time, whether it is a line's and has ended. With
-/// `name`, that cutscene is loaded as a script's LoadCutscene loads one (no replacements); with
-/// `skip` true, it is skipped as Space skips it.
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "a remote method's handler, registered with Bevy's remote plugin, answers a BrpResult whether or not it can fail"
-)]
-pub(super) fn cutscene(
-    In(params): In<Option<Value>>,
-    mut asked: ResMut<CutscenesAsked>,
-    mut cutscenes: ResMut<Cutscenes>,
-    held: Option<Res<RepliesHeld>>,
-) -> BrpResult {
+/// `name`, that cutscene is loaded as a script's LoadCutscene loads one (no replacements), and refused where it does
+/// not load; with `skip` true, it is skipped as Space skips it.
+pub(super) fn cutscene(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if let Some(name) = param_str(params.as_ref(), "name") {
-        asked.0.push((name.to_owned(), Vec::new()));
+        let install = world.resource::<crate::world::level::Install>().0.clone();
+        let data = crate::scripting::install_data::InstallData::new(&install, None);
+        let rules = crate::scripting::rules::rules_mut(world);
+        if !rules.load_script_cutscene(&data, name.to_owned(), Vec::new()) {
+            return Err(bad(format!("cutscene {name}: not loaded")));
+        }
         return Ok(json!({ "loading": name }));
     }
+    let held = world.get_resource::<RepliesHeld>().is_some_and(|h| h.0);
+    let mut cutscenes = world.resource_mut::<Cutscenes>();
     if param_bool(params.as_ref(), "skip") == Some(true) {
         cutscenes.skip = true;
     }
-    let mut status = cutscene_status(&cutscenes, held.is_some_and(|h| h.0));
+    let mut status = cutscene_status(&cutscenes, held);
     // With `actors` true, each actor's place as of the time shown, and the camera's actor.
     if param_bool(params.as_ref(), "actors") == Some(true)
         && let Some(playing) = &cutscenes.playing

@@ -2,24 +2,55 @@
 
 use super::*;
 
+/// Fixture: the install's cuts, each by its name and whether it requires an area (`CutsceneAreaRequired`); any other
+/// name does not load.
+struct Cuts(&'static [(&'static str, bool)]);
+
+impl crate::world::game::Data for Cuts {
+    fn cutscene_area_required(&self, name: &str) -> Option<bool> {
+        self.0
+            .iter()
+            .find(|(cut, _)| *cut == name)
+            .map(|&(_, required)| required)
+    }
+}
+
+/// Fixture: the install's cuts these tests load, none requiring an area but `needs_area`.
+const CUTS: Cuts = Cuts(&[("bhmcs_intro.cut", false), ("cut", false), ("needs_area", true)]);
+
+/// The cuts on the controller's queue in the order they are taken (the back first, `TakeRequest` 0x00640CE1), each its
+/// name and its bindings.
+fn queued_cuts(w: &World) -> Vec<(String, Vec<(String, u32)>)> {
+    w.game_mode_controller()
+        .requests()
+        .iter()
+        .filter_map(|r| match &r.data {
+            Some(crate::gui::ModeData::Cutscene { name, replacements }) => Some((name.clone(), replacements.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// LoadCutscene over the fixture's cuts: the call's run, its stack thrown away.
+fn load(w: &mut World, caller: u32, args: &[Value]) {
+    let (ran, _) = crate::test_support::call_with_data(w, Some(&CUTS), caller, LOAD_CUTSCENE, args, args.len() as u8);
+    ran.unwrap();
+}
+
 // LoadCutscene (0x0066D230) pops its cut's name as a resource (StackPopResource at 0x0066D2A3), as shipped scripts push
 /// it: bhm000ar_generic_area's `bhmcs_intro.cut`, the Harrowing's intro, which stalled every new mage game when the
 /// name was popped as a string.
 #[test]
 fn load_cutscene_0x0066d230_takes_the_cut_as_a_resource() {
-    use crate::test_support::call;
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     // The fourth and fifth arguments are arrays (StackPopArray at 0x0066D336 and 0x0066D34A), here empty.
-    call(
-        &mut w,
-        c,
-        LOAD_CUTSCENE,
-        &load_cutscene_args("bhmcs_intro.cut", c, 1, &[], &[], 0),
+    load(&mut w, c, &load_cutscene_args("bhmcs_intro.cut", c, 1, &[], &[], 0));
+    assert_eq!(
+        queued_cuts(&w),
+        [("bhmcs_intro.cut".to_owned(), Vec::new())],
+        "the cut's mode asked, no tag, no binding (0x0066D491)"
     );
-    assert_eq!(w.cutscenes_asked().len(), 1, "the cut is asked for");
-    assert_eq!(w.cutscenes_asked()[0].0, "bhmcs_intro.cut");
-    assert!(w.cutscenes_asked()[0].1.is_empty(), "no tag, no binding (0x0066D491)");
 }
 
 /// LoadCutscene's arguments in the exe's pop order: a resource (0x0066D2A3), an object (0x0066D2E3), an int
@@ -55,37 +86,30 @@ fn load_cutscene_0x0066d230_pops_its_six_arguments_only() {
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     let args = load_cutscene_args("cut", c, 1, &["a"], &[c], 0);
-    let mut ops = vec![Op::Const(Value::Int(99))];
-    ops.extend(args.iter().rev().cloned().map(Op::Const));
-    ops.push(action(LOAD_CUTSCENE, 6));
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = c;
-    machine
-        .run(&script, &mut crate::scripting::delivery::functions(&mut w))
-        .unwrap();
-    assert_eq!(machine.stack(), [Value::Int(99)], "only the six arguments are popped");
-    assert_eq!(w.cutscenes_asked(), [("cut".to_owned(), vec![("a".to_owned(), c)])]);
+    let mut cells = vec![Value::Int(99)];
+    cells.extend(args.iter().rev().cloned());
+    cells.reverse();
+    let (ran, stack) = crate::test_support::call_with_data(&mut w, Some(&CUTS), c, LOAD_CUTSCENE, &cells, 6);
+    ran.unwrap();
+    assert_eq!(stack, [Value::Int(99)], "only the six arguments are popped");
+    assert_eq!(queued_cuts(&w), [("cut".to_owned(), vec![("a".to_owned(), c)])]);
 }
 
 /// LoadCutscene binds each tag of the fourth argument to the object at the same index of the fifth (the loop at
 /// 0x0066D493-0x0066D4EA, BindObjectIdToActorByTag 0x007E3390), in the tags' order.
 #[test]
 fn load_cutscene_0x0066d230_binds_each_tag_to_the_object_at_its_index() {
-    use crate::test_support::call;
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     let a = w.add(ObjectType::Creature, "a", "a", w.module(), Vec3::ZERO);
     let b = w.add(ObjectType::Creature, "b", "b", w.module(), Vec3::ZERO);
-    call(
+    load(
         &mut w,
         c,
-        LOAD_CUTSCENE,
         &load_cutscene_args("cut", c, 1, &["first", "second", "third"], &[b, a, c], 0),
     );
     assert_eq!(
-        w.cutscenes_asked(),
+        queued_cuts(&w),
         [(
             "cut".to_owned(),
             vec![
@@ -101,50 +125,52 @@ fn load_cutscene_0x0066d230_binds_each_tag_to_the_object_at_its_index() {
 /// and its bindings are the same whatever they hold.
 #[test]
 fn load_cutscene_0x0066d230_ignores_its_player_and_flags() {
-    use crate::test_support::call;
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     let other = w.add(ObjectType::Creature, "o", "o", w.module(), Vec3::ZERO);
-    call(
+    load(&mut w, c, &load_cutscene_args("cut", c, 1, &["t"], &[c], 0));
+    load(&mut w, c, &load_cutscene_args("cut", other, 0, &["t"], &[c], 1));
+    load(
         &mut w,
         c,
-        LOAD_CUTSCENE,
-        &load_cutscene_args("cut", c, 1, &["t"], &[c], 0),
-    );
-    call(
-        &mut w,
-        c,
-        LOAD_CUTSCENE,
-        &load_cutscene_args("cut", other, 0, &["t"], &[c], 1),
-    );
-    call(
-        &mut w,
-        c,
-        LOAD_CUTSCENE,
         &load_cutscene_args("cut", OBJECT_INVALID, 7, &["t"], &[c], -3),
     );
-    assert_eq!(w.cutscenes_asked().len(), 3);
-    assert!(w.cutscenes_asked().iter().all(|r| *r == w.cutscenes_asked()[0]));
+    let cuts = queued_cuts(&w);
+    assert_eq!(cuts.len(), 3);
+    assert!(cuts.iter().all(|r| *r == cuts[0]));
     assert_eq!(
         w.game_mode_controller().mode(),
         World::default().game_mode_controller().mode(),
-        "asking switches no mode"
+        "filing switches no mode"
     );
 }
 
-/// LoadCutscene only asks: the mode is requested once the host has the cut loaded (#367 review 3.4), so a cut that
-/// fails to read switches nothing and fires no event 60.
+/// LoadCutscene asks for mode 5 in the call only where the cut loads (`GameModeCutsceneData::Create` 0x00692150 at
+/// 0x0066D444, then `SetGameMode(5, 1, data)` at 0x0066D467): a cut not found or not readable, or one that requires an
+/// area while the module has none current (`CutscenePlayer::Load` 0x007E1910 asking `CCModule::CurrentArea` 0x005FE470),
+/// asks for nothing and fires no event 60; one that loads is filed at once and taken by the controller's next update.
 #[test]
-fn a_cutscene_asked_switches_no_mode_until_loaded() {
+fn load_cutscene_0x0066d230_files_mode_5_in_the_call_only_for_a_cut_that_loads() {
     let mut world = World::default();
     world.ask_and_take(GameMode::Explore, true);
     told(&mut world);
-    world.ask_cutscene("broken".into(), Vec::new());
-    assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
-    assert!(told(&mut world).is_empty());
-    assert_eq!(world.cutscenes_asked().len(), 1);
-    let (name, replacements) = world.cutscenes_asked_mut().remove(0);
-    world.load_cutscene(name, replacements);
+    assert!(
+        !world.load_script_cutscene(&CUTS, "broken".into(), Vec::new()),
+        "not found"
+    );
+    let hero = world.hero();
+    world.destroy(hero);
+    assert_eq!(crate::game::party::selection::current_area(&world), None);
+    assert!(
+        !world.load_script_cutscene(&CUTS, "needs_area".into(), Vec::new()),
+        "an area required with none current"
+    );
+    assert!(world.game_mode_controller().requests().is_empty());
+    assert!(told(&mut world).is_empty(), "no event 60");
+    assert!(
+        world.load_script_cutscene(&CUTS, "cut".into(), Vec::new()),
+        "an area not required"
+    );
     assert_eq!(
         world.game_mode_controller().mode(),
         GameMode::Explore,
@@ -158,7 +184,33 @@ fn a_cutscene_asked_switches_no_mode_until_loaded() {
             .cutscene_mode
             .request()
             .map(|r| r.name.as_str()),
-        Some("broken")
+        Some("cut")
+    );
+}
+
+/// #599: a script that loads a cut and a later one that asks for a conversation in the same frame (a world map trip's
+/// post-transition script, `WorldMap::RaisePostTransitionEvent` 0x007008D0 at the area load's step 2, then the
+/// arrival's ENTER starting the area's conversation) are taken in that order: LoadCutscene files mode 5 in its call
+/// (0x0066D467), the conversation is filed after it (`SetGameMode(4, 1, data)` 0x006414A0), the queue is taken in the
+/// order filed (`InsertAt(0)` 0x00641220 at 0x006415B6, the take from the back at 0x00640CE1), so the cut plays first
+/// and the conversation waits for its end.
+#[test]
+fn a_cut_loaded_before_a_conversation_is_asked_plays_first_0x0066d467() {
+    let mut world = World::default();
+    world.ask_and_take(GameMode::Explore, true);
+    assert!(world.load_script_cutscene(&CUTS, "cut".into(), Vec::new()));
+    world.ask_conversation(ConversationRequest {
+        owner: OBJECT_INVALID,
+        other: OBJECT_INVALID,
+        tag: String::new(),
+        file: "talk".into(),
+        forced: true,
+    });
+    world.tick(world.clock().now);
+    assert_eq!(world.game_mode_controller().mode(), GameMode::Cutscene, "the cut first");
+    assert!(
+        world.game_mode_controller().request_waiting(),
+        "the conversation waits behind it"
     );
 }
 

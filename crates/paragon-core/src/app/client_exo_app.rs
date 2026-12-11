@@ -72,7 +72,6 @@ impl World {
         self.take_resource::<crate::game::combat::attack::combat_anim_table::DeathblowAnimTable>(&mut made);
         self.take_resource::<crate::game::chanters::ChanterBoardKept>(&mut made);
         self.take_resource::<crate::game::performing::LayoutOrigin>(&mut made);
-        self.take_resource::<crate::game_modes::game_mode_controller::CutscenesAsked>(&mut made);
         let ui = self.interface_mut();
         ui.achievements = records.achievements;
         ui.achievement_names = records.achievement_names;

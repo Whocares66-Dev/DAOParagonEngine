@@ -1,9 +1,10 @@
 //! Mode request filing, completion flags, and take-gate queries on [`World`].
 
-use super::CutscenesAsked;
+use crate::game::party::selection::current_area;
 use crate::gui::{ConversationRequest, GameMode};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::game::Data;
 
 impl World {
     /// Whether the world's update runs this frame: the current mode runs the world (its slot +0x48, asked once a frame
@@ -143,21 +144,27 @@ impl World {
             .retain(|r| !matches!(r.data, Some(crate::gui::ModeData::Conversation(_))));
     }
 
-    /// A script's LoadCutscene (0x0066D3BF) asks for a cut to be loaded: the host reads it, and only a cut that loaded
-    /// goes on to `Self::load_cutscene`'s request for mode 5 (the engine builds the player first, so a failed load asks
-    /// for no mode and fires no event 60).
-    pub fn ask_cutscene(&mut self, name: String, replacements: Vec<(String, u32)>) {
-        self.cutscenes_asked_mut().push((name, replacements));
-    }
-
-    /// The cuts the scripts asked to load and the host has not yet read ([`CutscenesAsked`]), in the order asked.
-    pub fn cutscenes_asked(&self) -> &[(String, Vec<(String, u32)>)] {
-        &self.ecs().resource::<CutscenesAsked>().0
-    }
-
-    /// [`World::cutscenes_asked`], to take them.
-    pub fn cutscenes_asked_mut(&mut self) -> &mut Vec<(String, Vec<(String, u32)>)> {
-        &mut self.ecs_mut().resource_mut::<CutscenesAsked>().into_inner().0
+    /// `ScriptCommand::LOADCUTSCENE` (0x0066D230) past its pops: the cut found and headed (`data`'s
+    /// [`Data::cutscene_area_required`]), its player made (`GameModeCutsceneData::Create` 0x00692150 at 0x0066D444,
+    /// which fails for a cut that requires an area while the module has none current: `CutscenePlayer::Load`
+    /// 0x007E1910 asks `CCModule::CurrentArea` 0x005FE470, [`current_area`]), and mode 5 asked in the same call
+    /// ([`Self::load_cutscene`], `SetGameMode(5, 1, data)` at 0x0066D467). The request so joins the queue in the
+    /// scripts' own order against every other request filed that frame: a world map trip's post-transition script
+    /// (the area load's step 2) loads its cut before the arrival's ENTER asks for a conversation, and the cut is
+    /// taken first (#599). A cut that does not load asks for no mode and fires no event 60; nothing else is done.
+    /// Answers whether the mode was asked.
+    ///
+    /// Left: the branch for the game's own cutscene being skipped (`EclipseGame` +0x208, the test at 0x0066D3C4, which
+    /// runs the cut's end script instead): nothing in Paragon sets that byte.
+    pub fn load_script_cutscene(&mut self, data: &dyn Data, name: String, replacements: Vec<(String, u32)>) -> bool {
+        let Some(area_required) = data.cutscene_area_required(&name) else {
+            return false;
+        };
+        if area_required && current_area(self).is_none() {
+            return false;
+        }
+        self.load_cutscene(name, replacements);
+        true
     }
 
     /// A cutscene loaded (LoadCutscene, 0x0066D3BF: the player built, `SetGameMode(5, 1, data)`, the CALL at

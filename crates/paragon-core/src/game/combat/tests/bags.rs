@@ -57,7 +57,7 @@ fn get_creature_body_bag_0x0065f3d0_answers_none_without_a_creature_or_a_bag() {
 
 /// SpawnBodyBag (0x006A91E0) with `force` (0 or 1) on `c`, then the bag the creature records (+0x790), stored or not.
 fn spawn(w: &mut World, c: u32, force: i32) -> Option<u32> {
-    call(w, c, SPAWN_BODY_BAG, &[O(c), I(force)]);
+    crate::test_support::call_bag(w, c, SPAWN_BODY_BAG, &[O(c), I(force)]);
     w.creature_data(c).corpse.body_bag
 }
 
@@ -117,7 +117,7 @@ fn spawn_body_bag_0x0065e3a0_pops_the_object_then_bforce() {
     let c = creature(&mut w);
     item(&mut w, c, true);
     w.set_dead_for_test(c, true);
-    assert!(call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]).is_empty());
+    assert!(crate::test_support::call_bag(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]).is_empty());
     assert_ne!(body_bag_of(&w, c), None);
     assert_eq!(bags(&w), 1);
 }
@@ -136,9 +136,9 @@ fn spawn_one_argument(w: &mut World, c: u32, under: Value) -> Vec<Value> {
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = c;
-    machine
-        .run(&script, &mut crate::scripting::delivery::functions(w))
-        .unwrap();
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = &crate::test_support::BodyBagInstall::BARE;
+    machine.run(&script, &mut f).unwrap();
     machine.stack().to_vec()
 }
 
@@ -187,9 +187,9 @@ fn spawn_body_bag_0x0065e3a0_ignores_an_object_not_a_creature() {
     let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let before = w.object_records(p).unwrap();
-    assert!(call(&mut w, c, SPAWN_BODY_BAG, &[O(p), I(1)]).is_empty());
+    assert!(crate::test_support::call_bag(&mut w, c, SPAWN_BODY_BAG, &[O(p), I(1)]).is_empty());
     assert_eq!(w.object_records(p).unwrap(), before);
-    assert!(call(&mut w, c, SPAWN_BODY_BAG, &[O(OBJECT_INVALID), I(1)]).is_empty());
+    assert!(crate::test_support::call_bag(&mut w, c, SPAWN_BODY_BAG, &[O(OBJECT_INVALID), I(1)]).is_empty());
     assert_eq!(bags(&w), 0);
 }
 
@@ -203,7 +203,7 @@ fn set_orientation_0x00694ce0_the_body_bag_takes_the_creatures_vector_whole() {
     w.place_mut(c).unwrap().orientation = facing;
     item(&mut w, c, true);
     w.set_dead_for_test(c, true);
-    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
+    crate::test_support::call_bag(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     let [O(bag)] = call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)])[..] else {
         panic!()
     };
@@ -525,13 +525,13 @@ fn for_script_spawn_body_bag_0x006a91e0_gives_the_lootable_corpse_the_interactiv
     w.set_dead_for_test(c, true);
     item(&mut w, c, true);
     assert_eq!(interactive_markers(&w, c), 0);
-    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
+    crate::test_support::call_bag(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     assert_eq!(interactive_markers(&w, c), 1);
-    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
+    crate::test_support::call_bag(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     assert_eq!(interactive_markers(&w, c), 1, "one already held: none added");
     let living = creature(&mut w);
     item(&mut w, living, true);
-    call(&mut w, living, SPAWN_BODY_BAG, &[O(living), I(1)]);
+    crate::test_support::call_bag(&mut w, living, SPAWN_BODY_BAG, &[O(living), I(1)]);
     assert_eq!(interactive_markers(&w, living), 0);
 }
 
@@ -545,7 +545,7 @@ fn for_script_spawn_body_bag_0x006a91e0_makes_the_bag_interactive_through_set_ob
     let c = creature(&mut w);
     w.set_dead_for_test(c, true);
     item(&mut w, c, true);
-    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
+    crate::test_support::call_bag(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     let [O(bag)] = call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)])[..] else {
         panic!()
     };
@@ -558,12 +558,37 @@ fn for_script_spawn_body_bag_0x006a91e0_makes_the_bag_interactive_through_set_ob
         ..Default::default()
     }]
     .into();
-    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
+    crate::test_support::call_bag(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     assert_eq!(
         interactive_markers(&w, bag),
         0,
         "the recorded bag's stale marker is ended"
     );
+}
+
+/// When a body bag is made for a dead creature with loot, the bag shall be the template's living, useable placeable, so
+/// that a use of it passes `ApproachTargetValid` (0x007A59C0) and UseObject's test (0x007A78F0) and its fill (0x006B9620)
+/// moves the creature's loot into it (#596: a bag made bare had the constructor's health 0, was dead, and every use
+/// failed before the fill, so a body placed dead, which never decays, could not be looted).
+/// [CCCreature::ForScript_SpawnBodyBag 0x006A91E0: CCArea::CreateObject 0x00687830; CCPlaceable::ReadFields 0x00750370]
+#[test]
+fn a_new_bag_is_alive_so_its_use_reaches_the_fill() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let user = creature(&mut w);
+    w.set_dead_for_test(c, true);
+    let loot = item(&mut w, c, true);
+    let bag = spawn(&mut w, c, 0).unwrap();
+    assert_eq!(
+        w.placeable(bag).map(|p| p.durability.health),
+        Some(1),
+        "the template's Health"
+    );
+    assert!(!w.is_dead(bag));
+    assert_eq!(crate::game::carry_out::use_check(&w, bag, user, true), Ok(true));
+    crate::game::items::loot::fill_body_bag(&mut crate::scripting::delivery::functions(&mut w).game, bag);
+    assert_eq!(w.item(loot).unwrap().owner, bag);
+    assert_eq!(w.holdings(bag).unwrap().inventory, [loot]);
 }
 
 /// `ForScript_SpawnBodyBag` loads `gen_ip_bodybag.utp` so the spawned bag receives its template appearance (`16`) and

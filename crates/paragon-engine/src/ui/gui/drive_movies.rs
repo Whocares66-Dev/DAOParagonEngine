@@ -166,6 +166,9 @@ fn drive_movies(
     };
     let size = (window.physical_width(), window.physical_height());
     if size.0 == 0 || size.1 == 0 {
+        // A minimised window drives no movie: the floaty layer waits with it (floaty.rs stops at `floaty_ready`)
+        // rather than gathering every frame's lists for the movie to take all at once when the window comes back (#617).
+        world.resource::<SharedTree>().lock().floaty_ready = false;
         return;
     }
     // ResizeView uses the interface's rectangle. The data the movies observe stays the window's.

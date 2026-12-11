@@ -93,16 +93,6 @@ pub(super) fn module_event(module: u32, kind: i32, objects: Vec<u32>, ints: Vec<
     crate::scripting::event_types::module_event::module_event(module, kind, objects, ints)
 }
 
-/// The cuts the scripts asked to load (LoadCutscene, [`World::ask_cutscene`]), each its name and its pairs of a tag and
-/// an object, in the order asked, until the host reads them: the exe builds a cut's player inside the script's call,
-/// the host here at its next reading (the cutscene mode's load in its frame, a conversation's deletion, a cut's end),
-/// which a request waits for however many frames pass, a queue and not a message (plan-boundary §4: its reader does not
-/// run before an area is shown). Dropped by a switch into the pregame mode or a load that is not a saved game's. One
-/// resource of the Bevy world under [`World`] (#532), reached through [`World::cutscenes_asked`] and
-/// [`World::cutscenes_asked_mut`]; a world moved in or a module unloaded brings its own.
-#[derive(Debug, Clone, Default, PartialEq, Eq, bevy_ecs::resource::Resource)]
-pub struct CutscenesAsked(pub Vec<(String, Vec<(String, u32)>)>);
-
 /// The exe's `GameModeController` (0xD8 bytes, one for the run, made by `CClientExoApp::Initialize` at 0x005DC030,
 /// constructor 0x00641370): which mode the game is in, the mode it left, the one base request and the queue of
 /// requests. Requests are filed by [`Self::set_game_mode`] and taken by the controller's update

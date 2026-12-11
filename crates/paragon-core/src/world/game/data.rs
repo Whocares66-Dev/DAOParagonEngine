@@ -47,6 +47,14 @@ pub trait Data {
     fn conversation_opens(&self, _name: &str) -> bool {
         false
     }
+    /// What `ScriptCommand::LOADCUTSCENE` (0x0066D230) and `GameModeCutsceneData::Create` (0x00692150) read of a cut
+    /// before its player asks for an area: none where it does not load (not found, `Resources::Find` at 0x0066D378;
+    /// not headed GFF V4.0, `HasGff4Header` at 0x0066D3B2; or a file Paragon's reader cannot read), else whether it
+    /// requires an area (`CutsceneAreaRequired`, field 5019, 1 where unwritten). `name` is the resource as the script
+    /// gives it, with or without `.cut`. Without the install, no cut loads.
+    fn cutscene_area_required(&self, _name: &str) -> Option<bool> {
+        None
+    }
     /// A placeable's state controller row for a state (placeable_types' StateController table, by
     /// the placeable's appearance): Action0, Success0, Success0a, Action1, Success1, Success1a,
     /// BlockVis.

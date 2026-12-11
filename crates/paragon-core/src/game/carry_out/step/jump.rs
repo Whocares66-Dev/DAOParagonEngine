@@ -108,6 +108,13 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
         cx.game
             .world
             .tell(crate::animation::play::PausePlay { creature: object });
+        // The play begins the creature's root motion anew (`CCObject::Play` 0x0069B3D0 calls `PlayOnAnimBase`
+        // 0x006958F0 with its root motion byte set, so `PlayCurrentAnimation` 0x00A5F9C0 runs `RootMotion::Start`
+        // 0x00A65BD0 and `RootMotion::Init` 0x00A65C80 follows): the pause's clip held only where it has a gob track,
+        // the place and facing the creature's as the call is made, before the jump moves it (SetPosition at
+        // 0x007A4319). A clip held before it (a walk's stop, a turn) is let go: left running, its place from before the
+        // jump would carry the creature back toward where it jumped from (#604).
+        restart_root_motion(cx.game.world, host, object, crate::game::performing::PAUSE_ROW);
         sync_align::after_play(cx.game.world, object, crate::game::performing::PAUSE_ROW, true);
     }
     let mut face = None;
@@ -225,4 +232,32 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
     aoe::carry_attached(cx.game, object);
     host.controller_mut().stop_movement(true);
     Answer::Done
+}
+
+/// The speed `CSSubActionHandler::JumpToLocation` (0x007A4100) plays the pause at: the 1.0 of `Play(1, 1.0, -2.0, 1)`
+/// (0x007A41F5), the rate `RootMotion::Start` (0x00A65BD0) keeps. `CCObject::Play` (0x0069B3D0) first moves a pause's
+/// speed by a draw of the C runtime's `rand()` (0x0069B478); that draw is the row player's, made as it plays the row,
+/// and the rate it would give the record shows only for a pause clip holding a gob track.
+const PAUSE_PLAY_SPEED: f32 = 1.0;
+
+/// `RootMotion::Start` (0x00A65BD0) and `RootMotion::Init` (0x00A65C80) on a creature's record as a play of `row` makes
+/// them (`PlayOnAnimBase` 0x006958F0 with its root motion byte set): the row's clip held where it has a gob track
+/// ([`CommandHost::row_root_clip`]), else none; the time 0, the place and facing the creature's now, the rate the play's,
+/// both scales 1; the placement's targets, its end time and the flags +0x68..+0x6A left as they were. A clip with a gob
+/// track is named by its row, as the record's clip is (+0xC).
+fn restart_root_motion<N>(world: &mut crate::world::World, host: &dyn CommandHost<N>, object: u32, row: i32) {
+    let Some(&crate::world::state::object::place::Place {
+        position, orientation, ..
+    }) = world.place(object)
+    else {
+        return;
+    };
+    let clip = host.row_root_clip(world, row);
+    let held = clip.is_some();
+    if let Some(c) = world.creature_mut(object) {
+        c.root_motion.play(clip, position, orientation, PAUSE_PLAY_SPEED);
+        if held {
+            c.root_motion.name_row(row);
+        }
+    }
 }

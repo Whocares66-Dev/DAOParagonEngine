@@ -411,7 +411,12 @@ pub(crate) fn new_game_module_and_player(world: &mut World) -> bool {
         }
         // Step 0xC (`LoadPhase::NewSave`, 0x006C7F70): set interruptible when no start cutscene or start area was
         // requested (+0x149 clear) and not a saved game (+0x68 clear).
-        let start_arrival = !w.cutscenes_asked().is_empty() || w.area_transition_asked().is_some();
+        let cutscene_queued = w
+            .game_mode_controller()
+            .requests()
+            .iter()
+            .any(|r| matches!(r.data, Some(paragon_core::gui::ModeData::Cutscene { .. })));
+        let start_arrival = cutscene_queued || w.area_transition_asked().is_some();
         w.update_game_load_phase(LoadPhase::NewSave, start_arrival);
         true
     };

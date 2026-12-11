@@ -80,9 +80,10 @@ pub struct Tree {
     pub full_screens: super::full_screen::FullScreenStack,
     /// The save and load screens' data.
     pub saves: SaveView,
-    /// The floaty layer's lists not yet given to its movie (floaty.rs), whether the movie is there to take them,
-    /// the stage size it told (`GUI.UpdateFloatyLayerStageSize`), and a generation bumped whenever the movie player
-    /// is destroyed so the host's `FloatyLayer` drops stale IDs and recreates active floaties for the next instance.
+    /// The floaty layer's lists not yet given to its movie (floaty.rs), whether the movie is there to take them (false
+    /// while the window is minimised and no movie is driven), the stage size it told (`GUI.UpdateFloatyLayerStageSize`),
+    /// and a generation bumped whenever the movie player is destroyed so the host's `FloatyLayer` drops stale IDs and
+    /// recreates active floaties for the next instance.
     pub floaty: super::floaty::Batch,
     pub floaty_ready: bool,
     pub floaty_stage: Option<(f32, f32)>,

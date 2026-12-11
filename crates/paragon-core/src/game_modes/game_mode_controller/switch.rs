@@ -96,7 +96,7 @@ impl World {
     /// The mode's `AcceptData` (slot +0x14) for a request's data, before the old mode is left: a conversation's is the
     /// dialogue mode's (0x0068FDA0, the host's [`FrameHost::accept_conversation`]); a cutscene's is its player, which
     /// the cutscene mode keeps for its enter (`GameModeCutsceneData::Create` 0x00692150 built it, so a cut that failed
-    /// to load asks for no mode: [`Self::ask_cutscene`]); a load's is the loading mode's ([`Self::accept_loading`]);
+    /// to load asks for no mode: [`Self::load_script_cutscene`]); a load's is the loading mode's ([`Self::accept_loading`]);
     /// the start menu's is copied into the mode (`GameModePregame::AcceptData` 0x0064CA30, whose null test a datum here
     /// always passes). Answers whether the data was accepted.
     fn accept_data(&mut self, data: Option<crate::gui::ModeData>, host: &mut dyn FrameHost) -> bool {
@@ -177,7 +177,6 @@ impl World {
         let save = crate::gui::mode_effects::LoadKind::Save as i32;
         if mode == GameMode::Pregame || (mode == GameMode::Loading && self.interface().loading_kind != save) {
             self.game_mode_controller_mut().requests.clear();
-            self.cutscenes_asked_mut().clear();
         }
         self.interface_mut().on_game_mode_changed(mode);
         let switch = Switch {

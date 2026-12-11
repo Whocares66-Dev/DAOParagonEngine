@@ -502,6 +502,60 @@ impl crate::world::game::Data for EveryTemplate {
     }
 }
 
+/// An install whose one template is the body bag's, `gen_ip_bodybag.utp` as the install has it: its tag, its script,
+/// its Health 1 and its Useable 1. What SpawnBodyBag needs to make a bag (`CCArea::CreateObject` 0x00687830 makes
+/// nothing where the template does not load, #596), for a test of the bag; its tables are those given, every other
+/// answer the trait's own.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BodyBagInstall(pub(crate) Tables);
+
+impl BodyBagInstall {
+    /// The bag's template and no table.
+    pub(crate) const BARE: Self = Self(Tables::NONE);
+}
+
+/// The body bag template's name.
+const BODY_BAG_TEMPLATE: &str = "gen_ip_bodybag.utp";
+
+impl crate::world::game::Data for BodyBagInstall {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, name: &str) -> Option<i32> {
+        crate::world::game::Data::m2da_int(&self.0, table, column, row, name)
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, name: &str) -> Option<f32> {
+        crate::world::game::Data::m2da_float(&self.0, table, column, row, name)
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, name: &str) -> Option<String> {
+        crate::world::game::Data::m2da_string(&self.0, table, column, row, name)
+    }
+    fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
+        (resref == BODY_BAG_TEMPLATE).then(|| crate::world::game::ObjectTemplate {
+            tag: "gen_ip_bodybag".to_owned(),
+            script: "placeable_core".to_owned(),
+            ..crate::world::game::ObjectTemplate::default()
+        })
+    }
+    fn with_template_fields(
+        &self,
+        resref: &str,
+        read: &mut dyn FnMut(&dyn crate::world::state::record::Source),
+    ) -> bool {
+        use crate::world::state::record::{Label, Value};
+        if resref != BODY_BAG_TEMPLATE {
+            return false;
+        }
+        read(&Fields::of([
+            (Label::Name("Health"), Value::Int(1)),
+            (Label::Name("Useable"), Value::Int(1)),
+        ]));
+        true
+    }
+}
+
+/// [`call`] over [`BodyBagInstall`]: a script command whose run may make a body bag.
+pub(crate) fn call_bag(w: &mut World, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
+    call_with_data(w, Some(&BodyBagInstall::BARE), caller, command, args, args.len() as u8).1
+}
+
 /// The area's collision and placement as a test gives them: one answer each, whatever is asked; an answer not given is
 /// the trait's own (a host with no collision).
 #[derive(Clone, Copy, Debug, Default)]

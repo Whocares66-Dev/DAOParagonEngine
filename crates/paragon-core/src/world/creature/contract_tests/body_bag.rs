@@ -64,7 +64,7 @@ fn a_body_bag_is_made_for_a_dead_creature_with_loot_or_forced() {
         if row.dead {
             set(&mut w, c, HEALTH, CURRENT, 0.0);
         }
-        call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(row.force)]);
+        crate::test_support::call_bag(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(row.force)]);
         assert_eq!(bag_of(&mut w, c) != OBJECT_INVALID, row.made, "{}", row.case);
     }
 }
@@ -79,7 +79,7 @@ fn a_new_body_bag_is_a_hidden_plot_interactive_empty_placeable() {
     let c = creature(&mut w, area, 0, at);
     set(&mut w, c, HEALTH, CURRENT, 0.0);
     droppable(&mut w, c, false);
-    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
+    crate::test_support::call_bag(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     let bag = bag_of(&mut w, c);
     let b = w.get(bag).expect("a bag");
     let b_place = w.place(bag).expect("abag");
@@ -110,7 +110,7 @@ fn an_unlooted_corpse_decays_into_its_shown_bag() {
     give_effect(&mut w, c, executed_death());
     set(&mut w, c, HEALTH, CURRENT, 0.0);
     let loot = droppable(&mut w, c, false);
-    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
+    crate::test_support::call_bag(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     let bag = bag_of(&mut w, c);
     let mut gone_at = None;
     let mut f = crate::scripting::delivery::functions(&mut w);
@@ -142,7 +142,7 @@ fn an_emptied_bag_ends_the_corpses_interaction_and_starts_its_fade() {
     give_effect(&mut w, c, executed_death());
     set(&mut w, c, HEALTH, CURRENT, 0.0);
     droppable(&mut w, c, false);
-    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
+    crate::test_support::call_bag(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     let bag = bag_of(&mut w, c);
     // The body bag template's "nothing may be added" (+0x618), which a bag's emptying asks.
     template_field(&mut w, bag, crate::game::items::loot::CANNOT_ADD, 1);

@@ -292,6 +292,19 @@ impl Data for InstallData<'_> {
         paragon_core::conversation::file::open(name, |file| self.install.read(file).ok()).is_some()
     }
 
+    /// The cut read from the install as `CutscenePlayer::CutscenePlayer` (0x007E26E0) reads it: `<stem>.cut`, its
+    /// header (core's `loads`, asked here of the header alone), then the file parsed for its area-required byte.
+    fn cutscene_area_required(&self, name: &str) -> Option<bool> {
+        let stem = name.strip_suffix(".cut").unwrap_or(name);
+        let bytes = self.install.read(&format!("{stem}.cut")).ok()?;
+        if !paragon_core::conversation::cutscene::cutscene_player::loads(Some(&bytes), || true, true) {
+            return None;
+        }
+        paragon_formats::cutscene::Cutscene::parse(&bytes)
+            .ok()
+            .map(|cut| cut.area_required)
+    }
+
     /// A template's fields by name ([`crate::fields::with_template_fields`]).
     fn with_template_fields(
         &self,

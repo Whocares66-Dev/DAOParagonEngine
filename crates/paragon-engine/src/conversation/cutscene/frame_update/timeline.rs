@@ -40,7 +40,7 @@ pub(in crate::conversation::cutscene) fn update(
         Res<Dialogue>,
     )>,
 ) {
-    let (Some((_, _, _, time, _, _, shown, _)), Some(mut cutscenes)) = (ready, cutscenes) else {
+    let (Some((_, _, _, time, _, _, _, _)), Some(mut cutscenes)) = (ready, cutscenes) else {
         return;
     };
     let Some(playing) = cutscenes.bypass_change_detection().playing.as_mut() else {
@@ -54,7 +54,6 @@ pub(in crate::conversation::cutscene) fn update(
         commands.run_system_cached(step_cut);
         return;
     };
-    let area_shown = shown.0.is_some();
     match playing
         .player
         .update_with_movie(time.delta_secs(), |name| animatics.play(name))
@@ -66,7 +65,7 @@ pub(in crate::conversation::cutscene) fn update(
         PlayerUpdate::Over if playing.line.is_none() => {
             commands.queue(move |world: &mut World| {
                 let mut later = CommandQueue::default();
-                finish_script_cut(world, &mut later, area_shown);
+                finish_script_cut(world, &mut later);
                 later.apply(world);
             });
         }
@@ -77,14 +76,11 @@ pub(in crate::conversation::cutscene) fn update(
 // The actor timeline and visibility effects take the core world. The finish can also run the end script.
 fn step_cut(world: &mut World, mut later: Local<CommandQueue>) {
     let dt = world.resource::<Time<crate::frame::Frame>>().delta_secs();
-    let area_shown = world
-        .get_resource::<crate::world::level::AreaToShow>()
-        .map(|s| s.0.is_some());
-    if let Some(area_shown) = area_shown
+    if world.contains_resource::<crate::world::level::AreaToShow>()
         && let Some(mut playing) = world.resource_mut::<Cutscenes>().playing.take()
     {
         if update_with(world, &mut playing, &mut later, dt) && playing.line.is_none() {
-            finish(&mut later, playing, world, area_shown);
+            finish(&mut later, playing, world);
         } else {
             world.resource_mut::<Cutscenes>().playing = Some(playing);
         }
@@ -186,12 +182,12 @@ fn update_with(world: &mut World, playing: &mut Playing, later: &mut CommandQueu
     over
 }
 
-fn finish_script_cut(world: &mut World, later: &mut CommandQueue, area_shown: bool) {
+fn finish_script_cut(world: &mut World, later: &mut CommandQueue) {
     let mut cutscenes = world.resource_mut::<Cutscenes>();
     cutscenes.set_changed();
     if cutscenes.playing.as_ref().is_some_and(|playing| playing.line.is_none())
         && let Some(done) = cutscenes.playing.take()
     {
-        finish(later, done, world, area_shown);
+        finish(later, done, world);
     }
 }

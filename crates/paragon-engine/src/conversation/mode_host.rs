@@ -5,7 +5,7 @@
 //! read inside the leave, so its request is on the queue for the switch's second take.
 
 use crate::conversation::cutscene::Cutscenes;
-use crate::conversation::cutscene::loading::{CutsceneEnd, take_asked};
+use crate::conversation::cutscene::loading::{CutsceneEnd, let_go_line_into};
 use crate::conversation::dialogue::barks::Barks;
 use crate::conversation::dialogue::open_conversation::{Dialogue, OpenAt};
 use crate::conversation::dialogue::rules_host::{InstallFiles, Installed};
@@ -26,9 +26,6 @@ pub(crate) fn begin_frame(
     elapsed: f64,
     seconds: f32,
 ) -> Option<paragon_core::frame::FrameRun> {
-    let area_shown = world
-        .get_resource::<crate::world::level::AreaToShow>()
-        .is_some_and(|s| s.0.is_some());
     let mut queue = CommandQueue::default();
     let parts = world.contains_resource::<Dialogue>()
         && world.contains_resource::<Barks>()
@@ -44,7 +41,6 @@ pub(crate) fn begin_frame(
                 cache,
                 talks: talks.unwrap_or(&no_talks),
                 data: &data,
-                area_shown,
             };
             paragon_core::frame::FrameRun::begin(rules, &mut host, elapsed, seconds)
         } else {
@@ -66,7 +62,6 @@ pub(crate) struct ModeHost<'a> {
     /// The install's tables, which a conversation's and a cut's enter read for the area's placeables
     /// ([`FrameHost::data`]).
     pub data: &'a dyn paragon_core::world::game::Data,
-    pub area_shown: bool,
 }
 
 impl ModeHost<'_> {
@@ -129,7 +124,7 @@ impl FrameHost for ModeHost<'_> {
 
     fn delete_conversation(&mut self, world: &mut World) {
         self.dialogue(world, None, |host, world| host.delete_conversation(world));
-        take_asked(world, self.install, self.area_shown);
+        let_go_line_into(world.ecs_mut(), self.queue);
     }
 
     fn end_cutscene(&mut self, world: &mut World) {
@@ -139,7 +134,6 @@ impl FrameHost for ModeHost<'_> {
             install: self.install,
             cache: &mut *self.cache,
             talks: Some(self.talks),
-            area_shown: self.area_shown,
         }
         .end_cutscene(world);
     }

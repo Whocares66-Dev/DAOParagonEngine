@@ -9,9 +9,8 @@ use crate::world::objects::placeables;
 use crate::world::state::object::ObjectType;
 
 /// The template of the placeable a body bag is (the exe's `gen_ip_bodybag`, which `CCCreature::ForScript_SpawnBodyBag`
-/// names) and what the host needs of it here: its script (the template's EventScript).
+/// names).
 pub(super) const BODY_BAG: &str = "gen_ip_bodybag";
-const BODY_BAG_SCRIPT: &str = "placeable_core";
 
 /// The body bag a creature records (+0x790) as it stands: what SpawnBodyBag or a save wrote, else the constructor's
 /// OBJECT_INVALID (`OR EDI, -1` at 0x006BA1DB, stored at 0x006BA3B4 by `CCCreature::CCCreature` 0x006B9ED0). Every
@@ -99,45 +98,30 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     let (text, strref) = (o.name.text.clone(), o.name.strref);
     let (area, position, orientation) = (place.area, place.position, place.orientation);
     let bag = if recorded == OBJECT_INVALID {
-        let file = format!("{BODY_BAG}.utp");
-        if let Some(t) = game.tables.object_template(&file) {
-            let tag = if t.tag.is_empty() { BODY_BAG } else { t.tag.as_str() };
-            let bag = game.world.add(ObjectType::Placeable, tag, BODY_BAG, area, position);
-            if let Some(b) = game.world.activity_mut(bag) {
-                b.active = true;
-            }
-            if let Some(b) = game.world.script_state_mut(bag) {
-                b.script = if t.script.is_empty() {
-                    BODY_BAG_SCRIPT.to_owned()
-                } else {
-                    t.script
-                };
-                b.locals = t.locals;
-            }
-            if let Some(m) = game.world.model_state_mut(bag) {
-                m.appearance = t.appearance;
-            }
-            for (key, v) in t.state {
-                game.world
-                    .set_object_field(bag, key, crate::world::state::record::Value::Int(v));
-            }
-            let d = game.tables;
-            d.with_template_fields(&file, &mut |s| {
-                crate::world::objects::placeable::saved::read_fields(game, bag, s);
-            });
-            bag
-        } else {
-            let bag = game
-                .world
-                .add(ObjectType::Placeable, BODY_BAG, BODY_BAG, area, position);
-            if let Some(b) = game.world.activity_mut(bag) {
-                b.active = true;
-            }
-            if let Some(b) = game.world.script_state_mut(bag) {
-                b.script = BODY_BAG_SCRIPT.to_owned();
-            }
-            bag
+        // `CCArea::CreateObject(area, 10, gen_ip_bodybag, the creature's place)` (0x00687830, CALL 0x006A92D3): the bag
+        // is the template's, its health (1), its use, its plot flag, its appearance, its script and its variables
+        // (`placeable_core` reads the PLC_ ones), read as any placeable from its template is (#596: made bare, its
+        // health was 0, so `ApproachTargetValid` found it dead and no use of it ever reached the fill). The area's call
+        // sets no activity and SpawnBodyBag none after it: the bag is active as a new object is. A null answer (a
+        // template that does not load) does nothing more (the `this_01 != 0` test after the call).
+        let at = crate::game::commands::Location {
+            area,
+            position,
+            ..crate::game::commands::Location::empty()
+        };
+        let bag = crate::world::objects::create::create_in_area(
+            game,
+            area,
+            ObjectType::Placeable.bit(),
+            BODY_BAG,
+            at,
+            "",
+            true,
+        );
+        if bag == OBJECT_INVALID {
+            return;
         }
+        bag
     } else {
         recorded
     };

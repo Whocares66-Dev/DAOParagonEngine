@@ -32,7 +32,14 @@ impl Functions<'_> {
                 .collect(),
             _ => Vec::new(),
         };
-        self.game.world.ask_cutscene(cutscene.to_string(), replacements);
+        // Loaded and its mode asked in the call (World::load_script_cutscene), so in the scripts' order (#599).
+        if !self
+            .game
+            .world
+            .load_script_cutscene(self.game.tables, cutscene.to_string(), replacements)
+        {
+            self.game.print(format!("cutscene {cutscene}: not loaded"));
+        }
         Ok(())
     }
 

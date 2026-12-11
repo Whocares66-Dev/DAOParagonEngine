@@ -45,8 +45,9 @@ const SKILL: i32 = 3;
 /// The level-up mode of `ShowInCharGen` and of `FindAbilityChains`.
 const LEVELUP_MODE: i32 = 2;
 
-/// What to spend: attribute points by attribute (properties 1 to 6), the skills, talents and spells to learn, in the
-/// order they are learnt (a later one may need an earlier), and the specializations.
+/// What to spend: attribute points by attribute (properties 1 to 6), the specializations, and the skills, talents and
+/// spells to learn, in the order they are learnt (a later one may need an earlier, or a specialization: the screen's
+/// player picks the specialization before its talents).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Spending {
     pub attributes: Vec<(i32, i32)>,
@@ -155,6 +156,34 @@ fn plan_checked(f: &mut Game<'_>, creature: u32, spend: &Spending) -> Result<Vec
         steps.push((CHARGEN_ASSIGN_ATTRIBUTES, vec![attribute, n]));
     }
     let mut chosen: Vec<i32> = Vec::new();
+    // The specializations before the abilities: a specialization's talents need it.
+    for &ability in &spend.specializations {
+        if ability <= 0 {
+            return Err(format!("{ability} is not a specialization (a positive abi_base id)"));
+        }
+        if chosen.contains(&ability) {
+            return Err(format!("ability {ability} is given twice"));
+        }
+        chosen.push(ability);
+        if abi_base::ability_type(f.tables, ability).is_none() {
+            return Err(format!("specialization {ability} has no row in abi_base"));
+        }
+        if f.world.abilities(creature).is_some_and(|o| o.holds(ability)) {
+            return Err(format!("the creature already has ability {ability}"));
+        }
+        if left.specialization < 1.0 {
+            return Err(format!("specialization {ability}: no specialization point left"));
+        }
+        if !crate::game::combat::ability_available(f.world, f.tables, creature, ability) {
+            return Err(format!(
+                "specialization {ability} cannot be learnt yet: {}",
+                why_not(f, creature, ability)
+            ));
+        }
+        left.specialization -= 1.0;
+        learn(f, creature, ability);
+        steps.push((CHARGEN_ASSIGN_ABILITIES, vec![ability, 1]));
+    }
     for &ability in &spend.abilities {
         if ability <= 0 {
             return Err(format!("{ability} is not an ability to learn (a positive abi_base id)"));
@@ -203,33 +232,6 @@ fn plan_checked(f: &mut Game<'_>, creature: u32, spend: &Spending) -> Result<Vec
         }
         learn(f, creature, ability);
         steps.push((CHARGEN_ASSIGN_ABILITIES, vec![ability, 0]));
-    }
-    for &ability in &spend.specializations {
-        if ability <= 0 {
-            return Err(format!("{ability} is not a specialization (a positive abi_base id)"));
-        }
-        if chosen.contains(&ability) {
-            return Err(format!("ability {ability} is given twice"));
-        }
-        chosen.push(ability);
-        if abi_base::ability_type(f.tables, ability).is_none() {
-            return Err(format!("specialization {ability} has no row in abi_base"));
-        }
-        if f.world.abilities(creature).is_some_and(|o| o.holds(ability)) {
-            return Err(format!("the creature already has ability {ability}"));
-        }
-        if left.specialization < 1.0 {
-            return Err(format!("specialization {ability}: no specialization point left"));
-        }
-        if !crate::game::combat::ability_available(f.world, f.tables, creature, ability) {
-            return Err(format!(
-                "specialization {ability} cannot be learnt yet: {}",
-                why_not(f, creature, ability)
-            ));
-        }
-        left.specialization -= 1.0;
-        learn(f, creature, ability);
-        steps.push((CHARGEN_ASSIGN_ABILITIES, vec![ability, 1]));
     }
     Ok(steps)
 }
@@ -287,15 +289,15 @@ mod tests {
     use crate::world::state::object::ObjectType;
 
     /// A talent line: 500 (level 2), 501 needing 500 and strength 14, a skill 600, a spell 700 of level 5, a hidden
-    /// class row 12 that gates 800 (not had); a specialization 900 (level 2).
+    /// class row 12 that gates 800 (not had); a specialization 900 (level 2) and its talent 902.
     fn rows() -> crate::test_support::TableRows {
         // guitypes' row for GUIType 1, so each row has a record (`GuiAbilityRecords::Find` 0x0062C730) and
         // `AbilityChains::Build` (0x0062E050) lists it.
         let mut table = crate::test_support::TableRows::default().int(111, "CombatTraining", 1, 0);
-        let ids = [500, 501, 600, 700, 800, 900, 999];
+        let ids = [500, 501, 600, 700, 800, 900, 902, 999];
         for row in ids {
             let kind = match row {
-                500 | 501 | 800 | 900 | 999 => 1,
+                500 | 501 | 800 | 900 | 902 | 999 => 1,
                 600 => 3,
                 700 => 2,
                 _ => unreachable!("a row of the line"),
@@ -304,7 +306,16 @@ mod tests {
                 .int(abi_base::ID, "AbilityType", row, kind)
                 .int(abi_base::ID, "UseType", row, 1)
                 .int(abi_base::ID, "GUIType", row, 1)
-                .int(abi_base::ID, "PrereqAbility", row, if row == 501 { 500 } else { 0 })
+                .int(
+                    abi_base::ID,
+                    "PrereqAbility",
+                    row,
+                    match row {
+                        501 => 500,
+                        902 => 900,
+                        _ => 0,
+                    },
+                )
                 .int(
                     abi_base::ID,
                     "PrereqLevel",
@@ -359,10 +370,10 @@ mod tests {
             [
                 (50, vec![1, 2]),
                 (50, vec![4, 1]),
+                (51, vec![900, 1]),
                 (51, vec![500, 0]),
                 (51, vec![501, 0]),
                 (51, vec![600, 0]),
-                (51, vec![900, 1]),
             ]
         );
         // Nothing was applied: the checks' copy was put back.
@@ -370,6 +381,19 @@ mod tests {
         let o = world.properties(c).unwrap();
         assert_eq!(o.value(1, crate::world::properties::BASE), 12.0);
         assert_eq!(o.value(34, crate::world::properties::BASE), 3.0);
+    }
+
+    /// A specialization's talent is taken in the same spending as the specialization, whatever order the call lists
+    /// them in: the specialization is learnt first, as the screen's player picks it first.
+    #[test]
+    fn a_specializations_talent_is_taken_with_it() {
+        let spend = Spending {
+            abilities: vec![902],
+            specializations: vec![900],
+            ..Default::default()
+        };
+        let (result, _, _) = run(&spend);
+        assert_eq!(result.unwrap(), [(51, vec![900, 1]), (51, vec![902, 0])]);
     }
 
     /// A point that is not there, or an ability whose prerequisite is missing, is refused with the reason.

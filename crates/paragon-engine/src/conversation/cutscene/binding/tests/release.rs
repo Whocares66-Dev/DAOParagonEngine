@@ -32,6 +32,62 @@ fn a_line_cut_leaves_a_creature_a_script_moved() {
     assert_eq!(script[1].0, BOUND_AT);
 }
 
+/// `~Conversation` (0x007F0F50) releases its participants, then `LeaveDialogueMode(0)` (0x007EED70) calls
+/// `GameModeDialog::AbortConversation` (0x0068F470), which deletes the dialogue mode's line cut in the same call: the
+/// cut is no longer held, and a creature the conversation has just released, standing as the cut's bind recorded it,
+/// is at its stage end place before any creature update (#606: Redcliffe's arrival talk). A script's cut is not the
+/// dialogue's, and the conversation's end leaves it held.
+#[test]
+fn a_line_cut_goes_with_its_conversation_in_the_same_call() {
+    let run = |line: Option<LineKey>| {
+        let mut ecs = World::new();
+        paragon_core::world::World::install(&mut ecs);
+        let creature = {
+            let rules = paragon_core::world::World::from_ecs_mut(&mut ecs);
+            let area = area_of(rules, "area");
+            rules.add(ObjectType::Creature, "o0", "o0", area, BOUND_AT.core())
+        };
+        let entity = ecs.spawn(Transform::from_translation(BOUND_AT)).id();
+        let actor = Actor {
+            final_position: FINAL_AT.to_array(),
+            final_orientation: IDENTITY_TURN,
+            ..blank_actor()
+        };
+        let mut playing = Playing::new("t".into(), cut_of(0.0, vec![actor]), (Vec3::ZERO, Quat::IDENTITY), line);
+        playing.actors[0].bind_drawing(entity, creature, Transform::from_translation(BOUND_AT));
+        record_bind(
+            &mut playing.player,
+            &playing.cut.actors[0],
+            creature,
+            paragon_core::world::World::from_ecs(&ecs),
+        );
+        ecs.insert_resource(crate::conversation::cutscene::Cutscenes {
+            playing: Some(playing),
+            ..Default::default()
+        });
+        crate::conversation::cutscene::loading::let_go_line_with_conversation(&mut ecs);
+        let held = ecs
+            .resource::<crate::conversation::cutscene::Cutscenes>()
+            .playing
+            .is_some();
+        let placed = paragon_core::world::World::from_ecs(&ecs)
+            .place(creature)
+            .unwrap()
+            .position;
+        (held, placed, ecs.get::<Transform>(entity).unwrap().translation)
+    };
+    assert_eq!(
+        run(Some(("arl100cr_alistair_origin".into(), 52))),
+        (false, FINAL_AT.core(), FINAL_AT),
+        "let go at once, the creature at its stage end place"
+    );
+    assert_eq!(
+        run(None),
+        (true, BOUND_AT.core(), BOUND_AT),
+        "a script's cut stays held"
+    );
+}
+
 /// Fixture: where each object of [`bound_cut`] stood when bound.
 pub(super) const BOUND_AT: Vec3 = Vec3::new(1.0, 2.0, 0.0);
 /// Fixture: each actor's FinalPos in [`bound_cut`], on an identity stage.

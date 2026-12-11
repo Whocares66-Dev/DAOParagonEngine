@@ -56,6 +56,59 @@ fn a_jump_to_a_location_places_its_owner_in_the_step_that_starts_it() {
     assert_eq!(s.completes(c), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
 }
 
+/// When a jump to a location plays its pause, it shall begin its owner's root motion anew from where the owner stood as
+/// the pause was played, before the jump moved it: a clip held before it (a walk's stop, a turn) is let go where the
+/// pause's clip has no gob track, and the pause's clip is held where it has one, so nothing carries the owner back
+/// toward where it jumped from. [JumpToLocation 0x007A41F5 `Play(1, 1.0, -2.0, 1)` before SetPosition 0x007A4319;
+/// CCObject::Play 0x0069B3D0 -> PlayOnAnimBase 0x006958F0 with its root motion byte set -> PlayCurrentAnimation
+/// 0x00A5F9C0 -> RootMotion::Start 0x00A65BD0 (the clip kept only with a gob track, AnimClip::HasGobAnim 0x00A38F20),
+/// then RootMotion::Init 0x00A65C80; #604]
+#[test]
+fn a_jump_to_a_location_begins_its_owners_root_motion_anew() {
+    struct Sway;
+    impl crate::ai::movement::root_motion::GobClip for Sway {
+        fn length(&self) -> f32 {
+            1.0
+        }
+        fn translation_at(&self, seconds: f32) -> Option<Vec3> {
+            Some(Vec3::new(seconds, 0.0, 0.0))
+        }
+        fn rotation_at(&self, _: f32) -> Option<crate::math::Quat> {
+            Some(crate::math::Quat::IDENTITY)
+        }
+    }
+    let there = Vec3::new(30.0, 20.0, 5.0);
+    let pause = crate::game::performing::PAUSE_ROW;
+    for (case, pause_holds_a_track) in [("a pause with no gob track", false), ("a pause holding one", true)] {
+        let (mut w, c) = jumping_to_location(there, Vec3::X, None);
+        let before = w.place(c).unwrap().position;
+        w.creature_data_mut(c).root_motion = crate::ai::movement::root_motion::holding_a_clip();
+        let mut host = Bare::default();
+        if pause_holds_a_track {
+            host.root_clips
+                .insert(pause, crate::ai::movement::root_motion::Clip(std::sync::Arc::new(Sway)));
+        }
+        step(&mut w, &mut host, c, 0.0);
+        assert_eq!(w.place(c).unwrap().position, there, "{case}: jumped");
+        let record = &w.creature(c).unwrap().root_motion;
+        assert_eq!(
+            record.is_root_motion_clip_held(),
+            pause_holds_a_track,
+            "{case}: the clip held"
+        );
+        assert_eq!(
+            record.clip_row(),
+            pause_holds_a_track.then_some(pause),
+            "{case}: named by its row"
+        );
+        assert_eq!(
+            record.origin(),
+            before,
+            "{case}: from where it stood as the pause was played"
+        );
+    }
+}
+
 /// When a jump to a location in another area runs, it shall immediately put its owner in that area at the location, the
 /// orientation its vector raw, the pause played before the move. [JumpToLocation 0x007A42F3, 0x007A4325..0x007A4337
 /// (slot 0xF8), 0x007A4352]

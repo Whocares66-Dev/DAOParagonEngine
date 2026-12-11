@@ -94,6 +94,8 @@ pub(super) fn choose(keys: Option<MessageReader<KeyMessage>>, choice: Option<Cho
             dialogue.follow_source(&install);
             if !dialogue.is_playing() {
                 info!("conversation ends");
+                // Its line's cut goes with it, in this call (`GameModeDialog::AbortConversation` 0x0068F470).
+                crate::conversation::cutscene::loading::let_go_line_with_conversation(world);
             }
         }
     });

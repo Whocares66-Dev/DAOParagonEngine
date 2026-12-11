@@ -203,6 +203,10 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.files.conversation_opens(name)
     }
 
+    fn cutscene_area_required(&self, name: &str) -> Option<bool> {
+        self.files.cutscene_area_required(name)
+    }
+
     fn object_template(&self, resref: &str) -> Option<paragon_core::world::game::ObjectTemplate> {
         self.files.object_template(resref)
     }

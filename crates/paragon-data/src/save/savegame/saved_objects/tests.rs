@@ -36,6 +36,19 @@ impl paragon_core::world::game::Data for ItemAbility {
     }
 }
 
+/// Minimal `gen_ip_bodybag.utp` template for `SpawnBodyBag` tests.
+struct BodyBagTemplate;
+impl paragon_core::world::game::Data for BodyBagTemplate {
+    fn object_template(&self, resref: &str) -> Option<paragon_core::world::game::ObjectTemplate> {
+        resref
+            .eq_ignore_ascii_case("gen_ip_bodybag.utp")
+            .then(|| paragon_core::world::game::ObjectTemplate {
+                tag: "gen_ip_bodybag".to_owned(),
+                ..Default::default()
+            })
+    }
+}
+
 /// ItemsScaled (+0xCC4) comes back with the creature, as the engine's load 0x006BEDE5 restores it, so a later
 /// ScaleEquippedItems at level 0 leaves its items alone.
 #[test]
@@ -932,6 +945,7 @@ fn legacy_zero_object_links_heal_on_load_and_allow_body_bag_spawning() {
     machine.push(Value::Object(enemy));
     {
         let mut f = functions(&mut world);
+        f.game.tables = &BodyBagTemplate;
         f.call(&mut machine, SPAWN_BODY_BAG, 2).expect("SpawnBodyBag succeeds");
     }
     let bag = world
