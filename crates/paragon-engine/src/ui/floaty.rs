@@ -126,23 +126,35 @@ impl View {
         crate::camera::projection::project_to_screen(&self.camera, &self.eye, self.size, at) // CALL 0x0063C0FB
     }
 
+    /// A point in Bevy's space mapped to `floatylayer.gfx` stage coordinates (`WorldToStage`, 0x0063C0A0).
+    fn stage_point(&self, at: Vec3) -> Option<(f32, f32, bool)> {
+        let (px, on) = self.pixel(at)?;
+        Some(paragon_core::gui::floaty::world_to_stage(
+            (px.x, px.y),
+            on,
+            self.stage,
+            (self.back_buffer.x, self.back_buffer.y),
+        ))
+    }
+
     /// `IsObjectOnScreen` (0x007C4D20) of a game place, no offset or margins.
     fn on_screen(&self, game: Vec3) -> bool {
         crate::camera::projection::is_object_on_screen(&self.camera, &self.eye, self.size, self.bevy(game), [0.0; 2])
     }
 
     /// `GetOffscreenIndicatorPosition` (0x006960C0): the place projected, or, where the line to it from a point ahead
-    /// of the pivot crosses a side of the view, that crossing projected. The point is the explore controller's slots
-    /// 0x30 and 0x34 summed (0x006960C0 at its `Camera` reads: `GetFocus` and `GetPivotOffset`), [`View::pivot`]; with
-    /// the free camera, which has none, a metre along the look. (The running game's arrow: x 1681.3 against 1681, a
-    /// thug behind the camera at 1.75 m.)
+    /// of the pivot crosses a side of the view, that crossing projected, scaled to the `floatylayer.gfx` stage so
+    /// HiDPI back buffers and UI scaling match `Stage.width`/`Stage.height`. The point is the explore controller's
+    /// slots 0x30 and 0x34 summed (0x006960C0 at its `Camera` reads: `GetFocus` and `GetPivotOffset`), [`View::pivot`];
+    /// with the free camera, which has none, a metre along the look. (The running game's arrow: x 1681.3 against 1681,
+    /// a thug behind the camera at 1.75 m.)
     fn get_offscreen_indicator_position(&self, game: Vec3) -> (i32, i32) {
         let at = self.bevy(game);
         let from = self
             .pivot
             .map_or(self.eye.translation() + *self.eye.forward(), |p| self.bevy(p));
         let point = edge_crossing(from.core(), at.core(), &self.planes).map_or(at, ToGlam::glam);
-        self.pixel(point).map_or((0, 0), |(p, _)| (p.x as i32, p.y as i32))
+        self.stage_point(point).map_or((0, 0), |(x, y, _)| (x as i32, y as i32))
     }
 }
 
@@ -194,13 +206,7 @@ impl paragon_core::gui::floaty::Frame for Frame<'_> {
     }
 
     fn world_to_stage(&self, at: paragon_core::math::Vec3) -> Option<(f32, f32, bool)> {
-        let (px, on) = self.view.pixel(self.view.bevy(at.glam()))?;
-        Some(paragon_core::gui::floaty::world_to_stage(
-            (px.x, px.y),
-            on,
-            self.view.stage,
-            (self.view.back_buffer.x, self.view.back_buffer.y),
-        ))
+        self.view.stage_point(self.view.bevy(at.glam()))
     }
 
     fn distance(&self, at: paragon_core::math::Vec3) -> f32 {
@@ -536,6 +542,66 @@ mod tests {
             pixel(&free, Vec3::new(1.0, 0.0, -4.0)),
             pixel(&free, Vec3::new(1.0, 0.0, -10.0))
         );
+    }
+
+    /// Offscreen indicator positions are sent to `floatylayer.gfx` in stage coordinates (`WorldToStage`), not raw
+    /// physical back-buffer pixels: on a 2x HiDPI window (`2560x1600` back buffer, `1280x800` Flash stage), a party
+    /// member in the lower-right quadrant must map inside `0..1280 x 0..800` rather than overflowing the stage.
+    #[test]
+    fn offscreen_indicator_position_scales_physical_pixels_to_floaty_stage() {
+        use bevy::camera::CameraProjection;
+
+        let mut camera = Camera::default();
+        camera.computed.clip_from_view = PerspectiveProjection {
+            fov: 1.0,
+            aspect_ratio: 16.0 / 10.0,
+            near: 0.1,
+            ..default()
+        }
+        .get_clip_from_view();
+        let eye = GlobalTransform::IDENTITY;
+        let corners: Vec<Vec3> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+            .iter()
+            .filter_map(|&(x, y)| camera.ndc_to_world(&eye, Vec3::new(x, y, 0.5)))
+            .collect();
+        let inside = Vec3::new(0.0, 0.0, -10.0);
+        let planes = (0..4)
+            .map(|i| {
+                let (n, d) = plane(Vec3::ZERO, corners[i], corners[(i + 1) % 4], inside);
+                (n.core(), d)
+            })
+            .collect();
+        let view = View {
+            camera,
+            eye,
+            planes,
+            size: Vec2::new(2560.0, 1600.0),
+            back_buffer: Vec2::new(2560.0, 1600.0),
+            level: bevy::math::Affine3A::IDENTITY,
+            stage: Some((1280.0, 800.0)),
+            pivot: Some(Vec3::new(0.0, 0.0, -10.0)),
+        };
+
+        // On-screen point in the lower-right quadrant (raw physical pixels > 1280x800, stage coords inside 1280x800).
+        let on_screen = Vec3::new(2.0, -1.5, -10.0);
+        let (raw, front) = view.pixel(on_screen).expect("projects");
+        assert!(front);
+        assert!(
+            raw.x > 1280.0 && raw.y > 800.0,
+            "raw physical pixel overflows 1280x800: {raw:?}"
+        );
+        let (sx, sy) = view.get_offscreen_indicator_position(on_screen);
+        assert_eq!((sx, sy), ((raw.x * 0.5) as i32, (raw.y * 0.5) as i32));
+        assert!(
+            sx > 640 && sx < 1280 && sy > 400 && sy < 800,
+            "stage coords inside viewport: ({sx}, {sy})"
+        );
+
+        // Off-screen point far to the right: edge crossing projects to the right edge of the stage (x ≈ 1280), not 2560.
+        let off_right = Vec3::new(40.0, 0.0, -10.0);
+        let (rx, ry) = view.get_offscreen_indicator_position(off_right);
+        assert!((rx - 1280).abs() <= 1, "right edge in stage coords: rx={rx}");
+        assert!((ry - 400).abs() <= 1, "vertical midpoint in stage coords: ry={ry}");
     }
 
     struct TestFrame {
