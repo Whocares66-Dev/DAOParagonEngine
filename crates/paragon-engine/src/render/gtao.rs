@@ -228,11 +228,45 @@ struct ScratchTarget {
     view: TextureView,
 }
 
+struct ScratchTargets<T> {
+    size: Option<Extent3d>,
+    ao_a: Option<T>,
+    ao_b: Option<T>,
+}
+
+impl<T> Default for ScratchTargets<T> {
+    fn default() -> Self {
+        Self {
+            size: None,
+            ao_a: None,
+            ao_b: None,
+        }
+    }
+}
+
+impl<T> ScratchTargets<T> {
+    fn release(&mut self) {
+        self.size = None;
+        self.ao_a = None;
+        self.ao_b = None;
+    }
+
+    fn sync(&mut self, desired_size: Option<Extent3d>, mut create: impl FnMut(Extent3d, &'static str) -> T) {
+        let Some(size) = desired_size else {
+            self.release();
+            return;
+        };
+        if self.size != Some(size) || self.ao_a.is_none() || self.ao_b.is_none() {
+            self.ao_a = Some(create(size, "dao_gtao_a"));
+            self.ao_b = Some(create(size, "dao_gtao_b"));
+            self.size = Some(size);
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 pub(crate) struct GtaoScratch {
-    size: Option<Extent3d>,
-    ao_a: Option<ScratchTarget>,
-    ao_b: Option<ScratchTarget>,
+    targets: ScratchTargets<ScratchTarget>,
     uniform: UniformBuffer<GtaoUniform>,
 }
 
@@ -315,6 +349,7 @@ fn prepare_gtao_pipelines(
     views: Query<(&ViewTarget, &Msaa), With<GameFrameEffects>>,
 ) {
     if enhancements.as_ref().and_then(|e| gtao_quality(e.ao)).is_none() {
+        *pipelines.depth_cache.lock().expect("gtao depth cache") = None;
         return;
     }
     for (target, msaa) in &views {
@@ -389,17 +424,17 @@ fn prepare_gtao_resources(
     views: Query<(&ViewTarget, &ExtractedView), With<GameFrameEffects>>,
 ) {
     let Some(quality) = enhancements.as_ref().and_then(|e| gtao_quality(e.ao)) else {
+        scratch.targets.release();
         return;
     };
     let Some((target, view)) = views.iter().next() else {
+        scratch.targets.release();
         return;
     };
     let size = target.main_texture().size();
-    if scratch.size != Some(size) {
-        scratch.ao_a = Some(create_scratch_target(&device, size, "dao_gtao_a"));
-        scratch.ao_b = Some(create_scratch_target(&device, size, "dao_gtao_b"));
-        scratch.size = Some(size);
-    }
+    scratch.targets.sync(Some(size), |extent, label| {
+        create_scratch_target(&device, extent, label)
+    });
     let to_sun_world = sun.as_deref().and_then(|s| s.to_sun_world);
     scratch.uniform.set(gtao_uniform(
         view.clip_from_view,
@@ -441,9 +476,11 @@ pub(crate) fn gtao_pass(
     ) else {
         return;
     };
-    let (Some(ao_a), Some(ao_b), Some(uniform_binding)) =
-        (scratch.ao_a.as_ref(), scratch.ao_b.as_ref(), scratch.uniform.binding())
-    else {
+    let (Some(ao_a), Some(ao_b), Some(uniform_binding)) = (
+        scratch.targets.ao_a.as_ref(),
+        scratch.targets.ao_b.as_ref(),
+        scratch.uniform.binding(),
+    ) else {
         return;
     };
 
@@ -692,6 +729,93 @@ mod tests {
             Vec4::new(high.contact_strength, high.contact_range, high.bounce_strength, 0.0)
         );
         assert_eq!(u.sun_view_dir.w, 1.0);
+    }
+
+    #[test]
+    fn gtao_scratch_releases_on_disable_and_reallocates_across_resize_and_reenable() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        struct FakeTarget {
+            size: Extent3d,
+            label: &'static str,
+            live: Rc<Cell<usize>>,
+        }
+
+        impl Drop for FakeTarget {
+            fn drop(&mut self) {
+                self.live.set(self.live.get() - 1);
+            }
+        }
+
+        let live = Rc::new(Cell::new(0usize));
+        let created = Cell::new(0usize);
+        let make = |size: Extent3d, label: &'static str| {
+            created.set(created.get() + 1);
+            live.set(live.get() + 1);
+            FakeTarget {
+                size,
+                label,
+                live: Rc::clone(&live),
+            }
+        };
+
+        let hd = Extent3d {
+            width: 1920,
+            height: 1080,
+            depth_or_array_layers: 1,
+        };
+        let uhd = Extent3d {
+            width: 3840,
+            height: 2160,
+            depth_or_array_layers: 1,
+        };
+
+        let mut scratch = ScratchTargets::<FakeTarget>::default();
+
+        // Starting disabled allocates nothing.
+        scratch.sync(None, make);
+        assert_eq!(live.get(), 0);
+        assert_eq!(created.get(), 0);
+
+        // Enable AO at 1080p -> allocates both scratch targets.
+        scratch.sync(Some(hd), make);
+        assert_eq!(live.get(), 2);
+        assert_eq!(created.get(), 2);
+        assert_eq!(scratch.size, Some(hd));
+        assert_eq!(scratch.ao_a.as_ref().unwrap().label, "dao_gtao_a");
+        assert_eq!(scratch.ao_b.as_ref().unwrap().label, "dao_gtao_b");
+
+        // Steady frame at same resolution reuses both targets with zero reallocations.
+        scratch.sync(Some(hd), make);
+        assert_eq!(live.get(), 2);
+        assert_eq!(created.get(), 2);
+
+        // Disable AO -> immediately releases both textures and clears cached size.
+        scratch.sync(None, make);
+        assert_eq!(live.get(), 0);
+        assert_eq!(scratch.size, None);
+        assert!(scratch.ao_a.is_none() && scratch.ao_b.is_none());
+
+        // Viewport resizes to 4K while AO stays disabled -> remains released.
+        scratch.sync(None, make);
+        assert_eq!(live.get(), 0);
+        assert_eq!(created.get(), 2);
+
+        // Re-enable AO at 4K -> cleanly allocates two fresh 4K targets.
+        scratch.sync(Some(uhd), make);
+        assert_eq!(live.get(), 2);
+        assert_eq!(created.get(), 4);
+        assert_eq!(scratch.size, Some(uhd));
+        assert_eq!(scratch.ao_a.as_ref().unwrap().size, uhd);
+        assert_eq!(scratch.ao_b.as_ref().unwrap().size, uhd);
+
+        // Disable then re-enable at the same 4K resolution -> cleanly reallocates.
+        scratch.sync(None, make);
+        assert_eq!(live.get(), 0);
+        scratch.sync(Some(uhd), make);
+        assert_eq!(live.get(), 2);
+        assert_eq!(created.get(), 6);
     }
 
     #[test]

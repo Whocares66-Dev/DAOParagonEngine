@@ -90,7 +90,7 @@ pub fn build_app(mods: &[&dyn paragon_plugin::ParagonMod]) -> Result<App, String
         .init_resource::<LevelBounds>()
         .insert_resource(picture_stats)
         .insert_resource(render::render_path::AreaLight { ambient })
-        .insert_resource(ClearColor(Color::srgb(0.35, 0.45, 0.6)))
+        .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(world::level::AreaToShow(area));
     scripting::rules::rules_into(app.world_mut(), script_world);
     // The game mode's state, in the mode the script world starts in.

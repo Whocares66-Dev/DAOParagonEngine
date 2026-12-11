@@ -9,7 +9,7 @@ use bevy::render::batching::gpu_preprocessing::BatchedInstanceBuffers;
 use bevy::render::render_phase::{
     DrawFunctionId, DrawFunctions, PhaseItem, SortedRenderPhase, ViewRangefinder3d, ViewSortedRenderPhases,
 };
-use bevy::render::sync_world::MainEntity;
+use bevy::render::sync_world::{MainEntity, MainEntityHashMap};
 use bevy::render::view::ExtractedView;
 // Bevy includes the draw function ID in its batch key. These commands both delegate to DrawMaterial.
 pub(super) type DrawBlended = (DrawMaterial,);
@@ -46,29 +46,31 @@ pub(super) fn order_transparent(
             view.world_from_view.translation(),
             &view.rangefinder3d(),
             &mut order,
-            |entity| {
-                if let Some(&origin) = stages.bounds_origins.get(&entity) {
-                    return Some(origin);
-                }
-                match instances.as_ref() {
-                    RenderMeshInstances::CpuBuilding(meshes) => {
-                        Some(meshes.get(&entity)?.transforms.world_from_local.translation)
-                    }
-                    RenderMeshInstances::GpuBuilding(meshes) => {
-                        let index = meshes.get(&entity)?.gpu_specific.current_uniform_index();
-                        Some(
-                            buffers
-                                .as_deref()
-                                .and_then(|buffers| buffers.current_input_buffer.get(index))
-                                .map_or(Vec3::ZERO, |input| {
-                                    Affine3::from_transpose(input.world_from_local).translation
-                                }),
-                        )
-                    }
-                }
-            },
+            |entity| resolve_transparent_origin(entity, &stages.bounds_origins, instances.as_ref(), buffers.as_deref()),
         );
         keep_blended_unbatched(phase, draw_material, blended_draws);
+    }
+}
+
+/// Resolves a transparent mesh's world-space sort origin: authored bounds origin first, then the
+/// render mesh instance transform, returning `None` when the instance or GPU input buffer entry is
+/// unavailable so callers fall back to the draw item's `mesh_center`.
+pub(super) fn resolve_transparent_origin(
+    entity: MainEntity,
+    bounds_origins: &MainEntityHashMap<Vec3>,
+    instances: &RenderMeshInstances,
+    buffers: Option<&BatchedInstanceBuffers<MeshUniform, MeshInputUniform>>,
+) -> Option<Vec3> {
+    if let Some(&origin) = bounds_origins.get(&entity) {
+        return Some(origin);
+    }
+    match instances {
+        RenderMeshInstances::CpuBuilding(meshes) => Some(meshes.get(&entity)?.transforms.world_from_local.translation),
+        RenderMeshInstances::GpuBuilding(meshes) => {
+            let index = meshes.get(&entity)?.gpu_specific.current_uniform_index();
+            let input = buffers?.current_input_buffer.get(index)?;
+            Some(Affine3::from_transpose(input.world_from_local).translation)
+        }
     }
 }
 

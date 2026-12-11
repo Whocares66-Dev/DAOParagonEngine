@@ -1,5 +1,5 @@
 use super::opaque::{order_by_stage, queue_character_draw, rank};
-use super::transparent::{eye_key, keep_blended_unbatched, order_by_eye_distance};
+use super::transparent::{eye_key, keep_blended_unbatched, order_by_eye_distance, resolve_transparent_origin};
 use super::*;
 use bevy::app::SubApp;
 use bevy::core_pipeline::core_3d::{Opaque3dBatchSetKey, Opaque3dBinKey, TransparentSortingInfo3d};
@@ -411,4 +411,98 @@ fn sort_by_bounds_uses_extracted_aabb_center_for_gpu_vfx() {
             .bounds_origins
             .contains_key(&wisp)
     );
+}
+
+#[test]
+fn missing_gpu_instance_transform_falls_back_to_mesh_center_instead_of_origin() {
+    use bevy::math::{Affine3, Affine3Ext};
+    use bevy::pbr::{
+        MeshInputUniform, MeshUniform, RenderMeshInstanceGpu, RenderMeshInstances, RenderMeshInstancesGpu,
+    };
+    use bevy::render::batching::gpu_preprocessing::BatchedInstanceBuffers;
+    use bevy::render::render_phase::{DrawFunctionId, PhaseItemExtraIndex};
+
+    // Camera stands far from the world origin (like Korcari Wilds), looking down -Z.
+    let eye = Vec3::new(1100.0, 10.0, -750.0);
+    let near_center = Vec3::new(1100.0, 10.0, -755.0); // 5 m from eye
+    let far_center = Vec3::new(1100.0, 10.0, -770.0); // 20 m from eye
+
+    let mut world = World::new();
+    let near = MainEntity::from(world.spawn_empty().id());
+    let far = MainEntity::from(world.spawn_empty().id());
+
+    let mut buffers = BatchedInstanceBuffers::<MeshUniform, MeshInputUniform>::default();
+    let far_index = buffers.current_input_buffer.add(MeshInputUniform {
+        world_from_local: Affine3::from_translation(far_center).to_transpose(),
+        ..default()
+    });
+    let mut gpu_instances = RenderMeshInstancesGpu::default();
+    let far_instance = RenderMeshInstanceGpu {
+        shared: default(),
+        gpu_specific: default(),
+        render_layers: None,
+    };
+    far_instance.gpu_specific.set_current_uniform_index(far_index);
+    gpu_instances.insert(far, far_instance);
+
+    // `near` has an instance record pointing past the populated GPU input buffer.
+    let near_instance = RenderMeshInstanceGpu {
+        shared: default(),
+        gpu_specific: default(),
+        render_layers: None,
+    };
+    near_instance.gpu_specific.set_current_uniform_index(far_index + 10);
+    gpu_instances.insert(near, near_instance);
+
+    let instances = RenderMeshInstances::GpuBuilding(gpu_instances);
+    let bounds = MainEntityHashMap::default();
+
+    // Missing input buffer or missing entry must yield `None`, never `Some(Vec3::ZERO)`.
+    assert_eq!(
+        resolve_transparent_origin(far, &bounds, &instances, Some(&buffers)),
+        Some(far_center)
+    );
+    assert_eq!(
+        resolve_transparent_origin(near, &bounds, &instances, Some(&buffers)),
+        None
+    );
+    assert_eq!(resolve_transparent_origin(far, &bounds, &instances, None), None);
+    assert_eq!(resolve_transparent_origin(near, &bounds, &instances, None), None);
+
+    let rangefinder = bevy::render::render_phase::ViewRangefinder3d::from_world_from_view(
+        &bevy::math::Affine3A::from_translation(eye),
+    );
+    let mut phase = SortedRenderPhase::<Transparent3d>::default();
+    for (entity, mesh_center) in [(near, near_center), (far, far_center)] {
+        let sorting_info = TransparentSortingInfo3d::Sorted {
+            mesh_center,
+            depth_bias: 0.0,
+        };
+        phase.add_retained(Transparent3d {
+            sorting_info,
+            distance: sorting_info.sort_distance(&rangefinder),
+            pipeline: CachedRenderPipelineId::new(0),
+            entity: (Entity::PLACEHOLDER, entity),
+            draw_function: DrawFunctionId(0),
+            batch_range: 0..1,
+            extra_index: PhaseItemExtraIndex::None,
+            indexed: true,
+        });
+    }
+
+    // With `near` missing its GPU buffer entry, it must fall back to `near_center` (5 m)
+    // and draw AFTER `far` (20 m) rather than sorting at `Vec3::ZERO` (~1331 m away).
+    order_by_eye_distance(&mut phase, eye, &rangefinder, &mut Vec::new(), |entity| {
+        resolve_transparent_origin(entity, &bounds, &instances, Some(&buffers))
+    });
+    let drawn: Vec<MainEntity> = phase.items.values().map(PhaseItem::main_entity).collect();
+    assert_eq!(drawn, [far, near]);
+
+    // With `buffers == None`, both fall back to their mesh centers and still sort farthest-first.
+    phase.items.reverse();
+    order_by_eye_distance(&mut phase, eye, &rangefinder, &mut Vec::new(), |entity| {
+        resolve_transparent_origin(entity, &bounds, &instances, None)
+    });
+    let drawn_without_buffers: Vec<MainEntity> = phase.items.values().map(PhaseItem::main_entity).collect();
+    assert_eq!(drawn_without_buffers, [far, near]);
 }

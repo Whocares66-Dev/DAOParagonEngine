@@ -368,51 +368,132 @@ fn real_bevy_dof_plugin_is_strictly_ordered_before_frame_effects() {
 }
 
 #[test]
-fn strip_replaced_effects_removes_only_replaced_bloom_and_dof_draws() {
+fn strip_replaced_effects_removes_replaced_draws_and_prunes_unused_copies_and_targets() {
     use paragon_core::rendering::frame_effects::PlannedDraw;
-    use paragon_core::rendering::frame_effects::effect_file::{Surface, Texture};
+    use paragon_core::rendering::frame_effects::effect_file::{Surface, TargetSize, Texture};
 
-    let draw_of = |entry: &str| {
+    let target_def = |name: &str, half: bool| TargetSize {
+        name: name.into(),
+        shared: true,
+        own_texture: true,
+        width: if half { "BACKBUFFER_WIDTH/2" } else { "BACKBUFFER_WIDTH" }.to_owned(),
+        height: if half {
+            "BACKBUFFER_HEIGHT/2"
+        } else {
+            "BACKBUFFER_HEIGHT"
+        }
+        .to_owned(),
+    };
+    let copy_bb = |dest: &str| PlannedStep::Copy {
+        source: Surface::BackBuffer,
+        destination: Surface::Target(dest.into()),
+    };
+    let draw = |entry: &str, into: Surface, inputs: [Texture; 2]| {
         let semantic = SEMANTICS.iter().position(|s| s.entry == entry).unwrap();
         PlannedStep::Draw(PlannedDraw {
             semantic,
-            into: Surface::BackBuffer,
-            inputs: [Texture::None, Texture::None],
+            into,
+            inputs,
             values: Vec::new(),
         })
     };
-    let make_plan = || FramePlan {
-        steps: vec![
-            PlannedStep::Copy {
-                source: Surface::BackBuffer,
-                destination: Surface::BackBuffer,
-            },
-            draw_of("bloom_mask"),
-            draw_of("bloom_comp"),
-            draw_of("grade"),
-            draw_of("dof_downsample"),
-            draw_of("dof_compose"),
-            draw_of("color_fade"),
-        ],
-        ..default()
+    let make_plan = |with_grade: bool| {
+        let mut steps = vec![
+            copy_bb("BackBufferCopy"),
+            draw(
+                "bloom_mask",
+                Surface::Target("LightMask".into()),
+                [Texture::Target("BackBufferCopy".into()), Texture::None],
+            ),
+            draw(
+                "bloom_hblur",
+                Surface::Target("Downsampled16".into()),
+                [Texture::Target("LightMask".into()), Texture::None],
+            ),
+            draw(
+                "bloom_vblur",
+                Surface::Target("LightMask".into()),
+                [Texture::Target("Downsampled16".into()), Texture::None],
+            ),
+            draw(
+                "bloom_comp",
+                Surface::BackBuffer,
+                [Texture::Target("LightMask".into()), Texture::None],
+            ),
+            copy_bb("BackBufferCopy"),
+            draw(
+                "dof_downsample",
+                Surface::Target("DownsampledCoC".into()),
+                [Texture::Target("BackBufferCopy".into()), Texture::None],
+            ),
+            draw(
+                "dof_compose",
+                Surface::BackBuffer,
+                [Texture::Target("DownsampledCoC".into()), Texture::None],
+            ),
+            copy_bb("BackBufferCopy"),
+        ];
+        if with_grade {
+            steps.push(draw(
+                "grade",
+                Surface::BackBuffer,
+                [Texture::Target("BackBufferCopy".into()), Texture::Curve],
+            ));
+        }
+        steps.push(draw("color_fade", Surface::BackBuffer, [Texture::None, Texture::None]));
+        FramePlan {
+            targets: vec![
+                target_def("BackBufferCopy", false),
+                target_def("LightMask", true),
+                target_def("Downsampled16", true),
+                target_def("DownsampledCoC", true),
+            ],
+            steps,
+            ..default()
+        }
     };
 
-    let mut vanilla = make_plan();
+    // Vanilla mode preserves everything untouched.
+    let mut vanilla = make_plan(true);
     strip_replaced_effects(&mut vanilla, BloomMode::Vanilla, DofMode::Vanilla);
-    assert_eq!(vanilla.steps.len(), 7);
+    assert_eq!(vanilla.steps.len(), 11);
+    assert_eq!(vanilla.targets.len(), 4);
 
-    let mut enhanced = make_plan();
-    strip_replaced_effects(&mut enhanced, BloomMode::Natural, DofMode::Bokeh);
-    let kept_entries: Vec<&str> = enhanced
+    // Replacement bloom + DoF with grade: prunes LightMask, Downsampled16, DownsampledCoC,
+    // and redundant earlier copies, while preserving the single BackBufferCopy needed by grade.
+    let mut with_grade = make_plan(true);
+    strip_replaced_effects(&mut with_grade, BloomMode::Natural, DofMode::Bokeh);
+    let kept_entries: Vec<&str> = with_grade
         .steps
         .iter()
-        .filter_map(|step| match step {
-            PlannedStep::Draw(draw) => Some(SEMANTICS[draw.semantic].entry),
-            PlannedStep::Copy { .. } => None,
+        .map(|step| match step {
+            PlannedStep::Copy { .. } => "copy",
+            PlannedStep::Draw(draw) => SEMANTICS[draw.semantic].entry,
         })
         .collect();
-    assert_eq!(kept_entries, vec!["grade", "color_fade"]);
-    assert!(matches!(enhanced.steps[0], PlannedStep::Copy { .. }));
+    assert_eq!(kept_entries, vec!["copy", "grade", "color_fade"]);
+    let kept_targets: Vec<&str> = with_grade.targets.iter().map(|t| t.name.as_ref()).collect();
+    assert_eq!(kept_targets, vec!["BackBufferCopy"]);
+
+    // Replacement bloom + DoF with no remaining BackBufferCopy consumer (only color_fade):
+    // prunes ALL copies and ALL targets, including BackBufferCopy.
+    let mut without_grade = make_plan(false);
+    strip_replaced_effects(&mut without_grade, BloomMode::Natural, DofMode::Bokeh);
+    assert_eq!(without_grade.steps.len(), 1);
+    assert!(matches!(
+        &without_grade.steps[0],
+        PlannedStep::Draw(d) if SEMANTICS[d.semantic].entry == "color_fade"
+    ));
+    assert!(without_grade.targets.is_empty());
+
+    // Replacement bloom alone (vanilla DoF still active): prunes LightMask and Downsampled16
+    // while preserving BackBufferCopy and DownsampledCoC for DoF and grade.
+    let mut bloom_only = make_plan(true);
+    strip_replaced_effects(&mut bloom_only, BloomMode::Natural, DofMode::Vanilla);
+    let bloom_only_targets: Vec<&str> = bloom_only.targets.iter().map(|t| t.name.as_ref()).collect();
+    assert_eq!(bloom_only_targets, vec!["BackBufferCopy", "DownsampledCoC"]);
+    assert!(!bloom_only_targets.contains(&"LightMask"));
+    assert!(!bloom_only_targets.contains(&"Downsampled16"));
 }
 
 #[test]

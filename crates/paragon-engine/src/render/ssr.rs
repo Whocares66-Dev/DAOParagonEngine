@@ -14,6 +14,7 @@ use crate::render::material::water::{DaoFlowingWater, DaoWater};
 use crate::render::render_path::PathCamera;
 use bevy::asset::{AssetEventSystems, embedded_asset, uuid_handle};
 use bevy::camera::Hdr;
+use bevy::camera::visibility::ViewVisibility;
 use bevy::core_pipeline::core_3d::{main_opaque_pass_3d, main_transparent_pass_3d};
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::prelude::*;
@@ -27,6 +28,7 @@ use bevy::render::texture::GpuImage;
 use bevy::render::view::ViewTarget;
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
+use bevy::transform::TransformSystems;
 use std::sync::OnceLock;
 
 /// Reserved render-world image ID bound by [`DaoWater`] and [`DaoFlowingWater`] for SSR scene color.
@@ -54,8 +56,24 @@ struct SsrShaderLibrary {
 /// Main/render-world synchronized SSR target configuration.
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
 struct WaterSsrConfig {
-    /// Target opaque HDR snapshot size, or `None` when SSR is disabled or no HDR `PathCamera` exists.
+    /// Target opaque HDR snapshot size, or `None` when SSR is disabled, no HDR `PathCamera`
+    /// exists, or the active world contains no water meshes.
     size: Option<UVec2>,
+    /// True when at least one water mesh is visible in the current frame and needs a scene copy.
+    capture: bool,
+}
+
+type WaterMeshFilter = Or<(With<MeshMaterial3d<DaoWater>>, With<MeshMaterial3d<DaoFlowingWater>>)>;
+
+fn desired_ssr_size(ssr_enabled: bool, has_water: bool, camera_size: Option<UVec2>) -> Option<UVec2> {
+    if !ssr_enabled || !has_water {
+        return None;
+    }
+    camera_size.filter(|size| size.x > 0 && size.y > 0)
+}
+
+fn should_capture_ssr(config: WaterSsrConfig, target_active: bool) -> bool {
+    target_active && config.capture
 }
 
 /// Registers the shared `dao_ssr.wesl` library, opaque scene snapshot allocation, and `Core3d`
@@ -72,7 +90,12 @@ impl Plugin for WaterSsrPlugin {
         }
         app.init_resource::<WaterSsrConfig>()
             .add_systems(Startup, load_ssr_library)
-            .add_systems(PostUpdate, sync_water_ssr_config.before(AssetEventSystems));
+            .add_systems(
+                PostUpdate,
+                sync_water_ssr_config
+                    .after(TransformSystems::Propagate)
+                    .before(AssetEventSystems),
+            );
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
@@ -109,32 +132,55 @@ fn load_ssr_library(mut commands: Commands, assets: Option<Res<AssetServer>>) {
 fn sync_water_ssr_config(
     mut config: ResMut<WaterSsrConfig>,
     cameras: Query<(&Camera, Has<Hdr>), With<PathCamera>>,
+    water_meshes: Query<(), WaterMeshFilter>,
     mut waters: Option<ResMut<Assets<DaoWater>>>,
     mut flowing_waters: Option<ResMut<Assets<DaoFlowingWater>>>,
 ) {
-    let desired = if ssr_env_enabled() {
-        cameras
-            .iter()
-            .find_map(|(camera, is_hdr)| is_hdr.then(|| camera.physical_target_size()).flatten())
-            .filter(|size| size.x > 0 && size.y > 0)
-    } else {
-        None
-    };
+    sync_water_ssr_config_with(
+        ssr_env_enabled(),
+        &mut config,
+        &cameras,
+        !water_meshes.is_empty(),
+        waters.as_deref_mut(),
+        flowing_waters.as_deref_mut(),
+    );
+}
+
+fn sync_water_ssr_config_with(
+    ssr_enabled: bool,
+    config: &mut WaterSsrConfig,
+    cameras: &Query<(&Camera, Has<Hdr>), With<PathCamera>>,
+    has_water: bool,
+    waters: Option<&mut Assets<DaoWater>>,
+    flowing_waters: Option<&mut Assets<DaoFlowingWater>>,
+) {
+    let camera_size = cameras
+        .iter()
+        .find_map(|(camera, is_hdr)| is_hdr.then(|| camera.physical_target_size()).flatten());
+    let desired = desired_ssr_size(ssr_enabled, has_water, camera_size);
     if config.size != desired {
         config.size = desired;
         // Replacing `WATER_SSR_SCENE_IMAGE` in `RenderAssets<GpuImage>` requires existing water
         // material bind groups to rebuild before `ExtractSchedule` runs.
-        if let Some(waters) = waters.as_mut() {
+        if let Some(waters) = waters {
             waters.iter_mut().for_each(drop);
         }
-        if let Some(flowing) = flowing_waters.as_mut() {
+        if let Some(flowing) = flowing_waters {
             flowing.iter_mut().for_each(drop);
         }
     }
 }
 
-fn extract_water_ssr_config(mut dst: ResMut<WaterSsrConfig>, src: Extract<Res<WaterSsrConfig>>) {
-    dst.set_if_neq(**src);
+fn extract_water_ssr_config(
+    mut dst: ResMut<WaterSsrConfig>,
+    src: Extract<Res<WaterSsrConfig>>,
+    water_views: Extract<Query<&ViewVisibility, WaterMeshFilter>>,
+) {
+    let capture = src.size.is_some() && water_views.iter().any(|v| v.get());
+    dst.set_if_neq(WaterSsrConfig {
+        size: src.size,
+        capture,
+    });
 }
 
 #[derive(Resource, Default)]
@@ -227,10 +273,11 @@ fn allocate_water_ssr_scene(
 
 fn capture_water_ssr_scene(
     view: ViewQuery<&ViewTarget, With<PathCamera>>,
+    config: Res<WaterSsrConfig>,
     ssr_target: Res<WaterSsrTarget>,
     mut ctx: RenderContext,
 ) {
-    if !ssr_target.active {
+    if !should_capture_ssr(*config, ssr_target.active) {
         return;
     }
     let (Some(dst), Some(size), Some(format)) = (&ssr_target.texture, ssr_target.allocated, ssr_target.format) else {
@@ -248,6 +295,17 @@ fn capture_water_ssr_scene(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::camera::RenderTargetInfo;
+    use bevy::ecs::system::RunSystemOnce;
+
+    fn hdr_camera(physical_size: UVec2) -> (Camera, Hdr, PathCamera) {
+        let mut camera = Camera::default();
+        camera.computed.target_info = Some(RenderTargetInfo {
+            physical_size,
+            scale_factor: 1.0,
+        });
+        (camera, Hdr, PathCamera)
+    }
 
     fn game_axes(b: Vec3) -> Vec3 {
         Vec3::new(b.x, -b.z, b.y)
@@ -279,6 +337,120 @@ mod tests {
         assert!(!parse_ssr_env(Some("off")));
         assert!(!parse_ssr_env(Some("false")));
         assert!(!parse_ssr_env(Some("vanilla")));
+    }
+
+    #[test]
+    fn desired_ssr_size_gates_on_water_presence_and_valid_hdr_size() {
+        let uhd = UVec2::new(3840, 2160);
+        assert_eq!(desired_ssr_size(true, false, Some(uhd)), None);
+        assert_eq!(desired_ssr_size(false, true, Some(uhd)), None);
+        assert_eq!(desired_ssr_size(true, true, None), None);
+        assert_eq!(desired_ssr_size(true, true, Some(UVec2::new(0, 2160))), None);
+        assert_eq!(desired_ssr_size(true, true, Some(uhd)), Some(uhd));
+    }
+
+    #[test]
+    fn dry_area_skips_ssr_allocation_and_copy_while_visible_water_enables_both() {
+        let mut main_world = bevy::render::MainWorld::default();
+        main_world.init_resource::<WaterSsrConfig>();
+        main_world.init_resource::<Assets<DaoWater>>();
+        main_world.init_resource::<Assets<DaoFlowingWater>>();
+        let uhd = UVec2::new(3840, 2160);
+        main_world.spawn(hdr_camera(uhd));
+
+        let mut render_world = World::new();
+        render_world.init_resource::<WaterSsrConfig>();
+
+        let sync_and_extract = |main_world: &mut bevy::render::MainWorld, render_world: &mut World| {
+            main_world
+                .run_system_once(
+                    |mut config: ResMut<WaterSsrConfig>,
+                     cameras: Query<(&Camera, Has<Hdr>), With<PathCamera>>,
+                     water_meshes: Query<(), WaterMeshFilter>,
+                     mut waters: Option<ResMut<Assets<DaoWater>>>,
+                     mut flowing: Option<ResMut<Assets<DaoFlowingWater>>>| {
+                        sync_water_ssr_config_with(
+                            true,
+                            &mut config,
+                            &cameras,
+                            !water_meshes.is_empty(),
+                            waters.as_deref_mut(),
+                            flowing.as_deref_mut(),
+                        );
+                    },
+                )
+                .unwrap();
+            render_world.insert_resource(std::mem::take(main_world));
+            render_world.run_system_once(extract_water_ssr_config).unwrap();
+            *main_world = render_world.remove_resource::<bevy::render::MainWorld>().unwrap();
+            *render_world.resource::<WaterSsrConfig>()
+        };
+
+        // Dry area: no water meshes -> neither allocates full-res target nor copies.
+        let dry = sync_and_extract(&mut main_world, &mut render_world);
+        assert_eq!(
+            dry,
+            WaterSsrConfig {
+                size: None,
+                capture: false
+            }
+        );
+        assert!(!should_capture_ssr(dry, false));
+
+        // Wet area with hidden/culled water -> allocates target once, skips per-frame copy.
+        let water_entity = main_world
+            .spawn((MeshMaterial3d::<DaoWater>(Handle::default()), ViewVisibility::HIDDEN))
+            .id();
+        let hidden_water = sync_and_extract(&mut main_world, &mut render_world);
+        assert_eq!(
+            hidden_water,
+            WaterSsrConfig {
+                size: Some(uhd),
+                capture: false,
+            }
+        );
+        assert!(!should_capture_ssr(hidden_water, true));
+
+        // Same water becomes visible -> copy runs immediately.
+        *main_world.get_mut::<ViewVisibility>(water_entity).unwrap() = ViewVisibility::VISIBLE;
+        let visible_water = sync_and_extract(&mut main_world, &mut render_world);
+        assert_eq!(
+            visible_water,
+            WaterSsrConfig {
+                size: Some(uhd),
+                capture: true,
+            }
+        );
+        assert!(should_capture_ssr(visible_water, true));
+
+        // Flowing water alone also enables allocation and copy when visible.
+        main_world.despawn(water_entity);
+        let flowing_entity = main_world
+            .spawn((
+                MeshMaterial3d::<DaoFlowingWater>(Handle::default()),
+                ViewVisibility::VISIBLE,
+            ))
+            .id();
+        let visible_flowing = sync_and_extract(&mut main_world, &mut render_world);
+        assert_eq!(
+            visible_flowing,
+            WaterSsrConfig {
+                size: Some(uhd),
+                capture: true,
+            }
+        );
+
+        // Transition back to dry area -> drops full-res target size and disables copy.
+        main_world.despawn(flowing_entity);
+        let dry_again = sync_and_extract(&mut main_world, &mut render_world);
+        assert_eq!(
+            dry_again,
+            WaterSsrConfig {
+                size: None,
+                capture: false
+            }
+        );
+        assert!(!should_capture_ssr(dry_again, false));
     }
 
     #[test]

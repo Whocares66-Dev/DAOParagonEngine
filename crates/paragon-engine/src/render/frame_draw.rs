@@ -248,19 +248,17 @@ fn frame_effect_systems() -> ScheduleConfigs<BoxedSystem> {
 #[path = "frame/targets.rs"]
 mod targets;
 pub(crate) struct FrameTarget {
-    /// Whether the target stays registered after its effect stops.
-    shared: bool,
     size: (u32, u32),
     format: TextureFormat,
     texture: bevy::render::render_resource::Texture,
     view: TextureView,
 }
 
-/// The named targets, kept from frame to frame: a frame with no copy reads the one before's, as the game's would.
+/// The named targets currently planned for active frame effects.
 #[derive(Resource, Default)]
 pub(crate) struct FrameTargets(
     HashMap<Arc<str>, FrameTarget>,
-    // Keep planned sizes separate from retained shared textures: an absent target resolves to zero, and the
+    // Planned dimensions per target name; an absent target resolves to zero, and the
     // first declaration supplies uniform dimensions even if a later declaration replaces its texture.
     HashMap<Arc<str>, (u32, u32)>,
 );

@@ -28,6 +28,20 @@ pub(super) fn tells_texture_variant(placed: &paragon_assets::Placed) -> bool {
     placed.parts.is_empty() && !placed.instance_id.is_empty()
 }
 
+/// The camera clear colour for a loaded level layout: behind a sky dome with active fog, the
+/// fog's colour (so the horizon matches what lies behind the dome); otherwise black (what interiors,
+/// caves, fogless domes, and unreadable layouts clear to, never inheriting the previous area's
+/// clear colour).
+pub(super) fn level_clear_color(layout: Option<&LevelLayout>, look: &AreaLook) -> Color {
+    if layout.is_some_and(|l| !l.sky_dome.is_empty())
+        && let Some((colour, _, _)) = look.fog
+    {
+        Color::linear_rgb(colour.x, colour.y, colour.z)
+    } else {
+        Color::BLACK
+    }
+}
+
 pub fn spawn_level(
     mut commands: Commands,
     install: Res<Install>,
@@ -62,22 +76,11 @@ pub fn spawn_level(
     {
         Ok(layout) => {
             loader.look = area_look(&layout);
-            // Behind a sky dome, its fog's colour (a stand-in until Sky.mat is ported): the
-            // game's sky shader draws the dome at the area's atmosphere alpha (a hundredth out of
-            // doors in most levels, the Fade's too) and fogs it to the fog's colour at the horizon,
-            // so what shows is mostly what is behind it, the fog's colour.
-            if !layout.sky_dome.is_empty()
-                && let Some((colour, _, _)) = loader.look.fog
-            {
-                clear.0 = Color::linear_rgb(colour.x, colour.y, colour.z);
-            } else if layout.sky_dome.is_empty() {
-                // The game clears to black: what a never-seen room shows (rooms.rs) and what lies past a cave's walls.
-                clear.0 = Color::BLACK;
-            }
             level_layout = Some(layout);
         }
         Err(e) => warn!("{}.arl: {e}", level.0),
     }
+    clear.0 = level_clear_color(level_layout.as_ref(), &loader.look);
     *look = loader.look;
     // The area's world wind (core's `Wind::load_wind`, `ChunkManager::LoadWind` 0x005C8830): its file's cloth block,
     // which each cloth takes at its first update (render/cloth.rs), replacing the earlier area's.
@@ -360,5 +363,68 @@ pub fn spawn_level(
             cache.missing.len(),
             &cache.missing[..cache.missing.len().min(10)]
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{area_look, level_clear_color};
+    use crate::render::render_path::AreaLook;
+    use bevy::prelude::*;
+    use paragon_assets::LevelLayout;
+
+    #[test]
+    fn clear_color_is_deterministic_for_fogless_domes_and_missing_layouts() {
+        let fogged_dome = LevelLayout {
+            sky_dome: "sb_day".to_owned(),
+            atmosphere: vec![
+                ("AtmoFogColor".to_owned(), vec![0.4, 0.5, 0.6]),
+                ("AtmoFogIntensity".to_owned(), vec![0.25]),
+            ],
+            ..Default::default()
+        };
+        let fogged_look = area_look(&fogged_dome);
+        let fog_rgb = fogged_look.fog.expect("active fog").0;
+        assert_eq!(
+            level_clear_color(Some(&fogged_dome), &fogged_look),
+            Color::linear_rgb(fog_rgb.x, fog_rgb.y, fog_rgb.z)
+        );
+
+        // Sky dome with zero-intensity fog clears to black instead of inheriting a prior area's fog.
+        let zero_fog_dome = LevelLayout {
+            sky_dome: "sb_day".to_owned(),
+            atmosphere: vec![
+                ("AtmoFogColor".to_owned(), vec![0.4, 0.5, 0.6]),
+                ("AtmoFogIntensity".to_owned(), vec![0.0]),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            level_clear_color(Some(&zero_fog_dome), &area_look(&zero_fog_dome)),
+            Color::BLACK
+        );
+
+        // Sky dome with missing fog clears to black.
+        let no_fog_dome = LevelLayout {
+            sky_dome: "sb_day".to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(
+            level_clear_color(Some(&no_fog_dome), &area_look(&no_fog_dome)),
+            Color::BLACK
+        );
+
+        // Interior without a dome clears to black even when indoor fog is active.
+        let interior = LevelLayout {
+            atmosphere: vec![
+                ("AtmoFogColor".to_owned(), vec![0.3, 0.2, 0.2]),
+                ("AtmoFogIntensity".to_owned(), vec![0.5]),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(level_clear_color(Some(&interior), &area_look(&interior)), Color::BLACK);
+
+        // Missing or unreadable layout clears to black.
+        assert_eq!(level_clear_color(None, &AreaLook::default()), Color::BLACK);
     }
 }
