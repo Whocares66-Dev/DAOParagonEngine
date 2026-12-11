@@ -35,6 +35,7 @@ mod gui_input;
 mod input;
 mod inspection;
 mod inventory;
+mod memory;
 mod save_load;
 pub(crate) mod status;
 mod talk;
@@ -113,7 +114,9 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/levelup", levelup)
             // The player's keys, mouse and wheel, through the window's own input (remote/input.rs).
             .with_method_main("paragon/input", input::input)
-            .with_method_main("paragon/mods", mods);
+            .with_method_main("paragon/mods", mods)
+            // What a running game holds that can grow, sampled to find a leak.
+            .with_method_main("paragon/memory", memory::memory);
         // The game's interface movies (the `gui` feature): a pointer, buttons and the wheel, for a test.
         #[cfg(feature = "gui")]
         let remote = remote.with_method_main("paragon/gui", gui);

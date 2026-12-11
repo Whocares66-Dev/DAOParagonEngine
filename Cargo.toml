@@ -115,6 +115,11 @@ opt-level = 3
 [profile.dev.package.paragon-rendering]
 opt-level = 3
 
+# The app's Bevy side (rendering, the frame's systems, audio, the interface) moved into paragon-engine: it runs every
+# frame, so it is optimised as the crates above are; at the dev default (1) the game's frame rate fell with the move.
+[profile.dev.package.paragon-engine]
+opt-level = 3
+
 # The tests of paragon-core are built at opt-level 1, not the game's 3 (#350): the gate's test step, measured 2026-11-16
 # over the day's trains, went from 246 to 336 s at 3 to about 30 s warm at 1 for a patch touching one file of core. The
 # per-level figures of a single quiet run are still to be measured. The game itself keeps core at 3.
@@ -143,6 +148,9 @@ opt-level = 1
 opt-level = 1
 
 [profile.test.package.paragon-rendering]
+opt-level = 1
+
+[profile.test.package.paragon-engine]
 opt-level = 1
 
 [profile.dev.package.paragon-convert]

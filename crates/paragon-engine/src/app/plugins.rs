@@ -56,6 +56,11 @@ pub(super) fn add_engine_plugins(app: &mut App) {
                     // TEXADD_BORDER, which the game's states name (Sky.sta's smpCelestialBody, the shadow maps'): the
                     // pictures' samplers take it from their pass (render/state.rs's Sampler).
                     features: bevy::render::settings::WgpuFeatures::ADDRESS_MODE_CLAMP_TO_BORDER,
+                    // A release build's flags in every profile, wgpu's own WGPU_VALIDATION=1 and WGPU_DEBUG=1 turning
+                    // the checks on. wgpu's default follows debug_assertions, and a dev build then loads the Vulkan
+                    // SDK's validation layer where one is installed: its memory grew about 220 MB a minute standing in
+                    // one area at 1920x1200, 15.9 GB within the hour (#615).
+                    instance_flags: bevy::render::settings::InstanceFlags::empty().with_env(),
                     ..default()
                 }
                 .into(),

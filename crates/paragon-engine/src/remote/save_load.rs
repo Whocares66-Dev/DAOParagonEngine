@@ -26,6 +26,14 @@ pub(super) fn load(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         let prefix = paragon_core::gui::panels::saves::slot_prefix(kind);
         format!("{character}/{prefix}{number}")
     };
+    // A conversation is a stack mode that takes no request until it is over (GameModeDialog): a load asked in one
+    // would wait in the controller's queue and land when the talk ends. Refused, as Eluvian's load refuses it.
+    if world
+        .get_resource::<paragon_core::game_modes::game_mode_controller::GameModeController>()
+        .is_some_and(|c| c.mode() == paragon_core::gui::GameMode::Dialog)
+    {
+        return Err(bad("a load is not taken during a conversation: answer or end it first"));
+    }
     let gate = LoadGate::open(world);
     let queued = crate::save::savegame::loading::load_game_tracked(world, &name).map_err(bad);
     if let Some(gate) = gate {
