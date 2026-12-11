@@ -284,3 +284,483 @@ fn turn_based_mod_registers_cleanly_in_native_bevy_ecs_app() {
     );
     assert!(app.world().resource::<ModHooks>().has_command_gates());
 }
+
+#[test]
+fn all_incapacitated_encounter_bounds_pass_and_resumes_after_recovery() {
+    let mut m = TurnMachine::new(1);
+    let mut hero = make_snap(10, "Hero", true, true, true);
+    hero.dexterity = 100.0;
+    hero.disabled = true;
+    let mut foe = make_snap(20, "Genlock", false, false, true);
+    foe.dexterity = 8.0;
+    foe.disabled = true;
+
+    // Starting combat with every fighter incapacitated must not recurse infinitely.
+    m.tick(0.016, &[hero.clone()], &[foe.clone()]);
+    assert!(m.in_combat());
+    assert_eq!(m.phase(), TurnPhase::Advancing);
+    assert_eq!(m.order.round, 2);
+
+    let dirs = m.take_directives();
+    let shared_advances = dirs
+        .iter()
+        .filter(|d| matches!(d, MachineDirective::AdvanceSharedEffectsMs { ms } if *ms == 4000))
+        .count();
+    assert_eq!(shared_advances, 1);
+    assert!(dirs.contains(&MachineDirective::SetPaused { paused: false }));
+
+    // Next tick after host steps effects and hero recovers resumes normally on hero's turn.
+    hero.disabled = false;
+    m.tick(0.016, &[hero], &[foe]);
+    assert_eq!(m.phase(), TurnPhase::AwaitingPlayer);
+    assert_eq!(m.active_id(), Some(10));
+}
+
+#[test]
+fn vanished_inactive_or_friendly_opponent_is_removed_and_ends_combat() {
+    let mut m = TurnMachine::new(1);
+    let mut hero = make_snap(10, "Hero", true, true, true);
+    hero.dexterity = 100.0;
+    let mut foe = make_snap(20, "Bandit", false, false, true);
+    foe.dexterity = 8.0;
+
+    m.tick(0.016, &[hero.clone()], &[foe]);
+    assert!(m.in_combat());
+    m.take_directives();
+
+    // Bridge omits foe because it despawned, became inactive, or turned friendly.
+    m.tick(0.016, &[hero], &[]);
+    assert!(!m.in_combat());
+    let dirs = m.take_directives();
+    assert!(dirs.contains(&MachineDirective::FreezeAnimation {
+        creature: 20,
+        frozen: false,
+    }));
+    assert!(dirs.contains(&MachineDirective::HoldEffects { held: false }));
+}
+
+#[test]
+fn delay_blocked_after_spending_budget_and_preserves_rollover_when_unspent() {
+    let mut m = TurnMachine::new(1);
+    let mut hero = make_snap(10, "Hero", true, true, true);
+    hero.dexterity = 200.0;
+    hero.tactics_rank = 0; // 4000 ms base, 1000 ms rollover cap
+    let mut ally = make_snap(11, "Alistair", true, false, true);
+    ally.dexterity = 100.0;
+    let mut foe = make_snap(20, "Genlock", false, false, true);
+    foe.dexterity = 8.0;
+
+    m.tick(0.016, &[hero.clone(), ally.clone()], &[foe.clone()]);
+    assert_eq!(m.active_id(), Some(10));
+
+    // Hero banks 1000 ms rollover into round 2 by ending turn early.
+    m.request_end_turn();
+    assert_eq!(m.order.fighter(10).unwrap().carry_ms, 1000);
+    // Advance ally and foe to round 2 so hero starts with 5000 ms (4000 + 1000 carry).
+    assert_eq!(m.active_id(), Some(11));
+    m.request_end_turn();
+    assert_eq!(m.active_id(), Some(20));
+    m.tick(1.5, &[hero.clone(), ally.clone()], &[foe.clone()]);
+    assert_eq!(m.active_id(), Some(10));
+    assert_eq!(m.budget_view().unwrap().total_ms, 5000);
+    assert!(m.budget_view().unwrap().can_delay);
+
+    // Delaying before spending anything moves hero to the end of round 2 AND keeps the 1000 ms carry.
+    m.request_delay_turn();
+    assert_eq!(m.active_id(), Some(11));
+    m.request_end_turn();
+    assert_eq!(m.active_id(), Some(20));
+    m.tick(1.5, &[hero.clone(), ally.clone()], &[foe.clone()]);
+    assert_eq!(m.active_id(), Some(10));
+    assert_eq!(m.budget_view().unwrap().total_ms, 5000);
+    assert!(!m.budget_view().unwrap().can_delay); // already delayed / last in round
+
+    // Round 3: after spending an attack and settling back into AwaitingPlayer, Delay is forbidden.
+    m.request_end_turn();
+    assert_eq!(m.active_id(), Some(10));
+    assert!(m.budget_view().unwrap().can_delay);
+    assert_eq!(
+        m.evaluate_command(10, 1, CommandSource::Player, None, false, 20),
+        CommandDecision::Allow
+    );
+    m.on_command_ended(10, 1);
+    m.tick(0.5, &[hero, ally], &[foe]);
+    assert_eq!(m.phase(), TurnPhase::AwaitingPlayer);
+    assert!(!m.budget_view().unwrap().can_delay);
+    let active_before = m.active_id();
+    let rem_before = m.budget_view().unwrap().remaining_ms;
+    m.request_delay_turn();
+    assert_eq!(m.active_id(), active_before);
+    assert_eq!(m.budget_view().unwrap().remaining_ms, rem_before);
+}
+
+#[test]
+fn removed_combatant_releases_animation_clock_conjure_and_pending_debt() {
+    let mut m = TurnMachine::new(1);
+    let mut mage = make_snap(10, "Morrigan", true, true, true);
+    mage.dexterity = 200.0;
+    mage.tactics_rank = 0;
+    let mut ally = make_snap(11, "Alistair", true, false, true);
+    ally.dexterity = 100.0;
+    let mut foe = make_snap(20, "Darkspawn", false, false, true);
+    foe.dexterity = 8.0;
+
+    m.tick(0.016, &[mage.clone(), ally.clone()], &[foe.clone()]);
+    assert_eq!(m.active_id(), Some(10));
+
+    let ritual = AbilityInfo {
+        id: 10001,
+        name: "Tempest".to_owned(),
+        ability_type: 2,
+        use_type: 1,
+        is_sustained: false,
+        is_modal_active: false,
+        conjure_anim: 1,
+        conjure_loops: 4,
+        flags: 0,
+    };
+    assert_eq!(
+        m.evaluate_command(10, 25, CommandSource::Player, Some(&ritual), false, 20),
+        CommandDecision::HoldConjure
+    );
+    assert!(m.pending_action(10).is_some());
+
+    // End mage's turn so mage is frozen off-turn while Alistair is active.
+    m.request_end_turn();
+    assert_eq!(m.active_id(), Some(11));
+    m.take_directives();
+
+    // Mage dies off-turn while Alistair & foe remain alive.
+    mage.dead = true;
+    m.tick(0.016, &[mage, ally], &[foe]);
+    assert!(m.in_combat());
+    assert!(m.pending_action(10).is_none());
+    let dirs = m.take_directives();
+    assert!(dirs.contains(&MachineDirective::FreezeAnimation {
+        creature: 10,
+        frozen: false,
+    }));
+    assert!(dirs.contains(&MachineDirective::SetOwnClock {
+        creature: 10,
+        own: false,
+    }));
+    assert!(dirs.contains(&MachineDirective::ReleaseConjure { creature: 10 }));
+}
+
+#[test]
+fn revived_party_member_rejoins_ongoing_encounter() {
+    let mut m = TurnMachine::new(1);
+    let mut hero = make_snap(10, "Hero", true, true, true);
+    hero.dexterity = 200.0;
+    let mut ally = make_snap(11, "Wynne", true, false, true);
+    ally.dexterity = 100.0;
+    let mut foe = make_snap(20, "Ogre", false, false, true);
+    foe.dexterity = 8.0;
+
+    m.tick(0.016, &[hero.clone(), ally.clone()], &[foe.clone()]);
+    assert_eq!(m.active_id(), Some(10));
+
+    // Ally dies and is removed from the order.
+    ally.dead = true;
+    m.tick(0.016, &[hero.clone(), ally.clone()], &[foe.clone()]);
+    assert!(!m.order.contains(11));
+    m.take_directives();
+
+    // Ally is revived mid-fight and must rejoin the turn order.
+    ally.dead = false;
+    m.tick(0.016, &[hero.clone(), ally.clone()], &[foe.clone()]);
+    assert!(m.order.contains(11));
+    let dirs = m.take_directives();
+    assert!(dirs.contains(&MachineDirective::FreezeAnimation {
+        creature: 11,
+        frozen: true,
+    }));
+
+    // Advancing through Hero and Ogre gives the revived companion their turn.
+    m.request_end_turn();
+    assert_eq!(m.active_id(), Some(20));
+    m.tick(1.5, &[hero, ally], &[foe]);
+    assert_eq!(m.active_id(), Some(11));
+    assert_eq!(
+        m.evaluate_command(11, 1, CommandSource::Player, None, false, 20),
+        CommandDecision::Allow
+    );
+}
+
+#[test]
+fn hostile_radius_applies_join_radius_to_newcomers_and_tracks_existing() {
+    use crate::plugin::bridge::should_include_hostile;
+
+    // Out of combat: 50m combat detection radius.
+    assert!(should_include_hostile(false, false, 45.0));
+    assert!(should_include_hostile(false, false, 50.0));
+    assert!(!should_include_hostile(false, false, 50.5));
+
+    // In combat: newcomers must be within 30m JOIN_RADIUS_M.
+    assert!(should_include_hostile(true, false, 29.5));
+    assert!(should_include_hostile(true, false, 30.0));
+    assert!(!should_include_hostile(true, false, 40.0));
+
+    // In combat: already-tracked enemies remain tracked beyond 30m.
+    assert!(should_include_hostile(true, true, 40.0));
+    assert!(should_include_hostile(true, true, 80.0));
+}
+
+#[test]
+fn turn_command_gate_does_not_spend_budget_when_later_gate_vetoes() {
+    use std::sync::{Arc, Mutex};
+
+    use paragon_plugin::prelude::{CommandGate, ParagonWorld, paragon_core};
+
+    struct VetoAll;
+    impl CommandGate for VetoAll {
+        fn on_command(
+            &self,
+            _world: &ParagonWorld,
+            _tables: &dyn paragon_core::world::game::Data,
+            _object: u32,
+            _command: &paragon_core::game::commands::CommandData,
+            _source: CommandSource,
+        ) -> CommandDecision {
+            CommandDecision::Block
+        }
+    }
+
+    let mut world = ParagonWorld::default();
+    let hero_id = world.hero();
+
+    let machine = Arc::new(Mutex::new(TurnMachine::new(1)));
+    {
+        let mut m = machine.lock().unwrap();
+        let mut hero = make_snap(hero_id, "Hero", true, true, true);
+        hero.dexterity = 100.0;
+        let mut foe = make_snap(20, "Genlock", false, false, true);
+        foe.dexterity = 8.0;
+        m.tick(0.016, &[hero], &[foe]);
+        m.take_directives();
+    }
+
+    world.mod_hooks_mut().add_command_gate_keyed(
+        "turn_based",
+        0,
+        Arc::new(crate::plugin::state::TurnCommandGate::new(machine.clone())),
+    );
+    world
+        .mod_hooks_mut()
+        .add_command_gate_keyed("veto_mod", 10, Arc::new(VetoAll));
+
+    let cmd = paragon_core::game::commands::CommandData {
+        kind: 1, // ATTACK
+        player_issued: true,
+        objects: vec![20],
+        ..Default::default()
+    };
+    assert!(!world.add_command(hero_id, cmd));
+
+    let mut m = machine.lock().unwrap();
+    assert_eq!(m.phase(), TurnPhase::AwaitingPlayer);
+    assert_eq!(m.budget_view().unwrap().remaining_ms, m.budget_view().unwrap().total_ms);
+    assert!(m.take_directives().is_empty());
+    drop(m);
+
+    // Once the vetoing gate is removed, the same command commits normally.
+    world.mod_hooks_mut().remove_command_gate("veto_mod");
+    let cmd2 = paragon_core::game::commands::CommandData {
+        kind: 1,
+        player_issued: true,
+        objects: vec![20],
+        ..Default::default()
+    };
+    assert!(world.add_command(hero_id, cmd2));
+    let m = machine.lock().unwrap();
+    assert_eq!(m.phase(), TurnPhase::ExecutingPlayer);
+    assert_eq!(
+        m.budget_view().unwrap().remaining_ms,
+        m.budget_view().unwrap().total_ms - 1800
+    );
+}
+
+#[test]
+fn ai_admitted_attack_completes_when_budget_exhausted_while_followups_blocked() {
+    let mut m = TurnMachine::new(1);
+    let mut hero = make_snap(10, "Hero", true, true, true);
+    hero.dexterity = 8.0;
+    let mut foe = make_snap(20, "Hurlock", false, false, true);
+    foe.dexterity = 100.0;
+    foe.rank = 2; // 4000 ms budget
+
+    m.tick(0.016, &[hero.clone()], &[foe.clone()]);
+    assert_eq!(m.active_id(), Some(20));
+    assert_eq!(m.phase(), TurnPhase::AiTurn);
+
+    // AI spends 1800ms on first attack (2200ms left), finishes it, then starts a 2200ms ranged
+    // attack that drops remaining_ms to 0 (or overflows into pending debt).
+    assert_eq!(
+        m.evaluate_command(20, 1, CommandSource::Script, None, false, 10),
+        CommandDecision::Allow
+    );
+    m.on_command_ended(20, 1);
+    assert_eq!(
+        m.evaluate_command(20, 1, CommandSource::Script, None, true, 10),
+        CommandDecision::Allow
+    );
+    assert_eq!(m.budget_view().unwrap().remaining_ms, 0);
+    m.take_directives();
+
+    // While the admitted attack is still winding up/executing, AI tick must NOT hard-clear it!
+    foe.current_command = 1;
+    m.tick(0.1, &[hero], &[foe]);
+    assert_eq!(m.active_id(), Some(20));
+    assert_eq!(m.phase(), TurnPhase::AiTurn);
+    let dirs = m.take_directives();
+    assert!(!dirs.iter().any(|d| matches!(d, MachineDirective::ClearCommands { .. })));
+
+    // Follow-up attack attempts while budget is exhausted are blocked.
+    assert_eq!(
+        m.evaluate_command(20, 1, CommandSource::Script, None, false, 10),
+        CommandDecision::Block
+    );
+
+    // Once the admitted attack lands and ends, the AI turn finishes cleanly.
+    m.on_command_ended(20, 1);
+    assert_eq!(m.active_id(), Some(10));
+    assert_eq!(m.phase(), TurnPhase::AwaitingPlayer);
+}
+
+#[test]
+fn removing_last_fighter_in_order_emits_shared_effect_advance_for_new_round() {
+    let mut m = TurnMachine::new(1);
+    let mut hero = make_snap(10, "Hero", true, true, true);
+    hero.dexterity = 200.0;
+    let mut foe1 = make_snap(20, "Genlock A", false, false, true);
+    foe1.dexterity = 100.0;
+    let mut foe2 = make_snap(21, "Genlock B", false, false, true);
+    foe2.dexterity = 8.0;
+
+    m.tick(0.016, &[hero.clone()], &[foe1.clone(), foe2.clone()]);
+    assert_eq!(m.active_id(), Some(10));
+    m.request_end_turn();
+    assert_eq!(m.active_id(), Some(20));
+    m.tick(1.5, &[hero.clone()], &[foe1.clone(), foe2.clone()]);
+    assert_eq!(m.active_id(), Some(21));
+    assert_eq!(m.order.round, 1);
+    m.take_directives();
+
+    // Active fighter at the end of the turn order dies -> wraps to round 2 and advances shared effects.
+    foe2.dead = true;
+    m.tick(0.016, &[hero], &[foe1, foe2]);
+    assert!(m.in_combat());
+    assert_eq!(m.order.round, 2);
+    assert_eq!(m.active_id(), Some(10));
+    let dirs = m.take_directives();
+    assert!(dirs.contains(&MachineDirective::AdvanceSharedEffectsMs { ms: 4000 }));
+}
+
+#[test]
+fn party_control_and_camera_follow_options_register_roundtrip_and_sync() {
+    use paragon_plugin::prelude::*;
+
+    let mut app = App::new();
+    app.init_resource::<ButtonInput<KeyCode>>();
+    app.init_resource::<Time<Real>>();
+    ParagonWorld::install(app.world_mut());
+    app.register_paragon_mod(&crate::TurnBasedMod).unwrap();
+    app.update();
+
+    {
+        let mut reg = app.world_mut().resource_mut::<ModOptionsRegistry>();
+        assert_eq!(
+            reg.get_choice(
+                crate::plugin::options::MOD_ID,
+                crate::plugin::options::KEY_PARTY_CONTROL
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            reg.get_bool(
+                crate::plugin::options::MOD_ID,
+                crate::plugin::options::KEY_CAMERA_FOLLOW
+            ),
+            Some(true)
+        );
+        reg.apply_ini(
+            crate::plugin::options::MOD_ID,
+            "party_control = Tactics\ncamera_follow = false\n",
+        );
+        assert_eq!(
+            reg.get_choice(
+                crate::plugin::options::MOD_ID,
+                crate::plugin::options::KEY_PARTY_CONTROL
+            ),
+            Some(1)
+        );
+        assert_eq!(
+            reg.get_bool(
+                crate::plugin::options::MOD_ID,
+                crate::plugin::options::KEY_CAMERA_FOLLOW
+            ),
+            Some(false)
+        );
+    }
+
+    app.update();
+    let state = app.world().resource::<crate::plugin::state::TurnBasedState>();
+    let m = state.machine.lock().unwrap();
+    assert_eq!(m.settings.party_control, PartyControl::Tactics);
+    assert!(!m.settings.camera_follow);
+}
+
+#[test]
+fn disabled_post_tick_cleans_up_once_and_skips_creature_scan() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use paragon_plugin::combat::{ClassMeta, ModTableProvider, ModTables, PropertyMeta};
+    use paragon_plugin::prelude::*;
+
+    struct CountingData(Arc<AtomicUsize>);
+    impl paragon_core::world::game::Data for CountingData {
+        fn m2da_float(&self, _table: i32, _column: &str, _row: i32, _default: &str) -> Option<f32> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            None
+        }
+    }
+    impl ModTableProvider for CountingData {
+        fn as_data(&self) -> &dyn paragon_core::world::game::Data {
+            self
+        }
+        fn talk_string(&self, _strref: u32) -> Option<String> {
+            None
+        }
+        fn property_table(&self) -> Vec<PropertyMeta> {
+            Vec::new()
+        }
+        fn class_table(&self) -> Vec<ClassMeta> {
+            Vec::new()
+        }
+    }
+
+    let table_reads = Arc::new(AtomicUsize::new(0));
+    let mut app = App::new();
+    app.init_resource::<ButtonInput<KeyCode>>();
+    app.init_resource::<Time<Real>>();
+    ParagonWorld::install(app.world_mut());
+    app.register_paragon_mod(&crate::TurnBasedMod).unwrap();
+    app.insert_resource(ModTables::new(Arc::new(CountingData(table_reads.clone()))));
+
+    // First update runs Startup (registering options) with turn-based enabled -> scans hero snapshot.
+    app.update();
+    assert!(table_reads.load(Ordering::Relaxed) > 0);
+
+    // Disable turn-based combat and step once to sync settings.
+    assert!(app.world_mut().resource_mut::<ModOptionsRegistry>().set_bool(
+        crate::plugin::options::MOD_ID,
+        crate::plugin::options::KEY_ENABLED,
+        false,
+    ));
+    table_reads.store(0, Ordering::Relaxed);
+    app.update();
+
+    // With turn-based disabled, zero snapshot table lookups occur!
+    assert_eq!(table_reads.load(Ordering::Relaxed), 0);
+}

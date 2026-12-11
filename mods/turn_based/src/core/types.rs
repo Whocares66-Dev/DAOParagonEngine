@@ -85,6 +85,10 @@ pub enum TurnPhase {
     Settling,
     /// Active AI or tactics-controlled fighter is taking its turn (world unpaused).
     AiTurn,
+    /// All fighters in one pass through the turn order were incapacitated (or spent their turn on
+    /// pending debt); world runs unpaused for one host tick to apply queued effect advances and
+    /// refresh snapshots before trying the next turn.
+    Advancing,
 }
 
 /// Reason a fighter's turn ended, governing rollover eligibility.

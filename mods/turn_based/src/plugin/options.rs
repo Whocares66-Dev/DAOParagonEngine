@@ -31,6 +31,19 @@ pub fn register_options(mut registry: ResMut<ModOptionsRegistry>) {
                 true,
             )
             .out_of_combat_only(),
+            ModOptionEntry::toggle(
+                KEY_CAMERA_FOLLOW,
+                "Camera follows turn",
+                "Center the camera on the active combatant at the start of each turn.",
+                true,
+            ),
+            ModOptionEntry::choice(
+                KEY_PARTY_CONTROL,
+                "Companion control",
+                "Default control mode for party companions during turn-based fights.",
+                vec!["Manual".to_owned(), "Tactics".to_owned()],
+                0,
+            ),
             ModOptionEntry::choice(
                 KEY_DAMAGE_SCALE,
                 "Damage scaling",

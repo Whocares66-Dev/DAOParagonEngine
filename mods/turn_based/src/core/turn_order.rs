@@ -4,6 +4,14 @@ use crate::core::rules::{SplitMix64, effective_tactics_rank, roll_initiative};
 use crate::core::types::{Fighter, OrderSlot};
 use paragon_plugin::prelude::CreatureSnapshot;
 
+/// Summary of fighters removed by [`TurnOrder::remove_where`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RemoveResult {
+    pub removed_ids: Vec<u32>,
+    pub active_removed: bool,
+    pub new_round: bool,
+}
+
 /// Ordered list of active combatants for the current encounter.
 #[derive(Clone, Debug)]
 pub struct TurnOrder {
@@ -110,17 +118,19 @@ impl TurnOrder {
     }
 
     /// Removes dead or disappeared fighters while keeping `active_index` pointing at the same
-    /// active fighter (or the next fighter if the active one died). Returns `true` if the active
-    /// fighter was removed.
-    pub fn remove_where(&mut self, mut should_remove: impl FnMut(&Fighter) -> bool) -> bool {
+    /// active fighter (or the next fighter if the active one died). Reports every removed ID,
+    /// whether the active fighter was removed, and whether removal wrapped into a new round.
+    pub fn remove_where(&mut self, mut should_remove: impl FnMut(&Fighter) -> bool) -> RemoveResult {
         let active_id = self.active_id();
-        let mut active_removed = false;
+        let mut result = RemoveResult::default();
         let mut idx = 0;
         while idx < self.fighters.len() {
             if should_remove(&self.fighters[idx]) {
-                if Some(self.fighters[idx].id) == active_id {
-                    active_removed = true;
+                let id = self.fighters[idx].id;
+                if Some(id) == active_id {
+                    result.active_removed = true;
                 }
+                result.removed_ids.push(id);
                 self.fighters.remove(idx);
                 if idx < self.active_index {
                     self.active_index -= 1;
@@ -135,8 +145,9 @@ impl TurnOrder {
             self.active_index = 0;
             self.round += 1;
             self.begin_new_round_order();
+            result.new_round = true;
         }
-        active_removed
+        result
     }
 
     /// Whether the active fighter can delay its turn (at least one other fighter remains later in

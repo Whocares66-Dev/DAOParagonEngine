@@ -42,17 +42,13 @@ impl TurnCommandGate {
     pub fn new(machine: Arc<Mutex<TurnMachine>>) -> Self {
         Self { machine }
     }
-}
 
-impl CommandGate for TurnCommandGate {
-    fn on_command(
-        &self,
+    fn command_context(
         world: &ParagonWorld,
         tables: &dyn paragon_core::world::game::Data,
         object: u32,
         command: &paragon_core::game::commands::CommandData,
-        source: CommandSource,
-    ) -> CommandDecision {
+    ) -> (Option<AbilityInfo>, bool, u32) {
         let ab_info = if command.kind == 25 {
             command
                 .ints
@@ -68,7 +64,39 @@ impl CommandGate for TurnCommandGate {
             false
         };
         let target = command.objects.first().copied().unwrap_or(0);
+        (ab_info, ranged, target)
+    }
+}
+
+impl CommandGate for TurnCommandGate {
+    fn on_command(
+        &self,
+        world: &ParagonWorld,
+        tables: &dyn paragon_core::world::game::Data,
+        object: u32,
+        command: &paragon_core::game::commands::CommandData,
+        source: CommandSource,
+    ) -> CommandDecision {
+        let (ab_info, ranged, _) = Self::command_context(world, tables, object, command);
         let mut machine = self.machine.lock().unwrap();
-        machine.evaluate_command(object, command.kind, source, ab_info.as_ref(), ranged, target)
+        let check = machine.check_command(object, command.kind, source, ab_info.as_ref(), ranged);
+        if check.out_of_movement {
+            machine.notify_out_of_movement(object);
+        }
+        check.decision
+    }
+
+    fn on_command_accepted(
+        &self,
+        world: &ParagonWorld,
+        tables: &dyn paragon_core::world::game::Data,
+        object: u32,
+        command: &paragon_core::game::commands::CommandData,
+        source: CommandSource,
+        _decision: CommandDecision,
+    ) {
+        let (ab_info, ranged, target) = Self::command_context(world, tables, object, command);
+        let mut machine = self.machine.lock().unwrap();
+        machine.commit_command(object, command.kind, source, ab_info.as_ref(), ranged, target);
     }
 }
