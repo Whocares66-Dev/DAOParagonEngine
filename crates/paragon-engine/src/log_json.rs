@@ -18,7 +18,7 @@ use std::sync::Mutex;
 const VARIABLE: &str = "PARAGON_LOG_JSON";
 
 /// LogPlugin's extra layer: the JSON lines, when PARAGON_LOG_JSON names a file (made anew each run).
-pub fn layer(app: &mut bevy::app::App) -> Option<BoxedLayer> {
+pub fn layer(app: &bevy::app::App) -> Option<BoxedLayer> {
     let path = crate::settings::Settings::in_world(app.world())
         .diagnostics
         .log_json

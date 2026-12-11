@@ -64,6 +64,7 @@ pub(crate) struct Diagnostics {
     pub anim_trace: bool,
     pub script_trace: bool,
     pub slice_profile: bool,
+    pub trace_spans: bool,
     pub overlay: bool,
 }
 
@@ -194,6 +195,7 @@ impl Settings {
                 anim_trace: present("PARAGON_ANIM_TRACE"),
                 script_trace: present("PARAGON_SCRIPT_TRACE"),
                 slice_profile: present("PARAGON_SLICE_PROFILE"),
+                trace_spans: present("PARAGON_TRACE_SPANS"),
                 overlay: present("PARAGON_OVERLAY"),
             },
             graphics: Graphics {

@@ -836,7 +836,7 @@ mod playback {
             let over = shared.0.layers.is_on();
             let stage_changed = !movie.drawn || resized || outside || movie.drawn_over != over || gui.needs_render();
             if stage_changed || (over && gui.replays()) {
-                let _span = bevy::log::info_span!("gui render").entered();
+                let _span = bevy::log::info_span!("gui render", name = movie.name.as_str()).entered();
                 gui.render();
                 movie.drawn = true;
                 movie.drawn_over = over;

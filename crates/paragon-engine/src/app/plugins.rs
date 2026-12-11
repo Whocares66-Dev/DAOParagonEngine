@@ -3,7 +3,7 @@ use super::window::{add_window_systems, window_size};
 use crate::remote;
 use crate::{
     audio, camera, conversation, create_main_window, creature, frame, input, log_json, mods, movement, render,
-    scripting, ui, world,
+    scripting, trace_spans, ui, world,
 };
 use bevy::app::PluginGroupBuilder;
 use bevy::camera_controller::free_camera::FreeCameraPlugin;
@@ -36,8 +36,8 @@ pub(super) fn add_engine_plugins(app: &mut App) {
             .disable::<bevy::gilrs::GilrsPlugin>()
             .set(bevy::log::LogPlugin {
                 filter: format!("{},ruffle_core=warn", bevy::log::DEFAULT_FILTER),
-                // PARAGON_LOG_JSON=<file>: the log as JSON lines too, whole, for paragon/log (#86).
-                custom_layer: log_json::layer,
+                // PARAGON_LOG_JSON=<file> and PARAGON_TRACE_SPANS=1 custom tracing layers.
+                custom_layer: custom_log_layers,
                 ..default()
             })
             // Vulkan, the backend wgpu has picked on Windows in every run (issue #93: all 876 logs kept), unless
@@ -86,6 +86,18 @@ pub(super) fn add_engine_plugins(app: &mut App) {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }
     add_window_systems(app, &options, startup_size);
+}
+
+fn custom_log_layers(app: &mut App) -> Option<bevy::log::BoxedLayer> {
+    use bevy::log::tracing_subscriber::Layer;
+    let mut layers = Vec::new();
+    if let Some(layer) = log_json::layer(app) {
+        layers.push(layer);
+    }
+    if let Some(layer) = trace_spans::layer(app) {
+        layers.push(layer);
+    }
+    if layers.is_empty() { None } else { Some(layers.boxed()) }
 }
 
 /// Core frame orchestration, mod host, scripting runtime, and save system.

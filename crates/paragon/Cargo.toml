@@ -13,6 +13,8 @@ default = ["gui"]
 remote = ["paragon-engine/remote"]
 # The game's own Flash interface on Ruffle (issue #19).
 gui = ["paragon-engine/gui", "turn-based/gui"]
+# Emit Bevy tracing spans for per-system CPU profiling (with PARAGON_TRACE_SPANS=1).
+trace = ["paragon-engine/trace"]
 
 [dependencies]
 bevy.workspace = true

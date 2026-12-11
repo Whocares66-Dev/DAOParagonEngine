@@ -25,6 +25,7 @@ pub mod scripting;
 pub mod settings;
 #[cfg(test)]
 mod test_support;
+mod trace_spans;
 pub mod transforms;
 pub mod ui;
 pub mod vector;

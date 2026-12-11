@@ -36,6 +36,7 @@ mod input;
 mod inspection;
 mod inventory;
 mod memory;
+mod perf;
 mod save_load;
 pub(crate) mod status;
 mod talk;
@@ -116,7 +117,9 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/input", input::input)
             .with_method_main("paragon/mods", mods)
             // What a running game holds that can grow, sampled to find a leak.
-            .with_method_main("paragon/memory", memory::memory);
+            .with_method_main("paragon/memory", memory::memory)
+            // Diagnostics (FPS, frame time, GPU render passes) and tracing span timings.
+            .with_method_main("paragon/perf", perf::perf);
         // The game's interface movies (the `gui` feature): a pointer, buttons and the wheel, for a test.
         #[cfg(feature = "gui")]
         let remote = remote.with_method_main("paragon/gui", gui);

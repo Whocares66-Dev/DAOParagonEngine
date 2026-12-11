@@ -14,6 +14,8 @@ remote = ["bevy/bevy_remote", "dep:async-channel"]
 # The game's own Flash interface on Ruffle (issue #19): its HUD's movies are played unless PARAGON_GUI names
 # others, or is "off" for Paragon's stand-ins. Ruffle is compiled once per target directory, then cached.
 gui = ["dep:paragon-gui", "paragon-gui/ruffle"]
+# Emit Bevy tracing spans for per-system CPU profiling (with PARAGON_TRACE_SPANS=1).
+trace = ["bevy/trace"]
 
 [dependencies]
 bevy.workspace = true
