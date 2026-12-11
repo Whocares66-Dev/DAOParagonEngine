@@ -237,3 +237,110 @@ impl Meta {
         Ok(fmt::write::write_metadata(&out))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::save::{SavedAoe, SavedArea, SavedCampaign, SavedCreature, SavedParty, SavedPlaceable};
+
+    fn make_save(hero: SavedCreature, areas: Vec<SavedArea>) -> Save {
+        let tags = areas.iter().map(|a| a.tag.clone()).collect();
+        Save::from_parts(SavedCampaign::default(), hero, SavedParty::default(), areas, tags, 0, 0)
+    }
+
+    #[test]
+    fn unlinked_objects_without_base_write_no_object() {
+        let blank_bytes = blank().expect("blank");
+        let save = make_save(
+            SavedCreature {
+                id: 100,
+                template: "player".into(),
+                tag: "player".into(),
+                body_bag_id: None,
+                ..Default::default()
+            },
+            vec![SavedArea {
+                tag: "test_area".into(),
+                id: 200,
+                whole: true,
+                creatures: vec![SavedCreature {
+                    id: 201,
+                    template: "gen_cr_enemy".into(),
+                    body_bag_id: None,
+                    ..Default::default()
+                }],
+                placeables: vec![SavedPlaceable {
+                    id: 202,
+                    template: "plc_chest".into(),
+                    lootable_object: None,
+                    ..Default::default()
+                }],
+                aoe_objects: vec![
+                    SavedAoe {
+                        id: 203,
+                        creator: NO_OBJECT,
+                        ..Default::default()
+                    },
+                    SavedAoe {
+                        id: 204,
+                        creator: 0,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }],
+        );
+
+        let written = save.write_original(&blank_bytes).expect("written");
+        let parsed = fmt::Save::parse(&written.bytes).expect("parsed");
+        assert_eq!(parsed.hero.as_ref().unwrap().body_bag_id, Some(NO_OBJECT));
+        assert_eq!(parsed.areas[0].creatures[0].body_bag_id, Some(NO_OBJECT));
+        assert_eq!(parsed.areas[0].placeables[0].lootable_object, Some(NO_OBJECT));
+        assert_eq!(parsed.areas[0].aoe_objects[0].creator, Some(NO_OBJECT));
+        assert_eq!(parsed.areas[0].aoe_objects[1].creator, Some(NO_OBJECT));
+    }
+
+    #[test]
+    fn clearing_linked_object_ids_writes_no_object_over_base() {
+        let blank_bytes = blank().expect("blank");
+        let linked = make_save(
+            SavedCreature {
+                id: 100,
+                template: "player".into(),
+                tag: "player".into(),
+                body_bag_id: Some(202),
+                ..Default::default()
+            },
+            vec![SavedArea {
+                tag: "test_area".into(),
+                id: 200,
+                whole: true,
+                creatures: vec![SavedCreature {
+                    id: 201,
+                    template: "gen_cr_enemy".into(),
+                    body_bag_id: Some(202),
+                    ..Default::default()
+                }],
+                placeables: vec![SavedPlaceable {
+                    id: 202,
+                    template: "gen_ip_bodybag".into(),
+                    body_bag: true,
+                    lootable_object: Some(201),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        );
+        let first = linked.write_original(&blank_bytes).expect("linked written");
+
+        let mut cleared = linked;
+        cleared.hero.body_bag_id = None;
+        cleared.areas[0].creatures[0].body_bag_id = None;
+        cleared.areas[0].placeables[0].lootable_object = None;
+        let second = cleared.write_original(&first.bytes).expect("cleared written");
+        let parsed = fmt::Save::parse(&second.bytes).expect("parsed");
+        assert_eq!(parsed.hero.as_ref().unwrap().body_bag_id, Some(NO_OBJECT));
+        assert_eq!(parsed.areas[0].creatures[0].body_bag_id, Some(NO_OBJECT));
+        assert_eq!(parsed.areas[0].placeables[0].lootable_object, Some(NO_OBJECT));
+    }
+}

@@ -5,7 +5,7 @@ use super::templates::{TMPL_ATTR, TMPL_DPLT, TMPL_SMPL};
 
 use crate::gff4::NULL;
 use crate::save::creature::{SavedAppearance, SavedCreature, SavedPortrait, SavedTacticEntry, SavedTactics, Stat};
-use crate::save::labels as l;
+use crate::save::{NO_OBJECT, labels as l};
 
 /// The quick bars' list labels, indexed by bar (`0..5`).
 const QUICKBARS: [u32; 5] = [
@@ -262,9 +262,7 @@ pub(super) fn write_creature(b: &mut Builder, n: Node, c: &SavedCreature) {
     }
     b.put_opt_unset_bool(n, l::NO_PERM_DEATH, c.no_perm_death);
     b.put_opt_unset_i32(n, l::TIME_SINCE_DEATH, c.time_since_death);
-    if let Some(v) = c.body_bag_id {
-        b.put_u32(n, l::BODYBAG_ID, v);
-    }
+    b.put_u32(n, l::BODYBAG_ID, c.body_bag_id.unwrap_or(NO_OBJECT));
     if let Some(v) = c.rank {
         b.put_i32(n, l::CREATURE_RANK, v);
     }

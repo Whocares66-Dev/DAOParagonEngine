@@ -79,7 +79,7 @@ pub(super) fn creature(c: read::creature::SavedCreature) -> model::SavedCreature
         no_perm_death_absent: c.no_perm_death.is_none(),
         time_since_death: c.time_since_death.unwrap_or(UNSET_I32),
         time_since_death_absent: c.time_since_death.is_none(),
-        body_bag_id: c.body_bag_id.filter(|v| *v != read::NO_OBJECT),
+        body_bag_id: c.body_bag_id.filter(|&v| v != 0 && v != read::NO_OBJECT),
         stealth: c.stealth.unwrap_or(0),
         items_scaled: c.items_scaled.unwrap_or(false),
         can_level_up: c.can_level_up.unwrap_or(0),

@@ -651,3 +651,49 @@ fn full_save_round_trips() {
     }
     assert_eq!(parsed, save);
 }
+
+#[test]
+fn unlinked_object_id_fields_write_no_object_when_none() {
+    let save = Save {
+        hero: Some(SavedCreature {
+            id: Some(100),
+            body_bag_id: None,
+            ..Default::default()
+        }),
+        party: Some(SavedParty {
+            id: 50,
+            selected: NO_OBJECT,
+            leader: None,
+            ..Default::default()
+        }),
+        areas: vec![SavedArea {
+            tag: "test_area".to_owned(),
+            id: 200,
+            creatures: vec![SavedCreature {
+                id: Some(201),
+                body_bag_id: None,
+                ..Default::default()
+            }],
+            placeables: vec![SavedPlaceable {
+                id: Some(202),
+                lootable_object: None,
+                ..Default::default()
+            }],
+            aoe_objects: vec![SavedAoe {
+                id: Some(203),
+                creator: None,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+
+    let bytes = write_save(&save);
+    let parsed = Save::parse(&bytes).expect("valid written Save");
+    assert_eq!(parsed.hero.as_ref().unwrap().body_bag_id, Some(NO_OBJECT));
+    assert_eq!(parsed.party.as_ref().unwrap().leader, Some(NO_OBJECT));
+    assert_eq!(parsed.areas[0].creatures[0].body_bag_id, Some(NO_OBJECT));
+    assert_eq!(parsed.areas[0].placeables[0].lootable_object, Some(NO_OBJECT));
+    assert_eq!(parsed.areas[0].aoe_objects[0].creator, Some(NO_OBJECT));
+}

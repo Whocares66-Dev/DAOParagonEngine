@@ -27,9 +27,10 @@ pub(super) fn concat_text(a: Arc<str>, b: Arc<str>) -> Arc<str> {
 /// when the run has no self; `GetArea` and the engine's lookups mean "none" by it too (DAOLib `src/dao/ObjectId.h`).
 pub const OBJECT_INVALID: u32 = 0xFFFF_FFFF;
 
-/// An object id as a script or a save holds it, as a record keeps it: none for [`OBJECT_INVALID`].
+/// An object id as a script or a save holds it, as a record keeps it: none for [`OBJECT_INVALID`] or `0` (DAO object
+/// IDs start at `1`, so `0` is never a valid object).
 pub fn object_from_script(id: u32) -> Option<u32> {
-    (id != OBJECT_INVALID).then_some(id)
+    (id != 0 && id != OBJECT_INVALID).then_some(id)
 }
 
 /// One of the engine's structures (an event, a location, a command, an effect, an item property, a player) as a cell

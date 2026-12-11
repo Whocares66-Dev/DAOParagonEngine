@@ -25,11 +25,12 @@ pub(super) fn overlay_no_strref(base: Option<u32>, val: Option<u32>) -> Option<u
     }
 }
 
-pub(super) fn overlay_no_object(base: Option<u32>, val: Option<u32>) -> Option<u32> {
-    if val.is_none() && base == Some(NO_OBJECT) {
-        Some(NO_OBJECT)
+pub(super) fn overlay_no_object(has_base: bool, base: Option<u32>, val: Option<u32>) -> Option<u32> {
+    let val = val.filter(|&id| id != 0);
+    if has_base && base.is_none() && val.is_none() {
+        None
     } else {
-        val
+        Some(val.unwrap_or(NO_OBJECT))
     }
 }
 

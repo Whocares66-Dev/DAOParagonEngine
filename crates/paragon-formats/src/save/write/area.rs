@@ -5,9 +5,9 @@ use super::item::write_items;
 use super::templates::{TMPL_TRAM, TMPL_TRAR, TMPL_TRAT, TMPL_TRAV, TMPL_TRGR, TMPL_TRTP};
 
 use crate::save::area::{SavedAoe, SavedArea, SavedSound, SavedStore, SavedWaypoint};
-use crate::save::labels as l;
 use crate::save::placeable::SavedPlaceable;
 use crate::save::trigger::SavedTrigger;
+use crate::save::{NO_OBJECT, labels as l};
 
 fn write_placeable(b: &mut Builder, n: Node, p: &SavedPlaceable) {
     if let Some(v) = &p.template {
@@ -89,9 +89,7 @@ fn write_placeable(b: &mut Builder, n: Node, p: &SavedPlaceable) {
     if let Some(v) = p.body_bag {
         b.put_bool(n, l::IS_BODYBAG, v);
     }
-    if let Some(v) = p.lootable_object {
-        b.put_u32(n, l::LOOTABLE_OBJECT, v);
-    }
+    b.put_u32(n, l::LOOTABLE_OBJECT, p.lootable_object.unwrap_or(NO_OBJECT));
     write_effects(b, n, &p.effects);
     write_commands(b, n, &p.commands);
     write_action_queue(b, n, p.current_command.as_ref(), p.current_subactions.as_deref());
@@ -233,9 +231,7 @@ fn write_aoe(b: &mut Builder, n: Node, a: &SavedAoe) {
     if let Some(v) = a.length {
         b.put_f32(n, l::AOE_LENGTH, v);
     }
-    if let Some(v) = a.creator {
-        b.put_u32(n, l::AOE_CREATOR, v);
-    }
+    b.put_u32(n, l::AOE_CREATOR, a.creator.unwrap_or(NO_OBJECT));
     if let Some(v) = a.duration_ms {
         b.put_u32(n, l::AOE_DURATION, v);
     }

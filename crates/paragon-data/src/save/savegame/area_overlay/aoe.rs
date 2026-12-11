@@ -66,7 +66,11 @@ pub fn restore_aoe(
         radius: s.radius,
         width: s.width,
         length: s.length,
-        creator: s.creator,
+        creator: if s.creator == 0 {
+            paragon_core::scripting::value::OBJECT_INVALID
+        } else {
+            s.creator
+        },
         duration_ms: s.duration_ms,
         duration_type: s.duration_type,
         linked: s.linked,

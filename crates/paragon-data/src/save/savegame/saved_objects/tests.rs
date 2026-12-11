@@ -806,3 +806,145 @@ fn a_saved_dual_wielder_has_its_conditional_passives() {
         assert_eq!((attack, defense), (v[0], v[1]));
     }
 }
+
+/// Legacy Paragon saves wrote `0` instead of `NO_OBJECT` (`0xFFFF_FFFF`) into unlinked `BODYBAG_ID` (16600),
+/// `LOOTABLE_OBJECT` (16602), and `AOE_CREATOR` (16608) slots. Loading such a `.das` heals all three to unlinked
+/// (`None` / `OBJECT_INVALID`), including placeables loaded directly from their raw GFF4 struct, and killing the
+/// healed creature spawns its body bag normally.
+#[test]
+fn legacy_zero_object_links_heal_on_load_and_allow_body_bag_spawning() {
+    use paragon_core::scripting::commands::names::SPAWN_BODY_BAG;
+    use paragon_core::scripting::machine::{Host, Machine};
+    use paragon_core::scripting::value::Value;
+    use paragon_core::world::properties::PropertyValue;
+    use paragon_formats::save as fmt;
+
+    // Build a legacy .das with explicit 0 values in BODYBAG_ID, LOOTABLE_OBJECT, and AOE_CREATOR.
+    let legacy = fmt::Save {
+        hero: Some(fmt::creature::SavedCreature {
+            id: Some(100),
+            template: Some("player".to_owned()),
+            tag: Some("player".to_owned()),
+            body_bag_id: Some(0),
+            ..Default::default()
+        }),
+        areas: vec![fmt::area::SavedArea {
+            tag: "test_area".to_owned(),
+            id: 200,
+            creatures: vec![fmt::creature::SavedCreature {
+                id: Some(201),
+                template: Some("enemy".to_owned()),
+                tag: Some("enemy".to_owned()),
+                active: Some(true),
+                body_bag_id: Some(0),
+                ..Default::default()
+            }],
+            placeables: vec![fmt::placeable::SavedPlaceable {
+                id: Some(202),
+                template: Some("plc_chest".to_owned()),
+                tag: Some("chest".to_owned()),
+                active: Some(true),
+                lootable_object: Some(0),
+                ..Default::default()
+            }],
+            aoe_objects: vec![fmt::area::SavedAoe {
+                id: Some(203),
+                tag: Some("aoe_fire".to_owned()),
+                creator: Some(0),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let bytes = fmt::write::write_save(&legacy);
+
+    // Confirm the raw GFF4 bytes really contain 0 in all three fields (simulating legacy Paragon saves on disk).
+    let raw = fmt::Save::parse(&bytes).expect("raw parse");
+    assert_eq!(raw.hero.as_ref().unwrap().body_bag_id, Some(0));
+    assert_eq!(raw.areas[0].creatures[0].body_bag_id, Some(0));
+    assert_eq!(raw.areas[0].placeables[0].lootable_object, Some(0));
+    assert_eq!(raw.areas[0].aoe_objects[0].creator, Some(0));
+
+    // Parsing through savegame heals 0 -> None / OBJECT_INVALID.
+    let parsed = crate::savegame::parse(&bytes).expect("savegame parse");
+    assert_eq!(parsed.hero.body_bag_id, None);
+    let area_rec = parsed.area("test_area").expect("area");
+    assert_eq!(area_rec.creatures[0].body_bag_id, None);
+    assert_eq!(area_rec.placeables[0].lootable_object, None);
+    assert!(
+        area_rec.placeables[0].fields.is_some(),
+        "placeable keeps raw GFF4 struct"
+    );
+    assert_eq!(area_rec.aoe_objects[0].creator, OBJECT_INVALID);
+
+    // Restoring into the world leaves all links unlinked, even through raw GFF4 placeable loading.
+    let mut world = World::default();
+    let module = world.module();
+    let area = world.add_as(
+        Some(200),
+        ObjectType::Area,
+        "test_area",
+        "test_area",
+        module,
+        paragon_core::math::Vec3::ZERO,
+    );
+    let enemy = world.add_as(
+        Some(201),
+        ObjectType::Creature,
+        "enemy",
+        "enemy",
+        area,
+        paragon_core::math::Vec3::new(2.0, 3.0, 0.0),
+    );
+    let chest = world.add_as(
+        Some(202),
+        ObjectType::Placeable,
+        "chest",
+        "plc_chest",
+        area,
+        paragon_core::math::Vec3::ZERO,
+    );
+    // Pre-populate lootable_object to prove raw GFF4 0 overwrites/heals it to None rather than storing Some(0).
+    world.placeable_mut(chest).unwrap().container.lootable_object = Some(999);
+    {
+        let mut f = functions(&mut world);
+        apply_creature(&mut f, enemy, &area_rec.creatures[0]);
+        apply_placeable(&mut f, chest, &area_rec.placeables[0]);
+        crate::save::savegame::area_overlay::restore_aoe(&mut f, area, &area_rec.aoe_objects[0]);
+    }
+    assert_eq!(world.creature(enemy).unwrap().corpse.body_bag, None);
+    assert_eq!(world.placeable(chest).unwrap().container.lootable_object, None);
+    assert_eq!(world.aoe(203).unwrap().creator, OBJECT_INVALID);
+
+    // Give the enemy loot, kill it (health = 0), and spawn its body bag — must succeed instead of bailing on id 0.
+    world.holdings_mut(enemy).unwrap().purse.money = 50;
+    world.store_property(enemy, 7, PropertyValue::Base, 50.0);
+    world.store_property(enemy, 7, PropertyValue::Current, 0.0);
+    assert!(world.creature_dead(enemy));
+    let mut machine = Machine::default();
+    machine.caller = enemy;
+    machine.push(Value::Int(0));
+    machine.push(Value::Object(enemy));
+    {
+        let mut f = functions(&mut world);
+        f.call(&mut machine, SPAWN_BODY_BAG, 2).expect("SpawnBodyBag succeeds");
+    }
+    let bag = world
+        .creature(enemy)
+        .unwrap()
+        .corpse
+        .body_bag
+        .expect("body bag spawned");
+    assert_ne!(bag, 0);
+    assert_ne!(bag, OBJECT_INVALID);
+    assert_eq!(world.placeable(bag).unwrap().container.lootable_object, Some(enemy));
+
+    // Re-saving over the legacy bytes heals the file on disk from 0 to NO_OBJECT.
+    let healed = parsed.write_original(&bytes).expect("healed write");
+    let raw_healed = fmt::Save::parse(&healed.bytes).expect("raw healed parse");
+    assert_eq!(raw_healed.hero.as_ref().unwrap().body_bag_id, Some(fmt::NO_OBJECT));
+    assert_eq!(raw_healed.areas[0].creatures[0].body_bag_id, Some(fmt::NO_OBJECT));
+    assert_eq!(raw_healed.areas[0].placeables[0].lootable_object, Some(fmt::NO_OBJECT));
+    assert_eq!(raw_healed.areas[0].aoe_objects[0].creator, Some(fmt::NO_OBJECT));
+}

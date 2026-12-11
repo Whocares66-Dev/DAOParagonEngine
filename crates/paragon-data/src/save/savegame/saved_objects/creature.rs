@@ -278,7 +278,10 @@ fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
             o.name.text = Some(name.clone());
         }
         if let Some(cd) = game.world.creature_mut(id) {
-            if let Some(bag) = c.body_bag_id {
+            if let Some(bag) = c
+                .body_bag_id
+                .filter(|&id| id != 0 && id != paragon_core::scripting::value::OBJECT_INVALID)
+            {
                 cd.corpse.body_bag = Some(bag);
             }
             // TimeSinceDeath (0x4061) under the same test as NoPermDeath's (CCCreature.cpp:13546).

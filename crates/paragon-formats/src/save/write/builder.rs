@@ -8,6 +8,26 @@ const TEMPLATE_BYTES: usize = 16;
 const FIELD_BYTES: usize = 12;
 const WORD: usize = 4;
 
+fn is_object_id_field(label: u32) -> bool {
+    matches!(
+        label,
+        l::OBJECT_ID
+            | l::BODYBAG_ID
+            | l::LOOTABLE_OBJECT
+            | l::AOE_CREATOR
+            | l::EFF_CREATOR
+            | l::EFF_RESOURCE2
+            | l::TE_TARGET_OBJECT
+            | l::TE_CONDITION_OBJECT
+            | l::EVENT_CALLER
+            | l::EVENT_TARGET
+            | l::SE_CREATOR
+            | l::SE_TARGET
+            | l::SELECTED
+            | l::LEADER
+    )
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct RawField {
     label: u32,
@@ -135,7 +155,7 @@ impl Builder {
 
     /// Initializes a struct at `at` the way DAOLib's `Editor::New` / `NewBlank` does: lists, references, strings and
     /// talk-table strrefs set to `NULL` (`0xFFFFFFFF`, with talk-table text word `0`), inline child structs blanked
-    /// recursively, and scalar `OBJECT_ID` set to `-1`.
+    /// recursively, and scalar object-ID fields set to `NO_OBJECT` (`0xFFFFFFFF`).
     fn blank_in_place(&mut self, at: usize, template: usize) {
         let tmpl = self.templates[template];
         for f in tmpl.fields(self.fields) {
@@ -150,7 +170,7 @@ impl Builder {
                 || f.kind == Type::TlkString as u16
             {
                 self.write_u32_at(slot, NULL);
-            } else if f.label == l::OBJECT_ID && (f.kind == Type::U32 as u16 || f.kind == Type::S32 as u16) {
+            } else if is_object_id_field(f.label) && (f.kind == Type::U32 as u16 || f.kind == Type::S32 as u16) {
                 self.write_u32_at(slot, NO_OBJECT);
             }
         }

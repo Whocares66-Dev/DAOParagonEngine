@@ -106,6 +106,13 @@ fn a_set_by_path_stores_a_value_or_a_word() {
             after: base(),
         },
         Case {
+            name: "an object's 0 is none",
+            path: "object",
+            value: Value::Int(0),
+            stored: true,
+            after: base(),
+        },
+        Case {
             name: "an int set",
             path: "maybe",
             value: Value::Int(0),

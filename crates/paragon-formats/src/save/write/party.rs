@@ -3,8 +3,8 @@ use super::creature::write_creature;
 use super::item::write_items;
 
 use crate::save::journal::SavedPlot;
-use crate::save::labels as l;
 use crate::save::party::{SavedParty, SavedStoredItem};
+use crate::save::{NO_OBJECT, labels as l};
 
 pub(super) fn write_party(b: &mut Builder, n: Node, p: &SavedParty) {
     b.put_u32(n, l::OBJECT_ID, p.id);
@@ -38,9 +38,7 @@ pub(super) fn write_party(b: &mut Builder, n: Node, p: &SavedParty) {
             None => b.unset(node, l::APPROVAL_DESC),
         }
     }
-    if let Some(v) = p.leader {
-        b.put_u32(n, l::LEADER, v);
-    }
+    b.put_u32(n, l::LEADER, p.leader.unwrap_or(NO_OBJECT));
     let stored_nodes = b.alloc_struct_list(n, l::ITEM_STORAGE, p.stored_items.len());
     for (node, item) in stored_nodes.zip(&p.stored_items) {
         write_stored_item(b, node, *item);

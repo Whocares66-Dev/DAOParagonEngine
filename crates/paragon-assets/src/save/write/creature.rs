@@ -182,7 +182,7 @@ pub(super) fn creature(
         ),
         no_perm_death: (!c.no_perm_death_absent).then_some(c.no_perm_death),
         time_since_death: (!c.time_since_death_absent).then_some(c.time_since_death),
-        body_bag_id: overlay_no_object(base.and_then(|b| b.body_bag_id), c.body_bag_id),
+        body_bag_id: overlay_no_object(hb, base.and_then(|b| b.body_bag_id), c.body_bag_id),
         stealth: overlay_opt(hb, base.and_then(|b| b.stealth.as_ref()), c.stealth, &0),
         items_scaled: overlay_opt(hb, base.and_then(|b| b.items_scaled.as_ref()), c.items_scaled, &false),
         can_level_up: overlay_opt(hb, base.and_then(|b| b.can_level_up.as_ref()), c.can_level_up, &0),
