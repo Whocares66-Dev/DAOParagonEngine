@@ -8,7 +8,8 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use paragon_assets::{Gff4, Picture};
+use paragon_assets::Picture;
+use paragon_formats::gff4;
 use std::borrow::Cow;
 
 /// The stored RGBA8 bytes are the same in both formats. The texture view decodes sRGB on sampling.
@@ -196,16 +197,13 @@ fn mip_image(width: u32, height: u32, rgba: Cow<'_, [u8]>, format: TextureFormat
 /// specular opacity; the order is the one Alistair's morph holds t3_har_dbl in, baked by the
 /// toolset, value for value. An entry the file lacks is 0 for the opacities, 1 for the colours.
 /// The exe's TintFile::Load (0x00749600) reads the same ten labels with the same defaults.
-/// Read through the shim's generic GFF4 access, a stopgap until core's resolver gives tints.
 pub fn tint(tnt: &[u8]) -> paragon_assets::Result<[Vec4; 10]> {
-    let file = Gff4::parse(tnt)?;
+    let file = gff4::File::parse(tnt).map_err(|e| paragon_assets::Error(e.to_string()))?;
+    let root = file.root();
     let field = |label: u32, fallback: f32| {
-        let v = file.floats(&[], label);
-        if v.len() >= 4 {
-            Vec4::new(v[0], v[1], v[2], v[3])
-        } else {
-            Vec4::splat(fallback)
-        }
+        root.and_then(|r| r.floats(label))
+            .filter(|v| v.len() >= 4)
+            .map_or(Vec4::splat(fallback), |v| Vec4::new(v[0], v[1], v[2], v[3]))
     };
     Ok(TINT_LABELS.map(|label| field(label, if label >= 14008 { 0.0 } else { 1.0 })))
 }

@@ -219,9 +219,10 @@ pub(crate) struct FadeoutObject;
 
 /// Each room's dynamic shadow (`EnvRoomDynShadowEnabled`, `DynamicShadowVectorGame`), read from its `.rml`.
 pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::rendering::lights::sun::DynShadow> {
-    let gff = paragon_assets::Gff4::parse(rml).ok()?;
-    let enabled = gff.int(&[], 3055)? != 0;
-    let v = gff.floats(&[], 3107);
+    let gff = paragon_formats::gff4::File::parse(rml).ok()?;
+    let root = gff.root()?;
+    let enabled = root.int(3055)? != 0;
+    let v = root.floats(3107)?;
     Some(paragon_core::rendering::lights::sun::DynShadow {
         enabled,
         vector: [*v.first()?, *v.get(1)?, *v.get(2)?, v.get(3).copied().unwrap_or(0.0)],

@@ -1455,14 +1455,14 @@ fn placeable_saved_fields(bytes: &[u8], tag: &str) -> std::collections::BTreeMap
     const AREA_PLACEABLES: u32 = 16010;
     const TAG: u32 = 1;
     const OBJECT_ID: u32 = 23;
-    let file = paragon_assets::Gff4::parse(bytes).expect("the file parses");
+    let file = paragon_formats::gff4::File::parse(bytes).expect("the file parses");
     let root = file.root().expect("a top struct");
     let area = root
-        .list(AREA_LIST)
+        .structs(AREA_LIST)
         .into_iter()
         .find(|a| a.string(TAG).is_some_and(|t| t.eq_ignore_ascii_case(tag)))
         .expect("the area's struct");
-    area.list(AREA_PLACEABLES)
+    area.structs(AREA_PLACEABLES)
         .into_iter()
         .filter_map(|p| {
             let id = p.int(OBJECT_ID)?;
@@ -1473,8 +1473,8 @@ fn placeable_saved_fields(bytes: &[u8], tag: &str) -> std::collections::BTreeMap
                     let v = p
                         .int(l)
                         .map(|v| v.to_string())
-                        .or_else(|| p.float(l).map(|f| format!("f{:08x}", f.to_bits())))
-                        .or_else(|| p.strref(l).map(|s| format!("tlk {s}")))
+                        .or_else(|| p.f32(l).map(|f| format!("f{:08x}", f.to_bits())))
+                        .or_else(|| p.tlk(l).map(|t| format!("tlk {}", t.strref)))
                         .or_else(|| p.string(l))
                         .unwrap_or_default();
                     (l, v)

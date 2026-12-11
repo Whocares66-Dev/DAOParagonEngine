@@ -7,11 +7,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use paragon_assets::Gff4;
 use paragon_assets::save::{SavedCampaign, SavedWorldMapMap};
 use paragon_core::world::worldmap::maps::{MapDef, PinDef, TrailDef};
 use paragon_core::world::worldmap::saved::{SavedMap, SavedPin, SavedWorldMap};
 use paragon_core::world::worldmap::{NO_STRING, PinStatus};
+use paragon_formats::gff4;
 
 /// A map's fields (DAOLib dev/gff4_fields.csv).
 mod field {
@@ -69,7 +69,7 @@ pub fn read_world_maps(install: &paragon_assets::Index) -> Result<WorldMapFiles,
 
 fn read_map(install: &paragon_assets::Index, name: &str) -> Result<MapDef, String> {
     let bytes = install.read(name).map_err(|e| e.to_string())?;
-    let file = Gff4::parse(&bytes).map_err(|e| e.to_string())?;
+    let file = gff4::File::parse(&bytes).map_err(|e| e.to_string())?;
     let root = file.root().ok_or("no root struct")?;
     let int = |v: Option<i64>, default: i64| v.unwrap_or(default) as i32;
     Ok(MapDef {
@@ -79,12 +79,12 @@ fn read_map(install: &paragon_assets::Index, name: &str) -> Result<MapDef, Strin
         tag: root.string(field::TAG).unwrap_or_default(),
         kind: int(root.int(field::WORLD_MAP), 0),
         pins: root
-            .list(field::PINS)
+            .structs(field::PINS)
             .iter()
             .map(|p| PinDef {
                 tag: p.string(field::PIN_TAG).unwrap_or_default(),
-                name: p.strref(field::PIN_NAME).unwrap_or(NO_STRING),
-                tooltip: p.strref(field::PIN_TOOLTIP).unwrap_or(NO_STRING),
+                name: p.tlk(field::PIN_NAME).map_or(NO_STRING, |t| t.strref),
+                tooltip: p.tlk(field::PIN_TOOLTIP).map_or(NO_STRING, |t| t.strref),
                 area: p.string(field::PIN_AREA).unwrap_or_default(),
                 waypoint: p.string(field::PIN_WAYPOINT).unwrap_or_default(),
                 terrain: int(p.int(field::PIN_TERRAIN), 0),
@@ -95,7 +95,7 @@ fn read_map(install: &paragon_assets::Index, name: &str) -> Result<MapDef, Strin
             })
             .collect(),
         trails: root
-            .list(field::TRAILS)
+            .structs(field::TRAILS)
             .iter()
             .map(|t| TrailDef {
                 pins: (
@@ -103,7 +103,7 @@ fn read_map(install: &paragon_assets::Index, name: &str) -> Result<MapDef, Strin
                     t.string(field::TRAIL_PIN_2).unwrap_or_default(),
                 ),
                 points: t
-                    .list(field::TRAIL_POINTS)
+                    .structs(field::TRAIL_POINTS)
                     .iter()
                     .map(|p| (int(p.int(field::POINT_X), 0), int(p.int(field::POINT_Y), 0)))
                     .collect(),

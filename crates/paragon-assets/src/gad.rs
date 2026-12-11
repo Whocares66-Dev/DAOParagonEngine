@@ -142,10 +142,10 @@ mod tests {
     const HAS_GOB_ANIM: u32 = 4008;
     /// AnimationAnimLength, another field of a clip's root struct (`AnimClip::GetLengthMs` 0x00A38ED0).
     const ANIM_LENGTH: u32 = 4009;
-    /// A GFF4 field's type: an unsigned byte (`Element::U8`), as `Gff4::StructReader::ReadByte` (0x004EBFC0) reads.
-    const U8: u32 = crate::Element::U8 as u32;
-    /// A GFF4 field's type: a 32-bit float (`Element::F32`).
-    const F32: u32 = crate::Element::F32 as u32;
+    /// A GFF4 field's type: an unsigned byte (`gff4::Type::U8`), as `Gff4::StructReader::ReadByte` (0x004EBFC0) reads.
+    const U8: u32 = paragon_formats::gff4::Type::U8 as u32;
+    /// A GFF4 field's type: a 32-bit float (`gff4::Type::F32`).
+    const F32: u32 = paragon_formats::gff4::Type::F32 as u32;
 
     /// A `.gad` whose root struct (template `gad `) holds the length, 1.0 s, then field 4008 as a byte, or lacks 4008.
     fn gad_file(gob_anim: Option<u8>) -> Vec<u8> {

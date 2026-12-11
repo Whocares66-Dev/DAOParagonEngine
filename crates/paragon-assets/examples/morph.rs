@@ -1,6 +1,7 @@
 //! Prints a head morph's tint files and its mesh nodes' material parameters, and a tint file's ten
 //! vectors beside them: `cargo run --example morph -- gen00fl_alistair.mor t3_har_dbl`.
-use paragon_assets::{Gff4, Index, Morph};
+use paragon_assets::{Index, Morph};
+use paragon_formats::gff4;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
@@ -26,10 +27,13 @@ fn main() {
         }
     }
     for tint in args.iter().skip(2) {
-        let file = Gff4::parse(&index.read(&format!("{tint}.tnt")).unwrap()).unwrap();
+        let bytes = index.read(&format!("{tint}.tnt")).unwrap();
+        let file = gff4::File::parse(&bytes).unwrap();
+        let root = file.root();
         println!("{tint}.tnt:");
         for label in 14000..14010 {
-            println!("  {label}: {:.3?}", file.floats(&[], label));
+            let floats = root.and_then(|r| r.floats(label));
+            println!("  {label}: {:.3?}", floats.as_deref().unwrap_or_default());
         }
     }
 }

@@ -787,8 +787,8 @@ fn a_room_models_default_animation_is_its_trees_node() {
     for name in &rooms {
         let bytes = index.read(name).expect("room");
         let models = Room::parse(&bytes).expect("parse room").models();
-        let generic = paragon_assets::Gff4::parse(&bytes).expect("a GFF4 room");
-        let listed = generic.root().expect("the top struct").list(ROOM_MODELS);
+        let generic = paragon_formats::gff4::File::parse(&bytes).expect("a GFF4 room");
+        let listed = generic.root().expect("the top struct").structs(ROOM_MODELS);
         assert_eq!(models.len(), listed.len(), "{name}");
         for (placed, record) in models.iter().zip(&listed) {
             assert_eq!(

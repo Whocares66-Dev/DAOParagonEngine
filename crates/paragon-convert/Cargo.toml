@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 bevy.workspace = true
 paragon-assets = { workspace = true, default-features = false }
+paragon-formats.workspace = true
 
 [lints]
 workspace = true

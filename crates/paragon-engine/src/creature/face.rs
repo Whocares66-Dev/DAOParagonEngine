@@ -45,11 +45,12 @@ use bevy::audio::{AudioSink, AudioSinkPlayback};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
-use paragon_assets::{FaceActor, FaceSet, Gff4, Index};
+use paragon_assets::{FaceActor, FaceSet, Index};
 use paragon_core::animation::face::{
     FaceFrame, FacePose, HandedBone, Instance, Tick, Update as PlayerUpdate, bind_levels, clock_position,
     face_duration, face_time, head_base_subtree, line_of, step,
 };
+use paragon_formats::gff4;
 use std::sync::{Arc, Mutex};
 
 /// MMHFacialAnimationBlueprintName on a head's model.
@@ -276,7 +277,8 @@ fn actor(install: &Index, name: &str) -> Option<Arc<FaceActor>> {
 fn blueprint(install: &Index, model: &str) -> Option<String> {
     let cache = install.kept(|| FaceBlueprintCache(new_lru(512)));
     cached(&cache.0, model, || {
-        let file = Gff4::parse(&install.read(&format!("{model}.mmh")).ok()?).ok()?;
+        let bytes = install.read(&format!("{model}.mmh")).ok()?;
+        let file = gff4::File::parse(&bytes).ok()?;
         file.root()?.string(BLUEPRINT).filter(|n| !n.is_empty())
     })
 }

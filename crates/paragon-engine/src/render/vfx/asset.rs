@@ -450,16 +450,17 @@ pub(crate) fn node_meshes(bytes: &[u8]) -> HashMap<String, NodeMesh> {
     const MATERIAL_COLOUR: u32 = 6335;
     const CHILDREN: u32 = 6999;
     let mut found = HashMap::new();
-    let Ok(file) = paragon_assets::Gff4::parse(bytes) else {
+    let Ok(file) = paragon_formats::gff4::File::parse(bytes) else {
         return found;
     };
-    let mut stack: Vec<paragon_assets::Gff4Node<'_>> = file.root().into_iter().collect();
+    let mut stack: Vec<paragon_formats::gff4::Struct<'_>> = file.root().into_iter().collect();
     while let Some(node) = stack.pop() {
         if let Some(name) = node.string(NAME) {
             let mesh_file = node.string(NODE_MESH_NAME).filter(|mesh| !mesh.trim().is_empty());
             let material_colour = node.int(IS_VFX_MESH).is_some_and(|is| is != 0).then(|| {
-                let read = node.floats(MATERIAL_COLOUR);
-                <[f32; 4]>::try_from(read.as_slice()).unwrap_or(WHITE)
+                node.floats(MATERIAL_COLOUR)
+                    .and_then(|read| <[f32; 4]>::try_from(&*read).ok())
+                    .unwrap_or(WHITE)
             });
             if mesh_file.is_some() || material_colour.is_some() {
                 found.insert(
@@ -471,7 +472,7 @@ pub(crate) fn node_meshes(bytes: &[u8]) -> HashMap<String, NodeMesh> {
                 );
             }
         }
-        stack.extend(node.list(CHILDREN));
+        stack.extend(node.structs(CHILDREN));
     }
     found
 }

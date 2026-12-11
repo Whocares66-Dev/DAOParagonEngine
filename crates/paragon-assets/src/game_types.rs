@@ -1,7 +1,7 @@
 //! The game's file types read in pure Rust over `paragon_formats`, in place of DAOLib's core through the shim (issue
-//! #565): the GFF4 walker and editor, the walk grid, the clips, the wind, the talk tables, the campaign, the compiled
-//! scripts, the characters' looks, the areas, the head morphs and presets, and character creation's morph config. Each
-//! keeps the public names, fields and signatures the shim's wrappers had, and DAOLib's semantics.
+//! #565): the walk grid, the clips, the wind, the talk tables, the campaign, the compiled scripts, the characters'
+//! looks, the areas, the head morphs and presets, and character creation's morph config. Each keeps the public names,
+//! fields and signatures the shim's wrappers had, and DAOLib's semantics.
 
 use crate::{Error, Index};
 use paragon_formats::{gda, m2da};
@@ -11,7 +11,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 mod area;
 mod assets;
 mod character;
-mod gff4_file;
 mod morph;
 mod scripts;
 
@@ -20,7 +19,6 @@ pub use self::area::*;
 pub(crate) use self::assets::DEFAULT_CLEARANCE;
 pub use self::assets::*;
 pub use self::character::*;
-pub use self::gff4_file::*;
 pub use self::morph::*;
 pub use self::scripts::*;
 

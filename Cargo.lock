@@ -5229,6 +5229,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "paragon-assets",
+ "paragon-formats",
 ]
 
 [[package]]

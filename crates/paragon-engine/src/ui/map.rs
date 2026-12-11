@@ -26,11 +26,11 @@ use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::world::level::{Install, LevelName};
 use bevy::prelude::*;
-use paragon_assets::Gff4;
 use paragon_assets::atlas::{Image, decode_dds};
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::fog::{Grid, compose};
 use paragon_data::tables::Tables;
+use paragon_formats::gff4;
 use std::collections::HashMap;
 
 use paragon_core::gui::panels::map::{
@@ -44,35 +44,36 @@ use paragon_core::world::worldmap::maps::map_image_name;
 /// `<layout>_mmi.gff` read, or the layout's bounds where it has none, and the picture's size read from the texture
 /// chosen (0 by 0 where the install has no such picture).
 fn area_map(install: &paragon_assets::Index, layout: &str, resref: &str) -> Option<AreaMap> {
-    let mmi = install
-        .read(&format!("{layout}_mmi.gff"))
-        .ok()
-        .and_then(|b| Gff4::parse(&b).ok());
-    let root = mmi.as_ref().and_then(Gff4::root);
-    let fields = root.as_ref().map(|r| {
-        (
+    let fields = install.read(&format!("{layout}_mmi.gff")).ok().and_then(|b| {
+        let file = gff4::File::parse(&b).ok()?;
+        let r = file.root()?;
+        Some((
             r.floats(MMI_TEXTURE_COORDS),
             r.floats(MMI_LOWER_LEFT),
             r.floats(MMI_UPPER_RIGHT),
-        )
+        ))
     });
     let info = fields.as_ref().map(|(c, lo, hi)| MiniMapInfo {
-        texture_coords: c,
-        lower_left: lo,
-        upper_right: hi,
+        texture_coords: c.as_deref().unwrap_or_default(),
+        lower_left: lo.as_deref().unwrap_or_default(),
+        upper_right: hi.as_deref().unwrap_or_default(),
     });
     // The layout's bounds (core's `layout_bounds`) from its rooms in the .arl: 3016 the rooms, 3140 and 3141 a room's
     // corners.
     let bounds = || {
         let bytes = install.read(&format!("{layout}.arl")).ok()?;
-        let file = Gff4::parse(&bytes).ok()?;
+        let file = gff4::File::parse(&bytes).ok()?;
         let rooms: Vec<_> = file
             .root()?
-            .list(3016)
+            .structs(3016)
             .into_iter()
             .map(|room| (room.floats(3140), room.floats(3141)))
             .collect();
-        layout_bounds(rooms.iter().map(|(lo, hi)| (&lo[..], &hi[..])))
+        layout_bounds(
+            rooms
+                .iter()
+                .map(|(lo, hi)| (lo.as_deref().unwrap_or_default(), hi.as_deref().unwrap_or_default())),
+        )
     };
     let mut map = area_load_minimap(layout, resref, info, |name| install.has(name), bounds)?;
     // The load sets the map whether or not its picture is there (no test of it but the `_mmap_ph` one): a picture not
