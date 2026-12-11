@@ -6,6 +6,7 @@
 pub(crate) mod actions;
 pub(crate) mod cosave;
 pub(crate) mod events;
+pub(crate) mod gameplay_options;
 pub(crate) mod native_options;
 pub(crate) mod ui_guard;
 pub(crate) mod world_draw;
@@ -22,6 +23,7 @@ impl Plugin for ModsHostPlugin {
             app.add_plugins(ParagonModHostPlugin);
         }
         app.init_resource::<native_options::NativeOptionsHostState>()
+            .add_systems(Startup, gameplay_options::register_options)
             .add_systems(
                 PreUpdate,
                 ui_guard::update_mod_ui_pointer
@@ -67,6 +69,7 @@ impl Plugin for ModsHostPlugin {
                 (
                     native_options::load_and_persist_mod_options,
                     native_options::sync_native_options_and_keys,
+                    gameplay_options::sync_controlled_tactics,
                 )
                     .chain()
                     .in_set(ModStage::FrameStep),

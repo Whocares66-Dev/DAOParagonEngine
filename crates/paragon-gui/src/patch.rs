@@ -17,6 +17,7 @@ const TAG_DO_ACTION: u16 = 12;
 const TAG_PLACE_OBJECT2: u16 = 26;
 const TAG_REMOVE_OBJECT2: u16 = 28;
 const TAG_DEFINE_SPRITE: u16 = 39;
+const TAG_FRAME_LABEL: u16 = 43;
 const TAG_EXPORT_ASSETS: u16 = 56;
 const TAG_DO_INIT_ACTION: u16 = 59;
 const TAG_PLACE_OBJECT3: u16 = 70;
@@ -295,6 +296,56 @@ pub fn find_instance(movie: &[u8], name: &str) -> Option<Instance> {
         at = tag.body + tag.length;
     }
     None
+}
+
+/// Lists all character placements on the main timeline frame labeled `frame_label`.
+pub fn frame_placements(movie: &[u8], frame_label: &str) -> Vec<Instance> {
+    if frame_label.is_empty() {
+        return Vec::new();
+    }
+    let mut reader = Reader::new(movie);
+    let Some(mut at) = first_tag(&mut reader) else {
+        return Vec::new();
+    };
+    let mut in_frame = false;
+    let mut out = Vec::new();
+    while at < movie.len() {
+        let tag = read_tag(&mut reader, at);
+        if !reader.good || tag.length > movie.len().saturating_sub(tag.body) || tag.code == TAG_END {
+            break;
+        }
+        match tag.code {
+            TAG_FRAME_LABEL => {
+                let mut pos = tag.body;
+                let label = reader.text(&mut pos, tag.body + tag.length);
+                if reader.good && label == frame_label {
+                    in_frame = true;
+                }
+                reader.good = true;
+            }
+            TAG_SHOW_FRAME if in_frame => break,
+            TAG_PLACE_OBJECT2 if in_frame && tag.length >= 3 => {
+                let what = read_placed(&mut reader, tag);
+                if reader.good
+                    && let Some(character) = what.character
+                {
+                    out.push(Instance {
+                        name: what.name.to_owned(),
+                        sprite: 0,
+                        character,
+                        depth: what.depth,
+                        deepest: 0,
+                        x: what.x / 20,
+                        y: what.y / 20,
+                    });
+                }
+                reader.good = true;
+            }
+            _ => {}
+        }
+        at = tag.body + tag.length;
+    }
+    out
 }
 
 /// Finds the first sprite that places `character`.

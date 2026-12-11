@@ -295,6 +295,7 @@ const CONCERNS: &[Concern] = &[
     Concern::new::<crate::modding::ModHooks>(false),
     Concern::new::<crate::modding::ModCoreEvents>(false),
     Concern::new::<crate::modding::EffectClockControl>(false),
+    Concern::new::<crate::ai::tactics::controlled::ControlledTactics>(false),
     // These resources are transferred together when a module is unloaded.
     Concern::new::<ActiveModule>(true),
     Concern::new::<ActiveHero>(true),

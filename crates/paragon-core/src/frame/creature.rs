@@ -303,4 +303,5 @@ fn statue_block(f: &mut Game<'_>, ms: f32, perception: Option<&PerceptionFrame>,
 fn after_statue_block(f: &mut Game<'_>, frame: &Frame, id: u32, done: &mut Dispatched) {
     crate::game::creature_update::heartbeat(f.world, id, frame.frame_ms);
     end_finished_command(f, id, done);
+    crate::ai::tactics::controlled::poke_if_idle(f, id, done);
 }

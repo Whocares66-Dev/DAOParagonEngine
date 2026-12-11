@@ -571,7 +571,7 @@ impl ModOptionsRegistry {
         std::mem::replace(&mut self.dirty, false)
     }
 
-    /// Builds native `optionsmenu.swf` tab sections (`Tab::Game`, `Tab::Video`, `Tab::Online`) from all registered mod
+    /// Builds native `optionsmenu.swf` tab sections (`Tab::Game`, `Tab::Video`, `Tab::Paragon`) from all registered mod
     /// toggles and choices.
     pub fn native_option_sections(&self) -> Vec<NativeSection> {
         self.sections

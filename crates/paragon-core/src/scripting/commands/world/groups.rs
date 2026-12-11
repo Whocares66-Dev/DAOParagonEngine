@@ -37,7 +37,9 @@ impl Functions<'_> {
         // #34: IsControlled (0x006316D0): in the party's selection, the controlled
         // creature or any other the player has selected with it (party.rs).
         let o = m.pop_object()?;
-        m.push(Value::Int(selection::selection(self.game.world).contains(&o).into()));
+        let controlled = selection::selection(self.game.world).contains(&o)
+            && !crate::ai::tactics::controlled::override_is_controlled(self.game.world, m.caller, o);
+        m.push(Value::Int(controlled.into()));
         Ok(())
     }
 

@@ -23,11 +23,32 @@ const TEXT_DOWN: i32 = 13;
 const COLUMN_REACH: i32 = 45;
 
 const FIRST_SETUP: &str = "OptAutoPause_mc_init";
+const ONLINE_TAB_SETUP: &str = "OnlineTab_mc_init";
+const DEBUG_TAB_SETUP: &str = "Debug_mc_init";
+const PARAGON_FRAME_LABEL: &str = "Online";
+const PARAGON_TAB_LABEL: &str = "Paragon";
+const CHECKBOX_EXPORT: &str = "checkbox_mc";
 const HEADING_TEXT: &str = "txt_Game";
 const SLIDER_INSTANCE: &str = "OptTextureQuality_mc";
 const PICKER_INSTANCE: &str = "OptDifficulty_mc";
 const BUTTON_INSTANCE: &str = "RestoreDefaults_mc";
 const SET_MESSAGE: &str = "ClientOptions.SetClientOptionMessage ";
+
+/// Vanilla Online tab control instance names stripped when replacing the Online tab with Paragon.
+const VANILLA_ONLINE_CONTROLS: &[&str] = &[
+    "OptSendTelemetry_mc",
+    "OptEnableOnlineTelemetry_mc",
+    "OptAutoDLOldEntitlements_mc",
+    "OptAutoScreenshot_mc",
+    "OptAutoScreenshots_mc",
+    "OptAutoScreenshotNotification_mc",
+    "OptAutoScreenshotsNotification_mc",
+    "OptUploadScreen_mc",
+    "OptAutoUploadScreenshot_mc",
+    "OptAutoUploadProfile_mc",
+    "OptEnableOnlineFeatures_mc",
+    "OptAutoDownloadOffers_mc",
+];
 
 /// Preferred column for an options section (`None` lets the layout choose the first column that fits).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +63,7 @@ pub enum Tab {
     #[default]
     Game,
     Video,
-    Online,
+    Paragon,
 }
 
 /// A native checkbox row in `optionsmenu`.
@@ -140,22 +161,29 @@ const VIDEO_TAB: [ColumnLayout; 2] = [
     },
 ];
 
-const ONLINE_TAB: [ColumnLayout; 2] = [
+const PARAGON_TAB: [ColumnLayout; 2] = [
     ColumnLayout {
-        last: "OptAutoDLOldEntitlements_mc",
+        last: "",
         last_row: 381,
-        bar_left: 17,
+        bar_left: 15,
         slider_right: 40,
         dropdown_right: 4,
     },
     ColumnLayout {
-        last: "OptAutoUploadProfile_mc",
+        last: "",
         last_row: 381,
-        bar_left: 14,
+        bar_left: 37,
         slider_right: 40,
         dropdown_right: 4,
     },
 ];
+
+/// Paragon tab column origins relative to the two Online frame column sprites at `(87, 222)` and `(538, 222)`:
+/// places heading bars at `(70, 131)` and `(524, 131)` and controls at `x = 85` / `561`, matching Game and Video tabs.
+const PARAGON_LEFT_X: i32 = -2;
+const PARAGON_RIGHT_X: i32 = 23;
+const PARAGON_TOP: i32 = -97;
+const PARAGON_COLUMN_MIN_Y: i32 = 200;
 
 const VIDEO_RIGHT_X: i32 = 35;
 const VIDEO_RIGHT_TOP: i32 = -30;
@@ -221,7 +249,7 @@ fn layout_of(tab: Tab) -> &'static [ColumnLayout; 2] {
     match tab {
         Tab::Game => &GAME_TAB,
         Tab::Video => &VIDEO_TAB,
-        Tab::Online => &ONLINE_TAB,
+        Tab::Paragon => &PARAGON_TAB,
     }
 }
 
@@ -235,7 +263,7 @@ pub fn heading_instance(slot: Slot, tab: Tab) -> String {
     let prefix = match tab {
         Tab::Game => "DAOLibSectionAt",
         Tab::Video => "DAOLibVideoSectionAt",
-        Tab::Online => "DAOLibOnlineSectionAt",
+        Tab::Paragon => "DAOLibParagonSectionAt",
     };
     format!("{prefix}{}x{}_mc", slot.x, slot.y)
 }
@@ -249,12 +277,59 @@ pub fn rows_of(section: &Section) -> usize {
     HEADING_ROWS + section.toggles.len() + ((under + ROW_PITCH - 1) / ROW_PITCH) as usize
 }
 
+/// Replaces the dead vanilla `Online` tab in `optionsmenu` with a clean two-column `Paragon` tab:
+/// renames the tab button label to `"Paragon"` and strips the vanilla Online headings and controls.
+///
+/// Idempotent: calling this on an already-prepared movie returns a copy unchanged.
+pub fn prepare_paragon_tab(movie: &[u8]) -> Option<Vec<u8>> {
+    let placements = patch::frame_placements(movie, PARAGON_FRAME_LABEL);
+    let headings: Vec<u16> = placements
+        .iter()
+        .filter(|p| p.y < PARAGON_COLUMN_MIN_Y)
+        .map(|p| p.character)
+        .collect();
+    let columns: Vec<u16> = placements
+        .iter()
+        .filter(|p| p.y >= PARAGON_COLUMN_MIN_Y)
+        .map(|p| p.character)
+        .collect();
+    if columns.len() < 2 {
+        return None;
+    }
+
+    let has_vanilla_headings = headings.iter().any(|&s| !patch::instances_of(movie, s).is_empty());
+    let has_vanilla_controls = columns.iter().any(|&s| {
+        patch::instances_of(movie, s)
+            .iter()
+            .any(|inst| VANILLA_ONLINE_CONTROLS.contains(&inst.name.as_str()))
+    });
+    if !has_vanilla_headings && !has_vanilla_controls {
+        return Some(movie.to_vec());
+    }
+
+    let mut out = movie.to_vec();
+    for sprite in headings.into_iter().chain(columns) {
+        for inst in patch::instances_of(&out, sprite) {
+            out = patch::remove_placed(&out, sprite, inst.depth)?;
+        }
+    }
+    out = patch::insert_before(
+        &out,
+        &MemberSet {
+            reg: SETUP_REGISTER,
+            member: DEBUG_TAB_SETUP.to_owned(),
+        },
+        &paragon_tab_button_setup(),
+    )?;
+    Some(out)
+}
+
 /// Free vertical slots available on `tab` of `movie`.
 pub fn free_slots(movie: &[u8], tab: Tab) -> Option<Vec<Slot>> {
-    let laid = if tab == Tab::Video {
-        Some(layout_video(movie)?)
-    } else {
-        None
+    let laid = match tab {
+        Tab::Video => Some(layout_video(movie)?),
+        Tab::Paragon => Some(prepare_paragon_tab(movie)?),
+        Tab::Game => None,
     };
     let bytes = laid.as_deref().unwrap_or(movie);
     let columns = columns_of(bytes, tab)?;
@@ -283,19 +358,27 @@ pub fn add_sections(movie: &[u8], sections: &[Section]) -> Option<(Vec<u8>, Vec<
     let symbols = symbols_of(movie);
     symbols.heading?;
 
-    let needs_video = sections.iter().any(|s| s.tab == Tab::Video);
-    let laid = if needs_video { layout_video(movie) } else { None };
-    let base = laid.as_deref().unwrap_or(movie);
+    let mut working = movie.to_vec();
+    if sections.iter().any(|s| s.tab == Tab::Video)
+        && let Some(laid) = layout_video(&working)
+    {
+        working = laid;
+    }
+    if sections.iter().any(|s| s.tab == Tab::Paragon)
+        && let Some(prepared) = prepare_paragon_tab(&working)
+    {
+        working = prepared;
+    }
 
     let mut additions = Additions::default();
-    for tab in [Tab::Game, Tab::Video, Tab::Online] {
-        place_tab(base, tab, sections, &symbols, &mut additions, &mut shown);
+    for tab in [Tab::Game, Tab::Video, Tab::Paragon] {
+        place_tab(&working, tab, sections, &symbols, &mut additions, &mut shown);
     }
     if additions.clips.is_empty() {
         return None;
     }
 
-    let mut patched = base.to_vec();
+    let mut patched = working;
     for clip in &mut additions.clips {
         give_depths(&mut clip.placements, clip.deepest, symbols.picker);
         patched = patch::place_in_sprite(&patched, clip.sprite, &clip.placements)?;
@@ -462,6 +545,49 @@ fn dropdown_setup(choice: &Choice) -> Vec<u8> {
         patch::do_op(Op::GetVariable),
         patch::push(&[Value::text("MakePickerInit")]),
         patch::do_op(Op::CallMethod),
+        patch::do_op(Op::SetMember),
+    ])
+}
+
+fn paragon_tab_button_setup() -> Vec<u8> {
+    let set_label = patch::join(&[
+        patch::push(&[
+            Value::text(PARAGON_TAB_LABEL),
+            Value::Integer(1),
+            Value::Register(1),
+            Value::text("SetText"),
+        ]),
+        patch::do_op(Op::CallMethod),
+        patch::do_op(Op::Pop),
+    ]);
+    let init_tab = patch::join(&[
+        patch::push(&[
+            Value::Register(1),
+            Value::text("m_nSoundType"),
+            Value::text("SoundEvents"),
+        ]),
+        patch::do_op(Op::GetVariable),
+        patch::push(&[Value::text("ST_OPTIONS_STICKYBUTTON_CLICK")]),
+        patch::do_op(Op::GetMember),
+        patch::do_op(Op::SetMember),
+        patch::push(&[
+            Value::Register(1),
+            Value::text("OnButtonAction"),
+            Value::text(PARAGON_FRAME_LABEL),
+            Value::Integer(1),
+            Value::text("OptionsMenu"),
+        ]),
+        patch::do_op(Op::GetVariable),
+        patch::push(&[Value::text("OptionTabAction")]),
+        patch::do_op(Op::CallMethod),
+        patch::do_op(Op::SetMember),
+        patch::push(&[Value::Register(1), Value::text("ButtonText_MC_init")]),
+        patch::function(&set_label),
+        patch::do_op(Op::SetMember),
+    ]);
+    patch::join(&[
+        patch::push(&[Value::Register(SETUP_REGISTER), Value::text(ONLINE_TAB_SETUP)]),
+        patch::function(&init_tab),
         patch::do_op(Op::SetMember),
     ])
 }
@@ -637,14 +763,42 @@ fn video_columns(movie: &[u8]) -> Option<[Instance; 2]> {
     None
 }
 
-fn columns_of(movie: &[u8], tab: Tab) -> Option<[Instance; 2]> {
-    if tab == Tab::Video {
-        return video_columns(movie);
+fn paragon_columns(movie: &[u8]) -> Option<[Instance; 2]> {
+    let checkbox = patch::exported_character(movie, CHECKBOX_EXPORT)?;
+    let mut containers: Vec<Instance> = patch::frame_placements(movie, PARAGON_FRAME_LABEL)
+        .into_iter()
+        .filter(|p| p.y >= PARAGON_COLUMN_MIN_Y)
+        .collect();
+    containers.sort_by_key(|p| p.x);
+    if containers.len() < 2 {
+        return None;
     }
-    let layout = layout_of(tab);
-    let left = patch::find_instance(movie, layout[0].last)?;
-    let right = patch::find_instance(movie, layout[1].last)?;
-    Some([left, right])
+    let make = |sprite: u16, x: i32| Instance {
+        name: String::new(),
+        sprite,
+        character: checkbox,
+        depth: 0,
+        deepest: patch::instances_of(movie, sprite).last().map_or(0, |i| i.deepest),
+        x,
+        y: PARAGON_TOP - ROW_PITCH,
+    };
+    Some([
+        make(containers[0].character, PARAGON_LEFT_X),
+        make(containers[1].character, PARAGON_RIGHT_X),
+    ])
+}
+
+fn columns_of(movie: &[u8], tab: Tab) -> Option<[Instance; 2]> {
+    match tab {
+        Tab::Video => video_columns(movie),
+        Tab::Paragon => paragon_columns(movie),
+        Tab::Game => {
+            let layout = layout_of(tab);
+            let left = patch::find_instance(movie, layout[0].last)?;
+            let right = patch::find_instance(movie, layout[1].last)?;
+            Some([left, right])
+        }
+    }
 }
 
 fn taken(placed: &[Instance], symbols: &Symbols, x: i32, y: i32) -> bool {
@@ -938,5 +1092,308 @@ mod tests {
         )
         .expect("patch Key Bindings");
         assert!(with_keys.len() > patched.len());
+    }
+
+    #[test]
+    fn prepares_and_patches_paragon_tab_on_real_optionsmenu() {
+        let Ok(game_dir) = std::env::var("PARAGON_GAME") else {
+            return;
+        };
+        let index = paragon_assets::Index::build(std::path::Path::new(&game_dir), None, None).expect("open install");
+        let raw = index.read("optionsmenu.gfx").expect("read optionsmenu.gfx");
+        let swf = patch::unpack(&raw).expect("unpack optionsmenu.gfx");
+
+        let prepared = prepare_paragon_tab(&swf).expect("prepare Paragon tab");
+        // Idempotent when called again.
+        assert_eq!(
+            prepare_paragon_tab(&prepared).expect("idempotent prepare"),
+            prepared,
+            "prepare_paragon_tab must be idempotent"
+        );
+
+        // Dead vanilla Online controls and headings are stripped.
+        for dead in VANILLA_ONLINE_CONTROLS {
+            assert!(
+                patch::find_instance(&prepared, dead).is_none(),
+                "dead Online control {dead} must be stripped"
+            );
+        }
+        let online_frame = patch::frame_placements(&prepared, PARAGON_FRAME_LABEL);
+        assert_eq!(online_frame.len(), 4);
+        for p in &online_frame {
+            assert!(
+                patch::instances_of(&prepared, p.character).is_empty(),
+                "Online frame sprite {} must be empty after prepare_paragon_tab",
+                p.character
+            );
+        }
+
+        // Free slots start at the top of both columns matching Game/Video top alignment.
+        let slots = free_slots(&prepared, Tab::Paragon).expect("free slots on Paragon tab");
+        assert_eq!(
+            slots.first().copied(),
+            Some(Slot {
+                x: PARAGON_LEFT_X,
+                y: PARAGON_TOP,
+                column: 0,
+            })
+        );
+        assert!(slots.contains(&Slot {
+            x: PARAGON_RIGHT_X,
+            y: PARAGON_TOP,
+            column: 1,
+        }));
+
+        // Place Gameplay -> Controlled character tactics in the left column of Tab::Paragon.
+        let gameplay = Section {
+            title: "Gameplay".to_owned(),
+            tab: Tab::Paragon,
+            column: Some(Column::Left),
+            toggles: vec![Toggle {
+                option: "ControlledCharacterTactics".to_owned(),
+                label: "Controlled character tactics".to_owned(),
+                tooltip: "Automatically execute party tactics for the currently controlled character during combat."
+                    .to_owned(),
+            }],
+            choices: Vec::new(),
+            buttons: Vec::new(),
+        };
+        let (patched, shown) = add_sections(&prepared, &[gameplay]).expect("patch Paragon tab");
+        assert_eq!(shown, vec![true]);
+
+        let toggle = patch::find_instance(&patched, "OptControlledCharacterTactics_mc").expect("toggle placed");
+        assert_eq!(toggle.x, PARAGON_LEFT_X);
+        assert_eq!(toggle.y, PARAGON_TOP + HEADING_ROWS as i32 * ROW_PITCH);
+        let heading = patch::find_instance(
+            &patched,
+            &heading_instance(
+                Slot {
+                    x: PARAGON_LEFT_X,
+                    y: PARAGON_TOP,
+                    column: 0,
+                },
+                Tab::Paragon,
+            ),
+        )
+        .expect("Gameplay heading placed");
+        assert_eq!(heading.x, PARAGON_LEFT_X - PARAGON_TAB[0].bar_left + TEXT_RIGHT);
+        assert_eq!(heading.y, PARAGON_TOP + BAR_DOWN + TEXT_DOWN);
+    }
+
+    #[cfg(feature = "ruffle")]
+    #[test]
+    fn ruffle_runs_patched_paragon_tab_and_toggles_controlled_tactics() {
+        use crate::player::{ExternalValue, Gui, Host, Reply};
+        use paragon_core::gui::tree::observer::Walk;
+        use std::sync::{Arc, Mutex};
+
+        struct RecordingHost(Arc<Mutex<Vec<(String, String)>>>);
+        impl Host for RecordingHost {
+            fn fscommand(&mut self, name: &str, args: &str) -> Option<Reply> {
+                self.0.lock().unwrap().push((name.to_owned(), args.to_owned()));
+                match name {
+                    "ReplaceDesignerTags" => Some(ExternalValue::String(args.to_owned()).into()),
+                    "GetTlkString" => Some(ExternalValue::String(format!("TLK_{args}")).into()),
+                    _ => None,
+                }
+            }
+            fn external(&mut self, name: &str, args: &[ExternalValue]) -> ExternalValue {
+                let joined = args
+                    .iter()
+                    .map(|v| match v {
+                        ExternalValue::String(s) => s.clone(),
+                        ExternalValue::Number(n) => n.to_string(),
+                        ExternalValue::Bool(b) => b.to_string(),
+                        _ => String::new(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                self.0.lock().unwrap().push((name.to_owned(), joined));
+                match name {
+                    "ReplaceDesignerTags" => args
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| ExternalValue::String(String::new())),
+                    _ => ExternalValue::Undefined,
+                }
+            }
+        }
+
+        let Ok(game_dir) = std::env::var("PARAGON_GAME") else {
+            return;
+        };
+        let index = paragon_assets::Index::build(std::path::Path::new(&game_dir), None, None).expect("open install");
+        let raw = index.read("optionsmenu.gfx").expect("read optionsmenu.gfx");
+        let (swf, _) = crate::gfx::to_swf(&raw, &mut |_| None).expect("convert optionsmenu.gfx to SWF");
+
+        let prepared = prepare_paragon_tab(&swf).expect("prepare Paragon tab");
+        let gameplay = Section {
+            title: "Gameplay".to_owned(),
+            tab: Tab::Paragon,
+            column: Some(Column::Left),
+            toggles: vec![Toggle {
+                option: "ControlledCharacterTactics".to_owned(),
+                label: "Controlled character tactics".to_owned(),
+                tooltip: "Automatically execute party tactics for the currently controlled character during combat."
+                    .to_owned(),
+            }],
+            choices: Vec::new(),
+            buttons: Vec::new(),
+        };
+        let (patched, shown) = add_sections(&prepared, &[gameplay]).expect("add Gameplay section");
+        assert_eq!(shown, vec![true]);
+
+        let messages = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let files: crate::player::Files = Box::new(move |url| {
+            let file = url.rsplit('/').next().unwrap_or(url);
+            let gfx_name = file.strip_suffix(".swf").map(|s| format!("{s}.gfx"));
+            let bytes = index
+                .read(file)
+                .ok()
+                .or_else(|| gfx_name.as_deref().and_then(|g| index.read(g).ok()))?;
+            crate::gfx::to_swf(&bytes, &mut |_| None).ok().map(|(swf, _)| swf)
+        });
+        let view = (1024, 768);
+        let renderer = ruffle_render::backend::null::NullRenderer::new(ruffle_core::ViewportDimensions {
+            width: view.0,
+            height: view.1,
+            scale_factor: 1.0,
+        });
+        let mut gui = Gui::new(
+            Box::new(renderer),
+            &patched,
+            "optionsmenu",
+            view,
+            files,
+            Some(Box::new(RecordingHost(messages.clone()))),
+            &[],
+        )
+        .expect("start optionsmenu in Ruffle");
+
+        let token_value = Arc::new(Mutex::new("0".to_owned()));
+        let seen_tokens = Arc::new(Mutex::new(Vec::<String>::new()));
+        let pump = |gui: &mut Gui| {
+            let tv = token_value.clone();
+            let st = seen_tokens.clone();
+            gui.pump_tokens(
+                0.033,
+                || (),
+                |(), path| {
+                    st.lock().unwrap().push(path.to_owned());
+                    let text = if path == "ClientOptions.ControlledCharacterTactics" {
+                        Some(tv.lock().unwrap().clone())
+                    } else {
+                        Some("0".to_owned())
+                    };
+                    Walk {
+                        trail: Vec::new(),
+                        text,
+                    }
+                },
+            );
+        };
+
+        for _ in 0..32 {
+            gui.tick(0.0);
+            if gui.is_ready() {
+                break;
+            }
+        }
+        assert!(gui.is_ready(), "optionsmenu must finish preloading in Ruffle");
+        gui.invoke("_root", "StartSceneFromGame", &[]);
+        gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+        for _ in 0..8 {
+            gui.tick(33.0);
+            pump(&mut gui);
+        }
+
+        // Verify the renamed tab button displays "Paragon" on both normal and rollover states.
+        let down_label = gui.invoke(
+            "_root.OptionTabsGroup_mc.OnlineTab_mc.Down_mc.ButtonText_MC",
+            "GetText",
+            &[],
+        );
+        let over_label = gui.invoke(
+            "_root.OptionTabsGroup_mc.OnlineTab_mc.RollOver_mc.ButtonText_MC",
+            "GetText",
+            &[],
+        );
+        assert_eq!(
+            down_label,
+            ExternalValue::String("Paragon".to_owned()),
+            "expected OnlineTab_mc normal label to be \"Paragon\""
+        );
+        assert_eq!(
+            over_label,
+            ExternalValue::String("Paragon".to_owned()),
+            "expected OnlineTab_mc rollover label to be \"Paragon\""
+        );
+
+        // Switch to the Paragon tab (scene "Online", tab index 1) and run frames so its controls initialize.
+        gui.invoke("_root.OptionTabsGroup_mc.OnlineTab_mc", "OnButtonAction", &[]);
+        for _ in 0..12 {
+            gui.tick(33.0);
+            pump(&mut gui);
+        }
+
+        let current_tab = gui.get_variable("OptionsMenu.ms_nCurrentTab");
+        assert_eq!(current_tab, ExternalValue::Number(1.0), "Paragon tab keeps tab index 1");
+
+        // Verify no dead OnlineOptions token observers were registered when opening the Paragon tab.
+        let tokens = seen_tokens.lock().unwrap().clone();
+        assert!(
+            !tokens.iter().any(|t| t.starts_with("ClientOptions.OnlineOptions.")),
+            "dead OnlineOptions token observers must not register: {tokens:?}"
+        );
+        assert!(
+            tokens.iter().any(|t| t == "ClientOptions.ControlledCharacterTactics"),
+            "ControlledCharacterTactics token observer must register: {tokens:?}"
+        );
+
+        // Click the Gameplay -> Controlled character tactics checkbox at its stage position (85 + 20, 195 + 15)
+        // and verify it sends `ClientOptions.SetClientOptionMessage ControlledCharacterTactics 1`, then back to `0`.
+        messages.lock().unwrap().clear();
+        gui.mouse_move(105.0, 210.0);
+        gui.tick(33.0);
+        gui.mouse_button(105.0, 210.0, 0, true);
+        gui.tick(33.0);
+        gui.mouse_button(105.0, 210.0, 0, false);
+        gui.tick(33.0);
+        let toggle_on = messages.lock().unwrap().clone();
+        assert!(
+            toggle_on
+                .iter()
+                .any(|(_, args)| args == "ClientOptions.SetClientOptionMessage ControlledCharacterTactics 1"),
+            "clicking OptControlledCharacterTactics_mc must send SetClientOptionMessage 1: {toggle_on:?}"
+        );
+
+        *token_value.lock().unwrap() = "1".to_owned();
+        pump(&mut gui);
+        messages.lock().unwrap().clear();
+        gui.mouse_button(105.0, 210.0, 0, true);
+        gui.tick(33.0);
+        gui.mouse_button(105.0, 210.0, 0, false);
+        gui.tick(33.0);
+        let toggle_off = messages.lock().unwrap().clone();
+        assert!(
+            toggle_off
+                .iter()
+                .any(|(_, args)| args == "ClientOptions.SetClientOptionMessage ControlledCharacterTactics 0"),
+            "clicking OptControlledCharacterTactics_mc again must send SetClientOptionMessage 0: {toggle_off:?}"
+        );
+
+        // Click Restore Defaults (`(558, 628)`) on tab 1 and verify it sends `ClientOptions.RestoreDefaults 1`.
+        messages.lock().unwrap().clear();
+        gui.mouse_move(600.0, 645.0);
+        gui.tick(33.0);
+        gui.mouse_button(600.0, 645.0, 0, true);
+        gui.tick(33.0);
+        gui.mouse_button(600.0, 645.0, 0, false);
+        gui.tick(33.0);
+        let sent = messages.lock().unwrap().clone();
+        assert!(
+            sent.iter().any(|(_, args)| args == "ClientOptions.RestoreDefaults 1"),
+            "RestoreDefaults on Paragon tab must send group 1: {sent:?}"
+        );
     }
 }

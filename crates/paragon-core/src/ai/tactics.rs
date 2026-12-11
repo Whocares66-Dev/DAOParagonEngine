@@ -22,6 +22,7 @@
 //! which the script command and the screen both ask), [`screen`] the screen's side, [`script commands`](crate::scripting::commands::tactics) the scripts'
 //! side, [`saved`] the save's record.
 
+pub mod controlled;
 pub mod offers;
 pub mod party_tactics;
 pub mod row;

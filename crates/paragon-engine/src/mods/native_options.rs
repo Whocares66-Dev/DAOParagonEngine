@@ -86,6 +86,11 @@ pub(crate) fn sync_native_options_and_keys(
                 if !movie_name.eq_ignore_ascii_case("optionsmenu") {
                     return swf;
                 }
+                if let Some(prepared) = options_movie::prepare_paragon_tab(&swf) {
+                    swf = prepared;
+                } else {
+                    warn!("mods: could not prepare Paragon tab in optionsmenu.swf");
+                }
                 if !patch_sections.is_empty() {
                     if let Some((patched, shown)) = options_movie::add_sections(&swf, &patch_sections) {
                         let placed = shown.iter().filter(|&&ok| ok).count();
@@ -159,7 +164,7 @@ pub(crate) fn sync_native_options_and_keys(
     for group in restores {
         let tab = match group {
             0 => Some(Tab::Game),
-            1 => Some(Tab::Online),
+            1 => Some(Tab::Paragon),
             4 => Some(Tab::Video),
             _ => None,
         };
