@@ -96,6 +96,17 @@ fn mix_hdr_fog(colour: vec3<f32>, fog: vec3<f32>, kept: f32) -> vec3<f32> {
     return srgb_to_linear_extended(mix(linear_to_srgb_extended(colour), linear_to_srgb_extended(fog), fog_t));
 }
 
+// A scene's fog, a row of the shared buffer the level's families bind (render/material/scene_fog.rs): mml_vFogParams,
+// the colour with the intensity squared in w, then x one less the cap and y 1 where the scene has fog.
+struct SceneFog {
+    colour: vec4<f32>,
+    params: vec4<f32>,
+};
+
+fn apply_scene_fog(colour: vec3<f32>, to_eye: vec3<f32>, fog: SceneFog) -> vec3<f32> {
+    return apply_fog(colour, to_eye, fog.colour, fog.params);
+}
+
 fn apply_fog(colour: vec3<f32>, to_eye: vec3<f32>, fog_colour: vec4<f32>, fog_params: vec4<f32>) -> vec3<f32> {
     if (fog_params.y > 0.0) {
         let d2 = dot(to_eye, to_eye);

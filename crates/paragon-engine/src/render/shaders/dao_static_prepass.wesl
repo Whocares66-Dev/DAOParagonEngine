@@ -14,8 +14,7 @@ struct DaoStatic {
     falloff: vec4<f32>,
     misc: vec4<f32>,
     variant: vec4<f32>,
-    fog_colour: vec4<f32>,
-    fog: vec4<f32>,
+    fog_scene: vec4<u32>,
     alpha_test: vec4<f32>,
 };
 

@@ -23,7 +23,7 @@
 //
 // Not yet: the alternate decal (vfx0_alt.psh: lerp to a second texture by TEXCOORD0.w).
 
-import paragon_engine::render::shaders::dao_common::{frame_colour, mix_hdr_fog, srgb_to_linear_extended, iec_to_working_linear};
+import paragon_engine::render::shaders::dao_common::{frame_colour, apply_scene_fog, SceneFog, srgb_to_linear_extended, iec_to_working_linear};
 import bevy_pbr::prepass::utils as prepass_utils;
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip};
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -33,8 +33,9 @@ struct DaoVfx {
     user_colour: vec4<f32>,
     // Atlas columns, rows, frame count, and contact-sheet enable flag.
     contact_sheet: vec4<f32>,
-    fog_colour: vec4<f32>,    // RGB and squared fog intensity
-    // Fog floor, family (0 blend, 1 additive, 2 unfogged), volume mode, alpha test.
+    // Which scene's fog the material takes: its row of scene_fog (render/material/scene_fog.rs).
+    fog_scene: vec4<u32>,
+    // Unused x, family (0 blend, 1 additive, 2 unfogged), volume mode, alpha test.
     misc: vec4<f32>,
     // Soft-particle depth fade (_DBA): x = mml_fDepthAlphaBias (metres), y = DBA enabled flag.
     depth_alpha: vec4<f32>,
@@ -45,6 +46,7 @@ struct DaoVfx {
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var decal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var volume_texture: texture_3d<f32>;   // smpDecalVolume
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var volume_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(40) var<storage, read> scene_fog: array<SceneFog>;
 
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
@@ -57,9 +59,8 @@ struct Vertex {
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) uv: vec4<f32>,
-    @location(1) fog: f32,
-    @location(2) colour: vec4<f32>,
-    @location(3) world_pos: vec3<f32>,
+    @location(1) colour: vec4<f32>,
+    @location(2) world_pos: vec3<f32>,
 };
 
 @vertex
@@ -80,12 +81,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
         uv = vertex.uv * vec2<f32>(1.0 / columns, 1.0 / rows) + vec2<f32>(column / columns, row / rows);
     }
     out.uv = vec4<f32>(uv, vertex.frame);
-    // The fog's share kept: min(1, exp(-|P - eye|^2 * I^2)) (the listing's exp2 of the same times
-    // log2(e), its rcp of exp of the positive); the addv twins write 0, which their pixel shader
-    // doesn't read.
     let world = (world_from_local * vec4<f32>(vertex.position, 1.0)).xyz;
-    let to_eye = world - view.world_position;
-    out.fog = min(exp(-dot(to_eye, to_eye) * material.fog_colour.w), 1.0);
     out.colour = vertex.colour;
     out.world_pos = world;
     return out;
@@ -207,9 +203,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else {
         // vfx0.psh and vfx0_dba.psh: the colour times the multiplier, fogged by max(the share kept,
         // the cap's floor), its alpha times the multiplier's; drawn under the pass's blend state.
-        let kept = max(in.fog, material.misc.x);
-        let fog = material.fog_colour.rgb;
-        let rgb = mix_hdr_fog(tinted.rgb, fog, kept);
+        let rgb = apply_scene_fog(tinted.rgb, view.world_position - in.world_pos, scene_fog[material.fog_scene.x]);
         out = vec4<f32>(rgb, tinted.a);
     }
     let alpha_tested = material.misc.w > 0.5;

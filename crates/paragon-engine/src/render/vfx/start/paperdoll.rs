@@ -3,7 +3,6 @@ use super::OwnerParts;
 use super::hooks::{attach_effect_object, collect_owner_hooks, hook_bones};
 use super::spawn::spawn_effect;
 use crate::creature::model_parts::CrustHook;
-use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::EffectLibrary;
 use crate::render::vfx::materials::VfxAssets;
 use crate::render::vfx::playing::{kept_life_of, spawn_visual};
@@ -29,7 +28,6 @@ pub(crate) fn start_paperdoll_effects(
     mut commands: Commands,
     install: Res<Install>,
     definitions: Res<MaterialDefinitions>,
-    look: Res<AreaLook>,
     mut library: ResMut<EffectLibrary>,
     mut assets: VfxAssets,
     figures: Query<
@@ -61,7 +59,7 @@ pub(crate) fn start_paperdoll_effects(
         let size = library.appearance_size(&install.0, appearance);
         collect_owner_hooks(&mut owner_hooks, owner, &children, &hooks);
         for &row in &rows.0 {
-            let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, &look, row, size) else {
+            let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, row, size) else {
                 continue;
             };
             // `DuplicateAttachedEffects` (0x0079EF50, the call at 0x007B8B3F) copies only the hero's effects with

@@ -5,7 +5,6 @@ use super::hooks::{attach_effect_object, collect_owner_hooks};
 use super::spawn::spawn_effect;
 use super::{EffectPlan, PictureStart};
 use crate::creature::model_parts::CrustHook;
-use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::EffectLibrary;
 use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use crate::render::vfx::playing::{VisualEffect, end, fitted_duration, kept_life_of, spawn_visual, stop};
@@ -76,7 +75,7 @@ pub(crate) fn spawn_location_anchor(
 
 fn apply_effect_plan(
     commands: &mut Commands,
-    (install, definitions, look): (&paragon_assets::Index, &paragon_assets::Materials, &AreaLook),
+    (install, definitions): (&paragon_assets::Index, &paragon_assets::Materials),
     (library, assets): (&mut ResMut<EffectLibrary>, &mut VfxAssets),
     (objects, children, hooks, physics): (
         &Query<(), With<Draws>>,
@@ -120,8 +119,7 @@ fn apply_effect_plan(
         }
         let size = library.appearance_size(install, appearance);
         // `VfxManager::LoadAndPlace` calls `LoadFromRow` here (CALL 0x0079DBF0).
-        let Some((asset, ratio)) = library.effect_tinted(install, definitions, assets, look, row, size, look_of.tint)
-        else {
+        let Some((asset, ratio)) = library.effect_tinted(install, definitions, assets, row, size, look_of.tint) else {
             continue;
         };
         // `LoadFromRow` (0x007EA550) scales the visual by the params' scale times the owner's size ratio (FMUL at
@@ -222,7 +220,6 @@ pub(crate) fn start_effects(
     mut commands: Commands,
     install: Res<Install>,
     definitions: Res<MaterialDefinitions>,
-    look: Res<AreaLook>,
     mut library: ResMut<EffectLibrary>,
     mut assets: VfxAssets,
     objects: Query<(), With<Draws>>,
@@ -245,7 +242,7 @@ pub(crate) fn start_effects(
         .map(|(owner, room)| (owner, room.model.as_str(), Some(room)))
         .chain(models.iter().map(|(owner, model)| (owner, model.0.as_str(), None)));
     for (owner, model, room) in model_effects {
-        let Some(asset) = library.model_effect(&install.0, &definitions.0, &mut assets, &look, model) else {
+        let Some(asset) = library.model_effect(&install.0, &definitions.0, &mut assets, model) else {
             continue;
         };
         if room.is_some() && !asset.effect.items.iter().any(|i| i.emitter.is_some()) {
@@ -292,7 +289,7 @@ pub(crate) fn start_effects(
     }
     // The rows the engine places on an object itself (a projectile's crust effect).
     for (owner, placed) in &placed_rows {
-        let Some((asset, ratio)) = library.effect(&install.0, &definitions.0, &mut assets, &look, placed.0, 0.0) else {
+        let Some((asset, ratio)) = library.effect(&install.0, &definitions.0, &mut assets, placed.0, 0.0) else {
             continue;
         };
         owner_hooks.clear();
@@ -333,7 +330,7 @@ pub(crate) fn start_effects(
     if let Some(plan) = plan {
         apply_effect_plan(
             &mut commands,
-            (&install.0, &definitions.0, &look),
+            (&install.0, &definitions.0),
             (&mut library, &mut assets),
             (&objects, &children, &hooks, &physics),
             &mut playing,

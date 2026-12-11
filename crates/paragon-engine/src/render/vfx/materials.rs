@@ -1,8 +1,7 @@
 //! The effects' materials: an emitter's material made from its VFX material object (a sprite family's, the
-//! distortion's, a mesh emitter's), an effect model's mesh materials, the pictures they bind, and the fog the area
-//! gives them.
+//! distortion's, a mesh emitter's), an effect model's mesh materials, and the pictures they bind. Their fog is read
+//! from the shared [`SCENE_FOG`](crate::render::material::scene_fog::SCENE_FOG) buffer.
 
-mod fog;
 mod mao;
 mod mesh;
 mod sprite;
@@ -17,8 +16,6 @@ use crate::render::material::{
     effects::{DaoVfx, DaoVfxMesh},
 };
 use bevy::prelude::*;
-
-pub(crate) use fog::fog_to_materials;
 
 /// An emitter's material: a sprite family's, or the distortion's.
 #[derive(Clone, Debug)]

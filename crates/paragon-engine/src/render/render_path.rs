@@ -31,6 +31,7 @@ impl Plugin for RenderPathPlugin {
             .init_resource::<FogOverride>()
             .init_resource::<AreaLayout>()
             .init_resource::<SkyRedraw>()
+            .init_resource::<crate::render::material::scene_fog::SceneFogs>()
             .add_message::<SetFogOverride>()
             // The area's ambient light is given by the vanilla shader itself, so Bevy's own is only for the stand-in
             // materials.
@@ -225,75 +226,47 @@ fn atmosphere_sets(
     Some(interface.atmosphere_of(area).to_vec())
 }
 
-/// Takes the fog in force to the materials that were made with the area's (`UpdateSky` applies it to the atmosphere
-/// every frame; the materials here carry it as their constants, set as they are made, so a change is written to them):
-/// when a cutscene gives or ends an override, or a new area's look comes. The static, terrain, vista and tree materials
-/// take it whole (mml_vFogParams: colour and the intensity squared, one less the cap, the flag), the sky dome's its
-/// colour, cap and zenith, a character's only where it was made fogged (a portrait's scene has none: portrait.rs), the
-/// VFX materials' as `fog_to_materials` has them. Materials made while an override stands have the area's own until the
-/// next change.
+/// Takes the fog in force to what draws with it (`UpdateSky` 0x00538FA0 applies the live atmosphere every frame, and
+/// `Graphics::SetFogOverride` 0x005389B0 a cutscene's over it): the level's row of the scenes' fog
+/// ([`SceneFogs`](crate::render::material::scene_fog::SceneFogs)), which the level's static, terrain, vista, tree,
+/// character, water and VFX materials read, so none of them is touched (#597: a script animating the atmosphere or
+/// tactical zoom fog scaling had every one of them modified each tick); and, when a cutscene gives or ends an
+/// override, or the area's look comes or is made again ([`SkyRedraw`]), the sky dome's colour, cap and zenith.
 fn update_sky(
     mut asked: MessageReader<SetFogOverride>,
     mut over: ResMut<FogOverride>,
     look: Res<AreaLook>,
     split_blend: Option<Res<crate::camera::projection::SplitBlend>>,
-    mut last_tactical_scale: Local<Option<f32>>,
     mut redraw: ResMut<SkyRedraw>,
-    mut statics: ResMut<Assets<DaoStatic>>,
-    mut terrains: ResMut<Assets<DaoTerrain>>,
-    mut vistas: ResMut<Assets<DaoVista>>,
-    mut trees: ResMut<Assets<DaoTree>>,
-    mut characters: ResMut<Assets<DaoCharacter>>,
+    mut fogs: ResMut<crate::render::material::scene_fog::SceneFogs>,
     mut skies: ResMut<Assets<DaoSky>>,
 ) {
     let blend = split_blend.map_or(0.0, |b| b.0);
-    let tactical_scale = look.tactical_fog_scale(blend);
-    // A new area's look matters only while an override stands (the materials are made with the area's own otherwise),
-    // or when the tactical multiplier scales the area's fog away from 1.0.
-    let mut changed = look.is_changed() && (over.0.is_some() || (tactical_scale - 1.0).abs() > f32::EPSILON);
+    // A new area's look matters only while an override stands (the sky dome is made with the area's own otherwise).
+    let mut changed = look.is_changed() && over.0.is_some();
     // A script changed the area's live atmosphere: the fog in force is written whether or not an override stands.
     if redraw.0 {
         redraw.0 = false;
         changed = true;
     }
-    if over.0.is_none() && last_tactical_scale.is_some_and(|prev| prev.to_bits() != tactical_scale.to_bits()) {
-        changed = true;
-    }
-    *last_tactical_scale = Some(tactical_scale);
     for SetFogOverride(record) in asked.read() {
         if over.0 != *record {
             over.0 = *record;
             changed = true;
         }
     }
+    let fog = look.fog_for_blend(&over, blend);
+    // The scene's row, marked changed only where it changes: no work in a still atmosphere, and no material handles
+    // are dirtied on animated skies or tactical camera zoom.
+    if fogs
+        .bypass_change_detection()
+        .set(crate::render::material::scene_fog::FogScene::Level, fog)
+    {
+        fogs.set_changed();
+    }
     if !changed {
         return;
     }
-    let fog = look.fog_for_blend(&over, blend);
-    // The constants the level's shaders take (the spawn's own: level.rs, `self.look.fog`): the colour and the intensity
-    // squared, one less the cap, the flag; none: the made-without default.
-    let (colour, cap_less, flag) = match fog {
-        Some((colour, intensity, cap)) => (colour.extend(intensity * intensity), 1.0 - cap, 1.0),
-        None => (Vec4::ZERO, 0.0, 0.0),
-    };
-    macro_rules! level_fog {
-        ($assets:expr, $only_fogged:expr) => {
-            for (_, m) in $assets.iter_mut() {
-                if !$only_fogged || m.params.fog.y > 0.0 {
-                    m.params.fog_colour = colour;
-                    m.params.fog.x = cap_less;
-                    m.params.fog.y = flag;
-                }
-            }
-        };
-    }
-    level_fog!(statics, false);
-    level_fog!(terrains, false);
-    level_fog!(vistas, false);
-    level_fog!(trees, false);
-    // A character's only where it was made fogged: a portrait's scene has none (portrait.rs), and a material made in a
-    // level without fog is not told from it.
-    level_fog!(characters, true);
     // The sky dome: its colour (alpha 1), one less the cap and the zenith in radians (`sky_params`).
     if let Some((colour, _, cap)) = fog {
         let zenith = over
@@ -664,8 +637,8 @@ mod tests {
         assert_eq!(look.fog_now(&FogOverride(None)), area);
     }
 
-    /// An app with the area's fog and the atmosphere's override as the render path keeps them, no device: the asset
-    /// stores `update_sky` writes to are plain, empty resources.
+    /// An app with the area's fog and the atmosphere's override as the render path keeps them, no device: the scenes'
+    /// fog and the sky domes `update_sky` writes to are plain resources.
     fn atmosphere() -> App {
         let mut app = App::new();
         app.insert_resource(AreaLook {
@@ -675,11 +648,7 @@ mod tests {
         .init_resource::<FogOverride>()
         .init_resource::<SkyRedraw>()
         .add_message::<SetFogOverride>()
-        .insert_resource(Assets::<DaoStatic>::default())
-        .insert_resource(Assets::<DaoTerrain>::default())
-        .insert_resource(Assets::<DaoVista>::default())
-        .insert_resource(Assets::<DaoTree>::default())
-        .insert_resource(Assets::<DaoCharacter>::default())
+        .init_resource::<crate::render::material::scene_fog::SceneFogs>()
         .insert_resource(Assets::<DaoSky>::default())
         .add_systems(Update, update_sky);
         app
@@ -774,6 +743,301 @@ mod tests {
         ask(&mut app, Some(next));
         assert_eq!(app.world().resource::<FogOverride>().0, Some(next));
         assert_eq!(fog_in_force(&app), Some((Vec3::ONE, 3.0, 0.2)));
+    }
+
+    /// The level's row of the scenes' fog.
+    fn level_row(app: &App) -> crate::render::material::scene_fog::SceneFogRow {
+        app.world()
+            .resource::<crate::render::material::scene_fog::SceneFogs>()
+            .row(crate::render::material::scene_fog::FogScene::Level)
+    }
+
+    /// The fog in force shall be the level scene's row, which every level material reads, from the first frame, under
+    /// an override, once it is cleared, on a scripted atmosphere redraw, and across tactical zoom blends; and a still
+    /// atmosphere shall leave the row unchanged, so nothing is written to the GPU or prepared again (#597: the fog
+    /// lived in every material's uniform, and an atmosphere a script animates had them all modified each tick).
+    /// [`UpdateSky` 0x00538FA0 applies the live atmosphere every frame; `Graphics::SetFogOverride` 0x005389B0]
+    #[test]
+    fn the_fog_in_force_is_the_level_scenes_row_written_only_on_a_change() {
+        use crate::camera::projection::SplitBlend;
+        use crate::render::material::scene_fog::{SceneFogRow, SceneFogs};
+        #[derive(Resource, Default)]
+        struct Changes(u32);
+
+        let mut app = atmosphere();
+        app.init_resource::<Changes>()
+            .add_systems(PostUpdate, |fogs: Res<SceneFogs>, mut count: ResMut<Changes>| {
+                if fogs.is_changed() {
+                    count.0 += 1;
+                }
+            });
+        app.world_mut().resource_mut::<AreaLook>().fog_tactical_multiplier = Some(0.5);
+        app.insert_resource(SplitBlend(0.0));
+        app.update();
+        assert_eq!(level_row(&app), SceneFogRow::of(fog_in_force(&app)));
+        assert_eq!(level_row(&app).params.y, 1.0, "the area has fog");
+        assert_eq!(app.world().resource::<Changes>().0, 1);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Changes>().0,
+            1,
+            "a still atmosphere leaves the row as it is"
+        );
+        // Tactical zoom scales fog intensity directly into the shared scene row.
+        app.world_mut().resource_mut::<SplitBlend>().0 = 1.0;
+        app.update();
+        assert_eq!(app.world().resource::<Changes>().0, 2);
+        assert_eq!(
+            level_row(&app),
+            SceneFogRow::of(Some((Vec3::X, AREA_INTENSITY * 0.5, AREA_CAP)))
+        );
+        app.update();
+        assert_eq!(
+            app.world().resource::<Changes>().0,
+            2,
+            "holding tactical zoom leaves the row unchanged"
+        );
+        app.world_mut().resource_mut::<SplitBlend>().0 = 0.0;
+        app.update();
+        assert_eq!(app.world().resource::<Changes>().0, 3);
+        assert_eq!(
+            level_row(&app),
+            SceneFogRow::of(Some((Vec3::X, AREA_INTENSITY, AREA_CAP)))
+        );
+        ask(&mut app, Some(record()));
+        assert_eq!(app.world().resource::<Changes>().0, 4);
+        assert_eq!(
+            level_row(&app),
+            SceneFogRow::of(Some((Vec3::Y, RECORD_INTENSITY, RECORD_CAP)))
+        );
+        ask(&mut app, None);
+        assert_eq!(app.world().resource::<Changes>().0, 5);
+        assert_eq!(
+            level_row(&app),
+            SceneFogRow::of(Some((Vec3::X, AREA_INTENSITY, AREA_CAP)))
+        );
+        // A script's set made the area's look again with a new fog (`script_atmosphere`).
+        app.world_mut().resource_mut::<AreaLook>().fog = Some((Vec3::Z, AREA_INTENSITY * 2.0, AREA_CAP));
+        app.world_mut().resource_mut::<SkyRedraw>().0 = true;
+        app.update();
+        assert_eq!(app.world().resource::<Changes>().0, 6);
+        assert_eq!(
+            level_row(&app),
+            SceneFogRow::of(Some((Vec3::Z, AREA_INTENSITY * 2.0, AREA_CAP)))
+        );
+    }
+
+    /// Animated sky ticks (Ostagar night lightning) and tactical camera zoom blends write only the shared `SceneFogs`
+    /// row and emit zero `AssetEvent::Modified` events across every world and VFX material store (#597).
+    #[test]
+    fn animated_fog_and_tactical_zoom_dirty_no_level_materials() {
+        use crate::camera::projection::SplitBlend;
+        use crate::render::material::effects::{DaoVfx, DaoVfxMesh, DaoVfxMeshParams, DaoVfxParams};
+        use crate::render::material::scene_fog::{FogScene, SceneFogRow, SceneFogs};
+        use crate::render::state::Draw;
+        use bevy::asset::{AssetEvent, AssetPlugin};
+        use bevy::ecs::message::Messages;
+
+        let mut app = App::new();
+        app.add_plugins(AssetPlugin::default())
+            .init_asset::<DaoStatic>()
+            .init_asset::<DaoCharacter>()
+            .init_asset::<DaoTerrain>()
+            .init_asset::<DaoVista>()
+            .init_asset::<DaoTree>()
+            .init_asset::<DaoWater>()
+            .init_asset::<DaoFlowingWater>()
+            .init_asset::<DaoVfx>()
+            .init_asset::<DaoVfxMesh>()
+            .init_asset::<DaoSky>()
+            .insert_resource(AreaLook {
+                fog: Some((Vec3::X, AREA_INTENSITY, AREA_CAP)),
+                fog_tactical_multiplier: Some(0.5),
+                ..Default::default()
+            })
+            .insert_resource(SplitBlend(0.0))
+            .init_resource::<FogOverride>()
+            .init_resource::<SkyRedraw>()
+            .init_resource::<SceneFogs>()
+            .add_message::<SetFogOverride>()
+            .add_systems(Update, update_sky);
+
+        let level_fog = FogScene::Level.uniform();
+        let _static_h = app.world_mut().resource_mut::<Assets<DaoStatic>>().add(DaoStatic {
+            origin: None,
+            params: crate::render::material::static_mesh::DaoStaticParams {
+                fog_scene: level_fog,
+                ..default()
+            },
+            instances: default(),
+            decal: default(),
+            lightmap: default(),
+            normal_map: default(),
+            specular_mask: default(),
+            emissive_mask: default(),
+            reflection: default(),
+            relief_map: default(),
+            state: Draw::opaque(),
+            order: 0.0,
+            orders: default(),
+        });
+        let _char_h = app
+            .world_mut()
+            .resource_mut::<Assets<DaoCharacter>>()
+            .add(DaoCharacter {
+                origin: None,
+                params: crate::render::material::character::DaoCharacterParams {
+                    fog_scene: level_fog,
+                    ..default()
+                },
+                decal: default(),
+                tint_mask: default(),
+                normal_map: default(),
+                specular_mask: default(),
+                noise: default(),
+                reflection: default(),
+                emissive: default(),
+                emotions_mask0: default(),
+                emotions_mask1: default(),
+                emotions_normal: default(),
+                age_normal: default(),
+                brow_stubble: default(),
+                brow_stubble_normal: default(),
+                gore: default(),
+                remote_decal: default(),
+                state: Draw::opaque(),
+                order: 0.0,
+                orders: default(),
+                after_opaque: false,
+            });
+        let _terrain_h = app.world_mut().resource_mut::<Assets<DaoTerrain>>().add(DaoTerrain {
+            params: crate::render::material::terrain::DaoTerrainParams {
+                fog_scene: level_fog,
+                ..default()
+            },
+            palette: default(),
+            lightmap: default(),
+            mask_v: default(),
+            mask_a: default(),
+            mask_a2: default(),
+            normal_palette: default(),
+            reflection: default(),
+            state: Draw::opaque(),
+        });
+        let _vista_h = app.world_mut().resource_mut::<Assets<DaoVista>>().add(DaoVista {
+            params: crate::render::material::terrain::DaoVistaParams {
+                fog_scene: level_fog,
+                ..default()
+            },
+            diffuse: default(),
+            lightmap: default(),
+            state: Draw::opaque(),
+        });
+        let _tree_h = app.world_mut().resource_mut::<Assets<DaoTree>>().add(DaoTree {
+            params: crate::render::material::tree::DaoTreeParams {
+                fog_scene: level_fog,
+                ..default()
+            },
+            ..default()
+        });
+        let _water_h = app.world_mut().resource_mut::<Assets<DaoWater>>().add(DaoWater {
+            params: crate::render::material::water::DaoWaterParams {
+                fog_scene: level_fog,
+                ..default()
+            },
+            normal_map: default(),
+            reflection: default(),
+            order: 0.0,
+            state: Draw::opaque(),
+        });
+        let _flow_h = app
+            .world_mut()
+            .resource_mut::<Assets<DaoFlowingWater>>()
+            .add(DaoFlowingWater {
+                params: crate::render::material::water::DaoFlowingWaterParams {
+                    fog_scene: level_fog,
+                    ..default()
+                },
+                normal_map: default(),
+                reflection: default(),
+                decal: default(),
+                water_mask: default(),
+                order: 0.0,
+                state: Draw::opaque(),
+            });
+        let _vfx_h = app.world_mut().resource_mut::<Assets<DaoVfx>>().add(DaoVfx {
+            params: DaoVfxParams {
+                fog_scene: level_fog,
+                ..default()
+            },
+            decal: default(),
+            volume: default(),
+            state: Draw::opaque(),
+        });
+        let _vfx_mesh_h = app.world_mut().resource_mut::<Assets<DaoVfxMesh>>().add(DaoVfxMesh {
+            params: DaoVfxMeshParams {
+                user_colour: Vec4::ONE,
+                external_colour: Vec4::ONE,
+                fog_scene: level_fog,
+                misc: Vec4::ZERO,
+                family: Vec4::ZERO,
+            },
+            decal: default(),
+            state: Draw::opaque(),
+        });
+
+        app.update();
+        macro_rules! clear_events {
+            ($($ty:ty),+) => {
+                $(app.world_mut().resource_mut::<Messages<AssetEvent<$ty>>>().clear();)+
+            };
+        }
+        clear_events!(
+            DaoStatic,
+            DaoCharacter,
+            DaoTerrain,
+            DaoVista,
+            DaoTree,
+            DaoWater,
+            DaoFlowingWater,
+            DaoVfx,
+            DaoVfxMesh
+        );
+
+        // Simulate an animated lightning tick + tactical zoom shift.
+        app.world_mut().resource_mut::<AreaLook>().fog = Some((Vec3::Z, AREA_INTENSITY * 1.5, AREA_CAP));
+        app.world_mut().resource_mut::<SkyRedraw>().0 = true;
+        app.world_mut().resource_mut::<SplitBlend>().0 = 1.0;
+        app.update();
+
+        assert_eq!(
+            level_row(&app),
+            SceneFogRow::of(Some((Vec3::Z, AREA_INTENSITY * 1.5 * 0.5, AREA_CAP)))
+        );
+        macro_rules! assert_no_modified {
+            ($($ty:ty),+) => {
+                $(
+                    let modified = app
+                        .world()
+                        .resource::<Messages<AssetEvent<$ty>>>()
+                        .iter_current_update_messages()
+                        .filter(|e| matches!(e, AssetEvent::Modified { .. }))
+                        .count();
+                    assert_eq!(modified, 0, "{} must not be modified on fog updates", stringify!($ty));
+                )+
+            };
+        }
+        assert_no_modified!(
+            DaoStatic,
+            DaoCharacter,
+            DaoTerrain,
+            DaoVista,
+            DaoTree,
+            DaoWater,
+            DaoFlowingWater,
+            DaoVfx,
+            DaoVfxMesh
+        );
     }
 
     /// Meshes spawned late in `Update` (e.g. `redraw_hero` inside `CutsceneDressSet`) must receive `MeshMaterial3d`

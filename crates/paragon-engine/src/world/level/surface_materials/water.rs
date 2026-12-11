@@ -37,8 +37,8 @@ impl Loader<'_> {
         if let Some(sun) = self.look.sun {
             (params.sun_direction, params.sun_color) = water_sun_uniforms(sun);
         }
-        if let Some((colour, _, _)) = self.look.fog {
-            params.fog_colour = colour.extend(1.0);
+        if self.look.fog.is_some() {
+            params.fog_scene = crate::render::material::scene_fog::FogScene::Level.uniform();
             params.water_fog = self.look.water_fog;
         }
         let normal_map = object
@@ -88,8 +88,8 @@ impl Loader<'_> {
         if let Some(sun) = self.look.sun {
             (params.sun_direction, params.sun_color) = water_sun_uniforms(sun);
         }
-        if let Some((colour, _, _)) = self.look.fog {
-            params.fog_colour = colour.extend(1.0);
+        if self.look.fog.is_some() {
+            params.fog_scene = crate::render::material::scene_fog::FogScene::Level.uniform();
             params.water_fog = self.look.water_fog;
         }
         let normal_map = object

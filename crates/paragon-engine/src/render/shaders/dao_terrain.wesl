@@ -42,7 +42,7 @@
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of
 // field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief, lamp_falloff, blinn_phong_light};
+import paragon_engine::render::shaders::dao_common::{game_axes, apply_scene_fog, SceneFog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief, lamp_falloff, blinn_phong_light};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
 import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_to_light};
@@ -65,14 +65,14 @@ struct DaoTerrain {
     palette_dimensions: vec4<f32>,    // c28: a cell's width and height, the columns and rows
     palette_parameters: vec4<f32>,    // c29: the border's width and height, the inside's width and height
     uv_scale: array<vec4<f32>, 2>,    // c23, c24: mml_mUVScaleValues' first two rows, the eight layers'
-    fog_colour: vec4<f32>,            // c21, mml_vFogParams[0]: rgb, w the intensity squared
-    fog: vec4<f32>,                   // c22.x one less the cap; y 1 where the level has fog
+    fog_scene: vec4<u32>, // which scene's fog the material takes: its row of scene_fog (render/material/scene_fog.rs)
     specular: array<vec4<f32>, 8>,    // c9 to c16, mml_vSpecularColor: the eight layers' colour, w the power
     // x: which shader: 0 Terrain1.psh, 1 Terrain3.psh, 2 SM2_Terrain3.psh
     model: vec4<f32>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoTerrain;
+@group(constants::MATERIAL_BIND_GROUP) @binding(40) var<storage, read> scene_fog: array<SceneFog>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var palette_texture: texture_2d<f32>;   // s0, smpDecal
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var palette_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var lightmap_texture: texture_2d<f32>;  // s1
@@ -259,7 +259,7 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
         lit_authored = lm_srgb * (1.0 - 0.15 * extra_darken) + sun * combined_shadow + dynamic_diffuse;
     }
     var colour = srgb_to_linear_extended(lit_authored) * albedo;
-    colour = apply_fog(colour, view.world_position - p, material.fog_colour, material.fog);
+    colour = apply_scene_fog(colour, view.world_position - p, scene_fog[material.fog_scene.x]);
     return vec4<f32>(colour, 1.0);
 }
 
@@ -367,6 +367,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let specular = specular_in * (s.rgb * albedo.a) * fade;
     colour += specular;
 
-    colour = apply_fog(colour, view.world_position - p, material.fog_colour, material.fog);
+    colour = apply_scene_fog(colour, view.world_position - p, scene_fog[material.fog_scene.x]);
     return vec4<f32>(colour, 1.0);
 }

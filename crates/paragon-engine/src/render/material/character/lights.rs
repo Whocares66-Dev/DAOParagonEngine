@@ -374,7 +374,8 @@ mod light_tests {
         assert_eq!(read_slice(buffers, 0), [0, 0, 0, 0]);
         assert_eq!(size_of::<CharacterLightData>(), 32);
         assert_eq!(std::mem::offset_of!(CharacterLightData, color), 16);
-        assert_eq!(DaoCharacterUniform::min_size().get(), 848);
+        // The fog is the scenes' table's (scene_fog.rs): the uniform holds only its row, one uvec4 where two vec4s were.
+        assert_eq!(DaoCharacterUniform::min_size().get(), 832);
 
         let inputs: Vec<_> = (0..128)
             .map(|i| PointLight {

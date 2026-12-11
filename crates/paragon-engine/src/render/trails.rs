@@ -9,7 +9,6 @@
 //!   distortion volume into `DistortionMask` via [`crate::render::distortion_mask::DistortionDraw`]).
 
 use crate::render::dynamic_mesh::{VertexWrite, VertexWrites};
-use crate::render::render_path::AreaLook;
 use crate::render::vfx::{EffectLibrary, VfxAssets};
 use crate::scripting::Draws;
 use crate::vector::ToCore;
@@ -145,7 +144,6 @@ fn update_trails(
     animation: Res<Time<crate::frame::Animation>>,
     install: Res<Install>,
     definitions: Res<MaterialDefinitions>,
-    look: Res<AreaLook>,
     mut library: ResMut<EffectLibrary>,
     mut assets: VfxAssets,
     mut writes: ResMut<VertexWrites>,
@@ -193,8 +191,7 @@ fn update_trails(
         );
         let ribbon_aabb = bevy::camera::primitives::Aabb::from_min_max(min, max);
         if trail.drawn.is_none() {
-            let Some(materials) =
-                library.trail_material(&install.0, &definitions.0, &mut assets, &look, &trail.material)
+            let Some(materials) = library.trail_material(&install.0, &definitions.0, &mut assets, &trail.material)
             else {
                 trail.clear();
                 continue;

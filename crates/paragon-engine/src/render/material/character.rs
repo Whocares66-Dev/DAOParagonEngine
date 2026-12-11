@@ -83,8 +83,8 @@ character_params! {
     irradiance: [Vec4; 12],
     /// mml_vTintMaskColours: the opacities, then a diffuse and a specular colour per mask channel.
     tint_mask: [Vec4; 10],
-    fog_colour: Vec4,
-    fog: Vec4,
+    /// Which scene's fog the material takes ([`FogScene::uniform`](crate::render::material::scene_fog::FogScene::uniform)): x its row of the shared [`SCENE_FOG`](crate::render::material::scene_fog::SCENE_FOG).
+    fog_scene: UVec4,
     /// mml_vHairParameters (variant 3): x the white highlight's strength, y and z the two
     /// highlights' exponents (the first's times 8), w the noise texture's scale.
     hair: Vec4,
@@ -145,8 +145,7 @@ impl Default for DaoCharacterParams {
             variant: Vec4::ZERO,
             irradiance: [Vec4::ZERO; 12],
             tint_mask,
-            fog_colour: Vec4::ZERO,
-            fog: Vec4::ZERO,
+            fog_scene: crate::render::material::scene_fog::FogScene::None.uniform(),
             hair: Vec4::new(1.0, 1.0, 1.0, 1.0),
             dynamic_light: [Vec4::ZERO; 2],
             head: Vec4::ZERO,
@@ -212,6 +211,8 @@ macro_rules! character_material {
             lights: Handle<ShaderBuffer>,
             #[storage(32, read_only, visibility(fragment))]
             light_slices: Handle<ShaderBuffer>,
+            #[storage(40, read_only, visibility(fragment))]
+            scene_fog: Handle<ShaderBuffer>,
         }
 
         #[derive(AsBindGroup)]
@@ -223,6 +224,8 @@ macro_rules! character_material {
             lights: Handle<ShaderBuffer>,
             #[storage(32, read_only, visibility(fragment))]
             light_slices: Handle<ShaderBuffer>,
+            #[storage(40, read_only, visibility(fragment))]
+            scene_fog: Handle<ShaderBuffer>,
         }
 
         impl AsBindGroup for DaoCharacter {
@@ -250,6 +253,7 @@ macro_rules! character_material {
                     $($field: CharacterTexture(&self.$field),)+
                     lights: CHARACTER_LIGHTS,
                     light_slices: CHARACTER_LIGHT_SLICES,
+                    scene_fog: crate::render::material::scene_fog::SCENE_FOG,
                 }
                 .build_bind_group(layout, render_device, param, force_no_bindless, output)
             }

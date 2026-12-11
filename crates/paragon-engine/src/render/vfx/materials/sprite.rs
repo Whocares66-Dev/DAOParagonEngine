@@ -2,15 +2,14 @@
 
 use super::{
     VfxAssets, VfxMaterial,
-    fog::fog_into,
     mao::{LoadedMao, load_mao_pass, load_mao_pass_at},
     rgba_in_frame_space, set_variation_tint,
 };
 use crate::render::material::{
     distortion::{DaoDistortion, DaoDistortionParams, DistortionKind},
     effects::{DaoVfx, DaoVfxParams},
+    scene_fog::FogScene,
 };
-use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::EffectLibrary;
 use bevy::prelude::*;
 use paragon_assets::Emitter;
@@ -110,20 +109,18 @@ impl EffectLibrary {
         install: &paragon_assets::Index,
         definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
-        look: &AreaLook,
         emitter: &Emitter,
         mesh_emitter: bool,
         contact_sheet: Option<[f32; 4]>,
         tint: Option<Vec4>,
     ) -> Option<VfxMaterial> {
         if mesh_emitter {
-            return self.mesh_particle(install, definitions, assets, look, emitter);
+            return self.mesh_particle(install, definitions, assets, emitter);
         }
         self.material_object(
             install,
             definitions,
             assets,
-            look,
             &emitter.material,
             contact_sheet.map(|[columns, rows, frames, _]| Vec3::new(columns, rows, frames)),
             tint,
@@ -167,14 +164,12 @@ impl EffectLibrary {
         install: &paragon_assets::Index,
         definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
-        look: &AreaLook,
         object: &str,
     ) -> Option<TrailMaterials> {
-        let sprite =
-            match self.material_object(install, definitions, assets, look, object, Some(Vec3::ONE), None, false)? {
-                VfxMaterial::Sprite(handle) => handle,
-                VfxMaterial::Distortion(_) | VfxMaterial::Mesh(..) => return None,
-            };
+        let sprite = match self.material_object(install, definitions, assets, object, Some(Vec3::ONE), None, false)? {
+            VfxMaterial::Sprite(handle) => handle,
+            VfxMaterial::Distortion(_) | VfxMaterial::Mesh(..) => return None,
+        };
         let distortion = self.trail_distortion(install, definitions, assets, object);
         Some(TrailMaterials { sprite, distortion })
     }
@@ -226,7 +221,6 @@ impl EffectLibrary {
         install: &paragon_assets::Index,
         definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
-        look: &AreaLook,
         object: &str,
         sheet: Option<Vec3>,
         tint: Option<Vec4>,
@@ -301,9 +295,10 @@ impl EffectLibrary {
             } else {
                 1.0
             };
-            let mut params = DaoVfxParams {
+            let params = DaoVfxParams {
                 user_colour,
                 contact_sheet: sheet.extend(if sheet_shader { 1.0 } else { 0.0 }),
+                fog_scene: FogScene::Level.uniform(),
                 misc: Vec4::new(
                     0.0,
                     shader.family.shader_code(),
@@ -317,9 +312,7 @@ impl EffectLibrary {
                     0.0,
                     0.0,
                 ),
-                ..default()
             };
-            fog_into(&mut params, look);
             Ok(VfxMaterial::Sprite(assets.materials.add(DaoVfx {
                 params,
                 decal,

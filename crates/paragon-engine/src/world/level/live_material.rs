@@ -178,13 +178,13 @@ impl Replacements {
                     })
                 });
             }
-            (Vanilla::Terrain(a), Vanilla::Terrain(b)) => copy!(loader.terrains, a, b, params.fog, params.fog_colour),
+            (Vanilla::Terrain(a), Vanilla::Terrain(b)) => copy!(loader.terrains, a, b, params.fog_scene),
             (Vanilla::Sky(a), Vanilla::Sky(b)) => copy!(loader.skies, a, b, params),
             (Vanilla::Clouds(a), Vanilla::Clouds(b)) => copy!(loader.clouds, a, b, params.sky, params.cloud),
             (Vanilla::Water(a), Vanilla::Water(b)) => copy!(loader.waters, a, b),
             (Vanilla::FlowingWater(a), Vanilla::FlowingWater(b)) => copy!(loader.flows, a, b),
             (Vanilla::Lava(a), Vanilla::Lava(b)) => copy!(loader.lavas, a, b),
-            (Vanilla::Vista(a), Vanilla::Vista(b)) => copy!(loader.vistas, a, b, params.fog, params.fog_colour),
+            (Vanilla::Vista(a), Vanilla::Vista(b)) => copy!(loader.vistas, a, b, params.fog_scene),
             (Vanilla::Distortion(a), Vanilla::Distortion(b)) => copy!(loader.distortions, a, b),
             (Vanilla::Standard(a), Vanilla::Standard(b)) => copy!(loader.standard, a, b),
             _ => unreachable!("material family checked by caller"),

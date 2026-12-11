@@ -25,16 +25,6 @@ pub(super) fn sun_uniforms(sun: Option<(Vec3, Vec3)>) -> Option<(Vec4, Vec4)> {
     })
 }
 
-/// The area fog, already in the frame's working space, as material uniforms: its colour with the squared intensity in w, and (1 - cap, 1, 0, 0).
-pub(super) fn fog_uniforms(fog: Option<(Vec3, f32, f32)>) -> Option<(Vec4, Vec4)> {
-    fog.map(|(colour, intensity, cap)| {
-        (
-            colour.extend(intensity * intensity),
-            Vec4::new(1.0 - cap, 1.0, 0.0, 0.0),
-        )
-    })
-}
-
 /// Reads groups of four floats, replacing invalid or non-finite tokens (e.g. `-1.#QNAN0` in shipped
 /// terrain `.mao` arrays) with `0.0` in-place so subsequent elements keep their slot indices.
 fn parameter_vectors<const N: usize>(object: &MaterialObject, name: &str) -> [Vec4; N] {

@@ -1,6 +1,7 @@
 //! The SpeedTree materials: [`DaoTree`], its uniform block, its parts and vertex attributes.
 
 use crate::render::frame_space::srgb_to_linear_rgb;
+use crate::render::material::scene_fog::{FogScene, SCENE_FOG};
 use crate::render::material::static_mesh::DYNAMIC_LIGHTS;
 use bevy::ecs::system::SystemParamItem;
 use bevy::prelude::*;
@@ -21,8 +22,8 @@ pub struct DaoTreeParams {
     pub sun_direction: Vec4,
     /// g_vLightDiffuse.
     pub sun_color: Vec4,
-    pub fog_colour: Vec4,
-    pub fog: Vec4,
+    /// Which scene's fog the material takes ([`FogScene::uniform`](crate::render::material::scene_fog::FogScene::uniform)): x its row of the shared [`SCENE_FOG`](crate::render::material::scene_fog::SCENE_FOG).
+    pub fog_scene: UVec4,
     /// x the part, as [`TreePart`]; y above 0 where the part is cut by the alpha test (its reference is each
     /// instance's, by its MeshTag: trees.rs's tree_levels); w g_fAlphaMultiplier, 1 but for a cut-away tree's
     /// parts while the roofs fade.
@@ -87,8 +88,7 @@ impl Default for DaoTreeParams {
             color_multiplier: Vec4::ONE,
             sun_direction: Vec4::ZERO,
             sun_color: Vec4::ZERO,
-            fog_colour: Vec4::ZERO,
-            fog: Vec4::ZERO,
+            fog_scene: FogScene::None.uniform(),
             variant: Vec4::new(0.0, 0.0, 0.0, 1.0),
             receives_sun_shadow: 1,
             billboard_size: Vec4::ZERO,
@@ -136,6 +136,8 @@ pub struct DaoTreeBindings {
     wind: Handle<Image>,
     #[storage(17, read_only, visibility(fragment))]
     dynamic_lights: Handle<ShaderBuffer>,
+    #[storage(40, read_only, visibility(fragment))]
+    scene_fog: Handle<ShaderBuffer>,
 }
 
 impl AsBindGroup for DaoTree {
@@ -164,6 +166,7 @@ impl AsBindGroup for DaoTree {
             normal_map: self.normal_map.clone(),
             wind: self.wind.clone(),
             dynamic_lights: DYNAMIC_LIGHTS,
+            scene_fog: SCENE_FOG,
         }
         .build_bind_group(layout, render_device, param, force_no_bindless, output)
     }
@@ -316,6 +319,7 @@ impl From<&DaoTree> for DaoTreeKey {
 mod tests {
     use super::{DaoTree, DaoTreeKey, DaoTreeParams, TreePart};
     use crate::render::frame_space::srgb_to_linear_rgb;
+    use crate::render::material::scene_fog::FogScene;
     use bevy::prelude::*;
 
     #[test]
@@ -326,7 +330,7 @@ mod tests {
             params: DaoTreeParams {
                 color_multiplier: tint,
                 sun_color: rgb.extend(1.0),
-                fog_colour: rgb.extend(0.25),
+                fog_scene: FogScene::Level.uniform(),
                 ..default()
             },
             ..default()
@@ -337,7 +341,7 @@ mod tests {
             rgb.extend(tint.w).to_array().map(f32::to_bits)
         );
         assert_eq!(uniforms.sun_color, tree.params.sun_color);
-        assert_eq!(uniforms.fog_colour, tree.params.fog_colour);
+        assert_eq!(uniforms.fog_scene, tree.params.fog_scene);
     }
 
     /// A material of `part` drawn at g_fAlphaMultiplier `alpha_multiplier`.

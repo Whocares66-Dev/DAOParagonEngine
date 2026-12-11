@@ -21,7 +21,10 @@ pub(super) fn lighting(
     mut characters: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
     static_materials: Query<&MeshMaterial3d<crate::render::material::static_mesh::DaoStatic>>,
     mut statics: ResMut<Assets<crate::render::material::static_mesh::DaoStatic>>,
+    mut fogs: ResMut<crate::render::material::scene_fog::SceneFogs>,
 ) {
+    use crate::render::material::scene_fog::FogScene;
+
     let Ok(set) = sets.single() else { return };
     if figures.is_empty() {
         return;
@@ -32,9 +35,11 @@ pub(super) fn lighting(
     for (slot, light) in lights.iter_mut().zip(&set.fills) {
         *slot = *light;
     }
-    let (fog_colour, fog_cap, fog_enabled) = set.fog.map_or((Vec4::ZERO, 0.0, 0.0), |(colour, intensity, cap)| {
-        (colour.extend(intensity * intensity), 1.0 - cap, 1.0)
-    });
+    // The stage's fog is its scene's row; the clones' materials name that row.
+    if fogs.bypass_change_detection().set(FogScene::PickerStage, set.fog) {
+        fogs.set_changed();
+    }
+    let fog_scene = FogScene::PickerStage.uniform();
     for (figure, pose) in &figures {
         let state = pose.map_or(0, |p| p.state);
         // RefreshTint replaces both RGB and alpha. Convert the authored RGB once for the whole clone.
@@ -46,22 +51,15 @@ pub(super) fn lighting(
                 crate::ui::portrait::light(&mut material.params, &lights);
                 material.params.ambient = set.ambient.extend(material.params.ambient.w);
                 material.params.tint = tint;
-                material.params.fog_colour = fog_colour;
-                material.params.fog.x = fog_cap;
-                material.params.fog.y = fog_enabled;
+                material.params.fog_scene = fog_scene;
             }
             if let Ok(handle) = static_materials.get(part)
                 && let Some(material) = statics.get(&handle.0)
-                && (material.params.tint != tint
-                    || material.params.fog_colour != fog_colour
-                    || material.params.fog.x != fog_cap
-                    || material.params.fog.y != fog_enabled)
+                && (material.params.tint != tint || material.params.fog_scene != fog_scene)
                 && let Some(mut material) = statics.get_mut(&handle.0)
             {
                 material.params.tint = tint;
-                material.params.fog_colour = fog_colour;
-                material.params.fog.x = fog_cap;
-                material.params.fog.y = fog_enabled;
+                material.params.fog_scene = fog_scene;
             }
         }
     }

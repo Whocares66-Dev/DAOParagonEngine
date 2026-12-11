@@ -10,6 +10,7 @@ use crate::render::material::character::{
     sync_character_lights, write_character_lights,
 };
 use crate::render::material::effects::{DaoVfx, DaoVfxMesh};
+use crate::render::material::scene_fog::{SceneFogs, sync_scene_fog, write_scene_fog};
 use crate::render::material::sky::{DaoClouds, DaoSky};
 use crate::render::material::static_mesh::{
     DynamicLights, SceneLights, StaticInstances, flush_static_lighting_after_lights, upload_static_lighting,
@@ -64,6 +65,7 @@ macro_rules! state_pipeline {
 pub(crate) mod character;
 pub(crate) mod distortion;
 pub(crate) mod effects;
+pub(crate) mod scene_fog;
 pub(crate) mod sky;
 pub(crate) mod static_mesh;
 pub(crate) mod terrain;
@@ -144,7 +146,8 @@ impl Plugin for DaoMaterialPlugin {
         app.init_resource::<StaticInstances>()
             .init_resource::<SceneLights>()
             .init_resource::<DynamicLights>()
-            .init_resource::<CharacterLights>();
+            .init_resource::<CharacterLights>()
+            .init_resource::<SceneFogs>();
         app.add_plugins((
             MaterialPlugin::<DaoStatic>::default(),
             MaterialPlugin::<DaoCharacter>::default(),
@@ -161,7 +164,12 @@ impl Plugin for DaoMaterialPlugin {
         ))
         .add_systems(
             PreStartup,
-            (make_defaults, upload_static_lighting, sync_character_lights),
+            (
+                make_defaults,
+                upload_static_lighting,
+                sync_character_lights,
+                sync_scene_fog,
+            ),
         )
         .add_systems(Startup, load_common_library)
         .add_systems(PostUpdate, sync_common_shader_defs)
@@ -175,6 +183,7 @@ impl Plugin for DaoMaterialPlugin {
             (
                 upload_static_lighting,
                 (assign_character_light_slots, sync_character_lights).chain(),
+                sync_scene_fog,
             )
                 .before(bevy::asset::AssetEventSystems),
         )
@@ -204,6 +213,7 @@ impl Plugin for DaoMaterialPlugin {
                     write_scene_lights,
                     write_dynamic_lights,
                     write_character_lights,
+                    write_scene_fog,
                 ),
             );
         }
@@ -551,7 +561,7 @@ mod shader_tests {
         cache.set_shader(library_id, library);
         let caller = Shader::from_wesl(
             r#"
-import paragon_engine::render::shaders::dao_common::{PI, Lit, blinn_phong_light, half_lambert_squared, probe_irradiance, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, game_axes, dao_relief_factor, dao_calmed_exponent};
+import paragon_engine::render::shaders::dao_common::{PI, Lit, blinn_phong_light, half_lambert_squared, probe_irradiance, apply_fog, apply_scene_fog, SceneFog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, game_axes, dao_relief_factor, dao_calmed_exponent};
 
 @fragment
 fn fragment() -> @location(0) vec4<f32> {
@@ -562,7 +572,8 @@ fn fragment() -> @location(0) vec4<f32> {
     let probe = probe_irradiance(array<vec4<f32>, 12>(), vec4<f32>(n, 1.0)) * relief;
     let diffuse = lit.diffuse * half_lambert_squared(1.0) * lamp_falloff(n, 2.0);
     let tinted = tint_divide(diffuse + lit.specular + probe, vec4<f32>(0.0));
-    let colour = apply_fog(tinted, game_axes(n), vec4<f32>(0.0), vec4<f32>(0.0));
+    let fog = SceneFog(vec4<f32>(0.0), vec4<f32>(0.0));
+    let colour = apply_scene_fog(apply_fog(tinted, game_axes(n), vec4<f32>(0.0), vec4<f32>(0.0)), game_axes(n), fog);
     if (alpha_test_discard(1.0, vec4<f32>(33.0, 0.0, 1.0, 0.0))) { discard; }
     return vec4<f32>(colour, 1.0);
 }
@@ -656,6 +667,11 @@ fn fragment() -> @location(0) vec4<f32> {
                    fn sun_shadow_to_light() -> vec3<f32> { return vec3<f32>(0.0, 1.0, 0.0); }"#,
             ),
             (
+                "embedded://paragon_engine/render/shaders/dao_ssr.wesl",
+                r#"fn bevy_axes(v: vec3<f32>) -> vec3<f32> { return v; }
+                   fn water_ssr_reflection(_wp: vec3<f32>, _r: vec3<f32>, _pos: vec4<f32>, _t: texture_2d<f32>, _s: sampler) -> vec4<f32> { return vec4<f32>(0.0); }"#,
+            ),
+            (
                 "embedded://paragon_engine/render/shaders/dao_common.wesl",
                 include_str!("shaders/dao_common.wesl"),
             ),
@@ -668,7 +684,7 @@ fn fragment() -> @location(0) vec4<f32> {
                 (
                     "embedded://paragon_engine/render/shaders/dao_static.wesl",
                     include_str!("shaders/dao_static.wesl"),
-                    &[15u32, 16, 17, 20][..],
+                    &[15u32, 16, 17, 20, 40][..],
                 ),
                 (
                     "embedded://paragon_engine/render/shaders/dao_static_prepass.wesl",
@@ -678,12 +694,27 @@ fn fragment() -> @location(0) vec4<f32> {
                 (
                     "embedded://paragon_engine/render/shaders/dao_terrain.wesl",
                     include_str!("shaders/dao_terrain.wesl"),
-                    &[17u32][..],
+                    &[17u32, 40][..],
+                ),
+                (
+                    "embedded://paragon_engine/render/shaders/dao_vista.wesl",
+                    include_str!("shaders/dao_vista.wesl"),
+                    &[40u32][..],
+                ),
+                (
+                    "embedded://paragon_engine/render/shaders/dao_water.wesl",
+                    include_str!("shaders/dao_water.wesl"),
+                    &[40u32][..],
+                ),
+                (
+                    "embedded://paragon_engine/render/shaders/dao_flowing_water.wesl",
+                    include_str!("shaders/dao_flowing_water.wesl"),
+                    &[40u32][..],
                 ),
                 (
                     "embedded://paragon_engine/render/shaders/dao_character.wesl",
                     include_str!("shaders/dao_character.wesl"),
-                    &[31u32][..],
+                    &[31u32, 32, 40][..],
                 ),
                 (
                     "embedded://paragon_engine/render/shaders/dao_character_prepass.wesl",
@@ -779,6 +810,14 @@ fn fragment() -> @location(0) vec4<f32> {
                         .iter()
                         .any(|(_, var)| { var.binding == Some(naga::ResourceBinding { group: 0, binding: 11 }) })
                 );
+            } else {
+                assert!(module.global_variables.iter().any(|(_, var)| {
+                    var.binding == Some(naga::ResourceBinding { group: 3, binding: 40 })
+                        && var.space
+                            == naga::AddressSpace::Storage {
+                                access: naga::StorageAccess::LOAD,
+                            }
+                }));
             }
             let spirv = naga::back::spv::write_vec(&module, &info, &naga::back::spv::Options::default(), None).unwrap();
             assert_eq!(spirv[0], 0x0723_0203);
@@ -905,6 +944,13 @@ fn fragment() -> @location(0) vec4<f32> {
                 naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
                     .validate(&module)
                     .unwrap();
+            assert!(module.global_variables.iter().any(|(_, var)| {
+                var.binding == Some(naga::ResourceBinding { group: 3, binding: 40 })
+                    && var.space
+                        == naga::AddressSpace::Storage {
+                            access: naga::StorageAccess::LOAD,
+                        }
+            }));
 
             let spirv = naga::back::spv::write_vec(&module, &info, &naga::back::spv::Options::default(), None).unwrap();
             assert_eq!(spirv[0], 0x0723_0203);
@@ -917,6 +963,52 @@ fn fragment() -> @location(0) vec4<f32> {
             assert_eq!(translation.entry_point_names.len(), 2);
             assert!(translation.entry_point_names.iter().all(Result::is_ok));
         }
+
+        // Also validate `dao_vfx_mesh.wesl` with its shared `scene_fog` storage buffer binding.
+        let mesh_fn = Shader::from_wesl(
+            r#"fn get_world_from_local(instance_index: u32) -> mat4x4<f32> {
+                return mat4x4<f32>();
+            }
+            fn mesh_position_local_to_clip(world_from_local: mat4x4<f32>, vertex_position: vec4<f32>) -> vec4<f32> {
+                return world_from_local * vertex_position;
+            }
+            fn mesh_normal_local_to_world(normal: vec3<f32>, _instance_index: u32) -> vec3<f32> {
+                return normal;
+            }"#,
+            "embedded://bevy_pbr/render/mesh_functions.wesl",
+        );
+        cache.set_shader(shaders.add(mesh_fn.clone()).id(), mesh_fn);
+        let vfx_mesh = Shader::from_wesl(
+            include_str!("shaders/dao_vfx_mesh.wesl"),
+            "embedded://paragon_engine/render/shaders/dao_vfx_mesh.wesl",
+        );
+        let vfx_mesh_id = shaders.add(vfx_mesh.clone()).id();
+        cache.set_shader(vfx_mesh_id, vfx_mesh);
+        let wgsl = cache
+            .get(0, vfx_mesh_id, &[ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3)])
+            .unwrap();
+        let module =
+            naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|error| panic!("{}", error.emit_to_string(&wgsl)));
+        let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+            .validate(&module)
+            .unwrap();
+        assert!(module.global_variables.iter().any(|(_, var)| {
+            var.binding == Some(naga::ResourceBinding { group: 3, binding: 40 })
+                && var.space
+                    == naga::AddressSpace::Storage {
+                        access: naga::StorageAccess::LOAD,
+                    }
+        }));
+        let spirv = naga::back::spv::write_vec(&module, &info, &naga::back::spv::Options::default(), None).unwrap();
+        assert_eq!(spirv[0], 0x0723_0203);
+        let msl_options = naga::back::msl::Options {
+            lang_version: (2, 1),
+            ..Default::default()
+        };
+        let (_, translation) =
+            naga::back::msl::write_string(&module, &info, &msl_options, &Default::default()).unwrap();
+        assert_eq!(translation.entry_point_names.len(), 2);
+        assert!(translation.entry_point_names.iter().all(Result::is_ok));
     }
 
     /// A shader's `import paragon_engine::<path>::<module>::<item>` is the embedded file `src/<path>/<module>.wesl`

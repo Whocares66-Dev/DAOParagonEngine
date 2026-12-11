@@ -1,5 +1,6 @@
 //! Terrain.mat's and Vista.mat's families: a terrain tile's ground and the distant scenery.
 
+use crate::render::material::scene_fog::SCENE_FOG;
 use crate::render::material::static_mesh::DYNAMIC_LIGHTS;
 use crate::render::state::Draw;
 use bevy::ecs::system::SystemParamItem;
@@ -24,8 +25,8 @@ pub struct DaoTerrainParams {
     pub palette_parameters: Vec4,
     /// mml_mUVScaleValues' first two rows: the eight layers' tiling.
     pub uv_scale: [Vec4; 2],
-    pub fog_colour: Vec4,
-    pub fog: Vec4,
+    /// Which scene's fog the material takes ([`FogScene::uniform`](crate::render::material::scene_fog::FogScene::uniform)): x its row of the shared [`SCENE_FOG`](crate::render::material::scene_fog::SCENE_FOG).
+    pub fog_scene: UVec4,
     /// mml_vSpecularColor: the eight layers' specular colour, w the power (0 to 1, 255 w + 1).
     pub specular: [Vec4; 8],
     /// x: which of the game's shaders, [`TerrainModel`].
@@ -76,6 +77,8 @@ pub struct DaoTerrainBindings {
     reflection: Handle<Image>,
     #[storage(17, read_only, visibility(fragment))]
     dynamic_lights: Handle<ShaderBuffer>,
+    #[storage(40, read_only, visibility(fragment))]
+    scene_fog: Handle<ShaderBuffer>,
 }
 
 impl AsBindGroup for DaoTerrain {
@@ -108,6 +111,7 @@ impl AsBindGroup for DaoTerrain {
             normal_palette: self.normal_palette.clone(),
             reflection: self.reflection.clone(),
             dynamic_lights: DYNAMIC_LIGHTS,
+            scene_fog: SCENE_FOG,
         }
         .build_bind_group(layout, render_device, param, force_no_bindless, output)
     }
@@ -133,29 +137,71 @@ pub struct DaoVistaParams {
     pub ambient: Vec4,
     pub sun_direction: Vec4,
     pub sun_color: Vec4,
-    pub fog_colour: Vec4,
-    pub fog: Vec4,
+    /// Which scene's fog the material takes ([`FogScene::uniform`](crate::render::material::scene_fog::FogScene::uniform)): x its row of the shared [`SCENE_FOG`](crate::render::material::scene_fog::SCENE_FOG).
+    pub fog_scene: UVec4,
     /// x mml_fOpacityMultiplier.
     pub opacity: Vec4,
 }
 
 /// Vista.mat's "Default" semantic, Vista3.vsh and Vista3.psh: the distant scenery, a picture of far country. Every
 /// texture is bound as stored (not sRGB).
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-#[bind_group_data(Draw)]
+#[derive(Asset, TypePath, Clone, Debug)]
 pub struct DaoVista {
-    #[uniform(0)]
     pub params: DaoVistaParams,
     /// smpLowLodDiffuse, s6.
-    #[texture(1)]
-    #[sampler(2)]
     pub diffuse: Handle<Image>,
     /// smpLightmap, s1.
-    #[texture(3)]
-    #[sampler(4)]
     pub lightmap: Handle<Image>,
     /// Its pass's render state (`render::state::draw`).
     pub state: Draw,
+}
+
+#[derive(AsBindGroup)]
+pub struct DaoVistaBindings {
+    #[uniform(0)]
+    params: DaoVistaParams,
+    #[texture(1)]
+    #[sampler(2)]
+    diffuse: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    lightmap: Handle<Image>,
+    #[storage(40, read_only, visibility(fragment))]
+    scene_fog: Handle<ShaderBuffer>,
+}
+
+impl AsBindGroup for DaoVista {
+    type Data = Draw;
+    type Param = <DaoVistaBindings as AsBindGroup>::Param;
+
+    fn label() -> &'static str {
+        "DaoVista"
+    }
+
+    fn bind_group_data(&self) -> Draw {
+        self.state
+    }
+
+    fn build_bind_group(
+        &self,
+        layout: &BindGroupLayout,
+        render_device: &RenderDevice,
+        param: &mut SystemParamItem<'_, '_, Self::Param>,
+        force_no_bindless: bool,
+        output: &mut BindGroupBuilder,
+    ) -> Result<(), AsBindGroupError> {
+        DaoVistaBindings {
+            params: self.params.clone(),
+            diffuse: self.diffuse.clone(),
+            lightmap: self.lightmap.clone(),
+            scene_fog: SCENE_FOG,
+        }
+        .build_bind_group(layout, render_device, param, force_no_bindless, output)
+    }
+
+    fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
+        DaoVistaBindings::bind_group_layout_entries(render_device, force_no_bindless)
+    }
 }
 
 draw_state!(DaoVista);

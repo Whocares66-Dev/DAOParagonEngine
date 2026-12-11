@@ -33,10 +33,8 @@ pub struct DaoStaticParams {
     pub misc: Vec4,
     /// x: the game's shader, as [`StaticVariant`]; y: mml_fReliefAspect (Static1_Relief); z: [`StaticModel`].
     pub variant: Vec4,
-    /// The fog's colour, and in w its intensity squared (mml_vFogParams[0]).
-    pub fog_colour: Vec4,
-    /// x one less the fog's cap (mml_vFogParams[1].x); y 1 where the level has fog.
-    pub fog: Vec4,
+    /// Which scene's fog the material takes ([`FogScene::uniform`](crate::render::material::scene_fog::FogScene::uniform)): x its row of the shared [`SCENE_FOG`](crate::render::material::scene_fog::SCENE_FOG).
+    pub fog_scene: UVec4,
     /// The pass state's alpha test (`state::AlphaTest::uniform`): x the function's code, y the reference over 255, z 1
     /// where there is one.
     pub alpha_test: Vec4,
@@ -54,8 +52,7 @@ impl Default for DaoStaticParams {
             falloff: Vec4::new(0.0, 0.0, 1.5, 1.5),
             misc: Vec4::new(1.0, 1.0, 0.0, 0.0),
             variant: Vec4::ZERO,
-            fog_colour: Vec4::ZERO,
-            fog: Vec4::ZERO,
+            fog_scene: crate::render::material::scene_fog::FogScene::None.uniform(),
             alpha_test: Vec4::ZERO,
         }
     }
@@ -683,6 +680,8 @@ macro_rules! static_material {
             light_indices: Handle<ShaderBuffer>,
             #[storage(20, read_only, visibility(fragment))]
             dynamic_lights: Handle<ShaderBuffer>,
+            #[storage(40, read_only, visibility(fragment))]
+            scene_fog: Handle<ShaderBuffer>,
         }
 
         impl AsBindGroup for DaoStatic {
@@ -710,6 +709,7 @@ macro_rules! static_material {
                     scene_lights: SCENE_LIGHTS,
                     light_indices: STATIC_LIGHT_INDICES,
                     dynamic_lights: DYNAMIC_LIGHTS,
+                    scene_fog: crate::render::material::scene_fog::SCENE_FOG,
                 }
                 .build_bind_group(layout, render_device, param, force_no_bindless, output)
             }

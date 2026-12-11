@@ -2,7 +2,6 @@
 //! and each emitter's material; and the library of the effects and materials read (`EffectLibrary`).
 
 use crate::render::material::{distortion::DaoDistortion, effects::DaoVfx, effects::DaoVfxMesh};
-use crate::render::render_path::AreaLook;
 use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -124,11 +123,10 @@ impl EffectLibrary {
         install: &paragon_assets::Index,
         definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
-        look: &AreaLook,
         id: i64,
         size: f32,
     ) -> Option<(Arc<EffectAsset>, f32)> {
-        self.effect_tinted(install, definitions, assets, look, id, size, None) // LoadFromRow, CALL 0x0079DBF0
+        self.effect_tinted(install, definitions, assets, id, size, None) // LoadFromRow, CALL 0x0079DBF0
     }
 
     /// [`Self::effect`] for an effect that gives its visual a tint of its own (`CGameEffect::GetVisualParams`
@@ -141,7 +139,6 @@ impl EffectLibrary {
         install: &paragon_assets::Index,
         definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
-        look: &AreaLook,
         id: i64,
         size: f32,
         tint: Option<Vec4>,
@@ -163,7 +160,7 @@ impl EffectLibrary {
         }
         let model = model.to_ascii_lowercase();
         let row = row.clone();
-        let made = self.build(install, definitions, assets, look, row, &model, tint); // CALL 0x007EA817, CALL 0x007EA986
+        let made = self.build(install, definitions, assets, row, &model, tint); // CALL 0x007EA817, CALL 0x007EA986
         if let Err(e) = &made {
             warn!("visual effect {id}: {e}");
         }
@@ -196,7 +193,6 @@ impl EffectLibrary {
         install: &paragon_assets::Index,
         definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
-        look: &AreaLook,
         model: &str,
     ) -> Option<Arc<EffectAsset>> {
         let key = ascii_lowercase(model.trim());
@@ -213,7 +209,7 @@ impl EffectLibrary {
             },
             ..EffectRow::default()
         };
-        let made = self.build(install, definitions, assets, look, row, &key, None); // CALL 0x007EA817, CALL 0x007EA986
+        let made = self.build(install, definitions, assets, row, &key, None); // CALL 0x007EA817, CALL 0x007EA986
         if let Err(e) = &made {
             warn!("model effect {key}: {e}");
         }
@@ -241,7 +237,6 @@ impl EffectLibrary {
         install: &paragon_assets::Index,
         definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
-        look: &AreaLook,
         row: EffectRow,
         model: &str,
         tint_override: Option<Vec4>,
@@ -305,7 +300,6 @@ impl EffectLibrary {
                     install,
                     definitions,
                     assets,
-                    look,
                     emitter,
                     mesh,
                     blueprint.contact_sheet(),
@@ -322,7 +316,7 @@ impl EffectLibrary {
                 let sheet = splat
                     .contact_sheet()
                     .map(|[columns, rows, frames, _]| Vec3::new(columns, rows, frames));
-                match self.material_object(install, definitions, assets, look, &splat.material, sheet, None, false)? {
+                match self.material_object(install, definitions, assets, &splat.material, sheet, None, false)? {
                     VfxMaterial::Sprite(handle) => Some(handle),
                     _ => None,
                 }
@@ -331,7 +325,7 @@ impl EffectLibrary {
         // A row's model only: a model played by its name (a room's placed model, whose meshes the level draws, or a
         // projectile's) keeps its emitters alone.
         let meshes = if id != 0 {
-            self.effect_meshes(install, definitions, assets, look, &effect, &file, tint)
+            self.effect_meshes(install, definitions, assets, &effect, &file, tint)
         } else {
             Vec::new()
         };

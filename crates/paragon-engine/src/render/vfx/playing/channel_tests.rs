@@ -48,7 +48,7 @@ fn vfx_mesh_material(colour: [f32; 4]) -> DaoVfxMesh {
         params: DaoVfxMeshParams {
             user_colour: Vec4::ONE,
             external_colour: Vec4::from_array(colour),
-            fog_colour: Vec4::ZERO,
+            fog_scene: crate::render::material::scene_fog::FogScene::None.uniform(),
             misc: Vec4::ZERO,
             family: Vec4::ZERO,
         },

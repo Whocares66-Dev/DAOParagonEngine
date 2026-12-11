@@ -18,7 +18,7 @@
 // taken from the world's; the cube is the level's nearest probe's, as Static1's.
 // Not yet: the second render target (oC1, the depth for depth of field).
 
-import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, iec_to_working_linear};
+import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, SceneFog, iec_to_working_linear};
 import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
@@ -30,13 +30,14 @@ struct DaoWater {
     vsh: array<vec4<f32>, 3>,     // mat_vVSHWaterParams: drift (xy) and scale (z) of each copy
     psh: array<vec4<f32>, 2>,     // mat_vPSHWaterParams: the copies' weights; then x Fresnel power,
                                   // y reflection multiplier, z highlight power, w alpha power
-    fog_colour: vec4<f32>,        // mml_vFogParams[0]: rgb
+    fog_scene: vec4<u32>,         // which scene's fog the material takes: its row of scene_fog (render/material/scene_fog.rs)
     water_fog: vec4<f32>,         // mml_vWaterFogParams: x the density, y the least kept
     vertex_colour: vec4<f32>,     // v1 where the mesh has no colour: Direct3D's (0, 0, 0, 1)
     variant: vec4<f32>,           // x 1 Water0 (a highlight), 0 Water0NoSpec
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoWater;
+@group(constants::MATERIAL_BIND_GROUP) @binding(40) var<storage, read> scene_fog: array<SceneFog>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var normal_texture: texture_2d<f32>; // s2, smpNormalMap
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var normal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var reflection_texture: texture_cube<f32>; // s10, smpCubemap0
@@ -127,8 +128,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // alpha's floor, the vertex alpha to a power, runs far past 1 in deep water.
     var colour = frame_colour(fresnel * (mirrored - diffuse) + diffuse);
 
-    let kept = max(fog_kept, material.water_fog.y);
-    colour = mix_hdr_fog(colour, material.fog_colour.rgb, kept);
+    let fog = scene_fog[material.fog_scene.x];
+    if (fog.params.y > 0.0) {
+        let kept = max(fog_kept, material.water_fog.y);
+        colour = mix_hdr_fog(colour, fog.colour.rgb, kept);
+    }
     // The game's 8-bit target clamped the alpha; a float target must (elgara-agent).
     return vec4<f32>(colour, saturate(alpha));
 }

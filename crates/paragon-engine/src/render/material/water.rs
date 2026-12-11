@@ -1,5 +1,6 @@
 //! Water.mat's and Lava.mat's families: water planes, flowing water and lava.
 
+use crate::render::material::scene_fog::SCENE_FOG;
 use crate::render::ssr::WATER_SSR_SCENE_IMAGE;
 use crate::render::state::Draw;
 use bevy::ecs::system::SystemParamItem;
@@ -8,6 +9,7 @@ use bevy::render::render_resource::{
     AsBindGroup, AsBindGroupError, BindGroupBuilder, BindGroupLayout, BindGroupLayoutEntry, ShaderType,
 };
 use bevy::render::renderer::RenderDevice;
+use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
 /// Water keeps the light direction in DAO's axes and takes the area's decoded sun colour.
@@ -28,8 +30,8 @@ pub struct DaoWaterParams {
     pub vsh: [Vec4; 3],
     /// mat_vPSHWaterParams.
     pub psh: [Vec4; 2],
-    /// mml_vFogParams[0].
-    pub fog_colour: Vec4,
+    /// Which scene's fog the material takes ([`FogScene::uniform`](crate::render::material::scene_fog::FogScene::uniform)): x its row of the shared [`SCENE_FOG`](crate::render::material::scene_fog::SCENE_FOG).
+    pub fog_scene: UVec4,
     /// mml_vWaterFogParams: x the density, y the least kept (a stand-in, see level.rs).
     pub water_fog: Vec4,
     /// The vertex colour the water's meshes lack: Direct3D's (0, 0, 0, 1).
@@ -66,6 +68,8 @@ pub struct DaoWaterBindings {
     #[texture(5, visibility(fragment))]
     #[sampler(6, visibility(fragment))]
     ssr_scene: Handle<Image>,
+    #[storage(40, read_only, visibility(fragment))]
+    scene_fog: Handle<ShaderBuffer>,
 }
 
 impl AsBindGroup for DaoWater {
@@ -93,6 +97,7 @@ impl AsBindGroup for DaoWater {
             normal_map: self.normal_map.clone(),
             reflection: self.reflection.clone(),
             ssr_scene: WATER_SSR_SCENE_IMAGE.clone(),
+            scene_fog: SCENE_FOG,
         }
         .build_bind_group(layout, render_device, param, force_no_bindless, output)
     }
@@ -132,8 +137,8 @@ pub struct DaoFlowingWaterParams {
     pub diffuse: [Vec4; 2],
     /// mml_vVSHWaterAlphaMaskParams.
     pub mask: Vec4,
-    /// mml_vFogParams[0].
-    pub fog_colour: Vec4,
+    /// Which scene's fog the material takes ([`FogScene::uniform`](crate::render::material::scene_fog::FogScene::uniform)): x its row of the shared [`SCENE_FOG`](crate::render::material::scene_fog::SCENE_FOG).
+    pub fog_scene: UVec4,
     /// mml_vWaterFogParams: x the density, y the least kept.
     pub water_fog: Vec4,
     /// The vertex colour a mesh lacks: Direct3D's (0, 0, 0, 1).
@@ -177,6 +182,8 @@ pub struct DaoFlowingWaterBindings {
     #[texture(9, visibility(fragment))]
     #[sampler(10, visibility(fragment))]
     ssr_scene: Handle<Image>,
+    #[storage(40, read_only, visibility(fragment))]
+    scene_fog: Handle<ShaderBuffer>,
 }
 
 impl AsBindGroup for DaoFlowingWater {
@@ -206,6 +213,7 @@ impl AsBindGroup for DaoFlowingWater {
             decal: self.decal.clone(),
             water_mask: self.water_mask.clone(),
             ssr_scene: WATER_SSR_SCENE_IMAGE.clone(),
+            scene_fog: SCENE_FOG,
         }
         .build_bind_group(layout, render_device, param, force_no_bindless, output)
     }

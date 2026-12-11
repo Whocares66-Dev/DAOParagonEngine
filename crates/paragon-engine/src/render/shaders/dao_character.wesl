@@ -69,7 +69,7 @@
 // light in [9]/[11] (g_bShaderControlBooleans[0]),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_to_linear_signed, authored_relief, dao_relief_factor, dao_calmed_exponent};
+import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, apply_scene_fog, SceneFog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_to_linear_signed, authored_relief, dao_relief_factor, dao_calmed_exponent};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
@@ -89,8 +89,7 @@ struct DaoCharacter {
     variant: vec4<f32>,
     irradiance: array<vec4<f32>, 12>, // g_mLightParams: red's rows, green's, blue's
     tint_mask: array<vec4<f32>, 10>,  // mml_vTintMaskColours
-    fog_colour: vec4<f32>,            // mml_vFogParams[0]: rgb, and w the intensity squared
-    fog: vec4<f32>,                   // x one less the cap; y 1 where the level has fog
+    fog_scene: vec4<u32>, // which scene's fog the material takes: its row of scene_fog (render/material/scene_fog.rs)
     hair: vec4<f32>,                  // mml_vHairParameters (variant 3)
     // g_vLightParams[9] (place, reach) and [11] (colour; w 1 where there is one): an effect's light,
     // lit as the lamps are and summed with them (Ch1ArmTnt.psh's r3 and r4)
@@ -119,6 +118,7 @@ struct CharacterLightData {
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoCharacter;
+@group(constants::MATERIAL_BIND_GROUP) @binding(40) var<storage, read> scene_fog: array<SceneFog>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var decal_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var decal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var tint_texture: texture_2d<f32>;
@@ -402,7 +402,7 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     var colour = irradiance * diffuse_of + specular.x * (first * specular.y + second * highlight_of);
     colour = tint_divide(colour, material.tint);
     colour = remote(colour, n, v, in.uv);
-    colour = apply_fog(colour, to_eye, material.fog_colour, material.fog);
+    colour = apply_scene_fog(colour, to_eye, scene_fog[material.fog_scene.x]);
     // The cover (oC0.w): the packed texture's blue times mml_fOpacityMultiplier (Hair0.vsh's COLOR.w).
     return vec4<f32>(colour, saturate(packed.b * material.misc.x));
 }
@@ -547,7 +547,7 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
     var colour = colour_of * irradiance;
     colour = tint_divide(colour, material.tint);
     colour = remote(colour, n, v, in.uv);
-    colour = apply_fog(colour, to_eye, material.fog_colour, material.fog);
+    colour = apply_scene_fog(colour, to_eye, scene_fog[material.fog_scene.x]);
     return vec4<f32>(colour, saturate(packed.b * material.misc.x));
 }
 
@@ -774,7 +774,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     colour = remote(colour, n, v, in.uv);
 
     colour = tint_divide(colour, material.tint);
-    colour = apply_fog(colour, to_eye, material.fog_colour, material.fog);
+    colour = apply_scene_fog(colour, to_eye, scene_fog[material.fog_scene.x]);
     // Ch1Alph's alpha: the decal's times the opacity; the state (Character_alpha.sta) blends it and tests it, GREATEREQUAL 8.
     if (material.variant.z > 0.5) {
         let alpha = decal.a * material.misc.x;

@@ -1,10 +1,8 @@
 //! Materials and model chunks for effect meshes and mesh particles.
 
-use super::{
-    VfxAssets, VfxMaterial, ensure_ext, fog::fog_values, mao::load_mao_pass, rgba_in_frame_space, set_variation_tint,
-};
+use super::{VfxAssets, VfxMaterial, ensure_ext, mao::load_mao_pass, rgba_in_frame_space, set_variation_tint};
 use crate::render::material::effects::{DaoVfxMesh, DaoVfxMeshParams};
-use crate::render::render_path::AreaLook;
+use crate::render::material::scene_fog::FogScene;
 use crate::render::vfx::asset::{EffectLibrary, EffectMesh, WHITE, node_meshes};
 use bevy::{platform::collections::HashMap, prelude::*};
 use paragon_assets::{Effect, Emitter};
@@ -18,7 +16,6 @@ impl EffectLibrary {
         install: &paragon_assets::Index,
         definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
-        look: &AreaLook,
         emitter: &Emitter,
     ) -> Option<VfxMaterial> {
         let model = emitter.mesh_particle_model.trim().to_ascii_lowercase();
@@ -34,7 +31,7 @@ impl EffectLibrary {
             return None;
         }
         // Its particles' colour is written over each draw (`draw_mesh_particles`).
-        let material = self.mesh_material(install, definitions, assets, look, &emitter.material, None, false, None)?;
+        let material = self.mesh_material(install, definitions, assets, &emitter.material, None, false, None)?;
         Some(VfxMaterial::Mesh(chunks, material))
     }
 
@@ -45,7 +42,6 @@ impl EffectLibrary {
         install: &paragon_assets::Index,
         definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
-        look: &AreaLook,
         effect: &Effect,
         file: &str,
         tint: Option<Vec4>,
@@ -103,7 +99,6 @@ impl EffectLibrary {
                 install,
                 definitions,
                 assets,
-                look,
                 &mesh.material,
                 tint,
                 flagged,
@@ -135,7 +130,6 @@ impl EffectLibrary {
         install: &paragon_assets::Index,
         definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
-        look: &AreaLook,
         object: &str,
         tint: Option<Vec4>,
         use_variation_tint: bool,
@@ -169,14 +163,13 @@ impl EffectLibrary {
             // the world and before the characters, which cover the ring (draw_order.rs).
             let decal = self.load_mao_decal(install, &mut assets.images, &object, &loaded.mao)?;
             let user_colour = rgba_in_frame_space(loaded.user_colour(tint, use_variation_tint));
-            let (fog_colour, fog_cap) = fog_values(look);
             Ok(assets.mesh_materials.add(DaoVfxMesh {
                 params: DaoVfxMeshParams {
                     user_colour,
                     external_colour: rgba_in_frame_space(external_colour),
-                    fog_colour,
+                    fog_scene: FogScene::Level.uniform(),
                     misc: Vec4::new(
-                        fog_cap,
+                        0.0,
                         loaded.float("mml_fOpacityMultiplier", 1.0),
                         loaded.float("mml_fStartAlphaFresnel", 0.0),
                         loaded.float("mml_fEndAlphaFresnel", 1.0),

@@ -4,7 +4,6 @@
 
 use crate::creature::figure::HasFigure;
 use crate::creature::update_gate::UpdateGate;
-use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::EffectLibrary;
 use crate::render::vfx::materials::VfxAssets;
 use crate::render::vfx::playing::{VisualEffect, end, kept_life_of, spawn_visual};
@@ -106,7 +105,6 @@ pub(crate) fn selection_rings(
     mut commands: Commands,
     install: Res<Install>,
     definitions: Res<MaterialDefinitions>,
-    look: Res<AreaLook>,
     mut library: ResMut<EffectLibrary>,
     mut assets: VfxAssets,
     mut objects: Query<(
@@ -176,7 +174,7 @@ pub(crate) fn selection_rings(
         }
         let Some(row) = placement.place else { continue };
         let size = library.space_of(&install.0, creature.appearance);
-        let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, &look, row, size) else {
+        let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, row, size) else {
             continue;
         };
         // `SetSelectionVfx` (0x006A5F90) places the ring through `VfxManager::Place` on the creature: not crust-bound,
@@ -342,7 +340,6 @@ pub(crate) fn aim_ring(
     area: Res<crate::input::aim::AimArea>,
     install: Res<Install>,
     definitions: Res<MaterialDefinitions>,
-    look: Res<AreaLook>,
     mut library: ResMut<EffectLibrary>,
     mut assets: VfxAssets,
     effects: Query<&VisualEffect>,
@@ -375,7 +372,7 @@ pub(crate) fn aim_ring(
         return;
     }
     let Ok(level_root) = roots.single() else { return };
-    let Some((asset, ratio)) = library.effect(&install.0, &definitions.0, &mut assets, &look, mark.row, 0.0) else {
+    let Some((asset, ratio)) = library.effect(&install.0, &definitions.0, &mut assets, mark.row, 0.0) else {
         return;
     };
     let anchor = spawn_location_anchor(

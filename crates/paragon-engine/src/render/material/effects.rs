@@ -1,8 +1,14 @@
 //! VFX.mat's families: a particle emitter's sprites and an effect model's meshes.
 
+use crate::render::material::scene_fog::{FogScene, SCENE_FOG};
 use crate::render::state::Draw;
+use bevy::ecs::system::SystemParamItem;
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::render::render_resource::{
+    AsBindGroup, AsBindGroupError, BindGroupBuilder, BindGroupLayout, BindGroupLayoutEntry, ShaderType,
+};
+use bevy::render::renderer::RenderDevice;
+use bevy::render::storage::ShaderBuffer;
 use bevy::shader::{ShaderDefVal, ShaderRef};
 use std::sync::OnceLock;
 
@@ -54,9 +60,9 @@ pub struct DaoVfxParams {
     pub user_colour: Vec4,
     /// Atlas columns, rows, frame count, and contact-sheet enable flag.
     pub contact_sheet: Vec4,
-    /// Fog RGB and squared intensity (zero disables distance fog).
-    pub fog_colour: Vec4,
-    /// Fog floor, sprite family (0 blend, 1 additive, 2 unfogged), volume-texture flag,
+    /// Which scene's fog the material takes ([`FogScene::uniform`](crate::render::material::scene_fog::FogScene::uniform)): x its row of the shared [`SCENE_FOG`](crate::render::material::scene_fog::SCENE_FOG).
+    pub fog_scene: UVec4,
+    /// Unused x (formerly fog floor), sprite family (0 blend, 1 additive, 2 unfogged), volume-texture flag,
     /// and alpha-test flag. Kept in this order to preserve the shader's uniform ABI.
     pub misc: Vec4,
     /// Soft-particle depth fade (`_DBA` families: `vfx0_dba.psh` / `sm2_vfx0_dba.psh`, #225):
@@ -71,7 +77,7 @@ impl Default for DaoVfxParams {
         Self {
             user_colour: Vec4::ONE,
             contact_sheet: Vec4::new(1.0, 1.0, 1.0, 0.0),
-            fog_colour: Vec4::ZERO,
+            fog_scene: FogScene::None.uniform(),
             misc: Vec4::ZERO,
             depth_alpha: Vec4::new(1.0, 0.0, 0.0, 0.0),
         }
@@ -82,21 +88,63 @@ impl Default for DaoVfxParams {
 /// quads, built each frame in the level's space, drawn under their pass's render state (the families' states: no
 /// culling, depth tested and not written, SRCALPHA over INVSRCALPHA or ONE), sorted with the transparent geometry. One
 /// the game's effects are their own light.
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-#[bind_group_data(Draw)]
+#[derive(Asset, TypePath, Clone, Debug)]
 pub struct DaoVfx {
-    #[uniform(0)]
     pub params: DaoVfxParams,
-    #[texture(1)]
-    #[sampler(2)]
     pub decal: Handle<Image>,
     /// The VolTex families' decal (smpDecalVolume), sampled at (u, v, the particle's frame); a
     /// stand-in for the others, as `decal` is for these.
-    #[texture(3, dimension = "3d")]
-    #[sampler(4)]
     pub volume: Handle<Image>,
     /// Its pass's render state (`pass_draw`).
     pub state: Draw,
+}
+
+#[derive(AsBindGroup)]
+pub struct DaoVfxBindings {
+    #[uniform(0)]
+    params: DaoVfxParams,
+    #[texture(1)]
+    #[sampler(2)]
+    decal: Handle<Image>,
+    #[texture(3, dimension = "3d")]
+    #[sampler(4)]
+    volume: Handle<Image>,
+    #[storage(40, read_only, visibility(fragment))]
+    scene_fog: Handle<ShaderBuffer>,
+}
+
+impl AsBindGroup for DaoVfx {
+    type Data = Draw;
+    type Param = <DaoVfxBindings as AsBindGroup>::Param;
+
+    fn label() -> &'static str {
+        "DaoVfx"
+    }
+
+    fn bind_group_data(&self) -> Draw {
+        self.state
+    }
+
+    fn build_bind_group(
+        &self,
+        layout: &BindGroupLayout,
+        render_device: &RenderDevice,
+        param: &mut SystemParamItem<'_, '_, Self::Param>,
+        force_no_bindless: bool,
+        output: &mut BindGroupBuilder,
+    ) -> Result<(), AsBindGroupError> {
+        DaoVfxBindings {
+            params: self.params,
+            decal: self.decal.clone(),
+            volume: self.volume.clone(),
+            scene_fog: SCENE_FOG,
+        }
+        .build_bind_group(layout, render_device, param, force_no_bindless, output)
+    }
+
+    fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
+        DaoVfxBindings::bind_group_layout_entries(render_device, force_no_bindless)
+    }
 }
 
 draw_state!(DaoVfx);
@@ -159,9 +207,9 @@ pub struct DaoVfxMeshParams {
     /// aur_vExternalColor: the object's colour, a VFX mesh node's own (its MaterialColor, driven by its clips:
     /// vfx/playing.rs `drive_material_colour`), a mesh particle's from its age map, 1 for a plain mesh node.
     pub external_colour: Vec4,
-    /// Fog RGB and squared intensity (zero disables distance fog).
-    pub fog_colour: Vec4,
-    /// Fog floor, opacity multiplier, and Fresnel fade start/end.
+    /// Which scene's fog the material takes ([`FogScene::uniform`](crate::render::material::scene_fog::FogScene::uniform)): x its row of the shared [`SCENE_FOG`](crate::render::material::scene_fog::SCENE_FOG).
+    pub fog_scene: UVec4,
+    /// Unused x (formerly fog floor), opacity multiplier, and Fresnel fade start/end.
     pub misc: Vec4,
     /// Fresnel inversion, mesh family (0 Chunky, 1 Reticle, 2 ReticleTint), alpha-test flag,
     /// and an unused component. Reticles keep their original pass state.
@@ -173,16 +221,56 @@ pub struct DaoVfxMeshParams {
 /// `shaders/dao_vfx_mesh.wesl` names the listings. Drawn under its pass's render state (Chunky.sta, ChunkyBlend.sta,
 /// ChunkyAddv.sta; GeneralGui.mat's Reticle.sta with no depth test and CULL_CW, as the game's capture of the selection
 /// rings' draws shows it: ZENABLE 0, ALPHATESTENABLE 1, ALPHAREF 0).
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-#[bind_group_data(Draw)]
+#[derive(Asset, TypePath, Clone, Debug)]
 pub struct DaoVfxMesh {
-    #[uniform(0)]
     pub params: DaoVfxMeshParams,
-    #[texture(1)]
-    #[sampler(2)]
     pub decal: Handle<Image>,
     /// Its pass's render state (`pass_draw`).
     pub state: Draw,
+}
+
+#[derive(AsBindGroup)]
+pub struct DaoVfxMeshBindings {
+    #[uniform(0)]
+    params: DaoVfxMeshParams,
+    #[texture(1)]
+    #[sampler(2)]
+    decal: Handle<Image>,
+    #[storage(40, read_only, visibility(fragment))]
+    scene_fog: Handle<ShaderBuffer>,
+}
+
+impl AsBindGroup for DaoVfxMesh {
+    type Data = Draw;
+    type Param = <DaoVfxMeshBindings as AsBindGroup>::Param;
+
+    fn label() -> &'static str {
+        "DaoVfxMesh"
+    }
+
+    fn bind_group_data(&self) -> Draw {
+        self.state
+    }
+
+    fn build_bind_group(
+        &self,
+        layout: &BindGroupLayout,
+        render_device: &RenderDevice,
+        param: &mut SystemParamItem<'_, '_, Self::Param>,
+        force_no_bindless: bool,
+        output: &mut BindGroupBuilder,
+    ) -> Result<(), AsBindGroupError> {
+        DaoVfxMeshBindings {
+            params: self.params,
+            decal: self.decal.clone(),
+            scene_fog: SCENE_FOG,
+        }
+        .build_bind_group(layout, render_device, param, force_no_bindless, output)
+    }
+
+    fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
+        DaoVfxMeshBindings::bind_group_layout_entries(render_device, force_no_bindless)
+    }
 }
 
 draw_state!(DaoVfxMesh);

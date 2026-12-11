@@ -20,7 +20,7 @@
 // Not yet: oC1, the constant (0.345, 0.996, 0.996, 1) the pixel shader writes to the second target
 // (depth of field).
 
-import paragon_engine::render::shaders::dao_common::{apply_fog, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed};
+import paragon_engine::render::shaders::dao_common::{apply_scene_fog, SceneFog, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 
@@ -28,12 +28,12 @@ struct DaoVista {
     ambient: vec4<f32>,       // Vista3.vsh's COLOR: g_vLightParams[4] + mml_vTintAddValue
     sun_direction: vec4<f32>, // c2, g_vLightParams[2], the way the light travels; w > 0 for a sun
     sun_color: vec4<f32>,     // c3, g_vLightParams[3]
-    fog_colour: vec4<f32>,    // c0, mml_vFogParams[0]: rgb, w the intensity squared
-    fog: vec4<f32>,           // c1.x one less the cap; y 1 where the level has fog
+    fog_scene: vec4<u32>, // which scene's fog the material takes: its row of scene_fog (render/material/scene_fog.rs)
     opacity: vec4<f32>,       // c2 (pixel), x mml_fOpacityMultiplier
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoVista;
+@group(constants::MATERIAL_BIND_GROUP) @binding(40) var<storage, read> scene_fog: array<SceneFog>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var diffuse_texture: texture_2d<f32>;   // s6, smpLowLodDiffuse
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var diffuse_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var lightmap_texture: texture_2d<f32>;  // s1, smpLightmap
@@ -52,6 +52,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let lit = srgb_to_linear_extended(sun * lightmap.a + iec_linear_to_srgb(lightmap.rgb) + linear_to_authored_signed(material.ambient.rgb)); // mad_pp, add_pp v0
     let diffuse = textureSample(diffuse_texture, diffuse_sampler, uv);      // r1
     var colour = lit * iec_to_working_linear(diffuse.rgb);
-    colour = apply_fog(colour, view.world_position - in.world_position.xyz, material.fog_colour, material.fog);
+    colour = apply_scene_fog(colour, view.world_position - in.world_position.xyz, scene_fog[material.fog_scene.x]);
     return vec4<f32>(colour, material.opacity.x);
 }

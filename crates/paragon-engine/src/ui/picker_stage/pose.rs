@@ -495,7 +495,6 @@ pub(super) fn crust(
     models: Query<&ModelState>,
     install: Res<Install>,
     definitions: Res<crate::world::level::MaterialDefinitions>,
-    look: Res<crate::render::render_path::AreaLook>,
     mut library: ResMut<crate::render::vfx::asset::EffectLibrary>,
     mut assets: crate::render::vfx::materials::VfxAssets,
     roots: Query<Entity, With<LevelRoot>>,
@@ -536,14 +535,9 @@ pub(super) fn crust(
             } else {
                 0.0
             };
-            if let Some((asset, scale)) = library.effect(
-                &install.0,
-                &definitions.0,
-                &mut assets,
-                &look,
-                i64::from(pose.row.vfx),
-                size,
-            ) {
+            if let Some((asset, scale)) =
+                library.effect(&install.0, &definitions.0, &mut assets, i64::from(pose.row.vfx), size)
+            {
                 let owner_hooks: Vec<(u8, Entity)> = children
                     .iter_descendants(figure)
                     .filter_map(|e| hooks.get(e).ok().map(|h| (h.0, e)))

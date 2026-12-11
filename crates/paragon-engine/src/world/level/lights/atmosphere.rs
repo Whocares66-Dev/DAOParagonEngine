@@ -101,7 +101,8 @@ pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> 
 #[cfg(test)]
 mod live_atmosphere_tests {
     use super::area_look_live;
-    use crate::world::level::surface_materials::{fog_uniforms, sun_uniforms};
+    use crate::render::material::scene_fog::SceneFogRow;
+    use crate::world::level::surface_materials::sun_uniforms;
     use bevy::prelude::*;
     use paragon_assets::LevelLayout;
 
@@ -115,7 +116,10 @@ mod live_atmosphere_tests {
             ],
             ..Default::default()
         };
-        let (hdr, hdr_fog) = fog_uniforms(area_look_live(&layout, &[]).fog).unwrap();
+        let SceneFogRow {
+            colour: hdr,
+            params: hdr_fog,
+        } = SceneFogRow::of(area_look_live(&layout, &[]).fog);
         let expected_fog = crate::render::frame_space::srgb_to_linear_rgb(Vec3::new(0.35, 0.25, 0.28));
         assert!(hdr.truncate().abs_diff_eq(expected_fog, 1e-6));
         assert_eq!(hdr.w, 0.25);

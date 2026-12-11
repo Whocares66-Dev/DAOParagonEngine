@@ -11,7 +11,7 @@ use crate::world::level::loader::Loader;
 use crate::world::level::material_object::MaterialObject;
 use crate::world::level::model_tree::{MorphNodeParameters, MorphValue};
 use crate::world::level::pictures::Bake;
-use crate::world::level::surface_materials::{fog_uniforms, sun_uniforms};
+use crate::world::level::surface_materials::sun_uniforms;
 use bevy::prelude::*;
 use std::borrow::Cow;
 
@@ -275,8 +275,10 @@ impl Loader<'_> {
         if let Some((direction, colour)) = sun_uniforms(self.look.sun_char) {
             (params.sun_direction, params.sun_color) = (direction, colour);
         }
-        if let Some((colour, fog)) = fog_uniforms(self.look.fog) {
-            (params.fog_colour, params.fog) = (colour, fog);
+        // A figure takes the level's fog only where it was made in fog (as update_sky had it: a portrait's scene has
+        // none, and a material made in a level without fog is not told from it); the fog itself is the scene's row.
+        if self.look.fog.is_some() {
+            params.fog_scene = crate::render::material::scene_fog::FogScene::Level.uniform();
         }
         if let Some(probe) = lighting.probe.map(|i| &self.probes[i]) {
             for (row, v) in params.irradiance.iter_mut().zip(probe.irradiance.as_chunks::<4>().0) {

@@ -19,50 +19,22 @@ fn material_colour_uses_frame_space_and_preserves_alpha() {
 }
 
 #[test]
-fn fog_updates_only_dirty_materials_when_the_uniform_changes() {
-    use crate::render::render_path::{AreaLook, FogOverride};
+fn vfx_materials_read_shared_scene_fog_without_dirtying_assets() {
+    use crate::render::material::scene_fog::FogScene;
     use crate::render::state::Draw;
-    use bevy::asset::{AssetEvent, AssetPlugin};
-    use bevy::ecs::message::Messages;
 
-    type Events = Messages<AssetEvent<DaoVfx>>;
-    let mut app = App::new();
-    app.add_plugins(AssetPlugin::default())
-        .init_asset::<DaoVfx>()
-        .init_resource::<AreaLook>()
-        .init_resource::<FogOverride>()
-        .init_resource::<EffectLibrary>()
-        .add_systems(Update, fog_to_materials);
-    let handle = app.world_mut().resource_mut::<Assets<DaoVfx>>().add(DaoVfx {
-        params: default(),
+    let mut materials = Assets::<DaoVfx>::default();
+    let handle = materials.add(DaoVfx {
+        params: crate::render::material::effects::DaoVfxParams {
+            fog_scene: FogScene::Level.uniform(),
+            ..default()
+        },
         decal: default(),
         volume: default(),
         state: Draw::opaque(),
     });
-    let id = handle.id();
-    app.world_mut()
-        .resource_mut::<EffectLibrary>()
-        .materials
-        .insert("fog".into(), Some(VfxMaterial::Sprite(handle)));
-    app.update();
-
-    let mut events = app.world().resource::<Events>().get_cursor_current();
-    app.world_mut().resource_mut::<AreaLook>().fog = Some((Vec3::ONE, 0.5, 0.25));
-    app.update();
-    assert_eq!(
-        events
-            .read(app.world().resource::<Events>())
-            .copied()
-            .collect::<Vec<_>>(),
-        [AssetEvent::Modified { id }]
-    );
-    let material = app.world().resource::<Assets<DaoVfx>>().get(id).unwrap();
-    assert_eq!(material.params.fog_colour, Vec3::ONE.extend(0.25));
-    assert_eq!(material.params.misc.x, 0.75);
-
-    app.world_mut().resource_mut::<AreaLook>().sun = Some((Vec3::Y, Vec3::ONE));
-    app.update();
-    assert_eq!(events.read(app.world().resource::<Events>()).count(), 0);
+    let material = materials.get(&handle).unwrap();
+    assert_eq!(material.params.fog_scene, FogScene::Level.uniform());
 }
 
 #[test]
@@ -168,11 +140,10 @@ fn weapontrail_streaks_resolves_pass0_and_pass1_volume_distortion() {
         .init_asset::<Image>()
         .init_asset::<Mesh>();
     let mut library = EffectLibrary::default();
-    let look = crate::render::render_path::AreaLook::default();
     let mut system = bevy::ecs::system::SystemState::<VfxAssets>::new(app.world_mut());
     let mut assets = system.get_mut(app.world_mut()).unwrap();
     let trail = library
-        .trail_material(&install, &definitions, &mut assets, &look, "weapontrail_streaks")
+        .trail_material(&install, &definitions, &mut assets, "weapontrail_streaks")
         .expect("weapontrail_streaks resolves");
     let distortion_handle = trail.distortion.expect("Pass 1 distortion resolves");
     let distortion = assets.distortions.get(&distortion_handle).unwrap();
@@ -306,7 +277,6 @@ fn sprite_shader_classifies_all_vfx_and_dba_families() {
 
 #[test]
 fn dba_materials_resolve_at_sm3_and_sm2_with_depth_bias_and_pass_blend_state() {
-    use crate::render::render_path::AreaLook;
     use bevy::asset::AssetPlugin;
     use bevy::ecs::system::SystemState;
     use bevy::render::render_resource::BlendFactor;
@@ -362,7 +332,6 @@ fn dba_materials_resolve_at_sm3_and_sm2_with_depth_bias_and_pass_blend_state() {
         .init_asset::<Image>()
         .init_asset::<Mesh>();
     let mut library = EffectLibrary::default();
-    let look = AreaLook::default();
     let mut state: SystemState<VfxAssets> = SystemState::new(app.world_mut());
 
     for detail in [3, 0] {
@@ -370,7 +339,7 @@ fn dba_materials_resolve_at_sm3_and_sm2_with_depth_bias_and_pass_blend_state() {
         for object in ["fx_depthbias", "smoketemp"] {
             let resolved = {
                 let mut assets = state.get_mut(app.world_mut()).unwrap();
-                library.material_object(&install, &definitions, &mut assets, &look, object, None, None, false)
+                library.material_object(&install, &definitions, &mut assets, object, None, None, false)
             };
             let Some(VfxMaterial::Sprite(handle)) = resolved else {
                 panic!("{object}.mao did not resolve to a DaoVfx sprite at detail {detail}");

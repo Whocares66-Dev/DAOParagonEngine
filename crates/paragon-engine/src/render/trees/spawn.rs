@@ -338,10 +338,8 @@ pub(super) fn tree_materials(
             .extend(1.0);
         params.sun_color = colour.extend(1.0);
     }
-    if let Some((colour, intensity, cap)) = look.fog {
-        params.fog_colour = colour.extend(intensity * intensity);
-        params.fog = Vec4::new(1.0 - cap, 1.0, 0.0, 0.0);
-    }
+    // The level's fog, whatever it is now: a script or a cutscene changes the scene's row, not the material.
+    params.fog_scene = crate::render::material::scene_fog::FogScene::Level.uniform();
     if let Some(billboard) = billboard {
         let images = billboard.images.len().min(BILLBOARD_IMAGES);
         params.billboard_size = Vec4::new(billboard.width, billboard.height, images as f32, billboard.transition);

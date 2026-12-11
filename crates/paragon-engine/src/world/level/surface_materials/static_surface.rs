@@ -1,4 +1,4 @@
-use super::{fog_uniforms, sun_uniforms};
+use super::sun_uniforms;
 use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::render::material::{
     static_mesh::{DaoStatic, DaoStaticParams, STATIC_INSTANCES, StaticInstance},
@@ -151,9 +151,8 @@ impl Loader<'_> {
         if let Some((direction, colour)) = sun_uniforms(self.look.sun) {
             (params.sun_direction, params.sun_color) = (direction, colour);
         }
-        if let Some((colour, fog)) = fog_uniforms(self.look.fog) {
-            (params.fog_colour, params.fog) = (colour, fog);
-        }
+        // The level's fog, whatever it is now: a script or a cutscene changes the scene's row, not the material.
+        params.fog_scene = crate::render::material::scene_fog::FogScene::Level.uniform();
         let reflection = self.probe_cube(lighting);
         let handle = self.statics.add(DaoStatic {
             origin: None,

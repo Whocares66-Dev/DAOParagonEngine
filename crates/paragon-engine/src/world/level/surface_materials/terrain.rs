@@ -1,4 +1,4 @@
-use super::{fog_uniforms, parameter_vectors, sun_uniforms};
+use super::{parameter_vectors, sun_uniforms};
 use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::render::material::vector;
 use crate::world::level::lights::ObjectLighting;
@@ -78,9 +78,8 @@ impl Loader<'_> {
         if let Some((direction, colour)) = sun_uniforms(self.look.sun) {
             (params.sun_direction, params.sun_color) = (direction, colour);
         }
-        if let Some((colour, fog)) = fog_uniforms(self.look.fog) {
-            (params.fog_colour, params.fog) = (colour, fog);
-        }
+        // The level's fog, whatever it is now: a script or a cutscene changes the scene's row, not the material.
+        params.fog_scene = crate::render::material::scene_fog::FogScene::Level.uniform();
         let reflection = self.probe_cube(lighting);
         let handle = self.terrains.add(crate::render::material::terrain::DaoTerrain {
             params,
@@ -150,9 +149,8 @@ impl Loader<'_> {
         if let Some((direction, colour)) = sun_uniforms(self.look.sun) {
             (params.sun_direction, params.sun_color) = (direction, colour);
         }
-        if let Some((colour, fog)) = fog_uniforms(self.look.fog) {
-            (params.fog_colour, params.fog) = (colour, fog);
-        }
+        // The level's fog, whatever it is now: a script or a cutscene changes the scene's row, not the material.
+        params.fog_scene = crate::render::material::scene_fog::FogScene::Level.uniform();
         let handle = self.vistas.add(crate::render::material::terrain::DaoVista {
             params,
             diffuse,

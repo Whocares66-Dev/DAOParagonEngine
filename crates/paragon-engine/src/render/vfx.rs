@@ -45,7 +45,6 @@ use crate::audio::effect_sounds::{EffectSounds, effect_sounds};
 use crate::render::vfx::emitter::fill::QuadBudget;
 use crate::render::vfx::emitter::{Lcg, silent_effects, simulate_emitters};
 use crate::render::vfx::lights::light_effects;
-use crate::render::vfx::materials::fog_to_materials;
 use crate::render::vfx::playing::advance_effects;
 use crate::render::vfx::projectile::land_projectiles;
 use crate::render::vfx::remote::{remote_choices, remote_materials};
@@ -85,7 +84,6 @@ impl Plugin for VfxPlugin {
             .add_systems(
                 Update,
                 (
-                    fog_to_materials,
                     start::take_move_markers
                         .pipe(start::update_move_markers)
                         .pipe(start::keep_move_markers),

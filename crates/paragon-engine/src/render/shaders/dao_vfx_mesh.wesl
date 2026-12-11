@@ -9,15 +9,16 @@
 //
 // The game works in gamma space: the texture is sampled as stored and the colour written as it is (dao_vfx.wesl).
 
-import paragon_engine::render::shaders::dao_common::{frame_colour, mix_hdr_fog, iec_to_working_linear};
+import paragon_engine::render::shaders::dao_common::{frame_colour, apply_scene_fog, SceneFog, iec_to_working_linear};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip, mesh_normal_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::view;
 
 struct DaoVfxMesh {
     user_colour: vec4<f32>,
     external_colour: vec4<f32>,
-    fog_colour: vec4<f32>,    // RGB and squared fog intensity
-    // Fog floor, opacity, and Fresnel start/end.
+    // Which scene's fog the material takes: its row of scene_fog (render/material/scene_fog.rs).
+    fog_scene: vec4<u32>,
+    // Unused x, opacity, and Fresnel start/end.
     misc: vec4<f32>,
     // Fresnel inversion, family (0 Chunky, 1 Reticle, 2 ReticleTint), alpha test, unused.
     family: vec4<f32>,
@@ -26,6 +27,7 @@ struct DaoVfxMesh {
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoVfxMesh;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var decal_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var decal_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(40) var<storage, read> scene_fog: array<SceneFog>;
 
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
@@ -39,7 +41,6 @@ struct VertexOutput {
     @location(0) uv: vec2<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) to_eye: vec3<f32>,
-    @location(3) fog: f32,
 };
 
 @vertex
@@ -50,10 +51,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.uv = vertex.uv;
     out.normal = normalize(mesh_normal_local_to_world(vertex.normal, vertex.instance_index));
     let world = (world_from_local * vec4<f32>(vertex.position, 1.0)).xyz;
-    let from_eye = world - view.world_position;
-    out.to_eye = normalize(-from_eye);
-    // min(1, 1 / exp(|P - eye|^2 * I^2)): the listing's exp of the times log2(e), its rcp.
-    out.fog = min(exp(-dot(from_eye, from_eye) * material.fog_colour.w), 1.0);
+    out.to_eye = view.world_position - world;
     return out;
 }
 
@@ -70,9 +68,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         out = tex;
     } else {
         let tinted = tex * material.external_colour;
-        let kept = max(in.fog, material.misc.x);
-        let fog = material.fog_colour.rgb;
-        let rgb = mix_hdr_fog(tinted.rgb * material.user_colour.rgb, fog, kept);
+        let rgb = apply_scene_fog(tinted.rgb * material.user_colour.rgb, in.to_eye, scene_fog[material.fog_scene.x]);
         // The fresnel fade: x = |invert - n.v| - end, signed square over (start - end)^2, saturated.
         let facing = dot(normalize(in.normal), normalize(in.to_eye));
         let distance = abs(material.family.x - facing) - material.misc.w;

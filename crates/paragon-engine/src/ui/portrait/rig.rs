@@ -74,7 +74,7 @@ pub(crate) fn light(params: &mut DaoCharacterParams, lights: &[(Vec3, f32, Vec3)
     }));
     // No fog in the portrait's scene: `Setup` (0x007F3E20) calls no fog setter on it, so its fog list is the
     // constructor's empty one, which `ISceneInstance::GetFogParameters` (0x00539810) answers as no data.
-    params.fog.y = 0.0;
+    params.fog_scene = crate::render::material::scene_fog::FogScene::None.uniform();
     params.dynamic_light = [Vec4::ZERO; 2];
 }
 

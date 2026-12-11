@@ -34,7 +34,7 @@
 // Not yet: the branches' fade near the eye (oC0.w), the depth for depth of field
 // (oC1), the billboards' own normals per image (g_amBBNormals), leaf meshes (spt_leafmeshes).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, alpha_test_discard, frame_colour, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, lamp_falloff};
+import paragon_engine::render::shaders::dao_common::{game_axes, apply_scene_fog, SceneFog, alpha_test_discard, frame_colour, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, lamp_falloff};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 @if(PREPASS_PIPELINE)
 import bevy_render::{view::View, globals::Globals};
@@ -64,8 +64,7 @@ struct DaoTree {
     color_multiplier: vec4<f32>, // g_vColorMultiplier
     sun_direction: vec4<f32>,    // g_vLightDir, as the way the light travels; w > 0 for a sun
     sun_color: vec4<f32>,        // g_vLightDiffuse
-    fog_colour: vec4<f32>,       // mml_vFogParams[0]: rgb, and w the intensity squared
-    fog: vec4<f32>,              // x one less the cap; y 1 where the level has fog
+    fog_scene: vec4<u32>, // which scene's fog the material takes: its row of scene_fog (render/material/scene_fog.rs)
     variant: vec4<f32>,          // x 0 branch, 1 frond, 2 leaf card, 3 billboard; y > 0 alpha tested; z the billboards' alpha reference (trees.rs's OPAQUE_ALPHA, SPT_Billboards.sta)
     receives_sun_shadow: u32,
     billboard_size: vec4<f32>,   // the billboard's width, height, number of images and their cross-fade
@@ -87,6 +86,8 @@ const TAU: f32 = 6.28318548;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var normal_sampler: sampler;
 @if(!PREPASS_PIPELINE)
 @group(constants::MATERIAL_BIND_GROUP) @binding(17) var<storage, read> dynamic_lights: DynamicLights;
+@if(!PREPASS_PIPELINE)
+@group(constants::MATERIAL_BIND_GROUP) @binding(40) var<storage, read> scene_fog: array<SceneFog>;
 
 const WIND_RATE: f32 = 30.0;
 
@@ -515,7 +516,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let albedo = iec_to_working_linear(decal.rgb);
     let irradiance = srgb_to_linear_extended(lit * kept + dynamic_diffuse);
     var colour = frame_colour(albedo * irradiance);
-    colour = apply_fog(colour, view.world_position - in.world_position, material.fog_colour, material.fog);
+    colour = apply_scene_fog(colour, view.world_position - in.world_position, scene_fog[material.fog_scene.x]);
     // The branch writes g_fAlphaMultiplier as its alpha (1 but in the faded draw); fronds and cards the texture's by it.
     let alpha = select(decal.a * material.variant.w, material.variant.w, part == 0u);
     return vec4<f32>(colour, alpha);

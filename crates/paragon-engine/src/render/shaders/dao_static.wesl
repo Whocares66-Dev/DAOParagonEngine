@@ -45,7 +45,7 @@
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief};
+import paragon_engine::render::shaders::dao_common::{game_axes, blinn_phong_light, apply_scene_fog, SceneFog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -64,8 +64,7 @@ struct DaoStatic {
     // 4 Prop1, 5 PropAlpha1, 6 Prop1_Punch, 7 Static1_Relief, 8 Static3, 9 Static3_Alpha; y: mml_fReliefAspect;
     // z: the model, 0 the SM3 listings, 1 Static1_Fast.psh, 2 the SM2 shaders
     variant: vec4<f32>,
-    fog_colour: vec4<f32>, // mml_vFogParams[0]: rgb, and w the intensity squared
-    fog: vec4<f32>,        // mml_vFogParams[1].x: one less the cap; y 1 where the level has fog
+    fog_scene: vec4<u32>, // which scene's fog the material takes: its row of scene_fog (render/material/scene_fog.rs)
     // The pass state's alpha test (ALPHATESTENABLE, ALPHAFUNC, ALPHAREF): x the function's code (26 never, 27 less,
     // 28 equal, 29 less or equal, 30 greater, 31 not equal, 32 greater or equal, 33 always), y the reference over 255,
     // z 1 where there is a test.
@@ -73,6 +72,7 @@ struct DaoStatic {
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoStatic;
+@group(constants::MATERIAL_BIND_GROUP) @binding(40) var<storage, read> scene_fog: array<SceneFog>;
 
 // Per-draw data, addressed by the mesh's tag.
 struct StaticInstance {
@@ -127,7 +127,7 @@ fn static_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, fa
 // alpha takes away; the fog; the opacity or the texture's alpha as the alpha.
 fn finish(colour_in: vec3<f32>, to_eye: vec3<f32>, out_alpha: f32, alpha_blended: bool) -> vec4<f32> {
     var colour = tint_divide(colour_in, material.tint);
-    colour = apply_fog(colour, to_eye, material.fog_colour, material.fog);
+    colour = apply_scene_fog(colour, to_eye, scene_fog[material.fog_scene.x]);
     if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
         discard;
     }
@@ -297,7 +297,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
             discard;
         }
-        return vec4<f32>(apply_fog(lit, to_eye, material.fog_colour, material.fog), saturate(out_alpha));
+        return vec4<f32>(apply_scene_fog(lit, to_eye, scene_fog[material.fog_scene.x]), saturate(out_alpha));
     }
 
     if (sm2) {
@@ -453,7 +453,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // The tint: a divide by one less its colour, then its alpha takes away.
     colour = tint_divide(colour, material.tint);
-    colour = apply_fog(colour, to_eye, material.fog_colour, material.fog);
+    colour = apply_scene_fog(colour, to_eye, scene_fog[material.fog_scene.x]);
 
     // Static1 writes the opacity multiplier as its alpha; the variants the texture's alpha by it.
     // Discard zero-alpha fragments on alpha-blended passes (such as DAMshNorm1S.sta spider webs, which enable depth
