@@ -13,6 +13,7 @@
 use crate::render::enhancements::{GraphicsEnhancements, SunShaftsMode};
 use crate::render::frame::GameFrameEffects;
 use crate::render::material::sky::SKY_SCALE;
+use crate::render::pre_render::CachedBindGroup;
 use crate::render::render_path::AreaLook;
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::FullscreenShader;
@@ -23,11 +24,11 @@ use bevy::render::render_resource::binding_types::{
 };
 use bevy::render::render_resource::{
     BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendComponent, BlendFactor, BlendOperation,
-    BlendState, CachedRenderPipelineId, ColorTargetState, ColorWrites, Extent3d, FilterMode, FragmentState, LoadOp,
-    Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor, Sampler,
-    SamplerBindingType, SamplerDescriptor, ShaderStages, ShaderType, StoreOp, Texture, TextureAspect,
-    TextureDescriptor, TextureDimension, TextureFormat, TextureId, TextureSampleType, TextureUsages, TextureView,
-    TextureViewDescriptor, UniformBuffer,
+    BlendState, Buffer, BufferId, CachedRenderPipelineId, ColorTargetState, ColorWrites, Extent3d, FilterMode,
+    FragmentState, LoadOp, Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor,
+    RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages, ShaderType, StoreOp,
+    Texture, TextureAspect, TextureDescriptor, TextureDimension, TextureFormat, TextureId, TextureSampleType,
+    TextureUsages, TextureView, TextureViewDescriptor, TextureViewId, UniformBuffer,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget};
@@ -445,14 +446,29 @@ fn prepare_sun_shafts_resources(
 type SunShaftsView<'w, 's> =
     ViewQuery<'w, 's, (&'static ViewTarget, &'static ViewDepthStencilTexture), With<GameFrameEffects>>;
 
+#[derive(Default)]
+pub(crate) struct SunShaftsBindGroups {
+    march: CachedBindGroup<(bool, TextureViewId, BufferId)>,
+    composite: CachedBindGroup<(bool, TextureViewId, BufferId, TextureViewId)>,
+}
+
+impl SunShaftsBindGroups {
+    fn clear(&mut self) {
+        self.march.clear();
+        self.composite.clear();
+    }
+}
+
 pub(crate) fn sun_shafts_pass(
     view: SunShaftsView,
     pipelines: Res<SunShaftsPipelines>,
     scratch: Res<SunShaftsScratch>,
     cache: Res<PipelineCache>,
+    mut bind_groups: Local<SunShaftsBindGroups>,
     mut ctx: RenderContext,
 ) {
     if !scratch.active {
+        bind_groups.clear();
         return;
     }
     let (target, depth) = view.into_inner();
@@ -470,7 +486,11 @@ pub(crate) fn sun_shafts_pass(
     ) else {
         return;
     };
-    let (Some(shaft_tex), Some(uniform_binding)) = (scratch.shaft_tex.as_ref(), scratch.uniform.binding()) else {
+    let (Some(shaft_tex), Some(uniform_binding), Some(uniform_id)) = (
+        scratch.shaft_tex.as_ref(),
+        scratch.uniform.binding(),
+        scratch.uniform.buffer().map(Buffer::id),
+    ) else {
         return;
     };
 
@@ -490,17 +510,30 @@ pub(crate) fn sun_shafts_pass(
 
     let layouts = pipelines.layouts(multisampled);
     let device = ctx.render_device();
+    let depth_id = depth_view.id();
+    let bgs = &mut *bind_groups;
 
-    let march_bg = device.create_bind_group(
-        "dao_sun_shafts_march_bg",
-        &cache.get_bind_group_layout(&layouts.march),
-        &BindGroupEntries::sequential((&depth_view, uniform_binding.clone())),
-    );
-    let composite_bg = device.create_bind_group(
-        "dao_sun_shafts_composite_bg",
-        &cache.get_bind_group_layout(&layouts.composite),
-        &BindGroupEntries::sequential((&depth_view, uniform_binding, &shaft_tex.view, &pipelines.linear_sampler)),
-    );
+    let march_bg = bgs.march.get_or_create((multisampled, depth_id, uniform_id), || {
+        device.create_bind_group(
+            "dao_sun_shafts_march_bg",
+            &cache.get_bind_group_layout(&layouts.march),
+            &BindGroupEntries::sequential((&depth_view, uniform_binding.clone())),
+        )
+    });
+    let composite_bg = bgs
+        .composite
+        .get_or_create((multisampled, depth_id, uniform_id, shaft_tex.view.id()), || {
+            device.create_bind_group(
+                "dao_sun_shafts_composite_bg",
+                &cache.get_bind_group_layout(&layouts.composite),
+                &BindGroupEntries::sequential((
+                    &depth_view,
+                    uniform_binding,
+                    &shaft_tex.view,
+                    &pipelines.linear_sampler,
+                )),
+            )
+        });
 
     let encoder = ctx.command_encoder();
 
@@ -519,7 +552,7 @@ pub(crate) fn sun_shafts_pass(
             ..default()
         });
         pass.set_pipeline(march_pipe);
-        pass.set_bind_group(0, &march_bg, &[]);
+        pass.set_bind_group(0, march_bg, &[]);
         pass.draw(0..3, 0..1);
     }
 
@@ -538,7 +571,7 @@ pub(crate) fn sun_shafts_pass(
             ..default()
         });
         pass.set_pipeline(composite_pipe);
-        pass.set_bind_group(0, &composite_bg, &[]);
+        pass.set_bind_group(0, composite_bg, &[]);
         pass.draw(0..3, 0..1);
     }
 }

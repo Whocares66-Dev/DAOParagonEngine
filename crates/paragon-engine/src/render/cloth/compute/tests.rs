@@ -82,10 +82,10 @@ fn shader_bindings_match_the_host_layout() {
             _ => panic!("unexpected shader buffer address space"),
         };
         assert_eq!(ty, expected_type);
-        assert_eq!(has_dynamic_offset, binding.binding == 6);
+        assert!(!has_dynamic_offset);
         assert_eq!(min_binding_size.unwrap().get(), u64::from(size));
     }
-    assert_eq!(DispatchUniforms::min_size().get(), 112);
+    assert_eq!(DispatchUniforms::min_size().get(), 128);
     assert_eq!(
         naga::proc::Alignment::SIXTEEN,
         types[module

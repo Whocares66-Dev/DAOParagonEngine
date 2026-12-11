@@ -7,6 +7,7 @@ use super::{
     main_world::{GpuVfx, Update},
     mesh::{STRIDE, VERTICES_PER_QUAD, copy_region},
 };
+use crate::render::pre_render::PreRenderEncoder;
 use bevy::prelude::*;
 use bevy::render::MainWorld;
 use bevy::render::mesh::{RenderMesh, allocator::MeshAllocator};
@@ -196,6 +197,7 @@ pub(super) fn extract_updates(mut main: ResMut<MainWorld>, mut gpu: ResMut<Rende
     std::mem::swap(&mut gpu.updates, &mut frames.updates);
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn dispatch(
     mut gpu: ResMut<RenderVfx>,
     ready: Res<Ready>,
@@ -205,6 +207,7 @@ pub(super) fn dispatch(
     queue: Res<RenderQueue>,
     meshes: Res<RenderAssets<RenderMesh>>,
     allocator: Res<MeshAllocator>,
+    mut pre_render: Option<ResMut<PreRenderEncoder>>,
 ) {
     let expand = cache.get_compute_pipeline(pipelines.expand);
     ready.0.store(expand.is_some(), Ordering::Release);
@@ -304,9 +307,13 @@ pub(super) fn dispatch(
     queue.write_buffer(&shared.inputs, 0, input_upload);
     queue.write_buffer(&shared.expand_jobs, 0, expand_upload);
 
-    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
-        label: Some("vfx compute and mesh copies"),
-    });
+    let mut fallback_encoder = None;
+    let encoder = match pre_render.as_deref_mut() {
+        Some(shared) => shared.encoder(&device),
+        None => fallback_encoder.insert(device.create_command_encoder(&CommandEncoderDescriptor {
+            label: Some("vfx compute and mesh copies"),
+        })),
+    };
     {
         let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
             label: Some("vfx expand billboards"),
@@ -336,7 +343,9 @@ pub(super) fn dispatch(
         }
     }
 
-    queue.submit([encoder.finish()]);
+    if let Some(encoder) = fallback_encoder {
+        queue.submit([encoder.finish()]);
+    }
 }
 
 #[cfg(test)]

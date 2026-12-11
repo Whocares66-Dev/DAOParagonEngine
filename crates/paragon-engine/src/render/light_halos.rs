@@ -7,6 +7,7 @@
 
 use crate::render::frame::GameFrameEffects;
 use crate::render::lights::uniform_rgb;
+use crate::render::pre_render::CachedBindGroup;
 use crate::vector::ToGlam;
 use crate::world::level::LevelRoot;
 use crate::world::level::lights::LevelLights;
@@ -19,10 +20,10 @@ use bevy::render::render_resource::binding_types::{
 };
 use bevy::render::render_resource::{
     BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendComponent, BlendFactor, BlendOperation,
-    BlendState, CachedRenderPipelineId, ColorTargetState, ColorWrites, Extent3d, FragmentState, LoadOp, Operations,
-    PipelineCache, RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor, ShaderStages, ShaderType,
-    StoreOp, Texture, TextureAspect, TextureDescriptor, TextureDimension, TextureFormat, TextureId, TextureSampleType,
-    TextureUsages, TextureView, TextureViewDescriptor, UniformBuffer,
+    BlendState, Buffer, BufferId, CachedRenderPipelineId, ColorTargetState, ColorWrites, Extent3d, FragmentState,
+    LoadOp, Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor,
+    ShaderStages, ShaderType, StoreOp, Texture, TextureAspect, TextureDescriptor, TextureDimension, TextureFormat,
+    TextureId, TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, TextureViewId, UniformBuffer,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget};
@@ -605,14 +606,29 @@ fn prepare_light_halos_uniform(
 type HalosView<'w, 's> =
     ViewQuery<'w, 's, (&'static ViewTarget, &'static ViewDepthStencilTexture), With<GameFrameEffects>>;
 
+#[derive(Default)]
+struct LightHalosBindGroups {
+    scatter: CachedBindGroup<(bool, TextureViewId, BufferId)>,
+    upsample: CachedBindGroup<(bool, TextureViewId, BufferId, TextureViewId)>,
+}
+
+impl LightHalosBindGroups {
+    fn clear(&mut self) {
+        self.scatter.clear();
+        self.upsample.clear();
+    }
+}
+
 fn light_halos_pass(
     view: HalosView,
     pipelines: Res<LightHalosPipelines>,
     scratch: Res<LightHalosScratch>,
     cache: Res<PipelineCache>,
+    mut bind_groups: Local<LightHalosBindGroups>,
     mut ctx: RenderContext,
 ) {
     if !light_halos_env_enabled() || scratch.active_count == 0 {
+        bind_groups.clear();
         return;
     }
     let (target, depth) = view.into_inner();
@@ -624,7 +640,9 @@ fn light_halos_pass(
     let Some(ids) = pipelines.variants.get(&(target.main_texture_format(), multisampled)) else {
         return;
     };
-    let Some(uniform_binding) = scratch.uniform.binding() else {
+    let (Some(uniform_binding), Some(uniform_id)) =
+        (scratch.uniform.binding(), scratch.uniform.buffer().map(Buffer::id))
+    else {
         return;
     };
 
@@ -644,6 +662,8 @@ fn light_halos_pass(
 
     let layouts = pipelines.layouts(multisampled);
     let use_half_res = halo_scratch_extent(target.main_texture().size()).is_some();
+    let depth_id = depth_view.id();
+    let bgs = &mut *bind_groups;
 
     if use_half_res {
         let (Some(half_pipe), Some(upsample_pipe), Some(half_target)) = (
@@ -654,16 +674,22 @@ fn light_halos_pass(
             return;
         };
         let device = ctx.render_device();
-        let scatter_bg = device.create_bind_group(
-            "dao_light_halos_half_bg",
-            &cache.get_bind_group_layout(&layouts.scatter),
-            &BindGroupEntries::sequential((&depth_view, uniform_binding.clone())),
-        );
-        let upsample_bg = device.create_bind_group(
-            "dao_light_halos_upsample_bg",
-            &cache.get_bind_group_layout(&layouts.upsample),
-            &BindGroupEntries::sequential((&depth_view, uniform_binding, &half_target.view)),
-        );
+        let scatter_bg = bgs.scatter.get_or_create((multisampled, depth_id, uniform_id), || {
+            device.create_bind_group(
+                "dao_light_halos_half_bg",
+                &cache.get_bind_group_layout(&layouts.scatter),
+                &BindGroupEntries::sequential((&depth_view, uniform_binding.clone())),
+            )
+        });
+        let upsample_bg =
+            bgs.upsample
+                .get_or_create((multisampled, depth_id, uniform_id, half_target.view.id()), || {
+                    device.create_bind_group(
+                        "dao_light_halos_upsample_bg",
+                        &cache.get_bind_group_layout(&layouts.upsample),
+                        &BindGroupEntries::sequential((&depth_view, uniform_binding, &half_target.view)),
+                    )
+                });
         let encoder = ctx.command_encoder();
         {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
@@ -680,7 +706,7 @@ fn light_halos_pass(
                 ..default()
             });
             pass.set_pipeline(half_pipe);
-            pass.set_bind_group(0, &scatter_bg, &[]);
+            pass.set_bind_group(0, scatter_bg, &[]);
             pass.draw(0..3, 0..1);
         }
         {
@@ -698,7 +724,7 @@ fn light_halos_pass(
                 ..default()
             });
             pass.set_pipeline(upsample_pipe);
-            pass.set_bind_group(0, &upsample_bg, &[]);
+            pass.set_bind_group(0, upsample_bg, &[]);
             pass.draw(0..3, 0..1);
         }
         return;
@@ -707,11 +733,14 @@ fn light_halos_pass(
     let Some(pipeline) = cache.get_render_pipeline(ids.direct) else {
         return;
     };
-    let bind_group = ctx.render_device().create_bind_group(
-        "dao_light_halos_bg",
-        &cache.get_bind_group_layout(&layouts.scatter),
-        &BindGroupEntries::sequential((&depth_view, uniform_binding)),
-    );
+    let device = ctx.render_device();
+    let bind_group = bgs.scatter.get_or_create((multisampled, depth_id, uniform_id), || {
+        device.create_bind_group(
+            "dao_light_halos_bg",
+            &cache.get_bind_group_layout(&layouts.scatter),
+            &BindGroupEntries::sequential((&depth_view, uniform_binding)),
+        )
+    });
 
     let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
         label: Some("dao_light_halos"),
@@ -727,7 +756,7 @@ fn light_halos_pass(
         ..default()
     });
     pass.set_pipeline(pipeline);
-    pass.set_bind_group(0, &bind_group, &[]);
+    pass.set_bind_group(0, bind_group, &[]);
     pass.draw(0..3, 0..1);
 }
 

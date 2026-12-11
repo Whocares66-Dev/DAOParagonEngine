@@ -14,6 +14,7 @@
 
 use crate::render::enhancements::{AoMode, GraphicsEnhancements};
 use crate::render::frame::GameFrameEffects;
+use crate::render::pre_render::CachedBindGroup;
 use crate::render::render_path::AreaLook;
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::FullscreenShader;
@@ -23,11 +24,12 @@ use bevy::render::render_resource::binding_types::{
     sampler, texture_2d, texture_depth_2d, texture_depth_2d_multisampled, uniform_buffer,
 };
 use bevy::render::render_resource::{
-    BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, CachedRenderPipelineId, ColorTargetState,
-    ColorWrites, Extent3d, FilterMode, FragmentState, LoadOp, Operations, PipelineCache, RenderPassColorAttachment,
-    RenderPassDescriptor, RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages,
-    ShaderType, StoreOp, Texture, TextureAspect, TextureDescriptor, TextureDimension, TextureFormat, TextureId,
-    TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, UniformBuffer,
+    BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer, BufferId, CachedRenderPipelineId,
+    ColorTargetState, ColorWrites, Extent3d, FilterMode, FragmentState, LoadOp, Operations, PipelineCache,
+    RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor, Sampler, SamplerBindingType,
+    SamplerDescriptor, ShaderStages, ShaderType, StoreOp, Texture, TextureAspect, TextureDescriptor, TextureDimension,
+    TextureFormat, TextureId, TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, TextureViewId,
+    UniformBuffer,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget};
@@ -449,15 +451,33 @@ fn prepare_gtao_resources(
 type GtaoView<'w, 's> =
     ViewQuery<'w, 's, (&'static ViewTarget, &'static ViewDepthStencilTexture), With<GameFrameEffects>>;
 
+#[derive(Default)]
+pub(crate) struct GtaoBindGroups {
+    trace: CachedBindGroup<(bool, TextureViewId, BufferId, TextureViewId)>,
+    blur_h: CachedBindGroup<(bool, TextureViewId, BufferId, TextureViewId)>,
+    composite: CachedBindGroup<(bool, TextureViewId, BufferId, TextureViewId, TextureViewId)>,
+}
+
+impl GtaoBindGroups {
+    fn clear(&mut self) {
+        self.trace.clear();
+        self.blur_h.clear();
+        self.composite.clear();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn gtao_pass(
     view: GtaoView,
     enhancements: Option<Res<GraphicsEnhancements>>,
     pipelines: Res<GtaoPipelines>,
     scratch: Res<GtaoScratch>,
     cache: Res<PipelineCache>,
+    mut bind_groups: Local<GtaoBindGroups>,
     mut ctx: RenderContext,
 ) {
     if enhancements.as_ref().and_then(|e| gtao_quality(e.ao)).is_none() {
+        bind_groups.clear();
         return;
     }
     let (target, depth) = view.into_inner();
@@ -476,10 +496,11 @@ pub(crate) fn gtao_pass(
     ) else {
         return;
     };
-    let (Some(ao_a), Some(ao_b), Some(uniform_binding)) = (
+    let (Some(ao_a), Some(ao_b), Some(uniform_binding), Some(uniform_id)) = (
         scratch.targets.ao_a.as_ref(),
         scratch.targets.ao_b.as_ref(),
         scratch.uniform.binding(),
+        scratch.uniform.buffer().map(Buffer::id),
     ) else {
         return;
     };
@@ -501,33 +522,48 @@ pub(crate) fn gtao_pass(
     let layouts = pipelines.layouts(multisampled);
     let device = ctx.render_device();
     let post = target.post_process_write();
+    let depth_id = depth_view.id();
+    let source_id = post.source.id();
+    let bgs = &mut *bind_groups;
 
-    let trace_bg = device.create_bind_group(
-        "dao_gtao_trace_bg",
-        &cache.get_bind_group_layout(&layouts.trace),
-        &BindGroupEntries::with_indices((
-            (0, &depth_view),
-            (1, uniform_binding.clone()),
-            (3, &pipelines.linear_sampler),
-            (4, post.source),
-        )),
-    );
-    let blur_h_bg = device.create_bind_group(
-        "dao_gtao_blur_h_bg",
-        &cache.get_bind_group_layout(&layouts.blur_h),
-        &BindGroupEntries::sequential((&depth_view, uniform_binding.clone(), &ao_a.view)),
-    );
-    let composite_bg = device.create_bind_group(
-        "dao_gtao_composite_bg",
-        &cache.get_bind_group_layout(&layouts.composite),
-        &BindGroupEntries::sequential((
-            &depth_view,
-            uniform_binding,
-            &ao_b.view,
-            &pipelines.linear_sampler,
-            post.source,
-        )),
-    );
+    let trace_bg = bgs
+        .trace
+        .get_or_create((multisampled, depth_id, uniform_id, source_id), || {
+            device.create_bind_group(
+                "dao_gtao_trace_bg",
+                &cache.get_bind_group_layout(&layouts.trace),
+                &BindGroupEntries::with_indices((
+                    (0, &depth_view),
+                    (1, uniform_binding.clone()),
+                    (3, &pipelines.linear_sampler),
+                    (4, post.source),
+                )),
+            )
+        });
+    let blur_h_bg = bgs
+        .blur_h
+        .get_or_create((multisampled, depth_id, uniform_id, ao_a.view.id()), || {
+            device.create_bind_group(
+                "dao_gtao_blur_h_bg",
+                &cache.get_bind_group_layout(&layouts.blur_h),
+                &BindGroupEntries::sequential((&depth_view, uniform_binding.clone(), &ao_a.view)),
+            )
+        });
+    let composite_bg =
+        bgs.composite
+            .get_or_create((multisampled, depth_id, uniform_id, ao_b.view.id(), source_id), || {
+                device.create_bind_group(
+                    "dao_gtao_composite_bg",
+                    &cache.get_bind_group_layout(&layouts.composite),
+                    &BindGroupEntries::sequential((
+                        &depth_view,
+                        uniform_binding,
+                        &ao_b.view,
+                        &pipelines.linear_sampler,
+                        post.source,
+                    )),
+                )
+            });
 
     let encoder = ctx.command_encoder();
 
@@ -546,7 +582,7 @@ pub(crate) fn gtao_pass(
             ..default()
         });
         pass.set_pipeline(trace_pipe);
-        pass.set_bind_group(0, &trace_bg, &[]);
+        pass.set_bind_group(0, trace_bg, &[]);
         pass.draw(0..3, 0..1);
     }
 
@@ -565,7 +601,7 @@ pub(crate) fn gtao_pass(
             ..default()
         });
         pass.set_pipeline(blur_h_pipe);
-        pass.set_bind_group(0, &blur_h_bg, &[]);
+        pass.set_bind_group(0, blur_h_bg, &[]);
         pass.draw(0..3, 0..1);
     }
 
@@ -584,7 +620,7 @@ pub(crate) fn gtao_pass(
             ..default()
         });
         pass.set_pipeline(composite_pipe);
-        pass.set_bind_group(0, &composite_bg, &[]);
+        pass.set_bind_group(0, composite_bg, &[]);
         pass.draw(0..3, 0..1);
     }
 }

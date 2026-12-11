@@ -21,6 +21,7 @@ pub mod material;
 pub(crate) mod material_fade;
 pub mod occlusion;
 pub mod pillarbox;
+pub(crate) mod pre_render;
 pub mod render_path;
 pub mod screenshot;
 #[cfg(test)]
@@ -77,6 +78,7 @@ pub struct CoreRenderPlugin;
 
 impl Plugin for CoreRenderPlugin {
     fn build(&self, app: &mut App) {
+        pre_render::register(app);
         frame::register(app);
         vignette::register(app);
         pillarbox::register(app);

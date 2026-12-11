@@ -24,6 +24,7 @@
 //! Paragon has no such start, so the interface is always visible and the vignette is drawn.
 
 use crate::render::frame::GameFrameEffects;
+use crate::render::pre_render::CachedBindGroup;
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::tonemapping::tonemapping;
@@ -37,8 +38,8 @@ use bevy::render::render_resource::{
     BlendState, Buffer, BufferInitDescriptor, BufferUsages, CachedRenderPipelineId, ColorTargetState, ColorWrites,
     FilterMode, FragmentState, IndexFormat, LoadOp, MipmapFilterMode, Operations, PipelineCache,
     RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor, Sampler, SamplerBindingType,
-    SamplerDescriptor, ShaderStages, StoreOp, TextureFormat, TextureSampleType, VertexFormat, VertexState,
-    VertexStepMode,
+    SamplerDescriptor, ShaderStages, StoreOp, TextureFormat, TextureSampleType, TextureViewId, VertexFormat,
+    VertexState, VertexStepMode,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::texture::GpuImage;
@@ -199,6 +200,7 @@ fn vignette(
     cache: Res<PipelineCache>,
     images: Res<RenderAssets<GpuImage>>,
     texture: Option<Res<VignetteTexture>>,
+    mut bind_group: Local<CachedBindGroup<TextureViewId, 1>>,
     mut ctx: RenderContext,
 ) {
     let target = view.into_inner();
@@ -209,14 +211,18 @@ fn vignette(
             .and_then(|id| cache.get_render_pipeline(*id)),
         texture.and_then(|t| images.get(&t.0)),
     ) else {
+        bind_group.clear();
         return;
     };
-    let layout = cache.get_bind_group_layout(&pipeline.layout);
-    let group = ctx.render_device().create_bind_group(
-        "dao_vignette_group",
-        &layout,
-        &BindGroupEntries::sequential((&image.texture_view, &pipeline.linear)),
-    );
+    let device = ctx.render_device();
+    let group = bind_group.get_or_create(image.texture_view.id(), || {
+        let layout = cache.get_bind_group_layout(&pipeline.layout);
+        device.create_bind_group(
+            "dao_vignette_group",
+            &layout,
+            &BindGroupEntries::sequential((&image.texture_view, &pipeline.linear)),
+        )
+    });
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("dao_vignette_pass"),
         color_attachments: &[Some(RenderPassColorAttachment {
@@ -235,7 +241,7 @@ fn vignette(
         multiview_mask: None,
     });
     pass.set_render_pipeline(render);
-    pass.set_bind_group(0, &group, &[]);
+    pass.set_bind_group(0, group, &[]);
     pass.set_vertex_buffer(0, pipeline.vertices.slice(..));
     pass.set_index_buffer(pipeline.indices.slice(..), IndexFormat::Uint16);
     // The two quads, two triangles each.

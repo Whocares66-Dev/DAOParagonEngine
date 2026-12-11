@@ -1,6 +1,7 @@
 //! The movies' frames in the render world: Bevy's device shared, each frame copied to its node's image or drawn
 //! over the game's frame.
 
+use crate::render::pre_render::PreRenderEncoder;
 use crate::ui::gui::movies::MovieNode;
 use crate::ui::gui::{InterfaceFrame, Shared};
 use bevy::prelude::*;
@@ -40,20 +41,23 @@ pub(super) fn copy_frames(
     images: Res<RenderAssets<GpuImage>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
+    mut pre_render: Option<ResMut<PreRenderEncoder>>,
 ) {
     let frames = shared.0.frames.lock().unwrap().clone();
-    let mut encoder = None;
+    let mut fallback_encoder = None;
     for (source, id) in frames.into_iter().flatten() {
         let Some(target) = images.get(id) else { continue };
         let size = source.size();
         if target.texture.size() != size {
             continue;
         }
-        encoder
-            .get_or_insert_with(|| device.create_command_encoder(&Default::default()))
-            .copy_texture_to_texture(source.as_image_copy(), target.texture.as_image_copy(), size);
+        let encoder = match pre_render.as_deref_mut() {
+            Some(shared) => shared.encoder(&device),
+            None => fallback_encoder.get_or_insert_with(|| device.create_command_encoder(&Default::default())),
+        };
+        encoder.copy_texture_to_texture(source.as_image_copy(), target.texture.as_image_copy(), size);
     }
-    if let Some(encoder) = encoder {
+    if let Some(encoder) = fallback_encoder {
         queue.submit([encoder.finish()]);
     }
 }

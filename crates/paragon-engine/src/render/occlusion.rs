@@ -17,6 +17,7 @@
 
 use crate::creature::figure::HasFigure;
 use crate::creature::model_lod::ModelLods;
+use crate::render::pre_render::CachedBindGroup;
 use crate::render::render_path::PathCamera;
 use crate::render::vfx::rings::Ring;
 use crate::scripting::Draws;
@@ -33,9 +34,9 @@ use bevy::render::render_resource::binding_types::{
     storage_buffer, storage_buffer_read_only, texture_2d, uniform_buffer,
 };
 use bevy::render::render_resource::{
-    BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer, BufferDescriptor, BufferUsages,
-    CachedComputePipelineId, ComputePassDescriptor, ComputePipelineDescriptor, MapMode, PipelineCache, RawBufferVec,
-    ShaderStages, ShaderType, StorageBuffer, TextureSampleType, UniformBuffer,
+    BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer, BufferDescriptor, BufferId,
+    BufferUsages, CachedComputePipelineId, ComputePassDescriptor, ComputePipelineDescriptor, MapMode, PipelineCache,
+    RawBufferVec, ShaderStages, ShaderType, StorageBuffer, TextureSampleType, TextureViewId, UniformBuffer,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::sync_world::RenderEntity;
@@ -548,12 +549,14 @@ fn acquire_staging_slot(
     Some(StagingSlot { buffer, capacity_words })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_creature_occlusion(
     view: ViewQuery<&ViewDepthPyramid>,
     extracted: Res<ExtractedOcclusionFrame>,
     mut prepared: ResMut<PreparedOcclusionBuffers>,
     pipeline_res: Option<Res<OcclusionComputePipeline>>,
     pipeline_cache: Res<PipelineCache>,
+    mut cached_bg: Local<CachedBindGroup<(BufferId, BufferId, BufferId, TextureViewId)>>,
     mut ctx: RenderContext,
 ) {
     if !prepared.ready_dispatch || prepared.pending_copy.is_some() {
@@ -572,24 +575,32 @@ fn run_creature_occlusion(
         return;
     };
     let depth_pyramid = view.into_inner();
-    let (Some(view_binding), Some(items_binding), Some(results_buffer)) = (
+    let (Some(view_binding), Some(view_id), Some(items_binding), Some(items_id), Some(results_buffer)) = (
         prepared.view_uniform.binding(),
+        prepared.view_uniform.buffer().map(Buffer::id),
         prepared.items.binding(),
+        prepared.items.buffer().map(Buffer::id),
         prepared.results.buffer().cloned(),
     ) else {
         return;
     };
 
-    let layout = pipeline_cache.get_bind_group_layout(&pipeline_res.layout);
-    let bind_group = ctx.render_device().create_bind_group(
-        "dao_creature_occlusion_bind_group",
-        &layout,
-        &BindGroupEntries::sequential((
-            view_binding,
-            items_binding,
-            results_buffer.as_entire_binding(),
-            &depth_pyramid.all_mips,
-        )),
+    let device = ctx.render_device();
+    let bind_group = cached_bg.get_or_create(
+        (view_id, items_id, results_buffer.id(), depth_pyramid.all_mips.id()),
+        || {
+            let layout = pipeline_cache.get_bind_group_layout(&pipeline_res.layout);
+            device.create_bind_group(
+                "dao_creature_occlusion_bind_group",
+                &layout,
+                &BindGroupEntries::sequential((
+                    view_binding,
+                    items_binding,
+                    results_buffer.as_entire_binding(),
+                    &depth_pyramid.all_mips,
+                )),
+            )
+        },
     );
 
     let workgroups = u32::try_from(batch.items.len())
@@ -601,7 +612,7 @@ fn run_creature_occlusion(
             timestamp_writes: None,
         });
         pass.set_pipeline(compute_pipeline);
-        pass.set_bind_group(0, &bind_group, &[]);
+        pass.set_bind_group(0, bind_group, &[]);
         pass.dispatch_workgroups(workgroups, 1, 1);
     }
 

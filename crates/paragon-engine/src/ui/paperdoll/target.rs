@@ -1,3 +1,4 @@
+use crate::render::pre_render::PreRenderEncoder;
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::renderer::{RenderDevice, RenderQueue};
@@ -80,6 +81,7 @@ pub(super) fn copy_figure(
     images: Res<RenderAssets<GpuImage>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
+    mut pre_render: Option<ResMut<PreRenderEncoder>>,
 ) {
     let Some((texture, figure)) = ({
         let target = target.0.lock().unwrap();
@@ -96,7 +98,13 @@ pub(super) fn copy_figure(
     if image.texture.size() != size {
         return;
     }
-    let mut encoder = device.create_command_encoder(&Default::default());
-    encoder.copy_texture_to_texture(image.texture.as_image_copy(), texture.as_image_copy(), size);
-    queue.submit([encoder.finish()]);
+    if let Some(shared) = pre_render.as_deref_mut() {
+        shared
+            .encoder(&device)
+            .copy_texture_to_texture(image.texture.as_image_copy(), texture.as_image_copy(), size);
+    } else {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_texture(image.texture.as_image_copy(), texture.as_image_copy(), size);
+        queue.submit([encoder.finish()]);
+    }
 }
