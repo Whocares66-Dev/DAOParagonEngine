@@ -6,13 +6,14 @@
 
 use crate::render::enhancements::GraphicsEnhancements;
 use crate::render::material::character::{
-    CharacterLights, assign_character_light_slots, face_heads, sync_character_lights, write_character_lights,
+    CharacterLights, assign_character_light_slots, face_heads, flush_character_lights_after_lights,
+    sync_character_lights, write_character_lights,
 };
 use crate::render::material::effects::{DaoVfx, DaoVfxMesh};
 use crate::render::material::sky::{DaoClouds, DaoSky};
 use crate::render::material::static_mesh::{
-    DynamicLights, SceneLights, StaticInstances, upload_static_lighting, write_dynamic_lights, write_scene_lights,
-    write_static_instances,
+    DynamicLights, SceneLights, StaticInstances, flush_static_lighting_after_lights, upload_static_lighting,
+    write_dynamic_lights, write_scene_lights, write_static_instances,
 };
 use crate::render::material::terrain::{DaoTerrain, DaoVista};
 use crate::render::material::tree::DaoTree;
@@ -164,18 +165,26 @@ impl Plugin for DaoMaterialPlugin {
         )
         .add_systems(Startup, load_common_library)
         .add_systems(PostUpdate, sync_common_shader_defs)
+        // Commit any `Last`/`Update` buffer resizes (level loads, spawned figures/placeables) BEFORE
+        // `AssetEventSystems` flushes `AssetEvent<ShaderBuffer>` and `AssetEvent<DaoStatic>` /
+        // `AssetEvent<DaoCharacter>`, so materials whose textures are already GPU-cached never draw
+        // Frame 1 against the previous level's smaller storage buffers (which caused Apple Silicon Metal
+        // MMU page faults and permanent device blacklisting on Resume).
         .add_systems(
             PostUpdate,
-            upload_static_lighting.after(crate::render::lights::flicker_statics),
+            (
+                upload_static_lighting,
+                (assign_character_light_slots, sync_character_lights).chain(),
+            )
+                .before(bevy::asset::AssetEventSystems),
         )
         .add_systems(PostUpdate, face_heads.after(TransformSystems::Propagate))
+        // Flush same-frame in-place updates from `LightApplySet` (`flicker_statics`, `fill_figures`,
+        // `light_level_meshes`) so `ExtractSchedule` uploads them via `queue.write_buffer` this frame.
         .add_systems(
             PostUpdate,
-            assign_character_light_slots.before(bevy::asset::AssetEventSystems),
-        )
-        .add_systems(
-            PostUpdate,
-            sync_character_lights.after(crate::render::lights::flicker_statics),
+            (flush_static_lighting_after_lights, flush_character_lights_after_lights)
+                .after(crate::render::lights::LightApplySet),
         );
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render.add_systems(

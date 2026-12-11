@@ -175,9 +175,22 @@ fn instance_irradiance(idx: u32, n: vec4<f32>) -> vec3<f32> {
 // The global dynamic lights occupy the prefix of the moving-light buffer.
 fn mesh_lamp(slice: vec3<u32>, i: u32) -> SceneLight {
     if (slice.z != 0u) {
-        return dynamic_lights.lights[dynamic_lights.count.x + slice.x + i];
+        let dyn_len = arrayLength(&dynamic_lights.lights);
+        let at = dynamic_lights.count.x + slice.x + i;
+        if (at >= dyn_len) {
+            return SceneLight(vec4<f32>(0.0), vec4<f32>(0.0));
+        }
+        return dynamic_lights.lights[at];
     }
-    return scene_lights[light_indices[slice.x + i]];
+    let idx_at = slice.x + i;
+    if (idx_at >= arrayLength(&light_indices)) {
+        return SceneLight(vec4<f32>(0.0), vec4<f32>(0.0));
+    }
+    let light_idx = light_indices[idx_at];
+    if (light_idx >= arrayLength(&scene_lights)) {
+        return SceneLight(vec4<f32>(0.0), vec4<f32>(0.0));
+    }
+    return scene_lights[light_idx];
 }
 
 // Static3 and SM2 use the geometric normal for their diffuse lighting, accumulated in root-irradiance units.
@@ -196,7 +209,9 @@ fn geometric_lamps(light_slice: vec3<u32>, p: vec3<f32>, normal: vec3<f32>, sm2:
 
 fn geometric_dynamic_lights(p: vec3<f32>, normal: vec3<f32>, sm2: bool, slice: vec2<u32>) -> vec3<f32> {
     var diffuse = vec3<f32>(0.0);
-    for (var i = 0u; i < slice.y; i++) {
+    let dyn_len = arrayLength(&dynamic_lights.lights);
+    let count = select(min(slice.y, dyn_len - slice.x), 0u, slice.x >= dyn_len);
+    for (var i = 0u; i < count; i++) {
         let light = dynamic_lights.lights[slice.x + i];
         let reach = light.pos_reach.w;
         let to_light = light.pos_reach.xyz - p;
@@ -213,7 +228,8 @@ fn geometric_dynamic_lights(p: vec3<f32>, normal: vec3<f32>, sm2: bool, slice: v
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let idx = get_tag(in.instance_index);
+    let inst_len = arrayLength(&instances);
+    let idx = min(get_tag(in.instance_index), max(inst_len, 1u) - 1u);
     let variant = u32(material.variant.x);
     let prop = variant == 4u || variant == 5u || variant == 6u;
     let alpha_blended = variant == 1u || variant == 5u || variant == 9u;
@@ -355,7 +371,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     var dynamic_diffuse = vec3<f32>(0.0);
     var dynamic_specular = vec3<f32>(0.0);
-    for (var i = 0u; i < dynamic_slice.y; i++) {
+    let dyn_len = arrayLength(&dynamic_lights.lights);
+    let dyn_count = select(min(dynamic_slice.y, dyn_len - dynamic_slice.x), 0u, dynamic_slice.x >= dyn_len);
+    for (var i = 0u; i < dyn_count; i++) {
         let light = dynamic_lights.lights[dynamic_slice.x + i];
         let reach = light.pos_reach.w;
         let to_light = light.pos_reach.xyz - p;

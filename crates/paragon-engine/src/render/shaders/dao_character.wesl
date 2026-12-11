@@ -149,7 +149,16 @@ struct CharacterLightData {
 @group(constants::MATERIAL_BIND_GROUP) @binding(32) var<storage, read> character_light_slices: array<vec4<u32>>;
 
 fn character_light_slice() -> vec2<u32> {
-    return character_light_slices[material.light_slice.x].xy;
+    let slot = material.light_slice.x;
+    if (slot >= arrayLength(&character_light_slices)) {
+        return vec2<u32>(0u, 0u);
+    }
+    let raw = character_light_slices[slot].xy;
+    let lights_len = arrayLength(&character_lights);
+    if (raw.x >= lights_len) {
+        return vec2<u32>(0u, 0u);
+    }
+    return vec2<u32>(raw.x, min(raw.y, lights_len - raw.x));
 }
 
 // Characters, armor, faces, eyes, and hair always receive real-time sun shadows on direct sunlight

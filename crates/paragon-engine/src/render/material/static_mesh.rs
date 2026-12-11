@@ -448,7 +448,9 @@ impl StaticInstances {
 }
 
 /// Minimum capacity (number of `SceneLight` entries) in [`DynamicLights`] before growth.
-const MIN_DYNAMIC_LIGHTS: usize = 16;
+/// Sized like `CharacterLights::INITIAL_LIGHT_ROWS` so per-frame `LightApplySet` updates stay
+/// in-place without resizing `DYNAMIC_LIGHTS` after `AssetEventSystems`.
+const MIN_DYNAMIC_LIGHTS: usize = 1024;
 /// Byte offset of the `lights` array in the WGSL `DynamicLights` buffer (`count: vec4<u32>`).
 const DYNAMIC_LIGHTS_HEADER: usize = 16;
 
@@ -561,6 +563,17 @@ pub(super) fn upload_static_lighting(
     if dynamic_lights.dirty {
         dynamic_lights.upload(&mut buffers);
     }
+}
+
+/// Separate system identity for flushing same-frame `LightApplySet` updates after `AssetEventSystems`
+/// without creating a `SystemTypeSet` ordering cycle with the pre-`AssetEventSystems` upload.
+pub(super) fn flush_static_lighting_after_lights(
+    instances: ResMut<StaticInstances>,
+    scene_lights: ResMut<SceneLights>,
+    dynamic_lights: ResMut<DynamicLights>,
+    buffers: ResMut<Assets<ShaderBuffer>>,
+) {
+    upload_static_lighting(instances, scene_lights, dynamic_lights, buffers);
 }
 
 fn static_instance_upload_range(
@@ -1032,5 +1045,64 @@ mod static_instance_tests {
         let mut no_color = base();
         no_color.state.color_write_mask = 0;
         assert_eq!(no_color.effective_alpha_mode(), AlphaMode::Blend);
+    }
+
+    #[test]
+    fn static_lighting_buffer_resize_flushes_before_asset_events_on_same_frame() {
+        let mut app = App::new();
+        app.add_plugins(AssetPlugin::default())
+            .init_asset::<ShaderBuffer>()
+            .init_resource::<StaticInstances>()
+            .init_resource::<SceneLights>()
+            .init_resource::<DynamicLights>()
+            .add_systems(PreStartup, upload_static_lighting)
+            .add_systems(
+                PostUpdate,
+                upload_static_lighting.before(bevy::asset::AssetEventSystems),
+            );
+
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<Assets<ShaderBuffer>>()
+                .get(STATIC_INSTANCES.id())
+                .unwrap()
+                .buffer_size(),
+            (MIN_INSTANCE_ROWS * StaticInstance::BYTES) as u64
+        );
+
+        // Simulate a level load in `Last` resetting and growing beyond `MIN_INSTANCE_ROWS`.
+        {
+            let mut instances = app.world_mut().resource_mut::<StaticInstances>();
+            instances.reset();
+            for _ in 0..(MIN_INSTANCE_ROWS + 20) {
+                instances.add_indexed(StaticInstance::default(), [0u32]);
+            }
+        }
+        let mut events_seen: Vec<AssetEvent<ShaderBuffer>> = Vec::new();
+        app.update();
+        let mut reader = app
+            .world()
+            .resource::<Messages<AssetEvent<ShaderBuffer>>>()
+            .get_cursor();
+        events_seen.extend(
+            reader
+                .read(app.world().resource::<Messages<AssetEvent<ShaderBuffer>>>())
+                .copied(),
+        );
+        assert!(
+            events_seen
+                .iter()
+                .any(|e| matches!(e, AssetEvent::Modified { id } if *id == STATIC_INSTANCES.id())),
+            "resized STATIC_INSTANCES must emit AssetEvent::Modified on the very first frame before RenderApp draws"
+        );
+        assert!(
+            app.world()
+                .resource::<Assets<ShaderBuffer>>()
+                .get(STATIC_INSTANCES.id())
+                .unwrap()
+                .buffer_size()
+                >= ((MIN_INSTANCE_ROWS + 21) * StaticInstance::BYTES) as u64
+        );
     }
 }

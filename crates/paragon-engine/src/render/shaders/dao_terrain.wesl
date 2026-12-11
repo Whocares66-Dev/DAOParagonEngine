@@ -236,7 +236,7 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
     let lightmap_raw = textureSample(lightmap_texture, lightmap_sampler, clamped(lightmap_uv, textureDimensions(lightmap_texture)));
     let lm_srgb = iec_linear_to_srgb(lightmap_raw.rgb);
     var dynamic_diffuse = vec3<f32>(0.0);
-    let dyn_count = dynamic_lights.count.x;
+    let dyn_count = min(dynamic_lights.count.x, arrayLength(&dynamic_lights.lights));
     for (var i = 0u; i < dyn_count; i++) {
         let light = dynamic_lights.lights[i];
         let reach = light.pos_reach.w;
@@ -325,7 +325,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     var dynamic_diffuse = vec3<f32>(0.0);
     var dynamic_specular = vec3<f32>(0.0);
-    let dyn_count = dynamic_lights.count.x;
+    let dyn_count = min(dynamic_lights.count.x, arrayLength(&dynamic_lights.lights));
     for (var i = 0u; i < dyn_count; i++) {
         let light = dynamic_lights.lights[i];
         let reach = light.pos_reach.w;

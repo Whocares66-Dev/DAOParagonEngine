@@ -28,7 +28,11 @@ pub fn refresh(
     let mut t = tree.lock();
     t.saves.heroes = heroes(install, talks, None); // RefreshHeroes(0), CALL 0x006D074B in ResetForPregame
     match choose {
-        Choose::Keep => {}
+        Choose::Keep => {
+            if !t.saves.heroes.iter().any(|h| h.folder == t.saves.hero) {
+                t.saves.reset_for_pregame();
+            }
+        }
         Choose::ResetForPregame => t.saves.reset_for_pregame(), // 0x006D077C
     }
     refresh_saves(&mut t, world, install, talks);

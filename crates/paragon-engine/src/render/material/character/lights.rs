@@ -295,6 +295,16 @@ pub(in crate::render::material) fn sync_character_lights(
     }
 }
 
+/// Separate system identity for flushing same-frame `LightApplySet` updates after `AssetEventSystems`
+/// without creating a `SystemTypeSet` ordering cycle with the pre-`AssetEventSystems` upload.
+pub(in crate::render::material) fn flush_character_lights_after_lights(
+    materials: ResMut<Assets<DaoCharacter>>,
+    lights: ResMut<CharacterLights>,
+    buffers: ResMut<Assets<ShaderBuffer>>,
+) {
+    sync_character_lights(materials, lights, buffers);
+}
+
 pub(in crate::render::material) fn write_character_lights(
     lights: Extract<Res<CharacterLights>>,
     buffers: Res<RenderAssets<GpuShaderBuffer>>,

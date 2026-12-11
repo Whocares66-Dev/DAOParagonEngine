@@ -499,7 +499,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     var dynamic_diffuse = vec3<f32>(0.0);
     let two_sided = part != 0u && part != 3u;
-    let dyn_count = dynamic_lights.count.x;
+    let dyn_count = min(dynamic_lights.count.x, arrayLength(&dynamic_lights.lights));
     for (var i = 0u; i < dyn_count; i++) {
         let light = dynamic_lights.lights[i];
         let reach = light.pos_reach.w;

@@ -20,13 +20,15 @@ pub struct SaveJob {
     save: Option<(i32, i32, String)>,
     /// An own save, by its load name (`own:<hero>/<slot>`).
     delete: Option<String>,
+    /// An own character's folder name to delete under `own_characters_dir()`.
+    delete_hero: Option<String>,
     /// The "Click" a `LoadGameMessage` plays (0x006D1E60), once the gate let it through.
     click: bool,
 }
 
 impl SaveJob {
     fn is_pending(&self) -> bool {
-        self.click || self.load.is_some() || self.save.is_some() || self.delete.is_some()
+        self.click || self.load.is_some() || self.save.is_some() || self.delete.is_some() || self.delete_hero.is_some()
     }
 }
 
@@ -131,7 +133,16 @@ pub fn message(
                 warn!("save screen: the original game's saves are not deleted (slot {slot} kind {kind})");
             }
         }
-        "SaveLoad.DeleteHero" => warn!("save screen: the profile's characters are not deleted"),
+        "SaveLoad.DeleteHero" => {
+            let folder = n[0]
+                .and_then(|i| usize::try_from(i).ok())
+                .and_then(|i| tree.lock().saves.heroes.get(i).map(|h| h.folder.clone()));
+            if let Some(folder) = folder {
+                job.delete_hero = Some(folder);
+            } else {
+                warn!("save screen: no hero at index {:?}", n[0]);
+            }
+        }
         // The start menu's Resume and the death screen's Load last save (ResumeGame, 0x006D15E0; DAOLib SAVES.md:247):
         // the rule is `paragon_core::save::ask::resume_game`, given here the party's hero, the install's listing of the
         // chosen hero's saves (`RefreshSaves` 0x006D1160), the last game played and the file test.
@@ -189,7 +200,12 @@ pub fn run_jobs(
         // PlayGUISound(0x45, "Click"), 0x006D1E60.
         sounds.push(paragon_core::save::ask::LOAD_CLICK, "Click");
     }
-    if back || pending.delete.is_some() || pending.save.is_some() || pending.load.is_some() {
+    if back
+        || pending.delete.is_some()
+        || pending.delete_hero.is_some()
+        || pending.save.is_some()
+        || pending.load.is_some()
+    {
         commands.queue(move |world: &mut World| {
             run_world_jobs(world, back, pending);
         });
@@ -202,6 +218,9 @@ fn run_world_jobs(world: &mut World, back: bool, job: SaveJob) {
         close_screens(world);
         match crate::save::savegame::loading::start_over(world) {
             Ok(()) => {
+                // Transition the game mode controller back to Pregame (`ReturnToStartMenu` 0x005DD310) so
+                // in-game HUD movies close and `GameMode` matches the Start Menu instead of staying `Explore`.
+                rules::rules_mut(world).return_to_start_menu(false);
                 let mut t = world.resource::<crate::ui::gui::SharedTree>().lock();
                 t.front_end = 0;
                 t.saves.hero.clear();
@@ -217,6 +236,10 @@ fn run_world_jobs(world: &mut World, back: bool, job: SaveJob) {
     }
     if let Some(load) = job.delete {
         delete_own_slot(&load);
+        refresh_world(world);
+    }
+    if let Some(folder) = job.delete_hero {
+        delete_own_hero(&folder);
         refresh_world(world);
     }
     if let Some((slot, open, text)) = job.save {
@@ -267,6 +290,43 @@ fn delete_own_slot(load: &str) {
     }
 }
 
+/// An own character's folder deleted under Paragon's own characters directory; vanilla profile characters
+/// are left untouched. Also removes a stale `last_played` entry pointing at the deleted character.
+fn delete_own_hero(folder: &str) {
+    let own_chars = paragon_assets::save::own_characters_dir();
+    let last_played = crate::save::capture::save_slots::last_played_file();
+    delete_own_hero_in(&own_chars, &last_played, folder);
+}
+
+fn delete_own_hero_in(own_chars: &std::path::Path, last_played: &std::path::Path, folder: &str) -> bool {
+    let mut components = std::path::Path::new(folder).components();
+    let valid_single_component = matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    );
+    if !valid_single_component {
+        warn!("save screen: refusing to delete invalid character folder {folder:?}");
+        return false;
+    }
+    let target = own_chars.join(folder);
+    if !target.is_dir() {
+        warn!("save screen: the profile's characters are not deleted ({folder})");
+        return false;
+    }
+    if let Err(e) = std::fs::remove_dir_all(&target) {
+        warn!("save screen: {}: {e}", target.display());
+        return false;
+    }
+    if let Ok(recorded) = std::fs::read_to_string(last_played) {
+        let prefix = format!("own:{folder}/");
+        let recorded = recorded.trim();
+        if recorded.len() >= prefix.len() && recorded[..prefix.len()].eq_ignore_ascii_case(&prefix) {
+            let _ = std::fs::remove_file(last_played);
+        }
+    }
+    true
+}
+
 fn refresh_world(world: &World) {
     let tree = world.resource::<crate::ui::gui::SharedTree>();
     let install = world.resource::<crate::world::level::Install>();
@@ -279,6 +339,13 @@ mod tests {
     use super::*;
     use crate::audio::gamesound::InterfaceSounds;
     use crate::ui::gui::SharedTree;
+
+    fn unique_test_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("paragon_delete_hero_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     #[test]
     fn idle_run_jobs_leaves_save_job_clean_and_handles_click_directly() {
@@ -298,5 +365,48 @@ mod tests {
         app.world_mut().resource_mut::<SaveJob>().click = true;
         app.world_mut().run_schedule(Last);
         assert!(!app.world().resource::<SaveJob>().is_pending());
+    }
+
+    #[test]
+    fn delete_own_hero_removes_folder_and_clears_matching_last_played() {
+        let root = unique_test_dir("matching");
+        let own_chars = root.join("Characters");
+        let hero_dir = own_chars.join("TempHero").join("Saves").join("Slot_1");
+        std::fs::create_dir_all(&hero_dir).unwrap();
+        std::fs::write(hero_dir.join("savegame.das"), b"DAS").unwrap();
+        let last_played = root.join("last_played");
+        std::fs::write(&last_played, "own:TempHero/Slot_1\n").unwrap();
+
+        assert!(delete_own_hero_in(&own_chars, &last_played, "TempHero"));
+        assert!(!own_chars.join("TempHero").exists());
+        assert!(!last_played.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_own_hero_keeps_unrelated_last_played_and_rejects_traversal() {
+        let root = unique_test_dir("safety");
+        let own_chars = root.join("Characters");
+        let victim = root.join("Outside");
+        std::fs::create_dir_all(&own_chars).unwrap();
+        std::fs::create_dir_all(&victim).unwrap();
+        let last_played = root.join("last_played");
+        std::fs::write(&last_played, "own:OtherHero/Slot_1").unwrap();
+
+        for bad in ["", ".", "..", "../Outside", "a/b", "MissingVanillaHero"] {
+            assert!(
+                !delete_own_hero_in(&own_chars, &last_played, bad),
+                "should reject {bad:?}"
+            );
+        }
+        assert!(victim.is_dir());
+        assert!(last_played.is_file());
+
+        let hero_dir = own_chars.join("DeleteMe");
+        std::fs::create_dir_all(&hero_dir).unwrap();
+        assert!(delete_own_hero_in(&own_chars, &last_played, "DeleteMe"));
+        assert!(!hero_dir.exists());
+        assert_eq!(std::fs::read_to_string(&last_played).unwrap(), "own:OtherHero/Slot_1");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
