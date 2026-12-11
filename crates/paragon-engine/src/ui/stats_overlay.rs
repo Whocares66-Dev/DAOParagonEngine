@@ -79,7 +79,7 @@ pub(crate) fn register_options(registry: Option<ResMut<ModOptionsRegistry>>) {
         entries: vec![ModOptionEntry::toggle(
             KEY_SHOW_STATS,
             "Show stats",
-            "Show a Dragon Age–styled performance statistics overlay (FPS, memory, CPU, textures, entities).",
+            "Show performance stats, e.g. FPS",
             false,
         )],
     });
