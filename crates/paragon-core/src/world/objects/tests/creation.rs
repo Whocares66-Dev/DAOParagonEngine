@@ -295,3 +295,69 @@ fn create_reads_its_template_and_spawns() {
     assert_eq!(world.script_state(other).unwrap().script, "my_script");
     assert_eq!(create(&mut world, area, "nobody.utc", "", 1), OBJECT_INVALID);
 }
+
+/// `CCArea::CreateObjectFromTemplate` (0x006861F0) → `CCPlaceable::ReadFields` (0x00750370 / 0x007503A0): a placeable
+/// created dynamically via `CreateObject` (such as Gazarath's `liteip_gaz_rags.utp` "Pile of Rags") must instantiate
+/// its `.utp` `ItemList` before `EVENT_TYPE_SPAWN`.
+#[test]
+fn create_object_placeable_loads_template_item_list() {
+    const PLACEABLE_TYPE: i32 = 512;
+
+    struct RagsData;
+    impl crate::world::game::Data for RagsData {
+        fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
+            (resref == "liteip_gaz_rags.utp").then(|| crate::world::game::ObjectTemplate {
+                tag: "litip_gaz_rags".into(),
+                script: "placeable_core".into(),
+                appearance: 153,
+                ..Default::default()
+            })
+        }
+
+        fn placeable_items(&self, resref: &str) -> Vec<crate::game::items::TemplateItem> {
+            if resref == "liteip_gaz_rags" {
+                vec![crate::game::items::TemplateItem {
+                    resref: "gen_im_arm_bot_lgt_df1".into(),
+                    stack: Some(1),
+                    droppable: Some(true),
+                    stealable: Some(false),
+                    infinite: Some(false),
+                    slot: 0,
+                    set: -1,
+                }]
+            } else {
+                Vec::new()
+            }
+        }
+
+        fn item_template(&self, resref: &str) -> Option<crate::game::items::ItemTemplate> {
+            (resref == "gen_im_arm_bot_lgt_df1").then(|| crate::game::items::ItemTemplate {
+                tag: "gen_im_arm_bot_lgt_df1".into(),
+                base_item: 1,
+                stack: 1,
+                ..Default::default()
+            })
+        }
+    }
+
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let mut f = crate::scripting::delivery::functions(&mut world);
+    f.game.tables = &RagsData;
+    let bag = crate::world::objects::create::create_object(
+        &mut f.game,
+        PLACEABLE_TYPE,
+        "liteip_gaz_rags.utp",
+        here(area),
+        "",
+        true,
+        NO_PERM_DEATH_CLEAR,
+    );
+    assert_ne!(bag, OBJECT_INVALID);
+    let items: Vec<&str> = world
+        .backpack(bag)
+        .iter()
+        .filter_map(|&id| world.get(id).map(|o| o.resref.as_str()))
+        .collect();
+    assert_eq!(items, vec!["gen_im_arm_bot_lgt_df1"]);
+}

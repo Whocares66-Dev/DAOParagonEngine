@@ -177,8 +177,12 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             if k == ObjectType::Creature {
                 perception::cache_hostility(game.world, id);
             }
-            if k == ObjectType::Creature {
-                inventory::load_items_from_template(game, id, &name, true);
+            // Template items (`LoadItemsFromTemplate` 0x00761EC0): creatures from `.utc` (`Equip_ItemList` + `ItemList`),
+            // placeables from `.utp` (`ItemList`, matching `CCPlaceable::ReadFields` 0x00750370 / 0x007503A0).
+            match k {
+                ObjectType::Creature => inventory::load_items_from_template(game, id, &name, true),
+                ObjectType::Placeable => crate::game::items::give_placeable_items(game, id, &name),
+                _ => {}
             }
             // The loaded object's slot 0x158, `RestoreState`, runs before SetLocation (0x00686320): a creature's is
             // 0x006A8AC0 (the AI level, the hero and follower handling, the hostility cache); a placeable's is
