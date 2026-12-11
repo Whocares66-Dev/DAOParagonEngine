@@ -198,7 +198,7 @@ fn move_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     }
     let before = game.world.item(item).map(|i| (i.stack, i.props.stacking_group));
     take_item(game, item);
-    add_item(game, item, to);
+    let added = learn_recipe(game, item, to) || add_to_money(game, item, to) || add_to_location(game, item, to);
     // The add is given the place found before the item left (`TryAddItem(removed.item, location, *key)`, 0x00762AEE),
     // not one found anew: an item whose place was its own, and which no stack took any of (`ItemLocation::Add`
     // 0x00762240 tries only the entry now at that index), goes back in at its old index (`InsertItem` 0x007CAC30) in
@@ -206,9 +206,10 @@ fn move_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     if let (true, Some(at), Some((stack, group))) = (own_place, held_at, before) {
         put_back(game.world, pack, item, at, stack, group);
     }
-    // The move's answer is the add's (`TryAddItem`'s record copied at 0x00762B06): not done where `Add` (0x00762240)
-    // refused the rest of an item merged in part, which is then in no holder.
-    game.world.item(item).is_none_or(|i| i.owner != OBJECT_INVALID)
+    // The move's answer is the add's (`TryAddItem`'s record copied at 0x00762B06): false only when `add_to_location`
+    // refused the rest of an item merged in part; an `INVENTORY_ADDED` handler that detaches/queues destruction of the
+    // acquired item (e.g. a codex note's `DestroyObject(oItem, 0)`) does not turn a completed add into a failure.
+    added
 }
 
 /// An item added again to the list of `pack` it had left, put where the place found before it left says: at the index

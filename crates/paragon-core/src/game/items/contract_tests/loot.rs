@@ -15,7 +15,8 @@ use crate::game::items::loot::{
 use crate::game::items::{EVENT_INVENTORY_ADDED, ItemTemplate, NO_ALERT, NO_MERGE, SLOT_MAIN, SLOT_RANGEDAMMO};
 use crate::math::Vec3;
 use crate::scripting::commands::names::{
-    COUNT_ITEMS_BY_TAG, GET_CURRENT_EVENT, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING,
+    COUNT_ITEMS_BY_TAG, DESTROY_OBJECT, GET_CURRENT_EVENT, GET_EVENT_OBJECT, GET_EVENT_TYPE, INT_TO_STRING,
+    PRINT_STRING,
 };
 use crate::scripting::machine::Op;
 use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -1375,4 +1376,52 @@ fn an_item_merges_only_onto_its_like() {
         "the add never merges an entry onto itself"
     );
     assert_eq!(s.b.stack(own), ARROWS_STACK - 1);
+}
+
+/// When an `EVENT_TYPE_INVENTORY_ADDED` handler consumes the acquired item via `DestroyObject(oItem, 0)` (as codex
+/// notes do), the item is detached (`owner = OBJECT_INVALID`) while its destroy event is still queued; `acquire_all_items`
+/// and `acquire_item` must still report the move as succeeded (`failed = false`) rather than flashing "Inventory Full".
+#[test]
+fn acquiring_item_destroyed_by_inventory_added_script_does_not_fail() {
+    let mut s = scene();
+    s.join();
+    let (hero, chest) = (s.hero, s.chest);
+    crate::game::party::selection::set_selection(&mut s.b.w, hero, false);
+    let int = |i| Op::Const(Value::Int(i));
+    let action = |command, args| Op::Action { command, args };
+    // `DestroyObject(GetEventObject(GetCurrentEvent(), 0), 0)`
+    s.b.scripts.add(
+        "consume_on_add",
+        vec![
+            int(0),
+            int(0),
+            action(GET_CURRENT_EVENT, 0),
+            action(GET_EVENT_OBJECT, 2),
+            action(DESTROY_OBJECT, 2),
+        ],
+    );
+    s.b.w.script_state_mut(hero).unwrap().script = "consume_on_add".into();
+
+    let note = s.b.give(chest, "sword", 1);
+    let (loot, _) =
+        s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, chest));
+    assert_eq!(loot, moved(vec![note], false));
+    assert!(s.b.held(chest).is_empty());
+    assert!(s.b.held(hero).is_empty());
+    assert!(
+        s.b.w.item(note).is_some_and(|i| i.owner == OBJECT_INVALID),
+        "DestroyObject(item, 0) detaches the item while queueing its destroy"
+    );
+
+    let single = s.b.give(chest, "sword", 1);
+    let (single_loot, _) =
+        s.b.with_printed(|f| crate::game::items::loot::acquire_item(&mut f.game, hero, single));
+    assert_eq!(
+        single_loot,
+        Loot {
+            moved: vec![single],
+            failed: false,
+            sound_row: Some(ACQUIRE_ITEM_CLICK),
+        }
+    );
 }
