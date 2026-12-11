@@ -441,7 +441,7 @@ mod tests {
         player.append(rodio::buffer::SamplesBuffer::new(
             std::num::NonZero::new(1).unwrap(),
             std::num::NonZero::new(44_100).unwrap(),
-            vec![1.0_f32; 64],
+            vec![1.0_f32; 512],
         ));
         assert_eq!(player.volume(), 0.0, "player must be silent before wrapping");
         assert_eq!(queue.next(), Some(0.0), "first pulled sample must be silent");
@@ -453,6 +453,8 @@ mod tests {
         sink.unmute();
         assert!(!sink.is_muted());
         assert!((sink.volume().to_linear() - 0.4).abs() < 1e-5);
-        assert!((queue.next().unwrap() - 0.4).abs() < 1e-5);
+        // Rodio applies volume changes via `periodic_access` (every 5 ms = 221 samples at 44.1 kHz).
+        let unmuted_sample = (0..300).filter_map(|_| queue.next()).find(|s| (*s - 0.4).abs() < 1e-5);
+        assert!(unmuted_sample.is_some(), "volume must reach 0.4 after unmute");
     }
 }
