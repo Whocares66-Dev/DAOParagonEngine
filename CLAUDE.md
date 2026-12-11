@@ -16,11 +16,11 @@ Read any sibling repository for reference; write in none except new notes under 
 
 ## Layout
 
-The workspace contains 22 packages (`crates/*` and `mods/*`):
+The workspace contains 21 packages (`crates/*`):
 
 ```
 native/                     paragon_native: standalone C ABI holding only PhysX 5.9.1 collision/CCT geometry queries (paragon_native.h/cpp, physx_queries.h/cpp, physx.cmake, prebuilt/) and FFmpeg Bink video decoding (video.cpp; Windows via vcpkg overlay port vcpkg-ports/ffmpeg, macOS via Homebrew ffmpeg)
-crates/paragon/             paragon: thin launcher binary (`src/main.rs`) wiring `paragon-engine` with the built-in mods (`turn-based`, `photo-cam`)
+crates/paragon/             paragon: thin launcher binary (`src/main.rs`) running `paragon-engine`
 crates/paragon-engine/      paragon-engine: the Bevy engine library crate exposing all runtime subsystems directly as Bevy ECS resources, components, messages, and system sets, one folder per subsystem under `src/`: `app/`, `audio/`, `camera/`, `conversation/`, `creature/`, `frame/`, `input/`, `modes.rs`, `mods/`, `movement/`, `remote/` (behind `remote` feature), `render/` (single forward linear-HDR vanilla-parity path with shaders ported family by family in `render/shaders/`, optional modern enhancements in `render/enhancements.rs`, trees baked by `tools/spt_bake`, GPU/CPU `vfx/` and `cloth/`), `save/`, `scripting/`, `ui/` (Ruffle host and screen sync behind `gui` feature), `world/`; `build.rs` compiles `tools/spt_bake` on Windows
 crates/paragon-core/        paragon-core: headless game-rules crate depending only on `bevy_ecs`, `bevy_state`, and the extracted pure/headless crates below (no renderer, window, audio device, or file I/O): scripting VM and commands, world, game (combat, effects, items, party, commands), ai, animation, audio, camera, conversation, frame, game_modes, gui, input, modding, rendering, save, tables, app, and re-exports of `paragon-math`, `paragon-physics`, and `paragon-video`
 crates/paragon-formats/     paragon-formats: pure-Rust, zero-dependency readers and writers for the game's file formats (bytes in, plain values out): ERF/RIM, GFF3, GFF4 + GFF4 writer, GDA/M2DA, TLK, DDS, MMH, MSH, MAO, ANI/EVT, GAD, ANB, ARL/RML, ARE, DLG, MOR, PLO, CUT, STG, CIF, WND, PWK, FaceFX (`.fxe`/`.fxa`), FMOD (`.fev`/`.fsb`), NCS, LDF, XML, AddIns, saves
@@ -40,8 +40,6 @@ crates/paragon-pathfinding/ paragon-pathfinding: pure headless walkgrid, HPA* ma
 crates/paragon-physics/     paragon-physics: headless cloth simulation, wind, physics actor/scene stepping, and object nodes
 crates/paragon-rendering/   paragon-rendering: headless rendering rules (atmosphere, display gamma, emitters, frame effects, lights, material instances, model nodes, remote materials, scene camera/object, shadows, tree LOD, vignette, visual effects, weapon trails)
 crates/paragon-video/       paragon-video: headless Bink movie playback and keyframe/audio rules (zero deps)
-mods/turn_based/            turn-based: built-in Bevy-native tactical turn-based combat mod depending on `paragon-engine` and `paragon-plugin`
-mods/photo_cam/             photo-cam: built-in Bevy-native free-fly photo camera mod depending on `paragon-engine` and `paragon-plugin`
 tools/spt_bake/             x86 C++ SpeedTree baker that loads the player's `speedtreert.dll` and writes baked `.spt` geometry/wind tables to a local cache; built by `crates/paragon-engine/build.rs` on Windows
 tools/build.ps1             runs cargo inside Visual Studio's x64 environment (`tools/env.ps1`: CMake, Ninja, cl) on Windows
 tools/check.ps1             rustfmt, lint check, clippy (`-D warnings`), `paragon-core` intra-doc link check, workspace tests, and workspace build
