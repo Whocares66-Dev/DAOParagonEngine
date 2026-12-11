@@ -373,14 +373,35 @@ fn apply_tile_opacity(
     }
 }
 
+fn scaled_tile_viewer(
+    center: [f32; 3],
+    viewer: [f32; 3],
+    lod_distance: crate::render::enhancements::LodDistanceMode,
+) -> [f32; 3] {
+    match lod_distance.multiplier() {
+        None => center,
+        Some(mult) if (mult - 1.0).abs() < f32::EPSILON => viewer,
+        Some(mult) => {
+            let inv = 1.0 / mult;
+            [
+                center[0] + (viewer[0] - center[0]) * inv,
+                center[1] + (viewer[1] - center[1]) * inv,
+                center[2] + (viewer[2] - center[2]) * inv,
+            ]
+        }
+    }
+}
+
 /// `EC::CExteriorChunk::Update` (`0x005CE410`) -> `EC::ChunkTile::Update` (`0x005CD180`): updates every exterior
 /// chunk-tile model against `ChunkManager::streamPoint` (`LayoutOrigin` in gameplay, or the scene camera's position in
-/// level space when standalone) and drives `FadeMode::Tile` (`SetModelOpacity` `0x005CC7D0`).
+/// level space when standalone), scaled by [`crate::render::enhancements::GraphicsEnhancements::lod_distance`], and
+/// drives `FadeMode::Tile` (`SetModelOpacity` `0x005CC7D0`).
 pub(crate) fn update_chunk_tiles(
     mut commands: Commands,
     frame_time: Option<Res<Time<crate::frame::Frame>>>,
     time: Option<Res<Time>>,
     layout_origin: Option<Res<paragon_core::game::performing::LayoutOrigin>>,
+    enhancements: Option<Res<crate::render::enhancements::GraphicsEnhancements>>,
     roots: Query<&GlobalTransform, With<crate::world::level::LevelRoot>>,
     cameras: Query<&GlobalTransform, With<crate::render::render_path::PathCamera>>,
     children: Query<&Children>,
@@ -415,6 +436,7 @@ pub(crate) fn update_chunk_tiles(
     else {
         return;
     };
+    let lod_distance = enhancements.map_or(crate::render::enhancements::LodDistanceMode::X1, |e| e.lod_distance);
     let dt = frame_time
         .map(|t| t.delta_secs())
         .or_else(|| time.map(|t| t.delta_secs()))
@@ -422,7 +444,8 @@ pub(crate) fn update_chunk_tiles(
         .min(0.1);
     for (entity, mut tile, mut visibility) in &mut tiles {
         use paragon_core::rendering::material_instance::TileStep;
-        match tile.0.update(dt, pos, &mut active_fades.0) {
+        let effective_pos = scaled_tile_viewer(tile.0.bounds.center, pos, lod_distance);
+        match tile.0.update(dt, effective_pos, &mut active_fades.0) {
             TileStep::Unchanged | TileStep::StartedFade => {}
             TileStep::CrossFade { current, previous } => {
                 let (opacity, biased) = if current.0 == 0 {
@@ -1055,5 +1078,84 @@ mod tests {
         assert_eq!(app.world().resource::<ActiveTileFades>().0, 0);
         assert_eq!(*app.world().get::<Visibility>(tile).unwrap(), Visibility::Inherited);
         assert_eq!(drawn(app.world(), child_mesh), (ENDED_MULTIPLIER, Draw::opaque()));
+    }
+
+    #[test]
+    fn update_chunk_tiles_scales_detail_boundary_and_updates_live_with_lod_distance_mode() {
+        use crate::render::enhancements::{GraphicsEnhancements, LodDistanceMode};
+
+        let mut app = App::new();
+        app.init_resource::<Assets<DaoStatic>>()
+            .init_resource::<Assets<DaoCharacter>>()
+            .init_resource::<ActiveTileFades>()
+            .init_resource::<Time>()
+            .insert_resource(GraphicsEnhancements {
+                lod_distance: LodDistanceMode::X2,
+                ..default()
+            })
+            .insert_resource(paragon_core::game::performing::LayoutOrigin(Some(
+                paragon_core::math::Vec3::new(150.0, 0.0, 0.0),
+            )))
+            .add_systems(Update, update_chunk_tiles);
+
+        let shared = material(app.world_mut(), 1.0);
+        let tile = app
+            .world_mut()
+            .spawn((
+                ChunkTileModel(paragon_core::rendering::material_instance::TileFadeState::fine_only(
+                    [0.0, 0.0, 0.0],
+                    4.0,
+                )),
+                Visibility::Inherited,
+            ))
+            .id();
+        app.world_mut().spawn((
+            ChildOf(tile),
+            PathMaterials {
+                vanilla: Vanilla::Static(shared),
+                instance: None,
+            },
+        ));
+
+        // 2x (160 m boundary): at 150 m the fine-only tile stays visible.
+        app.update();
+        assert_eq!(*app.world().get::<Visibility>(tile).unwrap(), Visibility::Inherited);
+
+        // Drop live to 1x (80 m boundary): 150 m begins fading out and settles hidden after 0.1 s.
+        app.world_mut().resource_mut::<GraphicsEnhancements>().lod_distance = LodDistanceMode::X1;
+        app.update();
+        assert_eq!(app.world().resource::<ActiveTileFades>().0, 1);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(120));
+        app.update();
+        assert_eq!(app.world().resource::<ActiveTileFades>().0, 0);
+        assert_eq!(*app.world().get::<Visibility>(tile).unwrap(), Visibility::Hidden);
+
+        // Move far out to 1000 m and switch live to Max: restores fine-only tile visible immediately.
+        app.world_mut()
+            .resource_mut::<paragon_core::game::performing::LayoutOrigin>()
+            .0 = Some(paragon_core::math::Vec3::new(1000.0, 0.0, 0.0));
+        app.world_mut().resource_mut::<GraphicsEnhancements>().lod_distance = LodDistanceMode::Max;
+        app.update();
+        assert_eq!(*app.world().get::<Visibility>(tile).unwrap(), Visibility::Inherited);
+
+        // Switch live to 4x (320 m boundary) at 1000 m: fades out and hides again.
+        app.world_mut().resource_mut::<GraphicsEnhancements>().lod_distance = LodDistanceMode::X4;
+        app.update();
+        assert_eq!(app.world().resource::<ActiveTileFades>().0, 1);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(120));
+        app.update();
+        assert_eq!(*app.world().get::<Visibility>(tile).unwrap(), Visibility::Hidden);
+
+        // Move to 600 m and switch live to 8x (640 m boundary): visible again.
+        app.world_mut()
+            .resource_mut::<paragon_core::game::performing::LayoutOrigin>()
+            .0 = Some(paragon_core::math::Vec3::new(600.0, 0.0, 0.0));
+        app.world_mut().resource_mut::<GraphicsEnhancements>().lod_distance = LodDistanceMode::X8;
+        app.update();
+        assert_eq!(*app.world().get::<Visibility>(tile).unwrap(), Visibility::Inherited);
     }
 }

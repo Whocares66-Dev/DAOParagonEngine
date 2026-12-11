@@ -23,7 +23,7 @@ pub(crate) fn register_options(registry: Option<ResMut<ModOptionsRegistry>>) {
         entries: vec![ModOptionEntry::toggle(
             KEY_CONTROLLED_TACTICS,
             "Controlled character tactics",
-            "Automatically run party tactics for the currently controlled character during combat.",
+            "Run tactics automatically for the controlled character.",
             false,
         )],
     });

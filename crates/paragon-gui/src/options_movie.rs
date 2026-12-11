@@ -1032,6 +1032,106 @@ mod tests {
     use super::*;
 
     #[test]
+    fn paragon_tab_fits_gameplay_debug_left_and_graphics_right_without_overlap() {
+        let mut slots = Vec::new();
+        for (col_idx, x) in [(0, PARAGON_LEFT_X), (1, PARAGON_RIGHT_X)] {
+            let mut y = PARAGON_TOP;
+            while y <= PARAGON_TAB[col_idx].last_row {
+                slots.push(Slot { x, y, column: col_idx });
+                y += ROW_PITCH;
+            }
+        }
+        let left_count = slots.iter().filter(|s| s.column == 0).count();
+        let right_count = slots.iter().filter(|s| s.column == 1).count();
+        assert_eq!(left_count, 14);
+        assert_eq!(right_count, 14);
+
+        let gameplay = Section {
+            title: "Gameplay".to_owned(),
+            tab: Tab::Paragon,
+            column: Some(Column::Left),
+            toggles: vec![Toggle {
+                option: "ControlledCharacterTactics".to_owned(),
+                label: "Controlled character tactics".to_owned(),
+                tooltip: String::new(),
+            }],
+            choices: Vec::new(),
+            buttons: Vec::new(),
+        };
+        let debug = Section {
+            title: "Debug".to_owned(),
+            tab: Tab::Paragon,
+            column: Some(Column::Left),
+            toggles: vec![Toggle {
+                option: "ShowStats".to_owned(),
+                label: "Show stats".to_owned(),
+                tooltip: String::new(),
+            }],
+            choices: Vec::new(),
+            buttons: Vec::new(),
+        };
+        let slider = |opt: &str| Choice {
+            option: opt.to_owned(),
+            label: opt.to_owned(),
+            tooltip: String::new(),
+            values: vec!["A".to_owned(), "B".to_owned()],
+            dropdown: false,
+        };
+        let graphics = Section {
+            title: "Graphics".to_owned(),
+            tab: Tab::Paragon,
+            column: Some(Column::Right),
+            toggles: vec![Toggle {
+                option: "EnhancedSmaa".to_owned(),
+                label: "SMAA anti-aliasing".to_owned(),
+                tooltip: String::new(),
+            }],
+            choices: vec![
+                slider("LodDistance"),
+                slider("EnhancedAo"),
+                slider("EnhancedBloom"),
+                slider("EnhancedDof"),
+            ],
+            buttons: Vec::new(),
+        };
+
+        assert_eq!(rows_of(&gameplay), 3);
+        assert_eq!(rows_of(&debug), 3);
+        assert_eq!(rows_of(&graphics), 8);
+
+        let mut remaining = slots;
+        let sections = [&gameplay, &debug, &graphics];
+        let mut placed_cols = Vec::new();
+        let mut placed_tops = Vec::new();
+        for section in sections {
+            let rows = rows_of(section);
+            let first = first_run(&remaining, rows, section.column).expect("section fits");
+            placed_cols.push(remaining[first].column);
+            placed_tops.push(remaining[first].y);
+            // Verify bottom of controls does not exceed the column's last_row budget.
+            let bottom_y = if section.choices.is_empty() {
+                remaining[first].y + (HEADING_ROWS + section.toggles.len()) as i32 * ROW_PITCH
+            } else {
+                remaining[first].y
+                    + (HEADING_ROWS + section.toggles.len()) as i32 * ROW_PITCH
+                    + section.choices.len() as i32 * SLIDER_PITCH
+            };
+            assert!(
+                bottom_y <= PARAGON_TAB[remaining[first].column].last_row,
+                "section {} bottom {} exceeds last_row {}",
+                section.title,
+                bottom_y,
+                PARAGON_TAB[remaining[first].column].last_row
+            );
+            remaining.drain(first..first + rows);
+        }
+        assert_eq!(placed_cols, vec![0, 0, 1]);
+        assert_eq!(placed_tops[0], PARAGON_TOP);
+        assert_eq!(placed_tops[1], PARAGON_TOP + 3 * ROW_PITCH);
+        assert_eq!(placed_tops[2], PARAGON_TOP);
+    }
+
+    #[test]
     fn patches_real_optionsmenu_when_game_install_is_available() {
         let Ok(game_dir) = std::env::var("PARAGON_GAME") else {
             return;

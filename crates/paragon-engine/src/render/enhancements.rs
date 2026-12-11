@@ -1,9 +1,11 @@
-//! Modern Bevy post-processing, lighting, filtering, and shadow enhancements over the vanilla HDR render path.
+//! Modern Bevy post-processing, lighting, filtering, LOD, and shadow enhancements over the vanilla HDR render path.
 //!
-//! Provides toggleable upgrades exposed natively on the Video tab of Dragon Age's Options menu
-//! (`ModOptionsTab::Video`) and via environment variables (`PARAGON_AO`, `PARAGON_AF`, `PARAGON_RELIEF`,
-//! `PARAGON_BLOOM`, `PARAGON_DOF`, `PARAGON_SMAA`, `PARAGON_SHARPENING`,
+//! Provides toggleable upgrades exposed natively on the Paragon tab of Dragon Age's Options menu
+//! (`ModOptionsTab::Paragon`, `Graphics` section) and via environment variables (`PARAGON_LOD`, `PARAGON_AO`,
+//! `PARAGON_AF`, `PARAGON_RELIEF`, `PARAGON_BLOOM`, `PARAGON_DOF`, `PARAGON_SMAA`, `PARAGON_SHARPENING`,
 //! `PARAGON_SUN_SHAFTS`) for live A/B comparison against the vanilla 2009 passes:
+//! - **LOD Distance**: Unified distance multiplier (`1x`, `2x`, `4x`, `8x`, `Max`) scaling SpeedTree foliage,
+//!   creatures, and exterior chunk-tile static models uniformly.
 //! - **Ambient Occlusion (XeGTAO)**: Multi-pass cosine-weighted horizon-based ambient occlusion running
 //!   on the main 3D view's depth buffer (MSAA-compatible) prior to bloom, with emissive protection.
 //! - **Sun Shafts**: Half-resolution radial volumetric sunlight shafts with bilateral depth-aware
@@ -44,34 +46,88 @@ use bevy::render::renderer::RenderDevice;
 use bevy::render::texture::GpuImage;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use paragon_core::rendering::frame_effects::{FrameEffects, PlannedStep, PlannedValue};
-use paragon_plugin::options::{ModOptionEntry, ModOptionSection, ModOptionsRegistry, ModOptionsTab};
+use paragon_plugin::options::{ModOptionEntry, ModOptionSection, ModOptionsColumn, ModOptionsRegistry, ModOptionsTab};
 use std::collections::HashMap;
 
-/// Mod ID used to register and persist graphics enhancements on the Video options tab.
+/// Mod ID used to register and persist graphics enhancements (`mods/paragon_graphics.ini`).
 pub const GRAPHICS_MOD_ID: &str = "paragon_graphics";
-/// Option key for normal-map relief on baked lightmaps and specular AA.
-pub const KEY_RELIEF: &str = "EnhancedRelief";
 /// Option key for post-process SMAA anti-aliasing.
 pub const KEY_SMAA: &str = "EnhancedSmaa";
+/// Option key for the unified distance-based LOD multiplier across trees, creatures, and terrain props.
+pub const KEY_LOD_DISTANCE: &str = "LodDistance";
 /// Option key for screen-space ambient occlusion (XeGTAO).
 pub const KEY_AO: &str = "EnhancedAo";
-/// Option key for anisotropic texture filtering.
-pub const KEY_ANISOTROPY: &str = "EnhancedAnisotropy";
 /// Option key for HDR bloom mode.
 pub const KEY_BLOOM: &str = "EnhancedBloom";
 /// Option key for depth of field mode.
 pub const KEY_DOF: &str = "EnhancedDof";
-/// Option key for contrast-adaptive sharpening (CAS).
-pub const KEY_SHARPENING: &str = "EnhancedSharpening";
-/// Option key for volumetric sunlight shafts (crepuscular rays).
-pub const KEY_SUN_SHAFTS: &str = "EnhancedSunShafts";
 
+const LOD_DISTANCE_LABELS: &[&str] = &["1x", "2x", "4x", "8x", "Max"];
 const AO_LABELS: &[&str] = &["Off", "Low", "Medium", "High"];
-const ANISOTROPY_LABELS: &[&str] = &["Off", "2x", "4x", "8x", "16x"];
 const BLOOM_LABELS: &[&str] = &["Vanilla", "Natural", "Highlights"];
 const DOF_LABELS: &[&str] = &["Vanilla", "Bokeh", "Gaussian"];
-const SHARPENING_LABELS: &[&str] = &["Off", "Subtle", "Crisp"];
-const SUN_SHAFTS_LABELS: &[&str] = &["Off", "Subtle", "Dramatic"];
+
+/// Unified distance-based level-of-detail multiplier for SpeedTree foliage, creatures, and exterior
+/// chunk-tile static models.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
+pub enum LodDistanceMode {
+    /// Vanilla 1× LOD transition distances.
+    X1,
+    /// 2× vanilla LOD transition distances (default).
+    #[default]
+    X2,
+    /// 4× vanilla LOD transition distances.
+    X4,
+    /// 8× vanilla LOD transition distances.
+    X8,
+    /// Infinite LOD distance (always keep maximum detail everywhere).
+    Max,
+}
+
+impl LodDistanceMode {
+    pub fn from_choice(index: usize) -> Self {
+        match index {
+            0 => Self::X1,
+            2 => Self::X4,
+            3 => Self::X8,
+            4 => Self::Max,
+            _ => Self::X2,
+        }
+    }
+
+    pub fn to_choice(self) -> usize {
+        match self {
+            Self::X1 => 0,
+            Self::X2 => 1,
+            Self::X4 => 2,
+            Self::X8 => 3,
+            Self::Max => 4,
+        }
+    }
+
+    pub fn parse_env(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "1" | "1x" => Some(Self::X1),
+            "2" | "2x" => Some(Self::X2),
+            "4" | "4x" => Some(Self::X4),
+            "8" | "8x" => Some(Self::X8),
+            "0" | "max" | "off" | "unlimited" => Some(Self::Max),
+            _ => None,
+        }
+    }
+
+    /// Distance multiplier applied to vanilla LOD transition distances, or `None` for [`Self::Max`]
+    /// (infinite distance / always max LOD).
+    pub fn multiplier(self) -> Option<f32> {
+        match self {
+            Self::X1 => Some(1.0),
+            Self::X2 => Some(2.0),
+            Self::X4 => Some(4.0),
+            Self::X8 => Some(8.0),
+            Self::Max => None,
+        }
+    }
+}
 
 /// Screen-space ambient occlusion (XeGTAO) strength and radius preset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
@@ -416,6 +472,7 @@ pub struct DofOverride {
 #[reflect(Resource)]
 #[extract_app(RenderApp)]
 pub struct GraphicsEnhancements {
+    pub lod_distance: LodDistanceMode,
     pub ao: AoMode,
     pub anisotropy: AnisotropyMode,
     pub relief: bool,
@@ -431,6 +488,7 @@ pub struct GraphicsEnhancements {
 impl Default for GraphicsEnhancements {
     fn default() -> Self {
         Self {
+            lod_distance: LodDistanceMode::default(),
             ao: AoMode::default(),
             anisotropy: AnisotropyMode::default(),
             relief: true,
@@ -455,6 +513,7 @@ fn parse_bool_env(value: &str) -> Option<bool> {
 /// Explicit environment variable overrides captured at startup.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct EnvOverrides {
+    lod_distance: Option<LodDistanceMode>,
     ao: Option<AoMode>,
     anisotropy: Option<AnisotropyMode>,
     relief: Option<bool>,
@@ -468,6 +527,7 @@ pub(crate) struct EnvOverrides {
 impl EnvOverrides {
     pub(crate) fn from_lookup(text: impl Fn(&str) -> Option<String>) -> Self {
         Self {
+            lod_distance: text("PARAGON_LOD").as_deref().and_then(LodDistanceMode::parse_env),
             ao: text("PARAGON_AO").as_deref().and_then(AoMode::parse_env),
             anisotropy: text("PARAGON_AF").as_deref().and_then(AnisotropyMode::parse_env),
             relief: text("PARAGON_RELIEF").as_deref().and_then(parse_bool_env),
@@ -482,6 +542,9 @@ impl EnvOverrides {
     }
 
     fn apply(self, target: &mut GraphicsEnhancements) {
+        if let Some(lod_distance) = self.lod_distance {
+            target.lod_distance = lod_distance;
+        }
         if let Some(ao) = self.ao {
             target.ao = ao;
         }
@@ -513,7 +576,7 @@ impl EnvOverrides {
 #[derive(Resource, Default)]
 struct TrackedAnisotropySamplers(HashMap<AssetId<Image>, ImageSamplerDescriptor>);
 
-/// Registers graphics enhancement options on the Video tab and synchronizes Bevy post-processing
+/// Registers Paragon's Graphics options section on the Paragon tab and synchronizes Bevy post-processing
 /// components and texture samplers.
 pub struct GraphicsEnhancementsPlugin;
 
@@ -523,7 +586,8 @@ impl Plugin for GraphicsEnhancementsPlugin {
         let mut initial = GraphicsEnhancements::default();
         env_overrides.apply(&mut initial);
         info!(
-            "graphics enhancements: ao={:?}, af={:?}, relief={}, bloom={:?}, dof={:?}, smaa={}, cas={:?}, sun_shafts={:?}",
+            "graphics enhancements: lod={:?}, ao={:?}, af={:?}, relief={}, bloom={:?}, dof={:?}, smaa={}, cas={:?}, sun_shafts={:?}",
+            initial.lod_distance,
             initial.ao,
             initial.anisotropy,
             initial.relief,
@@ -533,7 +597,8 @@ impl Plugin for GraphicsEnhancementsPlugin {
             initial.sharpening,
             initial.sun_shafts,
         );
-        app.register_type::<AoMode>()
+        app.register_type::<LodDistanceMode>()
+            .register_type::<AoMode>()
             .register_type::<AnisotropyMode>()
             .register_type::<SharpeningMode>()
             .register_type::<SunShaftsMode>()
@@ -543,10 +608,10 @@ impl Plugin for GraphicsEnhancementsPlugin {
             .register_type::<GraphicsEnhancements>()
             .insert_resource(initial)
             .add_plugins(ExtractResourcePlugin::<GraphicsEnhancements>::default())
-            .add_systems(Startup, register_video_options)
+            .add_systems(Startup, register_graphics_options)
             .add_systems(
                 Update,
-                (sync_video_options, sync_bevy_bloom, sync_bevy_smaa, sync_bevy_cas).chain(),
+                (sync_graphics_options, sync_bevy_bloom, sync_bevy_smaa, sync_bevy_cas).chain(),
             )
             .add_systems(
                 PostUpdate,
@@ -566,75 +631,58 @@ impl Plugin for GraphicsEnhancementsPlugin {
     }
 }
 
-fn register_video_options(registry: Option<ResMut<ModOptionsRegistry>>, enhancements: Res<GraphicsEnhancements>) {
+pub(crate) fn register_graphics_options(
+    registry: Option<ResMut<ModOptionsRegistry>>,
+    enhancements: Res<GraphicsEnhancements>,
+) {
     let Some(mut registry) = registry else {
         return;
     };
     registry.register_section(ModOptionSection {
         mod_id: GRAPHICS_MOD_ID.to_owned(),
-        title: "Graphics Enhancements".to_owned(),
-        tab: ModOptionsTab::Video,
-        column: None,
+        title: "Graphics".to_owned(),
+        tab: ModOptionsTab::Paragon,
+        column: Some(ModOptionsColumn::Right),
         entries: vec![
-            ModOptionEntry::toggle(
-                KEY_RELIEF,
-                "Normal-map relief",
-                "Shapes baked lightmaps and ambient lighting with normal maps and calms specular shimmer.",
-                enhancements.relief,
-            ),
             ModOptionEntry::toggle(
                 KEY_SMAA,
                 "SMAA anti-aliasing",
-                "Post-process subpixel morphological anti-aliasing for foliage, hair, and fine edges.",
+                "Smooths jagged edges on foliage and geometry.",
                 enhancements.smaa,
+            ),
+            ModOptionEntry::choice(
+                KEY_LOD_DISTANCE,
+                "LOD distance",
+                "Draw distance for full-detail models and trees.",
+                LOD_DISTANCE_LABELS.iter().map(|s| (*s).to_owned()).collect(),
+                enhancements.lod_distance.to_choice(),
             ),
             ModOptionEntry::choice(
                 KEY_AO,
                 "Ambient occlusion",
-                "Ground-truth screen-space ambient occlusion (XeGTAO) for contact shadows and corners.",
+                "Contact shadows in corners and crevices.",
                 AO_LABELS.iter().map(|s| (*s).to_owned()).collect(),
                 enhancements.ao.to_choice(),
             ),
             ModOptionEntry::choice(
-                KEY_SUN_SHAFTS,
-                "Sun shafts",
-                "Volumetric sunlight shafts streaming through architecture, trees, and terrain in outdoor areas.",
-                SUN_SHAFTS_LABELS.iter().map(|s| (*s).to_owned()).collect(),
-                enhancements.sun_shafts.to_choice(),
-            ),
-            ModOptionEntry::choice(
-                KEY_ANISOTROPY,
-                "Anisotropic filtering",
-                "Sharpens ground, stone, and architectural textures viewed at oblique angles.",
-                ANISOTROPY_LABELS.iter().map(|s| (*s).to_owned()).collect(),
-                enhancements.anisotropy.to_choice(),
-            ),
-            ModOptionEntry::choice(
                 KEY_BLOOM,
-                "HDR bloom",
-                "Uses Bevy's linear HDR mipchain bloom instead of the original 7-tap glow.",
+                "Bloom",
+                "Glow around bright lights and effects.",
                 BLOOM_LABELS.iter().map(|s| (*s).to_owned()).collect(),
                 enhancements.bloom.to_choice(),
             ),
             ModOptionEntry::choice(
                 KEY_DOF,
                 "Depth of field",
-                "Uses Bevy's physical bokeh or Gaussian depth of field in conversations and cutscenes.",
+                "Background blur in conversations and cutscenes.",
                 DOF_LABELS.iter().map(|s| (*s).to_owned()).collect(),
                 enhancements.dof.to_choice(),
-            ),
-            ModOptionEntry::choice(
-                KEY_SHARPENING,
-                "Sharpening (CAS)",
-                "AMD FidelityFX contrast-adaptive sharpening for crisp texture detail.",
-                SHARPENING_LABELS.iter().map(|s| (*s).to_owned()).collect(),
-                enhancements.sharpening.to_choice(),
             ),
         ],
     });
 }
 
-fn sync_video_options(
+fn sync_graphics_options(
     registry: Option<Res<ModOptionsRegistry>>,
     settings: Option<Res<crate::settings::Settings>>,
     mut enhancements: ResMut<GraphicsEnhancements>,
@@ -650,29 +698,20 @@ fn sync_video_options(
     *last_version = version;
 
     let mut next = *enhancements;
-    if let Some(enabled) = registry.get_bool(GRAPHICS_MOD_ID, KEY_RELIEF) {
-        next.relief = enabled;
-    }
     if let Some(enabled) = registry.get_bool(GRAPHICS_MOD_ID, KEY_SMAA) {
         next.smaa = enabled;
     }
+    if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE) {
+        next.lod_distance = LodDistanceMode::from_choice(choice);
+    }
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_AO) {
         next.ao = AoMode::from_choice(choice);
-    }
-    if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_ANISOTROPY) {
-        next.anisotropy = AnisotropyMode::from_choice(choice);
     }
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_BLOOM) {
         next.bloom = BloomMode::from_choice(choice);
     }
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_DOF) {
         next.dof = DofMode::from_choice(choice);
-    }
-    if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_SHARPENING) {
-        next.sharpening = SharpeningMode::from_choice(choice);
-    }
-    if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_SUN_SHAFTS) {
-        next.sun_shafts = SunShaftsMode::from_choice(choice);
     }
     if let Some(settings) = settings {
         settings.graphics.enhancements.apply(&mut next);
@@ -1040,6 +1079,34 @@ mod tests {
 
     #[test]
     fn env_parsers_accept_all_modes() {
+        assert_eq!(LodDistanceMode::parse_env("1"), Some(LodDistanceMode::X1));
+        assert_eq!(LodDistanceMode::parse_env("1x"), Some(LodDistanceMode::X1));
+        assert_eq!(LodDistanceMode::parse_env("2"), Some(LodDistanceMode::X2));
+        assert_eq!(LodDistanceMode::parse_env("2x"), Some(LodDistanceMode::X2));
+        assert_eq!(LodDistanceMode::parse_env("4"), Some(LodDistanceMode::X4));
+        assert_eq!(LodDistanceMode::parse_env("4x"), Some(LodDistanceMode::X4));
+        assert_eq!(LodDistanceMode::parse_env("8"), Some(LodDistanceMode::X8));
+        assert_eq!(LodDistanceMode::parse_env("8x"), Some(LodDistanceMode::X8));
+        assert_eq!(LodDistanceMode::parse_env("max"), Some(LodDistanceMode::Max));
+        assert_eq!(LodDistanceMode::parse_env("0"), Some(LodDistanceMode::Max));
+        assert_eq!(LodDistanceMode::parse_env("off"), Some(LodDistanceMode::Max));
+        assert_eq!(LodDistanceMode::parse_env("unlimited"), Some(LodDistanceMode::Max));
+        assert_eq!(LodDistanceMode::parse_env("nope"), None);
+
+        for (idx, mode, expected_mult) in [
+            (0, LodDistanceMode::X1, Some(1.0)),
+            (1, LodDistanceMode::X2, Some(2.0)),
+            (2, LodDistanceMode::X4, Some(4.0)),
+            (3, LodDistanceMode::X8, Some(8.0)),
+            (4, LodDistanceMode::Max, None),
+        ] {
+            assert_eq!(mode.to_choice(), idx);
+            assert_eq!(LodDistanceMode::from_choice(idx), mode);
+            assert_eq!(mode.multiplier(), expected_mult);
+        }
+        assert_eq!(LodDistanceMode::default(), LodDistanceMode::X2);
+        assert_eq!(LodDistanceMode::from_choice(99), LodDistanceMode::X2);
+
         assert_eq!(AoMode::parse_env("off"), Some(AoMode::Off));
         assert_eq!(AoMode::parse_env("low"), Some(AoMode::Low));
         assert_eq!(AoMode::parse_env("medium"), Some(AoMode::Medium));
@@ -1181,18 +1248,35 @@ mod tests {
     }
 
     #[test]
-    fn video_options_sync_updates_enhancements_and_camera_components() {
+    fn graphics_options_register_on_paragon_right_sync_live_and_restore_defaults() {
         let mut app = App::new();
         app.init_resource::<ModOptionsRegistry>()
             .insert_resource(GraphicsEnhancements::default())
-            .add_systems(Startup, register_video_options)
+            .add_systems(Startup, register_graphics_options)
             .add_systems(
                 Update,
-                (sync_video_options, sync_bevy_bloom, sync_bevy_smaa, sync_bevy_cas).chain(),
+                (sync_graphics_options, sync_bevy_bloom, sync_bevy_smaa, sync_bevy_cas).chain(),
             );
 
         let cam = app.world_mut().spawn((Camera3d::default(), PathCamera)).id();
         app.update();
+
+        let section = app
+            .world()
+            .resource::<ModOptionsRegistry>()
+            .sections()
+            .iter()
+            .find(|s| s.mod_id == GRAPHICS_MOD_ID)
+            .expect("Graphics section registered");
+        assert_eq!(section.title, "Graphics");
+        assert_eq!(section.tab, ModOptionsTab::Paragon);
+        assert_eq!(section.column, Some(ModOptionsColumn::Right));
+        assert_eq!(section.entries.len(), 5);
+        assert_eq!(
+            app.world().resource::<GraphicsEnhancements>().lod_distance,
+            LodDistanceMode::X2
+        );
+
         assert!(app.world().entity(cam).contains::<Bloom>());
         assert!(app.world().entity(cam).contains::<Smaa>());
         let cas = app
@@ -1205,43 +1289,65 @@ mod tests {
 
         {
             let mut reg = app.world_mut().resource_mut::<ModOptionsRegistry>();
+            reg.set_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE, LodDistanceMode::Max.to_choice());
             reg.set_choice(GRAPHICS_MOD_ID, KEY_BLOOM, BloomMode::Vanilla.to_choice());
             reg.set_choice(GRAPHICS_MOD_ID, KEY_AO, AoMode::High.to_choice());
-            reg.set_choice(GRAPHICS_MOD_ID, KEY_ANISOTROPY, AnisotropyMode::X4.to_choice());
-            reg.set_choice(GRAPHICS_MOD_ID, KEY_SHARPENING, SharpeningMode::Off.to_choice());
-            reg.set_choice(GRAPHICS_MOD_ID, KEY_SUN_SHAFTS, SunShaftsMode::Dramatic.to_choice());
-            reg.set_bool(GRAPHICS_MOD_ID, KEY_RELIEF, false);
+            reg.set_choice(GRAPHICS_MOD_ID, KEY_DOF, DofMode::Gaussian.to_choice());
             reg.set_bool(GRAPHICS_MOD_ID, KEY_SMAA, false);
         }
         app.update();
         let enh = *app.world().resource::<GraphicsEnhancements>();
+        assert_eq!(enh.lod_distance, LodDistanceMode::Max);
         assert_eq!(enh.bloom, BloomMode::Vanilla);
         assert_eq!(enh.ao, AoMode::High);
-        assert_eq!(enh.anisotropy, AnisotropyMode::X4);
-        assert_eq!(enh.sharpening, SharpeningMode::Off);
-        assert_eq!(enh.sun_shafts, SunShaftsMode::Dramatic);
-        assert!(!enh.relief);
+        assert_eq!(enh.dof, DofMode::Gaussian);
+        assert_eq!(
+            enh.anisotropy,
+            AnisotropyMode::X16,
+            "Anisotropic filtering stays at 16x default"
+        );
+        assert_eq!(
+            enh.sun_shafts,
+            SunShaftsMode::Subtle,
+            "Sun shafts stay at Subtle default"
+        );
+        assert!(enh.relief, "Normal-map relief stays enabled at default");
+        assert_eq!(
+            enh.sharpening,
+            SharpeningMode::Subtle,
+            "Sharpening stays at Subtle default"
+        );
         assert!(!enh.smaa);
         assert!(!app.world().entity(cam).contains::<Bloom>());
         assert!(!app.world().entity(cam).contains::<Smaa>());
-        assert!(!app.world().entity(cam).contains::<ContrastAdaptiveSharpening>());
+        assert!(app.world().entity(cam).contains::<ContrastAdaptiveSharpening>());
 
         {
             let mut reg = app.world_mut().resource_mut::<ModOptionsRegistry>();
+            reg.set_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE, LodDistanceMode::X8.to_choice());
             reg.set_choice(GRAPHICS_MOD_ID, KEY_BLOOM, BloomMode::Highlights.to_choice());
-            reg.set_choice(GRAPHICS_MOD_ID, KEY_SHARPENING, SharpeningMode::Crisp.to_choice());
             reg.set_bool(GRAPHICS_MOD_ID, KEY_SMAA, true);
         }
         app.update();
+        assert_eq!(
+            app.world().resource::<GraphicsEnhancements>().lod_distance,
+            LodDistanceMode::X8
+        );
         let bloom = app.world().entity(cam).get::<Bloom>().expect("highlights bloom");
         assert_eq!(bloom.composite_mode, BloomCompositeMode::Additive);
         assert!(app.world().entity(cam).contains::<Smaa>());
-        let cas = app
-            .world()
-            .entity(cam)
-            .get::<ContrastAdaptiveSharpening>()
-            .expect("crisp cas");
-        assert!((cas.sharpening_strength - 0.65).abs() < 1e-5);
+
+        // Restore Defaults on Paragon tab resets Graphics back to defaults.
+        let retained = app
+            .world_mut()
+            .resource_mut::<ModOptionsRegistry>()
+            .restore_tab_defaults(ModOptionsTab::Paragon, true);
+        assert!(retained.is_empty());
+        app.update();
+        assert_eq!(
+            *app.world().resource::<GraphicsEnhancements>(),
+            GraphicsEnhancements::default()
+        );
     }
 
     #[test]

@@ -146,7 +146,7 @@ pub mod fixture {
             .spawn((Name::new("mesh"), Visibility::Inherited, ChildOf(figure)))
             .id();
         world.entity_mut(figure).insert((
-            crate::creature::model_lod::ModelLods::new(vec![mesh]),
+            crate::creature::model_lod::ModelLods::new(vec![(mesh, 1)]),
             crate::creature::lookat::LookAt::for_test(&[head]),
         ));
         let mut holders = Vec::new();

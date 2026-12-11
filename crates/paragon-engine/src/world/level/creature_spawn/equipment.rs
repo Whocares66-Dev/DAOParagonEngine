@@ -1,13 +1,15 @@
+use super::lod::draw_lower_lods;
 use crate::convert;
 use crate::creature::character::WeaponPart;
 use crate::world::level::lights::ObjectLighting;
-use crate::world::level::loader::Loader;
+use crate::world::level::loader::{DrawModel, Loader};
 use crate::world::level::model_tree::{Assembly, spawn_draw_model};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
 use paragon_assets::Index;
 use paragon_core::animation::trees::TreeSet;
 use paragon_core::game::combat::combat_data::WeaponSet;
+use paragon_core::rendering::model_node::LodUndrawn;
 use paragon_data::tables::Tables;
 
 /// A weapon's holder and its two places: the node and push it hangs at sheathed, and drawn.
@@ -144,10 +146,11 @@ pub(super) fn draw_weapons(
     appearance: Option<i32>,
     gender: i32,
     weapons: Vec<WeaponPart>,
-    lods: &mut Vec<Entity>,
+    lods: &mut Vec<(Entity, u8)>,
 ) -> (WeaponSet, [TreeSet; 5], usize) {
     const CHEST: i32 = 4;
     let install = loader.install;
+    let no_undrawn = LodUndrawn::default();
     let mut drawn = 0;
     // Weapons, sheathed: each model's tree under the body's prop node it hangs from.
     // Each weapon held by a holder under its sheathed node, and moved to its drawn node in combat
@@ -265,34 +268,43 @@ pub(super) fn draw_weapons(
             ChildOf(holder),
         ));
         let bounds = loader.object_bounds(std::slice::from_ref(&weapon.model));
-        let mut own = Assembly {
-            owner_flags: bounds.as_ref().map(|bounds| bounds.flags),
-            weapon_tint,
-            heraldry: weapon.heraldry.as_deref(),
-            meshes: std::mem::take(&mut weapon_meshes),
-            ..Assembly::default()
-        };
-        drawn += spawn_draw_model(
-            loader,
-            commands,
-            bindposes,
-            holder,
-            &weapon.model,
-            lighting,
-            None,
-            &mut own,
-            true,
-            None,
-        );
-        lods.append(&mut own.meshes);
-        weapon_meshes = own.meshes;
-        let root = own.root;
+        let owner_flags = bounds.as_ref().map(|bounds| bounds.flags);
+        let mut draw =
+            |loader: &mut Loader, commands: &mut Commands, file: &str, model: Option<&DrawModel>, lods: &mut Vec<_>| {
+                let mut own = Assembly {
+                    owner_flags,
+                    weapon_tint,
+                    heraldry: weapon.heraldry.as_deref(),
+                    meshes: std::mem::take(&mut weapon_meshes),
+                    ..Assembly::default()
+                };
+                drawn += spawn_draw_model(
+                    loader, commands, bindposes, holder, file, lighting, None, &mut own, true, model,
+                );
+                lods.extend(own.meshes.drain(..).map(|mesh| (mesh, 0)));
+                weapon_meshes = own.meshes;
+                own.root
+            };
+        let start = lods.len();
+        let root = draw(loader, commands, &weapon.model, None, lods);
+        let base = start..lods.len();
         // A weapon is an Object of its own, attached to the body's node (`AttachWeaponToNode` 0x00A66B70), lit apart.
         if let Some(bounds) = bounds {
             commands
                 .entity(holder)
                 .insert(crate::render::lights::FigureObject { bounds, root });
         }
+        // Its model changes with the body's (AnimBaseWield's slot 0x44, 0x00A669C0).
+        draw_lower_lods(
+            loader,
+            &no_undrawn,
+            &weapon.model,
+            base,
+            lods,
+            |loader, file, model, lods| {
+                draw(loader, commands, file, Some(model), lods);
+            },
+        );
         let drawn_at = push(&weapon.drawn, push_on(wield));
         wielded.push(Wielded {
             holder,

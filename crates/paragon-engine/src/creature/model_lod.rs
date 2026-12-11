@@ -34,12 +34,14 @@
 //! `Actor::Bind` 0x007E39C6): every level but its CutsceneActorLod unavailable (`ModelState::force_model_level`). A
 //! world creature's levels are its object's (`ModelState::unavailable_levels`), which [`show_lod`] reads.
 
+use crate::render::enhancements::{GraphicsEnhancements, LodDistanceMode};
 use crate::scripting::Draws;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::game::combat::CreatureData;
+use paragon_core::rendering::lod_band::band_of;
 use paragon_core::rendering::model_lod_level::ModelLevel;
-use paragon_core::rendering::model_node::lod_of_band_unavailable;
+use paragon_core::rendering::model_node::{level_bit, lod_of_band_unavailable};
 use paragon_core::world::World as RulesWorld;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
@@ -48,20 +50,23 @@ pub(crate) fn register(app: &mut App) {
     app.add_systems(
         PostUpdate,
         show_lod
+            .after(TransformSystems::Propagate)
             .before(crate::camera::CameraFadeSystems)
             .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
     );
 }
 
-/// A creature's max-LOD (LOD0) meshes and its logical distance band level: a component of its
-/// figure (figure.rs). Visual meshes are never swapped to lower LODs on modern hardware; `lod`
-/// preserves the engine's logical band level for `ModelLevel` / `GetModelLodLevel`, AI update
-/// throttling, look-at, audio, and `OnModelLoaded` callbacks.
+/// A creature's meshes, each with the levels of detail it is drawn at, and the logical and visual levels active now:
+/// a component of its figure (figure.rs).
 #[derive(Component)]
 pub struct ModelLods {
-    meshes: Vec<Entity>,
+    meshes: Vec<(Entity, u8)>,
     /// Logical LOD level matching the engine's band rules (reported by `ModelLevel` / `GetModelLodLevel`).
     lod: usize,
+    /// Visual mesh LOD currently shown (scaled by [`GraphicsEnhancements::lod_distance`]).
+    drawn_lod: usize,
+    /// Previous visual band for distance hysteresis when computing [`Self::drawn_lod`].
+    visual_band: Option<i32>,
     /// Whether [`show_lod`] has activated this model yet: the model's first activation (`OnModelActivated` 0x00A5D660 in
     /// mode 0) is the creature's load, each later logical band change fires
     /// [`paragon_core::world::creature::model_loaded::MODEL_LEVEL_SWAPPED`].
@@ -71,22 +76,32 @@ pub struct ModelLods {
 #[cfg(test)]
 impl crate::creature::figure::Holds for ModelLods {
     fn held(&self) -> Vec<Entity> {
-        self.meshes.clone()
+        self.meshes.iter().map(|m| m.0).collect()
     }
 }
 
 impl ModelLods {
-    pub fn new(meshes: Vec<Entity>) -> Self {
+    pub fn new(meshes: Vec<(Entity, u8)>) -> Self {
         Self {
             meshes,
             lod: 0,
+            drawn_lod: 0,
+            visual_band: None,
             activated: false,
         }
     }
 
-    /// Whether a node is drawn at the current LOD: always true since only max-LOD (LOD0) meshes are spawned.
-    pub fn shows(&self, _node: Entity) -> bool {
-        true
+    /// Whether a node is drawn at the visual level now: a mesh by its levels, any other node always.
+    pub fn shows(&self, node: Entity) -> bool {
+        self.shows_at(node, self.drawn_lod)
+    }
+
+    /// Whether a node is drawn at a level: a mesh by its levels, any other node always.
+    pub fn shows_at(&self, node: Entity, lod: usize) -> bool {
+        self.meshes
+            .iter()
+            .find(|m| m.0 == node)
+            .is_none_or(|&(_, levels)| levels & level_bit(lod) != 0)
     }
 
     /// The logical LOD level now, as `GetModelLodLevel` (0x00695DE0) answers it.
@@ -94,45 +109,99 @@ impl ModelLods {
         self.lod as i32
     }
 
+    /// The visual LOD level currently shown on the figure's meshes.
+    #[cfg(test)]
+    pub fn drawn_level(&self) -> usize {
+        self.drawn_lod
+    }
+
     /// The entities of the model's meshes.
     pub fn mesh_entities(&self) -> impl Iterator<Item = Entity> + '_ {
-        self.meshes.iter().copied()
+        self.meshes.iter().map(|m| m.0)
     }
 
     /// The model's first mesh: another each time the model is built (its meshes are made again).
     #[cfg(any(feature = "gui", test))]
     pub fn first_mesh(&self) -> Option<Entity> {
-        self.meshes.first().copied()
+        self.meshes.first().map(|&(mesh, _)| mesh)
     }
 }
 
-/// Tracks each creature's logical LOD band (`ModelLevel` / `GetModelLodLevel`) and notifies
-/// `CCCreature::OnModelLoaded` when the logical level changes, while keeping all visual meshes
-/// permanently at max LOD (LOD0) with zero mesh swapping.
-fn show_lod(mut commands: Commands, objects: Option<Res<Objects>>, mut frame: LodFrame) {
+/// Shows each creature's meshes of the visual LOD selected by [`GraphicsEnhancements::lod_distance`] and hides the
+/// rest, while keeping logical `ModelLevel` / `GetModelLodLevel` and `CCCreature::OnModelLoaded` callbacks on exact
+/// vanilla distance bands (`lod_of_band_unavailable`).
+fn show_lod(
+    mut commands: Commands,
+    objects: Option<Res<Objects>>,
+    enhancements: Option<Res<GraphicsEnhancements>>,
+    layout_origin: Option<Res<paragon_core::game::performing::LayoutOrigin>>,
+    mode: Option<Res<State<paragon_core::gui::GameMode>>>,
+    mut last_lod_mode: Local<Option<LodDistanceMode>>,
+    mut frame: LodFrame,
+) {
     let Some(objects) = objects else { return };
+    let lod_mode = enhancements.map_or(LodDistanceMode::X1, |e| e.lod_distance);
+    let mode_changed = *last_lod_mode != Some(lod_mode);
+    if mode_changed {
+        *last_lod_mode = Some(lod_mode);
+    }
+    let cutscene = mode.is_some_and(|m| *m.get() == paragon_core::gui::GameMode::Cutscene);
+    let viewer_world = layout_origin
+        .and_then(|o| o.0)
+        .map(|origin| {
+            let game_pos = Vec3::from_array(origin.to_array());
+            frame.roots.single().ok().map_or_else(
+                || crate::coords::to_bevy(game_pos),
+                |root| root.transform_point(game_pos),
+            )
+        })
+        .or_else(|| frame.cameras.iter().next().map(GlobalTransform::translation));
+
     let mut swapped = Vec::new();
-    for (of, mut lods) in &mut frame.figures {
-        let object = frame
-            .draws
-            .get(of.0)
-            .ok()
-            .and_then(|draws| frame.ids.get(draws.0).ok())
+    for (of, mut lods, figure_at) in &mut frame.figures {
+        let draw_entry = frame.draws.get(of.0).ok();
+        let object = draw_entry
+            .and_then(|(draws, _)| frame.ids.get(draws.0).ok())
             .and_then(|&ObjectId(id)| objects.entity(id).map(|entity| (id, entity)));
-        // A cut's own figure keeps the logical level its actor's bind forced (0x007CD160).
+        // A cut's own figure keeps the level its actor's bind forced (0x007CD160).
         let forced = frame.cut_figures.get(of.0).ok().and_then(|c| c.level);
-        let lod = forced.unwrap_or_else(|| {
-            let (unavailable, band) =
-                object
-                    .and_then(|(_, entity)| frame.models.get(entity).ok())
-                    .map_or((0, None), |(model, creature)| {
-                        (
-                            model.map_or(0, |m| m.unavailable_levels),
-                            creature.and_then(|c| c.model_levels.level),
-                        )
-                    });
-            lod_of_band_unavailable(band, unavailable)
-        });
+        let (unavailable, band) =
+            object
+                .and_then(|(_, entity)| frame.models.get(entity).ok())
+                .map_or((0, None), |(model, creature)| {
+                    (
+                        model.map_or(0, |m| m.unavailable_levels),
+                        creature.and_then(|c| c.model_levels.level),
+                    )
+                });
+        let lod = forced.unwrap_or_else(|| lod_of_band_unavailable(band, unavailable));
+        let has_lod0 = lods.meshes.iter().any(|&(_, levels)| levels & level_bit(0) != 0);
+        let drawn_lod = if let Some(forced_lod) = forced {
+            forced_lod
+        } else {
+            match lod_mode.multiplier() {
+                None => {
+                    lods.visual_band = Some(0);
+                    if has_lod0 { 0 } else { lod }
+                }
+                Some(mult) => {
+                    let figure_world = figure_at
+                        .or_else(|| draw_entry.and_then(|(_, at)| at))
+                        .map(GlobalTransform::translation);
+                    if let (Some(viewer), Some(pos)) = (viewer_world, figure_world) {
+                        let scaled_distance = pos.distance(viewer) / mult;
+                        let prev = if mode_changed { None } else { lods.visual_band };
+                        let vband = band_of(scaled_distance, prev, cutscene);
+                        lods.visual_band = Some(vband);
+                        lod_of_band_unavailable(Some(vband), unavailable)
+                    } else {
+                        lods.visual_band = band;
+                        lod
+                    }
+                }
+            }
+        };
+
         // Effects, audio, look-at, and AI throttling read `GetModelLodLevel` (0x00695DE0) from the script object.
         if let Some((_, entity)) = object {
             if let Ok(mut level) = frame.levels.get_mut(entity) {
@@ -146,12 +215,30 @@ fn show_lod(mut commands: Commands, objects: Option<Res<Objects>>, mut frame: Lo
         if first {
             lods.activated = true;
         }
-        if lod == lods.lod {
+        let logical_changed = lod != lods.lod;
+        let visual_changed = drawn_lod != lods.drawn_lod;
+        if !logical_changed && !visual_changed {
             continue;
         }
         lods.lod = lod;
-        if !first && let Some((id, _)) = object {
+        lods.drawn_lod = drawn_lod;
+        if !first
+            && logical_changed
+            && let Some((id, _)) = object
+        {
             swapped.push(id);
+        }
+        if visual_changed {
+            for &(mesh, levels) in &lods.meshes {
+                if let Ok(mut shown) = frame.visibility.get_mut(mesh) {
+                    let next = if levels & level_bit(drawn_lod) != 0 {
+                        Visibility::Inherited
+                    } else {
+                        Visibility::Hidden
+                    };
+                    shown.set_if_neq(next);
+                }
+            }
         }
     }
     if !swapped.is_empty() {
@@ -171,12 +258,23 @@ fn show_lod(mut commands: Commands, objects: Option<Res<Objects>>, mut frame: Lo
 
 #[derive(SystemParam)]
 struct LodFrame<'w, 's> {
-    figures: Query<'w, 's, (&'static crate::creature::figure::FigureOf, &'static mut ModelLods)>,
-    draws: Query<'w, 's, &'static Draws>,
+    figures: Query<
+        'w,
+        's,
+        (
+            &'static crate::creature::figure::FigureOf,
+            &'static mut ModelLods,
+            Option<&'static GlobalTransform>,
+        ),
+    >,
+    draws: Query<'w, 's, (&'static Draws, Option<&'static GlobalTransform>)>,
     ids: Query<'w, 's, &'static ObjectId>,
     cut_figures: Query<'w, 's, &'static crate::conversation::cutscene::Figure>,
     models: Query<'w, 's, (Option<&'static ModelState>, Option<&'static CreatureData>)>,
     levels: Query<'w, 's, &'static mut ModelLevel>,
+    visibility: Query<'w, 's, &'static mut Visibility>,
+    roots: Query<'w, 's, &'static GlobalTransform, With<crate::world::level::LevelRoot>>,
+    cameras: Query<'w, 's, &'static GlobalTransform, With<crate::render::render_path::PathCamera>>,
 }
 
 #[cfg(test)]
@@ -184,14 +282,15 @@ mod tests {
     use super::*;
     use crate::creature::figure::FigureOf;
     use crate::scripting::rules;
-    use paragon_core::rendering::model_node::level_bit;
 
-    /// A creature's figure with its body and two held items' max-LOD meshes in one `ModelLods`.
+    /// A creature's figure: its body's level 0, level 2, and level 3 meshes, and the same of its two held items
+    /// (main and off hand, AnimBaseWield +0x230 and +0x234), all in the figure's one `ModelLods`.
     struct Fixture {
         app: App,
         object: u32,
         figure: Entity,
-        parts: [Entity; 3],
+        /// `(level 0, level 2, level 3)` meshes of the body, the main hand, and the off hand.
+        parts: [(Entity, Entity, Entity); 3],
     }
 
     fn fixture() -> Fixture {
@@ -211,10 +310,20 @@ mod tests {
         rules::rules_into(app.world_mut(), w);
         let creature = crate::scripting::objects::spawn_drawing(app.world_mut(), object, ());
         let figure = app.world_mut().spawn((FigureOf(creature), Visibility::default())).id();
-        let parts = [(); 3].map(|_| app.world_mut().spawn((Visibility::Inherited, ChildOf(figure))).id());
-        app.world_mut()
-            .entity_mut(figure)
-            .insert(ModelLods::new(parts.to_vec()));
+        let mut mesh = |shown: bool| {
+            let v = if shown {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            app.world_mut().spawn((v, ChildOf(figure))).id()
+        };
+        let parts = [(); 3].map(|_| (mesh(true), mesh(false), mesh(false)));
+        let lods = parts
+            .iter()
+            .flat_map(|&(l0, l2, l3)| [(l0, level_bit(0)), (l2, level_bit(2)), (l3, level_bit(3))])
+            .collect();
+        app.world_mut().entity_mut(figure).insert(ModelLods::new(lods));
         Fixture {
             app,
             object,
@@ -241,6 +350,10 @@ mod tests {
             self.app.world().get::<ModelLods>(self.figure).unwrap().level()
         }
 
+        fn drawn_level(&self) -> usize {
+            self.app.world().get::<ModelLods>(self.figure).unwrap().drawn_level()
+        }
+
         fn unavailable(&mut self, mask: u8) {
             let world = self.app.world_mut();
             let entity = world.resource::<Objects>().entity(self.object).unwrap();
@@ -248,37 +361,119 @@ mod tests {
         }
     }
 
-    /// Visual meshes stay permanently visible at max LOD across all distance bands while logical
-    /// `ModelLevel` tracks the engine's band rules.
+    /// 0x00A669D8 / 0x00A669E9: a band whose level is another than the one held changes the main and off hand's models
+    /// with the body's: each of the three draws its level 2 meshes and hides its level 0 ones.
     #[test]
-    fn visual_meshes_always_stay_max_lod_across_bands() {
+    fn lod_level_from_band_0x00a669c0_a_changed_level_changes_both_held_items() {
         let mut f = fixture();
-        for band in [0, 2, 3, 0] {
-            f.band(band);
-            assert_eq!(f.level(), band);
-            for (i, &mesh) in f.parts.iter().enumerate() {
-                assert!(f.shown(mesh), "part {i} stays visible at band {band}");
-            }
+        f.band(0);
+        f.band(2);
+        for (i, &(l0, l2, l3)) in f.parts.iter().enumerate() {
+            assert!(!f.shown(l0) && f.shown(l2) && !f.shown(l3), "part {i}");
+        }
+        f.band(0);
+        for (i, &(l0, l2, l3)) in f.parts.iter().enumerate() {
+            assert!(f.shown(l0) && !f.shown(l2) && !f.shown(l3), "part {i}");
         }
     }
 
-    /// Logical `ModelLevel` respects unavailable-level fallback without touching mesh visibility.
+    /// 0x00A669D8: a band whose level is the one held reloads nothing, the held items included: a level 2 unavailable
+    /// leaves band 2 on level 0, and no mesh is touched (a visibility set from outside stays).
     #[test]
-    fn logical_level_tracks_unavailable_fallback_without_touching_visibility() {
+    fn lod_level_from_band_0x00a669c0_the_same_level_reloads_nothing() {
         let mut f = fixture();
         f.band(0);
-        let marked = f.parts[1];
+        let marked = f.parts[1].0;
         *f.app.world_mut().get_mut::<Visibility>(marked).unwrap() = Visibility::Visible;
+        f.unavailable(level_bit(2));
+        f.band(2);
+        assert_eq!(f.level(), 0);
+        assert_eq!(f.app.world().get::<Visibility>(marked), Some(&Visibility::Visible));
+        for &(l0, l2, l3) in &f.parts[1..] {
+            assert!(f.shown(l0) && !f.shown(l2) && !f.shown(l3));
+        }
+    }
+
+    /// `ReloadModel` (0x00A68DB0) takes a held item's level from its owner (`GetOwnerLodLevel`): with level 3
+    /// unavailable, band 3 draws the body at level 2, and the weapons at level 2 with it, not at the band's 3.
+    #[test]
+    fn lod_level_from_band_0x00a669c0_held_items_take_the_bodys_level() {
+        let mut f = fixture();
+        f.band(0);
         f.unavailable(level_bit(3));
         f.band(3);
         assert_eq!(f.level(), 2);
-        assert_eq!(f.app.world().get::<Visibility>(marked), Some(&Visibility::Visible));
-        f.unavailable(level_bit(2) | level_bit(3));
-        f.band(2);
-        assert_eq!(f.level(), 0);
+        for (i, &(l0, l2, l3)) in f.parts.iter().enumerate() {
+            assert!(!f.shown(l0) && f.shown(l2) && !f.shown(l3), "part {i}");
+        }
+    }
+
+    /// `LodDistanceMode` scales visual creature LOD distances uniformly (`1x`/`2x`/`4x`/`8x`/`Max`) and updates live
+    /// without altering logical `ModelLevel` (`GetModelLodLevel`).
+    #[test]
+    fn lod_distance_mode_scales_visual_lod_live_while_preserving_logical_band() {
+        let mut f = fixture();
+        f.app
+            .world_mut()
+            .spawn((crate::render::render_path::PathCamera, GlobalTransform::IDENTITY));
+        // Creature stands 65 m from the camera: vanilla band 3 (> 29.5 m).
+        f.app
+            .world_mut()
+            .entity_mut(f.figure)
+            .insert(GlobalTransform::from_translation(Vec3::new(65.0, 0.0, 0.0)));
+        f.app.insert_resource(GraphicsEnhancements {
+            lod_distance: LodDistanceMode::X1,
+            ..default()
+        });
+        f.band(3);
+
+        // 1x: 65 m -> visual LOD3, logical 3.
+        assert_eq!(f.level(), 3);
+        assert_eq!(f.drawn_level(), 3);
+        for &(l0, l2, l3) in &f.parts {
+            assert!(!f.shown(l0) && !f.shown(l2) && f.shown(l3));
+        }
+
+        // 2x: 65 / 2 = 32.5 m (> 29.5 m) -> still visual LOD3, logical 3.
+        f.app.world_mut().resource_mut::<GraphicsEnhancements>().lod_distance = LodDistanceMode::X2;
+        f.app.update();
+        assert_eq!(f.level(), 3);
+        assert_eq!(f.drawn_level(), 3);
+
+        // 4x: 65 / 4 = 16.25 m (in 10.5..29 m) -> live swap to visual LOD2, logical stays 3!
+        f.app.world_mut().resource_mut::<GraphicsEnhancements>().lod_distance = LodDistanceMode::X4;
+        f.app.update();
+        assert_eq!(f.level(), 3);
+        assert_eq!(f.drawn_level(), 2);
+        for &(l0, l2, l3) in &f.parts {
+            assert!(!f.shown(l0) && f.shown(l2) && !f.shown(l3));
+        }
+
+        // 8x: 65 / 8 = 8.125 m (< 10 m) -> live swap to visual LOD0, logical stays 3!
+        f.app.world_mut().resource_mut::<GraphicsEnhancements>().lod_distance = LodDistanceMode::X8;
+        f.app.update();
+        assert_eq!(f.level(), 3);
+        assert_eq!(f.drawn_level(), 0);
+        for &(l0, l2, l3) in &f.parts {
+            assert!(f.shown(l0) && !f.shown(l2) && !f.shown(l3));
+        }
+
+        // Back to 1x -> live swap back to visual LOD3.
+        f.app.world_mut().resource_mut::<GraphicsEnhancements>().lod_distance = LodDistanceMode::X1;
+        f.app.update();
+        assert_eq!(f.drawn_level(), 3);
+
+        // Max -> always visual LOD0 regardless of distance, logical stays 3!
+        f.app.world_mut().resource_mut::<GraphicsEnhancements>().lod_distance = LodDistanceMode::Max;
+        f.app.update();
+        assert_eq!(f.level(), 3);
+        assert_eq!(f.drawn_level(), 0);
         let world = f.app.world();
         let entity = world.resource::<Objects>().entity(f.object).unwrap();
-        assert_eq!(world.get::<ModelLevel>(entity).unwrap().0, 0);
+        assert_eq!(world.get::<ModelLevel>(entity).unwrap().0, 3);
+        for &(l0, l2, l3) in &f.parts {
+            assert!(f.shown(l0) && !f.shown(l2) && !f.shown(l3));
+        }
     }
 }
 

@@ -422,7 +422,7 @@ mod tests {
         let mesh = app.world_mut().spawn(ViewVisibility::VISIBLE).id();
         app.world_mut().spawn((
             crate::creature::figure::FigureOf(drawing),
-            ModelLods::new(vec![mesh]),
+            ModelLods::new(vec![(mesh, 1)]),
             ChildOf(drawing),
         ));
         let ring_mesh = with_ring.then(|| {

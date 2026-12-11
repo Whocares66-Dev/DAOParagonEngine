@@ -56,6 +56,13 @@ pub(super) fn spawn_nodes(
             .parent
             .and_then(|p| spawned.get(p))
             .map_or(parent, |&(entity, _)| entity);
+        if assembly.lower_head
+            && node.bone.is_some()
+            && let Some(&shared) = assembly.face_bones.get(key)
+        {
+            spawned.push((shared, rest));
+            continue;
+        }
         if !skeleton
             && node.bone.is_some()
             && let Some(&shared) = assembly.bones.get(key)
@@ -374,5 +381,50 @@ mod tests {
         }
         assert_eq!(world.query::<&Name>().iter(&world).count(), count_after_skeleton + 5);
         assert_eq!(assembly.face_bones.get("eyelookat").copied(), Some(part_spawned[2].0));
+    }
+
+    #[test]
+    fn lower_head_lod_reuses_face_bones_and_shared_structural_nodes() {
+        let mut world = World::new();
+        let body_root = world.spawn_empty().id();
+        let mut assembly = Assembly {
+            head_part: true,
+            ..Assembly::default()
+        };
+
+        // LOD0 head spawns GOB (structural), Jaw (face bone), and FaceM1 (mesh).
+        let lod0_head = vec![
+            structural_node("GOB", None, [0.0, 0.0, 0.0], None),
+            structural_node("Jaw", Some(0), [0.0, 0.0, 0.1], Some(1)),
+            mesh_node("FaceM1", Some(0)),
+        ];
+        let lod0_spawned = {
+            let mut commands = world.commands();
+            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, false, &lod0_head, None);
+            world.flush();
+            spawned
+        };
+        let count_after_lod0 = world.query::<&Name>().iter(&world).count();
+        assert_eq!(count_after_lod0, 3);
+
+        // Lower-LOD head shares GOB (via shared_nodes) and Jaw (via face_bones), spawning only its mesh.
+        assembly.head_part = false;
+        assembly.lower_head = true;
+        let lod2_head = vec![
+            structural_node("GOB", None, [0.0, 0.0, 0.0], None),
+            structural_node("Jaw", Some(0), [0.0, 0.0, 0.1], Some(1)),
+            mesh_node("FaceM1_2", Some(0)),
+        ];
+        let lod2_spawned = {
+            let mut commands = world.commands();
+            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, false, &lod2_head, None);
+            world.flush();
+            spawned
+        };
+
+        assert_eq!(world.query::<&Name>().iter(&world).count(), count_after_lod0 + 1);
+        assert_eq!(lod2_spawned[0].0, lod0_spawned[0].0, "GOB should be shared");
+        assert_eq!(lod2_spawned[1].0, lod0_spawned[1].0, "Jaw face bone should be shared");
+        assert_ne!(lod2_spawned[2].0, lod0_spawned[2].0, "LOD2 mesh must be distinct");
     }
 }

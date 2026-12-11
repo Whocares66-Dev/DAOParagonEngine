@@ -16,16 +16,6 @@ use paragon_assets::{Index, LevelLayout, Room};
 use paragon_core::rendering::tree_lod::{build_tree_forests, lod_distances, lod_size, wind_offset, wind_tag};
 use std::{path::Path, sync::Arc};
 
-/// Distance multiplier applied on top of vanilla SpeedTree LOD distances so close/midground
-/// trees stay at full detail while far Ostagar forest trees collapse cleanly to 2-triangle billboards.
-pub(super) const TREE_LOD_DISTANCE_SCALE: f32 = 1.35;
-
-/// Computes the `(near, far)` LOD transition distances (metres) for a SpeedTree instance.
-pub(super) fn scaled_lod_distances(size: f32, draw_distance: i32) -> (f32, f32) {
-    let (near, far) = lod_distances(size, draw_distance);
-    (near * TREE_LOD_DISTANCE_SCALE, far * TREE_LOD_DISTANCE_SCALE)
-}
-
 /// The alpha reference of a tree's fronds and leaves at full detail, 84 of 255 (the model's +0x4C, set in
 /// the SpeedTree model's constructor), and the billboards' (SPT_Billboards.sta). The vanilla path takes each
 /// instance's own as GetLodValues gives it ([`super::lod::tree_levels`]); the leaf cards are cut by this one.
@@ -238,7 +228,7 @@ pub(crate) fn spawn_with_baker(
         }
         let tint = Vec4::from_array(tree.tint);
         let tint_key = tree.tint.map(f32::to_bits);
-        let (near, far) = scaled_lod_distances(lod_size(tree_parts.half_extent.core(), tree.scale), tree.draw_distance);
+        let (near, far) = lod_distances(lod_size(tree_parts.half_extent.core(), tree.scale), tree.draw_distance);
         let levels = &tree_parts.levels;
         let wind = wind_tag(assets.counter.next(), offset);
         for &(slot, ref first) in &tree_parts.slots {

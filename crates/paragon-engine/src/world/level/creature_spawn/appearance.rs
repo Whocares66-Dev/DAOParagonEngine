@@ -5,6 +5,7 @@ use crate::world::level::model_tree::{Assembly, ItemTint, morph_node_parameters}
 use bevy::prelude::*;
 use paragon_assets::Index;
 use paragon_core::animation::character::tint_slot;
+use paragon_core::rendering::model_node::LodUndrawn;
 use paragon_core::world::area::{height_from_apr_base, size_from_apr_base};
 use paragon_data::tables::{Cell, Tables};
 
@@ -99,6 +100,7 @@ pub(super) struct Appearance {
     pub(super) gender: i32,
     pub(super) weapons: Vec<WeaponPart>,
     pub(super) body: usize,
+    pub(super) lod_undrawn: LodUndrawn,
     pub(super) animation_scale: Vec3,
 }
 
@@ -119,6 +121,9 @@ pub(super) fn load_appearance(
     let mut models = None;
     // How many of the models are the body's; the head's parts follow.
     let mut body = usize::MAX;
+    // The names its holder draws nothing for at a level (the head's eyes and lashes at 2 and 3); a weapon's own holder
+    // has none.
+    let mut lod_undrawn = LodUndrawn::default();
     // Or, given its looks as the scripts left them, from those.
     let parts = match loader.prepared_parts(file, look) {
         Some(parts) => parts,
@@ -146,6 +151,7 @@ pub(super) fn load_appearance(
                     parts.weapons.len(),
                     parts.head.as_ref().map_or(0, |head| head.parts.len()),
                 );
+                lod_undrawn = parts.lod_undrawn;
                 for (mut model, tint, slot) in parts.tints {
                     if let Ok(read) = install.read(&tint).and_then(|b| convert::tint(&b)) {
                         model.make_ascii_lowercase();
@@ -336,6 +342,7 @@ pub(super) fn load_appearance(
         gender,
         weapons,
         body,
+        lod_undrawn,
         animation_scale,
     }
 }

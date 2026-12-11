@@ -66,7 +66,7 @@ impl Plugin for StatsOverlayPlugin {
     }
 }
 
-/// Registers the native **Debug → Show stats** checkbox in the right column of the Paragon options tab.
+/// Registers the native **Debug → Show stats** checkbox in the left column of the Paragon options tab.
 pub(crate) fn register_options(registry: Option<ResMut<ModOptionsRegistry>>) {
     let Some(mut registry) = registry else {
         return;
@@ -75,7 +75,7 @@ pub(crate) fn register_options(registry: Option<ResMut<ModOptionsRegistry>>) {
         mod_id: DEBUG_MOD_ID.to_owned(),
         title: "Debug".to_owned(),
         tab: ModOptionsTab::Paragon,
-        column: Some(ModOptionsColumn::Right),
+        column: Some(ModOptionsColumn::Left),
         entries: vec![ModOptionEntry::toggle(
             KEY_SHOW_STATS,
             "Show stats",
@@ -507,7 +507,7 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn debug_option_registers_on_paragon_tab_right_column_and_syncs_live_and_restores_defaults() {
+    fn debug_option_registers_on_paragon_tab_left_column_and_syncs_live_and_restores_defaults() {
         let mut app = App::new();
         app.init_resource::<ModOptionsRegistry>()
             .init_resource::<StatsOverlayConfig>()
@@ -525,7 +525,7 @@ mod tests {
             .expect("Debug section registered");
         assert_eq!(section.title, "Debug");
         assert_eq!(section.tab, ModOptionsTab::Paragon);
-        assert_eq!(section.column, Some(ModOptionsColumn::Right));
+        assert_eq!(section.column, Some(ModOptionsColumn::Left));
         assert_eq!(registry.get_bool(DEBUG_MOD_ID, KEY_SHOW_STATS), Some(false));
 
         // Toggle on and verify live sync.
@@ -707,7 +707,7 @@ Entities: 42"
 
     #[cfg(feature = "gui")]
     #[test]
-    fn paragon_tab_places_gameplay_left_and_debug_show_stats_right_in_optionsmenu() {
+    fn paragon_tab_places_gameplay_and_debug_left_and_graphics_right_in_optionsmenu() {
         let Some(game_dir) = std::env::var_os("PARAGON_GAME").map(PathBuf::from) else {
             return;
         };
@@ -717,24 +717,55 @@ Entities: 42"
         let prepared = paragon_gui::options_movie::prepare_paragon_tab(&swf).expect("prepare Paragon tab");
 
         let mut app = App::new();
-        app.init_resource::<ModOptionsRegistry>().add_systems(
-            Startup,
-            (crate::mods::gameplay_options::register_options, register_options),
-        );
+        app.init_resource::<ModOptionsRegistry>()
+            .insert_resource(crate::render::enhancements::GraphicsEnhancements::default())
+            .add_systems(
+                Startup,
+                (
+                    crate::mods::gameplay_options::register_options,
+                    register_options,
+                    crate::render::enhancements::register_graphics_options,
+                )
+                    .chain(),
+            );
         app.update();
 
         let sections = app.world().resource::<ModOptionsRegistry>().native_option_sections();
+        assert_eq!(sections.len(), 3);
         let (patched, shown) =
             paragon_gui::options_movie::add_sections(&prepared, &sections).expect("patch Paragon sections");
-        assert!(shown.iter().all(|&ok| ok), "all Paragon sections must fit: {shown:?}");
+        assert_eq!(shown, vec![true, true, true], "all 3 Paragon sections must fit");
 
         let gameplay = paragon_gui::patch::find_instance(&patched, "OptControlledCharacterTactics_mc")
             .expect("Gameplay checkbox placed");
         let show_stats =
             paragon_gui::patch::find_instance(&patched, "OptShowStats_mc").expect("Debug Show stats checkbox placed");
-        assert_ne!(
+        assert_eq!(
             gameplay.sprite, show_stats.sprite,
-            "Gameplay (Left) and Debug (Right) should live in opposite Paragon columns"
+            "Gameplay and Debug should share the Paragon left column"
+        );
+        assert!(
+            show_stats.y > gameplay.y,
+            "Debug ({}) should sit below Gameplay ({})",
+            show_stats.y,
+            gameplay.y
+        );
+
+        let smaa = paragon_gui::patch::find_instance(&patched, "OptEnhancedSmaa_mc")
+            .expect("SMAA anti-aliasing toggle placed");
+        let lod_slider =
+            paragon_gui::patch::find_instance(&patched, "OptLodDistance_mc").expect("LOD distance slider placed");
+        let dof_slider =
+            paragon_gui::patch::find_instance(&patched, "OptEnhancedDof_mc").expect("Depth of field slider placed");
+        assert_ne!(
+            gameplay.sprite, smaa.sprite,
+            "Graphics should live in the opposite (right) Paragon column"
+        );
+        assert_eq!(smaa.sprite, lod_slider.sprite);
+        assert_eq!(smaa.sprite, dof_slider.sprite);
+        assert!(
+            lod_slider.y > smaa.y && dof_slider.y > lod_slider.y,
+            "Graphics sliders should stack cleanly beneath the SMAA toggle"
         );
     }
 }

@@ -28,7 +28,8 @@ impl Plugin for ModsHostPlugin {
                 (
                     gameplay_options::register_options,
                     crate::ui::stats_overlay::register_options,
-                ),
+                )
+                    .chain(),
             )
             .add_systems(
                 PreUpdate,
