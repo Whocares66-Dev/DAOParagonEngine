@@ -15,9 +15,11 @@ const TAG_END: u16 = 0;
 const TAG_SHOW_FRAME: u16 = 1;
 const TAG_DO_ACTION: u16 = 12;
 const TAG_PLACE_OBJECT2: u16 = 26;
+const TAG_REMOVE_OBJECT2: u16 = 28;
 const TAG_DEFINE_SPRITE: u16 = 39;
 const TAG_EXPORT_ASSETS: u16 = 56;
 const TAG_DO_INIT_ACTION: u16 = 59;
+const TAG_PLACE_OBJECT3: u16 = 70;
 
 const OP_POP: u8 = 0x17;
 const OP_CALL_FUNCTION: u8 = 0x3D;
@@ -398,6 +400,115 @@ pub fn remove_placed(movie: &[u8], sprite: u16, depth: u16) -> Option<Vec<u8>> {
         at = next;
     }
     None
+}
+
+/// Removes every main-timeline placement of `instance_name` along with any subsequent property updates (`PlaceObject2`
+/// / `PlaceObject3` without a new character) and matching `RemoveObject2` at that depth.
+///
+/// Returns `None` if `movie` is invalid or `instance_name` is not placed on the main timeline.
+pub fn remove_timeline_instance(movie: &[u8], instance_name: &str) -> Option<Vec<u8>> {
+    if instance_name.is_empty() {
+        return None;
+    }
+    let mut reader = Reader::new(movie);
+    let first = first_tag(&mut reader)?;
+    let header_len = reader.u32(4);
+    if !reader.good || (header_len as usize) > movie.len() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(movie.len());
+    out.extend_from_slice(&movie[..first]);
+
+    let mut tracked_depths: Vec<u16> = Vec::new();
+    let mut removed_any = false;
+    let mut at = first;
+    while at < movie.len() {
+        let tag = read_tag(&mut reader, at);
+        if !reader.good || tag.length > movie.len().saturating_sub(tag.body) {
+            return None;
+        }
+        let next = tag.body + tag.length;
+        if tag.code == TAG_END {
+            out.extend_from_slice(&movie[at..]);
+            break;
+        }
+        let mut drop_tag = false;
+        match tag.code {
+            TAG_PLACE_OBJECT2 if tag.length >= 3 => {
+                let placed = read_placed(&mut reader, tag);
+                if reader.good {
+                    drop_tag = handle_timeline_place(
+                        placed.depth,
+                        placed.character.is_some(),
+                        placed.name,
+                        instance_name,
+                        &mut tracked_depths,
+                    );
+                } else {
+                    reader.good = true;
+                }
+            }
+            TAG_PLACE_OBJECT3 if tag.length >= 4 => {
+                let placed = read_placed3(&mut reader, tag);
+                if reader.good {
+                    drop_tag = handle_timeline_place(
+                        placed.depth,
+                        placed.character.is_some(),
+                        placed.name,
+                        instance_name,
+                        &mut tracked_depths,
+                    );
+                } else {
+                    reader.good = true;
+                }
+            }
+            TAG_REMOVE_OBJECT2 if tag.length >= 2 => {
+                let depth = reader.u16(tag.body);
+                if let Some(pos) = tracked_depths.iter().position(|&d| d == depth) {
+                    tracked_depths.swap_remove(pos);
+                    drop_tag = true;
+                }
+            }
+            _ => {}
+        }
+        if drop_tag {
+            removed_any = true;
+        } else {
+            out.extend_from_slice(&movie[at..next]);
+        }
+        at = next;
+    }
+    if !removed_any {
+        return None;
+    }
+    let removed = u32::try_from(movie.len() - out.len()).ok()?;
+    let new_len = header_len.checked_sub(removed)?;
+    out[4..8].copy_from_slice(&new_len.to_le_bytes());
+    Some(out)
+}
+
+fn handle_timeline_place(
+    depth: u16,
+    has_character: bool,
+    name: &str,
+    target: &str,
+    tracked_depths: &mut Vec<u16>,
+) -> bool {
+    if has_character && name == target {
+        if !tracked_depths.contains(&depth) {
+            tracked_depths.push(depth);
+        }
+        true
+    } else if let Some(pos) = tracked_depths.iter().position(|&d| d == depth) {
+        if has_character {
+            tracked_depths.swap_remove(pos);
+            false
+        } else {
+            true
+        }
+    } else {
+        false
+    }
 }
 
 /// Moves the first main-timeline `PlaceObject2` of `character` in place to `(x, y)` pixels.
@@ -970,10 +1081,7 @@ struct Placed<'a> {
     name: &'a str,
 }
 
-fn read_placed<'a>(bytes: &mut Reader<'a>, tag: Tag) -> Placed<'a> {
-    let flags = bytes.u8(tag.body);
-    let depth = bytes.u16(tag.body + 1);
-    let mut at = tag.body + 3;
+fn read_placed_fields<'a>(bytes: &mut Reader<'a>, flags: u8, depth: u16, mut at: usize, end: usize) -> Placed<'a> {
     let character = if (flags & 0x02) != 0 {
         let id = bytes.u16(at);
         at += 2;
@@ -1027,7 +1135,7 @@ fn read_placed<'a>(bytes: &mut Reader<'a>, tag: Tag) -> Placed<'a> {
         at += 2;
     }
     let name = if (flags & 0x20) != 0 {
-        bytes.text(&mut at, tag.body + tag.length)
+        bytes.text(&mut at, end)
     } else {
         ""
     };
@@ -1039,6 +1147,24 @@ fn read_placed<'a>(bytes: &mut Reader<'a>, tag: Tag) -> Placed<'a> {
         place,
         name,
     }
+}
+
+fn read_placed<'a>(bytes: &mut Reader<'a>, tag: Tag) -> Placed<'a> {
+    let flags = bytes.u8(tag.body);
+    let depth = bytes.u16(tag.body + 1);
+    read_placed_fields(bytes, flags, depth, tag.body + 3, tag.body + tag.length)
+}
+
+fn read_placed3<'a>(bytes: &mut Reader<'a>, tag: Tag) -> Placed<'a> {
+    let flags = bytes.u8(tag.body);
+    let flags2 = bytes.u8(tag.body + 1);
+    let depth = bytes.u16(tag.body + 2);
+    let mut at = tag.body + 4;
+    let end = tag.body + tag.length;
+    if (flags2 & 0x08) != 0 || ((flags2 & 0x10) != 0 && (flags & 0x02) != 0) {
+        let _ = bytes.text(&mut at, end);
+    }
+    read_placed_fields(bytes, flags, depth, at, end)
 }
 
 struct BitWriter<'a> {
@@ -1195,4 +1321,274 @@ fn append_cstr(out: &mut Vec<u8>, text: &str) {
         out.push(byte);
     }
     out.push(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn swf_tag(code: u16, body: &[u8]) -> Vec<u8> {
+        let mut tag = Vec::with_capacity(6 + body.len());
+        if body.len() < 0x3F {
+            tag.extend_from_slice(&((code << 6) | body.len() as u16).to_le_bytes());
+        } else {
+            tag.extend_from_slice(&((code << 6) | 0x3F).to_le_bytes());
+            tag.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        }
+        tag.extend_from_slice(body);
+        tag
+    }
+
+    fn build_swf(tags: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = b"FWS\x08\0\0\0\0".to_vec();
+        // Minimal RECT (nbits = 0 -> 1 byte), frame rate (2 bytes), frame count (2 bytes).
+        out.extend_from_slice(&[0x00, 0x00, 0x3C, 0x01, 0x00]);
+        for tag in tags {
+            out.extend_from_slice(tag);
+        }
+        out.extend_from_slice(&swf_tag(TAG_END, &[]));
+        let len = out.len() as u32;
+        out[4..8].copy_from_slice(&len.to_le_bytes());
+        out
+    }
+
+    fn show_frame_tag() -> Vec<u8> {
+        swf_tag(TAG_SHOW_FRAME, &[])
+    }
+
+    fn remove_object2_tag(depth: u16) -> Vec<u8> {
+        swf_tag(TAG_REMOVE_OBJECT2, &depth.to_le_bytes())
+    }
+
+    fn place_update_alpha_tag(depth: u16, alpha_mult: i32) -> Vec<u8> {
+        let mut body = Vec::new();
+        // flags: Move (0x01) | HasColorTransform (0x08), no HasCharacter (0x02).
+        body.push(0x09);
+        body.extend_from_slice(&depth.to_le_bytes());
+        let mut bits = BitWriter::new(&mut body);
+        bits.put(0, 1); // has_add = false
+        bits.put(1, 1); // has_mult = true
+        bits.put(9, 4); // nbits = 9 (fits 0..=255 signed)
+        bits.put(256, 9);
+        bits.put(256, 9);
+        bits.put(256, 9);
+        bits.put(alpha_mult as u32, 9);
+        swf_tag(TAG_PLACE_OBJECT2, &body)
+    }
+
+    fn place_object3_tag(depth: u16, character: u16, name: &str, class_name: Option<&str>) -> Vec<u8> {
+        let mut body = Vec::new();
+        let flags1 = 0x02 | if name.is_empty() { 0x00 } else { 0x20 };
+        let flags2 = if class_name.is_some() { 0x08 } else { 0x00 };
+        body.push(flags1);
+        body.push(flags2);
+        body.extend_from_slice(&depth.to_le_bytes());
+        if let Some(cls) = class_name {
+            append_cstr(&mut body, cls);
+        }
+        body.extend_from_slice(&character.to_le_bytes());
+        if !name.is_empty() {
+            append_cstr(&mut body, name);
+        }
+        swf_tag(TAG_PLACE_OBJECT3, &body)
+    }
+
+    fn timeline_tags(movie: &[u8]) -> Vec<(u16, Option<u16>, Option<u16>, String)> {
+        let mut reader = Reader::new(movie);
+        let mut at = first_tag(&mut reader).expect("valid SWF");
+        let mut out = Vec::new();
+        while at < movie.len() {
+            let tag = read_tag(&mut reader, at);
+            assert!(reader.good);
+            if tag.code == TAG_END {
+                break;
+            }
+            match tag.code {
+                TAG_PLACE_OBJECT2 => {
+                    let p = read_placed(&mut reader, tag);
+                    assert!(reader.good);
+                    out.push((tag.code, Some(p.depth), p.character, p.name.to_owned()));
+                }
+                TAG_PLACE_OBJECT3 => {
+                    let p = read_placed3(&mut reader, tag);
+                    assert!(reader.good);
+                    out.push((tag.code, Some(p.depth), p.character, p.name.to_owned()));
+                }
+                TAG_REMOVE_OBJECT2 => {
+                    let depth = reader.u16(tag.body);
+                    out.push((tag.code, Some(depth), None, String::new()));
+                }
+                _ => out.push((tag.code, None, None, String::new())),
+            }
+            at = tag.body + tag.length;
+        }
+        out
+    }
+
+    #[test]
+    fn remove_timeline_instance_strips_multi_frame_tween_and_remove_tag() {
+        // Mirrors chargen.gfx: frame 1 places blackbackground_mc, a later frame places Black_mc at depth 6,
+        // fades it across several frames with PlaceObject2 updates, removes it, and keeps unrelated depths intact.
+        let mut tags = vec![
+            place_tag(&Placement {
+                name: "blackbackground_mc".to_owned(),
+                character: 700,
+                depth: 1,
+                x: 0,
+                y: 0,
+            }),
+            show_frame_tag(),
+            place_tag(&Placement {
+                name: "Black_mc".to_owned(),
+                character: 699,
+                depth: 6,
+                x: 0,
+                y: 0,
+            }),
+            place_tag(&Placement {
+                name: "panel_mc".to_owned(),
+                character: 500,
+                depth: 2,
+                x: 100,
+                y: 50,
+            }),
+            show_frame_tag(),
+        ];
+        for step in 1..=9 {
+            tags.push(place_update_alpha_tag(6, 256 - step * 25));
+            tags.push(place_update_alpha_tag(2, 256));
+            tags.push(show_frame_tag());
+        }
+        tags.push(remove_object2_tag(6));
+        tags.push(remove_object2_tag(2));
+        tags.push(show_frame_tag());
+        tags.push(place_tag(&Placement {
+            name: "after_mc".to_owned(),
+            character: 701,
+            depth: 6,
+            x: 10,
+            y: 20,
+        }));
+        tags.push(show_frame_tag());
+
+        let swf = build_swf(&tags);
+        let patched = remove_timeline_instance(&swf, "Black_mc").expect("Black_mc removed");
+        assert_eq!(
+            u32::from_le_bytes(patched[4..8].try_into().unwrap()) as usize,
+            patched.len(),
+            "SWF header file_length matches patched byte length"
+        );
+        assert!(
+            remove_timeline_instance(&patched, "Black_mc").is_none(),
+            "second pass finds nothing to remove"
+        );
+
+        let kept = timeline_tags(&patched);
+        assert!(!kept.iter().any(|(_, _, _, name)| name == "Black_mc"));
+        assert!(kept.iter().any(|(code, depth, ch, name)| *code == TAG_PLACE_OBJECT2
+            && *depth == Some(1)
+            && *ch == Some(700)
+            && name == "blackbackground_mc"));
+        assert_eq!(
+            kept.iter()
+                .filter(|(code, depth, ch, _)| *code == TAG_PLACE_OBJECT2 && *depth == Some(6) && ch.is_none())
+                .count(),
+            0,
+            "all tween updates at depth 6 removed"
+        );
+        assert_eq!(
+            kept.iter()
+                .filter(|(code, depth, ch, _)| *code == TAG_PLACE_OBJECT2 && *depth == Some(2) && ch.is_none())
+                .count(),
+            9,
+            "unrelated depth 2 updates kept"
+        );
+        assert!(
+            !kept
+                .iter()
+                .any(|(code, depth, _, _)| *code == TAG_REMOVE_OBJECT2 && *depth == Some(6)),
+            "matching RemoveObject2(6) removed"
+        );
+        assert!(
+            kept.iter()
+                .any(|(code, depth, _, _)| *code == TAG_REMOVE_OBJECT2 && *depth == Some(2)),
+            "unrelated RemoveObject2(2) kept"
+        );
+        assert!(
+            kept.iter().any(|(code, depth, ch, name)| *code == TAG_PLACE_OBJECT2
+                && *depth == Some(6)
+                && *ch == Some(701)
+                && name == "after_mc"),
+            "subsequent character at depth 6 kept after RemoveObject2 ended tracking"
+        );
+    }
+
+    #[test]
+    fn remove_timeline_instance_stops_tracking_when_depth_replaced_by_new_character() {
+        let swf = build_swf(&[
+            place_tag(&Placement {
+                name: "Black_mc".to_owned(),
+                character: 699,
+                depth: 6,
+                x: 0,
+                y: 0,
+            }),
+            show_frame_tag(),
+            place_update_alpha_tag(6, 128),
+            show_frame_tag(),
+            place_tag(&Placement {
+                name: "Other_mc".to_owned(),
+                character: 702,
+                depth: 6,
+                x: 0,
+                y: 0,
+            }),
+            show_frame_tag(),
+            place_update_alpha_tag(6, 200),
+            show_frame_tag(),
+            remove_object2_tag(6),
+            show_frame_tag(),
+        ]);
+        let patched = remove_timeline_instance(&swf, "Black_mc").expect("Black_mc removed");
+        let kept = timeline_tags(&patched);
+        assert!(kept.iter().any(|(code, depth, ch, name)| *code == TAG_PLACE_OBJECT2
+            && *depth == Some(6)
+            && *ch == Some(702)
+            && name == "Other_mc"));
+        assert_eq!(
+            kept.iter()
+                .filter(|(code, depth, ch, _)| *code == TAG_PLACE_OBJECT2 && *depth == Some(6) && ch.is_none())
+                .count(),
+            1,
+            "update after replacement character is kept"
+        );
+        assert_eq!(
+            kept.iter()
+                .filter(|(code, depth, _, _)| *code == TAG_REMOVE_OBJECT2 && *depth == Some(6))
+                .count(),
+            1,
+            "RemoveObject2 belonging to replacement character is kept"
+        );
+    }
+
+    #[test]
+    fn remove_timeline_instance_handles_place_object3_and_invalid_inputs() {
+        let swf = build_swf(&[
+            place_object3_tag(6, 699, "Black_mc", Some("BlackClass")),
+            show_frame_tag(),
+            place_update_alpha_tag(6, 64),
+            show_frame_tag(),
+            remove_object2_tag(6),
+            show_frame_tag(),
+        ]);
+        let patched = remove_timeline_instance(&swf, "Black_mc").expect("PlaceObject3 removed");
+        let kept = timeline_tags(&patched);
+        assert_eq!(kept.len(), 3, "only the three ShowFrame tags remain");
+        assert!(kept.iter().all(|(code, _, _, _)| *code == TAG_SHOW_FRAME));
+
+        assert!(remove_timeline_instance(&swf, "Missing_mc").is_none());
+        assert!(remove_timeline_instance(&swf, "").is_none());
+        assert!(remove_timeline_instance(b"NOT_SWF", "Black_mc").is_none());
+        assert!(remove_timeline_instance(&swf[..swf.len() - 4], "Black_mc").is_none());
+    }
 }

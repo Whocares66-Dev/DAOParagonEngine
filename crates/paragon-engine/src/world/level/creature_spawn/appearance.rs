@@ -137,7 +137,15 @@ pub(super) fn load_appearance(
     if let Some(parts) = parts {
         match parts {
             Ok(parts) => {
-                info!("{file}: {parts:?}");
+                debug!(
+                    "{file}: appearance={:?}, gender={}, skeleton={:?}, pieces={}, weapons={}, head_parts={}",
+                    parts.appearance,
+                    parts.gender,
+                    parts.skeleton.as_deref(),
+                    parts.pieces.len(),
+                    parts.weapons.len(),
+                    parts.head.as_ref().map_or(0, |head| head.parts.len()),
+                );
                 for (mut model, tint, slot) in parts.tints {
                     if let Ok(read) = install.read(&tint).and_then(|b| convert::tint(&b)) {
                         model.make_ascii_lowercase();

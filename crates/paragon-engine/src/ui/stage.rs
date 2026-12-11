@@ -104,6 +104,16 @@ impl std::ops::DerefMut for Stage {
 }
 
 impl Stage {
+    /// Whether the character creation stage is currently open.
+    pub fn is_open(&self) -> bool {
+        self.was_open
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_open(&mut self, open: bool) {
+        self.was_open = open;
+    }
+
     /// A screen with a paperdoll shows: the screen's `OnShow` makes its paperdoll anew (0x007BFE10, from creation's
     /// 0x007354D0, the inventory's 0x00731280 and the record's 0x0073C1D0; one is up at a time), its first twitch's
     /// wait drawn from `rand`.

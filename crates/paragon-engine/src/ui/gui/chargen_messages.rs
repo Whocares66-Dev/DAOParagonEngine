@@ -27,14 +27,16 @@ pub(crate) struct CharGenState {
     /// whose whole part is its place in the race and gender's `heads` (0x0080AC50), and its file.
     preset_at: f32,
     preset: Vec<u8>,
-    /// What the editor's reset and the preset's load add to it (appearance::loaded_edits), made as the preset is
+    /// What the editor's reset and the preset's load add to it (`appearance::load_preset`), made as the preset is
     /// loaded.
     loaded: Vec<paragon_core::gui::panels::appearance::Edit>,
-    /// What the head was last made from (the preset and the sliders moved), so that it is made again only on a change.
-    head_made: Option<(f32, Vec<(u8, f32)>)>,
+    /// The `(looks, preset_at)` that `tree.appearance.sliders` was built for, so no-op reloads can skip rebuilding.
+    sliders_for: Option<(appearance::Looks, f32)>,
+    /// What the head was last made from (the looks, preset, and moved sliders), so it is made again only on a change.
+    head_made: Option<(appearance::Looks, f32, Vec<(u8, f32)>)>,
     /// Last failed head composition key and error message, used only to avoid repeating identical warnings every frame
     /// while still allowing retries without recording the failed state in `head_made`.
-    last_head_error: Option<((f32, Vec<(u8, f32)>), String)>,
+    last_head_error: Option<((appearance::Looks, f32, Vec<(u8, f32)>), String)>,
     /// Creation's end has asked for the hero's pictures (`GUIPaperdoll::UpdateCharacterPortrait` 0x007B2AF0 at
     /// 0x007FCD02), or the review page's Save has (through `RefreshPaperdoll` 0x00719490 at 0x00737249), and they are
     /// not written yet: the portraits' studio, which has the paper creature's picture, writes them (portrait.rs's

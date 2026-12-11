@@ -53,7 +53,12 @@ impl MovieCache {
             let _phase = paragon_assets::profile::phase("gui to_swf");
             let mut at = self.atlases(index).fresh();
             let bytes = index.read(file).map_err(|e| e.to_string())?;
-            let (swf, report) = gfx::to_swf(&bytes, &mut |n| at.image(n))?;
+            let (mut swf, report) = gfx::to_swf(&bytes, &mut |n| at.image(n))?;
+            if file.eq_ignore_ascii_case("chargen.gfx")
+                && let Some(patched) = paragon_gui::patch::remove_timeline_instance(&swf, "Black_mc")
+            {
+                swf = patched;
+            }
             info!(
                 "gui: {file}: {} tags, {}/{} pictures from the atlases, {} missing",
                 report.tags,
@@ -869,5 +874,25 @@ mod tests {
         gui_fs_command_set_cursor(&mut tree, "quickbar", "");
         assert_eq!(tree.cursors["quickbar"], "");
         assert_eq!(tree.cursors.len(), 1);
+    }
+
+    /// Vanilla `chargen.gfx` places an unscaled 1024x768 `Black_mc` rectangle at depth 6 across `RaceGender` frames
+    /// that flashes across widescreen/scaled displays on `Previous`. `MovieCache::converted` strips `Black_mc` while
+    /// preserving the screen-scaled `blackbackground_mc`.
+    #[test]
+    fn chargen_gfx_strips_unscaled_black_mc() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let cache = MovieCache::default();
+        let swf = cache.converted(&install, "chargen.gfx").expect("chargen.gfx converted");
+        assert!(
+            paragon_gui::patch::remove_timeline_instance(&swf, "Black_mc").is_none(),
+            "Black_mc should already be stripped from converted chargen.gfx"
+        );
+        assert!(
+            paragon_gui::patch::remove_timeline_instance(&swf, "blackbackground_mc").is_some(),
+            "screen-scaled blackbackground_mc must remain intact"
+        );
     }
 }

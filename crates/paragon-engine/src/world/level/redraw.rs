@@ -251,6 +251,7 @@ pub fn redraw_hero(
     items: Query<(&Object, &ItemData)>,
     walked: Query<(Entity, Option<&Draws>, Option<&HeroDrawnFrom>), With<Player>>,
     hero_morphs: Option<Res<crate::creature::character::HeroMorphs>>,
+    stage: Option<Res<crate::ui::stage::Stage>>,
 ) {
     let Some(hero) = hero else { return };
     // A hero made again or a loaded hero under the same id can have a new object entity.
@@ -262,6 +263,11 @@ pub fn redraw_hero(
                 .entity(entity)
                 .queue(crate::scripting::objects::drawing_of(hero));
         }
+    }
+    // While character creation is open, the visible figure is `Paperdoll` on `char_stage`, not the off-camera
+    // `Player` entity. Skip rebuilding `Player` until the stage closes.
+    if stage.as_deref().is_some_and(crate::ui::stage::Stage::is_open) {
+        return;
     }
     let Some((entity, _, drawn)) = walked.iter().next() else {
         return;
@@ -539,5 +545,43 @@ mod hero_made_again_tests {
         assert_eq!(app.world().get::<Draws>(walked), Some(&Draws(new_entity)));
         assert_eq!(drawing_in(app.world(), new), Some(walked));
         assert_eq!(drawing_in(app.world(), old), None);
+    }
+
+    /// While `Stage::is_open()` (character creation is up), `redraw_hero` skips rebuilding the off-camera `Player`
+    /// figure and resumes once the stage closes.
+    #[test]
+    fn redraw_hero_skips_figure_rebuild_while_stage_is_open() {
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.init_resource::<crate::ui::stage::Stage>()
+            .add_systems(Update, redraw_hero);
+        let hero = app.world().resource::<ActiveHero>().0;
+        let hero_entity = app
+            .world()
+            .resource::<paragon_core::world::state::object_table::Objects>()
+            .entity(hero)
+            .expect("hero entity");
+        app.world_mut()
+            .get_mut::<paragon_core::world::state::object::model_state::ModelState>(hero_entity)
+            .unwrap()
+            .appearance = 15;
+        let walked = spawn_drawing(app.world_mut(), hero, (Player, super::HeroDrawnFrom(None)));
+        let figure_part = app.world_mut().spawn(ChildOf(walked)).id();
+
+        app.world_mut().resource_mut::<crate::ui::stage::Stage>().set_open(true);
+        app.update();
+        assert!(
+            app.world().get_entity(figure_part).is_ok(),
+            "off-camera Player figure must not be torn down while CharGen stage is open"
+        );
+
+        app.world_mut()
+            .resource_mut::<crate::ui::stage::Stage>()
+            .set_open(false);
+        app.update();
+        assert!(
+            app.world().get_entity(figure_part).is_err(),
+            "Player figure rebuild must resume once CharGen stage closes"
+        );
     }
 }

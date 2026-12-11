@@ -174,19 +174,23 @@ pub(super) fn ask(
     members.clear();
     let (paper_up, moves) = {
         let tree = tree.lock();
-        // The bar's members and summons, then the camp's pool and the party picker's followers.
-        let pool = tree.pool_members.iter().filter(|_| tree.in_camp);
-        members.extend(
-            tree.members
-                .iter()
-                .chain(tree.summons.iter().flatten())
-                .chain(pool)
-                .map(|m| m.id),
-        );
-        if let Some(picker) = &tree.picker {
-            members.extend(picker.names.keys().copied());
+        let in_chargen = tree.front_end == 1;
+        // During character creation (`front_end == 1`), `portraits.gfx` is never shown — only `PAPERDOLL` renders.
+        if !in_chargen {
+            // The bar's members and summons, then the camp's pool and the party picker's followers.
+            let pool = tree.pool_members.iter().filter(|_| tree.in_camp);
+            members.extend(
+                tree.members
+                    .iter()
+                    .chain(tree.summons.iter().flatten())
+                    .chain(pool)
+                    .map(|m| m.id),
+            );
+            if let Some(picker) = &tree.picker {
+                members.extend(picker.names.keys().copied());
+            }
         }
-        let paper_up = paper.iter().next().is_some() && tree.front_end == 1;
+        let paper_up = paper.iter().next().is_some() && in_chargen;
         (
             paper_up,
             if paper_up {
@@ -241,6 +245,9 @@ pub(super) fn ask(
         // A static portrait needs no render.
         if let Some(name) = override_of(&install.0, appearance) {
             names.0.insert(id, name.to_ascii_lowercase());
+            studio.queue.retain(|&q| q != id);
+        } else if studio.queue.contains(&id) {
+            continue;
         } else if names.0.contains_key(&id) {
             studio.queue.push(id);
         } else {
@@ -691,5 +698,91 @@ mod tests {
         assert!(!should_rerender_portrait(in_dialog, back_from_dialog));
         assert!(should_rerender_portrait(back_from_dialog, equipped_new_gear));
         assert!(!should_rerender_portrait(normal, normal));
+    }
+
+    fn ask_test_app(tag: &str) -> (App, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("paragon_portrait_ask_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = paragon_assets::Index::build(&dir, None, None).expect("empty index");
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.add_message::<PortraitRender>()
+            .insert_resource(Install(std::sync::Arc::new(install)))
+            .insert_resource(crate::ui::gui::SharedTree::default())
+            .init_resource::<Studio>()
+            .init_resource::<PortraitNames>()
+            .add_systems(Update, ask);
+        (app, dir)
+    }
+
+    #[test]
+    fn ask_skips_party_members_during_chargen_and_resumes_after() {
+        let (mut app, dir) = ask_test_app("chargen_skip");
+        let hero_id = app.world().resource::<ActiveHero>().0;
+        {
+            let tree = app.world().resource::<crate::ui::gui::SharedTree>().clone();
+            let mut tree = tree.lock();
+            tree.front_end = 1;
+            tree.members.push(paragon_core::gui::tree::Member {
+                id: hero_id,
+                ..Default::default()
+            });
+        }
+        app.world_mut().spawn(Paperdoll {
+            look: None,
+            appearance: 1,
+            gender: 1,
+            at: Vec3::ZERO,
+            turn: Quat::IDENTITY,
+            drawn: true,
+        });
+
+        app.update();
+        assert_eq!(
+            app.world().resource::<Studio>().queue,
+            vec![PAPERDOLL],
+            "only PAPERDOLL should be queued while front_end == 1"
+        );
+
+        // Leaving character creation resumes queuing party members.
+        app.world().resource::<crate::ui::gui::SharedTree>().lock().front_end = 0;
+        app.update();
+        assert!(
+            app.world().resource::<Studio>().queue.contains(&hero_id),
+            "party member should be queued once front_end leaves 1"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ask_deduplicates_queued_portrait_requests() {
+        let (mut app, dir) = ask_test_app("dedup");
+        let hero_id = app.world().resource::<ActiveHero>().0;
+        {
+            let tree = app.world().resource::<crate::ui::gui::SharedTree>().clone();
+            let mut tree = tree.lock();
+            tree.front_end = 0;
+            tree.members.push(paragon_core::gui::tree::Member {
+                id: hero_id,
+                ..Default::default()
+            });
+        }
+
+        // First frame queues hero_id once.
+        app.update();
+        assert_eq!(app.world().resource::<Studio>().queue, vec![hero_id]);
+
+        // Adjacent frame invalidation while hero_id is still queued must NOT push a duplicate.
+        app.world_mut().write_message(PortraitRender { creature: hero_id });
+        app.update();
+        assert_eq!(
+            app.world().resource::<Studio>().queue,
+            vec![hero_id],
+            "studio.queue must not accumulate duplicate entries for the same creature"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

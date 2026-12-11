@@ -9,7 +9,7 @@ use paragon_core::gui::tree::{Member, Tree};
 /// left them. The select handlers keep none of the choices (0x00736760 to 0x00736C80 only raise the events, whose
 /// scripts set them on the creature), so they are read off the creature: the world's hero where a handler has just run
 /// its events, the tree's `CharGenCreature` (read from the hero each frame) in the frame's own pass.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Looks {
     pub(super) race: i32,
     /// The appearance's gender, 2 female and any other 1 (the race and gender's row, `race_gender`).
@@ -50,6 +50,21 @@ impl Looks {
     }
 }
 
+fn reset_portrait_sliders(
+    sliders: &mut [paragon_core::gui::panels::appearance::Slider],
+    install: &paragon_assets::Index,
+) {
+    // The portrait sliders read the paper creature's portrait record, which the appearance scene's start filled from
+    // the Default row (0x00739D20, getters 0x007FE900 to 0x007FE9C0).
+    let pose = crate::ui::portrait::paper_default(install);
+    for s in sliders {
+        if let Some(v) = pose.slider_value(s.id) {
+            s.value = v;
+            s.stored = v;
+        }
+    }
+}
+
 /// The appearance page's groups and sliders made again for the race and gender chosen (GUIPaperdoll builds them for the
 /// hero's, 0x0080ADA0), their first values read back from the head preset at `state.preset_at` (0x0080AC50,
 /// gui_appearance.rs). The movie's values written for the old ones are let go.
@@ -83,15 +98,8 @@ pub(super) fn appearance_sliders(
         .and_then(|name| install.read(&name.to_ascii_lowercase()).ok())
         .filter(|file| paragon_core::gui::panels::appearance::load_head_preset_by_name(Some(file)).is_some())
         .unwrap_or_default();
-    state.loaded = crate::ui::appearance::loaded_edits(install, &state.preset, race, gender, background, config);
-    let mut loaded = paragon_assets::HeadPreset::parse(&state.preset).ok();
-    if let Some(p) = loaded.as_mut() {
-        for edit in &state.loaded {
-            crate::ui::appearance::apply_edit(edit, p);
-        }
-    }
-    let preset = loaded.as_ref().and_then(|p| p.compose(install).ok());
-    let models = loaded.as_mut().map_or_default(paragon_assets::HeadPreset::models);
+    let loaded = crate::ui::appearance::load_preset(install, &state.preset, race, gender, background, config);
+    state.loaded = loaded.edits;
     let name = |id: u32| talks.string(id).unwrap_or_default();
     tree.appearance = paragon_core::gui::panels::appearance::AppearanceView {
         groups: paragon_core::gui::panels::appearance::groups(&name),
@@ -100,24 +108,17 @@ pub(super) fn appearance_sliders(
             race,
             gender,
             background,
-            preset.as_ref().map(crate::ui::appearance::preset_head).as_ref(),
-            &models,
+            loaded.morph.as_ref().map(crate::ui::appearance::preset_head).as_ref(),
+            &loaded.models,
             state.preset_at,
             &name,
         ),
         beard: false,
     };
-    // The portrait sliders read the paper creature's portrait record, which the appearance scene's start filled from
-    // the Default row (0x00739D20, getters 0x007FE900 to 0x007FE9C0).
-    let pose = crate::ui::portrait::paper_default(install);
-    for s in &mut tree.appearance.sliders {
-        if let Some(v) = pose.slider_value(s.id) {
-            s.value = v;
-            s.stored = v;
-        }
-    }
+    reset_portrait_sliders(&mut tree.appearance.sliders, install);
     tree.written
         .retain(|path, _| !path.starts_with("GUICharGen.AppearanceSliders."));
+    state.sliders_for = Some((looks, state.preset_at));
     state.head_made = None;
     state.last_head_error = None;
 }
@@ -177,8 +178,8 @@ fn make_appearance_head_with(
         appearance_sliders(state, looks, t, install, talks);
         now = moved(t);
     }
-    let key = (state.preset_at, now);
-    if state.head_made.as_ref() == Some(&key) {
+    let key = (looks, state.preset_at, now);
+    if state.head_made.as_ref() == Some(&key) && morphs.made_head().is_some() {
         return;
     }
     let Some(config) = &state.morph_config else { return };
@@ -195,7 +196,7 @@ fn make_appearance_head_with(
         preset: &state.preset,
         loaded: &state.loaded,
         sliders: &t.appearance.sliders,
-        moved: &key.1,
+        moved: &key.2,
     };
     let beard = crate::ui::appearance::head_bearded(&head);
     let morph = match compose_head(install, &head) {
@@ -213,6 +214,10 @@ fn make_appearance_head_with(
         }
     };
     morphs.make_head(Some(morph));
+    if t.appearance.beard && !beard {
+        // Turning a beard off leaves previously beard-zeroed sliders at 0 instead of preset defaults.
+        state.sliders_for = None;
+    }
     t.appearance.beard = beard;
     // A beard sets the mouth's, the cheeks', the chin's and the jaw's sliders to 0 in the editor (0x00809980's
     // setters), which the movie is shown (seen in the game: they stay 0 when the beard is taken off again). The build's
@@ -228,7 +233,7 @@ fn make_appearance_head_with(
         rg,
         beard,
     );
-    state.head_made = Some((key.0, left));
+    state.head_made = Some((looks, key.1, left));
 }
 
 pub(super) fn appearance_message(
@@ -252,19 +257,40 @@ pub(super) fn appearance_message(
         "GUICharGen.CharGenStartAppearanceScene" => {
             use paragon_core::game_modes::chargen::gui_char_gen::AppearanceSceneStep;
             let word = |at: usize| tokens.get(at).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
-            let mut begun_over = false;
-            for step in
+            let steps =
                 paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_start_appearance_scene_message(
                     word(0),
                     word(1),
-                )
-            {
+                );
+            let looks = Looks::of_hero(world);
+            let will_begin_over = steps.contains(&AppearanceSceneStep::BeginOver);
+            let target_preset = if will_begin_over { 0.0 } else { state.preset_at };
+            let target_moved = if will_begin_over {
+                Vec::new()
+            } else {
+                paragon_core::gui::panels::appearance::moved(&tree.appearance.sliders, &tree.written)
+            };
+            let has_head = world
+                .ecs()
+                .get_resource::<crate::creature::character::HeroMorphs>()
+                .is_some_and(|m| m.made_head().is_some());
+            let keep_existing = has_head
+                && !tree.appearance.sliders.is_empty()
+                && state.sliders_for == Some((looks, target_preset))
+                && state
+                    .head_made
+                    .as_ref()
+                    .is_some_and(|(l, p, m)| *l == looks && *p == target_preset && *m == target_moved);
+            let mut begun_over = false;
+            for step in steps {
                 match step {
                     AppearanceSceneStep::ResetHead => {
-                        world
-                            .ecs_mut()
-                            .get_resource_or_init::<crate::creature::character::HeroMorphs>()
-                            .reset_head();
+                        if !keep_existing {
+                            world
+                                .ecs_mut()
+                                .get_resource_or_init::<crate::creature::character::HeroMorphs>()
+                                .reset_head();
+                        }
                         // `ResetHead`'s `SetMorphName("")` (0x0074BAC5) on the paperdoll's hero's appearance (+0x58,
                         // +0x7B0).
                         let hero = world.hero();
@@ -285,20 +311,28 @@ pub(super) fn appearance_message(
                         begun_over = true;
                     }
                     AppearanceSceneStep::MakeSliders => {
-                        // Not begun over, the editor and the portrait record stay as the page left them: the values the
-                        // movie moved the sliders to are kept, read back as the sliders are made again, and the head is
-                        // made from them again.
-                        let kept: Vec<(String, String)> = if begun_over {
-                            Vec::new()
+                        if keep_existing {
+                            if begun_over {
+                                tree.written
+                                    .retain(|path, _| !path.starts_with("GUICharGen.AppearanceSliders."));
+                                reset_portrait_sliders(&mut tree.appearance.sliders, install);
+                            }
                         } else {
-                            tree.written
-                                .iter()
-                                .filter(|(path, _)| path.starts_with("GUICharGen.AppearanceSliders."))
-                                .map(|(p, v)| (p.clone(), v.clone()))
-                                .collect()
-                        };
-                        appearance_sliders(state, Looks::of_hero(world), tree, install, talks);
-                        tree.written.extend(kept);
+                            // Not begun over, the editor and the portrait record stay as the page left them: the values
+                            // the movie moved the sliders to are kept, read back as the sliders are made again, and the
+                            // head is made from them again.
+                            let kept: Vec<(String, String)> = if begun_over {
+                                Vec::new()
+                            } else {
+                                tree.written
+                                    .iter()
+                                    .filter(|(path, _)| path.starts_with("GUICharGen.AppearanceSliders."))
+                                    .map(|(p, v)| (p.clone(), v.clone()))
+                                    .collect()
+                            };
+                            appearance_sliders(state, looks, tree, install, talks);
+                            tree.written.extend(kept);
+                        }
                     }
                 }
             }
@@ -407,7 +441,7 @@ mod tests {
             fake_compose,
         );
         let first_head = morphs.made_head().expect("initial head composed");
-        assert_eq!(state.head_made, Some((0.0, Vec::new())));
+        assert_eq!(state.head_made, Some((looks, 0.0, Vec::new())));
 
         // 2. Move a slider while the preset data is unreadable: compose fails, keeps previous head, and does NOT
         //    record the new slider key in `head_made`.
@@ -424,7 +458,7 @@ mod tests {
             fake_compose,
         );
         assert_eq!(morphs.made_head().as_deref(), Some(first_head.as_str()));
-        assert_eq!(state.head_made, Some((0.0, Vec::new())));
+        assert_eq!(state.head_made, Some((looks, 0.0, Vec::new())));
 
         // 3. Preset becomes readable again: retrying WITHOUT moving any slider succeeds and updates the head.
         state.preset = empty_mop_preset();
@@ -439,13 +473,162 @@ mod tests {
         );
         let second_head = morphs.made_head().expect("retried head composed");
         assert_ne!(second_head, first_head);
-        assert_eq!(state.head_made, Some((0.0, vec![(0x05, 0.5)])));
+        assert_eq!(state.head_made, Some((looks, 0.0, vec![(0x05, 0.5)])));
         assert!(state.last_head_error.is_none());
 
         // 4. Also verify real `make_appearance_head` fails cleanly without recording `head_made` when `HEAD_FILE_BASE` is missing.
         state.head_made = None;
         make_appearance_head(&mut state, looks, &mut tree, &install, &talks, &mut morphs);
         assert_eq!(state.head_made, None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn start_appearance_scene_preserves_identical_head_and_rebuilds_on_change() {
+        let dir = std::env::temp_dir().join(format!("paragon_chargen_start_app_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = paragon_assets::Index::build(&dir, None, None).expect("empty index");
+        let talks = Talks::default();
+
+        let mut world = paragon_core::world::World::default();
+        let hero = paragon_core::game::party::player::create_hero(&mut world, |_, _| true).expect("hero");
+        world.creature_mut(hero).unwrap().identity.race = 3;
+        world.creature_mut(hero).unwrap().identity.gender = 1;
+        world.creature_mut(hero).unwrap().morph_name = "old_morph".to_owned();
+        let looks = Looks::of_hero(&world);
+
+        let mut tree = Tree {
+            front_end: 1,
+            ..Tree::default()
+        };
+        tree.appearance.sliders.push(Slider {
+            id: 0x05,
+            group: 1,
+            name: "Eye Size".to_owned(),
+            stored: 0.0,
+            value: 0.0,
+            min: -1.0,
+            max: 1.0,
+            integral: false,
+        });
+        tree.appearance.sliders.push(Slider {
+            id: 0x35, // Portrait zoom slider
+            group: 8,
+            name: "Zoom".to_owned(),
+            stored: 0.9,
+            value: 0.9,
+            min: 0.0,
+            max: 1.0,
+            integral: false,
+        });
+
+        let mut state = CharGenState {
+            morph_config: Some(paragon_assets::MorphConfig::load(b"<morph_config/>")),
+            preset: empty_mop_preset(),
+            sliders_for: Some((looks, 0.0)),
+            ..CharGenState::default()
+        };
+        let mut morphs = crate::creature::character::HeroMorphs::default();
+        morphs.embed_morph(b"saved".to_vec());
+        let compose_calls = std::cell::Cell::new(0usize);
+        let fake_compose = |install: &paragon_assets::Index, head: &crate::ui::appearance::HeadOf<'_>| {
+            compose_calls.set(compose_calls.get() + 1);
+            let morph = paragon_assets::Morph::compose(install, head.preset).map_err(|e| e.to_string())?;
+            Ok((morph, vec![1, 2, 3]))
+        };
+
+        make_appearance_head_with(
+            &mut state,
+            looks,
+            &mut tree,
+            &install,
+            &talks,
+            &mut morphs,
+            fake_compose,
+        );
+        assert_eq!(compose_calls.get(), 1);
+        let initial_head = morphs.made_head().expect("initial head");
+        assert_eq!(morphs.hero_morph_bytes(), b"saved");
+        world.ecs_mut().insert_resource(morphs);
+        // Record a stray slider write before BeginOver to verify BeginOver still clears it.
+        tree.written
+            .insert("GUICharGen.AppearanceSliders.1.Value".to_owned(), "0.8".to_owned());
+
+        // 1. No-op `CharGenStartAppearanceScene 1 0` (Next into Appearance with identical preset 0):
+        //    preserves `made_head` without recomposing, clears `morph_name`, clears embedded morph, clears slider
+        //    writes, and resets portrait slider.
+        assert!(appearance_message(
+            "GUICharGen.CharGenStartAppearanceScene",
+            &["1", "0"],
+            &mut state,
+            &mut tree,
+            &mut world,
+            &install,
+            &talks,
+        ));
+        let morphs_after = world.ecs().resource::<crate::creature::character::HeroMorphs>();
+        assert_eq!(
+            morphs_after.made_head().as_deref(),
+            Some(initial_head.as_str()),
+            "no-op StartAppearanceScene must keep the existing Head_Morph"
+        );
+        assert!(
+            morphs_after.hero_morph_bytes().is_empty(),
+            "ClearPlayerCharMorph must still run on the fast path"
+        );
+        assert_eq!(world.creature(hero).unwrap().morph_name, "");
+        assert!(
+            !tree
+                .written
+                .keys()
+                .any(|p| p.starts_with("GUICharGen.AppearanceSliders."))
+        );
+        let default_zoom = crate::ui::portrait::paper_default(&install)
+            .slider_value(0x35)
+            .expect("portrait zoom default");
+        assert!((tree.appearance.sliders[1].value - default_zoom).abs() < 1e-6);
+
+        // Running `make_appearance_head_with` afterward must also be a 0-compose no-op.
+        let mut morphs = world
+            .ecs_mut()
+            .remove_resource::<crate::creature::character::HeroMorphs>()
+            .unwrap();
+        make_appearance_head_with(
+            &mut state,
+            looks,
+            &mut tree,
+            &install,
+            &talks,
+            &mut morphs,
+            fake_compose,
+        );
+        assert_eq!(compose_calls.get(), 1, "no recompose after no-op StartAppearanceScene");
+        assert_eq!(morphs.made_head().as_deref(), Some(initial_head.as_str()));
+
+        // 2. When gender actually changes, `CharGenStartAppearanceScene 1 0` MUST reset and rebuild.
+        world.ecs_mut().insert_resource(morphs);
+        world.creature_mut(hero).unwrap().identity.gender = 2;
+        assert!(appearance_message(
+            "GUICharGen.CharGenStartAppearanceScene",
+            &["1", "0"],
+            &mut state,
+            &mut tree,
+            &mut world,
+            &install,
+            &talks,
+        ));
+        assert_eq!(
+            world
+                .ecs()
+                .resource::<crate::creature::character::HeroMorphs>()
+                .made_head(),
+            None,
+            "changed looks must reset head"
+        );
+        assert_eq!(state.head_made, None);
+        assert_eq!(state.sliders_for, Some((Looks::of_hero(&world), 0.0)));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

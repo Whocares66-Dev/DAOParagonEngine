@@ -82,7 +82,7 @@ pub(crate) struct HeadOf<'a> {
     pub(crate) gender: i32,
     pub(crate) background: i32,
     pub(crate) preset: &'a [u8],
-    /// What the preset's load adds to the recipe ([`loaded_edits`]).
+    /// What the preset's load adds to the recipe ([`load_preset`]).
     pub(crate) loaded: &'a [Edit],
     pub(crate) sliders: &'a [Slider],
     pub(crate) moved: &'a [(u8, f32)],
@@ -93,7 +93,7 @@ pub(crate) fn head_bearded(head: &HeadOf) -> bool {
     bearded(head.sliders, head.moved)
 }
 
-/// An edit of core's (the editor's reset and a preset's load, [`loaded_edits`]) made on a parsed preset.
+/// An edit of core's (the editor's reset and a preset's load, [`load_preset`]) made on a parsed preset.
 pub(crate) fn apply_edit(edit: &Edit, p: &mut HeadPreset) {
     match edit {
         Edit::Part(slot, name) => p.set_part(*slot, name),
@@ -103,20 +103,29 @@ pub(crate) fn apply_edit(edit: &Edit, p: &mut HeadPreset) {
     }
 }
 
+/// Result of loading a head preset: the reset/race edits applied on top of the file, the composed morph for reading
+/// slider defaults back, and the preset's blend-target weights.
+pub(crate) struct LoadedPreset {
+    pub(crate) edits: Vec<Edit>,
+    pub(crate) morph: Option<Morph>,
+    pub(crate) models: Vec<(String, f32)>,
+}
+
 /// What the editor's reset (core's [`reset_morph_editor`], 0x00808040) and the preset's load (`LoadHeadPresetFile`,
-/// 0x00809F50) leave in the recipe beyond the file: the reset's edits, read against what the file alone composes, then
-/// the load's race rule applied last: a Dalish elf and a dwarf commoner wear the first tattoo (`SetTattoo(1.0)`,
-/// 0x008039B0, core's [`set_tattoo`] from the reset's value with the reset's intensity).
-pub(crate) fn loaded_edits(
+/// 0x00809F50) leave in the recipe beyond the file: parses `preset` once, composes to compute the reset edits and race
+/// rule (a Dalish elf and a dwarf commoner wear the first tattoo, `SetTattoo(1.0)` 0x008039B0), and reuses the composed
+/// morph directly when no edits were added instead of composing a second time.
+pub(crate) fn load_preset(
     install: &Index,
     preset: &[u8],
     race: i32,
     gender: i32,
     background: i32,
     config: &MorphConfig,
-) -> Vec<Edit> {
+) -> LoadedPreset {
     let rg = race_gender(race, gender);
-    let made = HeadPreset::parse(preset).and_then(|p| p.compose(install)).ok();
+    let mut parsed = HeadPreset::parse(preset).ok();
+    let made = parsed.as_ref().and_then(|p| p.compose(install).ok());
     let file = made.as_ref().map(preset_head);
     let mut edits = reset_morph_editor(file.as_ref(), config.list("tattoo_colors", rg));
     let tattoos = tattoo_list(race, background, config.list("tattoos", rg));
@@ -128,7 +137,18 @@ pub(crate) fn loaded_edits(
             &tattoos,
         ));
     }
-    edits
+    let morph = if edits.is_empty() {
+        made
+    } else if let Some(p) = parsed.as_mut() {
+        for edit in &edits {
+            apply_edit(edit, p);
+        }
+        p.compose(install).ok()
+    } else {
+        None
+    };
+    let models = parsed.as_mut().map_or_default(HeadPreset::models);
+    LoadedPreset { edits, morph, models }
 }
 
 /// The .mor the made head is written over (core's morph::Write takes any of the game's: they share one set of

@@ -64,12 +64,42 @@ pub(super) fn select(
                 }
             }
             SelectStep::LoadHeadPreset => {
-                state.preset_at = 0.0;
-                let looks = Looks::of_hero(world);
-                appearance_sliders(state, looks, &mut shared.lock(), install, talks);
+                load_head_preset(state, world, &mut shared.lock(), install, talks);
             }
         }
     }
+}
+
+fn load_head_preset(
+    state: &mut CharGenState,
+    world: &paragon_core::world::World,
+    tree: &mut Tree,
+    install: &paragon_assets::Index,
+    talks: &Talks,
+) {
+    state.preset_at = 0.0;
+    let looks = Looks::of_hero(world);
+    let has_head = world
+        .ecs()
+        .get_resource::<crate::creature::character::HeroMorphs>()
+        .is_some_and(|m| m.made_head().is_some());
+    let no_slider_writes = !tree
+        .written
+        .keys()
+        .any(|path| path.starts_with("GUICharGen.AppearanceSliders."));
+    let same_head = state
+        .head_made
+        .as_ref()
+        .is_some_and(|(l, p, m)| *l == looks && *p == 0.0 && m.is_empty());
+    if has_head
+        && !tree.appearance.sliders.is_empty()
+        && no_slider_writes
+        && state.sliders_for == Some((looks, 0.0))
+        && same_head
+    {
+        return;
+    }
+    appearance_sliders(state, looks, tree, install, talks);
 }
 
 pub(super) fn event_message(
@@ -262,4 +292,92 @@ pub(super) fn event_message(
         _ => return false,
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::gui::panels::appearance::Slider;
+
+    #[test]
+    fn load_head_preset_skips_noop_and_rebuilds_on_slider_write_or_look_change() {
+        let dir = std::env::temp_dir().join(format!("paragon_chargen_load_preset_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = paragon_assets::Index::build(&dir, None, None).expect("empty index");
+        let talks = Talks::default();
+
+        let mut world = paragon_core::world::World::default();
+        let hero = paragon_core::game::party::player::create_hero(&mut world, |_, _| true).expect("hero");
+        world.creature_mut(hero).unwrap().identity.race = 3;
+        world.creature_mut(hero).unwrap().identity.gender = 1;
+        let looks = Looks::of_hero(&world);
+
+        let mut morphs = crate::creature::character::HeroMorphs::default();
+        morphs.make_head(Some((
+            paragon_assets::Morph {
+                parts: vec!["face".to_owned()],
+                tints: Vec::new(),
+                meshes: Vec::new(),
+                bones: Vec::new(),
+                parameters: Vec::new(),
+            },
+            vec![1, 2, 3],
+        )));
+        let head_name = morphs.made_head().expect("made head");
+        world.ecs_mut().insert_resource(morphs);
+
+        let mut tree = Tree {
+            front_end: 1,
+            ..Tree::default()
+        };
+        tree.appearance.sliders.push(Slider {
+            id: 0x05,
+            group: 1,
+            name: "Sentinel".to_owned(),
+            stored: 0.0,
+            value: 0.0,
+            min: -1.0,
+            max: 1.0,
+            integral: false,
+        });
+        let mut state = CharGenState {
+            morph_config: Some(paragon_assets::MorphConfig::load(b"<morph_config/>")),
+            sliders_for: Some((looks, 0.0)),
+            head_made: Some((looks, 0.0, Vec::new())),
+            ..CharGenState::default()
+        };
+
+        // 1. No-op LoadHeadPreset (e.g. Previous -> CharGenSelectGender 3 1 1 1): keeps sliders & head_made intact.
+        load_head_preset(&mut state, &world, &mut tree, &install, &talks);
+        assert_eq!(state.head_made, Some((looks, 0.0, Vec::new())));
+        assert_eq!(tree.appearance.sliders.len(), 1);
+        assert_eq!(tree.appearance.sliders[0].name, "Sentinel");
+        assert_eq!(
+            world
+                .ecs()
+                .resource::<crate::creature::character::HeroMorphs>()
+                .made_head()
+                .as_deref(),
+            Some(head_name.as_str())
+        );
+
+        // 2. If a slider write exists, LoadHeadPreset MUST rebuild sliders and clear head_made.
+        tree.written
+            .insert("GUICharGen.AppearanceSliders.0.Value".to_owned(), "0.5".to_owned());
+        load_head_preset(&mut state, &world, &mut tree, &install, &talks);
+        assert_eq!(state.head_made, None);
+        assert_eq!(state.sliders_for, Some((looks, 0.0)));
+        assert!(tree.written.is_empty());
+
+        // 3. If gender changes, LoadHeadPreset MUST rebuild for the new looks.
+        state.head_made = Some((looks, 0.0, Vec::new()));
+        world.creature_mut(hero).unwrap().identity.gender = 2;
+        let new_looks = Looks::of_hero(&world);
+        load_head_preset(&mut state, &world, &mut tree, &install, &talks);
+        assert_eq!(state.head_made, None);
+        assert_eq!(state.sliders_for, Some((new_looks, 0.0)));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
