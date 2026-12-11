@@ -74,31 +74,22 @@ struct QuickbarText;
 #[derive(Component)]
 struct TargetText;
 
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct QuickbarKeys;
-
-pub struct HudPlugin;
-
-impl Plugin for HudPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<Selected>()
-            .init_resource::<GuiTaken>()
-            .init_resource::<PointerOverGui>()
-            .add_systems(Startup, setup)
-            .add_systems(
-                Update,
-                (
-                    drop_stale_selection.before(QuickbarKeys),
-                    center_on_party,
-                    // The quickslot keys' messages are handled as the input is dispatched (0x00412EB0).
-                    quickbar_key
-                        .pipe(quickbar_keys)
-                        .in_set(QuickbarKeys)
-                        .in_set(crate::frame::InputDispatchSet),
-                    hud_view.pipe(update).in_set(crate::frame::InterfaceUpdateSet),
-                ),
-            );
-    }
+pub(crate) fn register(app: &mut App) {
+    app.init_resource::<Selected>()
+        .init_resource::<GuiTaken>()
+        .init_resource::<PointerOverGui>()
+        .add_systems(Startup, setup)
+        .add_systems(
+            Update,
+            (
+                // The quickslot keys' messages are handled as the input is dispatched (0x00412EB0).
+                (drop_stale_selection, quickbar_key.pipe(quickbar_keys))
+                    .chain()
+                    .in_set(crate::frame::InputDispatchSet),
+                center_on_party,
+                hud_view.pipe(update).in_set(crate::frame::InterfaceUpdateSet),
+            ),
+        );
 }
 
 fn bar(parent: &mut ChildSpawnerCommands, kind: Bar, colour: Color) {

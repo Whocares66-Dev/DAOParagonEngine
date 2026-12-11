@@ -9,3 +9,18 @@ pub mod pool;
 pub mod room_anim;
 pub mod rooms;
 pub mod transition;
+
+use bevy::prelude::*;
+
+/// Area transitions, triggers/interaction, doors, room visibility, and room animations.
+pub struct WorldPlugin;
+
+impl Plugin for WorldPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(transition::TransitionPlugin);
+        interact::register(app);
+        doors::register(app);
+        rooms::register(app);
+        room_anim::register(app);
+    }
+}

@@ -38,6 +38,24 @@ pub mod vignette;
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 
+/// Core rendering subsystems shared by both the live renderer and headless schedule tests:
+/// frame effects, vignette, pillarbox, screenshots, directional sun shadows, sky dome,
+/// ground/flight arrows, and weapon/spell trails.
+pub struct CoreRenderPlugin;
+
+impl Plugin for CoreRenderPlugin {
+    fn build(&self, app: &mut App) {
+        frame::register(app);
+        vignette::register(app);
+        pillarbox::register(app);
+        screenshot::register(app);
+        shadow::register(app);
+        sky::register(app);
+        arrows::register(app);
+        trails::register(app);
+    }
+}
+
 /// A picture of the install as the texture drawn: as stored, at its own size, its mips made.
 pub(crate) fn stored_image(picture: &paragon_assets::Picture) -> Image {
     crate::convert::with_mips(picture, TextureFormat::Rgba8Unorm, |_| {})

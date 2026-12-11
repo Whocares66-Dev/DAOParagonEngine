@@ -354,35 +354,31 @@ pub struct MixerVoice {
     pub at_listener: bool,
 }
 
-pub struct SoundPlugin;
-
-impl Plugin for SoundPlugin {
-    fn build(&self, app: &mut App) {
-        app.add_device_audio::<Pcm>()
-            .add_message::<Speak>()
-            .add_message::<Hush>()
-            .add_message::<CancelFadeOut>()
-            .add_message::<StartVoice>()
-            .add_message::<RestartVoice>()
-            .add_message::<VoiceBegan>()
-            .add_systems(
-                PostUpdate,
-                (
-                    // The speakers' places are read once the frame's transforms are propagated: a speaker drawn, moved
-                    // or put in its place this frame is heard where it stands (crate::transforms), not at the origin or
-                    // a frame behind; the mixer's drive, after it, hears the voices placed.
-                    paper_creature
-                        .pipe(speak)
-                        .in_set(SpeakSet)
-                        .after(TransformSystems::Propagate),
-                    hush_orphans,
-                    follow_speakers
-                        .before(crate::audio::mixer::DriveSet)
-                        .after(TransformSystems::Propagate),
-                    reap_mixer_voices.after(crate::audio::mixer::DriveSet),
-                ),
-            );
-    }
+pub(crate) fn register_sound(app: &mut App) {
+    app.add_device_audio::<Pcm>()
+        .add_message::<Speak>()
+        .add_message::<Hush>()
+        .add_message::<CancelFadeOut>()
+        .add_message::<StartVoice>()
+        .add_message::<RestartVoice>()
+        .add_message::<VoiceBegan>()
+        .add_systems(
+            PostUpdate,
+            (
+                // The speakers' places are read once the frame's transforms are propagated: a speaker drawn, moved
+                // or put in its place this frame is heard where it stands (crate::transforms), not at the origin or
+                // a frame behind; the mixer's drive, after it, hears the voices placed.
+                paper_creature
+                    .pipe(speak)
+                    .in_set(SpeakSet)
+                    .after(TransformSystems::Propagate),
+                hush_orphans,
+                follow_speakers
+                    .before(crate::audio::mixer::DriveSet)
+                    .after(TransformSystems::Propagate),
+                reap_mixer_voices.after(crate::audio::mixer::DriveSet),
+            ),
+        );
 }
 
 /// The paper creature, the hero (gui.rs's `GUI.TestSoundSet`), while character creation's paperdoll has its figure

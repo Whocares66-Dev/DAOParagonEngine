@@ -218,7 +218,7 @@ mod tests {
         let mut app = App::new();
         // The order alone is asked: the input's own systems, which need the install, are passed over.
         app.set_error_handler(bevy::ecs::error::ignore);
-        app.add_plugins((crate::input::InputPlugin, crate::input::controls::ControlsPlugin))
+        app.add_plugins(crate::input::InputPlugin)
             .init_resource::<Seen>()
             .insert_resource(UnderCursor::Object(LAST))
             .add_systems(

@@ -72,30 +72,26 @@ pub struct RoomNode(pub i32);
 #[component(storage = "SparseSet")]
 pub struct RoomMember(pub i32);
 
-pub struct RoomsPlugin;
-
-impl Plugin for RoomsPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<RoomVisibility>()
-            .init_resource::<RoomLook>()
-            .init_resource::<PlaceableAlphas>()
-            .init_resource::<RoomParty>()
-            .add_systems(
-                Update,
-                (
-                    prepare_rooms,
-                    update_rooms,
-                    hide_unseen_objects,
-                    placeable_ai_updates,
-                    tint_placeables,
-                    apply_rooms,
-                )
-                    .chain()
-                    .in_set(crate::frame::WorldLiveSet)
-                    .after(crate::scripting::world_pass::world_frame)
-                    .before(crate::scripting::ShowActiveSet),
-            );
-    }
+pub(crate) fn register(app: &mut App) {
+    app.init_resource::<RoomVisibility>()
+        .init_resource::<RoomLook>()
+        .init_resource::<PlaceableAlphas>()
+        .init_resource::<RoomParty>()
+        .add_systems(
+            Update,
+            (
+                prepare_rooms,
+                update_rooms,
+                hide_unseen_objects,
+                placeable_ai_updates,
+                tint_placeables,
+                apply_rooms,
+            )
+                .chain()
+                .in_set(crate::frame::WorldLiveSet)
+                .after(crate::scripting::world_pass::world_frame)
+                .before(crate::scripting::ShowActiveSet),
+        );
 }
 
 /// The level's room graph.

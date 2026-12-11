@@ -106,13 +106,9 @@ struct Run {
     waited: f32,
 }
 
-pub struct SavingPlugin;
-
-impl Plugin for SavingPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<Saving>()
-            .add_systems(Last, (advance_save, crate::save::profile::write_at_exit));
-    }
+pub(crate) fn register(app: &mut App) {
+    app.init_resource::<Saving>()
+        .add_systems(Last, (advance_save, crate::save::profile::write_at_exit));
 }
 
 /// A `SaveGameMessage` of `kind` and `slot` sent to the proxy (core's `save::ask::ask_for_save`, 0x006D1C60),

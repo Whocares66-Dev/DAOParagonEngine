@@ -461,7 +461,7 @@ fn the_real_update_schedule_builds_with_the_frames_sets() {
         crate::creature::clip_events::ClipEventsPlugin,
         crate::camera::GameCameraPlugin,
         // The aim and effect systems run in the full schedule, which must have no ordering cycle.
-        crate::input::aim::AimPlugin,
+        crate::input::InputPlugin,
         crate::render::vfx::VfxPlugin,
     ));
     let check = |schedule: &mut Schedule, world: &mut World| {

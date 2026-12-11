@@ -121,6 +121,9 @@ impl Plugin for InputPlugin {
                     .run_if(resource_exists::<Objects>)
                     .in_set(crate::frame::InputDispatchSet),
             );
+        controls::register(app);
+        cursor::register(app);
+        aim::register(app);
     }
 }
 

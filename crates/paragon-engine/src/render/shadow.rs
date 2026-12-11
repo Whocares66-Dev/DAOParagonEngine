@@ -32,45 +32,46 @@ const NEAR_GRASS_DISABLE_DIST_SQ: f32 = 20.0 * 20.0;
 /// Minimum camera movement before re-evaluating near-grass shadow casters.
 const CAMERA_MOVE_THRESHOLD_SQ: f32 = 1.5 * 1.5;
 
-pub struct SunShadowPlugin;
-
-impl Plugin for SunShadowPlugin {
-    fn build(&self, app: &mut App) {
+pub(crate) fn register(app: &mut App) {
+    if app
+        .world()
+        .contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
+    {
         embedded_asset!(app, "shaders/dao_shadow.wesl");
-        app.add_systems(Startup, (read_quality, load_library).chain())
-            .init_resource::<Reach>()
-            .init_resource::<SplitBlend>()
-            .add_systems(
-                PostUpdate,
-                (
-                    classify,
-                    classify_enhanced_architecture,
-                    sync_enhanced_casters,
-                    sync_near_grass_casters.after(TransformSystems::Propagate),
-                    apply,
-                    far_reach.after(crate::camera::CameraSystems::Apply),
-                )
-                    .chain(),
-            )
-            .add_systems(
-                PostUpdate,
-                sync_fadeout_casters
-                    .after(sync_near_grass_casters)
-                    .after(crate::camera::CameraFadeSystems)
-                    .before(fit),
-            )
-            .add_systems(
-                PostUpdate,
-                fit.after(SimulationLightSystems::UpdateDirectionalLightCascades)
-                    .before(SimulationLightSystems::UpdateLightFrusta),
-            )
-            .add_systems(
-                PostUpdate,
-                steer_sun
-                    .after(crate::render::lights::prepare_lights)
-                    .before(SimulationLightSystems::UpdateDirectionalLightCascades),
-            );
     }
+    app.add_systems(Startup, (read_quality, load_library).chain())
+        .init_resource::<Reach>()
+        .init_resource::<SplitBlend>()
+        .add_systems(
+            PostUpdate,
+            (
+                classify,
+                classify_enhanced_architecture,
+                sync_enhanced_casters,
+                sync_near_grass_casters.after(TransformSystems::Propagate),
+                apply,
+                far_reach.after(crate::camera::CameraSystems::Apply),
+            )
+                .chain(),
+        )
+        .add_systems(
+            PostUpdate,
+            sync_fadeout_casters
+                .after(sync_near_grass_casters)
+                .after(crate::camera::CameraFadeSystems)
+                .before(fit),
+        )
+        .add_systems(
+            PostUpdate,
+            fit.after(SimulationLightSystems::UpdateDirectionalLightCascades)
+                .before(SimulationLightSystems::UpdateLightFrusta),
+        )
+        .add_systems(
+            PostUpdate,
+            steer_sun
+                .after(crate::render::lights::prepare_lights)
+                .before(SimulationLightSystems::UpdateDirectionalLightCascades),
+        );
 }
 
 /// The shadow shader library (`dao_shadow.wesl`), held alive so receiver shader imports resolve.
@@ -79,7 +80,10 @@ struct ShadowLibrary {
     _handle: Handle<Shader>,
 }
 
-fn load_library(mut commands: Commands, assets: Res<AssetServer>) {
+fn load_library(mut commands: Commands, assets: Option<Res<AssetServer>>) {
+    let Some(assets) = assets else {
+        return;
+    };
     commands.insert_resource(ShadowLibrary {
         _handle: assets.load("embedded://paragon_engine/render/shaders/dao_shadow.wesl"),
     });

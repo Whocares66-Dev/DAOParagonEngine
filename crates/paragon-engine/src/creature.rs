@@ -18,3 +18,24 @@ pub mod root_motion;
 pub mod tilt;
 pub mod trees;
 pub(crate) mod update_gate;
+
+use bevy::prelude::*;
+
+/// Creature animation, look-at, LOD, root motion, gore, face, tilt, clipset, and pose gating.
+pub struct CreaturePlugin;
+
+impl Plugin for CreaturePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins((
+            lookat::LookAtPlugin,
+            clip_events::ClipEventsPlugin,
+            root_motion::RootMotionPlugin,
+            tilt::TiltPlugin,
+            clipset::ClipSetPlugin,
+        ));
+        model_lod::register(app);
+        gore::register(app);
+        face::register(app);
+        pose_gate::register(app);
+    }
+}

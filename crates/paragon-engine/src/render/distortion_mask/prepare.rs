@@ -63,7 +63,7 @@ pub(super) struct PreparedDraw {
 }
 
 #[derive(Resource, Default)]
-pub(super) struct MaskViews(pub(super) HashMap<Entity, ViewMask>);
+pub(crate) struct MaskViews(pub(super) HashMap<Entity, ViewMask>);
 
 #[derive(Default)]
 pub(super) struct DrawScratch {

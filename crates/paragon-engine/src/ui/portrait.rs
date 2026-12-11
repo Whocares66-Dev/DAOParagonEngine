@@ -103,38 +103,34 @@ fn script_messages(mut calls: MessageReader<Invoke>, tree: Res<crate::ui::gui::S
     tree.lock().invokes.extend(calls.read().cloned());
 }
 
-pub struct PortraitPlugin;
-
-impl Plugin for PortraitPlugin {
-    fn build(&self, app: &mut App) {
-        let compiling = Compiling::default();
-        app.init_resource::<Registered>()
-            .add_message::<Invoke>()
-            .add_message::<PortraitRender>()
-            .init_resource::<PortraitNames>()
-            .init_resource::<Studio>()
-            .insert_resource(compiling.clone())
-            .init_resource::<crate::save::savewrite::HeroFolder>()
-            .add_systems(
-                Update,
-                (
-                    read_rig,
-                    ask,
-                    subject.pipe(make).run_if(|studio: Res<Studio>| studio.has_work()),
-                    save_info_steps.pipe(char_gen_save_info),
-                    update_character_portrait,
-                    hero_stats_xml
-                        .pipe(hero_stats_taken)
-                        .run_if(|chargen: Res<crate::ui::gui::chargen_messages::CharGenState>| chargen.hero_stats_due),
-                )
-                    .chain()
-                    .in_set(crate::frame::InterfaceUpdateSet),
+pub(crate) fn register(app: &mut App) {
+    let compiling = Compiling::default();
+    app.init_resource::<Registered>()
+        .add_message::<Invoke>()
+        .add_message::<PortraitRender>()
+        .init_resource::<PortraitNames>()
+        .init_resource::<Studio>()
+        .insert_resource(compiling.clone())
+        .init_resource::<crate::save::savewrite::HeroFolder>()
+        .add_systems(
+            Update,
+            (
+                read_rig,
+                ask,
+                subject.pipe(make).run_if(|studio: Res<Studio>| studio.has_work()),
+                save_info_steps.pipe(char_gen_save_info),
+                update_character_portrait,
+                hero_stats_xml
+                    .pipe(hero_stats_taken)
+                    .run_if(|chargen: Res<crate::ui::gui::chargen_messages::CharGenState>| chargen.hero_stats_due),
             )
-            .add_systems(Update, script_messages.in_set(crate::frame::InterfaceUpdateSet));
-        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-            render_app
-                .insert_resource(compiling)
-                .add_systems(Render, count_compiling.in_set(RenderSystems::Cleanup));
-        }
+                .chain()
+                .in_set(crate::frame::InterfaceUpdateSet),
+        )
+        .add_systems(Update, script_messages.in_set(crate::frame::InterfaceUpdateSet));
+    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+        render_app
+            .insert_resource(compiling)
+            .add_systems(Render, count_compiling.in_set(RenderSystems::Cleanup));
     }
 }

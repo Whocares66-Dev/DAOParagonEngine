@@ -27,10 +27,7 @@ impl Plugin for RenderPathPlugin {
         app.add_observer(crate::world::level::live_material::rebind)
             .init_resource::<AreaLight>()
             .init_resource::<AreaLook>()
-            .add_plugins((
-                ExtractResourcePlugin::<AreaLook>::default(),
-                crate::render::sun_shafts::SunShaftsPlugin,
-            ))
+            .add_plugins(ExtractResourcePlugin::<AreaLook>::default())
             .init_resource::<FogOverride>()
             .init_resource::<AreaLayout>()
             .init_resource::<SkyRedraw>()
@@ -52,12 +49,9 @@ impl Plugin for RenderPathPlugin {
             // Attach `MeshMaterial3d` after all `Update` figure spawns/redraws (such as `CutsceneDressSet`
             // redrawing the hero when a conversation begins) so newly spawned meshes render on the same frame.
             .add_systems(PostUpdate, apply_materials.before(TransformSystems::Propagate));
-        if !app.is_plugin_added::<crate::render::light_halos::LightHalosPlugin>() {
-            app.add_plugins(crate::render::light_halos::LightHalosPlugin);
-        }
-        if !app.is_plugin_added::<crate::render::ssr::WaterSsrPlugin>() {
-            app.add_plugins(crate::render::ssr::WaterSsrPlugin);
-        }
+        crate::render::sun_shafts::register(app);
+        crate::render::light_halos::register(app);
+        crate::render::ssr::register(app);
     }
 }
 

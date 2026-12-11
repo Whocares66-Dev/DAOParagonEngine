@@ -56,22 +56,18 @@ impl Picture {
     }
 }
 
-pub struct PicturePlugin;
-
-impl Plugin for PicturePlugin {
-    fn build(&self, app: &mut App) {
-        let picture = Picture::default();
-        app.insert_resource(picture.clone());
-        if let Some(render) = app.get_sub_app_mut(RenderApp) {
-            render.insert_resource(picture).add_systems(
-                Core3d,
-                capture
-                    .after(Core3dSystems::PostProcess)
-                    .after(bevy::ui_render::ui_pass)
-                    .before(crate::ui::gui::frame::interface_over_frame),
-            );
-            render.add_systems(bevy::render::Render, read_back.in_set(RenderSystems::Cleanup));
-        }
+pub(crate) fn register(app: &mut App) {
+    let picture = Picture::default();
+    app.insert_resource(picture.clone());
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        render.insert_resource(picture).add_systems(
+            Core3d,
+            capture
+                .after(Core3dSystems::PostProcess)
+                .after(bevy::ui_render::ui_pass)
+                .before(crate::ui::gui::frame::interface_over_frame),
+        );
+        render.add_systems(bevy::render::Render, read_back.in_set(RenderSystems::Cleanup));
     }
 }
 

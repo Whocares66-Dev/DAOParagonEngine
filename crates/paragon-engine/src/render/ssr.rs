@@ -78,46 +78,43 @@ fn should_capture_ssr(config: WaterSsrConfig, target_active: bool) -> bool {
 
 /// Registers the shared `dao_ssr.wesl` library, opaque scene snapshot allocation, and `Core3d`
 /// pre-transparent copy pass for water SSR.
-pub struct WaterSsrPlugin;
-
-impl Plugin for WaterSsrPlugin {
-    fn build(&self, app: &mut App) {
-        if app
-            .world()
-            .contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
-        {
-            embedded_asset!(app, "shaders/dao_ssr.wesl");
-        }
-        app.init_resource::<WaterSsrConfig>()
-            .add_systems(Startup, load_ssr_library)
-            .add_systems(
-                PostUpdate,
-                sync_water_ssr_config
-                    .after(TransformSystems::Propagate)
-                    .before(AssetEventSystems),
-            );
-        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
-            return;
-        };
-        render_app
-            .init_resource::<WaterSsrConfig>()
-            .init_resource::<WaterSsrTarget>()
-            .add_systems(RenderStartup, reset_ssr_target)
-            .add_systems(ExtractSchedule, extract_water_ssr_config)
-            .add_systems(
-                Render,
-                allocate_water_ssr_scene
-                    .after(RenderSystems::ExtractCommands)
-                    .before(RenderSystems::PrepareAssets),
-            )
-            .add_systems(
-                Core3d,
-                capture_water_ssr_scene
-                    .after(main_opaque_pass_3d)
-                    .before(main_transparent_pass_3d)
-                    .in_set(Core3dSystems::MainPass),
-            );
+pub(crate) fn register(app: &mut App) {
+    if app
+        .world()
+        .contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
+    {
+        embedded_asset!(app, "shaders/dao_ssr.wesl");
     }
+    app.init_resource::<WaterSsrConfig>()
+        .add_systems(Startup, load_ssr_library)
+        .add_systems(
+            PostUpdate,
+            sync_water_ssr_config
+                .after(TransformSystems::Propagate)
+                .before(AssetEventSystems),
+        );
+    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+        return;
+    };
+    render_app
+        .init_resource::<WaterSsrConfig>()
+        .init_resource::<WaterSsrTarget>()
+        .add_systems(RenderStartup, reset_ssr_target)
+        .add_systems(ExtractSchedule, extract_water_ssr_config)
+        .add_systems(
+            Render,
+            allocate_water_ssr_scene
+                .after(RenderSystems::ExtractCommands)
+                .before(RenderSystems::PrepareAssets),
+        )
+        .add_systems(
+            Core3d,
+            capture_water_ssr_scene
+                .after(main_opaque_pass_3d)
+                .before(crate::render::distortion_mask::distortion_mask)
+                .before(main_transparent_pass_3d)
+                .in_set(Core3dSystems::MainPass),
+        );
 }
 
 fn load_ssr_library(mut commands: Commands, assets: Option<Res<AssetServer>>) {

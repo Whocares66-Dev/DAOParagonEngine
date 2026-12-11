@@ -13,8 +13,6 @@ use paragon_core::audio::voice;
 use paragon_core::gui::GameMode;
 use std::collections::HashSet;
 
-pub struct MixerPlugin;
-
 /// The picker's enter and leave on the categories ([`picker_categories`]), in `StateTransition` after the mode's enter
 /// hooks, as the switch is published (crate::modes).
 pub(super) fn add_mode_hooks(app: &mut App) {
@@ -26,31 +24,29 @@ pub(super) fn add_mode_hooks(app: &mut App) {
     );
 }
 
-impl Plugin for MixerPlugin {
-    fn build(&self, app: &mut App) {
-        add_mode_hooks(app);
-        let options =
-            crate::ui::options::load_from(crate::settings::Settings::in_world(app.world()).options_file.as_deref());
-        app.add_device_audio::<Clip>()
-            .init_resource::<Listener>()
-            .insert_resource(Volumes::from_options(&options))
-            .init_resource::<ReverbPresets>()
-            .add_systems(PreUpdate, track_mode)
-            .add_systems(
-                PostUpdate,
-                (
-                    place_listener,
-                    crate::audio::ambience::listener_reverb,
-                    drive.in_set(DriveSet),
-                    reverb_buses,
-                )
-                    .chain()
-                    // The listener takes the camera's and the controlled creature's places once the frame's transforms
-                    // are propagated: where this frame is drawn from, not a frame behind, nor the origin for a creature
-                    // drawn this frame (crate::transforms). Nothing before the propagation reads what the mixer does.
-                    .after(TransformSystems::Propagate),
-            );
-    }
+pub(crate) fn register(app: &mut App) {
+    add_mode_hooks(app);
+    let options =
+        crate::ui::options::load_from(crate::settings::Settings::in_world(app.world()).options_file.as_deref());
+    app.add_device_audio::<Clip>()
+        .init_resource::<Listener>()
+        .insert_resource(Volumes::from_options(&options))
+        .init_resource::<ReverbPresets>()
+        .add_systems(PreUpdate, track_mode)
+        .add_systems(
+            PostUpdate,
+            (
+                place_listener,
+                crate::audio::ambience::listener_reverb,
+                drive.in_set(DriveSet),
+                reverb_buses,
+            )
+                .chain()
+                // The listener takes the camera's and the controlled creature's places once the frame's transforms
+                // are propagated: where this frame is drawn from, not a frame behind, nor the origin for a creature
+                // drawn this frame (crate::transforms). Nothing before the propagation reads what the mixer does.
+                .after(TransformSystems::Propagate),
+        );
 }
 
 /// The manager's mode (+0x5C) for the frame: what `SoundManager::Update` 0x005BD880 is given. One of the two callers of

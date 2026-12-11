@@ -240,12 +240,6 @@ impl Plugin for GameCameraPlugin {
             .init_resource::<projection::PixelAspect>()
             .init_resource::<projection::SceneClip>()
             .init_resource::<projection::SplitBlend>()
-            .add_systems(
-                PostUpdate,
-                projection::apply_clip
-                    .before(TransformSystems::Propagate)
-                    .before(bevy::camera::CameraUpdateSystems),
-            )
             .add_message::<CameraTarget>()
             .add_message::<RoofTest>()
             .add_message::<CameraZoomedIn>()
@@ -270,7 +264,7 @@ impl Plugin for GameCameraPlugin {
             // the mode that drives it is resolved and a conversation's pose kept or put back; the modes that place the
             // rig themselves do ([`CameraSystems::Write`], the conversation's line camera among them); the rig is
             // updated, with the explore controller before it in the explore and combat modes; the scene's camera takes
-            // the rig's pose.
+            // the rig's pose and clip planes.
             .add_systems(
                 PostUpdate,
                 (
@@ -285,11 +279,16 @@ impl Plugin for GameCameraPlugin {
                     )
                         .chain()
                         .in_set(CameraSystems::Update),
-                    (rig::apply_pose, projection::frame_update_split_blend)
+                    (
+                        rig::apply_pose,
+                        projection::apply_clip,
+                        projection::frame_update_split_blend,
+                    )
                         .chain()
                         .in_set(CameraSystems::Apply),
                 ),
             );
+        register_fade(app);
     }
 }
 
@@ -308,31 +307,27 @@ pub enum CameraSystems {
     Apply,
 }
 
-pub struct CameraFadePlugin;
-
-impl Plugin for CameraFadePlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<cutoff::Cutoff>()
-            .init_resource::<cutoff::RoofFade>()
-            .init_resource::<cutoff::SceneCutoff>()
-            .init_resource::<near_fade::NearFade>()
-            .init_resource::<crate::render::material_fade::ActiveTileFades>()
-            .configure_sets(
-                PostUpdate,
-                CameraFadeSystems
-                    .after(TransformSystems::Propagate)
-                    .before(bevy::asset::AssetEventSystems),
+fn register_fade(app: &mut App) {
+    app.init_resource::<cutoff::Cutoff>()
+        .init_resource::<cutoff::RoofFade>()
+        .init_resource::<cutoff::SceneCutoff>()
+        .init_resource::<near_fade::NearFade>()
+        .init_resource::<crate::render::material_fade::ActiveTileFades>()
+        .configure_sets(
+            PostUpdate,
+            CameraFadeSystems
+                .after(TransformSystems::Propagate)
+                .before(bevy::asset::AssetEventSystems),
+        )
+        .add_systems(
+            PostUpdate,
+            (
+                // Apply object alpha after the doors and placeables have read the model state.
+                near_fade::fade_near.after(crate::world::doors::fade_placeables),
+                (cutoff::fade_roofs, crate::render::material_fade::update_chunk_tiles).chain(),
             )
-            .add_systems(
-                PostUpdate,
-                (
-                    // Apply object alpha after the doors and placeables have read the model state.
-                    near_fade::fade_near.after(crate::world::doors::fade_placeables),
-                    (cutoff::fade_roofs, crate::render::material_fade::update_chunk_tiles).chain(),
-                )
-                    .in_set(CameraFadeSystems),
-            );
-    }
+                .in_set(CameraFadeSystems),
+        );
 }
 
 /// The fades' systems, which what reads [`cutoff::SceneCutoff`] runs after: the near fade, the roofs', and the doors'

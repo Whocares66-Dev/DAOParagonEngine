@@ -264,25 +264,21 @@ impl paragon_core::gui::floaty::Frame for Frame<'_> {
 pub(crate) struct FloatyUpdate;
 
 /// The movie is played: the layer and its makers run.
-pub(crate) struct FloatyPlugin;
-
-impl Plugin for FloatyPlugin {
-    fn build(&self, app: &mut App) {
-        app.insert_resource(crate::ui::FloatyLayerPlayed)
-            // The markers read what the explore update set (`UpdateSelectedTargetMarker` 0x00712700 at 0x007130B5,
-            // before `UpdateInteractionMarkers` 0x0070D340 at 0x007130EC). The floaty layer's update is the interface's
-            // (`FloatyLayer::Update` 0x0063E5B0, in `UpdateGUI`). `UpdateGUI` 0x005D5460 runs no floaty pass in the
-            // loading mode: the requests wait, nothing is made, removed or batched.
-            .add_systems(
-                Update,
-                take_requests
-                    .pipe(update)
-                    .run_if(crate::modes::mode_is(paragon_core::gui::GameMode::floaty_layer_updates))
-                    .in_set(FloatyUpdate)
-                    .in_set(crate::frame::InterfaceUpdateSet)
-                    .after(crate::frame::ModeUpdateSet),
-            );
-    }
+pub(crate) fn register(app: &mut App) {
+    app.insert_resource(crate::ui::FloatyLayerPlayed)
+        // The markers read what the explore update set (`UpdateSelectedTargetMarker` 0x00712700 at 0x007130B5,
+        // before `UpdateInteractionMarkers` 0x0070D340 at 0x007130EC). The floaty layer's update is the interface's
+        // (`FloatyLayer::Update` 0x0063E5B0, in `UpdateGUI`). `UpdateGUI` 0x005D5460 runs no floaty pass in the
+        // loading mode: the requests wait, nothing is made, removed or batched.
+        .add_systems(
+            Update,
+            take_requests
+                .pipe(update)
+                .run_if(crate::modes::mode_is(paragon_core::gui::GameMode::floaty_layer_updates))
+                .in_set(FloatyUpdate)
+                .in_set(crate::frame::InterfaceUpdateSet)
+                .after(crate::frame::ModeUpdateSet),
+        );
 }
 
 /// The apr_base heights the stats floaties have read, by appearance and whether a woman's.

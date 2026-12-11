@@ -44,38 +44,34 @@ use bevy::prelude::*;
 #[derive(Resource, Default)]
 pub struct GroundClick(pub Option<Vec3>);
 
-pub struct ControlsPlugin;
-
-impl Plugin for ControlsPlugin {
-    fn build(&self, app: &mut App) {
-        let settings = crate::settings::Settings::in_world(app.world());
-        let options = crate::ui::options::load_from(settings.options_file.as_deref());
-        if !app.world().contains_resource::<MouseButtons>() {
-            app.insert_resource(MouseButtons::from_options(&options));
-        }
-        if !app.world().contains_resource::<MouseOptions>() {
-            app.insert_resource(MouseOptions::from_options(&options));
-        }
-        app.init_resource::<Orbit>()
-            .init_resource::<GroundClick>()
-            .init_resource::<DragBox>()
-            .init_resource::<UnderCursor>()
-            .init_resource::<LastPick>()
-            .add_systems(Startup, spawn_drag_outline)
-            // The messages of the frame's clicks are handled as they are dispatched, before the mode's update
-            // (`EclipseGame::Update` 0x00412EB0: the dispatch, then `FrameUpdate`).
-            .configure_sets(PreUpdate, Pick.after(crate::input::clicks::ClickMessages))
-            .add_systems(
-                PreUpdate,
-                (
-                    read_look,
-                    update_cursor.in_set(Pick),
-                    // The mode's update reads the inputs `InputSet::Read` filled (GameModeExplore::Update 0x00712F90).
-                    drag_box.after(update_cursor),
-                )
-                    .after(crate::input::InputSet::Read),
-            );
+pub(crate) fn register(app: &mut App) {
+    let settings = crate::settings::Settings::in_world(app.world());
+    let options = crate::ui::options::load_from(settings.options_file.as_deref());
+    if !app.world().contains_resource::<MouseButtons>() {
+        app.insert_resource(MouseButtons::from_options(&options));
     }
+    if !app.world().contains_resource::<MouseOptions>() {
+        app.insert_resource(MouseOptions::from_options(&options));
+    }
+    app.init_resource::<Orbit>()
+        .init_resource::<GroundClick>()
+        .init_resource::<DragBox>()
+        .init_resource::<UnderCursor>()
+        .init_resource::<LastPick>()
+        .add_systems(Startup, spawn_drag_outline)
+        // The messages of the frame's clicks are handled as they are dispatched, before the mode's update
+        // (`EclipseGame::Update` 0x00412EB0: the dispatch, then `FrameUpdate`).
+        .configure_sets(PreUpdate, Pick.after(crate::input::clicks::ClickMessages))
+        .add_systems(
+            PreUpdate,
+            (
+                read_look,
+                update_cursor.in_set(Pick),
+                // The mode's update reads the inputs `InputSet::Read` filled (GameModeExplore::Update 0x00712F90).
+                drag_box.after(update_cursor),
+            )
+                .after(crate::input::InputSet::Read),
+        );
 }
 
 #[cfg(test)]

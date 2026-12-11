@@ -75,30 +75,27 @@ fn place_crust(commands: &mut Commands, entity: Entity, crust: i32, placed: &mut
     }
 }
 
-pub struct ArrowsPlugin;
-
-impl Plugin for ArrowsPlugin {
-    fn build(&self, app: &mut App) {
-        app.add_message::<ArrowSeen>()
-            .add_message::<StuckRemoval>()
-            .add_message::<ProjectilesCleared>()
-            .add_systems(
-                Update,
-                (
-                    draw_arrows.after(crate::scripting::world_pass::world_frame),
-                    draw_fired.after(crate::scripting::world_pass::world_frame),
-                    unstick_arrows.after(draw_arrows),
-                    clear_drawings.after(draw_arrows).after(draw_fired),
-                    remove_projectiles.after(clear_drawings),
-                    crate::world::level::drawing::draw_models
-                        .after(draw_arrows)
-                        .after(draw_fired),
-                    fade_arrows,
-                    stop_attached_effect.after(draw_arrows).after(draw_fired),
-                    arrow_trails.after(crate::world::level::drawing::draw_models),
-                ),
-            );
-    }
+pub(crate) fn register(app: &mut App) {
+    app.add_message::<ArrowSeen>()
+        .add_message::<StuckRemoval>()
+        .add_message::<ProjectilesCleared>()
+        .add_systems(
+            Update,
+            (
+                draw_arrows.after(crate::scripting::world_pass::world_frame),
+                draw_fired.after(crate::scripting::world_pass::world_frame),
+                unstick_arrows.after(draw_arrows),
+                clear_drawings.after(draw_arrows).after(draw_fired),
+                remove_projectiles.after(clear_drawings),
+                crate::world::level::drawing::draw_models
+                    .after(draw_arrows)
+                    .after(draw_fired),
+                fade_arrows,
+                stop_attached_effect.after(draw_arrows).after(draw_fired),
+                arrow_trails.after(crate::world::level::drawing::draw_models),
+            )
+                .in_set(crate::frame::WorldLiveSet),
+        );
 }
 
 /// prj_base's ModelName of a row, none where it names none.

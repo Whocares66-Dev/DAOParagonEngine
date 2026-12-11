@@ -45,6 +45,7 @@ impl Plugin for ScriptPlugin {
         if !rules::has_rules(app.world()) {
             World::install(app.world_mut());
         }
+        crate::save::saving::register(app);
         app.add_observer(objects::mark_gone)
             .add_observer(death_noticed)
             .add_observer(death_restarted)

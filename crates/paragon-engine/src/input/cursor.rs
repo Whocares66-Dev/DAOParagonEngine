@@ -64,18 +64,14 @@ pub(crate) use choose::panning;
 #[derive(Message, Clone, Copy, Debug)]
 pub struct ResetCursor;
 
-pub struct CursorPlugin;
-
-impl Plugin for CursorPlugin {
-    fn build(&self, app: &mut App) {
-        app.add_message::<ResetCursor>()
-            .init_resource::<assets::Cursors>()
-            .add_systems(Startup, assets::load_cursors)
-            .add_systems(
-                PreUpdate,
-                choose::choose
-                    .after(bevy::input::InputSystems)
-                    .after(crate::input::controls::update_cursor),
-            );
-    }
+pub(crate) fn register(app: &mut App) {
+    app.add_message::<ResetCursor>()
+        .init_resource::<assets::Cursors>()
+        .add_systems(Startup, assets::load_cursors)
+        .add_systems(
+            PreUpdate,
+            choose::choose
+                .after(bevy::input::InputSystems)
+                .after(crate::input::controls::update_cursor),
+        );
 }

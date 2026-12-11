@@ -52,7 +52,7 @@ mod pass;
 mod pipeline;
 mod prepare;
 use extraction::{ExtractedDraws, extract_draws};
-use pass::distortion_mask;
+pub(crate) use pass::distortion_mask;
 use pipeline::{CompositePipelines, MaskPipeline, init_pipelines};
 use prepare::{MaskViews, prepare_masks};
 

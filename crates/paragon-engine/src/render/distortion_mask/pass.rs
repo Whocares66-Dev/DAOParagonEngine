@@ -20,7 +20,7 @@ pub(super) fn truncated(clear: [f32; 4]) -> [f32; 4] {
     clear_color_channels(set_clear_color(clear[0], clear[1], clear[2], clear[3]))
 }
 /// StaticGeomEnd to DistortionMaskEnd: the mask cleared and drawn, then the composite over the frame.
-pub(super) fn distortion_mask(
+pub(crate) fn distortion_mask(
     view: ViewQuery<(&ViewTarget, &ViewDepthStencilTexture, &ExtractedCamera), With<PathCamera>>,
     masks: Res<MaskViews>,
     meshes: Res<RenderAssets<RenderMesh>>,

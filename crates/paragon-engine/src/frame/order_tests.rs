@@ -122,8 +122,7 @@ fn the_interfaces_update_follows_the_modes() {
 /// the audio device, the install or the network.
 fn game_app() -> App {
     use crate::main_setup::plugins::{
-        AudioPlugins, ConversationPlugins, CreaturePlugins, InputCameraPlugins, MovementPlugins, RenderPlugins,
-        ScriptingPlugins, UiPlugins, WorldPlugins,
+        AudioPlugins, ConversationPlugins, InputCameraPlugins, RenderPlugins, ScriptingPlugins,
     };
 
     let mut app = App::new();
@@ -131,9 +130,9 @@ fn game_app() -> App {
         MinimalPlugins,
         bevy::asset::AssetPlugin::default(),
         ScriptingPlugins.build().disable::<crate::mods::ModsHostPlugin>(),
-        WorldPlugins,
-        MovementPlugins,
-        CreaturePlugins,
+        crate::world::WorldPlugin,
+        crate::movement::MovementPlugin,
+        crate::creature::CreaturePlugin,
         ConversationPlugins,
         InputCameraPlugins
             .build()
@@ -141,7 +140,7 @@ fn game_app() -> App {
         AudioPlugins::new(std::path::PathBuf::new())
             .build()
             .disable::<crate::audio::audio_device::AudioDevicePlugin>(),
-        UiPlugins,
+        crate::ui::UiPlugin,
         RenderPlugins
             .build()
             .disable::<crate::render::enhancements::GraphicsEnhancementsPlugin>()

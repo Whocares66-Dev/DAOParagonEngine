@@ -50,26 +50,22 @@ pub(crate) use target::{FigureTarget, PICTURE, SIZE};
 use bevy::prelude::*;
 use bevy::render::{Render, RenderApp, RenderSystems};
 
-pub struct PaperdollPlugin;
-
-impl Plugin for PaperdollPlugin {
-    fn build(&self, app: &mut App) {
-        let target = FigureTarget::default();
-        app.insert_resource(target.clone())
-            .init_resource::<view::View>()
-            .add_systems(
-                Update,
-                (crate::ui::portrait::read_rig, view::show_page.pipe(view::paperdoll))
-                    .chain()
-                    .in_set(crate::frame::InterfaceUpdateSet),
-            );
-        if let Some(render) = app.get_sub_app_mut(RenderApp) {
-            render.insert_resource(target).add_systems(
-                Render,
-                target::copy_figure
-                    .after(RenderSystems::PrepareAssets)
-                    .in_set(RenderSystems::Queue),
-            );
-        }
+pub(crate) fn register(app: &mut App) {
+    let target = FigureTarget::default();
+    app.insert_resource(target.clone())
+        .init_resource::<view::View>()
+        .add_systems(
+            Update,
+            (crate::ui::portrait::read_rig, view::show_page.pipe(view::paperdoll))
+                .chain()
+                .in_set(crate::frame::InterfaceUpdateSet),
+        );
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        render.insert_resource(target).add_systems(
+            Render,
+            target::copy_figure
+                .after(RenderSystems::PrepareAssets)
+                .in_set(RenderSystems::Queue),
+        );
     }
 }

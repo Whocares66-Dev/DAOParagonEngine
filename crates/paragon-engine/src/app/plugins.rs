@@ -2,24 +2,13 @@ use super::window::{add_window_systems, window_size};
 #[cfg(feature = "remote")]
 use crate::remote;
 use crate::{
-    audio, camera, conversation, create_main_window, creature, frame, input, log_json, mods, movement, render, save,
+    audio, camera, conversation, create_main_window, creature, frame, input, log_json, mods, movement, render,
     scripting, ui, world,
 };
 use bevy::app::PluginGroupBuilder;
 use bevy::camera_controller::free_camera::FreeCameraPlugin;
 use bevy::prelude::*;
 use std::path::PathBuf;
-
-/// PARAGON_GPU: Bevy's render diagnostics, added after the render plugins that they record into.
-struct GpuDiagnostics;
-
-impl Plugin for GpuDiagnostics {
-    fn build(&self, app: &mut App) {
-        if crate::settings::Settings::in_world(app.world()).diagnostics.gpu {
-            app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
-        }
-    }
-}
 
 /// The engine's plugins and the window's: Bevy's (its audio and gamepads left out, the log, the renderer on Vulkan, the
 /// main window), the diagnostics asked for, Bevy's picking switched off, and the platform's systems over the window.
@@ -30,7 +19,8 @@ pub(super) fn add_engine_plugins(app: &mut App) {
     let settings = crate::settings::Settings::in_world(app.world());
     let options = ui::options::load_from(settings.options_file.as_deref());
     let startup_size = window_size(&options, settings.startup.window_size.as_deref());
-    if settings.diagnostics.fps || settings.diagnostics.gpu {
+    let gpu_diagnostics = settings.diagnostics.gpu;
+    if settings.diagnostics.fps || gpu_diagnostics {
         app.add_plugins((
             bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
             bevy::diagnostic::LogDiagnosticsPlugin::default(),
@@ -75,7 +65,6 @@ pub(super) fn add_engine_plugins(app: &mut App) {
                 ..default()
             }),
     )
-    .add_plugins(GpuDiagnostics)
     // Bevy's picking (input.rs says why the cursor's pick is not one of its backends) is left with nothing to do: no
     // pointer input, no hover map, and the interface's nodes asked only under a marker no camera carries.
     .insert_resource(bevy::picking::PickingSettings {
@@ -87,6 +76,9 @@ pub(super) fn add_engine_plugins(app: &mut App) {
         is_touch_enabled: false,
     })
     .insert_resource(bevy::ui::picking_backend::UiPickingSettings { require_markers: true });
+    if gpu_diagnostics {
+        app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
+    }
     add_window_systems(app, &options, startup_size);
 }
 
@@ -98,51 +90,7 @@ impl PluginGroup for ScriptingPlugins {
         PluginGroupBuilder::start::<Self>()
             .add(mods::ModsHostPlugin)
             .add(scripting::ScriptPlugin)
-            .add(save::saving::SavingPlugin)
             .add(frame::FrameOrderPlugin)
-    }
-}
-
-/// Area transitions, triggers/interaction, doors, room visibility, and room animations.
-pub(crate) struct WorldPlugins;
-
-impl PluginGroup for WorldPlugins {
-    fn build(self) -> PluginGroupBuilder {
-        PluginGroupBuilder::start::<Self>()
-            .add(world::transition::TransitionPlugin)
-            .add(world::interact::InteractPlugin)
-            .add(world::doors::DoorsPlugin)
-            .add(world::rooms::RoomsPlugin)
-            .add(world::room_anim::RoomAnimationPlugin)
-    }
-}
-
-/// Creature locomotion and party follow.
-pub(crate) struct MovementPlugins;
-
-impl PluginGroup for MovementPlugins {
-    fn build(self) -> PluginGroupBuilder {
-        PluginGroupBuilder::start::<Self>()
-            .add(movement::walk::WalkPlugin)
-            .add(movement::follow::FollowPlugin)
-    }
-}
-
-/// Creature animation, look-at, LOD, root motion, gore, face, tilt, clipset, and pose gating.
-pub(crate) struct CreaturePlugins;
-
-impl PluginGroup for CreaturePlugins {
-    fn build(self) -> PluginGroupBuilder {
-        PluginGroupBuilder::start::<Self>()
-            .add(creature::lookat::LookAtPlugin)
-            .add(creature::model_lod::ModelLodPlugin)
-            .add(creature::clip_events::ClipEventsPlugin)
-            .add(creature::root_motion::RootMotionPlugin)
-            .add(creature::gore::GorePlugin)
-            .add(creature::face::FacePlugin)
-            .add(creature::tilt::TiltPlugin)
-            .add(creature::clipset::ClipSetPlugin)
-            .add(creature::pose_gate::PoseGatePlugin)
     }
 }
 
@@ -165,11 +113,7 @@ impl PluginGroup for InputCameraPlugins {
         PluginGroupBuilder::start::<Self>()
             .add(FreeCameraPlugin)
             .add(camera::GameCameraPlugin)
-            .add(input::controls::ControlsPlugin)
             .add(input::InputPlugin)
-            .add(input::cursor::CursorPlugin)
-            .add(input::aim::AimPlugin)
-            .add(camera::CameraFadePlugin)
     }
 }
 
@@ -188,20 +132,7 @@ impl PluginGroup for AudioPlugins {
     fn build(self) -> PluginGroupBuilder {
         PluginGroupBuilder::start::<Self>()
             .add(audio::audio_device::AudioDevicePlugin)
-            .add(audio::SoundPlugin)
             .add(audio::gamesound::GameSoundPlugin(self.game_dir))
-    }
-}
-
-/// Non-Flash HUD, video playback, and loading screen.
-pub(crate) struct UiPlugins;
-
-impl PluginGroup for UiPlugins {
-    fn build(self) -> PluginGroupBuilder {
-        PluginGroupBuilder::start::<Self>()
-            .add(ui::hud::HudPlugin)
-            .add(ui::video::VideoPlugin)
-            .add(ui::loadscreen::LoadScreenPlugin)
     }
 }
 
@@ -219,35 +150,28 @@ impl PluginGroup for RenderPlugins {
             .add(render::material::DaoMaterialPlugin)
             .add(render::render_path::RenderPathPlugin)
             .add(render::draw_order::DrawOrderPlugin)
-            .add(render::frame::FramePlugin)
-            .add(render::vignette::VignettePlugin)
-            .add(render::pillarbox::PillarboxPlugin)
-            .add(render::screenshot::ScreenshotPlugin)
-            .add(render::shadow::SunShadowPlugin)
-            .add(render::sky::SkyPlugin)
+            .add(render::CoreRenderPlugin)
             .add(render::glow::GlowPlugin)
             .add(render::vfx::VfxPlugin)
-            .add(render::arrows::ArrowsPlugin)
             .add(render::display_gamma::DisplayGammaPlugin)
-            .add(render::trails::TrailsPlugin)
             .add(render::cloth::ClothPlugin)
             .add(render::trees::TreesPlugin)
             .add(render::lights::SceneLightsPlugin)
     }
 }
 
-/// The game's subsystem plugin groups. `ScriptingPlugins` registers the world-pass schedules
-/// (`CreatureTwitch`, `CreatureStatue`, `CreatureStep`) before `MovementPlugins` adds systems to them.
+/// The game's subsystem plugins. `ScriptingPlugins` registers the world-pass schedules
+/// (`CreatureTwitch`, `CreatureStatue`, `CreatureStep`) before `MovementPlugin` adds systems to them.
 pub(super) fn add_game_plugins(app: &mut App, game: &std::path::Path) {
     app.add_plugins((
         ScriptingPlugins,
-        WorldPlugins,
-        MovementPlugins,
-        CreaturePlugins,
+        world::WorldPlugin,
+        movement::MovementPlugin,
+        creature::CreaturePlugin,
         ConversationPlugins,
         InputCameraPlugins,
         AudioPlugins::new(game.to_path_buf()),
-        UiPlugins,
+        ui::UiPlugin,
         RenderPlugins,
     ));
     #[cfg(feature = "remote")]

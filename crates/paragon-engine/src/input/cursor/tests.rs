@@ -1,5 +1,5 @@
-use super::CursorPlugin;
 use super::assets::{CUR, Cursors, NAMES};
+use super::register;
 use bevy::prelude::*;
 use bevy::window::CustomCursorImage;
 use paragon_core::input::cursor::{STANDARD, interface_default, set_cursor};
@@ -177,8 +177,8 @@ fn game_folder(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
 fn cursor_app(game: &std::path::Path) -> App {
     let mut app = App::new();
     app.init_resource::<Assets<Image>>()
-        .insert_resource(crate::world::level::GameDir(game.to_owned()))
-        .add_plugins(CursorPlugin);
+        .insert_resource(crate::world::level::GameDir(game.to_owned()));
+    register(&mut app);
     app
 }
 

@@ -190,37 +190,33 @@ pub(crate) fn sun_shafts_uniform(
 
 /// Registers the 2-pass MSAA-compatible volumetric sunlight shafts post-process in `Core3d`
 /// after XeGTAO and before HDR bloom.
-pub struct SunShaftsPlugin;
-
-impl Plugin for SunShaftsPlugin {
-    fn build(&self, app: &mut App) {
-        if app
-            .world()
-            .contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
-        {
-            embedded_asset!(app, "shaders/dao_sun_shafts.wesl");
-        }
-        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
-            return;
-        };
-        render_app
-            .init_resource::<SunShaftsScratch>()
-            .add_systems(RenderStartup, init_sun_shafts_pipelines)
-            .add_systems(
-                Render,
-                (
-                    prepare_sun_shafts_pipelines.in_set(RenderSystems::Prepare),
-                    prepare_sun_shafts_resources.in_set(RenderSystems::PrepareResources),
-                ),
-            )
-            .add_systems(
-                Core3d,
-                sun_shafts_pass
-                    .after(crate::render::gtao::gtao_pass)
-                    .before(bevy::post_process::bloom::bloom)
-                    .in_set(Core3dSystems::PostProcess),
-            );
+pub(crate) fn register(app: &mut App) {
+    if app
+        .world()
+        .contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
+    {
+        embedded_asset!(app, "shaders/dao_sun_shafts.wesl");
     }
+    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+        return;
+    };
+    render_app
+        .init_resource::<SunShaftsScratch>()
+        .add_systems(RenderStartup, init_sun_shafts_pipelines)
+        .add_systems(
+            Render,
+            (
+                prepare_sun_shafts_pipelines.in_set(RenderSystems::Prepare),
+                prepare_sun_shafts_resources.in_set(RenderSystems::PrepareResources),
+            ),
+        )
+        .add_systems(
+            Core3d,
+            sun_shafts_pass
+                .after(crate::render::gtao::gtao_pass)
+                .before(bevy::post_process::bloom::bloom)
+                .in_set(Core3dSystems::PostProcess),
+        );
 }
 
 struct SunShaftsLayoutSet {

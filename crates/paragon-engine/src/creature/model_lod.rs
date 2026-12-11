@@ -44,17 +44,13 @@ use paragon_core::world::World as RulesWorld;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
 
-pub struct ModelLodPlugin;
-
-impl Plugin for ModelLodPlugin {
-    fn build(&self, app: &mut App) {
-        app.add_systems(
-            PostUpdate,
-            show_lod
-                .before(crate::camera::CameraFadeSystems)
-                .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
-        );
-    }
+pub(crate) fn register(app: &mut App) {
+    app.add_systems(
+        PostUpdate,
+        show_lod
+            .before(crate::camera::CameraFadeSystems)
+            .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
+    );
 }
 
 /// A creature's max-LOD (LOD0) meshes and its logical distance band level: a component of its

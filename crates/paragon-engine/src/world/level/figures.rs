@@ -111,7 +111,7 @@ pub fn draw_figures(
     }
 }
 
-/// Draws newly spawned character creation [`Paperdoll`] figures in the same frame `StagePlugin` spawns them, so
+/// Draws newly spawned character creation [`Paperdoll`] figures in the same frame `ui::stage` spawns them, so
 /// changing race/gender/class/appearance never leaves a 1-frame empty stage between despawning the old figure and
 /// building the replacement.
 pub fn draw_paperdolls(

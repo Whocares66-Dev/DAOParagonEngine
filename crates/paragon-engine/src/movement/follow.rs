@@ -66,26 +66,22 @@ pub fn free_toward(
     Some(CoreVec3::new(at.x, at.y, z))
 }
 
-pub struct FollowPlugin;
-
-impl Plugin for FollowPlugin {
-    fn build(&self, app: &mut App) {
-        // The follow is the controlled creature's update's (paragon_core::game::party::follow::party_follow): run at
-        // its turn in the world pass (`CreatureStatue`, the host's part of its statue block), before the commands it
-        // gives are carried out. What a conversation's end asks of the party is the dialogue mode's leave's
-        // (`GameModeDialog::Leave` 0x006910D0, at 0x006911B2), inside the frame's switch (0x00641F9A): right after it,
-        // before the client pass (0x00641FC0). The keys' messages are handled as the input is dispatched, before the
-        // world's frame (0x00412EB0).
-        app.add_systems(
-            Update,
-            (party_keys.in_set(crate::frame::InputDispatchSet), mark_controlled).chain(),
-        )
-        .add_systems(
-            crate::scripting::world_pass::FrameSwitched,
-            party_after_talk.before(crate::conversation::dialogue::DialogueEntry),
-        )
-        .add_systems(crate::scripting::world_pass::CreatureStatue, follow_party);
-    }
+pub(crate) fn register(app: &mut App) {
+    // The follow is the controlled creature's update's (paragon_core::game::party::follow::party_follow): run at
+    // its turn in the world pass (`CreatureStatue`, the host's part of its statue block), before the commands it
+    // gives are carried out. What a conversation's end asks of the party is the dialogue mode's leave's
+    // (`GameModeDialog::Leave` 0x006910D0, at 0x006911B2), inside the frame's switch (0x00641F9A): right after it,
+    // before the client pass (0x00641FC0). The keys' messages are handled as the input is dispatched, before the
+    // world's frame (0x00412EB0).
+    app.add_systems(
+        Update,
+        (party_keys.in_set(crate::frame::InputDispatchSet), mark_controlled).chain(),
+    )
+    .add_systems(
+        crate::scripting::world_pass::FrameSwitched,
+        party_after_talk.before(crate::conversation::dialogue::DialogueEntry),
+    )
+    .add_systems(crate::scripting::world_pass::CreatureStatue, follow_party);
 }
 
 /// The party's keys, as keymap.gda binds them by default (DAOLib dev/GUI.md, the table of bindings; #34):

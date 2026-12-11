@@ -30,12 +30,13 @@ pub(crate) fn atmosphere_uniforms(
 #[derive(Component)]
 pub struct SkyDome;
 
-pub struct SkyPlugin;
-
-impl Plugin for SkyPlugin {
-    fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, follow_eye.before(TransformSystems::Propagate));
-    }
+pub(crate) fn register(app: &mut App) {
+    app.add_systems(
+        PostUpdate,
+        follow_eye
+            .after(crate::camera::CameraSystems::Apply)
+            .before(TransformSystems::Propagate),
+    );
 }
 
 /// The dome at the camera's place, in its parent's (the game's) axes: Bevy's (x, y, z) is the

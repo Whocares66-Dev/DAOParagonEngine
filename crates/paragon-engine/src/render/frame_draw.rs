@@ -121,7 +121,14 @@ pub struct FadeMasks {
     effect: Handle<Image>,
 }
 
-fn load_masks(mut commands: Commands, install: Res<crate::world::level::Install>, mut images: ResMut<Assets<Image>>) {
+fn load_masks(
+    mut commands: Commands,
+    install: Option<Res<crate::world::level::Install>>,
+    images: Option<ResMut<Assets<Image>>>,
+) {
+    let (Some(install), Some(mut images)) = (install, images) else {
+        return;
+    };
     let mut load = |name: &str| {
         let file = format!("{name}.dds");
         crate::render::stored_texture(&file, install.0.read_shipped(&file), &mut images).unwrap_or_default()
@@ -132,35 +139,36 @@ fn load_masks(mut commands: Commands, install: Res<crate::world::level::Install>
     });
 }
 
-pub struct FrameDrawPlugin;
-
-impl Plugin for FrameDrawPlugin {
-    fn build(&self, app: &mut App) {
+pub(crate) fn register(app: &mut App) {
+    if app
+        .world()
+        .contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
+    {
         embedded_asset!(app, "shaders/dao_frame.wesl");
         embedded_asset!(app, "shaders/dao_dof.wesl");
         embedded_asset!(app, "shaders/dao_frame_compute.wgsl");
-        app.add_plugins(ExtractResourcePlugin::<FadeMasks>::default())
-            .add_systems(Startup, load_masks);
-        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
-            return;
-        };
-        render_app
-            .init_resource::<FramePlan>()
-            .init_resource::<FrameTargets>()
-            .add_systems(RenderStartup, init_pipelines)
-            .add_systems(ExtractSchedule, extract_plan)
-            .add_systems(
-                Render,
-                (
-                    prepare_pipelines.in_set(RenderSystems::Prepare),
-                    prepare_frame.in_set(RenderSystems::PrepareResources),
-                ),
-            )
-            .edit_schedule(Core3d, |schedule| {
-                schedule.add_build_pass(OrderFrameEffectsAfterDof);
-            })
-            .add_systems(Core3d, frame_effect_systems());
     }
+    app.add_plugins(ExtractResourcePlugin::<FadeMasks>::default())
+        .add_systems(Startup, load_masks);
+    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+        return;
+    };
+    render_app
+        .init_resource::<FramePlan>()
+        .init_resource::<FrameTargets>()
+        .add_systems(RenderStartup, init_pipelines)
+        .add_systems(ExtractSchedule, extract_plan)
+        .add_systems(
+            Render,
+            (
+                prepare_pipelines.in_set(RenderSystems::Prepare),
+                prepare_frame.in_set(RenderSystems::PrepareResources),
+            ),
+        )
+        .edit_schedule(Core3d, |schedule| {
+            schedule.add_build_pass(OrderFrameEffectsAfterDof);
+        })
+        .add_systems(Core3d, frame_effect_systems());
 }
 
 /// Orders `frame_effects` strictly after Bevy's `pub(crate)` `depth_of_field` system in `Core3d`.

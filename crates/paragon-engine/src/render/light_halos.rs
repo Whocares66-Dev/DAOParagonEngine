@@ -199,39 +199,36 @@ pub(crate) fn build_light_halos_uniform(
 }
 
 /// Registers the MSAA-compatible analytical volumetric light halo pass in `Core3d` before HDR bloom.
-pub struct LightHalosPlugin;
-
-impl Plugin for LightHalosPlugin {
-    fn build(&self, app: &mut App) {
-        if app
-            .world()
-            .contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
-        {
-            embedded_asset!(app, "shaders/dao_light_halos.wesl");
-        }
-        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
-            return;
-        };
-        render_app
-            .init_resource::<ExtractedPracticalLights>()
-            .init_resource::<LightHalosScratch>()
-            .add_systems(RenderStartup, init_light_halos_pipelines)
-            .add_systems(ExtractSchedule, extract_practical_lights)
-            .add_systems(
-                Render,
-                (
-                    prepare_light_halos_pipelines.in_set(RenderSystems::Prepare),
-                    prepare_light_halos_uniform.in_set(RenderSystems::PrepareResources),
-                ),
-            )
-            .add_systems(
-                Core3d,
-                light_halos_pass
-                    .after(crate::render::gtao::gtao_pass)
-                    .before(bevy::post_process::bloom::bloom)
-                    .in_set(Core3dSystems::PostProcess),
-            );
+pub(crate) fn register(app: &mut App) {
+    if app
+        .world()
+        .contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
+    {
+        embedded_asset!(app, "shaders/dao_light_halos.wesl");
     }
+    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+        return;
+    };
+    render_app
+        .init_resource::<ExtractedPracticalLights>()
+        .init_resource::<LightHalosScratch>()
+        .add_systems(RenderStartup, init_light_halos_pipelines)
+        .add_systems(ExtractSchedule, extract_practical_lights)
+        .add_systems(
+            Render,
+            (
+                prepare_light_halos_pipelines.in_set(RenderSystems::Prepare),
+                prepare_light_halos_uniform.in_set(RenderSystems::PrepareResources),
+            ),
+        )
+        .add_systems(
+            Core3d,
+            light_halos_pass
+                .after(crate::render::gtao::gtao_pass)
+                .after(crate::render::sun_shafts::sun_shafts_pass)
+                .before(bevy::post_process::bloom::bloom)
+                .in_set(Core3dSystems::PostProcess),
+        );
 }
 
 #[derive(Resource, Default)]

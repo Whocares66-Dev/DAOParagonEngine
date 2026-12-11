@@ -140,7 +140,6 @@ impl Plugin for GuiPlugin {
             .insert_resource(shared.clone())
             .insert_resource(movie_cache)
             .init_resource::<crate::creature::character::HeroMorphs>()
-            .add_plugins(crate::ui::picture::PicturePlugin)
             .insert_resource(MovieNames(names.clone()))
             .init_resource::<GuiCalls>()
             .add_message::<SelectionChanged>()
@@ -193,7 +192,6 @@ impl Plugin for GuiPlugin {
             .init_resource::<CharGenState>()
             .init_resource::<crate::ui::death::DeathScreenUp>()
             .init_resource::<crate::ui::stage::Stage>()
-            .add_plugins(crate::ui::picker_stage::PickerStagePlugin)
             .init_resource::<crate::ui::saves::SaveJob>()
             .add_systems(
                 Update,
@@ -313,14 +311,16 @@ impl Plugin for GuiPlugin {
                 .resource_mut::<crate::ui::loadscreen::LoadScreen>()
                 .movie = true;
         }
+        crate::ui::picture::register(app);
+        crate::ui::picker_stage::register(app);
         if plays("portraits") {
-            app.add_plugins(crate::ui::portrait::PortraitPlugin);
+            crate::ui::portrait::register(app);
         }
         if plays("inventory") || plays("characterrecord") {
-            app.add_plugins(crate::ui::paperdoll::PaperdollPlugin);
+            crate::ui::paperdoll::register(app);
         }
         if plays("chargen") {
-            app.add_plugins(crate::ui::stage::StagePlugin);
+            crate::ui::stage::register(app);
         }
         if plays("quickbar") {
             app.insert_resource(crate::ui::hud::RealHud);
@@ -329,7 +329,7 @@ impl Plugin for GuiPlugin {
             app.insert_resource(crate::conversation::dialogue::RealConversation);
         }
         if plays("floatylayer") {
-            app.add_plugins(crate::ui::floaty::FloatyPlugin);
+            crate::ui::floaty::register(app);
         }
         if plays("savescreen") {
             app.init_resource::<crate::save::saving::Saving>()

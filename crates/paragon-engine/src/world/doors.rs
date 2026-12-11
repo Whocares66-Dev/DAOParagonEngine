@@ -22,27 +22,24 @@ use appearance::placeable_looks;
 pub use interaction::use_spot;
 pub(crate) use visibility::{FadePlaceables, fade_placeables, show_doors_for_scene};
 
-pub struct DoorsPlugin;
-
-impl Plugin for DoorsPlugin {
-    fn build(&self, app: &mut App) {
-        // A state the world pass set is played in its frame (`ForScript_SetPlaceableState` 0x0074F9D0 plays at once).
-        app.add_systems(
-            Update,
-            placeable_looks
-                .after(crate::frame::WorldPassSet)
-                .before(crate::frame::ModeUpdateSet),
-        )
-        // The doors shown for the scene and the placeables' fades, among the camera's fades once the frame's transforms
-        // are propagated.
-        .add_systems(
-            PostUpdate,
-            (show_doors_for_scene, fade_placeables)
-                .chain()
-                .in_set(crate::camera::CameraFadeSystems)
-                .after(TransformSystems::Propagate),
-        );
-    }
+pub(crate) fn register(app: &mut App) {
+    // A state the world pass set is played in its frame (`ForScript_SetPlaceableState` 0x0074F9D0 plays at once).
+    app.add_systems(
+        Update,
+        placeable_looks
+            .in_set(crate::frame::WorldLiveSet)
+            .after(crate::frame::WorldPassSet)
+            .before(crate::frame::ModeUpdateSet),
+    )
+    // The doors shown for the scene and the placeables' fades, among the camera's fades once the frame's transforms
+    // are propagated.
+    .add_systems(
+        PostUpdate,
+        (show_doors_for_scene, fade_placeables)
+            .chain()
+            .in_set(crate::camera::CameraFadeSystems)
+            .after(TransformSystems::Propagate),
+    );
 }
 
 /// A placeable's nodes' rest translations, by name in lower case: what its clips' translations are

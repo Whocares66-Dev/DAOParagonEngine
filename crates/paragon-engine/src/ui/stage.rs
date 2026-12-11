@@ -127,43 +127,39 @@ impl Stage {
     }
 }
 
-pub struct StagePlugin;
-
-impl Plugin for StagePlugin {
-    fn build(&self, app: &mut App) {
-        let active = |stage: Res<Stage>, figures: Query<(), With<Paperdoll>>| stage.was_open || !figures.is_empty();
-        app.init_resource::<Stage>()
-            .add_systems(
-                Update,
-                (
-                    switch_stage.pipe(set_stage_area),
-                    open_creation,
-                    end_intro.run_if(active),
-                    keep_figure.run_if(active),
-                    crate::world::level::figures::draw_paperdolls
-                        .run_if(active)
-                        .run_if(resource_exists::<crate::world::level::Install>)
-                        .in_set(crate::frame::WorldLiveSet),
-                    hide_wielded.run_if(active),
-                    turn_figure.run_if(active),
-                    twitch_figure.run_if(active),
-                    tell_tree.run_if(active),
-                )
-                    .chain()
-                    .in_set(crate::frame::InterfaceUpdateSet),
-            )
-            // The paperdoll's picture of its figure (`UpdateCharGenScreenshot` 0x007C0190), lit by the paperdoll's rig.
-            .init_resource::<crate::ui::paperdoll::CharGenScreenshot>()
-            .add_systems(
-                Update,
-                (crate::ui::portrait::read_rig, crate::ui::paperdoll::char_gen_screenshot)
-                    .chain()
+pub(crate) fn register(app: &mut App) {
+    let active = |stage: Res<Stage>, figures: Query<(), With<Paperdoll>>| stage.was_open || !figures.is_empty();
+    app.init_resource::<Stage>()
+        .add_systems(
+            Update,
+            (
+                switch_stage.pipe(set_stage_area),
+                open_creation,
+                end_intro.run_if(active),
+                keep_figure.run_if(active),
+                crate::world::level::figures::draw_paperdolls
                     .run_if(active)
-                    .after(hide_wielded)
-                    .in_set(crate::frame::InterfaceUpdateSet),
+                    .run_if(resource_exists::<crate::world::level::Install>)
+                    .in_set(crate::frame::WorldLiveSet),
+                hide_wielded.run_if(active),
+                turn_figure.run_if(active),
+                twitch_figure.run_if(active),
+                tell_tree.run_if(active),
             )
-            .add_systems(PostUpdate, camera.in_set(crate::camera::CameraSystems::Write));
-    }
+                .chain()
+                .in_set(crate::frame::InterfaceUpdateSet),
+        )
+        // The paperdoll's picture of its figure (`UpdateCharGenScreenshot` 0x007C0190), lit by the paperdoll's rig.
+        .init_resource::<crate::ui::paperdoll::CharGenScreenshot>()
+        .add_systems(
+            Update,
+            (crate::ui::portrait::read_rig, crate::ui::paperdoll::char_gen_screenshot)
+                .chain()
+                .run_if(active)
+                .after(hide_wielded)
+                .in_set(crate::frame::InterfaceUpdateSet),
+        )
+        .add_systems(PostUpdate, camera.in_set(crate::camera::CameraSystems::Write));
 }
 
 fn open(tree: &SharedTree) -> bool {

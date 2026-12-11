@@ -66,28 +66,24 @@ impl std::ops::DerefMut for WeaponTrail {
 #[derive(Component)]
 struct TrailRibbon(Entity);
 
-pub struct TrailsPlugin;
-
-impl Plugin for TrailsPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<VertexWrites>()
+pub(crate) fn register(app: &mut App) {
+    app.init_resource::<VertexWrites>()
+        .init_resource::<RibbonWrites>()
+        .add_systems(Update, creatures_trails)
+        .add_systems(
+            PostUpdate,
+            (update_trails, drop_ribbons).after(TransformSystems::Propagate),
+        );
+    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+        render_app
             .init_resource::<RibbonWrites>()
-            .add_systems(Update, creatures_trails)
+            .add_systems(ExtractSchedule, extract_ribbons)
             .add_systems(
-                PostUpdate,
-                (update_trails, drop_ribbons).after(TransformSystems::Propagate),
+                Render,
+                upload_ribbons
+                    .in_set(RenderSystems::PrepareAssets)
+                    .after(allocate_and_free_meshes),
             );
-        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-            render_app
-                .init_resource::<RibbonWrites>()
-                .add_systems(ExtractSchedule, extract_ribbons)
-                .add_systems(
-                    Render,
-                    upload_ribbons
-                        .in_set(RenderSystems::PrepareAssets)
-                        .after(allocate_and_free_meshes),
-                );
-        }
     }
 }
 

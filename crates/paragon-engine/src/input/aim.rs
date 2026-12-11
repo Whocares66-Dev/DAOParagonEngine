@@ -55,28 +55,24 @@ pub struct AimArea {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AimSystems;
 
-pub struct AimPlugin;
-
-impl Plugin for AimPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<AimArea>().add_systems(
-            Update,
-            (
-                take_script_request,
-                perform_on_selected,
-                aim_area.pipe(update_aim).run_if(
-                    |input: Option<Res<paragon_core::input::InputState>>, area: Res<AimArea>| {
-                        input.is_some_and(|i| i.aim.aim().is_some()) || area.mark.is_some() || !area.inside.is_empty()
-                    },
-                ),
-            )
-                .chain()
-                .in_set(AimSystems)
-                // The aim is the explore mode's update's (`GameModeExplore::Update` 0x00712F90), after the world pass
-                // whose scripts ask for a target.
-                .in_set(crate::frame::ModeUpdateSet),
-        );
-    }
+pub(crate) fn register(app: &mut App) {
+    app.init_resource::<AimArea>().add_systems(
+        Update,
+        (
+            take_script_request,
+            perform_on_selected,
+            aim_area.pipe(update_aim).run_if(
+                |input: Option<Res<paragon_core::input::InputState>>, area: Res<AimArea>| {
+                    input.is_some_and(|i| i.aim.aim().is_some()) || area.mark.is_some() || !area.inside.is_empty()
+                },
+            ),
+        )
+            .chain()
+            .in_set(AimSystems)
+            // The aim is the explore mode's update's (`GameModeExplore::Update` 0x00712F90), after the world pass
+            // whose scripts ask for a target.
+            .in_set(crate::frame::ModeUpdateSet),
+    );
 }
 
 /// The player's order to use an ability (`PerformAbilityMessage`, 0x00711B50): core's

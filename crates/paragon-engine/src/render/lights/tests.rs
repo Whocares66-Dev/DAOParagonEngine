@@ -611,7 +611,7 @@ fn post_update_asset_mutating_sets_schedule_without_cycles() {
     app.add_plugins((
         AssetPlugin::default(),
         VisibilityPlugin,
-        crate::camera::CameraFadePlugin,
+        crate::camera::GameCameraPlugin,
         crate::render::trees::TreesPlugin,
         crate::render::vfx::VfxPlugin,
         SceneLightsPlugin,

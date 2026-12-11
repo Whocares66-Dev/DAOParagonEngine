@@ -48,27 +48,28 @@ use bevy::shader::Shader;
 use paragon_core::rendering::vignette::{INDEX_COUNT, build_vignette_mesh};
 use std::collections::HashMap;
 
-pub struct VignettePlugin;
-
-impl Plugin for VignettePlugin {
-    fn build(&self, app: &mut App) {
+pub(crate) fn register(app: &mut App) {
+    if app
+        .world()
+        .contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
+    {
         embedded_asset!(app, "shaders/dao_vignette.wesl");
-        app.add_plugins(ExtractResourcePlugin::<VignetteTexture>::default())
-            .add_systems(Startup, load_texture);
-        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
-            return;
-        };
-        render_app
-            .add_systems(RenderStartup, init_pipeline)
-            .add_systems(Render, prepare_pipelines.in_set(RenderSystems::Prepare))
-            .add_systems(
-                Core3d,
-                vignette
-                    .in_set(Core3dSystems::PostProcess)
-                    .after(crate::render::frame_draw::frame_effects)
-                    .before(tonemapping),
-            );
     }
+    app.add_plugins(ExtractResourcePlugin::<VignetteTexture>::default())
+        .add_systems(Startup, load_texture);
+    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+        return;
+    };
+    render_app
+        .add_systems(RenderStartup, init_pipeline)
+        .add_systems(Render, prepare_pipelines.in_set(RenderSystems::Prepare))
+        .add_systems(
+            Core3d,
+            vignette
+                .in_set(Core3dSystems::PostProcess)
+                .after(crate::render::frame_draw::frame_effects)
+                .before(tonemapping),
+        );
 }
 
 /// da_vignette.dds (its colour near black, its alpha the darkening).
@@ -76,7 +77,14 @@ impl Plugin for VignettePlugin {
 #[extract_app(RenderApp)]
 struct VignetteTexture(Handle<Image>);
 
-fn load_texture(mut commands: Commands, install: Res<crate::world::level::Install>, mut images: ResMut<Assets<Image>>) {
+fn load_texture(
+    mut commands: Commands,
+    install: Option<Res<crate::world::level::Install>>,
+    images: Option<ResMut<Assets<Image>>>,
+) {
+    let (Some(install), Some(mut images)) = (install, images) else {
+        return;
+    };
     let file = "da_vignette.dds";
     let handle = crate::render::stored_texture(file, install.0.read(file), &mut images).unwrap_or_default();
     if let Some(mut image) = images.get_mut(&handle) {

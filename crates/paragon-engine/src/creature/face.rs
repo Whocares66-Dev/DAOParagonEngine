@@ -55,22 +55,18 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// MMHFacialAnimationBlueprintName on a head's model.
 const BLUEPRINT: u32 = 6248;
 
-pub struct FacePlugin;
-
-impl Plugin for FacePlugin {
-    fn build(&self, app: &mut App) {
-        app.add_systems(
-            PostUpdate,
-            (
-                (begin, clock).chain().before(crate::audio::SpeakSet),
-                restore.after(AnimationSystems).before(crate::creature::lookat::look_at),
-                apply
-                    .after(crate::creature::lookat::look_at)
-                    .after(clock)
-                    .before(TransformSystems::Propagate),
-            ),
-        );
-    }
+pub(crate) fn register(app: &mut App) {
+    app.add_systems(
+        PostUpdate,
+        (
+            (begin, clock).chain().before(crate::audio::SpeakSet),
+            restore.after(AnimationSystems).before(crate::creature::lookat::look_at),
+            apply
+                .after(crate::creature::lookat::look_at)
+                .after(clock)
+                .before(TransformSystems::Propagate),
+        ),
+    );
 }
 
 /// What a bone was given last: its transform before and as left.

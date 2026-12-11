@@ -34,12 +34,13 @@ use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
 
-pub struct OcclusionPlugin;
-
-impl Plugin for OcclusionPlugin {
-    fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, occlude.before(crate::audio::mixer::DriveSet));
-    }
+pub(crate) fn register(app: &mut App) {
+    app.add_systems(
+        PostUpdate,
+        occlude
+            .after(TransformSystems::Propagate)
+            .before(crate::audio::mixer::DriveSet),
+    );
 }
 
 /// A placeable's `OcclusionFactor`, none for an appearance without the column.

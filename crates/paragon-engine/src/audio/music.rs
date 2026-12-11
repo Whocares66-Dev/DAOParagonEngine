@@ -87,19 +87,10 @@ pub struct Music {
     sounding: Option<String>,
 }
 
-pub struct MusicPlugin;
-
-/// The music's systems, which the ducking runs before (`SoundManager::UpdateDucking` comes first in its update).
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub struct MusicSystems;
-
-impl Plugin for MusicPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<Music>().add_message::<MusicCommand>().add_systems(
-            Update,
-            (area_theme, commands, regions, update).chain().in_set(MusicSystems),
-        );
-    }
+pub(crate) fn register(app: &mut App) {
+    app.init_resource::<Music>()
+        .add_message::<MusicCommand>()
+        .add_systems(Update, (area_theme, commands, regions, update).chain());
 }
 
 impl Music {
@@ -117,7 +108,11 @@ impl Music {
 /// The area shown: the old area's music state goes to 0 (`CCArea::SetSoundsAndMusicActive(false)` from the load's
 /// reset: `SetIntensity(0, 0)`, 0x0067C1F6), its music regions are the new area's, and its `MusicPreset` is the theme
 /// (`SetSoundsAndMusicActive(true)`, 0x0067C201).
-fn area_theme(shown: Res<crate::world::level::AreaToShow>, mut music: ResMut<Music>, mut mixer: ResMut<Mixer>) {
+pub(super) fn area_theme(
+    shown: Res<crate::world::level::AreaToShow>,
+    mut music: ResMut<Music>,
+    mut mixer: ResMut<Mixer>,
+) {
     if !shown.is_changed() {
         return;
     }

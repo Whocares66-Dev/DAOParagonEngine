@@ -28,12 +28,8 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::{Index, Placed, RoomAnimNode, RoomAnimTree};
 
-pub struct RoomAnimationPlugin;
-
-impl Plugin for RoomAnimationPlugin {
-    fn build(&self, app: &mut App) {
-        app.add_systems(Update, start_room_animations);
-    }
+pub(crate) fn register(app: &mut App) {
+    app.add_systems(Update, start_room_animations.in_set(crate::frame::WorldLiveSet));
 }
 
 /// A placed room model that plays a clip of its own: the clip's file, its speed and whether it loops, and the nodes'

@@ -63,13 +63,9 @@ pub(crate) enum Source {
 #[derive(Resource, Default)]
 pub struct Ducking(pub(crate) paragon_core::audio::ducking::Ducking<Source>);
 
-pub struct DuckingPlugin;
-
-impl Plugin for DuckingPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<Ducking>()
-            .add_systems(Update, duck.before(crate::audio::music::MusicSystems));
-    }
+pub(crate) fn register(app: &mut App) {
+    app.init_resource::<Ducking>()
+        .add_systems(Update, duck.before(crate::audio::music::area_theme));
 }
 
 /// Collects each category's effective authored linear volume down the tree (`parent × child`), keyed in lower case.

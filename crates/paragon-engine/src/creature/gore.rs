@@ -117,10 +117,6 @@ pub fn set_model_gore_threshold(
     }
 }
 
-pub struct GorePlugin;
-
-impl Plugin for GorePlugin {
-    fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, drive_gore.before(TransformSystems::Propagate));
-    }
+pub(crate) fn register(app: &mut App) {
+    app.add_systems(PostUpdate, drive_gore.before(TransformSystems::Propagate));
 }

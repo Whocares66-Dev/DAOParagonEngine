@@ -178,23 +178,20 @@ impl Ambience {
     }
 }
 
-pub struct AmbiencePlugin;
-
-impl Plugin for AmbiencePlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<Ambience>()
-            .init_resource::<ListenerReverbState>()
-            // The area's sound objects follow the world pass that made or moved them (`UpdateSound`, after
-            // `GameModeController::Update` in `FrameUpdate` 0x005D7560).
-            .add_systems(
-                Update,
-                (
-                    playback::area_sounds.run_if(resource_exists_and_changed::<crate::world::level::AreaToShow>),
-                    playback::play_sounds,
-                )
-                    .chain()
-                    .after(crate::frame::WorldPassSet)
-                    .before(crate::frame::ModeUpdateSet),
-            );
-    }
+pub(crate) fn register(app: &mut App) {
+    app.init_resource::<Ambience>()
+        .init_resource::<ListenerReverbState>()
+        // The area's sound objects follow the world pass that made or moved them (`UpdateSound`, after
+        // `GameModeController::Update` in `FrameUpdate` 0x005D7560).
+        .add_systems(
+            Update,
+            (
+                playback::area_sounds.run_if(resource_exists_and_changed::<crate::world::level::AreaToShow>),
+                playback::play_sounds,
+            )
+                .chain()
+                .in_set(crate::frame::WorldLiveSet)
+                .after(crate::frame::WorldPassSet)
+                .before(crate::frame::ModeUpdateSet),
+        );
 }

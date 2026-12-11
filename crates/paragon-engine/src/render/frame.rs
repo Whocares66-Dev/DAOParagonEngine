@@ -66,14 +66,9 @@ pub struct GameFrameEffects;
 #[derive(Resource, Clone, Default)]
 pub struct AreaFrameEffects(pub Vec<FrameEffect>);
 
-pub struct FramePlugin;
-
-impl Plugin for FramePlugin {
-    fn build(&self, app: &mut App) {
-        app.add_plugins((
-            ExtractComponentPlugin::<GameFrameEffects>::default(),
-            crate::render::frame_draw::FrameDrawPlugin,
-        ))
+pub(crate) fn register(app: &mut App) {
+    crate::render::frame_draw::register(app);
+    app.add_plugins(ExtractComponentPlugin::<GameFrameEffects>::default())
         .init_resource::<AreaFrameEffects>()
         .init_resource::<ColourCurves>()
         .add_systems(Startup, frame_buffer_effects_startup)
@@ -83,8 +78,13 @@ impl Plugin for FramePlugin {
                 .after(crate::frame::WorldPassSet)
                 .before(crate::frame::ModeUpdateSet),
         )
-        .add_systems(PostUpdate, (cache_frame_parameters, tick, follow_curve));
-    }
+        .add_systems(
+            PostUpdate,
+            (cache_frame_parameters, tick, follow_curve)
+                .chain()
+                .after(crate::camera::CameraSystems::Apply)
+                .before(bevy::asset::AssetEventSystems),
+        );
 }
 
 /// A target resource as FBRenderTargetResource::Create 0x00461C00 reads it: its name and the flags its attributes set

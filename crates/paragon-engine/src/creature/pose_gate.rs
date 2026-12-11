@@ -46,17 +46,13 @@ pub(crate) struct PoseGate {
 /// Frames a figure's list of meshes is kept.
 const REFRESH: u8 = 30;
 
-pub struct PoseGatePlugin;
-
-impl Plugin for PoseGatePlugin {
-    fn build(&self, app: &mut App) {
-        app.add_systems(
-            PostUpdate,
-            gate_poses
-                .before(bevy::animation::animate_targets)
-                .in_set(AnimationSystems),
-        );
-    }
+pub(crate) fn register(app: &mut App) {
+    app.add_systems(
+        PostUpdate,
+        gate_poses
+            .before(bevy::animation::animate_targets)
+            .in_set(AnimationSystems),
+    );
 }
 
 fn gate_poses(
@@ -168,9 +164,9 @@ mod tests {
             AssetPlugin::default(),
             AnimationPlugin,
             crate::creature::clipset::ClipSetPlugin,
-            PoseGatePlugin,
         ))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(DT)));
+        register(&mut app);
         app
     }
 

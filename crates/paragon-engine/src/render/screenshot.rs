@@ -30,19 +30,15 @@ struct CleanCaptureState {
     restore_next_frame: bool,
 }
 
-pub struct ScreenshotPlugin;
-
-impl Plugin for ScreenshotPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<Screenshots>()
-            .init_resource::<CleanCaptureState>()
-            .add_message::<ScreenshotRequest>()
-            .add_systems(
-                PreUpdate,
-                (restore_mod_ui, take).chain().after(crate::input::InputSet::Read),
-            )
-            .add_systems(Last, (queue_mod_screenshots, save_queued).chain());
-    }
+pub(crate) fn register(app: &mut App) {
+    app.init_resource::<Screenshots>()
+        .init_resource::<CleanCaptureState>()
+        .add_message::<ScreenshotRequest>()
+        .add_systems(
+            PreUpdate,
+            (restore_mod_ui, take).chain().after(crate::input::InputSet::Read),
+        )
+        .add_systems(Last, (queue_mod_screenshots, save_queued).chain());
 }
 
 fn restore_mod_ui(mut clean: ResMut<CleanCaptureState>, scaleform: Option<Res<paragon_plugin::gui::ModScaleform>>) {

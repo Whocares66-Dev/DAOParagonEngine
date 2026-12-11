@@ -76,6 +76,16 @@ pub mod video;
 
 use bevy::prelude::*;
 
+/// Non-Flash HUD, video playback, and loading screen.
+pub struct UiPlugin;
+
+impl Plugin for UiPlugin {
+    fn build(&self, app: &mut App) {
+        hud::register(app);
+        app.add_plugins((video::VideoPlugin, loadscreen::LoadScreenPlugin));
+    }
+}
+
 /// The floaty layer's movie is played (floaty.rs takes the scripts' floaty requests and the barks' lines; dialogue.rs
 /// then draws no bark text of its own).
 #[derive(Resource)]

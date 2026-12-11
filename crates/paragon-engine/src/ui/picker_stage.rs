@@ -104,44 +104,40 @@ fn activate(
     }
 }
 
-pub(crate) struct PickerStagePlugin;
-
-impl Plugin for PickerStagePlugin {
-    fn build(&self, app: &mut App) {
-        let picker_active = |tree: Res<SharedTree>, stage: Res<PickerStage>| {
-            stage.made || stage.previous.is_some() || tree.lock().picker.is_some()
-        };
-        app.init_resource::<PickerStage>()
-            .add_systems(
-                Update,
-                (
-                    clone_looks.pipe(clones),
-                    activate,
-                    reveal,
-                    clone_states.pipe(animate),
-                    pose_states.pipe(poses),
-                    crust,
-                    lighting,
-                )
-                    .chain()
-                    .run_if(picker_active)
-                    .in_set(crate::frame::InterfaceUpdateSet),
+pub(crate) fn register(app: &mut App) {
+    let picker_active = |tree: Res<SharedTree>, stage: Res<PickerStage>| {
+        stage.made || stage.previous.is_some() || tree.lock().picker.is_some()
+    };
+    app.init_resource::<PickerStage>()
+        .add_systems(
+            Update,
+            (
+                clone_looks.pipe(clones),
+                activate,
+                reveal,
+                clone_states.pipe(animate),
+                pose_states.pipe(poses),
+                crust,
+                lighting,
             )
-            .add_systems(
-                PostUpdate,
-                camera.run_if(picker_active).in_set(crate::camera::CameraSystems::Write),
-            )
-            // The entries' update is the mode's (`GameModePartyPicker::Update` 0x0076C720), before the interface's.
-            .add_systems(Update, look.run_if(picker_active).in_set(crate::frame::ModeUpdateSet))
-            // The parts' pose after the clips are written and before the bones' places are made, as the creatures'
-            // look-at is.
-            .add_systems(
-                PostUpdate,
-                pose_looks
-                    .run_if(picker_active)
-                    .after(bevy::app::AnimationSystems)
-                    .after(crate::creature::lookat::look_at)
-                    .before(bevy::transform::TransformSystems::Propagate),
-            );
-    }
+                .chain()
+                .run_if(picker_active)
+                .in_set(crate::frame::InterfaceUpdateSet),
+        )
+        .add_systems(
+            PostUpdate,
+            camera.run_if(picker_active).in_set(crate::camera::CameraSystems::Write),
+        )
+        // The entries' update is the mode's (`GameModePartyPicker::Update` 0x0076C720), before the interface's.
+        .add_systems(Update, look.run_if(picker_active).in_set(crate::frame::ModeUpdateSet))
+        // The parts' pose after the clips are written and before the bones' places are made, as the creatures'
+        // look-at is.
+        .add_systems(
+            PostUpdate,
+            pose_looks
+                .run_if(picker_active)
+                .after(bevy::app::AnimationSystems)
+                .after(crate::creature::lookat::look_at)
+                .before(bevy::transform::TransformSystems::Propagate),
+        );
 }

@@ -9,3 +9,15 @@ pub mod steer;
 pub mod transition;
 pub mod walk;
 pub mod walkgrid;
+
+use bevy::prelude::*;
+
+/// Creature locomotion and party follow.
+pub struct MovementPlugin;
+
+impl Plugin for MovementPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(walk::WalkPlugin);
+        follow::register(app);
+    }
+}

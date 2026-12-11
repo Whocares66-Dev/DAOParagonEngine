@@ -12,9 +12,8 @@ mod tests;
 
 pub use interface::InterfaceSounds;
 
-use crate::audio::ambience::AmbiencePlugin;
-use crate::audio::mixer::{Mixer, MixerPlugin};
-use crate::audio::music::{MusicCommand, MusicPlugin};
+use crate::audio::mixer::Mixer;
+use crate::audio::music::MusicCommand;
 use crate::audio::soundbank::SoundBank;
 use bevy::prelude::*;
 use paragon_core::audio::sound_set::ProjectStep;
@@ -31,44 +30,43 @@ fn read_sound_settings(install: Res<crate::world::level::Install>, mut mixer: Re
 
 impl Plugin for GameSoundPlugin {
     fn build(&self, app: &mut App) {
+        crate::audio::register_sound(app);
         let off = crate::settings::Settings::in_world(app.world()).sound_off;
         let mixer = Mixer::with_sound_off(Arc::new(SoundBank::new(&self.0)), off);
         let off = mixer.off;
         app.insert_resource(mixer)
             .add_message::<crate::audio::creature_sound::ClipSound>()
             .init_resource::<InterfaceSounds>()
-            .add_systems(Startup, read_sound_settings)
-            .add_plugins(MixerPlugin);
+            .add_systems(Startup, read_sound_settings);
+        crate::audio::mixer::register(app);
         if off {
             info!("sound: PARAGON_SOUND=off");
             return;
         }
-        app.add_plugins((
-            MusicPlugin,
-            crate::audio::ducking::DuckingPlugin,
-            AmbiencePlugin,
-            crate::audio::creature_sound::CreatureSoundPlugin,
-            crate::audio::occlusion::OcclusionPlugin,
-        ))
-        .init_resource::<cutscene::CutsceneVoices>()
-        .add_message::<ProjectStep>()
-        .add_message::<SoundRequest>()
-        .add_systems(
-            Update,
-            // What the scripts asked of the sound in the world pass and what the movies asked in the interface's
-            // update, each in the frame it was asked, as the exe's calls play at once: the rules' messages read every
-            // frame, with no run condition (a reader skipped through a pause would read its backlog late).
-            (
+        crate::audio::music::register(app);
+        crate::audio::ducking::register(app);
+        crate::audio::ambience::register(app);
+        crate::audio::occlusion::register(app);
+        app.add_plugins(crate::audio::creature_sound::CreatureSoundPlugin)
+            .init_resource::<cutscene::CutsceneVoices>()
+            .add_message::<ProjectStep>()
+            .add_message::<SoundRequest>()
+            .add_systems(
+                Update,
+                // What the scripts asked of the sound in the world pass and what the movies asked in the interface's
+                // update, each in the frame it was asked, as the exe's calls play at once: the rules' messages read every
+                // frame, with no run condition (a reader skipped through a pause would read its backlog late).
                 (
-                    scripts::script_requests,
-                    cutscene::cutscene_sounds,
-                    interface::interface_sounds,
-                ),
-                start_music,
-            )
-                .chain()
-                .after(crate::frame::InterfaceUpdateSet),
-        );
+                    (
+                        scripts::script_requests,
+                        cutscene::cutscene_sounds,
+                        interface::interface_sounds,
+                    ),
+                    start_music,
+                )
+                    .chain()
+                    .after(crate::frame::InterfaceUpdateSet),
+            );
     }
 }
 

@@ -26,25 +26,22 @@ use std::collections::{HashMap, HashSet};
 #[derive(Component)]
 pub struct Usable;
 
-pub struct InteractPlugin;
-
-impl Plugin for InteractPlugin {
-    fn build(&self, app: &mut App) {
-        if !app.is_plugin_added::<crate::movement::ground::PhysicsClockPlugin>() {
-            app.add_plugins(crate::movement::ground::PhysicsClockPlugin);
-        }
-        app.add_systems(
-            Update,
-            (
-                // The crossings of the frame's moves (`UpdateTriggerSet` 0x006AE100, from each `OnPositionChanged`).
-                cross_triggers,
-                trigger_report.run_if(|step: Option<Res<PhysicsStep>>| step.is_some_and(|s| s.substeps > 0)),
-            )
-                .chain()
-                .after(crate::scripting::world_pass::world_frame)
-                .before(crate::frame::ModeUpdateSet),
-        );
+pub(crate) fn register(app: &mut App) {
+    if !app.is_plugin_added::<crate::movement::ground::PhysicsClockPlugin>() {
+        app.add_plugins(crate::movement::ground::PhysicsClockPlugin);
     }
+    app.add_systems(
+        Update,
+        (
+            // The crossings of the frame's moves (`UpdateTriggerSet` 0x006AE100, from each `OnPositionChanged`).
+            cross_triggers,
+            trigger_report.run_if(|step: Option<Res<PhysicsStep>>| step.is_some_and(|s| s.substeps > 0)),
+        )
+            .chain()
+            .in_set(crate::frame::WorldLiveSet)
+            .after(crate::scripting::world_pass::world_frame)
+            .before(crate::frame::ModeUpdateSet),
+    );
 }
 
 /// What `trigger_report` keeps between frames.
