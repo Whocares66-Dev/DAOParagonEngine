@@ -128,10 +128,41 @@ fn reopen_output(mut output: ResMut<AudioOutput>, time: Res<Time<Real>>) {
     }
 }
 
+/// Configures a fresh rodio [`Player`] before appending audio so a sound started while muted or unfocused
+/// never leaks audible samples to the audio thread before [`apply_focus`] sees its [`AudioSink`].
+fn configure_player(player: &Player, settings: &PlaybackSettings, global_volume: GlobalVolume, active: bool) {
+    let muted = silenced(settings.muted, active);
+    let volume = settings.volume * global_volume.volume;
+    player.set_speed(settings.speed);
+    player.set_volume(if muted { 0.0 } else { volume.to_linear() });
+    if settings.paused {
+        player.pause();
+    }
+}
+
+/// Wraps a configured [`Player`] in a Bevy [`AudioSink`], recording the unmuted target volume so a later
+/// focus gain restores the intended gain without ever unmuting while unfocused.
+fn wrap_configured_sink(
+    player: Player,
+    settings: &PlaybackSettings,
+    global_volume: GlobalVolume,
+    active: bool,
+) -> AudioSink {
+    let muted = silenced(settings.muted, active);
+    let volume = settings.volume * global_volume.volume;
+    let mut sink = AudioSink::new(player);
+    if muted {
+        sink.mute();
+        sink.set_volume(volume);
+    }
+    sink
+}
+
 fn play_queued<T: Asset + Decodable>(
     output: Res<AudioOutput>,
     sources: Res<Assets<T>>,
     global_volume: Res<GlobalVolume>,
+    active: Res<AppActive>,
     queued: Query<(Entity, &AudioPlayer<T>, &PlaybackSettings), Without<AudioSink>>,
     mut commands: Commands,
 ) {
@@ -143,6 +174,7 @@ fn play_queued<T: Asset + Decodable>(
             continue;
         };
         let sink = Player::connect_new(stream.mixer());
+        configure_player(&sink, settings, *global_volume, active.0);
         let decoder = source.decoder();
         let looping = matches!(settings.mode, PlaybackMode::Loop);
         match (settings.start_position, settings.duration, looping) {
@@ -157,15 +189,7 @@ fn play_queued<T: Asset + Decodable>(
             (None, Some(len), false) => sink.append(decoder.take_duration(len)),
             (None, None, false) => sink.append(decoder),
         }
-        let mut sink = AudioSink::new(sink);
-        if settings.muted {
-            sink.mute();
-        }
-        sink.set_speed(settings.speed);
-        sink.set_volume(settings.volume * global_volume.volume);
-        if settings.paused {
-            sink.pause();
-        }
+        let sink = wrap_configured_sink(sink, settings, *global_volume, active.0);
         start_sink(commands.entity(entity), sink, settings.mode);
     }
 }
@@ -401,5 +425,34 @@ mod tests {
         for _ in 0..256 {
             assert_eq!(bus.next_sample(), 0.0);
         }
+    }
+
+    /// A sound started while unfocused must be muted from sample 0 before `apply_focus` runs, and restore its
+    /// configured volume once focus returns.
+    #[test]
+    fn queued_sound_while_unfocused_starts_silent_and_restores_volume_on_unmute() {
+        let settings = PlaybackSettings {
+            volume: bevy::audio::Volume::Linear(0.5),
+            ..PlaybackSettings::ONCE
+        };
+        let global = GlobalVolume::new(bevy::audio::Volume::Linear(0.8));
+        let (player, mut queue) = Player::new();
+        configure_player(&player, &settings, global, false);
+        player.append(rodio::buffer::SamplesBuffer::new(
+            std::num::NonZero::new(1).unwrap(),
+            std::num::NonZero::new(44_100).unwrap(),
+            vec![1.0_f32; 64],
+        ));
+        assert_eq!(player.volume(), 0.0, "player must be silent before wrapping");
+        assert_eq!(queue.next(), Some(0.0), "first pulled sample must be silent");
+
+        let mut sink = wrap_configured_sink(player, &settings, global, false);
+        assert!(sink.is_muted());
+        assert_eq!(queue.next(), Some(0.0));
+
+        sink.unmute();
+        assert!(!sink.is_muted());
+        assert!((sink.volume().to_linear() - 0.4).abs() < 1e-5);
+        assert!((queue.next().unwrap() - 0.4).abs() < 1e-5);
     }
 }
