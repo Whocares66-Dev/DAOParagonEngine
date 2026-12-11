@@ -86,20 +86,74 @@ impl ModOverlays {
             out.push(name);
         }
     }
+    fn all_names(&self) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        for folder in &self.folders {
+            names.extend(folder.files.keys().cloned());
+        }
+        for vf in &self.virtual_files {
+            names.insert(vf.name.clone());
+        }
+        names
+    }
 }
 
-fn scan_folder_files(dir: &Path, out: &mut HashMap<String, PathBuf>) {
+fn collect_folder_files(root: &Path, dir: &Path, out: &mut Vec<(String, String, String, PathBuf)>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            scan_folder_files(&path, out);
+            collect_folder_files(root, &path, out);
         } else if path.is_file()
             && let Some(file_name) = path.file_name().and_then(|n| n.to_str())
         {
-            out.insert(file_name.to_ascii_lowercase(), path);
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            out.push((rel.to_ascii_lowercase(), rel, file_name.to_ascii_lowercase(), path));
+        }
+    }
+}
+
+fn scan_folder_files(dir: &Path, out: &mut HashMap<String, PathBuf>) {
+    let mut found = Vec::new();
+    collect_folder_files(dir, dir, &mut found);
+    found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    for (_, _, name, path) in found {
+        out.insert(name, path);
+    }
+}
+
+struct MergedNames<I: Iterator> {
+    base: std::iter::Peekable<I>,
+    extra: std::iter::Peekable<std::collections::btree_set::IntoIter<String>>,
+}
+
+impl<'a, I> Iterator for MergedNames<I>
+where
+    I: Iterator<Item = &'a str>,
+{
+    type Item = String;
+
+    fn next(&mut self) -> Option<String> {
+        match (self.base.peek().copied(), self.extra.peek().map(String::as_str)) {
+            (Some(b), Some(e)) => match b.cmp(e) {
+                std::cmp::Ordering::Less => self.base.next().map(str::to_owned),
+                std::cmp::Ordering::Greater => self.extra.next(),
+                std::cmp::Ordering::Equal => {
+                    self.base.next();
+                    self.extra.next()
+                }
+            },
+            (Some(_), None) => self.base.next().map(str::to_owned),
+            (None, Some(_)) => self.extra.next(),
+            (None, None) => None,
         }
     }
 }
@@ -307,9 +361,20 @@ impl Index {
             .collect()
     }
 
-    /// Every resource's name, lower case, sorted.
+    /// Every resource's name, lower case, sorted (including visible mod overlays).
     pub fn names(&self) -> impl Iterator<Item = String> + '_ {
-        self.0.names().map(str::to_owned)
+        let extra = {
+            let overlays = self.2.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if overlays.is_empty() {
+                BTreeSet::new()
+            } else {
+                overlays.all_names()
+            }
+        };
+        MergedNames {
+            base: self.0.names().peekable(),
+            extra: extra.into_iter().peekable(),
+        }
     }
 
     /// Whether [`Index::read`] finds a copy of the resource to read (the read itself can still fail).
@@ -465,6 +530,62 @@ mod overlay_tests {
         assert!(index.remove_override_folder("test_mod", &mod_override));
         assert!(index.remove_virtual_file("test_mod", "mod_only.txt"));
         assert!(!index.has("mod_only.txt"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn names_includes_mod_overlays_sorted_and_deduplicated() {
+        let dir = std::env::temp_dir().join(format!("paragon_overlay_names_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let game = dir.join("game");
+        let mod_override = dir.join("mod_override");
+        std::fs::create_dir_all(game.join("packages/core/override")).unwrap();
+        std::fs::create_dir_all(&mod_override).unwrap();
+
+        std::fs::write(game.join("packages/core/override/base_m.xml"), b"base").unwrap();
+        std::fs::write(mod_override.join("atl_mod_a_dat.xml"), b"disk_xml").unwrap();
+        std::fs::write(mod_override.join("base_m.xml"), b"mod_dup").unwrap();
+
+        let index = Index::build(&game, None, None).unwrap();
+        index.add_override_folder("test_mod", &mod_override);
+        index.add_virtual_file("test_mod", "ats_mod_z_dat.xml", b"virt_xml".to_vec());
+
+        let names: Vec<String> = index.names().collect();
+        assert_eq!(names, vec!["atl_mod_a_dat.xml", "ats_mod_z_dat.xml", "base_m.xml"]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn duplicate_names_in_override_folder_resolve_deterministically_by_relative_path() {
+        let dir = std::env::temp_dir().join(format!("paragon_overlay_dup_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let game = dir.join("game");
+        std::fs::create_dir_all(game.join("packages/core/data")).unwrap();
+
+        // Build two folders with the same files created in opposite directory orders.
+        let folder1 = dir.join("folder1");
+        std::fs::create_dir_all(folder1.join("a_sub")).unwrap();
+        std::fs::create_dir_all(folder1.join("z_sub")).unwrap();
+        std::fs::write(folder1.join("a_sub/shared.txt"), b"from_a").unwrap();
+        std::fs::write(folder1.join("z_sub/shared.txt"), b"from_z").unwrap();
+
+        let folder2 = dir.join("folder2");
+        std::fs::create_dir_all(folder2.join("z_sub")).unwrap();
+        std::fs::create_dir_all(folder2.join("a_sub")).unwrap();
+        std::fs::write(folder2.join("z_sub/shared.txt"), b"from_z").unwrap();
+        std::fs::write(folder2.join("a_sub/shared.txt"), b"from_a").unwrap();
+
+        let index1 = Index::build(&game, None, None).unwrap();
+        index1.add_override_folder("m", &folder1);
+        let index2 = Index::build(&game, None, None).unwrap();
+        index2.add_override_folder("m", &folder2);
+
+        assert_eq!(index1.read("shared.txt").unwrap(), b"from_z");
+        assert_eq!(index2.read("shared.txt").unwrap(), b"from_z");
+        index1.reload_override_folders();
+        assert_eq!(index1.read("shared.txt").unwrap(), b"from_z");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

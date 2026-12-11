@@ -122,15 +122,28 @@ float ChromaAt(const uint8_t *plane, ptrdiff_t stride, int cw, int ch, int x, in
     return top * (1.0f - ty) + bottom * ty;
 }
 
-// A planar 4:2:0 frame (with or without alpha) as RGBA, as the game's Bink pixel shaders make it (binkAlpha.psh, binkNoAlpha.psh):
-// the one matrix and offsets their listings define whatever range the frame says, the chroma read bilinearly, and the alpha
-// the alpha plane's (at the draw alpha of 1.0 `MoviePlayerInternal::Draw` gives), 1 where there is none.
-void ToRgba(const AVFrame *f, std::vector<uint8_t> &out)
+bool SupportedPixelFormat(int fmt)
 {
-    const int w = f->width, h = f->height;
-    out.resize(static_cast<size_t>(w) * h * 4);
+    return fmt == AV_PIX_FMT_YUV420P || fmt == AV_PIX_FMT_YUVJ420P || fmt == AV_PIX_FMT_YUVA420P ||
+           fmt == AV_PIX_FMT_GRAY8;
+}
+
+// A planar 4:2:0 frame (with or without alpha) or 8-bit grayscale frame as RGBA, as the game's Bink pixel shaders make
+// it (binkAlpha.psh, binkNoAlpha.psh): the one matrix and offsets their listings define whatever range the frame says,
+// the chroma read bilinearly, and the alpha the alpha plane's (at the draw alpha of 1.0 `MoviePlayerInternal::Draw`
+// gives), 1 where there is none. Returns false and records an error for unsupported formats or missing planes.
+bool ToRgba(const AVFrame *f, std::vector<uint8_t> &out)
+{
+    if (!f || f->width <= 0 || f->height <= 0)
+        return Fail("invalid video frame dimensions");
+    if (!SupportedPixelFormat(f->format))
+        return Fail("unsupported video pixel format");
     const bool alpha = f->format == AV_PIX_FMT_YUVA420P;
     const bool gray = f->format == AV_PIX_FMT_GRAY8;
+    if (!f->data[0] || (!gray && (!f->data[1] || !f->data[2])) || (alpha && !f->data[3]))
+        return Fail("video frame is missing required image planes");
+    const int w = f->width, h = f->height;
+    out.resize(static_cast<size_t>(w) * h * 4);
     const int cw = (w + 1) / 2, ch = (h + 1) / 2;
     // The neutral chroma a frame without planes gives.
     const float neutral = 128.0f / 255.0f;
@@ -152,6 +165,7 @@ void ToRgba(const AVFrame *f, std::vector<uint8_t> &out)
             o += 4;
         }
     }
+    return true;
 }
 
 // The decoded samples as interleaved floats.
@@ -206,6 +220,18 @@ struct dl_video
     Item current;
     int64_t audioSamples = 0; // frames of audio produced so far, for the audio's clock
     bool flushed = false;
+    bool hasTerminalError = false;
+    std::string terminalError;
+
+    void RecordError(const std::string &what, int code = 0)
+    {
+        if (!hasTerminalError)
+        {
+            Fail(what, code);
+            hasTerminalError = true;
+            terminalError = lastError;
+        }
+    }
 
     ~dl_video()
     {
@@ -245,6 +271,8 @@ struct dl_video
             return Fail("the movie has no video");
         if (!OpenDecoder(videoStream, video))
             return false;
+        if (video->pix_fmt != AV_PIX_FMT_NONE && !SupportedPixelFormat(video->pix_fmt))
+            return Fail("unsupported video pixel format");
         audioStream = av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
         if (audioStream >= 0 && !OpenDecoder(audioStream, audio))
         {
@@ -270,7 +298,12 @@ struct dl_video
                 item.kind = 1;
                 const int64_t pts = frame->best_effort_timestamp;
                 item.time = pts == AV_NOPTS_VALUE ? -1.0 : pts * av_q2d(format->streams[videoStream]->time_base);
-                ToRgba(frame, item.rgba);
+                if (!ToRgba(frame, item.rgba))
+                {
+                    RecordError(lastError);
+                    av_frame_unref(frame);
+                    return;
+                }
             }
             else
             {
@@ -295,23 +328,25 @@ struct dl_video
                 queue.pop_front();
                 return current.kind;
             }
+            if (hasTerminalError)
+            {
+                lastError = terminalError;
+                return -1;
+            }
             if (flushed)
                 return 0;
             const int r = av_read_frame(format, packet);
             if (r < 0)
             {
                 flushed = true;
+                if (r != AVERROR_EOF)
+                    RecordError("the movie could not be read", r);
                 avcodec_send_packet(video, nullptr);
                 Drain(video, true);
                 if (audio)
                 {
                     avcodec_send_packet(audio, nullptr);
                     Drain(audio, false);
-                }
-                if (r != AVERROR_EOF && queue.empty())
-                {
-                    Fail("the movie could not be read", r);
-                    return -1;
                 }
                 continue;
             }

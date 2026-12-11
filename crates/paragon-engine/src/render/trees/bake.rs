@@ -6,14 +6,37 @@ use paragon_core::math::angle::degrees_to_radians;
 use std::{
     path::{Path, PathBuf},
     process::Command,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
+
+static STAGING_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Returns a unique sibling staging path inside `dir` for atomic cache publication.
+pub(super) fn staging_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    let seq = STAGING_SEQ.fetch_add(1, Ordering::Relaxed);
+    dir.join(format!(".{stem}.{}.{seq}.{ext}.tmp", std::process::id()))
+}
+
+/// Atomically publishes a validated staged file into `dest`, replacing any stale destination.
+pub(super) fn publish_file(staged: &Path, dest: &Path) -> std::io::Result<()> {
+    match std::fs::rename(staged, dest) {
+        Ok(()) => Ok(()),
+        Err(err) if dest.exists() => {
+            let _ = std::fs::remove_file(dest);
+            std::fs::rename(staged, dest).or(Err(err))
+        }
+        Err(err) => Err(err),
+    }
+}
 
 /// The baker this crate's build made, unless PARAGON_SPT_BAKE names another; empty where the build
 /// had no x86 compiler.
 pub(super) fn baker() -> Option<PathBuf> {
-    let path = std::env::var("PARAGON_SPT_BAKE").unwrap_or_default();
-    (!path.is_empty()).then(|| PathBuf::from(path))
+    let runtime = std::env::var("PARAGON_SPT_BAKE").ok();
+    crate::settings::resolve_tree_baker(runtime.as_deref(), option_env!("PARAGON_SPT_BAKE"))
 }
 
 /// Where the baked trees are kept between runs, beside the index's cache.
@@ -53,10 +76,18 @@ pub(super) fn baked_trees(
     names: &[&str],
     baker: Option<&Path>,
 ) -> HashMap<String, Baked> {
+    baked_trees_in(&cache_dir(), install, game, names, baker)
+}
+
+pub(super) fn baked_trees_in(
+    dir: &Path,
+    install: &Index,
+    game: &Path,
+    names: &[&str],
+    baker: Option<&Path>,
+) -> HashMap<String, Baked> {
     let _phase = paragon_assets::profile::phase("trees: cache keys and reads");
-    let dir = cache_dir();
-    let mut keys = Vec::with_capacity(names.len());
-    let mut missing = Vec::new();
+    let mut entries = Vec::with_capacity(names.len());
     for name in names {
         let bytes = match install.read(name) {
             Ok(bytes) => bytes,
@@ -66,66 +97,114 @@ pub(super) fn baked_trees(
             }
         };
         let key = key(name, &bytes);
-        if !dir.join(format!("{key}.ptree")).exists() {
-            missing.push((key.clone(), bytes));
+        entries.push((*name, key, bytes));
+    }
+
+    // Validate existing cache files first (in parallel when the task pool is available).
+    // Any missing or corrupt/truncated cache entry is removed and queued for baking.
+    let mut cached: Vec<Option<Result<Baked, String>>> = (0..entries.len()).map(|_| None).collect();
+    let decode_cached = |dir: &Path, key: &str| -> Option<Result<Baked, String>> {
+        let path = dir.join(format!("{key}.ptree"));
+        match std::fs::read(&path) {
+            Ok(bytes) => Some(Baked::read(&bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => Some(Err(e.to_string())),
         }
-        keys.push((*name, key));
+    };
+    if let Some(pool) = bevy::tasks::ComputeTaskPool::try_get() {
+        pool.scope(|scope| {
+            for ((_, key, _), slot) in entries.iter().zip(&mut cached) {
+                scope.spawn(async move {
+                    *slot = decode_cached(dir, key);
+                });
+            }
+        });
+    } else {
+        for ((_, key, _), slot) in entries.iter().zip(&mut cached) {
+            *slot = decode_cached(dir, key);
+        }
     }
-    if !missing.is_empty() {
-        bake(&dir, game, &missing, baker);
-    }
-    drop(missing); // Release source .spt bytes before decoding the baked geometry.
-    // Scope completion order is unspecified, so put results in input-indexed slots and
-    // report errors/insert into the map in the original order (including duplicate names).
-    let mut decoded: Vec<_> = keys.iter().map(|_| None).collect();
-    bevy::tasks::ComputeTaskPool::get().scope(|scope| {
-        for ((_, key), slot) in keys.iter().zip(&mut decoded) {
-            let path = dir.join(format!("{key}.ptree"));
-            scope.spawn(async move {
-                *slot = Some(
-                    std::fs::read(path)
-                        .map_err(|e| e.to_string())
-                        .and_then(|b| Baked::read(&b)),
+
+    let mut out = HashMap::new();
+    let mut missing: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut pending_names: Vec<(&str, String)> = Vec::new();
+    let mut queued_keys = bevy::platform::collections::HashSet::new();
+
+    for ((name, key, spt_bytes), slot) in entries.into_iter().zip(cached) {
+        match slot {
+            Some(Ok(baked)) => {
+                out.insert(name.to_owned(), baked);
+            }
+            Some(Err(e)) => {
+                let path = dir.join(format!("{key}.ptree"));
+                warn!(
+                    "tree {name} ({}): invalid cache entry ({e}); rebuilding",
+                    path.display()
                 );
-            });
-        }
-    });
-    keys.into_iter()
-        .zip(decoded)
-        .filter_map(
-            |((name, key), decoded)| match decoded.expect("scoped decode completed") {
-                Ok(baked) => Some((name.to_owned(), baked)),
-                Err(e) => {
-                    warn!("tree {name} ({}): {e}", dir.join(format!("{key}.ptree")).display());
-                    None
+                let _ = std::fs::remove_file(&path);
+                if queued_keys.insert(key.clone()) {
+                    missing.push((key.clone(), spt_bytes));
                 }
-            },
-        )
-        .collect()
+                pending_names.push((name, key));
+            }
+            None => {
+                if queued_keys.insert(key.clone()) {
+                    missing.push((key.clone(), spt_bytes));
+                }
+                pending_names.push((name, key));
+            }
+        }
+    }
+
+    if !missing.is_empty() {
+        let mut newly_baked = bake_staged(dir, game, &missing, baker);
+        drop(missing); // Release source .spt bytes after baking.
+        for (name, key) in pending_names {
+            if let Some(baked) = newly_baked.remove(&key) {
+                out.insert(name.to_owned(), baked);
+            } else {
+                // Re-read if multiple input names shared the same content key.
+                let path = dir.join(format!("{key}.ptree"));
+                if let Ok(bytes) = std::fs::read(&path)
+                    && let Ok(baked) = Baked::read(&bytes)
+                {
+                    out.insert(name.to_owned(), baked);
+                }
+            }
+        }
+    }
+    out
 }
 
-/// Runs the baker over the trees not yet baked: their bytes written beside the cache as
-/// `<key>.spt` for it to read, then taken away.
-fn bake(dir: &Path, game: &Path, trees: &[(String, Vec<u8>)], baker: Option<&Path>) {
+/// Runs the baker in a private staging directory, validates every produced `.ptree` with [`Baked::read`],
+/// and publishes only validated outputs into `dir` via rename.
+fn bake_staged(dir: &Path, game: &Path, trees: &[(String, Vec<u8>)], baker: Option<&Path>) -> HashMap<String, Baked> {
     let _phase = paragon_assets::profile::phase("trees: baker process");
+    let mut decoded = HashMap::new();
     let Some(baker) = baker else {
         warn!("no tree baker was built (no Visual Studio x86 compiler): trees are not drawn");
-        return;
+        return decoded;
     };
     if let Err(e) = std::fs::create_dir_all(dir) {
         warn!("{}: {e}", dir.display());
-        return;
+        return decoded;
+    }
+    let seq = STAGING_SEQ.fetch_add(1, Ordering::Relaxed);
+    let staging = dir.join(format!(".staging-{}-{seq}", std::process::id()));
+    if let Err(e) = std::fs::create_dir_all(&staging) {
+        warn!("{}: {e}", staging.display());
+        return decoded;
     }
     let inputs: Vec<PathBuf> = trees
         .iter()
         .filter_map(|(key, bytes)| {
-            let path = dir.join(format!("{key}.spt"));
+            let path = staging.join(format!("{key}.spt"));
             std::fs::write(&path, bytes).ok().map(|_| path)
         })
         .collect();
     let started = std::time::Instant::now();
     let dll = game.join("bin_ship").join("speedtreert.dll");
-    match Command::new(baker).arg(&dll).arg(dir).args(&inputs).output() {
+    match Command::new(baker).arg(&dll).arg(&staging).args(&inputs).output() {
         Ok(output) => {
             let said = String::from_utf8_lossy(&output.stdout);
             for line in said.lines().filter(|l| !l.starts_with("ok ")) {
@@ -143,9 +222,26 @@ fn bake(dir: &Path, game: &Path, trees: &[(String, Vec<u8>)], baker: Option<&Pat
         }
         Err(e) => warn!("tree baker {}: {e}", baker.display()),
     }
-    for input in inputs {
-        let _ = std::fs::remove_file(input);
+    for (key, _) in trees {
+        let staged = staging.join(format!("{key}.ptree"));
+        let Ok(bytes) = std::fs::read(&staged) else {
+            continue;
+        };
+        match Baked::read(&bytes) {
+            Ok(baked) => {
+                let dest = dir.join(format!("{key}.ptree"));
+                if let Err(e) = publish_file(&staged, &dest) {
+                    warn!("tree cache {}: {e}", dest.display());
+                }
+                decoded.insert(key.clone(), baked);
+            }
+            Err(e) => {
+                warn!("tree baker produced invalid {key}.ptree ({e}); discarding");
+            }
+        }
     }
+    let _ = std::fs::remove_dir_all(&staging);
+    decoded
 }
 
 /// A branch or frond set as the baker writes it (tools/spt_bake/spt_bake.cpp says the format).

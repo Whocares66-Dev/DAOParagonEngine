@@ -66,7 +66,7 @@ pub(crate) struct Diagnostics {
     pub overlay: bool,
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub(crate) struct Graphics {
     pub enhancements: EnvOverrides,
     pub shadow_compute: Option<OsString>,
@@ -79,6 +79,33 @@ pub(crate) struct Graphics {
     pub texture_cache_mb: Option<usize>,
     pub vfx_skip: Vec<String>,
     pub tree_baker: Option<PathBuf>,
+}
+
+impl Default for Graphics {
+    fn default() -> Self {
+        Self {
+            enhancements: EnvOverrides::default(),
+            shadow_compute: None,
+            gpu_cloth: None,
+            gpu_vfx: None,
+            no_occlusion_culling: false,
+            no_lightmaps: false,
+            no_sun_shadows: false,
+            ambient: None,
+            texture_cache_mb: None,
+            vfx_skip: Vec::new(),
+            tree_baker: resolve_tree_baker(None, option_env!("PARAGON_SPT_BAKE")),
+        }
+    }
+}
+
+/// Resolves the SpeedTree baker path from an optional runtime override, falling back to the
+/// compile-time path emitted by `build.rs`.
+pub(crate) fn resolve_tree_baker(runtime_override: Option<&str>, compiled: Option<&str>) -> Option<PathBuf> {
+    runtime_override
+        .filter(|s| !s.is_empty())
+        .or_else(|| compiled.filter(|s| !s.is_empty()))
+        .map(PathBuf::from)
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -185,7 +212,7 @@ impl Settings {
                         .filter(|s| !s.is_empty())
                         .collect()
                 }),
-                tree_baker: text("PARAGON_SPT_BAKE").filter(|s| !s.is_empty()).map(PathBuf::from),
+                tree_baker: resolve_tree_baker(text("PARAGON_SPT_BAKE").as_deref(), option_env!("PARAGON_SPT_BAKE")),
             },
             gui: Gui {
                 movies: text("PARAGON_GUI"),
@@ -322,5 +349,23 @@ mod tests {
         assert_eq!(settings.diagnostics.log_json, Some(value.into()));
         assert_eq!(settings.graphics.ambient, Some(Vec3::ZERO));
         assert!(settings.startup.game.is_none());
+    }
+
+    #[test]
+    fn tree_baker_falls_back_to_compiled_path_when_runtime_env_unset_or_empty() {
+        assert_eq!(
+            resolve_tree_baker(None, Some("/built/spt_bake.exe")),
+            Some(PathBuf::from("/built/spt_bake.exe"))
+        );
+        assert_eq!(
+            resolve_tree_baker(Some(""), Some("/built/spt_bake.exe")),
+            Some(PathBuf::from("/built/spt_bake.exe"))
+        );
+        assert_eq!(
+            resolve_tree_baker(Some("/override/spt_bake.exe"), Some("/built/spt_bake.exe")),
+            Some(PathBuf::from("/override/spt_bake.exe"))
+        );
+        assert_eq!(resolve_tree_baker(None, Some("")), None);
+        assert_eq!(resolve_tree_baker(None, None), None);
     }
 }

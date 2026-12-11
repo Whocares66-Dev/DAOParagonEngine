@@ -800,4 +800,44 @@ mod tests {
         assert_eq!(r.entry("r&d").unwrap().1, [1.0; 4]);
         assert_eq!(r.entry("a>b").unwrap().1, [1.0, 2.0, 3.0, 4.0]);
     }
+
+    #[test]
+    fn mod_only_atlas_descriptors_enter_atlases_registry() {
+        let dir = std::env::temp_dir().join(format!("paragon_assets_mod_atlas_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let game = dir.join("game");
+        let mod_override = dir.join("mod_override");
+        std::fs::create_dir_all(game.join("packages/core/data")).unwrap();
+        std::fs::create_dir_all(&mod_override).unwrap();
+
+        let mut dds = vec![0u8; 128 + 4];
+        dds[0..4].copy_from_slice(b"DDS ");
+        dds[12..16].copy_from_slice(&1u32.to_le_bytes());
+        dds[16..20].copy_from_slice(&1u32.to_le_bytes());
+        dds[88..92].copy_from_slice(&32u32.to_le_bytes());
+        dds[128..132].copy_from_slice(&[0x11, 0x22, 0x33, 0xff]); // BGRA -> RGBA [0x33, 0x22, 0x11, 0xff]
+        std::fs::write(mod_override.join("atl_mod_sheet.dds"), &dds).unwrap();
+        std::fs::write(
+            mod_override.join("atl_mod_sheet_dat.xml"),
+            br#"<Atlas><AtlasTexture Name="atl_mod_sheet.dds"/><SourceTexture Name="ModIcon.dds" OffsetAndScale="0 0 1 1"/></Atlas>"#,
+        )
+        .unwrap();
+
+        let index = Arc::new(crate::Index::build(&game, None, None).expect("empty index"));
+        index.add_override_folder("mod_ui", &mod_override);
+        index.add_virtual_file(
+            "mod_ui",
+            "ats_virt_dat.xml",
+            br#"<Atlas><AtlasTexture Name="atl_mod_sheet.dds"/><SourceTexture Name="VirtIcon.dds" OffsetAndScale="0 0 1 1"/></Atlas>"#.to_vec(),
+        );
+
+        let mut atlases = Atlases::new(index);
+        assert_eq!(atlases.len(), 2);
+        let disk_img = atlases.image("ModIcon.dds").expect("mod folder atlas entry");
+        assert_eq!(disk_img.rgba, vec![0x33, 0x22, 0x11, 0xff]);
+        let virt_img = atlases.image("VirtIcon.dds").expect("mod virtual atlas entry");
+        assert_eq!(virt_img.rgba, vec![0x33, 0x22, 0x11, 0xff]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

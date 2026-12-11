@@ -23,6 +23,10 @@ const DXT5: u32 = 0x3554_5844; // "DXT5"
 const CUBE_FLAG: u32 = 0x200;
 const VOLUME_FLAG: u32 = 0x20_0000;
 const NOT_FLAT: u32 = CUBE_FLAG | VOLUME_FLAG;
+const HEADER_PITCH_FLAG: u32 = 0x8;
+const PF_ALPHAPIXELS: u32 = 0x1;
+const PF_FOURCC: u32 = 0x4;
+const PF_RGB: u32 = 0x40;
 
 /// A picture as rows of pixels from its top, each red, green, blue, alpha.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -189,40 +193,181 @@ fn decode_blocks(data: &[u8], format: u32, image: &mut Image) -> bool {
     true
 }
 
-/// A picture that is not packed, of `bpp` bytes per pixel: blue, green, red, and with four an alpha; with three every
-/// pixel is opaque; with two, A4R4G4B4, four bits each.
-fn decode_plain(data: &[u8], bpp: usize, image: &mut Image) -> bool {
-    let pixels = image.rgba.len() / 4;
-    if data.len() / bpp < pixels {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ChannelMask {
+    mask: u32,
+    shift: u32,
+    max: u32,
+}
+
+impl ChannelMask {
+    fn from_mask(mask: u32, pixel_mask: u32) -> Option<Self> {
+        if mask == 0 || (mask & !pixel_mask) != 0 {
+            return None;
+        }
+        let shift = mask.trailing_zeros();
+        let shifted = mask >> shift;
+        if shifted != u32::MAX && (shifted & (shifted + 1)) != 0 {
+            return None;
+        }
+        Some(Self {
+            mask,
+            shift,
+            max: shifted,
+        })
+    }
+
+    #[inline]
+    fn extract(self, word: u32) -> u8 {
+        let value = (word & self.mask) >> self.shift;
+        if self.max == 255 {
+            value as u8
+        } else {
+            ((u64::from(value) * 255 + u64::from(self.max) / 2) / u64::from(self.max)) as u8
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PlainLayout {
+    bpp: usize,
+    r: ChannelMask,
+    g: ChannelMask,
+    b: ChannelMask,
+    a: Option<ChannelMask>,
+}
+
+impl PlainLayout {
+    fn from_header(bits: u32, pf_flags: u32, rmask: u32, gmask: u32, bmask: u32, amask: u32) -> Option<Self> {
+        if pf_flags != 0 && ((pf_flags & PF_FOURCC) != 0 || (pf_flags & PF_RGB) == 0) {
+            return None;
+        }
+        if bits == 16 {
+            // A4R4G4B4, the tint masks', by its masks: red 0x0F00, alpha 0xF000.
+            if rmask == 0x0F00 && amask == 0xF000 && (gmask == 0 || gmask == 0x00F0) && (bmask == 0 || bmask == 0x000F)
+            {
+                return Some(Self {
+                    bpp: 2,
+                    r: ChannelMask::from_mask(0x0F00, 0xFFFF)?,
+                    g: ChannelMask::from_mask(0x00F0, 0xFFFF)?,
+                    b: ChannelMask::from_mask(0x000F, 0xFFFF)?,
+                    a: Some(ChannelMask::from_mask(0xF000, 0xFFFF)?),
+                });
+            }
+            return None;
+        }
+        if bits != 24 && bits != 32 {
+            return None;
+        }
+        let bpp = (bits / 8) as usize;
+        let pixel_mask = if bits == 24 { 0x00FF_FFFF } else { u32::MAX };
+        if rmask == 0 && gmask == 0 && bmask == 0 && amask == 0 {
+            let a = if bits == 32 && (pf_flags == 0 || (pf_flags & PF_ALPHAPIXELS) != 0) {
+                Some(ChannelMask::from_mask(0xFF00_0000, pixel_mask)?)
+            } else {
+                None
+            };
+            return Some(Self {
+                bpp,
+                r: ChannelMask::from_mask(0x00FF_0000, pixel_mask)?,
+                g: ChannelMask::from_mask(0x0000_FF00, pixel_mask)?,
+                b: ChannelMask::from_mask(0x0000_00FF, pixel_mask)?,
+                a,
+            });
+        }
+        let r = ChannelMask::from_mask(rmask, pixel_mask)?;
+        let g = ChannelMask::from_mask(gmask, pixel_mask)?;
+        let b = ChannelMask::from_mask(bmask, pixel_mask)?;
+        let a = if (pf_flags & PF_ALPHAPIXELS) != 0 || (pf_flags == 0 && amask != 0) {
+            Some(ChannelMask::from_mask(amask, pixel_mask)?)
+        } else {
+            None
+        };
+        let a_bits = a.map_or(0, |m| m.mask);
+        if (r.mask & g.mask) != 0
+            || (r.mask & b.mask) != 0
+            || (g.mask & b.mask) != 0
+            || ((r.mask | g.mask | b.mask) & a_bits) != 0
+        {
+            return None;
+        }
+        Some(Self { bpp, r, g, b, a })
+    }
+
+    fn format_name(self) -> String {
+        if self.bpp == 2 {
+            return "A4R4G4B4".to_owned();
+        }
+        let bgr = (self.r.mask, self.g.mask, self.b.mask) == (0x00FF_0000, 0x0000_FF00, 0x0000_00FF);
+        let rgb = (self.r.mask, self.g.mask, self.b.mask) == (0x0000_00FF, 0x0000_FF00, 0x00FF_0000);
+        let a_hi = self.a.map(|m| m.mask) == Some(0xFF00_0000);
+        let no_a = self.a.is_none();
+        match (self.bpp, bgr, rgb, a_hi, no_a) {
+            (3, true, _, _, true) => "B8G8R8".to_owned(),
+            (3, _, true, _, true) => "R8G8B8".to_owned(),
+            (4, true, _, true, _) => "B8G8R8A8".to_owned(),
+            (4, true, _, _, true) => "B8G8R8X8".to_owned(),
+            (4, _, true, true, _) => "R8G8B8A8".to_owned(),
+            (4, _, true, _, true) => "R8G8B8X8".to_owned(),
+            _ => format!("{} bits", self.bpp * 8),
+        }
+    }
+}
+
+/// Decodes an uncompressed picture using its declared channel bitmasks and row pitch.
+fn decode_plain(data: &[u8], layout: PlainLayout, row_pitch: usize, image: &mut Image) -> bool {
+    let width = image.width as usize;
+    let height = image.height as usize;
+    let Some(min_row) = width.checked_mul(layout.bpp) else {
+        return false;
+    };
+    if row_pitch < min_row {
         return false;
     }
-    for pixel in 0..pixels {
-        let from = &data[pixel * bpp..][..bpp];
-        let to = pixel * 4;
-        if bpp == 2 {
-            let packed = bytes::u16_at(from, 0, "A4R4G4B4 pixel").unwrap_or(0);
-            // Red at bits 8, green 4, blue 0, alpha 12.
-            image.rgba[to] = (((packed >> 8) & 15) * 17) as u8;
-            image.rgba[to + 1] = (((packed >> 4) & 15) * 17) as u8;
-            image.rgba[to + 2] = ((packed & 15) * 17) as u8;
-            image.rgba[to + 3] = (((packed >> 12) & 15) * 17) as u8;
-        } else {
-            image.rgba[to] = from[2];
-            image.rgba[to + 1] = from[1];
-            image.rgba[to + 2] = from[0];
-            image.rgba[to + 3] = if bpp == 4 { from[3] } else { 255 };
+    let Some(total_bytes) = row_pitch.checked_mul(height) else {
+        return false;
+    };
+    if data.len() < total_bytes {
+        return false;
+    }
+    for y in 0..height {
+        let row = &data[y * row_pitch..y * row_pitch + min_row];
+        for x in 0..width {
+            let from = &row[x * layout.bpp..][..layout.bpp];
+            let word = match layout.bpp {
+                2 => u32::from(u16::from_le_bytes([from[0], from[1]])),
+                3 => u32::from(from[0]) | (u32::from(from[1]) << 8) | (u32::from(from[2]) << 16),
+                4 => u32::from_le_bytes([from[0], from[1], from[2], from[3]]),
+                _ => return false,
+            };
+            let to = (y * width + x) * 4;
+            image.rgba[to] = layout.r.extract(word);
+            image.rgba[to + 1] = layout.g.extract(word);
+            image.rgba[to + 2] = layout.b.extract(word);
+            image.rgba[to + 3] = layout.a.map_or(255, |mask| mask.extract(word));
         }
     }
     true
 }
 
-/// How many bytes of the file a picture of this size is.
-fn bytes_of(format: u32, plain_bytes: usize, width: u32, height: u32) -> usize {
-    if plain_bytes != 0 {
-        return (width as usize) * (height as usize) * plain_bytes;
+/// Row stride in bytes for an uncompressed mip level (`top_level` honors `DDSD_PITCH`).
+fn plain_row_pitch(header: &Header, layout: PlainLayout, top_level: bool, width: u32) -> Option<usize> {
+    let min_row = (width as usize).checked_mul(layout.bpp)?;
+    if top_level && let Some(pitch) = header.pitch {
+        return (pitch >= min_row).then_some(pitch);
     }
-    let blocks = (width as usize).div_ceil(4) * (height as usize).div_ceil(4);
-    blocks * if format == DXT1 { 8 } else { 16 }
+    Some(min_row)
+}
+
+/// How many bytes of the file a picture of this size occupies.
+fn level_bytes(header: &Header, top_level: bool, width: u32, height: u32) -> Option<usize> {
+    if let Some(layout) = header.plain {
+        return plain_row_pitch(header, layout, top_level, width)?.checked_mul(height as usize);
+    }
+    let blocks = (width as usize)
+        .div_ceil(4)
+        .checked_mul((height as usize).div_ceil(4))?;
+    blocks.checked_mul(if header.format == DXT1 { 8 } else { 16 })
 }
 
 /// A DDS file's header, as far as it is read here.
@@ -235,7 +380,9 @@ struct Header {
     format: u32,
     bits: u32,
     packed: bool,
-    plain_bytes: usize,
+    plain: Option<PlainLayout>,
+    pitch: Option<usize>,
+    pitch_invalid: bool,
 }
 
 impl Header {
@@ -243,27 +390,40 @@ impl Header {
         if file.len() < PIXELS || bytes::u32_at(file, 0, "DDS magic").ok()? != MAGIC {
             return None;
         }
+        let header_flags = bytes::u32_at(file, 8, "DDS flags").unwrap_or(0);
         let height = bytes::u32_at(file, 12, "DDS height").unwrap_or(0);
         let width = bytes::u32_at(file, 16, "DDS width").unwrap_or(0);
+        let pitch_or_linear = bytes::u32_at(file, 20, "DDS pitch").unwrap_or(0);
         let depth = bytes::u32_at(file, 24, "DDS depth").unwrap_or(0);
         let count = bytes::u32_at(file, 28, "DDS mip count").unwrap_or(0);
+        let pf_flags = bytes::u32_at(file, 80, "DDS pf flags").unwrap_or(0);
         let format = bytes::u32_at(file, 84, "DDS fourcc").unwrap_or(0);
         let bits = bytes::u32_at(file, 88, "DDS bpp").unwrap_or(0);
+        let rmask = bytes::u32_at(file, 92, "DDS rmask").unwrap_or(0);
+        let gmask = bytes::u32_at(file, 96, "DDS gmask").unwrap_or(0);
+        let bmask = bytes::u32_at(file, 100, "DDS bmask").unwrap_or(0);
+        let amask = bytes::u32_at(file, 104, "DDS amask").unwrap_or(0);
         let more = bytes::u32_at(file, 112, "DDS caps2").unwrap_or(0);
         let packed = matches!(format, DXT1 | DXT3 | DXT5);
-        let mut plain_bytes = if !packed && format == 0 && (bits == 24 || bits == 32) {
-            (bits / 8) as usize
+        let plain = if !packed && format == 0 {
+            PlainLayout::from_header(bits, pf_flags, rmask, gmask, bmask, amask)
         } else {
-            0
+            None
         };
-        // A4R4G4B4, the tint masks', by its masks: red 0x0F00, alpha 0xF000.
-        if format == 0
-            && bits == 16
-            && bytes::u32_at(file, 92, "DDS rmask").ok() == Some(0x0F00)
-            && bytes::u32_at(file, 104, "DDS amask").ok() == Some(0xF000)
+        let (pitch, pitch_invalid) = if let Some(layout) = plain
+            && (header_flags & HEADER_PITCH_FLAG) != 0
+            && pitch_or_linear != 0
         {
-            plain_bytes = 2;
-        }
+            let min_row = (width as usize).checked_mul(layout.bpp);
+            let pitch = pitch_or_linear as usize;
+            if min_row.is_some_and(|min| pitch >= min) {
+                (Some(pitch), false)
+            } else {
+                (None, true)
+            }
+        } else {
+            (None, false)
+        };
         Some(Self {
             width,
             height,
@@ -273,7 +433,9 @@ impl Header {
             format,
             bits,
             packed,
-            plain_bytes,
+            plain,
+            pitch,
+            pitch_invalid,
         })
     }
 
@@ -282,19 +444,14 @@ impl Header {
             && self.height != 0
             && self.width <= SIDE_MOST
             && self.height <= SIDE_MOST
-            && (self.packed || self.plain_bytes != 0)
+            && !self.pitch_invalid
+            && (self.packed || self.plain.is_some())
     }
 
     fn format_name(&self) -> String {
         if self.format == 0 {
-            if self.bits == 24 {
-                return "B8G8R8".to_owned();
-            }
-            if self.bits == 32 {
-                return "B8G8R8A8".to_owned();
-            }
-            if self.plain_bytes == 2 {
-                return "A4R4G4B4".to_owned();
+            if let Some(layout) = self.plain {
+                return layout.format_name();
             }
             return format!("{} bits", self.bits);
         }
@@ -312,26 +469,39 @@ fn walk_pictures(file: &[u8], header: &Header, mut each: impl FnMut(usize, u32, 
     let mut at = PIXELS;
     let mut width = header.width;
     let mut height = header.height;
+    let mut top_level = true;
     while each(at, width, height) && (header.more & NOT_FLAT) == 0 && width.max(height) > 1 {
-        let next = at + bytes_of(header.format, header.plain_bytes, width, height);
+        let Some(current_bytes) = level_bytes(header, top_level, width, height) else {
+            return;
+        };
+        let Some(next) = at.checked_add(current_bytes) else {
+            return;
+        };
         let smaller_width = (width / 2).max(1);
         let smaller_height = (height / 2).max(1);
-        if next > file.len()
-            || file.len() - next < bytes_of(header.format, header.plain_bytes, smaller_width, smaller_height)
-        {
+        let Some(smaller_bytes) = level_bytes(header, false, smaller_width, smaller_height) else {
+            return;
+        };
+        if next > file.len() || file.len() - next < smaller_bytes {
             return;
         }
         at = next;
         width = smaller_width;
         height = smaller_height;
+        top_level = false;
     }
 }
 
-fn decode_slice(data: &[u8], header: &Header, image: &mut Image) -> bool {
+fn decode_slice(data: &[u8], header: &Header, top_level: bool, image: &mut Image) -> bool {
     if header.packed {
         decode_blocks(data, header.format, image)
+    } else if let Some(layout) = header.plain {
+        let Some(row_pitch) = plain_row_pitch(header, layout, top_level, image.width) else {
+            return false;
+        };
+        decode_plain(data, layout, row_pitch, image)
     } else {
-        decode_plain(data, header.plain_bytes, image)
+        false
     }
 }
 
@@ -354,10 +524,15 @@ pub fn decode(file: &[u8], side_most: u32) -> Option<Image> {
         image.height = height;
         side_most != 0 && width.max(height) > side_most
     });
+    let top_level = at == PIXELS;
+    let needed = level_bytes(&header, top_level, image.width, image.height)?;
+    if file.len().saturating_sub(at) < needed {
+        return None;
+    }
     image
         .rgba
         .resize((image.width as usize) * (image.height as usize) * 4, 0);
-    decode_slice(&file[at..], &header, &mut image).then_some(image)
+    decode_slice(&file[at..], &header, top_level, &mut image).then_some(image)
 }
 
 /// Returns every face of a cube map with each face's pictures.
@@ -375,8 +550,8 @@ pub fn decode_cube(file: &[u8]) -> Option<Cube> {
     let mut chain: usize = 0;
     let mut width = header.width;
     let mut height = header.height;
-    loop {
-        let bytes = bytes_of(header.format, header.plain_bytes, width, height);
+    let mut top_level = true;
+    while let Some(bytes) = level_bytes(&header, top_level, width, height) {
         let Some(next_chain) = chain.checked_add(bytes) else {
             break;
         };
@@ -384,12 +559,13 @@ pub fn decode_cube(file: &[u8]) -> Option<Cube> {
             break;
         }
         chain = next_chain;
-        sizes.push((width, height));
+        sizes.push((width, height, top_level, bytes));
         if width.max(height) == 1 {
             break;
         }
         width = (width / 2).max(1);
         height = (height / 2).max(1);
+        top_level = false;
     }
     if sizes.is_empty() {
         return None;
@@ -397,16 +573,16 @@ pub fn decode_cube(file: &[u8]) -> Option<Cube> {
     let mut cube = Cube::default();
     let mut at = PIXELS;
     for face in &mut cube.faces {
-        for &(w, h) in &sizes {
+        for &(w, h, is_top, bytes) in &sizes {
             let mut image = Image {
                 width: w,
                 height: h,
                 rgba: vec![0; (w as usize) * (h as usize) * 4],
             };
-            if !decode_slice(&file[at..], &header, &mut image) {
+            if !decode_slice(&file[at..], &header, is_top, &mut image) {
                 return None;
             }
-            at += bytes_of(header.format, header.plain_bytes, w, h);
+            at += bytes;
             face.push(image);
         }
     }
@@ -427,8 +603,8 @@ pub fn decode_volume(file: &[u8]) -> Option<Volume> {
     let mut width = header.width;
     let mut height = header.height;
     let mut depth = header.depth;
-    loop {
-        let slice_bytes = bytes_of(header.format, header.plain_bytes, width, height);
+    let mut top_level = true;
+    while let Some(slice_bytes) = level_bytes(&header, top_level, width, height) {
         let Some(mip_bytes) = slice_bytes.checked_mul(depth as usize) else {
             break;
         };
@@ -443,7 +619,7 @@ pub fn decode_volume(file: &[u8]) -> Option<Volume> {
             rgba: vec![0; slice_rgba],
         };
         for _ in 0..depth {
-            if !decode_slice(&file[at..], &header, &mut slice) {
+            if !decode_slice(&file[at..], &header, top_level, &mut slice) {
                 return None;
             }
             rgba.extend_from_slice(&slice.rgba);
@@ -461,6 +637,7 @@ pub fn decode_volume(file: &[u8]) -> Option<Volume> {
         width = (width / 2).max(1);
         height = (height / 2).max(1);
         depth = (depth / 2).max(1);
+        top_level = false;
     }
     (!mips.is_empty()).then_some(Volume { mips })
 }
@@ -482,14 +659,14 @@ pub fn describe(file: &[u8]) -> Option<Description> {
     };
     let decodes = header.decodes();
     let mut pictures = 0;
-    if decodes {
-        let first = bytes_of(header.format, header.plain_bytes, header.width, header.height);
-        if file.len() - PIXELS >= first {
-            walk_pictures(file, &header, |_, _, _| {
-                pictures += 1;
-                true
-            });
-        }
+    if decodes
+        && let Some(first) = level_bytes(&header, true, header.width, header.height)
+        && file.len() - PIXELS >= first
+    {
+        walk_pictures(file, &header, |_, _, _| {
+            pictures += 1;
+            true
+        });
     }
     Some(Description {
         format: header.format_name(),
@@ -754,5 +931,77 @@ mod tests {
         let mut truncated = volume_header(2, 2, 2, 1, 0, 32);
         truncated.extend(std::iter::repeat_n(0u8, 2 * 2 * 2 * 4 - 1));
         assert!(decode_volume(&truncated).is_none());
+    }
+
+    #[test]
+    fn plain_dds_honors_channel_masks_xrgb_opacity_and_padded_row_pitch() {
+        // 32-bit R8G8B8A8 (red in low byte, blue in byte 2).
+        let mut rgba = header(1, 1, 0, 32, 0);
+        put_u32(&mut rgba, 80, PF_RGB | PF_ALPHAPIXELS);
+        put_u32(&mut rgba, 92, 0x0000_00FF);
+        put_u32(&mut rgba, 96, 0x0000_FF00);
+        put_u32(&mut rgba, 100, 0x00FF_0000);
+        put_u32(&mut rgba, 104, 0xFF00_0000);
+        rgba.extend_from_slice(&[10, 20, 30, 40]);
+        assert_eq!(describe(&rgba).unwrap().format, "R8G8B8A8");
+        assert_eq!(decode(&rgba, 0).unwrap().rgba, vec![10, 20, 30, 40]);
+
+        // 32-bit X8R8G8B8 (amask = 0, no PF_ALPHAPIXELS): byte 3 is padding (0), output alpha must be 255.
+        let mut xrgb = header(1, 1, 0, 32, 0);
+        put_u32(&mut xrgb, 80, PF_RGB);
+        put_u32(&mut xrgb, 92, 0x00FF_0000);
+        put_u32(&mut xrgb, 96, 0x0000_FF00);
+        put_u32(&mut xrgb, 100, 0x0000_00FF);
+        put_u32(&mut xrgb, 104, 0);
+        xrgb.extend_from_slice(&[30, 20, 10, 0]);
+        assert_eq!(describe(&xrgb).unwrap().format, "B8G8R8X8");
+        assert_eq!(decode(&xrgb, 0).unwrap().rgba, vec![10, 20, 30, 255]);
+
+        // 24-bit 3x2 texture with DWORD-aligned row pitch (12 bytes per row instead of 9).
+        let mut padded = header(3, 2, 0, 24, 0);
+        put_u32(&mut padded, 8, HEADER_PITCH_FLAG);
+        put_u32(&mut padded, 20, 12);
+        put_u32(&mut padded, 80, PF_RGB);
+        put_u32(&mut padded, 92, 0x00FF_0000);
+        put_u32(&mut padded, 96, 0x0000_FF00);
+        put_u32(&mut padded, 100, 0x0000_00FF);
+        // Row 0: 3 BGR pixels + 3 padding bytes (0xAA)
+        padded.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 0xAA, 0xAA, 0xAA]);
+        // Row 1: 3 BGR pixels + 3 padding bytes (0xBB)
+        padded.extend_from_slice(&[11, 12, 13, 14, 15, 16, 17, 18, 19, 0xBB, 0xBB, 0xBB]);
+        let img = decode(&padded, 0).expect("padded 24-bit DDS");
+        assert_eq!(
+            img.rgba,
+            vec![
+                3, 2, 1, 255, 6, 5, 4, 255, 9, 8, 7, 255, // row 0
+                13, 12, 11, 255, 16, 15, 14, 255, 19, 18, 17, 255, // row 1
+            ]
+        );
+
+        // Invalid/overlapping masks and non-RGB pixel formats are rejected.
+        let mut bad_masks = header(1, 1, 0, 32, 0);
+        put_u32(&mut bad_masks, 80, PF_RGB);
+        put_u32(&mut bad_masks, 92, 0x00FF_0000);
+        put_u32(&mut bad_masks, 96, 0x00FF_0000); // overlaps red
+        put_u32(&mut bad_masks, 100, 0x0000_00FF);
+        bad_masks.extend_from_slice(&[0; 4]);
+        assert!(decode(&bad_masks, 0).is_none());
+
+        // Pitch smaller than a row of pixels is rejected.
+        let mut short_pitch = header(3, 1, 0, 24, 0);
+        put_u32(&mut short_pitch, 8, HEADER_PITCH_FLAG);
+        put_u32(&mut short_pitch, 20, 4);
+        short_pitch.extend_from_slice(&[0; 12]);
+        assert!(decode(&short_pitch, 0).is_none());
+    }
+
+    #[test]
+    fn truncated_max_dimension_dds_rejects_without_large_allocation() {
+        // 16384x16384 32-bit header with zero pixel data would require 1 GiB if decoded;
+        // rejecting before allocating must complete instantaneously.
+        let huge = header(SIDE_MOST, SIDE_MOST, 0, 32, 0);
+        assert!(decode(&huge, 0).is_none());
+        let huge_dxt = header(SIDE_MOST, SIDE_MOST, DXT5, 0, 0);
+        assert!(decode(&huge_dxt, 0).is_none());
     }
 }

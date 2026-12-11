@@ -1476,3 +1476,139 @@ fn tree_shadow_kind_classifies_foliage_near_grass_and_skips_billboards() {
         TreeShadowKind::None
     );
 }
+
+/// Minimal valid `PTRE` v7 bytes (matching `Baked::read`).
+fn minimal_ptree_bytes() -> Vec<u8> {
+    let mut b = Bytes::default();
+    b.0.extend(b"PTRE");
+    b.u32(7);
+    b.f32s(&[-1.0, -1.0, -1.0, 1.0, 1.0, 1.0]); // bounding box
+    b.f32s(&[1.0, 0.0]); // size, variance
+    for _ in 0..6 {
+        b.u32(0); // maps
+    }
+    for _ in 0..2 {
+        b.f32s(&[0.0]); // branches, fronds
+        b.u32(0);
+        b.u32(0);
+    }
+    b.u32(0); // leaf lods
+    b.f32s(&[0.0, 0.0]); // leaf scalars
+    b.u32(0); // cards
+    b.f32s(&[0.0, 0.0]); // billboard
+    b.u32(0);
+    b.f32s(&[0.0; 3]);
+    b.u32(0); // lod samples
+    b.u32(0); // collision objects
+    b.0
+}
+
+/// Minimal valid `PWND` v1 bytes (5 winds, 2 samples, 28 texels).
+fn minimal_pwnd_bytes(samples: u32) -> Vec<u8> {
+    let mut b = Bytes::default();
+    b.0.extend(b"PWND");
+    b.u32(1);
+    b.u32(5);
+    b.u32(samples);
+    b.u32(super::wind::WIND_TEXELS);
+    b.0.resize(20 + (5 * samples * super::wind::WIND_TEXELS) as usize * 16, 0);
+    b.0
+}
+
+#[cfg(unix)]
+#[test]
+fn corrupt_tree_and_wind_cache_entries_are_rebuilt_and_partial_baker_outputs_never_persist() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = std::env::temp_dir().join(format!("paragon_tree_cache_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let game = root.join("game");
+    let cache = root.join("cache");
+    std::fs::create_dir_all(game.join("packages/core/override")).unwrap();
+    std::fs::create_dir_all(&cache).unwrap();
+
+    // Put a fake tree .spt and wind .wnd into the install override folder.
+    let spt_bytes = b"fake_spt_payload";
+    std::fs::write(game.join("packages/core/override/oak.spt"), spt_bytes).unwrap();
+    // Minimal GFF4 WND file with 0-value wind fields (reads via wind_read as 9 floats).
+    let mut wnd = Vec::new();
+    wnd.extend_from_slice(b"GFF V4.0PC  WND V0.1");
+    wnd.extend_from_slice(&1u32.to_le_bytes()); // 1 template
+    wnd.extend_from_slice(&(28u32 + 16).to_le_bytes()); // data offset = 44
+    wnd.extend_from_slice(b"WIND");
+    wnd.extend_from_slice(&0u32.to_le_bytes());
+    wnd.extend_from_slice(&u32::MAX.to_le_bytes());
+    wnd.extend_from_slice(&0u32.to_le_bytes());
+    std::fs::write(game.join("packages/core/override/breeze.wnd"), &wnd).unwrap();
+
+    let install = paragon_assets::Index::build(&game, None, None).unwrap();
+    let valid_ptree = root.join("valid.ptree");
+    std::fs::write(&valid_ptree, minimal_ptree_bytes()).unwrap();
+    let valid_pwnd = root.join("valid.pwnd");
+    std::fs::write(&valid_pwnd, minimal_pwnd_bytes(2)).unwrap();
+
+    // Script 1: writes truncated garbage -> must NEVER persist into the live cache.
+    let bad_baker = root.join("bad_baker.sh");
+    std::fs::write(
+        &bad_baker,
+        "#!/bin/sh\nif [ \"$1\" = \"--wind\" ]; then\n  printf 'PWND_TRUNC' > \"$3\"\n  exit 0\nfi\nout_dir=\"$2\"\nshift 2\nfor f in \"$@\"; do\n  stem=$(basename \"$f\" .spt)\n  printf 'PTRE_TRUNC' > \"$out_dir/$stem.ptree\"\ndone\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&bad_baker, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Script 2: writes validated outputs.
+    let good_baker = root.join("good_baker.sh");
+    std::fs::write(
+        &good_baker,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"--wind\" ]; then\n  cp '{}' \"$3\"\n  exit 0\nfi\nout_dir=\"$2\"\nshift 2\nfor f in \"$@\"; do\n  stem=$(basename \"$f\" .spt)\n  cp '{}' \"$out_dir/$stem.ptree\"\n  echo \"ok $stem\"\ndone\n",
+            valid_pwnd.display(),
+            valid_ptree.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&good_baker, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // 1. Bad baker producing truncated tree output must not leave a .ptree in cache.
+    let baked_bad = super::bake::baked_trees_in(&cache, &install, &game, &["oak.spt"], Some(&bad_baker));
+    assert!(baked_bad.is_empty());
+    let tree_key = format!("oak-{:016x}.ptree", super::bake::cache_hash(spt_bytes.iter().copied()));
+    assert!(
+        !cache.join(&tree_key).exists(),
+        "invalid baker output must not be published"
+    );
+
+    // 2. Pre-existing corrupt .ptree on disk must be deleted and rebuilt by good baker.
+    std::fs::write(cache.join(&tree_key), b"corrupt_partial").unwrap();
+    let baked_good = super::bake::baked_trees_in(&cache, &install, &game, &["oak.spt"], Some(&good_baker));
+    assert!(
+        baked_good.contains_key("oak.spt"),
+        "corrupt tree cache entry must be rebuilt"
+    );
+    assert!(super::bake::Baked::read(&std::fs::read(cache.join(&tree_key)).unwrap()).is_ok());
+
+    // 3. Bad baker producing truncated wind output must not leave a .pwnd in cache.
+    let layout = paragon_assets::LevelLayout {
+        wind: "breeze.wnd".into(),
+        ..Default::default()
+    };
+    let wind_values = paragon_assets::wind_read(&wnd).expect("wind_read");
+    let wind_key = format!(
+        "wind-{:016x}.pwnd",
+        super::bake::cache_hash(wind_values.iter().flat_map(|v| v.to_bits().to_le_bytes()))
+    );
+    let still = super::wind::wind_table_in(&cache, &install, &game, &layout, Some(&bad_baker));
+    assert_eq!(still.texture_descriptor.size.height, 1);
+    assert!(
+        !cache.join(&wind_key).exists(),
+        "invalid wind output must not be published"
+    );
+
+    // 4. Pre-existing corrupt .pwnd on disk must be deleted and rebuilt by good baker.
+    std::fs::write(cache.join(&wind_key), b"PWND_BAD").unwrap();
+    let rebuilt = super::wind::wind_table_in(&cache, &install, &game, &layout, Some(&good_baker));
+    assert_eq!(rebuilt.texture_descriptor.size.height, 2);
+    assert!(cache.join(&wind_key).exists());
+
+    let _ = std::fs::remove_dir_all(&root);
+}

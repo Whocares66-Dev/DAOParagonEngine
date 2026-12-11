@@ -20,22 +20,99 @@ fn rgba8_format(srgb: bool) -> TextureFormat {
     }
 }
 
-/// Halves a picture, each pixel the average of four (or two, along a side of one pixel), rounded to nearest.
-fn halve(width: u32, height: u32, rgba: &[u8], out: &mut [u8]) {
-    let w = (width / 2).max(1);
-    let (width, height) = (width as usize, height as usize);
-    for (y, row) in out.chunks_exact_mut(w as usize * 4).enumerate() {
-        // The second row and column of a pair are the first again where the side is one pixel.
-        let upper = &rgba[(y * 2).min(height - 1) * width * 4..][..width * 4];
-        let lower = &rgba[(y * 2 + 1).min(height - 1) * width * 4..][..width * 4];
+/// Decodes one 8-bit sRGB code value to linear light per IEC 61966-2-1.
+fn srgb_to_linear_channel(byte: u8) -> f32 {
+    let s = f32::from(byte) / 255.0;
+    if s <= 0.04045 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn srgb_to_linear_lut() -> &'static [f32; 256] {
+    static LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    LUT.get_or_init(|| std::array::from_fn(|i| srgb_to_linear_channel(i as u8)))
+}
+
+/// Encodes a linear-light value in `[0, 1]` to an 8-bit sRGB code value per IEC 61966-2-1.
+fn linear_to_srgb_channel(linear: f32) -> u8 {
+    let l = linear.clamp(0.0, 1.0);
+    let s = if l <= 0.0031308 {
+        l * 12.92
+    } else {
+        1.055 * l.powf(1.0 / 2.4) - 0.055
+    };
+    (s * 255.0).round() as u8
+}
+
+/// Returns up to three `(src_index, weight)` taps and their weight sum for output texel `out_idx`
+/// when box-filtering `src` texels down to `dst = (src / 2).max(1)`.
+///
+/// For odd `src > 1`, polyphase coverage weights `(dst - i, dst, i + 1)` include the trailing edge
+/// texel and conserve energy uniformly across every input texel.
+#[inline]
+fn coverage_taps(src: usize, dst: usize, out_idx: usize) -> ([(usize, u64); 3], usize, u64) {
+    if src == 1 {
+        ([(0, 1), (0, 0), (0, 0)], 1, 1)
+    } else if src.is_multiple_of(2) {
+        let base = out_idx * 2;
+        ([(base, 1), (base + 1, 1), (0, 0)], 2, 2)
+    } else {
+        let base = out_idx * 2;
+        let w0 = (dst - out_idx) as u64;
+        let w1 = dst as u64;
+        let w2 = (out_idx + 1) as u64;
+        ([(base, w0), (base + 1, w1), (base + 2, w2)], 3, src as u64)
+    }
+}
+
+/// Halves a picture using exact box-filter coverage weights. When `srgb` is true, RGB channels are
+/// filtered in linear light while alpha remains linear.
+fn halve(width: u32, height: u32, rgba: &[u8], out: &mut [u8], srgb: bool) {
+    let (src_w, src_h) = (width as usize, height as usize);
+    let (dst_w, dst_h) = ((src_w / 2).max(1), (src_h / 2).max(1));
+    let lut = srgb.then(srgb_to_linear_lut);
+    for (y, row) in out.chunks_exact_mut(dst_w * 4).enumerate() {
+        let (ytaps, ycount, ytotal) = coverage_taps(src_h, dst_h, y);
         for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let (left, right) = ((x * 2).min(width - 1) * 4, (x * 2 + 1).min(width - 1) * 4);
-            for (c, out) in pixel.iter_mut().enumerate() {
-                let sum = u32::from(upper[left + c])
-                    + u32::from(upper[right + c])
-                    + u32::from(lower[left + c])
-                    + u32::from(lower[right + c]);
-                *out = ((sum + 2) / 4) as u8;
+            let (xtaps, xcount, xtotal) = coverage_taps(src_w, dst_w, x);
+            let total = xtotal * ytotal;
+            if let Some(lut) = lut {
+                let mut rgb = [0.0f32; 3];
+                let mut alpha = 0u64;
+                for &(sy, wy) in &ytaps[..ycount] {
+                    let row_off = sy * src_w * 4;
+                    for &(sx, wx) in &xtaps[..xcount] {
+                        let w = wx * wy;
+                        let wf = w as f32;
+                        let idx = row_off + sx * 4;
+                        rgb[0] += lut[usize::from(rgba[idx])] * wf;
+                        rgb[1] += lut[usize::from(rgba[idx + 1])] * wf;
+                        rgb[2] += lut[usize::from(rgba[idx + 2])] * wf;
+                        alpha += u64::from(rgba[idx + 3]) * w;
+                    }
+                }
+                let inv_total = 1.0 / (total as f32);
+                pixel[0] = linear_to_srgb_channel(rgb[0] * inv_total);
+                pixel[1] = linear_to_srgb_channel(rgb[1] * inv_total);
+                pixel[2] = linear_to_srgb_channel(rgb[2] * inv_total);
+                pixel[3] = ((alpha + total / 2) / total) as u8;
+            } else {
+                let mut sum = [0u64; 4];
+                for &(sy, wy) in &ytaps[..ycount] {
+                    let row_off = sy * src_w * 4;
+                    for &(sx, wx) in &xtaps[..xcount] {
+                        let w = wx * wy;
+                        let idx = row_off + sx * 4;
+                        for (c, acc) in sum.iter_mut().enumerate() {
+                            *acc += u64::from(rgba[idx + c]) * w;
+                        }
+                    }
+                }
+                for (c, out_c) in pixel.iter_mut().enumerate() {
+                    *out_c = ((sum[c] + total / 2) / total) as u8;
+                }
             }
         }
     }
@@ -77,6 +154,7 @@ fn mip_image(width: u32, height: u32, rgba: Cow<'_, [u8]>, format: TextureFormat
             rgba
         }
     };
+    let srgb = format.is_srgb();
     (w, h) = (width, height);
     let mut start = 0;
     while w > 1 || h > 1 {
@@ -84,7 +162,7 @@ fn mip_image(width: u32, height: u32, rgba: Cow<'_, [u8]>, format: TextureFormat
         let end = data.len();
         data.resize(end + nw as usize * nh as usize * 4, 0);
         let (previous, next) = data.split_at_mut(end);
-        halve(w, h, &previous[start..], next);
+        halve(w, h, &previous[start..], next, srgb);
         fix(next);
         start = end;
         (w, h) = (nw, nh);
@@ -461,39 +539,49 @@ mod tests {
 
     #[test]
     fn mip_chains_match_separate_level_reference() {
-        for (width, height) in [(1, 1), (1, 17), (19, 1), (7, 5), (32, 16), (2, 2)] {
-            let picture = picture(width, height, 12345);
-            for correct in [false, true] {
-                let fix = |pixels: &mut [u8]| {
-                    if correct {
-                        // Make the next level depend on the corrected preceding level, including its alpha.
-                        for pixel in pixels.as_chunks_mut::<4>().0 {
-                            pixel[0] = 255 - pixel[0];
-                            pixel[3] /= 2;
+        for format in [TextureFormat::Rgba8Unorm, TextureFormat::Rgba8UnormSrgb] {
+            let srgb = format.is_srgb();
+            for (width, height) in [(1, 1), (1, 17), (19, 1), (7, 5), (32, 16), (2, 2)] {
+                let picture = picture(width, height, 12345);
+                for correct in [false, true] {
+                    let fix = |pixels: &mut [u8]| {
+                        if correct {
+                            // Make the next level depend on the corrected preceding level, including its alpha.
+                            for pixel in pixels.as_chunks_mut::<4>().0 {
+                                pixel[0] = 255 - pixel[0];
+                                pixel[3] /= 2;
+                            }
                         }
+                    };
+                    let mut expected = picture.rgba.clone();
+                    let (mut w, mut h, mut level) = (width, height, picture.rgba.clone());
+                    let mut count = 1;
+                    while w > 1 || h > 1 {
+                        let (nw, nh, mut next) = halve_reference(w, h, &level, srgb);
+                        fix(&mut next);
+                        expected.extend_from_slice(&next);
+                        (w, h, level) = (nw, nh, next);
+                        count += 1;
                     }
-                };
-                let mut expected = picture.rgba.clone();
-                let (mut w, mut h, mut level) = (width, height, picture.rgba.clone());
-                let mut count = 1;
-                while w > 1 || h > 1 {
-                    let (nw, nh, mut next) = halve_plainly(w, h, &level);
-                    fix(&mut next);
-                    expected.extend_from_slice(&next);
-                    (w, h, level) = (nw, nh, next);
-                    count += 1;
+                    let actual = with_mips(&picture, format, fix);
+                    assert_eq!(actual.texture_descriptor.mip_level_count, count);
+                    assert_eq!(
+                        actual.data.unwrap(),
+                        expected,
+                        "{width}x{height}, format={format:?}, corrected={correct}"
+                    );
+                    let mut rgba = Vec::with_capacity(expected.len());
+                    rgba.extend_from_slice(&picture.rgba);
+                    let allocation = rgba.as_ptr();
+                    let actual = mip_image(width, height, Cow::Owned(rgba), format, fix);
+                    assert_eq!(actual.texture_descriptor.mip_level_count, count);
+                    let data = actual.data.unwrap();
+                    assert_eq!(data.as_ptr(), allocation);
+                    assert_eq!(
+                        data, expected,
+                        "{width}x{height}, format={format:?}, corrected={correct}"
+                    );
                 }
-                let actual = with_mips(&picture, TextureFormat::Rgba8UnormSrgb, fix);
-                assert_eq!(actual.texture_descriptor.mip_level_count, count);
-                assert_eq!(actual.data.unwrap(), expected, "{width}x{height}, corrected={correct}");
-                let mut rgba = Vec::with_capacity(expected.len());
-                rgba.extend_from_slice(&picture.rgba);
-                let allocation = rgba.as_ptr();
-                let actual = mip_image(width, height, Cow::Owned(rgba), TextureFormat::Rgba8UnormSrgb, fix);
-                assert_eq!(actual.texture_descriptor.mip_level_count, count);
-                let data = actual.data.unwrap();
-                assert_eq!(data.as_ptr(), allocation);
-                assert_eq!(data, expected, "{width}x{height}, corrected={correct}");
             }
         }
     }
@@ -572,40 +660,130 @@ mod tests {
         assert!((over - skin * colour).abs().max_element() < 1e-6);
     }
 
-    /// The halving as it was first written, a pixel and a channel at a time.
-    fn halve_plainly(width: u32, height: u32, rgba: &[u8]) -> (u32, u32, Vec<u8>) {
+    /// Exact continuous-interval box-filter reference (area overlap of `[x*sw/dw, (x+1)*sw/dw]`).
+    fn halve_reference(width: u32, height: u32, rgba: &[u8], srgb: bool) -> (u32, u32, Vec<u8>) {
         let (w, h) = ((width / 2).max(1), (height / 2).max(1));
         let mut out = vec![0u8; (w * h * 4) as usize];
+        let (sw, sh, dw, dh) = (f64::from(width), f64::from(height), f64::from(w), f64::from(h));
         for y in 0..h {
+            let (y0, y1) = (f64::from(y) * sh / dh, f64::from(y + 1) * sh / dh);
             for x in 0..w {
-                for c in 0..4 {
-                    let mut sum = 0u32;
-                    let mut n = 0u32;
-                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                        let (sx, sy) = ((x * 2 + dx).min(width - 1), (y * 2 + dy).min(height - 1));
-                        sum += u32::from(rgba[((sy * width + sx) * 4 + c) as usize]);
-                        n += 1;
+                let (x0, x1) = (f64::from(x) * sw / dw, f64::from(x + 1) * sw / dw);
+                let mut rgb = [0.0f64; 3];
+                let mut a = 0.0f64;
+                let mut area = 0.0f64;
+                for sy in 0..height {
+                    let oy = (f64::from(sy + 1).min(y1) - f64::from(sy).max(y0)).max(0.0);
+                    if oy == 0.0 {
+                        continue;
                     }
-                    out[((y * w + x) * 4 + c) as usize] = ((sum + n / 2) / n) as u8;
+                    for sx in 0..width {
+                        let ox = (f64::from(sx + 1).min(x1) - f64::from(sx).max(x0)).max(0.0);
+                        if ox == 0.0 {
+                            continue;
+                        }
+                        let weight = ox * oy;
+                        area += weight;
+                        let idx = ((sy * width + sx) * 4) as usize;
+                        for (c, acc) in rgb.iter_mut().enumerate() {
+                            let sample = if srgb {
+                                f64::from(srgb_to_linear_channel(rgba[idx + c]))
+                            } else {
+                                f64::from(rgba[idx + c])
+                            };
+                            *acc += sample * weight;
+                        }
+                        a += f64::from(rgba[idx + 3]) * weight;
+                    }
                 }
+                let o = ((y * w + x) * 4) as usize;
+                for c in 0..3 {
+                    let avg = rgb[c] / area;
+                    out[o + c] = if srgb {
+                        linear_to_srgb_channel(avg as f32)
+                    } else {
+                        avg.round() as u8
+                    };
+                }
+                out[o + 3] = (a / area).round() as u8;
             }
         }
         (w, h, out)
     }
 
     #[test]
-    fn halving_matches_the_plain_loop() {
+    fn halving_matches_continuous_area_coverage_reference() {
         let mut seed = 12345u32;
         let mut next = || {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             (seed >> 24) as u8
         };
-        for (width, height) in [(8, 8), (7, 5), (1, 9), (9, 1), (1, 1), (2, 1), (16, 4), (3, 3)] {
-            let rgba: Vec<u8> = (0..width * height * 4).map(|_| next()).collect();
-            let (w, h, expected) = halve_plainly(width, height, &rgba);
-            let mut actual = vec![0; (w * h * 4) as usize];
-            halve(width, height, &rgba, &mut actual);
-            assert_eq!(actual, expected, "{width}x{height}");
+        for srgb in [false, true] {
+            for (width, height) in [(8, 8), (7, 5), (1, 9), (9, 1), (1, 1), (2, 1), (16, 4), (3, 3)] {
+                let rgba: Vec<u8> = (0..width * height * 4).map(|_| next()).collect();
+                let (w, h, expected) = halve_reference(width, height, &rgba, srgb);
+                let mut actual = vec![0; (w * h * 4) as usize];
+                halve(width, height, &rgba, &mut actual, srgb);
+                assert_eq!(actual, expected, "{width}x{height}, srgb={srgb}");
+            }
         }
+    }
+
+    #[test]
+    fn odd_sized_mips_preserve_trailing_edge_pixels() {
+        // 3x3 texture where only the bottom-right corner texel is white (rest black).
+        let mut rgba = vec![0u8; 3 * 3 * 4];
+        rgba[(2 * 3 + 2) * 4..][..4].copy_from_slice(&[255, 255, 255, 255]);
+        let linear = with_mips(
+            &Picture {
+                width: 3,
+                height: 3,
+                rgba: rgba.clone(),
+            },
+            TextureFormat::Rgba8Unorm,
+            |_| {},
+        );
+        let mip1_linear = &linear.data.unwrap()[3 * 3 * 4..];
+        // 1/9th of 255 = 28.33 -> 28 (was 0 when trailing column/row were dropped).
+        assert_eq!(mip1_linear, &[28, 28, 28, 28]);
+
+        let srgb = with_mips(
+            &Picture {
+                width: 3,
+                height: 3,
+                rgba,
+            },
+            TextureFormat::Rgba8UnormSrgb,
+            |_| {},
+        );
+        let mip1_srgb = &srgb.data.unwrap()[3 * 3 * 4..];
+        // Linear 1/9 = 0.1111... encodes in sRGB to ~94, while alpha stays linear at 28.
+        assert_eq!(mip1_srgb, &[94, 94, 94, 28]);
+    }
+
+    #[test]
+    fn srgb_mips_filter_rgb_in_linear_light_and_keep_alpha_linear() {
+        // All 256 sRGB code values round-trip exactly so solid textures stay unchanged across mips.
+        for byte in 0..=255u8 {
+            assert_eq!(linear_to_srgb_channel(srgb_to_linear_channel(byte)), byte);
+        }
+
+        // 2x2 black-and-white checkerboard (50% linear luminance), alpha 0 and 255 (50% linear alpha).
+        let checker = Picture {
+            width: 2,
+            height: 2,
+            rgba: vec![
+                0, 0, 0, 0, 255, 255, 255, 255, // row 0
+                255, 255, 255, 255, 0, 0, 0, 0, // row 1
+            ],
+        };
+        let srgb = with_mips(&checker, TextureFormat::Rgba8UnormSrgb, |_| {});
+        let mip1_srgb = &srgb.data.unwrap()[2 * 2 * 4..];
+        // Half linear intensity encodes to 188 in sRGB; alpha stays linear at 128.
+        assert_eq!(mip1_srgb, &[188, 188, 188, 128]);
+
+        let linear = with_mips(&checker, TextureFormat::Rgba8Unorm, |_| {});
+        let mip1_linear = &linear.data.unwrap()[2 * 2 * 4..];
+        assert_eq!(mip1_linear, &[128, 128, 128, 128]);
     }
 }

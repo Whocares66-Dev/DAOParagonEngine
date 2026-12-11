@@ -18,6 +18,8 @@ pub(super) struct Active {
     pub(super) request: Request,
     pub(super) info: VideoInfo,
     frames: Mutex<Receiver<Frame>>,
+    /// Set once the decoder thread drops its frame sender.
+    frames_disconnected: bool,
     /// The next frame, taken ahead.
     ahead: Option<Frame>,
     stream: Option<Arc<Stream>>,
@@ -43,6 +45,71 @@ pub(super) struct Active {
     started: bool,
     last_time: f64,
     ended: bool,
+}
+
+impl Active {
+    /// Pulls the next decoded frame into [`Self::ahead`] if empty, remembering disconnection
+    /// without ever discarding a frame that arrived on the channel.
+    pub(super) fn poll_frame(&mut self) {
+        if self.ahead.is_some() || self.frames_disconnected {
+            return;
+        }
+        match self.frames.lock().unwrap().try_recv() {
+            Ok(frame) => self.ahead = Some(frame),
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => self.frames_disconnected = true,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_test(
+        info: VideoInfo,
+        frames: Receiver<Frame>,
+        stream: Option<Arc<Stream>>,
+        image: Handle<Image>,
+        node: Entity,
+        picture: Entity,
+    ) -> Self {
+        Self {
+            request: Request {
+                name: "test.bik".into(),
+                origin: Origin::Startup,
+            },
+            info,
+            frames: Mutex::new(frames),
+            frames_disconnected: false,
+            ahead: None,
+            stream,
+            failed: Arc::new(Mutex::new(None)),
+            image,
+            node,
+            picture,
+            sound: None,
+            clock: 0.0,
+            cut: None,
+            cut_began: None,
+            header: None,
+            next: 1,
+            started: false,
+            last_time: -1.0,
+            ended: false,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn ended(&self) -> bool {
+        self.ended
+    }
+
+    #[cfg(test)]
+    pub(super) fn ahead_number(&self) -> Option<u32> {
+        self.ahead.as_ref().map(|f| f.number)
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_disconnected(&self) -> bool {
+        self.frames_disconnected
+    }
 }
 
 /// `SkipMovieMessage` (Escape or Space) while a movie plays skips it, unless `[Movies] FirstRun` is set
@@ -134,6 +201,7 @@ pub(super) struct PlayFrame<'w, 's> {
     movies: ResMut<'w, Movies>,
     images: ResMut<'w, Assets<Image>>,
     cutscenes: Res<'w, crate::conversation::cutscene::Cutscenes>,
+    audio_output: Option<Res<'w, crate::audio::audio_device::AudioOutput>>,
 }
 
 /// Updates movie playback using direct ECS parameters. The rare return to the start menu uses core's
@@ -167,6 +235,7 @@ fn play_movies(frame: &mut PlayFrame, movie_mode: bool) -> bool {
         movies,
         images,
         cutscenes,
+        audio_output,
     } = frame;
     if movies.active.is_none() && movies.queue.is_empty() && !movies.skip && !movie_mode {
         return false;
@@ -232,11 +301,13 @@ fn play_movies(frame: &mut PlayFrame, movie_mode: bool) -> bool {
         );
         let (frames_tx, frames) = sync_channel::<Frame>(6);
         let failed = Arc::new(Mutex::new(None));
+        let audio_available = audio_output.as_ref().is_some_and(|o| o.available());
         let stream = Arc::new(Stream {
             samples: Mutex::new(VecDeque::new()),
             skip_to: Mutex::new(0.0),
             done: AtomicBool::new(false),
             cancelled: AtomicBool::new(false),
+            audio_available: AtomicBool::new(audio_available),
             rate: info.audio_rate.max(1),
             channels: info.audio_channels.max(1) as u16,
         });
@@ -287,6 +358,7 @@ fn play_movies(frame: &mut PlayFrame, movie_mode: bool) -> bool {
             request: next,
             info,
             frames: Mutex::new(frames),
+            frames_disconnected: false,
             ahead: None,
             stream: Some(stream),
             failed,
@@ -319,14 +391,21 @@ fn play_movies(frame: &mut PlayFrame, movie_mode: bool) -> bool {
 }
 
 /// The picture of the movie's clock, and the sound started with it; the picture fitted to the window.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct PresentAudio<'w> {
+    sounds: ResMut<'w, Assets<MovieSound>>,
+    volumes: Option<Res<'w, crate::audio::mixer::Volumes>>,
+    output: Option<Res<'w, crate::audio::audio_device::AudioOutput>>,
+}
+
+/// The picture of the movie's clock, and the sound started with it; the picture fitted to the window.
 pub(super) fn present(
     mut commands: Commands,
     time: Res<Time<Real>>,
     mut movies: ResMut<Movies>,
     mut images: ResMut<Assets<Image>>,
-    mut sounds: ResMut<Assets<MovieSound>>,
+    mut audio: PresentAudio,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
-    volumes: Option<Res<crate::audio::mixer::Volumes>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut nodes: Query<&mut Node>,
 ) {
@@ -334,22 +413,34 @@ pub(super) fn present(
         return;
     }
     let Some(active) = movies.active.as_mut() else { return };
+    let audio_available = audio.output.as_ref().is_some_and(|o| o.available());
+    if let Some(stream) = &active.stream {
+        let was_available = stream.audio_available.swap(audio_available, Ordering::Relaxed);
+        if !audio_available {
+            stream.samples.lock().unwrap().clear();
+            let mut skip_to = stream.skip_to.lock().unwrap();
+            *skip_to = skip_to.max(f64::from(active.clock));
+        } else if !was_available {
+            let mut skip_to = stream.skip_to.lock().unwrap();
+            *skip_to = skip_to.max(f64::from(active.clock));
+        }
+    }
     let cut_t = cutscenes
         .playing
         .as_ref()
         .filter(|_| active.request.origin == Origin::Cutscene)
         .map(|p| p.player.time());
-    if active.ahead.is_none()
-        && let Ok(f) = active.frames.lock().unwrap().try_recv()
-    {
-        active.ahead = Some(f);
-    }
+    active.poll_frame();
     if active.started {
         // The movie's own pace (BinkWait 0x00468680), a cut's as any other.
         active.clock += time.delta_secs();
     } else {
         // Starts with the first frame decoded, the sound with it.
         if active.ahead.is_none() {
+            if active.frames_disconnected {
+                // Decoder ended before producing a picture: finish instead of waiting forever.
+                active.ended = true;
+            }
             return;
         }
         active.started = true;
@@ -357,9 +448,9 @@ pub(super) fn present(
         if let Some(stream) = active.stream.clone()
             && active.info.audio_rate > 0
         {
-            let handle = sounds.add(MovieSound(stream));
+            let handle = audio.sounds.add(MovieSound(stream));
             // The sound's switch as the options have it when the movie opens (`ApplyVolume` 0x00468270 in the open).
-            let sound = volumes.as_ref().is_none_or(|v| v.movie_sound);
+            let sound = audio.volumes.as_ref().is_none_or(|v| v.movie_sound);
             active.sound = Some(commands.spawn((AudioPlayer(handle), movie_playback(sound))).id());
         }
     }
@@ -389,9 +480,7 @@ pub(super) fn present(
         if !passed {
             show = Some(frame);
         }
-        if let Ok(f) = active.frames.lock().unwrap().try_recv() {
-            active.ahead = Some(f);
-        }
+        active.poll_frame();
     }
     if let Some(frame) = show {
         active.next = frame.number + 1; // BinkNextFrame (0x00468759)
@@ -418,17 +507,18 @@ pub(super) fn present(
             image.data = Some(frame.rgba);
         }
     }
-    // The movie is over when the frames are, and its sound.
-    if active.ahead.is_none()
-        && matches!(
-            active.frames.lock().unwrap().try_recv(),
-            Err(TryRecvError::Disconnected)
-        )
-        && f64::from(active.clock) >= active.last_time + step
-        && active
+    // Check once more for disconnection without dropping a newly arrived frame.
+    active.poll_frame();
+    // The movie is over when the frames are, and its sound (while an audio output is available).
+    let audio_done = !audio_available
+        || active
             .stream
             .as_ref()
-            .is_none_or(|s| s.done.load(Ordering::Relaxed) && s.samples.lock().unwrap().is_empty())
+            .is_none_or(|s| s.done.load(Ordering::Relaxed) && s.samples.lock().unwrap().is_empty());
+    if active.ahead.is_none()
+        && active.frames_disconnected
+        && f64::from(active.clock) >= active.last_time + step
+        && audio_done
     {
         active.ended = true;
     }

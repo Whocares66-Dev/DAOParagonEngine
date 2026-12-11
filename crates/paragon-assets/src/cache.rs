@@ -203,11 +203,15 @@ impl<K: Eq + Hash + Clone, V> LruCache<K, V> {
         if self.entries.len() <= self.max_entries && self.bytes <= self.max_bytes {
             return;
         }
-        let target_entries = (self.max_entries * 3 / 4).max(1);
+        let target_entries = if self.max_entries == usize::MAX {
+            usize::MAX
+        } else {
+            three_quarters(self.max_entries).max(1)
+        };
         let target_bytes = if self.max_bytes == usize::MAX {
             usize::MAX
         } else {
-            self.max_bytes * 3 / 4
+            three_quarters(self.max_bytes)
         };
         let mut order: Vec<(u64, K)> = self.entries.iter().map(|(k, v)| (v.last_used, k.clone())).collect();
         order.sort_unstable_by_key(|(used, _)| *used);
@@ -220,6 +224,11 @@ impl<K: Eq + Hash + Clone, V> LruCache<K, V> {
             }
         }
     }
+}
+
+/// Computes `floor(limit * 3 / 4)` without overflowing even near `usize::MAX`.
+fn three_quarters(limit: usize) -> usize {
+    (limit / 4) * 3 + (limit % 4) * 3 / 4
 }
 
 #[cfg(test)]
@@ -270,5 +279,21 @@ mod tests {
             scaled_budget(Some(64 * GIB), 4, 256 * MIB, 512 * MIB, 8192 * MIB),
             8192 * MIB
         );
+    }
+
+    #[test]
+    fn unbounded_entry_limit_with_byte_budget_evicts_without_overflow() {
+        let mut cache = LruCache::with_budget(usize::MAX, 10);
+        cache.insert("first", 1, 6);
+        cache.insert("second", 2, 6);
+        assert!(cache.bytes() <= 10);
+        assert_eq!(cache.get(&"first"), None);
+        assert_eq!(cache.get(&"second"), Some(&2));
+
+        // Large non-MAX budgets also never overflow `limit * 3 / 4`.
+        assert_eq!(super::three_quarters(usize::MAX), (usize::MAX / 4) * 3 + 2);
+        assert_eq!(super::three_quarters(usize::MAX - 1), (usize::MAX / 4) * 3 + 1);
+        assert_eq!(super::three_quarters(10), 7);
+        assert_eq!(super::three_quarters(0), 0);
     }
 }

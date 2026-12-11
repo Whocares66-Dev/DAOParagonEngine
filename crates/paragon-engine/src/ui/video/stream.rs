@@ -18,6 +18,9 @@ pub(super) struct Stream {
     pub(super) skip_to: Mutex<f64>,
     pub(super) done: AtomicBool,
     pub(super) cancelled: AtomicBool,
+    /// Whether an audio output device is currently available to drain [`Self::samples`].
+    /// When `false`, decoded audio is dropped without backpressure so video never freezes.
+    pub(super) audio_available: AtomicBool,
     pub(super) rate: u32,
     pub(super) channels: u16,
 }
@@ -115,13 +118,23 @@ pub(super) fn decode(
     failed: Arc<Mutex<Option<String>>>,
 ) {
     let info = video.info();
+    decode_loop(info, || video.step(), frames, stream, failed);
+}
+
+pub(super) fn decode_loop(
+    info: paragon_assets::VideoInfo,
+    mut step: impl FnMut() -> Result<Decoded, String>,
+    frames: SyncSender<Frame>,
+    stream: Arc<Stream>,
+    failed: Arc<Mutex<Option<String>>>,
+) {
     let ahead = (SOUND_AHEAD * info.audio_rate as f32 * info.audio_channels.max(1) as f32) as usize;
     let mut number = 0;
     loop {
         if stream.cancelled.load(Ordering::Relaxed) {
             return;
         }
-        match video.step() {
+        match step() {
             Ok(Decoded::Frame { time, rgba }) => {
                 number += 1;
                 let mut frame = Frame { time, number, rgba };
@@ -144,9 +157,17 @@ pub(super) fn decode(
                     if stream.cancelled.load(Ordering::Relaxed) {
                         return;
                     }
+                    if !stream.audio_available.load(Ordering::Relaxed) {
+                        stream.samples.lock().unwrap().clear();
+                        break;
+                    }
                     std::thread::sleep(Duration::from_millis(4));
                 }
-                // Sound a jump to a key frame went past is gone with its frames.
+                if !stream.audio_available.load(Ordering::Relaxed) {
+                    stream.samples.lock().unwrap().clear();
+                    continue;
+                }
+                // Sound a jump to a key frame (or an audio outage) went past is gone with its frames.
                 if time >= 0.0 && time < *stream.skip_to.lock().unwrap() {
                     continue;
                 }

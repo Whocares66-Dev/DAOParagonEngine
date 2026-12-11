@@ -52,6 +52,11 @@ impl Default for AudioOutput {
 }
 
 impl AudioOutput {
+    /// Whether an audio output stream is currently open and able to consume queued sounds.
+    pub fn available(&self) -> bool {
+        self.stream.is_some()
+    }
+
     /// Reports the device gone, as the stream's error callback does.
     #[cfg(test)]
     fn report_lost(&self) {
