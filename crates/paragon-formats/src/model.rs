@@ -180,6 +180,10 @@ pub enum NodeKind {
     Mesh,
     /// Point light node (`"nplt"`).
     Light,
+    /// Ambient light node (`"nalt"`).
+    AmbientLight,
+    /// Light probe node (`"nlpr"`).
+    LightProbe,
     /// Particle emitter node (`"nemt"`).
     Emitter,
     /// Emitter group node (`"nemg"`).
@@ -194,7 +198,11 @@ pub enum NodeKind {
     WeaponTrail,
     /// Placeable use-point node (`"usrp"`).
     UsePoint,
-    /// Any other 4-byte GFF4 struct tag (e.g. `"bbox"`, `"colh"`, `"nalt"`).
+    /// Toolset room-tile snap point node (`"snap"`).
+    SnapPoint,
+    /// Terrain node (`"ntrn"`).
+    Terrain,
+    /// Any other 4-byte GFF4 struct tag (for unknown or modded `.mmh` tags).
     Other([u8; 4]),
 }
 
@@ -205,6 +213,8 @@ impl NodeKind {
             "node" => Self::Node,
             "mshh" => Self::Mesh,
             "nplt" => Self::Light,
+            "nalt" => Self::AmbientLight,
+            "nlpr" => Self::LightProbe,
             "nemt" => Self::Emitter,
             "nemg" => Self::EmitterGroup,
             "emtg" => Self::EmitterTarget,
@@ -212,6 +222,8 @@ impl NodeKind {
             "nclt" => Self::Cloth,
             "wtrl" => Self::WeaponTrail,
             "usrp" => Self::UsePoint,
+            "snap" => Self::SnapPoint,
+            "ntrn" => Self::Terrain,
             other => {
                 let mut bytes = [0u8; 4];
                 for (dst, &src) in bytes.iter_mut().zip(other.as_bytes()) {
@@ -228,6 +240,8 @@ impl NodeKind {
             Self::Node => "node",
             Self::Mesh => "mshh",
             Self::Light => "nplt",
+            Self::AmbientLight => "nalt",
+            Self::LightProbe => "nlpr",
             Self::Emitter => "nemt",
             Self::EmitterGroup => "nemg",
             Self::EmitterTarget => "emtg",
@@ -235,6 +249,8 @@ impl NodeKind {
             Self::Cloth => "nclt",
             Self::WeaponTrail => "wtrl",
             Self::UsePoint => "usrp",
+            Self::SnapPoint => "snap",
+            Self::Terrain => "ntrn",
             Self::Other(bytes) => {
                 let len = bytes.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
                 std::str::from_utf8(&bytes[..len]).unwrap_or("")

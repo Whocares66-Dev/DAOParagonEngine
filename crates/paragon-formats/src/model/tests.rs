@@ -409,6 +409,8 @@ fn node_kind_round_trips_known_and_unknown_labels() {
         ("node", NodeKind::Node),
         ("mshh", NodeKind::Mesh),
         ("nplt", NodeKind::Light),
+        ("nalt", NodeKind::AmbientLight),
+        ("nlpr", NodeKind::LightProbe),
         ("nemt", NodeKind::Emitter),
         ("nemg", NodeKind::EmitterGroup),
         ("emtg", NodeKind::EmitterTarget),
@@ -416,6 +418,8 @@ fn node_kind_round_trips_known_and_unknown_labels() {
         ("nclt", NodeKind::Cloth),
         ("wtrl", NodeKind::WeaponTrail),
         ("usrp", NodeKind::UsePoint),
+        ("snap", NodeKind::SnapPoint),
+        ("ntrn", NodeKind::Terrain),
     ];
     for (label, kind) in known {
         assert_eq!(NodeKind::from_label(label), kind);
