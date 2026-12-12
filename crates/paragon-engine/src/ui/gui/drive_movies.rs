@@ -36,10 +36,10 @@ const GUI_FRAME_STEP_LIMIT: f32 = 0.1;
 /// instead of vanilla's ~1.5 s fade or an abrupt pop).
 const LOAD_OUTRO_TIME_SCALE: f32 = 5.0;
 
-/// Intro warmup stepped immediately on Frame 0 when `load_town` or `load_light` opens (~1.5 s at 30 fps) so the
-/// loading artwork and hint text are at full brightness the exact frame the 3D scene blanks, rather than freezing on
-/// an alpha-0 black intro frame while level teardown/spawning runs.
-const LOAD_INTRO_WARMUP_STEPS: usize = 45;
+/// Intro warmup stepped immediately on Frame 0 when `load_town` or `load_light` opens (~2.5 s at 30 fps) so the
+/// loading artwork, blood/parchment framing, spinning emblem, and hint text are all at full opacity the exact frame
+/// the 3D scene blanks, rather than freezing on an alpha-0 black intro frame while level teardown/spawning runs.
+const LOAD_INTRO_WARMUP_STEPS: usize = 75;
 const LOAD_INTRO_STEP_MS: f64 = 1000.0 / 30.0;
 
 fn is_loading_cover_movie(name: &str) -> bool {
@@ -624,7 +624,6 @@ fn drive_movies(
                 &mut keep.map_batch,
                 suppress_pause_indicator,
                 &mut movie.pause_indicator_visible,
-                &mut movie.map_fog_applied,
             );
             // The engine's calls into this movie (`InvokeCallbackMessage`, the message box's buttons, a screen's show).
             {

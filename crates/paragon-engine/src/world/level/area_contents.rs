@@ -21,7 +21,11 @@ use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::play_rows::LoopingRows;
 use crate::scripting::{ScriptCache, with_world_functions};
 use crate::world::area::{Area, Fixtures, KeptAreas};
+use crate::world::level::loader::AreaRenderCache;
 use crate::world::level::module_events::{ModuleLoaded, send_module_events};
+use crate::world::level::prepared::{
+    ModelChunkFlags, PreparedBatch, PreparedCreaturesBatch, prepare_creatures_batch, prepare_model_batch,
+};
 use crate::world::level::{AreaToShow, Install, LevelRoot, ShownArea, WarmUp};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -36,6 +40,62 @@ use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::{World as RulesWorld, area as core_area};
 use std::sync::Arc;
+
+/// Area creature looks, placeable model names, and prepared model/creature batches built off-thread during
+/// `BackgroundPrep` so `spawn_area` avoids blocking the main thread while `load_town` animates.
+#[derive(Resource)]
+pub(crate) struct PreparsedAreaAssets {
+    area_tag: String,
+    exact_match_allowed: bool,
+    creature_count: usize,
+    placeable_count: usize,
+    creature_looks: Vec<Option<paragon_assets::Look>>,
+    placeable_models: Vec<Option<String>>,
+    placeables_batch: PreparedBatch,
+    creatures_batch: PreparedCreaturesBatch,
+}
+
+/// Resolve creature looks, placeable model names, and batch-prepare their models, meshes, and materials
+/// completely off the main thread.
+pub(crate) fn prepare_area_assets_off_thread(
+    install: &Index,
+    definitions: &paragon_assets::Materials,
+    morphs: Option<&crate::creature::character::HeroMorphs>,
+    area: &Area,
+    exact_match_allowed: bool,
+) -> PreparsedAreaAssets {
+    let creature_looks = creature_looks_of(install, area);
+    let placeable_models = placeable_models(install, area);
+    let placeables_batch = prepare_model_batch(
+        install,
+        Some(definitions),
+        placeable_models
+            .iter()
+            .flatten()
+            .map(|model| (model.clone(), ModelChunkFlags::PLAIN)),
+        false,
+    );
+    let creatures_batch = prepare_creatures_batch(
+        install,
+        Some(definitions),
+        morphs,
+        area.creatures
+            .iter()
+            .zip(&creature_looks)
+            .map(|(placed, look)| (placed.template.clone(), look.clone())),
+        false,
+    );
+    PreparsedAreaAssets {
+        area_tag: area.tag.clone(),
+        exact_match_allowed,
+        creature_count: area.creatures.len(),
+        placeable_count: area.placeables.len(),
+        creature_looks,
+        placeable_models,
+        placeables_batch,
+        creatures_batch,
+    }
+}
 
 /// The resources needed to load an area. Validate them before any scripts run or objects are made.
 #[derive(SystemParam)]
@@ -167,8 +227,26 @@ fn load_area(
         // Each creature's looks, a save's where a save keeps it (`character::saved_look`), and its files alongside
         // the area's unique placeable models made ready on the pool; the list's clips made anew: the cache's are let
         // go with the areas whose figures held them (`anim::ClipCache`).
-        let creature_looks = creature_looks_of(install, area);
-        let models = placeable_models(install, area);
+        let pre = world
+            .ecs_mut()
+            .remove_resource::<PreparsedAreaAssets>()
+            .filter(|p| p.area_tag.eq_ignore_ascii_case(&area.tag));
+        let (creature_looks, models) = if let Some(pre) = pre {
+            if let Some(mut cache) = world.ecs_mut().get_resource_mut::<AreaRenderCache>() {
+                cache.cache.prepared.ingest_batch(pre.placeables_batch);
+                cache.cache.prepared.ingest_creatures_batch(pre.creatures_batch);
+            }
+            let exact = pre.exact_match_allowed
+                && pre.creature_count == area.creatures.len()
+                && pre.placeable_count == area.placeables.len();
+            if exact {
+                (pre.creature_looks, pre.placeable_models)
+            } else {
+                (creature_looks_of(install, area), placeable_models(install, area))
+            }
+        } else {
+            (creature_looks_of(install, area), placeable_models(install, area))
+        };
         let Ok(mut pen) = world
             .ecs_mut()
             .run_system_cached_with(Pen::begin, (root, area, creature_looks.as_slice(), models.as_slice()))

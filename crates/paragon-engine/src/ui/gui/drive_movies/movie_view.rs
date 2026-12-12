@@ -196,7 +196,6 @@ impl CreateView<'_> {
                 movie.scale = scale_factor;
                 movie.own = movie_size;
                 movie.pause_indicator_visible = None;
-                movie.map_fog_applied = None;
                 movie.last_hit = None;
             }
             Err(e) => {

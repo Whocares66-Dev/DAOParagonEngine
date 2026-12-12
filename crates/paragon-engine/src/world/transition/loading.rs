@@ -29,6 +29,8 @@ pub(crate) struct PreparedAreaLoad {
     /// True when the layout defines a playable walk grid that must be installed before reporting success;
     /// false for legitimate gridless cinematic layouts (such as `den510c`).
     pub(crate) expects_grid: bool,
+    pub(crate) level_assets: Option<crate::world::level::layout::PreparsedLevel>,
+    pub(crate) area_assets: Option<crate::world::level::area_contents::PreparsedAreaAssets>,
 }
 
 /// High-level stage of an in-progress multi-frame world load.

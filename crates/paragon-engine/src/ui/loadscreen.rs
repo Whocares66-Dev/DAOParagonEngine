@@ -203,11 +203,70 @@ fn show_backdrop(screen: Res<LoadScreen>, mut backdrop: Query<&mut Visibility, W
     }
 }
 
+/// Cached valid loading tips read once from `loadhints` (m2da table 206) so saves and area transitions
+/// without an explicit script `SetLoadHint` display real Dragon Age tips instead of blank text.
+#[derive(Default)]
+struct DefaultHints {
+    loaded: bool,
+    hints: Vec<String>,
+    next_index: usize,
+}
+
+impl DefaultHints {
+    fn pick(
+        &mut self,
+        install: Option<&crate::world::level::Install>,
+        talks: Option<&crate::conversation::dialogue::talks::Talks>,
+    ) -> Option<String> {
+        if !self.loaded {
+            let (Some(install), Some(talks)) = (install, talks) else {
+                return None;
+            };
+            self.loaded = true;
+            let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+            let table = paragon_core::tables::loadhints::ID;
+            let count = paragon_core::world::game::Data::m2da_rows(&data, table, "").unwrap_or(0);
+            for idx in 0..count {
+                let Some(row) = paragon_core::world::game::Data::m2da_row_id(&data, table, idx, "") else {
+                    continue;
+                };
+                // Rows 0–1 of `loadhints` are BioWare's debug placeholders ("You are entering the default room of DA.").
+                if row <= 1 {
+                    continue;
+                }
+                if let Some(strref) = paragon_core::gui::script_commands::set_load_hint(&data, table, row)
+                    && let Some(text) = talks.string(strref)
+                    && !text.trim().is_empty()
+                    && !text.contains('?')
+                {
+                    self.hints.push(text);
+                }
+            }
+            if !self.hints.is_empty() {
+                let seed = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| (d.as_secs() as usize) ^ (d.subsec_micros() as usize));
+                self.next_index = seed % self.hints.len();
+            }
+        }
+        if self.hints.is_empty() {
+            return None;
+        }
+        let chosen = self.hints[self.next_index % self.hints.len()].clone();
+        self.next_index = (self.next_index + 1) % self.hints.len();
+        Some(chosen)
+    }
+}
+
 /// The load screen's frame. The load's kind chooses the world map as its screen where `SetLoadKind` (0x006C63F0) calls
 /// `UseWorldMapAsScreen`: CALLs 0x006C647A, 0x006C64AC and 0x006C64CF.
 fn run(
     mut screen: ResMut<LoadScreen>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
+    (install, talks, mut default_hints): (
+        Option<Res<crate::world::level::Install>>,
+        Option<Res<crate::conversation::dialogue::talks::Talks>>,
+        Local<DefaultHints>,
+    ),
     module: Option<Res<ModuleLoaded>>,
     compiling: Res<Compiling>,
     roots: Query<(), With<LevelRoot>>,
@@ -251,11 +310,13 @@ fn run(
         screen.calm = 0;
         screen.since = Some(std::time::Instant::now());
         // SetLoadHint resolved its row when it was called (core); a text the talk table lacks leaves the earlier one.
+        let mut script_hint_set = false;
         if let Some(talks) = talks.as_deref()
             && interface.load_hint.is_some()
             && let Some(text) = interface.load_hint.take().and_then(|strref| talks.string(strref))
         {
             screen.hint = text;
+            script_hint_set = true;
         }
         // Only the Loading scene shows the hint; a hint a "?" is in is a missing string, which the movie ignores.
         screen.kind = std::mem::take(&mut screen.next);
@@ -271,8 +332,15 @@ fn run(
             screen.kind = Kind::WorldMap;
         }
         let screen = &mut *screen;
-        if screen.kind == Kind::Town && !screen.hint.contains('?') {
-            screen.text.clone_from(&screen.hint);
+        if screen.kind == Kind::Town {
+            if !script_hint_set && let Some(tip) = default_hints.pick(install.as_deref(), talks.as_deref()) {
+                screen.hint = tip;
+            }
+            if screen.hint.contains('?') {
+                screen.text.clear();
+            } else {
+                screen.text.clone_from(&screen.hint);
+            }
         } else {
             screen.text.clear();
         }

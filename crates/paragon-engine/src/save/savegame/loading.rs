@@ -488,6 +488,10 @@ pub(crate) fn spawn_save_background_prep(
     loaded: &LoadedGame,
 ) -> bevy::tasks::Task<Result<crate::world::transition::PreparedAreaLoad, String>> {
     let install = world.resource::<crate::world::level::Install>().0.clone();
+    let definitions = world
+        .get_resource::<crate::world::level::MaterialDefinitions>()
+        .map(|d| d.0.clone());
+    let hero_morphs = world.get_resource::<crate::creature::character::HeroMorphs>().cloned();
     let save = loaded.save.clone();
     let raw = loaded.raw.clone();
     let detail = world.resource::<Interface>().graphics_detail_level;
@@ -518,11 +522,25 @@ pub(crate) fn spawn_save_background_prep(
             return Err(format!("walk grid {level_lower}.arl: {e}"));
         }
         let walk_grid = Some(prepared_grid);
+        let level_assets = definitions
+            .as_deref()
+            .map(|defs| crate::world::level::layout::prepare_level_off_thread(&install, defs, &level_lower));
+        let area_assets = definitions.as_deref().map(|defs| {
+            crate::world::level::area_contents::prepare_area_assets_off_thread(
+                &install,
+                defs,
+                hero_morphs.as_ref(),
+                &area,
+                true,
+            )
+        });
         Ok(crate::world::transition::PreparedAreaLoad {
             area,
             grade,
             walk_grid,
             expects_grid,
+            level_assets,
+            area_assets,
         })
     })
 }
@@ -554,6 +572,7 @@ pub(crate) fn teardown_and_level_from_save(
     loaded: LoadedGame,
     area: Area,
     grade: Option<crate::render::grade::AreaGrade>,
+    level_assets: Option<crate::world::level::layout::PreparsedLevel>,
 ) -> Result<(), String> {
     use crate::world::level::{AreaToShow, Install, LevelBounds, LevelName, ModuleLoaded, StartAt};
 
@@ -609,9 +628,14 @@ pub(crate) fn teardown_and_level_from_save(
     world.insert_resource(crate::world::area::Fixtures::default());
     world.insert_resource(crate::save::savewrite::HeroFolder::default()); // the save's own folder is the game's (0x006460E0)
     world.insert_resource(loaded);
-    world
+    if let Some(level_assets) = level_assets {
+        world.insert_resource(level_assets);
+    }
+    let result = world
         .run_system_cached(crate::world::level::spawn_level)
-        .map_err(|e| format!("load: level: {e}"))
+        .map_err(|e| format!("load: level: {e}"));
+    world.remove_resource::<crate::world::level::layout::PreparsedLevel>();
+    result
 }
 
 /// Final step of a saved game load's atomic swap: spawn the hero character and load any mod cosave.

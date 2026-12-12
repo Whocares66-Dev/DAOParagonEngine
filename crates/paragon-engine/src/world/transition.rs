@@ -454,6 +454,14 @@ fn wait_for_screen(world: &World, rendered_frames: &mut u8, sync: bool) -> bool 
 
 fn spawn_area_background_prep(world: &World, tag: &str) -> Task<Result<PreparedAreaLoad, String>> {
     let install = world.resource::<Install>().0.clone();
+    let definitions = world
+        .get_resource::<crate::world::level::MaterialDefinitions>()
+        .map(|d| d.0.clone());
+    let hero_morphs = world.get_resource::<crate::creature::character::HeroMorphs>().cloned();
+    let exact_match_allowed = world
+        .get_resource::<crate::save::savegame::SaveTree>()
+        .and_then(|t| t.area(tag))
+        .is_none();
     let tag = tag.to_owned();
     let collision_enabled = !crate::settings::Settings::in_world(world).no_ground;
     ComputeTaskPool::get_or_init(Default::default).spawn(async move {
@@ -467,11 +475,25 @@ fn spawn_area_background_prep(world: &World, tag: &str) -> Task<Result<PreparedA
             &level_lower,
             collision_enabled,
         ));
+        let level_assets = definitions
+            .as_deref()
+            .map(|defs| crate::world::level::layout::prepare_level_off_thread(&install, defs, &level_lower));
+        let area_assets = definitions.as_deref().map(|defs| {
+            crate::world::level::area_contents::prepare_area_assets_off_thread(
+                &install,
+                defs,
+                hero_morphs.as_ref(),
+                &area,
+                exact_match_allowed,
+            )
+        });
         Ok(PreparedAreaLoad {
             area,
             grade,
             walk_grid,
             expects_grid: false,
+            level_assets,
+            area_assets,
         })
     })
 }
@@ -484,7 +506,7 @@ fn finish_area_transition(
     started: Instant,
     prepared: Result<PreparedAreaLoad, String>,
 ) {
-    let prepared = match prepared {
+    let mut prepared = match prepared {
         Ok(prepared) => prepared,
         Err(e) => {
             // The area's file does not open: the load fails (`FailLoad` 0x006C5A60 with 0x12, the swap's and
@@ -496,6 +518,7 @@ fn finish_area_transition(
             return;
         }
     };
+    let area_assets = prepared.area_assets.take();
     // Run the ECS teardown and rebuild atomically in one tick once off-thread prep finishes so no `Update`
     // frame ever observes a half-built world (e.g. despawned `Player` with stale camera/rooms/ground).
     let Some(walk_grid) = area_teardown_and_level(world, tag, waypoint, same_list, prepared) else {
@@ -504,9 +527,13 @@ fn finish_area_transition(
     if let Err(e) = install_walk_grid_phase(world, walk_grid) {
         warn!("area transition: walk grid: {e}");
     }
+    if let Some(area_assets) = area_assets {
+        world.insert_resource(area_assets);
+    }
     if let Err(e) = world.run_system_cached(crate::world::level::area_contents::spawn_area) {
         warn!("area transition: area: {e}");
     }
+    world.remove_resource::<crate::world::level::area_contents::PreparsedAreaAssets>();
     area_spawn_hero_and_finish(world, tag, waypoint, same_list, started);
 }
 
@@ -543,7 +570,7 @@ fn finish_save_load_job(
     };
     let expects_grid = prepared.expects_grid;
     // Run the ECS teardown and save rebuild atomically in one tick once off-thread prep finishes.
-    if let Err(e) = teardown_and_level_from_save(world, loaded, prepared.area, prepared.grade) {
+    if let Err(e) = teardown_and_level_from_save(world, loaded, prepared.area, prepared.grade, prepared.level_assets) {
         fail(world, FAIL_LOAD_AREA, e);
         return;
     }
@@ -551,10 +578,15 @@ fn finish_save_load_job(
         fail(world, FAIL_LOAD_AREA, format!("walk grid: {e}"));
         return;
     }
+    if let Some(area_assets) = prepared.area_assets {
+        world.insert_resource(area_assets);
+    }
     if let Err(e) = world.run_system_cached(crate::world::level::spawn_area) {
+        world.remove_resource::<crate::world::level::area_contents::PreparsedAreaAssets>();
         fail(world, FAIL_LOAD_AREA, format!("area: {e}"));
         return;
     }
+    world.remove_resource::<crate::world::level::area_contents::PreparsedAreaAssets>();
     if expects_grid {
         let area_id = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
         let grid_installed = area_id.is_some_and(|id| {
@@ -654,9 +686,13 @@ fn area_teardown_and_level(
     world.insert_resource(LevelName(area.layout.to_ascii_lowercase()));
     world.insert_resource(LevelBounds::default());
     world.insert_resource(AreaToShow(Some(area)));
+    if let Some(level_assets) = prepared.level_assets {
+        world.insert_resource(level_assets);
+    }
     if let Err(e) = world.run_system_cached(crate::world::level::layout::spawn_level) {
         warn!("area transition: level: {e}");
     }
+    world.remove_resource::<crate::world::level::layout::PreparsedLevel>();
     Some(prepared.walk_grid)
 }
 

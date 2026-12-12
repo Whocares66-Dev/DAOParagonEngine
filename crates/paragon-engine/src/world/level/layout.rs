@@ -10,7 +10,7 @@ use crate::world::level::lights::{
 };
 use crate::world::level::loader::{ascii_lowercase, read_rooms_with, room_id, room_ids};
 use crate::world::level::model_tree::{Assembly, spawn_model_tree};
-use crate::world::level::prepared::ModelChunkFlags;
+use crate::world::level::prepared::{ModelChunkFlags, PreparedBatch, prepare_model_batch};
 use crate::world::level::{GameDir, Install, LevelBounds, LevelName, LevelRoot, MaterialDefinitions};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
@@ -42,6 +42,90 @@ pub(super) fn level_clear_color(layout: Option<&LevelLayout>, look: &AreaLook) -
     }
 }
 
+type DecodedRooms = Vec<(
+    String,
+    Result<
+        (
+            paragon_assets::Room,
+            (
+                Option<paragon_core::rendering::lights::sun::DynShadow>,
+                rooms::RoomModels,
+            ),
+        ),
+        paragon_assets::Error,
+    >,
+)>;
+
+/// Level layout, room files, and prepared level model batches built off-thread during `BackgroundPrep` so
+/// `spawn_level` only ingests results and spawns ECS entities while `load_town` animates smoothly.
+#[derive(Resource)]
+pub(crate) struct PreparsedLevel {
+    level: String,
+    layout: Option<Result<LevelLayout, String>>,
+    decoded_rooms: DecodedRooms,
+    models_batch: PreparedBatch,
+}
+
+/// Parse `{level}.arl`, decode all room `.rml` files, and batch-prepare the level's sky dome and room models
+/// completely off the main thread.
+pub(crate) fn prepare_level_off_thread(
+    install: &paragon_assets::Index,
+    definitions: &paragon_assets::Materials,
+    level: &str,
+) -> PreparsedLevel {
+    let layout = Some(
+        install
+            .read(&format!("{level}.arl"))
+            .and_then(|b| LevelLayout::parse(&b))
+            .map_err(|e| e.to_string()),
+    );
+    let level_layout = layout.as_ref().and_then(|r| r.as_ref().ok());
+    let chunked = level_layout.is_some_and(|l| l.chunked);
+    let decoded_rooms = decode_level_rooms(install, level, chunked, false);
+    let sky_dome = level_layout
+        .map(|l| l.sky_dome.as_str())
+        .filter(|d| !d.is_empty())
+        .map(|d| (d.to_owned(), ModelChunkFlags::PLAIN));
+    let placed_models = decoded_rooms
+        .iter()
+        .filter_map(|(_, result)| result.as_ref().ok())
+        .flat_map(|(_, (_, placed))| placed.models.iter())
+        .filter(|placed| !placed.file.is_empty())
+        .map(|placed| (placed.file.clone(), ModelChunkFlags::ROOM));
+    let models_batch = prepare_model_batch(
+        install,
+        Some(definitions),
+        sky_dome.into_iter().chain(placed_models),
+        false,
+    );
+    PreparsedLevel {
+        level: level.to_owned(),
+        layout,
+        decoded_rooms,
+        models_batch,
+    }
+}
+
+fn decode_level_rooms(install: &paragon_assets::Index, level: &str, chunked: bool, load_sync: bool) -> DecodedRooms {
+    read_rooms_with(install, level, load_sync, |name, bytes, room| {
+        let shadow = crate::render::shadow::dyn_shadow_of(bytes);
+        let models = room.models();
+        // In chunked exterior terrain levels (`EC::CExteriorChunk::ReadRmlHeader` 0x005CD970), `<chunk>_0.rml` and
+        // `<chunk>_1.rml` hold parallel 1-to-1 `EnvRoomModelList` arrays; a model present in detail 0 whose detail 1
+        // slot is empty (`ChunkTile::SetDetail` 0x005CCBC0) cross-fades across the 80 m +- 0.5 m tile LOD boundary.
+        let coarse_empty = chunked
+            .then(|| {
+                let lower = ascii_lowercase(name);
+                let stem = lower.strip_suffix("_0.rml")?;
+                let coarse_bytes = install.read(&format!("{stem}_1.rml")).ok()?;
+                let coarse = paragon_assets::Room::parse(&coarse_bytes).ok()?.models();
+                Some(coarse.into_iter().map(|m| m.file.is_empty()).collect::<Vec<bool>>())
+            })
+            .flatten();
+        (shadow, rooms::RoomModels { models, coarse_empty })
+    })
+}
+
 pub fn spawn_level(
     mut commands: Commands,
     install: Res<Install>,
@@ -56,8 +140,7 @@ pub fn spawn_level(
     mut tree_materials: ResMut<Assets<crate::render::material::tree::DaoTree>>,
     game: Res<GameDir>,
     mut wind_counter: ResMut<crate::render::trees::WindCounter>,
-    mut bounds: ResMut<LevelBounds>,
-    mut clear: ResMut<ClearColor>,
+    (mut bounds, mut clear, mut preparsed): (ResMut<LevelBounds>, ResMut<ClearColor>, Option<ResMut<PreparsedLevel>>),
 ) {
     let started = Instant::now();
     let _phase = paragon_assets::profile::phase("spawn_level (self)");
@@ -67,13 +150,19 @@ pub fn spawn_level(
     assets.instances.reset();
     assets.scene_lights.reset();
     let mut loader = assets.scene_loader(&install.0, &definitions.0, &defaults, AreaLook::default());
+    let mut pre = preparsed
+        .as_deref_mut()
+        .filter(|p| p.level.eq_ignore_ascii_case(&level.0));
     // The level's layout: its sun, fog and glow; and its trees.
     let mut level_layout = None;
-    match install
-        .0
-        .read(&format!("{}.arl", level.0))
-        .and_then(|b| LevelLayout::parse(&b))
-    {
+    let parsed_layout = pre.as_mut().and_then(|p| p.layout.take()).unwrap_or_else(|| {
+        install
+            .0
+            .read(&format!("{}.arl", level.0))
+            .and_then(|b| LevelLayout::parse(&b))
+            .map_err(|e| e.to_string())
+    });
+    match parsed_layout {
         Ok(layout) => {
             loader.look = area_look(&layout);
             level_layout = Some(layout);
@@ -125,23 +214,10 @@ pub fn spawn_level(
     let room_ids = room_ids(level_layout.as_ref());
     let mut light_vis = HashMap::with_capacity(room_ids.len());
     let mut shadow_rooms = HashMap::with_capacity(room_ids.len());
-    let decoded = read_rooms_with(&install.0, &level.0, load_sync, |name, bytes, room| {
-        let shadow = crate::render::shadow::dyn_shadow_of(bytes);
-        let models = room.models();
-        // In chunked exterior terrain levels (`EC::CExteriorChunk::ReadRmlHeader` 0x005CD970), `<chunk>_0.rml` and
-        // `<chunk>_1.rml` hold parallel 1-to-1 `EnvRoomModelList` arrays; a model present in detail 0 whose detail 1
-        // slot is empty (`ChunkTile::SetDetail` 0x005CCBC0) cross-fades across the 80 m +- 0.5 m tile LOD boundary.
-        let coarse_empty = chunked
-            .then(|| {
-                let lower = ascii_lowercase(name);
-                let stem = lower.strip_suffix("_0.rml")?;
-                let coarse_bytes = install.0.read(&format!("{stem}_1.rml")).ok()?;
-                let coarse = paragon_assets::Room::parse(&coarse_bytes).ok()?.models();
-                Some(coarse.into_iter().map(|m| m.file.is_empty()).collect::<Vec<bool>>())
-            })
-            .flatten();
-        (shadow, rooms::RoomModels { models, coarse_empty })
-    });
+    let decoded = match pre.as_mut() {
+        Some(p) => std::mem::take(&mut p.decoded_rooms),
+        None => decode_level_rooms(&install.0, &level.0, chunked, load_sync),
+    };
     let mut ids = Vec::with_capacity(decoded.len());
     let mut room_models = Vec::with_capacity(decoded.len());
     let rooms: Vec<_> = decoded
@@ -168,17 +244,21 @@ pub fn spawn_level(
     drop(rooms_phase);
     {
         let _phase = paragon_assets::profile::phase("room models prepare");
-        let sky_dome = level_layout
-            .as_ref()
-            .map(|l| l.sky_dome.as_str())
-            .filter(|d| !d.is_empty())
-            .map(|d| (d.to_owned(), ModelChunkFlags::PLAIN));
-        let placed_models = room_models
-            .iter()
-            .flat_map(|room| room.models.iter())
-            .filter(|placed| !placed.file.is_empty())
-            .map(|placed| (placed.file.clone(), ModelChunkFlags::ROOM));
-        loader.prepare_models(load_sync, sky_dome.into_iter().chain(placed_models));
+        if let Some(p) = pre.as_mut() {
+            loader.cache.prepared.ingest_batch(std::mem::take(&mut p.models_batch));
+        } else {
+            let sky_dome = level_layout
+                .as_ref()
+                .map(|l| l.sky_dome.as_str())
+                .filter(|d| !d.is_empty())
+                .map(|d| (d.to_owned(), ModelChunkFlags::PLAIN));
+            let placed_models = room_models
+                .iter()
+                .flat_map(|room| room.models.iter())
+                .filter(|placed| !placed.file.is_empty())
+                .map(|placed| (placed.file.clone(), ModelChunkFlags::ROOM));
+            loader.prepare_models(load_sync, sky_dome.into_iter().chain(placed_models));
+        }
     }
 
     // The sky dome, drawn by Sky.mat about the eye (sky.rs's follow_eye keeps it there).

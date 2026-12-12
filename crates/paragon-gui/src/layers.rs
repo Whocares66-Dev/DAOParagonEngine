@@ -52,6 +52,9 @@ struct Inner {
     /// The frame under the movies is black, not the scene: the engine does not render the world while a loading screen
     /// is up (the scene's flag 1, DAOLib dev/GUI.md), and the back buffer is then its clear (inferred).
     blank: bool,
+    /// Suppress compositing recorded movies onto `picture` this frame while still allowing `Layer::Kept` command
+    /// buffers to execute into each movie's own off-screen texture so Ruffle's `needs_render()` state stays in sync.
+    hide_movies: bool,
     /// The picture the movies are drawn into in turn: Rgba8Unorm, gamma as the vanilla frame is, the interface's size:
     /// the window's, or the pillarbox's.
     picture: Option<wgpu::Texture>,
@@ -76,6 +79,7 @@ struct Extracted {
     picture: Option<wgpu::Texture>,
     origin: u32,
     blank: bool,
+    hide_movies: bool,
     buffers: Vec<(usize, Layer)>,
 }
 
@@ -103,6 +107,7 @@ pub struct Over {
     /// Where in the frame the picture sits, from the left.
     pub origin: u32,
     pub blank: bool,
+    pub hide_movies: bool,
     pub buffers: Vec<(usize, Layer)>,
     pub blend: Arc<Blend>,
 }
@@ -115,6 +120,7 @@ impl Layers {
         inner.on = on;
         inner.replay_all = replay_all();
         inner.blank = blank;
+        inner.hide_movies = false;
         inner.origin = origin;
         let fits = inner.picture.as_ref().is_some_and(|p| (p.width(), p.height()) == size);
         if on && !fits && size.0 > 0 && size.1 > 0 {
@@ -149,16 +155,23 @@ impl Layers {
         self.0.lock().unwrap().blank = blank;
     }
 
-    /// Marks this frame's backdrop black and drops any movie layers recorded earlier this frame,
-    /// returning their staging-belt completion counts. Used when a `Last`-schedule transition (such
-    /// as Exit to Main Menu) swaps the 3D scene after `over_frame` and `drive_movies` already ran.
+    /// Marks this frame's backdrop black and hides all recorded movies from the presented frame, while
+    /// preserving any `Layer::Kept` command buffers that update a movie's own off-screen texture (so
+    /// e.g. `popuplayer` closing a dialog on the same frame as Exit to Main Menu still clears its kept
+    /// texture instead of leaving the closed dialog frozen forever). Dropped `Layer::Replay` buffers
+    /// return their staging-belt completion counts immediately.
     pub fn blank_frame(&self) {
         let mut inner = self.0.lock().unwrap();
         let inner = &mut *inner;
         inner.blank = true;
+        inner.hide_movies = true;
         for recorded in &mut inner.recorded {
+            let keep_offscreen_update = matches!(recorded, Some((_, Layer::Kept { buffer: Some(_), .. })));
+            if keep_offscreen_update {
+                continue;
+            }
             if let Some((player, layer)) = recorded.take()
-                && !matches!(layer, Layer::Kept { buffer: None, .. })
+                && matches!(layer, Layer::Replay(_))
             {
                 *inner.done.entry(player).or_default() += 1;
             }
@@ -251,12 +264,17 @@ impl Layers {
             }
             buffers.push((place, buffer));
         }
-        let (picture, blank) = (inner.picture.clone().filter(|_| inner.on), inner.blank && inner.on);
+        let (picture, blank, hide_movies) = (
+            inner.picture.clone().filter(|_| inner.on),
+            inner.blank && inner.on,
+            inner.hide_movies && inner.on,
+        );
         let origin = inner.origin;
         inner.extracted = Some(Extracted {
             picture,
             origin,
             blank,
+            hide_movies,
             buffers,
         });
     }
@@ -268,6 +286,7 @@ impl Layers {
             picture,
             origin,
             blank,
+            hide_movies,
             buffers,
         } = inner.extracted.take()?;
         let picture = picture?;
@@ -279,6 +298,7 @@ impl Layers {
             picture,
             origin,
             blank,
+            hide_movies,
             buffers,
             blend,
         })
@@ -660,20 +680,39 @@ mod tests {
         let tex = own_texture(&device, (16, 16));
         let kept = blend.kept(&device, &tex);
 
-        // Place 0: Replay with command buffer (player 1) -> must increment done[1].
+        // Place 0: Replay with command buffer (player 1) -> dropped, must increment done[1].
         let buf1 = device.create_command_encoder(&Default::default()).finish();
         layers.record(0, 1, None, [buf1]);
-        // Place 1: Kept with command buffer (player 2) -> must increment done[2].
+        // Place 1: Kept with command buffer (player 2) -> preserved for off-screen texture sync,
+        // returned via finish_frame() after extract/take rather than dropped immediately.
         let buf2 = device.create_command_encoder(&Default::default()).finish();
         layers.record(1, 2, Some(&kept), [buf2]);
-        // Place 2: Kept without command buffer (player 3) -> must NOT increment done[3].
+        // Place 2: Kept without command buffer (player 3) -> dropped, must NOT increment done[3].
         layers.show(2, 3, &kept);
 
         layers.blank_frame();
-        assert!(layers.0.lock().unwrap().blank);
-        assert!(layers.0.lock().unwrap().recorded.iter().all(Option::is_none));
+        {
+            let inner = layers.0.lock().unwrap();
+            assert!(inner.blank);
+            assert!(inner.hide_movies);
+            assert!(inner.recorded[0].is_none());
+            assert!(matches!(
+                inner.recorded[1],
+                Some((2, Layer::Kept { buffer: Some(_), .. }))
+            ));
+            assert!(inner.recorded[2].is_none());
+        }
         assert_eq!(layers.take_done(1), 1);
-        assert_eq!(layers.take_done(2), 1);
+        assert_eq!(layers.take_done(2), 0);
         assert_eq!(layers.take_done(3), 0);
+
+        layers.extract();
+        let over = layers.take().expect("blank frame extracts Over");
+        assert!(over.blank);
+        assert!(over.hide_movies);
+        assert_eq!(over.buffers.len(), 1);
+        assert!(matches!(over.buffers[0], (1, Layer::Kept { buffer: Some(_), .. })));
+        layers.finish_frame();
+        assert_eq!(layers.take_done(2), 1);
     }
 }

@@ -82,14 +82,14 @@ impl Pen {
             fills_from,
         };
         pen.turn(params, &install.0, false, |d| {
-            d.loader.prepare_models_async(
-                &definitions,
-                load_sync,
-                placeable_models
-                    .iter()
-                    .flatten()
-                    .map(|model| (model.clone(), ModelChunkFlags::PLAIN)),
-            );
+            let missing_placeables: Vec<_> = placeable_models
+                .iter()
+                .flatten()
+                .filter(|model| !d.loader.cache.prepared.models.contains_key(&model.to_ascii_lowercase()))
+                .map(|model| (model.clone(), ModelChunkFlags::PLAIN))
+                .collect();
+            d.loader
+                .prepare_models_async(&definitions, load_sync, missing_placeables);
             d.loader.prepare_creatures_with(
                 Some(&definitions),
                 load_sync,

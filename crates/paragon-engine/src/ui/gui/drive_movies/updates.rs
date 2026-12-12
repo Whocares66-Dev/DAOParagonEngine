@@ -9,7 +9,6 @@ use bevy::prelude::*;
 use paragon_core::game::party::PartyData;
 use paragon_gui::player::{ExternalValue, Gui};
 
-#[expect(clippy::too_many_arguments, reason = "per-movie frame delivery state")]
 pub(super) fn deliver(
     name: &str,
     started: bool,
@@ -18,7 +17,6 @@ pub(super) fn deliver(
     map_batch: &mut (u64, u64),
     suppress_pause_indicator: bool,
     pause_indicator_visible: &mut Option<bool>,
-    map_fog_applied: &mut Option<bool>,
 ) {
     // A travel's leg: the engine's load step 7 asks the world map's movie whether it is still travelling and
     // animating its route (GUIWorldMap 0x0072EDC0, WorldMap.as's `GetTravelling` and `GetAnimating`);
@@ -97,25 +95,19 @@ pub(super) fn deliver(
     // The area map's fog: the clip for `mapmask` holds the picture through the explored ground (gui_map.rs,
     // fog.rs), shown as it is, in the place of the three layers' `alpha` and `erase` blends, which Ruffle does
     // not make of them what the game's Scaleform does: that clip is drawn normally and the two copies of the
-    // picture are hidden. Sent only on transition once the target clips resolve.
+    // picture are hidden. Applied each frame the full map is up because `map.gfx` resets `MapMask_mc.blendMode`
+    // asynchronously after `img://mapmask.dds` finishes loading.
     if fogged {
-        if *map_fog_applied != Some(true) {
-            let applied = gui.set_variable_took(
-                "Map.cm_MapContainer.Map_mc.MapMask_mc.blendMode",
-                ExternalValue::String("normal".into()),
-            ) && gui.set_variable_took(
-                "Map.cm_MapContainer.Map_mc.MapImage_mc._visible",
-                ExternalValue::Bool(false),
-            ) && gui.set_variable_took(
-                "Map.cm_MapContainer.Map_mc.MapImageAlpha_mc._visible",
-                ExternalValue::Bool(false),
-            );
-            if applied {
-                *map_fog_applied = Some(true);
-            }
+        gui.set_variable(
+            "Map.cm_MapContainer.Map_mc.MapMask_mc.blendMode",
+            ExternalValue::String("normal".into()),
+        );
+        for path in [
+            "Map.cm_MapContainer.Map_mc.MapImage_mc._visible",
+            "Map.cm_MapContainer.Map_mc.MapImageAlpha_mc._visible",
+        ] {
+            gui.set_variable(path, ExternalValue::Bool(false));
         }
-    } else if *map_fog_applied == Some(true) {
-        *map_fog_applied = Some(false);
     }
     if let Some((ids, positions, flags)) = pending {
         gui.set_variable("SharedLibrary.SharedMap.BatchCreatureIDs", ids);

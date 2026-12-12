@@ -328,8 +328,6 @@ pub(super) struct Movie {
     pub(super) over: bool,
     /// Last `_root.PauseIndicator_mc._visible` sent to `floatylayer`, avoiding per-frame AVM1 bridge calls.
     pub(super) pause_indicator_visible: Option<bool>,
-    /// Whether the `Map_mc` fog clip overrides have been applied for the current `map` session.
-    pub(super) map_fog_applied: Option<bool>,
     /// Cached `hit_test` answer for `(at, hit)` while the cursor is stationary and the movie's stage is unchanged.
     pub(super) last_hit: Option<((i32, i32), bool)>,
     /// Standalone mod SWF specification when this movie is registered by a mod via `ModScaleform`.
@@ -484,7 +482,6 @@ pub(super) fn spawn_nodes(
             hid: false,
             over: false,
             pause_indicator_visible: None,
-            map_fog_applied: None,
             last_hit: None,
             mod_movie,
         });
@@ -537,7 +534,6 @@ pub(super) fn sync_mod_movies(
                 existing.finished = false;
                 existing.drawn = false;
                 existing.pause_indicator_visible = None;
-                existing.map_fog_applied = None;
                 existing.last_hit = None;
             }
             // Always refresh metadata (`is_hud`, `hide_in_screenshots`, etc.) even when SWF bytes are identical.
@@ -586,7 +582,6 @@ pub(super) fn sync_mod_movies(
             hid: false,
             over: false,
             pause_indicator_visible: None,
-            map_fog_applied: None,
             last_hit: None,
             mod_movie: Some(spec),
         });
@@ -815,7 +810,6 @@ mod playback {
                     movie.drawn = false;
                     movie.outro_played = false;
                     movie.pause_indicator_visible = None;
-                    movie.map_fog_applied = None;
                     movie.last_hit = None;
                     if movie.name == "floatylayer" {
                         tree.lock().floaty_removed();
@@ -1106,7 +1100,6 @@ mod tests {
             hid: false,
             over: false,
             pause_indicator_visible: None,
-            map_fog_applied: None,
             last_hit: None,
             mod_movie: None,
         }

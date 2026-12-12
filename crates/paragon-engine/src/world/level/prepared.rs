@@ -93,20 +93,63 @@ impl Prepared {
             self.chunks.entry(key).or_insert(chunk);
         }
     }
+
+    pub(super) fn ingest_creatures_batch(&mut self, done: PreparedCreaturesBatch) {
+        self.ingest_batch(done.batch);
+        for (key, parts) in done.parts {
+            self.asked_creatures.insert(key.clone());
+            self.parts.insert(key, parts);
+        }
+    }
 }
 
 /// Models, meshes, and chunks built in a deduplicated batch on `ComputeTaskPool`.
 #[derive(Default)]
-pub(super) struct PreparedBatch {
+pub(crate) struct PreparedBatch {
     pub(super) models: Vec<(String, Made<Arc<DrawModel>>)>,
     pub(super) meshes: Vec<(String, Made<Arc<paragon_assets::Mesh>>)>,
     pub(super) chunks: Vec<((String, String, bool), Option<(Mesh, Vec3, Vec3)>)>,
 }
 
 /// Deduplicated result of preparing a batch of creatures: each creature's assembled parts plus one shared model batch.
-struct PreparedCreaturesBatch {
+#[derive(Default)]
+pub(crate) struct PreparedCreaturesBatch {
     parts: Vec<((String, Option<paragon_assets::Look>), CreatureParts)>,
     batch: PreparedBatch,
+}
+
+/// Pure off-thread creature batch preparation for `BackgroundPrep` (no ECS/World access).
+pub(super) fn prepare_creatures_batch(
+    install: &Index,
+    definitions: Option<&Materials>,
+    morphs: Option<&crate::creature::character::HeroMorphs>,
+    creatures: impl IntoIterator<Item = (String, Option<paragon_assets::Look>)>,
+    sync: bool,
+) -> PreparedCreaturesBatch {
+    let mut seen: HashSet<(String, Option<paragon_assets::Look>)> = HashSet::default();
+    let mut unique = Vec::new();
+    for key in creatures {
+        if seen.insert(key.clone()) {
+            unique.push(key);
+        }
+    }
+    if unique.is_empty() {
+        return PreparedCreaturesBatch::default();
+    }
+    let assembled = map_batch(unique, sync, |(file, look)| {
+        let (parts, names) = assemble_creature_models(install, &file, look.as_ref(), morphs);
+        ((file, look), parts, names)
+    });
+    let mut parts = Vec::with_capacity(assembled.len());
+    let mut model_requests = Vec::new();
+    for (key, creature_parts, names) in assembled {
+        parts.push((key, creature_parts));
+        for name in names {
+            model_requests.push((name, ModelChunkFlags::PLAIN));
+        }
+    }
+    let batch = prepare_model_batch(install, definitions, model_requests, sync);
+    PreparedCreaturesBatch { parts, batch }
 }
 
 fn msh_key(mesh_file: &str) -> String {
