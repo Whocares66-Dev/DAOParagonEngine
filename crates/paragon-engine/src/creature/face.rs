@@ -410,6 +410,7 @@ pub fn named(install: &Index, name: &str) -> Option<Option<FacePlay>> {
 const VOICE_LEVEL: i32 = 0;
 
 /// A voice begun starts its speaker's face; a voice stopped stops it (PlayVO and StopVO).
+#[allow(clippy::too_many_arguments)]
 fn begin(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
@@ -420,6 +421,7 @@ fn begin(
     mut starts: MessageWriter<StartVoice>,
     speakers: Query<(Entity, &HasFigure)>,
     objects: crate::scripting::ObjectDrawings,
+    #[cfg(feature = "gui")] stage: Query<(Entity, &crate::ui::picker_stage::PickerClone)>,
     rigs: Query<(), With<FaceRig>>,
     playing: Query<(Entity, &FacePlay)>,
     active_voices: Query<(&Speaking, Option<&VoiceSpeaker>)>,
@@ -427,6 +429,13 @@ fn begin(
     if cancels.is_empty() && hushes.is_empty() && speaks.is_empty() {
         return;
     }
+    let resolve_speaker = |who: u32| -> Option<Entity> {
+        #[cfg(feature = "gui")]
+        if let Some((e, _)) = stage.iter().find(|(_, c)| c.0 == who) {
+            return Some(e);
+        }
+        objects.entity(who)
+    };
     // StopVO: `StopAnimation(0, 1)` (slot 0x1C, CALL EAX at 0x00A5D396), then `CancelFadeOut` (slot 0x20) where its
     // resetFace is set (0x00A5D39D to 0x00A5D3AB), which ends the fade: the face is left as it was last put on.
     cancelled.clear();
@@ -457,7 +466,7 @@ fn begin(
         {
             continue;
         }
-        let speaker_entity = s.speaker.and_then(|who| objects.entity(who));
+        let speaker_entity = s.speaker.and_then(resolve_speaker);
         for (e, p) in &playing {
             if p.slot == Some(s.slot) || speaker_entity == Some(e) {
                 stop(&mut commands, e, p);
@@ -468,8 +477,7 @@ fn begin(
         // still plays the line's `ConversationLineAnimation` 0x0068E96E and the look-at).
         let Some(speaker) = s.speaker else { continue };
         let line = line_of(&s.clip.name);
-        let face = objects
-            .entity(speaker)
+        let face = speaker_entity
             .and_then(|e| speakers.get(e).ok())
             .filter(|(_, figure)| rigs.contains(figure.entity()))
             .and_then(|(entity, ..)| {
@@ -527,6 +535,8 @@ fn handed(bone: &paragon_assets::FaceBone) -> HandedBone {
 #[allow(clippy::too_many_arguments)]
 fn clock(
     time: Res<Time>,
+    #[cfg(feature = "gui")] real_time: Option<Res<Time<Real>>>,
+    #[cfg(feature = "gui")] clones: Query<(), With<crate::ui::picker_stage::PickerClone>>,
     voices: Query<(Entity, &Speaking, Option<&crate::audio::MixerVoice>)>,
     sinks: Query<&AudioSink>,
     mixer: Option<Res<crate::audio::mixer::Mixer>>,
@@ -538,8 +548,16 @@ fn clock(
     mut restarts: MessageWriter<RestartVoice>,
     mut bones_scratch: Local<Vec<HandedBone>>,
 ) {
-    let now = time.elapsed_secs_f64();
+    let virtual_now = time.elapsed_secs_f64();
+    #[cfg(feature = "gui")]
+    let real_now = real_time.as_ref().map_or(virtual_now, |t| t.elapsed_secs_f64());
     for (of, mut rig) in &mut rigs {
+        // Party picker clones run on the real clock while `ClockHolds.picker` freezes the virtual clock
+        // (matching `PickerPose::tick` and `PartyPickerEntry::Update` 0x00765880).
+        #[cfg(feature = "gui")]
+        let now = if clones.contains(of.0) { real_now } else { virtual_now };
+        #[cfg(not(feature = "gui"))]
+        let now = virtual_now;
         let mut play = playing.get_mut(of.0).ok().map(|(_, play)| play);
         let instance_playing = play.as_ref().is_some_and(|p| p.instance.is_playing());
         let (what, w) = rig.bypass_change_detection().pose.update(now, instance_playing);
@@ -644,7 +662,7 @@ fn restore(mut rigs: Query<&mut FaceRig>, mut bones: Query<&mut Transform, Witho
 /// Each node's FaceFX turn and move put on its bone (`ObjectNode::UpdateWorldTransform` 0x0055E9D0): rotation = FaceFX
 /// x animated, translation = animated + FaceFX. A node keeps what it was handed, so this goes on every frame, a face
 /// playing or not; a bone with none (never handed a face, or put at rest since: no turn, no move) is left as it is.
-fn apply(
+pub(crate) fn apply(
     mut rigs: Query<(&mut FaceRig, Option<&crate::creature::pose_gate::PoseGate>)>,
     mut bones: Query<&mut Transform, Without<FaceRig>>,
 ) {
@@ -759,5 +777,63 @@ mod tests {
             app.world().entity(bone).get_ref::<Transform>().unwrap().last_changed(),
             bone_tick
         );
+    }
+
+    /// Party picker clones must tick their face player on `Time<Real>` and emit `StartVoice` even while
+    /// `Time<Virtual>` is frozen by `ClockHolds.picker`.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn picker_clone_face_starts_voice_while_virtual_clock_is_frozen() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let actor = actor(&install, "humanmale.fxa").expect("actor");
+        let set = set_of(&install, "36454_m").expect("line");
+        let anim = set.find("36454_m").expect("animation");
+        let bone_count = actor.bone_names().len();
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<Time<Real>>()
+            .add_message::<StartVoice>()
+            .add_message::<RestartVoice>()
+            .add_systems(Update, clock);
+        let clone = app
+            .world_mut()
+            .spawn((Visibility::Inherited, crate::ui::picker_stage::PickerClone(42)))
+            .id();
+        let slot = VoiceSlot::Bark(clone);
+        app.world_mut().spawn((
+            FigureOf(clone),
+            FaceRig {
+                actor,
+                bones: vec![None; bone_count],
+                pose: FacePose::new(vec![Some(0); bone_count]),
+                head_base: vec![false; bone_count],
+                applied: Vec::new(),
+            },
+        ));
+        app.world_mut().entity_mut(clone).insert(FacePlay {
+            instance: Instance::play(-0.15, set.anim_end(anim)),
+            end: set.anim_end(anim),
+            voice_pending: true,
+            set,
+            anim,
+            slot: Some(slot),
+            looping: false,
+        });
+        // Virtual clock stays at 0.0; only Time<Real> advances past the 0.15 s lead-in.
+        app.update();
+        assert!(app.world().resource::<Messages<StartVoice>>().is_empty());
+        app.world_mut()
+            .resource_mut::<Time<Real>>()
+            .advance_by(std::time::Duration::from_millis(250));
+        app.update();
+        let starts: Vec<VoiceSlot> = app
+            .world()
+            .resource::<Messages<StartVoice>>()
+            .iter_current_update_messages()
+            .map(|m| m.slot)
+            .collect();
+        assert_eq!(starts, vec![slot]);
     }
 }

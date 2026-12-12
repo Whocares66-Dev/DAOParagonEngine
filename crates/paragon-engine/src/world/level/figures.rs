@@ -299,6 +299,9 @@ pub fn draw_sitters(
             if let Some(look) = look {
                 commands.entity(built.figure).insert(look.enabled_by_owner());
             }
+            if let Some(face) = built.face {
+                commands.entity(built.figure).insert(face);
+            }
         }
         info!("portrait sitter {}: {} meshes", sitter.file, built.drawn);
     }

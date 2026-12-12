@@ -468,6 +468,7 @@ pub(crate) fn speak(
     listener: Option<Res<crate::audio::mixer::Listener>>,
     speakers: Query<&GlobalTransform>,
     objects: crate::scripting::ObjectDrawings,
+    #[cfg(feature = "gui")] stage: Query<(Entity, &crate::ui::picker_stage::PickerClone)>,
     (rules_replaced, alive, faces): (
         Option<Res<crate::scripting::rules::RulesReplaced>>,
         Query<()>,
@@ -475,6 +476,13 @@ pub(crate) fn speak(
     ),
 ) {
     let _phase = paragon_assets::profile::phase("sys audio::speak");
+    let speaker_entity = |who: u32| -> Option<Entity> {
+        #[cfg(feature = "gui")]
+        if let Some((e, _)) = stage.iter().find(|(_, c)| c.0 == who) {
+            return Some(e);
+        }
+        objects.entity(who)
+    };
     let state = &mut *state;
     if rules_replaced.as_ref().is_some_and(DetectChanges::is_changed) {
         state.clear();
@@ -487,7 +495,7 @@ pub(crate) fn speak(
                 return false;
             }
             if let Some(speaker) = p.speaker
-                && objects.entity(speaker).is_none_or(|e| !faces.contains(e))
+                && speaker_entity(speaker).is_none_or(|e| !faces.contains(e))
             {
                 return false;
             }
@@ -628,7 +636,7 @@ pub(crate) fn speak(
             );
             let position = s
                 .speaker
-                .and_then(|o| speakers.get(objects.entity(o)?).ok())
+                .and_then(|o| speakers.get(speaker_entity(o)?).ok())
                 .map_or(Vec3::ZERO, |g| crate::coords::to_game(g.translation()));
             let at =
                 paragon_core::audio::voice_play::play_voice_emitter(position.core(), at_listener, listener.at.core())
@@ -671,6 +679,7 @@ fn follow_speakers(
     voices: Query<&MixerVoice>,
     speakers: Query<&GlobalTransform>,
     objects: crate::scripting::ObjectDrawings,
+    #[cfg(feature = "gui")] stage: Query<(Entity, &crate::ui::picker_stage::PickerClone)>,
     mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
 ) {
     let Some(mut mixer) = mixer else { return };
@@ -680,7 +689,15 @@ fn follow_speakers(
             continue;
         }
         let Some(object) = voice.speaker else { continue };
-        let Some(g) = objects.entity(object).and_then(|e| speakers.get(e).ok()) else {
+        #[cfg(feature = "gui")]
+        let target = stage
+            .iter()
+            .find(|(_, c)| c.0 == object)
+            .map(|(e, _)| e)
+            .or_else(|| objects.entity(object));
+        #[cfg(not(feature = "gui"))]
+        let target = objects.entity(object);
+        let Some(g) = target.and_then(|e| speakers.get(e).ok()) else {
             continue;
         };
         // Its position plus (0, 0, 1.8), as `PlayVO` places it (0x00A5DC05).

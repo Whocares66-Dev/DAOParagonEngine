@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Packages Paragon (paragon-launcher + paragon) into a self-contained macOS
-# Paragon.app bundle and compressed Paragon-<arch>.dmg disk image.
+# Paragon.app bundle and compressed Paragon-<hash>-macos-<arch>.dmg disk image.
 #
 # Both binaries statically link PhysX and LGPL Bink-only FFmpeg, so the
 # resulting bundle requires no Homebrew runtime dylibs.
@@ -88,6 +88,10 @@ done
 
 VERSION="$(awk -F'"' '/^version = "/ { print $2; exit }' "$REPO_ROOT/Cargo.toml")"
 VERSION="${VERSION:-0.1.0}"
+GIT_HASH="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo "$VERSION")"
+if ! git -C "$REPO_ROOT" diff --quiet HEAD -- 2>/dev/null; then
+    GIT_HASH="${GIT_HASH}-dirty"
+fi
 ARCH="$(uname -m)"
 
 mkdir -p "$OUT_DIR"
@@ -157,7 +161,7 @@ cat > "$APP_DIR/Contents/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>${VERSION}</string>
+    <string>${GIT_HASH}</string>
 ${ICON_PLIST_ENTRY}
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
@@ -175,7 +179,7 @@ codesign --force --deep --sign - "$APP_DIR"
 echo "Built app bundle: $APP_DIR"
 
 if [[ "$MAKE_DMG" -eq 1 ]]; then
-    DMG_PATH="$OUT_DIR/Paragon-${VERSION}-macos-${ARCH}.dmg"
+    DMG_PATH="$OUT_DIR/Paragon-${GIT_HASH}-macos-${ARCH}.dmg"
     DMG_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/paragon-dmg.XXXXXX")"
     trap 'rm -rf "$DMG_STAGE"' EXIT
     cp -R "$APP_DIR" "$DMG_STAGE/Paragon.app"

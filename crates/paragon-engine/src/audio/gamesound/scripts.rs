@@ -227,9 +227,14 @@ fn play_sound_set_request(
     // playback alone.
     let (found, voice_playing, forced, female) = {
         let voice = output.table.entity(creature).and_then(|e| output.creatures.get(e).ok());
-        let found = r
-            .objects
-            .entity(creature)
+        // In the party picker, `SelectEntry`/`DeselectEntry` speak through the stage clone (which stands at the stage
+        // camera, even when the follower is not spawned in the current level).
+        #[cfg(feature = "gui")]
+        let stage_entity = r.stage.iter().find(|(c, _)| c.0 == creature).map(|(_, e)| e);
+        #[cfg(not(feature = "gui"))]
+        let stage_entity = None;
+        let found = stage_entity
+            .or_else(|| r.objects.entity(creature))
             .and_then(|e| r.creatures.get(e).ok())
             .and_then(|entity| Some((entity, crate::transforms::world_transform(&r.transforms, entity)?)));
         // The creature's model's voice (0x006B579D, `IsVoicePlaying` 0x00A5C9E0): checks all active voices owned by
@@ -275,16 +280,6 @@ fn play_sound_set_request(
     let Some((entity, at)) = found else {
         return;
     };
-    // `PlaySoundSetVoice` (0x0069FE50) tests no distance: the voice is a 3D event, which the mixer
-    // attenuates by the creature's place. The party picker's clone is where the camera is (its
-    // stage is a place apart from the creature's).
-    #[cfg(feature = "gui")]
-    let at = r
-        .stage
-        .iter()
-        .find(|(c, _)| c.0 == creature)
-        .and_then(|(_, clone)| crate::transforms::world_transform(&r.transforms, clone))
-        .unwrap_or(at);
     let creature_voice = crate::audio::VoiceSlot::Bark(entity);
     // `PlaySoundSetVoice` (0x0069FE50), forced (entry 18's included): the creature's voice stopped
     // with its face's fade cut where its model has one (`HasVoice` 0x00A5C9D0, which the slot's

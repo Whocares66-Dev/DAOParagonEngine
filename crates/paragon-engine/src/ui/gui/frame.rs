@@ -92,6 +92,10 @@ pub(super) struct BlankInputs {
     pub(super) load_up: bool,
     /// `LoadScreen::world_hidden()`: a world-off loading cover is active and not yet playing its Outro.
     pub(super) load_world_hidden: bool,
+    /// `GUIBookback.ShowBlack`: set by `GameModeLoading::UseWorldMapAsScreen` (0x006C60D5) while the world map is
+    /// serving as the loading screen and kept until `GUIWorldMap::Close` (0x0072EF61) so the newly loaded destination
+    /// area stays hidden behind black while the travel animation finishes.
+    pub(super) bookback_show_black: bool,
     /// `Tree::front_end`: `0` = Start Menu, `1` = Character Creation, `2` = In-Game, `3` = Pre-CharGen intro.
     pub(super) front_end: u8,
     /// Whether `ui::stage::Stage` has finished opening (`open_creation` ran) when `front_end == 1`.
@@ -127,6 +131,7 @@ pub(super) fn decide_blank(inputs: BlankInputs) -> BlankAction {
         };
     }
     let hide_world = inputs.load_world_hidden
+        || inputs.bookback_show_black
         || front_end_world_hidden(inputs.front_end)
         || (inputs.front_end == 1 && !inputs.chargen_stage_ready)
         || (inputs.picker_open && !inputs.picker_stage_ready);
@@ -148,9 +153,15 @@ pub(super) struct BlankQuery<'w, 's> {
 
 impl BlankQuery<'_, '_> {
     fn inputs(&self, load: Option<&crate::ui::loadscreen::LoadScreen>, world_swapped_in_last: bool) -> BlankInputs {
-        let (front_end, picker_open) = self.tree.as_deref().map_or((2, false), |tree| {
+        let (front_end, picker_open, bookback_show_black) = self.tree.as_deref().map_or((2, false, false), |tree| {
             let t = tree.lock();
-            (t.front_end, t.picker.is_some())
+            let world_map_loading = t.up(paragon_core::gui::full_screen::Screen::WorldMap)
+                && load.is_some_and(|l| l.up && l.kind == crate::ui::loadscreen::Kind::WorldMap);
+            (
+                t.front_end,
+                t.picker.is_some(),
+                t.bookback.show_black || world_map_loading,
+            )
         });
         let chargen_stage_ready = self.stage.as_deref().is_none_or(crate::ui::stage::Stage::is_open);
         let picker_stage_ready = self
@@ -160,6 +171,7 @@ impl BlankQuery<'_, '_> {
         BlankInputs {
             load_up: load.is_some_and(|l| l.up),
             load_world_hidden: load.is_some_and(crate::ui::loadscreen::LoadScreen::world_hidden),
+            bookback_show_black,
             front_end,
             chargen_stage_ready,
             picker_open,
@@ -819,6 +831,15 @@ pub(crate) mod tests {
                 ..live_game
             }),
             BlankAction::ShowWorld
+        );
+
+        // World map travel (`GUIBookback.ShowBlack`) keeps the 3D scene blanked to black until the world map closes.
+        assert_eq!(
+            decide_blank(BlankInputs {
+                bookback_show_black: true,
+                ..live_game
+            }),
+            BlankAction::BlankWorldKeepMovies
         );
 
         // Last-schedule swap with no loading screen (e.g. Exit to Main Menu) blanks AND drops stale pre-swap movies.

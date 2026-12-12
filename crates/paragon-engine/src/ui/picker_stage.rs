@@ -148,6 +148,7 @@ pub(crate) fn register(app: &mut App) {
                 .run_if(picker_active)
                 .after(bevy::app::AnimationSystems)
                 .after(crate::creature::lookat::look_at)
+                .before(crate::creature::face::apply)
                 .before(bevy::transform::TransformSystems::Propagate),
         );
 }
