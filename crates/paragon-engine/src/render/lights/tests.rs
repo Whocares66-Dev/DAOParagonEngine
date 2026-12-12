@@ -111,10 +111,7 @@ fn figure(app: &mut App, seen: ViewVisibility) -> Entity {
         .spawn((
             Player,
             Transform::default(),
-            PathMaterials {
-                vanilla: Vanilla::Character(material),
-                instance: None,
-            },
+            PathMaterials::new(Vanilla::Character(material), None),
             seen,
         ))
         .id()
@@ -126,10 +123,7 @@ fn mesh_under(app: &mut App, parent: Entity) -> Entity {
     app.world_mut()
         .spawn((
             Transform::default(),
-            PathMaterials {
-                vanilla: Vanilla::Character(material),
-                instance: None,
-            },
+            PathMaterials::new(Vanilla::Character(material), None),
             ViewVisibility::VISIBLE,
             ChildOf(parent),
         ))
@@ -345,10 +339,7 @@ fn a_visible_static_mesh_uses_its_character_owners_lamps_and_probe() {
             [],
         );
         app.world_mut().spawn((
-            PathMaterials {
-                vanilla: Vanilla::Static(material.clone()),
-                instance: Some(tag),
-            },
+            PathMaterials::new(Vanilla::Static(material.clone()), Some(tag)),
             ViewVisibility::VISIBLE,
             ChildOf(owner),
         ));

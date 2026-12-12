@@ -453,12 +453,7 @@ mod tests {
         } else {
             Vanilla::Standard(Handle::default())
         };
-        app.world_mut()
-            .spawn(PathMaterials {
-                vanilla,
-                instance: None,
-            })
-            .id()
+        app.world_mut().spawn(PathMaterials::new(vanilla, None)).id()
     }
 
     /// [`gore_app_with`] a cut of one actor with a SetGore action. The actor names a creature template and no model, as

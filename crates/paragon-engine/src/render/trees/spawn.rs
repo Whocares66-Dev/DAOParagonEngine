@@ -354,10 +354,7 @@ pub(super) fn tree_materials(
         normal_map: normal_stored,
         wind: assets.wind.clone(),
     });
-    PathMaterials {
-        vanilla: Vanilla::Tree(vanilla),
-        instance: None,
-    }
+    PathMaterials::new(Vanilla::Tree(vanilla), None)
 }
 
 /// Classifies which shadow caster marker a SpeedTree part receives: trees cast across the full

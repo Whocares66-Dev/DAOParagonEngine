@@ -8,26 +8,62 @@ pub(crate) use crate::render::state::FadeMode;
 use bevy::prelude::*;
 use paragon_core::rendering::material_instance::{ModelOpacity, apply_model_opacity, render, set_model_opacity};
 
-/// A mesh faded by the camera: the materials it had, its own copies which the fade writes, the active fade mode, and
-/// the tint bits at the time the fade began so ending the fade never clobbers in-place tint updates (room darkness or
-/// object glow).
+/// Marker on a mesh currently faded by a camera-side or LOD rule; its private-copy state lives in
+/// [`PathMaterials::override_state`] so fade and glow/darkness overrides compose on a single private clone.
 #[derive(Component)]
 #[component(storage = "SparseSet")]
-pub(crate) struct CameraFaded {
-    original: PathMaterials,
-    own: PathMaterials,
-    snapshot_tint: Option<[u32; 4]>,
-    mode: FadeMode,
+pub(crate) struct CameraFaded;
+
+/// Active fade state tracked inside [`MaterialOverride`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ActiveFade {
+    pub(crate) mode: FadeMode,
+    /// Tint bits on `original` when the fade started, so external in-place tint mutations on `own` (outside
+    /// `apply_part_tint`) are never lost when the fade ends.
+    pub(crate) snapshot_tint: Option<[u32; 4]>,
 }
 
-impl CameraFaded {
-    /// The character material the mesh had before the fade, which it gets back after: what an effect's remote
-    /// material must reach as well as the copy bound meanwhile (render/vfx/remote.rs `remote_materials`).
-    pub(crate) fn original_character(&self) -> Option<&Handle<DaoCharacter>> {
-        match &self.original.vanilla {
-            Vanilla::Character(h) => Some(h),
-            _ => None,
-        }
+/// Active glow RGB and/or room-darkness tint state tracked inside [`MaterialOverride`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ActiveTint {
+    pub(crate) authored_tint: Vec4,
+    pub(crate) glow_rgb: Vec3,
+    pub(crate) darkness: f32,
+}
+
+/// Private-copy state shared by orthogonal per-mesh material overrides (camera/LOD fade and glow/darkness tint).
+///
+/// Keeping one `(original, own)` pair on [`PathMaterials`] ensures fade and tint never wrap each other's clones in
+/// nested layers, never lose the true authored `original` handle across arbitrary start/end interleavings, and stay
+/// consistent immediately within the same frame before deferred `Commands` flush.
+#[derive(Clone, Debug)]
+pub(crate) struct MaterialOverride {
+    pub(crate) original: Vanilla,
+    pub(crate) own: Vanilla,
+    pub(crate) fade: Option<ActiveFade>,
+    pub(crate) tint: Option<ActiveTint>,
+    /// Set when an ended fade left `own` with a permanent opacity override (`original` had `misc.x != 1.0`) or
+    /// detected an external in-place tint mutation on `own`, so `own` is kept even after `tint` later clears.
+    pub(crate) keep_own: bool,
+}
+
+/// Whether two [`Vanilla`] material handles refer to the same underlying asset.
+pub(crate) fn same_vanilla(a: &Vanilla, b: &Vanilla) -> bool {
+    match (a, b) {
+        (Vanilla::Static(x), Vanilla::Static(y)) => x == y,
+        (Vanilla::Character(x), Vanilla::Character(y)) => x == y,
+        _ => std::mem::discriminant(a) == std::mem::discriminant(b),
+    }
+}
+
+/// Drops any stale [`MaterialOverride`] if an external system replaced `materials.vanilla` underneath it.
+pub(crate) fn sanitize_override(materials: &mut PathMaterials) {
+    if materials
+        .override_state
+        .as_deref()
+        .is_some_and(|ov| !same_vanilla(&materials.vanilla, &ov.own))
+    {
+        materials.override_state = None;
     }
 }
 
@@ -54,10 +90,10 @@ impl FadeAssets<'_> {
         commands: &mut Commands,
         entity: Entity,
         materials: &mut PathMaterials,
-        faded: Option<&CameraFaded>,
         alpha: f32,
         mode: FadeMode,
     ) {
+        sanitize_override(materials);
         let alpha = match mode {
             FadeMode::Model => match apply_model_opacity(alpha) {
                 ModelOpacity::Faded(alpha) => Some(alpha),
@@ -71,99 +107,135 @@ impl FadeAssets<'_> {
             _ => Some(alpha),
         };
         let Some(alpha) = alpha else {
-            let Some(faded) = faded else {
+            let has_fade = materials.override_state.as_deref().is_some_and(|ov| ov.fade.is_some());
+            if !has_fade {
                 // A tile's end is called only on a mesh in mode 5 (0x005CC9A8): one never faded is left as it is.
                 if matches!(mode, FadeMode::Tile { .. }) {
                     return;
                 }
                 // `End` (0x00A61493) is run on every mesh, faded before or not: one whose multiplier is not the one it
                 // leaves is given it on a copy of its own, the material being shared.
-                if !self.ends_as_original(materials) {
-                    let original = materials.clone();
-                    *materials = self.own(&original);
-                    self.write(materials, &original, None, mode);
+                let check = materials
+                    .override_state
+                    .as_deref()
+                    .map_or(&materials.vanilla, |ov| &ov.original);
+                if !self.ends_as_original(check) {
+                    if let Some(ov) = materials.override_state.as_deref_mut() {
+                        self.write_vanilla(&ov.own, &ov.original, None, mode);
+                        ov.keep_own = true;
+                    } else {
+                        let original = materials.vanilla.clone();
+                        let own = self.own_vanilla(&original);
+                        self.write_vanilla(&own, &original, None, mode);
+                        materials.vanilla = own;
+                    }
                 }
                 return;
-            };
-            if same(materials, &faded.own)
-                && self.tint_bits(materials) == faded.snapshot_tint
-                && self.ends_as_original(&faded.original)
-            {
-                *materials = faded.original.clone();
-            } else {
-                self.write(materials, &faded.original, None, mode);
             }
-            if matches!(faded.mode, FadeMode::Model) {
+
+            let mut ov = materials.override_state.take().expect("checked above");
+            let active_fade = ov.fade.take().expect("checked above");
+            if matches!(active_fade.mode, FadeMode::Model) {
                 commands
                     .entity(entity)
                     .try_remove::<crate::render::shadow::FadeoutObject>();
             }
             commands.entity(entity).try_remove::<CameraFaded>();
+
+            let external_tint_mutated =
+                ov.tint.is_none() && self.tint_bits(&materials.vanilla) != active_fade.snapshot_tint;
+            let ends_orig = self.ends_as_original(&ov.original);
+            if ov.tint.is_none() && !ov.keep_own && !external_tint_mutated && ends_orig {
+                materials.vanilla = ov.original;
+            } else {
+                self.write_vanilla(&ov.own, &ov.original, None, mode);
+                if !ends_orig || external_tint_mutated {
+                    ov.keep_own = true;
+                }
+                if ov.tint.is_some() {
+                    materials.override_state = Some(ov);
+                }
+            }
             return;
         };
-        if let Some(faded) = faded {
-            self.write(materials, &faded.original, Some(alpha), mode);
-            if faded.mode != mode {
+
+        if let Some(ov) = materials.override_state.as_deref_mut() {
+            if let Some(active_fade) = &mut ov.fade {
+                self.write_vanilla(&ov.own, &ov.original, Some(alpha), mode);
+                if active_fade.mode != mode {
+                    if matches!(mode, FadeMode::Model) {
+                        commands.entity(entity).try_insert(crate::render::shadow::FadeoutObject);
+                    } else if matches!(active_fade.mode, FadeMode::Model) {
+                        commands
+                            .entity(entity)
+                            .try_remove::<crate::render::shadow::FadeoutObject>();
+                    }
+                    active_fade.mode = mode;
+                }
+            } else {
+                let snapshot_tint = self.tint_bits(&ov.original);
+                self.write_vanilla(&ov.own, &ov.original, Some(alpha), mode);
+                ov.fade = Some(ActiveFade { mode, snapshot_tint });
                 if matches!(mode, FadeMode::Model) {
                     commands.entity(entity).try_insert(crate::render::shadow::FadeoutObject);
-                } else if matches!(faded.mode, FadeMode::Model) {
-                    commands
-                        .entity(entity)
-                        .try_remove::<crate::render::shadow::FadeoutObject>();
                 }
-                commands.entity(entity).try_insert(CameraFaded {
-                    original: faded.original.clone(),
-                    own: faded.own.clone(),
-                    snapshot_tint: faded.snapshot_tint,
-                    mode,
-                });
+                commands.entity(entity).try_insert(CameraFaded);
             }
         } else {
-            let original = materials.clone();
+            let original = materials.vanilla.clone();
             let snapshot_tint = self.tint_bits(&original);
-            let own = self.own(&original);
-            *materials = own.clone();
-            self.write(materials, &original, Some(alpha), mode);
+            let own = self.own_vanilla(&original);
+            self.write_vanilla(&own, &original, Some(alpha), mode);
+            materials.vanilla = own.clone();
+            materials.override_state = Some(Box::new(MaterialOverride {
+                original,
+                own,
+                fade: Some(ActiveFade { mode, snapshot_tint }),
+                tint: None,
+                keep_own: false,
+            }));
             if matches!(mode, FadeMode::Model) {
                 commands.entity(entity).try_insert(crate::render::shadow::FadeoutObject);
             }
-            commands.entity(entity).try_insert(CameraFaded {
-                original,
-                own,
-                snapshot_tint,
-                mode,
-            });
+            commands.entity(entity).try_insert(CameraFaded);
         }
     }
 
     /// Restore a cut-away mesh to its original opaque material when the roof cutoff returns to 1.0, preventing
     /// meshes faded to near-zero before hiding from staying transparent when shown again at once (e.g. entering a
     /// conversation, resetting the camera, or finishing a fade in a single step).
-    pub(crate) fn restore_cutoff(
-        &mut self,
-        commands: &mut Commands,
-        entity: Entity,
-        materials: &mut PathMaterials,
-        faded: Option<&CameraFaded>,
-    ) {
-        let Some(faded) = faded else {
+    pub(crate) fn restore_cutoff(&mut self, commands: &mut Commands, entity: Entity, materials: &mut PathMaterials) {
+        sanitize_override(materials);
+        let has_fade = materials.override_state.as_deref().is_some_and(|ov| ov.fade.is_some());
+        if !has_fade {
             return;
-        };
-        if same(materials, &faded.own) && self.tint_bits(materials) == faded.snapshot_tint {
-            *materials = faded.original.clone();
-        } else {
-            self.restore_original_opacity_and_state(materials, &faded.original);
         }
-        if matches!(faded.mode, FadeMode::Model) {
+        let mut ov = materials.override_state.take().expect("checked above");
+        let active_fade = ov.fade.take().expect("checked above");
+        if matches!(active_fade.mode, FadeMode::Model) {
             commands
                 .entity(entity)
                 .try_remove::<crate::render::shadow::FadeoutObject>();
         }
         commands.entity(entity).try_remove::<CameraFaded>();
+
+        let external_tint_mutated =
+            ov.tint.is_none() && self.tint_bits(&materials.vanilla) != active_fade.snapshot_tint;
+        if ov.tint.is_none() && !ov.keep_own && !external_tint_mutated {
+            materials.vanilla = ov.original;
+        } else {
+            self.restore_original_opacity_and_state_vanilla(&ov.own, &ov.original);
+            if external_tint_mutated {
+                ov.keep_own = true;
+            }
+            if ov.tint.is_some() {
+                materials.override_state = Some(ov);
+            }
+        }
     }
 
-    fn tint_bits(&self, materials: &PathMaterials) -> Option<[u32; 4]> {
-        match &materials.vanilla {
+    fn tint_bits(&self, vanilla: &Vanilla) -> Option<[u32; 4]> {
+        match vanilla {
             Vanilla::Static(h) => self.statics.get(h).map(|m| m.params.tint.to_array().map(f32::to_bits)),
             Vanilla::Character(h) => self
                 .characters
@@ -173,8 +245,8 @@ impl FadeAssets<'_> {
         }
     }
 
-    fn restore_original_opacity_and_state(&mut self, materials: &PathMaterials, original: &PathMaterials) {
-        match (&materials.vanilla, &original.vanilla) {
+    fn restore_original_opacity_and_state_vanilla(&mut self, target: &Vanilla, original: &Vanilla) {
+        match (target, original) {
             (Vanilla::Static(h), Vanilla::Static(o)) => {
                 let Some((opacity, state, order)) = self.statics.get(o).map(|m| (m.params.misc.x, m.state, m.order))
                 else {
@@ -211,30 +283,27 @@ impl FadeAssets<'_> {
         }
     }
 
-    /// Copies of `original`'s materials, a mesh's own to write.
-    fn own(&mut self, original: &PathMaterials) -> PathMaterials {
-        PathMaterials {
-            vanilla: match &original.vanilla {
-                Vanilla::Static(h) => self
-                    .statics
-                    .get(h)
-                    .cloned()
-                    .map_or(original.vanilla.clone(), |m| Vanilla::Static(self.statics.add(m))),
-                Vanilla::Character(h) => self
-                    .characters
-                    .get(h)
-                    .cloned()
-                    .map_or(original.vanilla.clone(), |m| Vanilla::Character(self.characters.add(m))),
-                other => other.clone(),
-            },
-            instance: original.instance,
+    /// Copies of `original`'s material, a mesh's own to write.
+    fn own_vanilla(&mut self, original: &Vanilla) -> Vanilla {
+        match original {
+            Vanilla::Static(h) => self
+                .statics
+                .get(h)
+                .cloned()
+                .map_or(original.clone(), |m| Vanilla::Static(self.statics.add(m))),
+            Vanilla::Character(h) => self
+                .characters
+                .get(h)
+                .cloned()
+                .map_or(original.clone(), |m| Vanilla::Character(self.characters.add(m))),
+            other => other.clone(),
         }
     }
 
     /// Whether a model's fade's end leaves the original's materials as they are: when the original's multiplier is
     /// already the one `End` leaves. Only a model's fade and a tile's end.
-    fn ends_as_original(&self, original: &PathMaterials) -> bool {
-        let opacity = match &original.vanilla {
+    fn ends_as_original(&self, original: &Vanilla) -> bool {
+        let opacity = match original {
             Vanilla::Static(o) => self.statics.get(o).map(|m| m.params.misc.x),
             Vanilla::Character(o) => self.characters.get(o).map(|m| m.params.misc.x),
             _ => None,
@@ -242,17 +311,17 @@ impl FadeAssets<'_> {
         opacity.is_none_or(|x| x == ENDED_MULTIPLIER)
     }
 
-    /// The fade at `alpha` (none: a model's, ended) on `materials`, from the original's state: blended while faded, the
+    /// The fade at `alpha` (none: a model's, ended) on `target`, from the original's state: blended while faded, the
     /// original's blending at the end; the opacity [`multiplier`]'s; the draw-group depth bias shifted to the fade
     /// attribute's group while faded and restored on end.
-    fn write(&mut self, materials: &PathMaterials, original: &PathMaterials, alpha: Option<f32>, mode: FadeMode) {
+    fn write_vanilla(&mut self, target: &Vanilla, original: &Vanilla, alpha: Option<f32>, mode: FadeMode) {
         let opacity = multiplier(alpha);
         let changed = |held_opacity: f32, held_state, state, held_order: f32, order: f32| {
             held_opacity.to_bits() != opacity.to_bits()
                 || held_state != state
                 || held_order.to_bits() != order.to_bits()
         };
-        match (&materials.vanilla, &original.vanilla) {
+        match (target, original) {
             (Vanilla::Static(h), Vanilla::Static(o)) => {
                 let Some((orig_state, orig_order, orig_orders)) =
                     self.statics.get(o).map(|m| (m.state, m.order, m.orders))
@@ -323,15 +392,6 @@ fn multiplier(alpha: Option<f32>) -> f32 {
     alpha.unwrap_or(ENDED_MULTIPLIER)
 }
 
-/// Whether two meshes' materials are the same handles.
-fn same(a: &PathMaterials, b: &PathMaterials) -> bool {
-    match (&a.vanilla, &b.vanilla) {
-        (Vanilla::Static(x), Vanilla::Static(y)) => x == y,
-        (Vanilla::Character(x), Vanilla::Character(y)) => x == y,
-        _ => true,
-    }
-}
-
 /// A fine-detail-only model placed by an exterior chunk tile (`<level>_<x>_<y>_0.rml` where `<level>_<x>_<y>_1.rml`
 /// leaves the slot empty): `EC::ChunkTile` (`0x005CCFE0` `ChooseDetail`, `0x005CCBC0` `SetDetail`, `0x005CD180`
 /// `Update`) cross-fades its meshes through `FadeMode::Tile` (`0x005CC7D0` `SetModelOpacity`, `LODFade` attribute
@@ -350,7 +410,7 @@ fn apply_tile_opacity(
     opacity: f32,
     biased: bool,
     children: &Query<&Children>,
-    meshes: &mut Query<(&mut PathMaterials, Option<&CameraFaded>)>,
+    meshes: &mut Query<&mut PathMaterials>,
     assets: &mut FadeAssets,
     pending: &mut std::collections::VecDeque<Entity>,
 ) {
@@ -360,15 +420,8 @@ fn apply_tile_opacity(
         if let Ok(kids) = children.get(node) {
             pending.extend(kids.iter());
         }
-        if let Ok((mut materials, faded)) = meshes.get_mut(node) {
-            assets.set(
-                commands,
-                node,
-                &mut materials,
-                faded,
-                opacity,
-                FadeMode::Tile { biased },
-            );
+        if let Ok(mut materials) = meshes.get_mut(node) {
+            assets.set(commands, node, &mut materials, opacity, FadeMode::Tile { biased });
         }
     }
 }
@@ -406,7 +459,7 @@ pub(crate) fn update_chunk_tiles(
     cameras: Query<&GlobalTransform, With<crate::render::render_path::PathCamera>>,
     children: Query<&Children>,
     mut tiles: Query<(Entity, &mut ChunkTileModel, &mut Visibility)>,
-    mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>,
+    mut meshes: Query<&mut PathMaterials>,
     assets: Option<FadeAssets>,
     mut active_fades: ResMut<ActiveTileFades>,
     mut pending: Local<std::collections::VecDeque<Entity>>,
@@ -546,21 +599,16 @@ mod tests {
 
     fn mesh(world: &mut World, material: &Handle<DaoStatic>) -> Entity {
         world
-            .spawn(PathMaterials {
-                vanilla: Vanilla::Static(material.clone()),
-                instance: None,
-            })
+            .spawn(PathMaterials::new(Vanilla::Static(material.clone()), None))
             .id()
     }
 
     fn fade(world: &mut World, mesh: Entity, alpha: f32, mode: FadeMode) {
         world
             .run_system_once(
-                move |mut commands: Commands,
-                      mut assets: FadeAssets,
-                      mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>| {
-                    let (mut materials, faded) = meshes.get_mut(mesh).unwrap();
-                    assets.set(&mut commands, mesh, &mut materials, faded, alpha, mode);
+                move |mut commands: Commands, mut assets: FadeAssets, mut meshes: Query<&mut PathMaterials>| {
+                    let mut materials = meshes.get_mut(mesh).unwrap();
+                    assets.set(&mut commands, mesh, &mut materials, alpha, mode);
                 },
             )
             .unwrap();
@@ -949,11 +997,9 @@ mod tests {
             .tint = Vec4::new(0.0, 0.0, 0.0, 0.7);
         world
             .run_system_once(
-                move |mut commands: Commands,
-                      mut assets: FadeAssets,
-                      mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>| {
-                    let (mut materials, faded) = meshes.get_mut(part).unwrap();
-                    assets.restore_cutoff(&mut commands, part, &mut materials, faded);
+                move |mut commands: Commands, mut assets: FadeAssets, mut meshes: Query<&mut PathMaterials>| {
+                    let mut materials = meshes.get_mut(part).unwrap();
+                    assets.restore_cutoff(&mut commands, part, &mut materials);
                 },
             )
             .unwrap();
@@ -1018,13 +1064,7 @@ mod tests {
             .id();
         let child_mesh = app
             .world_mut()
-            .spawn((
-                ChildOf(tile),
-                PathMaterials {
-                    vanilla: Vanilla::Static(shared.clone()),
-                    instance: None,
-                },
-            ))
+            .spawn((ChildOf(tile), PathMaterials::new(Vanilla::Static(shared.clone()), None)))
             .id();
 
         // Initial update at 0 m (< 80 m): settles immediately to fine detail (detail 0), shown, unblended.
@@ -1109,13 +1149,8 @@ mod tests {
                 Visibility::Inherited,
             ))
             .id();
-        app.world_mut().spawn((
-            ChildOf(tile),
-            PathMaterials {
-                vanilla: Vanilla::Static(shared),
-                instance: None,
-            },
-        ));
+        app.world_mut()
+            .spawn((ChildOf(tile), PathMaterials::new(Vanilla::Static(shared), None)));
 
         // 2x (160 m boundary): at 150 m the fine-only tile stays visible.
         app.update();
@@ -1157,5 +1192,226 @@ mod tests {
         app.world_mut().resource_mut::<GraphicsEnhancements>().lod_distance = LodDistanceMode::X8;
         app.update();
         assert_eq!(*app.world().get::<Visibility>(tile).unwrap(), Visibility::Inherited);
+    }
+
+    fn character_material(world: &mut World, opacity: f32, tint: Vec4) -> Handle<DaoCharacter> {
+        use crate::render::material::character::DaoCharacterParams;
+        world.resource_mut::<Assets<DaoCharacter>>().add(DaoCharacter {
+            origin: None,
+            params: DaoCharacterParams {
+                misc: Vec4::new(opacity, 1.0, 0.0, 0.0),
+                tint,
+                ..default()
+            },
+            decal: default(),
+            tint_mask: default(),
+            normal_map: default(),
+            specular_mask: default(),
+            noise: default(),
+            reflection: default(),
+            emissive: default(),
+            emotions_mask0: default(),
+            emotions_mask1: default(),
+            emotions_normal: default(),
+            age_normal: default(),
+            brow_stubble: default(),
+            brow_stubble_normal: default(),
+            gore: default(),
+            remote_decal: default(),
+            state: Draw::opaque(),
+            order: -18_000.0,
+            orders: crate::render::state::GroupOrders {
+                base: -18_000.0,
+                cutoff: -19_000.0,
+                fadeout: -12_000.0,
+                pre_emitter: -13_000.0,
+                lod_fade: -8_000.0,
+            },
+            after_opaque: false,
+        })
+    }
+
+    fn tint_part(world: &mut World, mesh: Entity, update: crate::render::glow::PartTintUpdate) {
+        world
+            .run_system_once(
+                move |mut meshes: Query<&mut PathMaterials>,
+                      mut instances: ResMut<crate::render::material::static_mesh::StaticInstances>,
+                      mut statics: ResMut<Assets<DaoStatic>>,
+                      mut characters: ResMut<Assets<DaoCharacter>>| {
+                    let mut materials = meshes.get_mut(mesh).unwrap();
+                    crate::render::glow::apply_part_tint(
+                        &mut materials,
+                        &mut instances,
+                        &mut statics,
+                        &mut characters,
+                        update,
+                    );
+                },
+            )
+            .unwrap();
+    }
+
+    fn char_drawn(world: &World, mesh: Entity) -> (Handle<DaoCharacter>, f32, Draw, Vec4) {
+        let Vanilla::Character(h) = &world.get::<PathMaterials>(mesh).unwrap().vanilla else {
+            panic!("a character mesh");
+        };
+        let m = world.resource::<Assets<DaoCharacter>>().get(h).unwrap();
+        (h.clone(), m.params.misc.x, m.state, m.params.tint)
+    }
+
+    /// Regression for translucent/invisible creatures when Tab highlight or mouse hover runs while a creature is
+    /// faded (e.g. >60m LOD band at alpha 0.0 or mid-fade at 0.35), then the fade finishes at 1.0 before the glow
+    /// clears: fade and glow must share one private clone and restore the true opaque `original` handle.
+    #[test]
+    fn fade_then_glow_then_fade_end_then_glow_end_restores_opaque_original() {
+        use crate::render::glow::{PartTintUpdate, compose_tint};
+        use crate::render::material::static_mesh::StaticInstances;
+
+        for start_alpha in [0.0, 0.35] {
+            let mut world = world();
+            world.init_resource::<StaticInstances>();
+            let authored = Vec4::new(0.1, 0.0, 0.0, 0.0);
+            let orig = character_material(&mut world, 1.0, authored);
+            let part = world
+                .spawn(PathMaterials::new(Vanilla::Character(orig.clone()), None))
+                .id();
+
+            // 1. Creature fades out / enters LOD fade band.
+            fade(&mut world, part, start_alpha, FadeMode::Model);
+            let (faded_handle, op, state, _) = char_drawn(&world, part);
+            assert_ne!(faded_handle, orig);
+            assert_eq!(op, start_alpha);
+            assert!(state.blend.is_some());
+            assert_eq!(
+                world.get::<PathMaterials>(part).unwrap().original_character(),
+                Some(&orig)
+            );
+
+            // 2. Player holds Tab or hovers creature while still faded: must reuse the single private clone.
+            let glow_rgb = Vec3::new(0.47, 0.39, 0.2);
+            tint_part(&mut world, part, PartTintUpdate::Glow(glow_rgb));
+            let (glow_handle, op, state, tint) = char_drawn(&world, part);
+            assert_eq!(glow_handle, faded_handle, "fade and glow must share one private clone");
+            assert_eq!(op, start_alpha);
+            assert!(state.blend.is_some());
+            assert_eq!(tint, compose_tint(authored, glow_rgb, 0.0));
+
+            // 3. Creature walks in range and finishes fade-in while still glowing.
+            fade(&mut world, part, 1.0, FadeMode::Model);
+            assert!(world.get::<CameraFaded>(part).is_none());
+            let (post_fade_handle, op, state, tint) = char_drawn(&world, part);
+            assert_eq!(post_fade_handle, faded_handle);
+            assert_eq!(op, ENDED_MULTIPLIER);
+            assert_eq!(state, Draw::opaque());
+            assert_eq!(tint, compose_tint(authored, glow_rgb, 0.0));
+
+            // 4. Player releases Tab / unhovers: must restore the true opaque original, never a stale faded copy.
+            tint_part(&mut world, part, PartTintUpdate::Glow(Vec3::ZERO));
+            let (final_handle, op, state, tint) = char_drawn(&world, part);
+            assert_eq!(final_handle, orig);
+            assert_eq!(op, 1.0);
+            assert_eq!(state, Draw::opaque());
+            assert_eq!(tint, authored);
+            assert!(world.get::<PathMaterials>(part).unwrap().override_state.is_none());
+            assert_eq!(world.get::<PathMaterials>(part).unwrap().original_character(), None);
+        }
+    }
+
+    /// Reverse interleaving: glow starts before fade, then glow clears while still faded, then fade finishes.
+    #[test]
+    fn glow_then_fade_then_glow_end_then_fade_end_clears_glow_and_restores_original() {
+        use crate::render::glow::{PartTintUpdate, compose_tint};
+        use crate::render::material::static_mesh::StaticInstances;
+
+        let mut world = world();
+        world.init_resource::<StaticInstances>();
+        let authored = Vec4::new(0.05, 0.1, 0.0, 0.0);
+        let orig = character_material(&mut world, 1.0, authored);
+        let part = world
+            .spawn(PathMaterials::new(Vanilla::Character(orig.clone()), None))
+            .id();
+
+        let glow_rgb = Vec3::new(0.51, 0.16, 0.16);
+        tint_part(&mut world, part, PartTintUpdate::Glow(glow_rgb));
+        let (glow_handle, op, state, tint) = char_drawn(&world, part);
+        assert_ne!(glow_handle, orig);
+        assert_eq!(op, 1.0);
+        assert_eq!(state, Draw::opaque());
+        assert_eq!(tint, compose_tint(authored, glow_rgb, 0.0));
+        assert_eq!(
+            world.get::<PathMaterials>(part).unwrap().original_character(),
+            Some(&orig)
+        );
+
+        fade(&mut world, part, 0.35, FadeMode::Model);
+        let (faded_handle, op, state, tint) = char_drawn(&world, part);
+        assert_eq!(faded_handle, glow_handle, "fade must reuse glow's private clone");
+        assert_eq!(op, 0.35);
+        assert_eq!(state, Draw::opaque().faded(FadeMode::Model));
+        assert_eq!(tint, compose_tint(authored, glow_rgb, 0.0));
+
+        // Glow clears while still faded: tint reverts to authored immediately while fade stays active.
+        tint_part(&mut world, part, PartTintUpdate::Glow(Vec3::ZERO));
+        let (still_faded, op, state, tint) = char_drawn(&world, part);
+        assert_eq!(still_faded, glow_handle);
+        assert_eq!(op, 0.35);
+        assert_eq!(state, Draw::opaque().faded(FadeMode::Model));
+        assert_eq!(tint, authored);
+
+        // Fade finishes: original handle restored.
+        fade(&mut world, part, 1.0, FadeMode::Model);
+        let (final_handle, op, state, tint) = char_drawn(&world, part);
+        assert_eq!(final_handle, orig);
+        assert_eq!(op, 1.0);
+        assert_eq!(state, Draw::opaque());
+        assert_eq!(tint, authored);
+        assert!(world.get::<PathMaterials>(part).unwrap().override_state.is_none());
+    }
+
+    /// Cutoff fade + room darkness interleaving and non-1.0 original opacity under glow both preserve invariants.
+    #[test]
+    fn cutoff_with_darkness_and_non_unit_original_opacity_under_glow_compose_cleanly() {
+        use crate::render::glow::{PartTintUpdate, compose_tint};
+        use crate::render::material::static_mesh::StaticInstances;
+
+        // 1. Cutoff fade + darkness: restore_cutoff while darkened keeps darkness, then clearing darkness restores original.
+        let (mut world, orig, part) = one_mesh(1.0);
+        world.init_resource::<StaticInstances>();
+        fade(&mut world, part, 0.4, FadeMode::Cutoff);
+        tint_part(&mut world, part, PartTintUpdate::Darkness(0.6));
+        world
+            .run_system_once(
+                move |mut commands: Commands, mut assets: FadeAssets, mut meshes: Query<&mut PathMaterials>| {
+                    let mut materials = meshes.get_mut(part).unwrap();
+                    assets.restore_cutoff(&mut commands, part, &mut materials);
+                },
+            )
+            .unwrap();
+        assert!(world.get::<CameraFaded>(part).is_none());
+        assert_eq!(drawn(&world, part), (1.0, Draw::opaque()));
+        assert_eq!(
+            world
+                .resource::<Assets<DaoStatic>>()
+                .get(&handle(&world, part))
+                .unwrap()
+                .params
+                .tint,
+            compose_tint(Vec4::ZERO, Vec3::ZERO, 0.6)
+        );
+        tint_part(&mut world, part, PartTintUpdate::Darkness(0.0));
+        assert_eq!(handle(&world, part), orig);
+        assert_eq!(drawn(&world, part), (1.0, Draw::opaque()));
+
+        // 2. Original with misc.x = 0.5 faded + glowed: ending fade sets ended multiplier 1.0 and keeps own after glow clears.
+        let (mut world, orig_half, part_half) = one_mesh(0.5);
+        world.init_resource::<StaticInstances>();
+        fade(&mut world, part_half, 0.25, FadeMode::Model);
+        tint_part(&mut world, part_half, PartTintUpdate::Glow(Vec3::new(0.3, 0.2, 0.1)));
+        fade(&mut world, part_half, 1.0, FadeMode::Model);
+        assert_eq!(drawn(&world, part_half), (ENDED_MULTIPLIER, Draw::opaque()));
+        tint_part(&mut world, part_half, PartTintUpdate::Glow(Vec3::ZERO));
+        assert_ne!(handle(&world, part_half), orig_half);
+        assert_eq!(drawn(&world, part_half), (ENDED_MULTIPLIER, Draw::opaque()));
+        assert_eq!(own(&world, &orig_half), 0.5);
     }
 }

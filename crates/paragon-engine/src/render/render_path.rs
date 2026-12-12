@@ -300,17 +300,39 @@ pub struct PathMaterials {
     pub vanilla: Vanilla,
     /// The mesh's row of the static materials' storage buffer (`StaticInstance`), set as its `MeshTag`.
     pub instance: Option<u32>,
+    /// Private-copy state shared by orthogonal per-mesh material overrides (camera/LOD fade and glow/darkness tint).
+    /// Stored inline (boxed, so `None` costs one pointer) so fade and tint systems that borrow `&mut PathMaterials`
+    /// always share one private clone and see each other's updates immediately within the same frame.
+    pub(crate) override_state: Option<Box<crate::render::material_fade::MaterialOverride>>,
 }
 
 impl PathMaterials {
+    pub(crate) fn new(vanilla: Vanilla, instance: Option<u32>) -> Self {
+        Self {
+            vanilla,
+            instance,
+            override_state: None,
+        }
+    }
+
     pub(crate) fn private_character(handle: Handle<DaoCharacter>) -> (Self, MeshMaterial3d<DaoCharacter>) {
         (
-            Self {
-                vanilla: Vanilla::Character(handle.clone()),
-                instance: None,
-            },
+            Self::new(Vanilla::Character(handle.clone()), None),
             MeshMaterial3d(handle),
         )
+    }
+
+    /// The authored character material before any active fade or glow/darkness override cloned it, when the mesh is
+    /// currently bound to that private clone: what an effect's remote material must reach alongside the active clone.
+    pub(crate) fn original_character(&self) -> Option<&Handle<DaoCharacter>> {
+        let ov = self.override_state.as_deref()?;
+        if !crate::render::material_fade::same_vanilla(&self.vanilla, &ov.own) {
+            return None;
+        }
+        match &ov.original {
+            Vanilla::Character(h) => Some(h),
+            _ => None,
+        }
     }
 }
 
@@ -983,10 +1005,7 @@ mod tests {
             let mut slot = slot.lock().unwrap();
             if slot.is_none() {
                 let entity = commands
-                    .spawn(PathMaterials {
-                        vanilla: Vanilla::Character(Handle::default()),
-                        instance: None,
-                    })
+                    .spawn(PathMaterials::new(Vanilla::Character(Handle::default()), None))
                     .id();
                 *slot = Some(entity);
             }
@@ -1012,10 +1031,7 @@ mod tests {
         let entity = app
             .world_mut()
             .spawn((
-                PathMaterials {
-                    vanilla: Vanilla::Character(first.clone()),
-                    instance: None,
-                },
+                PathMaterials::new(Vanilla::Character(first.clone()), None),
                 MeshMaterial3d(first),
                 AppliedMaterial,
             ))

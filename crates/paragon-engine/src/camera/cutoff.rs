@@ -33,7 +33,9 @@
 //! which also sets every mesh of it cut away; 1 clears them all): the candles, fires, torches and sun beams placed in
 //! rooms (`emitter_cutoff_opacity`, render/vfx/emitter.rs, reading [`RoofFade`]'s `shown`).
 
-use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
+#[cfg(test)]
+use crate::render::material_fade::CameraFaded;
+use crate::render::material_fade::{FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use bevy::prelude::*;
 use paragon_core::camera::{ROOF_CUTOFF_DEFAULT as CUTOFF_DEFAULT, get_roof_cutoff_height};
@@ -134,7 +136,7 @@ pub(super) fn fade_roofs(
     cutoff: Res<Cutoff>,
     mut fade: ResMut<RoofFade>,
     mut scene_cutoff: ResMut<SceneCutoff>,
-    mut meshes: Query<(Entity, &mut PathMaterials, Option<&CameraFaded>, &mut Visibility), With<CutAway>>,
+    mut meshes: Query<(Entity, &mut PathMaterials, &mut Visibility), With<CutAway>>,
     added: Query<Entity, Added<CutAway>>,
     mut assets: FadeAssets,
     mut was_released: Local<bool>,
@@ -192,13 +194,13 @@ pub(super) fn fade_roofs(
         Visibility::Inherited
     };
     if shown_changed {
-        for (entity, mut materials, faded, mut visibility) in &mut meshes {
+        for (entity, mut materials, mut visibility) in &mut meshes {
             match cut {
                 CutoffToMesh::Faded(alpha) => {
-                    assets.set(&mut commands, entity, &mut materials, faded, alpha, FadeMode::Cutoff);
+                    assets.set(&mut commands, entity, &mut materials, alpha, FadeMode::Cutoff);
                 }
                 CutoffToMesh::Kept => {
-                    assets.restore_cutoff(&mut commands, entity, &mut materials, faded);
+                    assets.restore_cutoff(&mut commands, entity, &mut materials);
                 }
                 CutoffToMesh::Hidden => {}
             }
@@ -208,13 +210,13 @@ pub(super) fn fade_roofs(
         }
     } else {
         for entity in &added {
-            if let Ok((entity, mut materials, faded, mut visibility)) = meshes.get_mut(entity) {
+            if let Ok((entity, mut materials, mut visibility)) = meshes.get_mut(entity) {
                 match cut {
                     CutoffToMesh::Faded(alpha) => {
-                        assets.set(&mut commands, entity, &mut materials, faded, alpha, FadeMode::Cutoff);
+                        assets.set(&mut commands, entity, &mut materials, alpha, FadeMode::Cutoff);
                     }
                     CutoffToMesh::Kept => {
-                        assets.restore_cutoff(&mut commands, entity, &mut materials, faded);
+                        assets.restore_cutoff(&mut commands, entity, &mut materials);
                     }
                     CutoffToMesh::Hidden => {}
                 }
@@ -271,10 +273,7 @@ mod tests {
     fn mesh(world: &mut World) -> Entity {
         world
             .spawn((
-                PathMaterials {
-                    vanilla: Vanilla::Standard(Handle::default()),
-                    instance: None,
-                },
+                PathMaterials::new(Vanilla::Standard(Handle::default()), None),
                 Visibility::Inherited,
             ))
             .id()
@@ -306,10 +305,7 @@ mod tests {
         });
         let roof = world
             .spawn((
-                PathMaterials {
-                    vanilla: Vanilla::Static(material.clone()),
-                    instance: None,
-                },
+                PathMaterials::new(Vanilla::Static(material.clone()), None),
                 Visibility::Inherited,
                 CutAway,
             ))

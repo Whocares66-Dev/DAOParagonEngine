@@ -1,5 +1,5 @@
 use super::PlaceableRest;
-use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
+use crate::render::material_fade::{FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use crate::scripting::Draws;
 use bevy::ecs::system::SystemParam;
@@ -84,7 +84,7 @@ pub(crate) fn show_doors_for_scene(
 pub(crate) struct FadePlaceables<'w, 's> {
     commands: Commands<'w, 's>,
     children: Query<'w, 's, &'static Children>,
-    meshes: Query<'w, 's, (&'static mut PathMaterials, Option<&'static CameraFaded>)>,
+    meshes: Query<'w, 's, &'static mut PathMaterials>,
     assets: FadeAssets<'w>,
     given: Local<'s, HashMap<Entity, f32>>,
 }
@@ -114,8 +114,8 @@ pub(crate) fn fade_placeables(
             continue;
         }
         crate::world::rooms::for_each_descendant(&children, &mut descendants, entity, |part| {
-            if let Ok((mut materials, faded)) = meshes.get_mut(part) {
-                assets.set(&mut commands, part, &mut materials, faded, alpha, FadeMode::Model);
+            if let Ok(mut materials) = meshes.get_mut(part) {
+                assets.set(&mut commands, part, &mut materials, alpha, FadeMode::Model);
             }
         });
         given.insert(entity, alpha);

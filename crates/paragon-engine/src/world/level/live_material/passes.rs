@@ -27,10 +27,7 @@ impl PassMesh<'_> {
                 ChildOf(self.parent),
                 Mesh3d(self.mesh.clone()),
             ),
-            PathMaterials {
-                vanilla: material,
-                instance: None,
-            },
+            PathMaterials::new(material, None),
             false,
         );
         if let Some(skin) = self.skin {

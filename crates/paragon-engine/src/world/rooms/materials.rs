@@ -287,13 +287,7 @@ mod tests {
                 ..default()
             });
             world
-                .spawn((
-                    RoomMember(1),
-                    PathMaterials {
-                        vanilla: Vanilla::Standard(handle),
-                        instance: None,
-                    },
-                ))
+                .spawn((RoomMember(1), PathMaterials::new(Vanilla::Standard(handle), None)))
                 .id()
         };
         let dimmed_material = |world: &World, member| {
@@ -353,10 +347,7 @@ mod tests {
             .world_mut()
             .spawn((
                 RoomMember(1),
-                PathMaterials {
-                    vanilla: Vanilla::Static(static_handle.clone()),
-                    instance: Some(tag),
-                },
+                PathMaterials::new(Vanilla::Static(static_handle.clone()), Some(tag)),
             ))
             .id();
         let hidden_std = app
@@ -370,10 +361,7 @@ mod tests {
             .world_mut()
             .spawn((
                 RoomMember(2),
-                PathMaterials {
-                    vanilla: Vanilla::Standard(hidden_std.clone()),
-                    instance: None,
-                },
+                PathMaterials::new(Vanilla::Standard(hidden_std.clone()), None),
             ))
             .id();
 

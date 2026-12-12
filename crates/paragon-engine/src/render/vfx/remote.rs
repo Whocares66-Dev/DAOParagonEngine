@@ -30,7 +30,6 @@ pub(crate) fn remote_materials(
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<crate::render::material::character::DaoCharacter>>,
     paths: Query<&crate::render::render_path::PathMaterials>,
-    faded: Query<&crate::render::material_fade::CameraFaded>,
     marked: Query<Entity, With<RemoteOn>>,
     mut materials: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
     mut character_lights: Option<ResMut<crate::render::material::character::CharacterLights>>,
@@ -138,8 +137,8 @@ pub(crate) fn remote_materials(
             decals.insert(file.to_owned(), loaded.clone());
             loaded
         };
-        // The effect's own colour (RM.owner + 0x2D4) is taken as white, its default.
-        let rmp = crate::render::material::character::provide_remote_material_params(Some(&remote), None);
+        // The effect's own colour (RM.owner + 0x2D4, VfxObject::SetTint 0x007E9C70), or white where none is set.
+        let rmp = crate::render::material::character::provide_remote_material_params(Some(&remote), asset.tint);
         let current = wanted.entry(owner).or_insert_with(|| (rmp, decal.clone()));
         current.0 = rmp;
         if current.1 != decal {
@@ -153,7 +152,7 @@ pub(crate) fn remote_materials(
                 crate::render::render_path::Vanilla::Character(h) => Some(h),
                 _ => None,
             });
-            let before = faded.get(e).ok().and_then(|f| f.original_character());
+            let before = paths.get(e).ok().and_then(|p| p.original_character());
             for handle in bound.into_iter().chain(path).chain(before) {
                 let Some(existing) = materials.get(handle) else {
                     continue;
@@ -368,5 +367,178 @@ mod tests {
         assert!(!crust_attached(&asset(false, Some(1))));
         assert!(!crust_attached(&asset(true, None)));
         assert!(!crust_attached(&asset(false, None)));
+    }
+
+    /// `ProvideRemoteMaterialParams` (0x004F8F50): a tinted crust effect (such as Threaten 90281, `fxa_glow_blue_c`
+    /// with `Tint = 0xFFFF0000`) multiplies `asset.tint` into `mml_vRMPSettings[0]` and writes it to both the active
+    /// private clone and the underlying original character handle when glow/fade overrides are active.
+    #[test]
+    fn tinted_crust_effect_applies_effect_tint_and_reaches_original_behind_glow() {
+        use crate::render::glow::{PartTintUpdate, apply_part_tint};
+        use crate::render::material::{
+            DefaultTextures,
+            character::{DaoCharacter, DaoCharacterParams},
+            static_mesh::{DaoStatic, StaticInstances},
+        };
+        use crate::render::render_path::{PathMaterials, Vanilla};
+        use crate::render::state::Draw;
+        use crate::world::level::{Install, pictures::PictureStats};
+        use bevy::ecs::system::RunSystemOnce;
+        use std::sync::Arc;
+
+        let mut world = World::new();
+        world.init_resource::<Assets<DaoStatic>>();
+        world.init_resource::<Assets<DaoCharacter>>();
+        world.init_resource::<Assets<Image>>();
+        world.init_resource::<StaticInstances>();
+        world.init_resource::<PictureStats>();
+        let index =
+            paragon_assets::Index::build(&std::env::temp_dir().join("paragon-empty-remote-install"), None, None)
+                .unwrap();
+        world.insert_resource(Install(Arc::new(index)));
+        let white = world.resource_mut::<Assets<Image>>().add(Image::default());
+        world.insert_resource(DefaultTextures {
+            black: white.clone(),
+            black_zero: white.clone(),
+            gray50: white.clone(),
+            white: white.clone(),
+            flat_normal: white.clone(),
+            specular_mask: white.clone(),
+            black_cube: white.clone(),
+            missing: white.clone(),
+            gore: white,
+        });
+
+        let original = world.resource_mut::<Assets<DaoCharacter>>().add(DaoCharacter {
+            origin: None,
+            params: DaoCharacterParams::default(),
+            decal: default(),
+            tint_mask: default(),
+            normal_map: default(),
+            specular_mask: default(),
+            noise: default(),
+            reflection: default(),
+            emissive: default(),
+            emotions_mask0: default(),
+            emotions_mask1: default(),
+            emotions_normal: default(),
+            age_normal: default(),
+            brow_stubble: default(),
+            brow_stubble_normal: default(),
+            gore: default(),
+            remote_decal: default(),
+            state: Draw::opaque(),
+            order: 0.0,
+            orders: default(),
+            after_opaque: false,
+        });
+        let owner = world.spawn_empty().id();
+        let mesh = world
+            .spawn((
+                ChildOf(owner),
+                PathMaterials::new(Vanilla::Character(original.clone()), None),
+            ))
+            .id();
+
+        // Activate glow on the mesh so `PathMaterials` switches to a private clone while `original` sits underneath.
+        world
+            .run_system_once(
+                move |mut meshes: Query<&mut PathMaterials>,
+                      mut instances: ResMut<StaticInstances>,
+                      mut statics: ResMut<Assets<DaoStatic>>,
+                      mut characters: ResMut<Assets<DaoCharacter>>| {
+                    let mut pm = meshes.get_mut(mesh).unwrap();
+                    apply_part_tint(
+                        &mut pm,
+                        &mut instances,
+                        &mut statics,
+                        &mut characters,
+                        PartTintUpdate::Glow(Vec3::new(0.47, 0.39, 0.2)),
+                    );
+                },
+            )
+            .unwrap();
+        let glow_clone = match &world.get::<PathMaterials>(mesh).unwrap().vanilla {
+            Vanilla::Character(h) => h.clone(),
+            _ => panic!("expected character material"),
+        };
+        assert_ne!(glow_clone, original);
+
+        // Spawn Threaten-like crust effect: white remote material tint + pure red row tint (0xFFFF0000).
+        let mut threaten = asset(true, Some(1));
+        threaten.tint = Some(Vec4::new(1.0, 0.0, 0.0, 1.0));
+        threaten.effect.remote_material = Some(paragon_assets::RemoteMaterial {
+            tint: [1.0, 1.0, 1.0, 1.0],
+            falloff: 0.6,
+            invert: false,
+            alpha: 1.0,
+        });
+        let life = crate::render::vfx::playing::life_of(&threaten, false);
+        let effect_entity = world
+            .spawn(VisualEffect::new(Arc::new(threaten), life, owner, owner))
+            .id();
+
+        let sys = world.register_system(remote_materials);
+        world
+            .run_system_with(
+                sys,
+                RemoteChoices {
+                    updates: vec![RemoteUpdate {
+                        entity: effect_entity,
+                        sort: (0, 0),
+                        attached: None,
+                        removed: None,
+                    }],
+                },
+            )
+            .unwrap();
+
+        let expected = [Vec4::new(1.0, 0.0, 0.0, 1.0), Vec4::new(1.0, 0.6, 0.0, 1.0)];
+        assert_eq!(
+            world
+                .resource::<Assets<DaoCharacter>>()
+                .get(&glow_clone)
+                .unwrap()
+                .params
+                .rmp,
+            expected,
+            "active glow clone must receive Threaten's red tint"
+        );
+        assert_eq!(
+            world
+                .resource::<Assets<DaoCharacter>>()
+                .get(&original)
+                .unwrap()
+                .params
+                .rmp,
+            expected,
+            "underlying original handle must also receive Threaten's red tint"
+        );
+
+        // Despawn effect and verify remote material clears on both active clone and underlying original.
+        world.entity_mut(effect_entity).despawn();
+        world
+            .run_system_with(sys, RemoteChoices { updates: Vec::new() })
+            .unwrap();
+        assert_eq!(
+            world
+                .resource::<Assets<DaoCharacter>>()
+                .get(&glow_clone)
+                .unwrap()
+                .params
+                .rmp[1]
+                .x,
+            0.0
+        );
+        assert_eq!(
+            world
+                .resource::<Assets<DaoCharacter>>()
+                .get(&original)
+                .unwrap()
+                .params
+                .rmp[1]
+                .x,
+            0.0
+        );
     }
 }

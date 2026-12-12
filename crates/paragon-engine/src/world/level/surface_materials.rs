@@ -54,10 +54,7 @@ impl Loader<'_> {
         let vanilla = match &object {
             // Keep a binding for a dormant mesh so that a later technique can draw it.
             Some(object) if !object.drawn => {
-                return PathMaterials {
-                    vanilla: Vanilla::Standard(self.nothing_material(key)),
-                    instance: None,
-                };
+                return PathMaterials::new(Vanilla::Standard(self.nothing_material(key)), None);
             }
             Some(object) if let Some(shader) = object.static_shader() => {
                 let (handle, slot) = self.static_material(key, object, shader, part, lighting, previous_instance);
@@ -99,7 +96,7 @@ impl Loader<'_> {
             Some(object) if object.definition == "clouds.mat" => Vanilla::Standard(self.nothing_material(key)),
             _ => Vanilla::Standard(self.standard_material(key, object.as_deref())),
         };
-        PathMaterials { vanilla, instance }
+        PathMaterials::new(vanilla, instance)
     }
 
     /// A material that draws nothing, for a family left out (the clouds).

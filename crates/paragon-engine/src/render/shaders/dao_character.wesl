@@ -668,7 +668,7 @@ fn remote(colour: vec3<f32>, n: vec3<f32>, v: vec3<f32>, uv: vec2<f32>) -> vec3<
     let x = saturate(abs(dot(n, v) / falloff) - invert);
     let decal = sample_remote_decal(uv);
     let w = abs((1.0 - invert) - x) * decal.a * rmp1.x * rmp0.w;
-    return mix(colour, iec_to_working_linear(decal.rgb) * rmp0.rgb, w);
+    return mix(colour, iec_to_working_linear(decal.rgb) * srgb_to_linear_extended(rmp0.rgb), w);
 }
 
 // The probe's irradiance (Eye0.vsh's COLOR, as Char1.vsh's but with no rim raise) on the vertex's normal, in the

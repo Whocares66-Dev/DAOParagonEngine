@@ -569,10 +569,7 @@ fn cut_tree(cutoff: f32, cut_away: bool, slots: &[LodSlot]) -> (World, Vec<Entit
                         slot,
                         levels: levels.clone(),
                     },
-                    PathMaterials {
-                        vanilla: Vanilla::Tree(handle),
-                        instance: None,
-                    },
+                    PathMaterials::new(Vanilla::Tree(handle), None),
                 ))
                 .id(),
         );

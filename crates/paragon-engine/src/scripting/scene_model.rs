@@ -9,7 +9,7 @@
 //! decides whether it is in the scene: that is the script world's, read each frame.
 
 use super::objects::{Drawing, Draws};
-use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
+use crate::render::material_fade::{FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use crate::world::doors::PlaceableRest;
 use bevy::animation::AnimationPlayer;
@@ -104,7 +104,7 @@ pub(super) fn scene_model(
         Has<PlaceableRest>,
     )>,
     children: Query<&Children>,
-    mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>,
+    mut meshes: Query<&mut PathMaterials>,
     mut assets: FadeAssets,
 ) {
     for SceneState {
@@ -143,15 +143,8 @@ pub(super) fn scene_model(
             continue;
         }
         for part in children.iter_descendants(entity) {
-            if let Ok((mut materials, camera_faded)) = meshes.get_mut(part) {
-                assets.set(
-                    &mut commands,
-                    part,
-                    &mut materials,
-                    camera_faded,
-                    alpha,
-                    FadeMode::Model,
-                );
+            if let Ok(mut materials) = meshes.get_mut(part) {
+                assets.set(&mut commands, part, &mut materials, alpha, FadeMode::Model);
             }
         }
         if alpha >= 1.0 {

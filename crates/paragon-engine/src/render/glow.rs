@@ -45,9 +45,9 @@ use crate::render::material::{
     character::DaoCharacter,
     static_mesh::{DaoStatic, StaticInstances},
 };
+use crate::render::material_fade::{ActiveTint, MaterialOverride, sanitize_override};
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::scripting::{Draws, rules};
-use bevy::asset::UntypedAssetId;
 use bevy::prelude::*;
 use paragon_core::gui::GameMode;
 use paragon_core::input::InputState;
@@ -75,20 +75,7 @@ impl ObjectGlow {
 #[derive(Component)]
 struct Glowing(Vec3);
 
-/// Tracks a mesh whose shared material was cloned for glow or placeable room darkness (only used for `DaoCharacter`
-/// and untagged `DaoStatic` fallbacks; tagged `DaoStatic` writes directly to `StaticInstance.tint`). Stores the
-/// original shared handle and authored `mml_vTintColor` so glow RGB and darkness compose without clobbering authored
-/// tints and the shared handle is restored when neutral.
-#[derive(Component)]
-#[component(storage = "SparseSet")]
-pub(crate) struct GlowOwn {
-    pub(crate) original: Vanilla,
-    pub(crate) cloned_id: UntypedAssetId,
-    pub(crate) authored_tint: Vec4,
-    pub(crate) glow_rgb: Vec3,
-    pub(crate) darkness: f32,
-}
-
+#[derive(Clone, Copy)]
 pub(crate) enum PartTintUpdate {
     Glow(Vec3),
     Darkness(f32),
@@ -103,12 +90,44 @@ pub(crate) fn compose_tint(authored: Vec4, glow_rgb: Vec3, darkness: f32) -> Vec
     Vec4::from_array(applied)
 }
 
-#[allow(clippy::too_many_arguments)]
+fn read_tint(vanilla: &Vanilla, statics: &Assets<DaoStatic>, characters: &Assets<DaoCharacter>) -> Option<Vec4> {
+    match vanilla {
+        Vanilla::Static(h) => statics.get(h).map(|m| m.params.tint),
+        Vanilla::Character(h) => characters.get(h).map(|m| m.params.tint),
+        _ => None,
+    }
+}
+
+fn write_tint(vanilla: &Vanilla, tint: Vec4, statics: &mut Assets<DaoStatic>, characters: &mut Assets<DaoCharacter>) {
+    let tint_bits = tint.to_array().map(f32::to_bits);
+    match vanilla {
+        Vanilla::Static(h) => {
+            if statics
+                .get(h)
+                .is_some_and(|m| m.params.tint.to_array().map(f32::to_bits) != tint_bits)
+                && let Some(mut m) = statics.get_mut(h)
+            {
+                m.params.tint = tint;
+            }
+        }
+        Vanilla::Character(h) => {
+            if characters
+                .get(h)
+                .is_some_and(|m| m.params.tint.to_array().map(f32::to_bits) != tint_bits)
+                && let Some(mut m) = characters.get_mut(h)
+            {
+                m.params.tint = tint;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Applies glow RGB or room darkness to one mesh without clobbering its authored tint or any active camera/LOD fade:
+/// tagged `DaoStatic` writes directly to `StaticInstances`, while `DaoCharacter` and untagged `DaoStatic` share a
+/// single private clone inside [`PathMaterials::override_state`] alongside [`crate::render::material_fade::FadeAssets`].
 pub(crate) fn apply_part_tint(
-    commands: &mut Commands,
-    part: Entity,
     materials: &mut Mut<PathMaterials>,
-    own: Option<Mut<GlowOwn>>,
     instances: &mut StaticInstances,
     statics: &mut Assets<DaoStatic>,
     characters: &mut Assets<DaoCharacter>,
@@ -121,22 +140,21 @@ pub(crate) fn apply_part_tint(
             PartTintUpdate::Glow(rgb) => instances.set_tint_rgb(tag, rgb),
             PartTintUpdate::Darkness(alpha) => instances.set_tint_alpha(tag, alpha),
         }
-        if own.is_some() {
-            commands.entity(part).remove::<GlowOwn>();
-        }
         return;
     }
 
-    let differs = |held: Vec4, tint: Vec4| held.to_array().map(f32::to_bits) != tint.to_array().map(f32::to_bits);
-    let current_id = match &materials.vanilla {
-        Vanilla::Static(h) => h.id().untyped(),
-        Vanilla::Character(h) => h.id().untyped(),
-        _ => return,
-    };
-    let valid_own = own.filter(|o| o.cloned_id == current_id);
-    let (mut glow_rgb, mut darkness) = valid_own
+    if !matches!(materials.vanilla, Vanilla::Static(_) | Vanilla::Character(_)) {
+        return;
+    }
+
+    let raw = materials.bypass_change_detection();
+    sanitize_override(raw);
+
+    let (mut glow_rgb, mut darkness) = raw
+        .override_state
         .as_deref()
-        .map_or((Vec3::ZERO, 0.0), |o| (o.glow_rgb, o.darkness));
+        .and_then(|ov| ov.tint)
+        .map_or((Vec3::ZERO, 0.0), |t| (t.glow_rgb, t.darkness));
     match update {
         PartTintUpdate::Glow(rgb) => glow_rgb = rgb,
         PartTintUpdate::Darkness(alpha) => darkness = alpha,
@@ -144,73 +162,76 @@ pub(crate) fn apply_part_tint(
     let neutral = glow_rgb == Vec3::ZERO && darkness <= 0.0;
 
     if neutral {
-        if let Some(own) = valid_own {
-            materials.vanilla = own.original.clone();
-            commands.entity(part).remove::<GlowOwn>();
+        let has_tint = raw.override_state.as_deref().is_some_and(|ov| ov.tint.is_some());
+        if !has_tint {
+            return;
+        }
+        let mut ov = raw.override_state.take().expect("checked above");
+        let active_tint = ov.tint.take().expect("checked above");
+        if ov.fade.is_none() && !ov.keep_own {
+            materials.vanilla = ov.original;
+        } else {
+            write_tint(&ov.own, active_tint.authored_tint, statics, characters);
+            if ov.fade.is_some() {
+                raw.override_state = Some(ov);
+            }
         }
         return;
     }
 
-    if let Some(mut own) = valid_own {
-        own.glow_rgb = glow_rgb;
-        own.darkness = darkness;
-        let tint = compose_tint(own.authored_tint, glow_rgb, darkness);
-        match &materials.vanilla {
-            Vanilla::Static(h) => {
-                if statics.get(h).is_some_and(|m| differs(m.params.tint, tint))
-                    && let Some(mut m) = statics.get_mut(h)
-                {
-                    m.params.tint = tint;
-                }
-            }
-            Vanilla::Character(h) => {
-                if characters.get(h).is_some_and(|m| differs(m.params.tint, tint))
-                    && let Some(mut m) = characters.get_mut(h)
-                {
-                    m.params.tint = tint;
-                }
-            }
-            _ => {}
-        }
-        return;
-    }
-
-    let original = materials.vanilla.clone();
-    match &original {
-        Vanilla::Static(h) => {
-            let Some(held) = statics.get(h) else { return };
-            let authored_tint = held.params.tint;
-            let mut copy = held.clone();
-            copy.params.tint = compose_tint(authored_tint, glow_rgb, darkness);
-            let handle = statics.add(copy);
-            let cloned_id = handle.id().untyped();
-            materials.vanilla = Vanilla::Static(handle);
-            commands.entity(part).insert(GlowOwn {
-                original,
-                cloned_id,
+    if let Some(ov) = raw.override_state.as_deref_mut() {
+        let authored_tint = if let Some(t) = &mut ov.tint {
+            t.glow_rgb = glow_rgb;
+            t.darkness = darkness;
+            t.authored_tint
+        } else {
+            let Some(authored_tint) = read_tint(&ov.original, statics, characters) else {
+                return;
+            };
+            ov.tint = Some(ActiveTint {
                 authored_tint,
                 glow_rgb,
                 darkness,
             });
+            authored_tint
+        };
+        let tint = compose_tint(authored_tint, glow_rgb, darkness);
+        write_tint(&ov.own, tint, statics, characters);
+        return;
+    }
+
+    let original = raw.vanilla.clone();
+    let Some(authored_tint) = read_tint(&original, statics, characters) else {
+        return;
+    };
+    let applied = compose_tint(authored_tint, glow_rgb, darkness);
+    let own = match &original {
+        Vanilla::Static(h) => {
+            let Some(held) = statics.get(h) else { return };
+            let mut copy = held.clone();
+            copy.params.tint = applied;
+            Vanilla::Static(statics.add(copy))
         }
         Vanilla::Character(h) => {
             let Some(held) = characters.get(h) else { return };
-            let authored_tint = held.params.tint;
             let mut copy = held.clone();
-            copy.params.tint = compose_tint(authored_tint, glow_rgb, darkness);
-            let handle = characters.add(copy);
-            let cloned_id = handle.id().untyped();
-            materials.vanilla = Vanilla::Character(handle);
-            commands.entity(part).insert(GlowOwn {
-                original,
-                cloned_id,
-                authored_tint,
-                glow_rgb,
-                darkness,
-            });
+            copy.params.tint = applied;
+            Vanilla::Character(characters.add(copy))
         }
-        _ => {}
-    }
+        _ => return,
+    };
+    materials.vanilla = own.clone();
+    materials.override_state = Some(Box::new(MaterialOverride {
+        original,
+        own,
+        fade: None,
+        tint: Some(ActiveTint {
+            authored_tint,
+            glow_rgb,
+            darkness,
+        }),
+        keep_own: false,
+    }));
 }
 
 pub struct GlowPlugin;
@@ -396,7 +417,7 @@ fn draw(
         &World,
         Query<(), Added<PathMaterials>>,
         (
-            Query<(&mut PathMaterials, Option<&mut GlowOwn>)>,
+            Query<&mut PathMaterials>,
             ResMut<StaticInstances>,
             ResMut<Assets<DaoStatic>>,
             ResMut<Assets<DaoCharacter>>,
@@ -432,14 +453,11 @@ fn draw(
         descendants.extend(children.get(entity).into_iter().flatten());
         while let Some(part) = descendants.pop_front() {
             descendants.extend(children.get(part).into_iter().flatten());
-            let Ok((mut materials, own)) = meshes.get_mut(part) else {
+            let Ok(mut materials) = meshes.get_mut(part) else {
                 continue;
             };
             apply_part_tint(
-                &mut commands,
-                part,
                 &mut materials,
-                own,
                 &mut instances,
                 &mut statics,
                 &mut characters,

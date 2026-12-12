@@ -2,7 +2,7 @@
 
 use super::{RoomVisibility, for_each_descendant};
 use crate::movement::ground::Ground;
-use crate::render::glow::{GlowOwn, PartTintUpdate, apply_part_tint};
+use crate::render::glow::{PartTintUpdate, apply_part_tint};
 use crate::render::material::{
     character::DaoCharacter,
     static_mesh::{DaoStatic, StaticInstances},
@@ -27,9 +27,8 @@ pub(super) struct PlaceableAlphas(Vec<(Entity, f32)>);
 /// What a placeable's darkness is given to: its meshes' per-instance rows or materials.
 #[derive(SystemParam)]
 pub(super) struct PlaceableTint<'w, 's> {
-    commands: Commands<'w, 's>,
     children: Query<'w, 's, &'static Children>,
-    meshes: Query<'w, 's, (&'static mut PathMaterials, Option<&'static mut GlowOwn>)>,
+    meshes: Query<'w, 's, &'static mut PathMaterials>,
     instances: ResMut<'w, StaticInstances>,
     statics: ResMut<'w, Assets<DaoStatic>>,
     characters: ResMut<'w, Assets<DaoCharacter>>,
@@ -127,7 +126,6 @@ pub(super) fn tint_placeables(
         return;
     }
     let Some(PlaceableTint {
-        mut commands,
         children,
         mut meshes,
         mut instances,
@@ -140,14 +138,11 @@ pub(super) fn tint_placeables(
     };
     for (entity, alpha) in alphas.0.drain(..) {
         for_each_descendant(&children, &mut descendants, entity, |part| {
-            let Ok((mut materials, own)) = meshes.get_mut(part) else {
+            let Ok(mut materials) = meshes.get_mut(part) else {
                 return;
             };
             apply_part_tint(
-                &mut commands,
-                part,
                 &mut materials,
-                own,
                 &mut instances,
                 &mut statics,
                 &mut characters,

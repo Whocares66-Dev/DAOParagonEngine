@@ -79,11 +79,15 @@ pub(crate) fn fade_part(
         let Vanilla::Character(handle) = &materials.vanilla else {
             return;
         };
+        let original = materials.original_character().unwrap_or(handle);
+        let Some((state, order, orders)) = characters.get(original).map(|m| (m.state, m.order, m.orders)) else {
+            return;
+        };
         let Some(own) = characters.get(handle).cloned() else {
             return;
         };
-        let (state, order, orders) = (own.state, own.order, own.orders);
         materials.vanilla = Vanilla::Character(characters.add(own));
+        materials.override_state = None;
         commands.entity(part).insert(Fading(state, order, orders));
         (state, order, orders)
     };
@@ -165,12 +169,7 @@ mod tests {
     }
 
     fn part(world: &mut World, vanilla: Vanilla) -> Entity {
-        world
-            .spawn(PathMaterials {
-                vanilla,
-                instance: None,
-            })
-            .id()
+        world.spawn(PathMaterials::new(vanilla, None)).id()
     }
 
     fn fade(world: &mut World, part: Entity, alpha: f32) {
