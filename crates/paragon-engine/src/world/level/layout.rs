@@ -137,9 +137,12 @@ pub fn spawn_level(
     mut assets: DrawAssets,
     settings: Option<Res<crate::settings::Settings>>,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
-    mut tree_materials: ResMut<Assets<crate::render::material::tree::DaoTree>>,
+    (mut tree_materials, mut tree_instances, mut wind_counter): (
+        ResMut<Assets<crate::render::material::tree::DaoTree>>,
+        ResMut<crate::render::material::tree::TreeInstances>,
+        ResMut<crate::render::trees::WindCounter>,
+    ),
     game: Res<GameDir>,
-    mut wind_counter: ResMut<crate::render::trees::WindCounter>,
     (mut bounds, mut clear, mut preparsed): (ResMut<LevelBounds>, ResMut<ClearColor>, Option<ResMut<PreparsedLevel>>),
 ) {
     let started = Instant::now();
@@ -149,6 +152,7 @@ pub fn spawn_level(
     let detail = definitions.0.detail();
     assets.instances.reset();
     assets.scene_lights.reset();
+    tree_instances.reset();
     let mut loader = assets.scene_loader(&install.0, &definitions.0, &defaults, AreaLook::default());
     loader.stream_async = true;
     let mut pre = preparsed
@@ -389,6 +393,7 @@ pub fn spawn_level(
         &rooms,
         world,
         &mut tree_materials,
+        &mut tree_instances,
         &mut wind_counter,
         graphics.and_then(|g| g.tree_baker.as_deref()),
     );

@@ -645,6 +645,14 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
         ("dao_character", dao_character, base_defs.clone()),
         ("dao_tree", dao_tree, base_defs),
         (
+            "dao_tree_prepass_alpha_tested",
+            dao_tree,
+            vec![
+                ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
+                ShaderDefVal::Bool("PREPASS_ALPHA_TESTED".into(), true),
+            ],
+        ),
+        (
             "dao_tree_leaf_mesh",
             dao_tree,
             vec![

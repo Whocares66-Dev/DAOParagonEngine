@@ -201,7 +201,7 @@ const TREE_LOD_MOVE_THRESHOLD_SQ: f32 = 0.25 * 0.25;
 pub struct TreeLod {
     pub(super) near2: f32,
     pub(super) far2: f32,
-    /// The instance's wind in the MeshTag's high bits ([`wind_tag`]).
+    /// High-16-bit `MeshTag` mask indexing this tree's row in `TREE_INSTANCES` (tint and wind).
     pub(super) wind: u32,
     pub(super) slot: LodSlot,
     pub(super) levels: Arc<TreeLevels>,

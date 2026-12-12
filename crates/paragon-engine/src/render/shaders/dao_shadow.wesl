@@ -14,6 +14,7 @@ import bevy_pbr::render::mesh_view_bindings::{
 };
 
 const VOGEL_TAPS: i32 = 16;
+const VOGEL_TAPS_FOLIAGE: i32 = 4;
 const GOLDEN_ANGLE: f32 = 2.39996323;
 const SHADOW_TAU: f32 = 6.2831853;
 
@@ -39,7 +40,7 @@ fn screen_pixel_of(p: vec3<f32>) -> vec2<f32> {
     return (ndc * vec2<f32>(0.5, -0.5) + 0.5) * view.viewport.zw;
 }
 
-fn pcf_vogel_16(cascade_index: u32, p: vec3<f32>, rot: f32) -> f32 {
+fn pcf_vogel(cascade_index: u32, p: vec3<f32>, rot: f32, taps: i32) -> f32 {
     let sun = &lights.directional_lights[0];
     let cascade = &(*sun).cascades[cascade_index];
     let texel = max((*cascade).texel_size, 0.001);
@@ -58,8 +59,8 @@ fn pcf_vogel_16(cascade_index: u32, p: vec3<f32>, rot: f32) -> f32 {
     let layer = i32((*sun).depth_texture_base_index + cascade_index);
 
     var sum = 0.0;
-    for (var i = 0; i < VOGEL_TAPS; i += 1) {
-        let r = sqrt((f32(i) + 0.5) / f32(VOGEL_TAPS));
+    for (var i = 0; i < taps; i += 1) {
+        let r = sqrt((f32(i) + 0.5) / f32(taps));
         let theta = f32(i) * GOLDEN_ANGLE + rot;
         let tap_uv = clamp(uv + vec2<f32>(cos(theta), sin(theta)) * radius_uv * r, vec2<f32>(0.0), vec2<f32>(1.0));
         sum += textureSampleCompareLevel(
@@ -70,10 +71,10 @@ fn pcf_vogel_16(cascade_index: u32, p: vec3<f32>, rot: f32) -> f32 {
             depth,
         );
     }
-    return sum / f32(VOGEL_TAPS);
+    return sum / f32(taps);
 }
 
-fn sun_shadow_csm(p: vec3<f32>) -> f32 {
+fn sun_shadow_csm_taps(p: vec3<f32>, taps: i32) -> f32 {
     if (lights.n_directional_lights == 0u || (lights.directional_lights[0].flags & 1u) == 0u) {
         return 1.0;
     }
@@ -106,7 +107,7 @@ fn sun_shadow_csm(p: vec3<f32>) -> f32 {
     }
 
     let rot = interleaved_gradient_noise(floor(screen_pixel_of(p))) * SHADOW_TAU;
-    var shadow = pcf_vogel_16(cascade_idx, p, rot);
+    var shadow = pcf_vogel(cascade_idx, p, rot, taps);
 
     // Smooth cross-fade into the next cascade across the overlap zone.
     let next_idx = cascade_idx + 1u;
@@ -115,7 +116,7 @@ fn sun_shadow_csm(p: vec3<f32>) -> f32 {
         let overlap = max((*sun).cascades_overlap_proportion, 0.05);
         let blend_start = far_bound * (1.0 - overlap);
         if (view_depth > blend_start) {
-            let next_shadow = pcf_vogel_16(next_idx, p, rot);
+            let next_shadow = pcf_vogel(next_idx, p, rot, taps);
             let t = smoothstep(blend_start, far_bound, view_depth);
             shadow = mix(shadow, next_shadow, t);
         }
@@ -132,9 +133,14 @@ fn sun_shadow_csm(p: vec3<f32>) -> f32 {
 
 // Primary entry points shared across level, terrain, tree, and character shaders.
 fn sun_shadow(p: vec3<f32>) -> f32 {
-    return sun_shadow_csm(p);
+    return sun_shadow_csm_taps(p, VOGEL_TAPS);
 }
 
 fn sun_shadow_taps(p: vec3<f32>, single: bool) -> f32 {
-    return sun_shadow_csm(p);
+    return sun_shadow_csm_taps(p, VOGEL_TAPS);
+}
+
+// Lightweight 4-tap Jimenez-rotated Vogel-disk PCF for high-overdraw thin foliage (fronds, leaf cards, grass).
+fn sun_shadow_foliage(p: vec3<f32>) -> f32 {
+    return sun_shadow_csm_taps(p, VOGEL_TAPS_FOLIAGE);
 }

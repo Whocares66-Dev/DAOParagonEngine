@@ -7,7 +7,7 @@ use super::{
     wind::WindCounter,
 };
 use crate::render::{
-    material::tree::{BILLBOARD_IMAGES, DaoTree, DaoTreeParams, TreePart},
+    material::tree::{BILLBOARD_IMAGES, DaoTree, DaoTreeParams, TreeInstances, TreePart},
     render_path::{AreaLook, PathMaterials, Vanilla},
 };
 use crate::vector::{ToCore, ToGlam};
@@ -25,6 +25,8 @@ pub(super) const OPAQUE_ALPHA: f32 = 84.0 / 255.0;
 pub struct TreeAssets<'a> {
     pub meshes: &'a mut Assets<Mesh>,
     pub trees: &'a mut Assets<DaoTree>,
+    /// Shared per-instance tint and wind table backing all `DaoTree` meshes in the level.
+    pub instances: &'a mut TreeInstances,
     /// A texture as stored (`false`) or decoded as sRGB (`true`), by name.
     pub image: &'a mut dyn FnMut(&str, bool) -> Option<Handle<Image>>,
     pub shadow_techniques: [bool; 5],
@@ -48,7 +50,6 @@ struct Parts {
     billboard: Option<Billboard>,
     leaf_scalars: [f32; 2],
     collision: Arc<Vec<paragon_assets::TreeObject>>,
-    materials: HashMap<(TreePart, [u32; 4]), PathMaterials>,
 }
 
 /// The trees' collision, which the walk grid's step gives the area's scene (`ground::attach_to_physics_scene`): vanilla
@@ -182,10 +183,15 @@ pub(crate) fn spawn_with_baker(
                 billboard: tree.billboard,
                 leaf_scalars: tree.leaf_scalars,
                 collision: tree.collision,
-                materials: HashMap::default(),
             },
         );
     }
+
+    // Level-wide `DaoTree` material deduplication: non-billboard parts sharing `(part, cut_away, diffuse, normal)`
+    // share one GPU bind group across all `.spt` models in the level (collapsing all grass/fronds/leaves onto the
+    // level's composite texture into 1–2 instanced shadow/prepass/main bins).
+    let mut shared_materials: HashMap<(TreePart, bool, String, String, Option<String>), PathMaterials> =
+        HashMap::default();
 
     let mut drawn = 0usize;
     let mut actors = Vec::new();
@@ -196,7 +202,7 @@ pub(crate) fn spawn_with_baker(
     );
     for (room_at, room_turn, tree) in &placed {
         let Some(name) = file(tree.tree) else { continue };
-        let Some(tree_parts) = parts.get_mut(name) else {
+        let Some(tree_parts) = parts.get(name) else {
             continue;
         };
         // Core's build_tree_forests (0x005CBF21): the room's place plus its turn of the tree's, and node ⊗ room; the
@@ -227,31 +233,32 @@ pub(crate) fn spawn_with_baker(
             });
         }
         let tint = Vec4::from_array(tree.tint);
-        let tint_key = tree.tint.map(f32::to_bits);
         let (near, far) = lod_distances(lod_size(tree_parts.half_extent.core(), tree.scale), tree.draw_distance);
         let levels = &tree_parts.levels;
         let wind = wind_tag(assets.counter.next(), offset);
+        let instance_tag = assets.instances.add(tint, wind, tree_parts.leaf_scalars);
+        let cut_away = levels.cut_away;
         for &(slot, ref first) in &tree_parts.slots {
             let part = slot.part();
-            let key = (part, tint_key);
-            let materials = tree_parts
-                .materials
+            let (diffuse, normal) = match part {
+                TreePart::Branch => (tree_parts.bark.as_str(), tree_parts.bark_normal.as_str()),
+                TreePart::Billboard => (
+                    tree_parts.billboard_maps.0.as_str(),
+                    tree_parts.billboard_maps.1.as_str(),
+                ),
+                _ => (tree_parts.composite.as_str(), ""),
+            };
+            let billboard_model = (part == TreePart::Billboard).then(|| name.to_owned());
+            let key = (part, cut_away, diffuse.to_owned(), normal.to_owned(), billboard_model);
+            let materials = shared_materials
                 .entry(key)
                 .or_insert_with(|| {
-                    let (diffuse, normal) = match part {
-                        TreePart::Branch => (tree_parts.bark.as_str(), tree_parts.bark_normal.as_str()),
-                        TreePart::Billboard => (
-                            tree_parts.billboard_maps.0.as_str(),
-                            tree_parts.billboard_maps.1.as_str(),
-                        ),
-                        _ => (tree_parts.composite.as_str(), ""),
-                    };
                     let billboard = tree_parts.billboard.as_ref().filter(|_| part == TreePart::Billboard);
                     tree_materials(
                         part,
                         diffuse,
                         normal,
-                        tint,
+                        Vec4::ONE,
                         billboard,
                         tree_parts.leaf_scalars,
                         look,
@@ -268,11 +275,11 @@ pub(crate) fn spawn_with_baker(
                     transform,
                     Mesh3d(first.clone()),
                     Visibility::Hidden,
-                    MeshTag::with_type::<TreeLod>(0),
+                    MeshTag::with_type::<TreeLod>(instance_tag),
                     TreeLod {
                         near2: near * near,
                         far2: far * far,
-                        wind,
+                        wind: instance_tag,
                         slot,
                         levels: levels.clone(),
                     },
@@ -296,12 +303,15 @@ pub(crate) fn spawn_with_baker(
             drawn += 1;
         }
     }
+    let material_count = shared_materials.len();
     info!(
-        "{} trees and grass placed of {} files ({} baked), {} meshes drawn, in {:.2} s",
+        "{} trees and grass placed of {} files ({} baked), {} meshes drawn ({} materials, {} instance rows), in {:.2} s",
         placed.len(),
         used.len(),
         baked_count,
         drawn,
+        material_count,
+        assets.instances.len().saturating_sub(1),
         started.elapsed().as_secs_f32()
     );
     actors
@@ -320,9 +330,16 @@ pub(super) fn tree_materials(
 ) -> PathMaterials {
     // Branches are not alpha tested; the rest are cut by the alpha reference (OPAQUE_ALPHA at full detail).
     let cut = if part == TreePart::Branch { 0.0 } else { OPAQUE_ALPHA };
-    let mut image = |name: &str| (!name.is_empty()).then(|| (assets.image)(name, false)).flatten();
-    let stored = image(diffuse).unwrap_or_default();
-    let normal_stored = image(normal).unwrap_or_else(|| assets.flat_normal.clone());
+    // Diffuse maps are authored sRGB (matching `iec_to_working_linear(decal.rgb)` in `dao_tree.wesl`);
+    // normal maps stay linear.
+    let stored = (!diffuse.is_empty())
+        .then(|| (assets.image)(diffuse, true))
+        .flatten()
+        .unwrap_or_default();
+    let normal_stored = (!normal.is_empty())
+        .then(|| (assets.image)(normal, false))
+        .flatten()
+        .unwrap_or_else(|| assets.flat_normal.clone());
     let mut params = DaoTreeParams {
         receives_sun_shadow: u32::from(assets.shadow_techniques[part as usize]),
         color_multiplier: tint,

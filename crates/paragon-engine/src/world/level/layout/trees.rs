@@ -1,6 +1,6 @@
 //! The level's SpeedTree actors, wind table and shared textures.
 
-use crate::render::material::tree::DaoTree;
+use crate::render::material::tree::{DaoTree, TreeInstances};
 use crate::render::state::Sampler;
 use crate::render::trees::{TreeActors, TreeAssets, WindCounter, wind_table_with_baker};
 use crate::world::level::GameDir;
@@ -9,6 +9,10 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::{LevelLayout, Room};
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "level spawn forwards loader resources and tree storage handles directly without an extra wrapper"
+)]
 pub(super) fn spawn(
     commands: &mut Commands,
     loader: &mut Loader,
@@ -17,6 +21,7 @@ pub(super) fn spawn(
     rooms: &[(String, Room)],
     world: Entity,
     tree_materials: &mut Assets<DaoTree>,
+    tree_instances: &mut TreeInstances,
     wind_counter: &mut WindCounter,
     baker: Option<&std::path::Path>,
 ) {
@@ -61,6 +66,7 @@ pub(super) fn spawn(
             TreeAssets {
                 meshes,
                 trees: tree_materials,
+                instances: tree_instances,
                 image: &mut image,
                 shadow_techniques: crate::render::material::tree::shadow_techniques(loader.definitions, install),
                 flat_normal: defaults.flat_normal.clone(),

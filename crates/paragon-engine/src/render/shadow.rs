@@ -28,9 +28,11 @@ pub const CASCADE_BOUNDS: [f32; 3] = [14.0, 42.0, 105.0];
 pub const CASCADE_OVERLAP: f32 = 0.15;
 /// Maximum cascade shift (metres) when zoomed out into tactical camera (`SplitBlend`).
 const TACTICAL_SHIFT_MAX: f32 = 10.0;
-/// Hysteresis distances (metres) for near-grass shadow casting into cascade 0.
-const NEAR_GRASS_ENABLE_DIST_SQ: f32 = 16.0 * 16.0;
-const NEAR_GRASS_DISABLE_DIST_SQ: f32 = 20.0 * 20.0;
+/// Hysteresis margins (metres) beyond the active mid-cascade reach (`cascade_bounds[1]`,
+/// 42 m over-the-shoulder -> 52 m tactical) for grass shadow casting, ensuring continuous grass
+/// shadows across the entire visible field in both over-the-shoulder and tactical views.
+const GRASS_ENABLE_MARGIN: f32 = 6.0;
+const GRASS_DISABLE_MARGIN: f32 = 16.0;
 /// Hysteresis margins (metres) beyond the furthest cascade reach for full-tier enhanced shadow casters
 /// (trees and opaque outdoor architecture), preventing both shadow popping and distant-map shadow overhead.
 const ENHANCED_ENABLE_MARGIN: f32 = 12.0;
@@ -368,6 +370,22 @@ fn active_max_shadow_reach(suns: &Query<&CascadeShadowConfig, With<VanillaSun>>)
         .unwrap_or(CASCADE_BOUNDS[CASCADE_BOUNDS.len() - 1])
 }
 
+/// Active mid-cascade shadow reach (metres, cascade 1), falling back to `CASCADE_BOUNDS[1]`.
+fn active_mid_shadow_reach(suns: &Query<&CascadeShadowConfig, With<VanillaSun>>) -> f32 {
+    suns.iter()
+        .next()
+        .and_then(|config| config.bounds.get(1).or_else(|| config.bounds.last()).copied())
+        .unwrap_or(CASCADE_BOUNDS[1])
+}
+
+/// Hysteresis distances `(enable_sq, disable_sq)` in squared metres for grass shadow casters,
+/// scaling with the active mid-cascade reach (which expands automatically in tactical view).
+pub(crate) fn grass_cull_distances_sq(mid_reach: f32) -> (f32, f32) {
+    let enable = mid_reach + GRASS_ENABLE_MARGIN;
+    let disable = mid_reach + GRASS_DISABLE_MARGIN;
+    (enable * enable, disable * disable)
+}
+
 /// Keeps `NotShadowCaster` synchronized on [`EnhancedShadowCaster`] meshes (trees, bushes, and
 /// outdoor architecture), distance-culling casters beyond their [`ShadowCullTier`]'s shadow reach
 /// with hysteresis. Runs in O(0) on steady frames and re-evaluates on camera movement (`>= 3 m`),
@@ -464,13 +482,15 @@ fn sync_enhanced_casters(
     }
 }
 
-/// Enables shadow casting on [`NearGrassShadowCaster`] meshes within cascade 0 range of the active
-/// camera (with hysteresis to prevent thrashing) and disables it on distant grass for high FPS.
+/// Enables shadow casting on [`NearGrassShadowCaster`] meshes within mid-cascade range of the
+/// active camera (expanding automatically with tactical zoom and with hysteresis to prevent
+/// thrashing) and disables it on distant grass for high FPS.
 fn sync_near_grass_casters(
     mut commands: Commands,
     quality: Option<Res<Quality>>,
     lights: Option<Res<crate::world::level::lights::LevelLights>>,
     cameras: Query<&GlobalTransform, With<PathCamera>>,
+    suns: Query<&CascadeShadowConfig, With<VanillaSun>>,
     all: Query<
         (Entity, &GlobalTransform, Has<NotShadowCaster>, Has<FadeoutObject>),
         (With<NearGrassShadowCaster>, Without<CastsShadow>),
@@ -481,19 +501,28 @@ fn sync_near_grass_casters(
     >,
     mut last_active: Local<Option<bool>>,
     mut last_camera: Local<Option<Vec3>>,
+    mut last_reach: Local<Option<f32>>,
 ) {
     let shadows_on = quality.as_ref().is_none_or(|q| q.0.maps().is_some());
     let active = shadows_on && has_outdoor_sun(lights.as_deref());
     let camera_pos = cameras.iter().next().map(GlobalTransform::translation);
+    let mid_reach = active_mid_shadow_reach(&suns);
+    let (enable_dist_sq, disable_dist_sq) = grass_cull_distances_sq(mid_reach);
+
     let active_changed = *last_active != Some(active);
     *last_active = Some(active);
+
+    let reach_changed = last_reach.is_none_or(|prev| (prev - mid_reach).abs() >= 1.0);
+    if reach_changed {
+        *last_reach = Some(mid_reach);
+    }
 
     let camera_moved = match (*last_camera, camera_pos) {
         (Some(prev), Some(now)) => prev.distance_squared(now) >= CAMERA_MOVE_THRESHOLD_SQ,
         (None, Some(_)) => true,
         _ => false,
     };
-    if camera_moved || active_changed {
+    if camera_moved || active_changed || reach_changed {
         *last_camera = camera_pos;
     }
 
@@ -511,14 +540,14 @@ fn sync_near_grass_casters(
             return;
         };
         let dist_sq = transform.translation().distance_squared(eye);
-        if has_not_caster && dist_sq <= NEAR_GRASS_ENABLE_DIST_SQ {
+        if has_not_caster && dist_sq <= enable_dist_sq {
             commands.entity(mesh).try_remove::<NotShadowCaster>();
-        } else if !has_not_caster && dist_sq > NEAR_GRASS_DISABLE_DIST_SQ {
+        } else if !has_not_caster && dist_sq > disable_dist_sq {
             commands.entity(mesh).try_insert(NotShadowCaster);
         }
     };
 
-    if active_changed || camera_moved {
+    if active_changed || reach_changed || camera_moved {
         for (mesh, transform, has_not_caster, fadeout) in &all {
             apply_one(mesh, transform, has_not_caster, fadeout);
         }
@@ -572,6 +601,7 @@ fn sync_fadeout_casters(
     let outdoor_active = shadows_on && has_outdoor_sun(lights.as_deref());
     let camera_pos = cameras.iter().next().map(GlobalTransform::translation);
     let max_reach = active_max_shadow_reach(&suns);
+    let (grass_enable_dist_sq, _) = grass_cull_distances_sq(active_mid_shadow_reach(&suns));
     for mesh in removed.read() {
         let Ok((vanilla, enhanced, grass, transform, aabb, sorted, fadeout, has_not_caster)) = casters.get(mesh) else {
             continue;
@@ -590,7 +620,7 @@ fn sync_fadeout_casters(
             && outdoor_active
             && transform
                 .zip(camera_pos)
-                .is_some_and(|(t, eye)| t.translation().distance_squared(eye) <= NEAR_GRASS_ENABLE_DIST_SQ);
+                .is_some_and(|(t, eye)| t.translation().distance_squared(eye) <= grass_enable_dist_sq);
         if vanilla || enhanced_in_range || near_grass {
             commands.entity(mesh).try_remove::<NotShadowCaster>();
         }

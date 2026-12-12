@@ -760,14 +760,16 @@ fn billboard_light_refreshes_changed_and_new_materials_with_a_still_camera() {
 fn the_leaf_angle_scalars_are_rock_rustle_0_0() {
     use super::spawn::TreeAssets;
     use super::spawn::tree_materials;
-    use crate::render::material::{tree::DaoTree, tree::TreePart};
+    use crate::render::material::tree::{DaoTree, TreeInstances, TreePart};
     use crate::render::render_path::{AreaLook, Vanilla};
     let mut meshes = Assets::<Mesh>::default();
     let mut trees = Assets::<DaoTree>::default();
+    let mut instances = TreeInstances::default();
     let mut image = |_: &str, _: bool| None;
     let assets = TreeAssets {
         meshes: &mut meshes,
         trees: &mut trees,
+        instances: &mut instances,
         image: &mut image,
         shadow_techniques: [true; 5],
         flat_normal: Handle::default(),
@@ -1290,14 +1292,16 @@ fn branches_are_not_cut_by_an_alpha_reference() {
     use super::spawn::OPAQUE_ALPHA;
     use super::spawn::TreeAssets;
     use super::spawn::tree_materials;
-    use crate::render::material::{tree::DaoTree, tree::TreePart};
+    use crate::render::material::tree::{DaoTree, TreeInstances, TreePart};
     use crate::render::render_path::{AreaLook, Vanilla};
     let mut meshes = Assets::<Mesh>::default();
     let mut trees = Assets::<DaoTree>::default();
+    let mut instances = TreeInstances::default();
     let mut image = |_: &str, _: bool| None;
     let mut assets = TreeAssets {
         meshes: &mut meshes,
         trees: &mut trees,
+        instances: &mut instances,
         image: &mut image,
         shadow_techniques: [true; 5],
         flat_normal: Handle::default(),
@@ -1314,6 +1318,42 @@ fn branches_are_not_cut_by_an_alpha_reference() {
     };
     assert_eq!(cut(TreePart::Branch), 0.0);
     assert_eq!(cut(TreePart::Frond), OPAQUE_ALPHA);
+}
+
+#[test]
+fn tree_materials_load_diffuse_as_srgb_and_normals_linear() {
+    use super::spawn::{TreeAssets, tree_materials};
+    use crate::render::material::tree::{DaoTree, TreeInstances, TreePart};
+    use crate::render::render_path::AreaLook;
+    let mut meshes = Assets::<Mesh>::default();
+    let mut trees = Assets::<DaoTree>::default();
+    let mut instances = TreeInstances::default();
+    let mut calls = Vec::new();
+    let mut image = |name: &str, srgb: bool| {
+        calls.push((name.to_owned(), srgb));
+        None
+    };
+    let mut assets = TreeAssets {
+        meshes: &mut meshes,
+        trees: &mut trees,
+        instances: &mut instances,
+        image: &mut image,
+        shadow_techniques: [true; 5],
+        flat_normal: Handle::default(),
+        wind: Handle::default(),
+        counter: &mut super::WindCounter::default(),
+    };
+    tree_materials(
+        TreePart::Branch,
+        "bk_oak",
+        "bk_oak_n",
+        Vec4::ONE,
+        None,
+        [0.0, 0.0],
+        &AreaLook::default(),
+        &mut assets,
+    );
+    assert_eq!(calls, vec![("bk_oak".to_owned(), true), ("bk_oak_n".to_owned(), false)]);
 }
 
 #[test]

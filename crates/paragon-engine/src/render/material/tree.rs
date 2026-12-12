@@ -3,14 +3,208 @@
 use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::render::material::scene_fog::{FogScene, SCENE_FOG};
 use crate::render::material::static_mesh::DYNAMIC_LIGHTS;
+use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::SystemParamItem;
+use bevy::pbr::MeshPipelineKey;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use bevy::render::Extract;
+use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
-    AsBindGroup, AsBindGroupError, BindGroupBuilder, BindGroupLayout, BindGroupLayoutEntry, ShaderType,
+    AsBindGroup, AsBindGroupError, BindGroupBuilder, BindGroupLayout, BindGroupLayoutEntry, BufferId, CompareFunction,
+    RenderPipelineDescriptor, ShaderType,
 };
-use bevy::render::renderer::RenderDevice;
-use bevy::render::storage::ShaderBuffer;
-use bevy::shader::ShaderRef;
+use bevy::render::renderer::{RenderDevice, RenderQueue};
+use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
+use bevy::shader::{ShaderDefVal, ShaderRef};
+
+/// Per-instance SpeedTree tint and wind parameters stored in [`TREE_INSTANCES`], indexed by the
+/// high 16 bits of each tree mesh's `MeshTag` (`row = tag >> 16`). Row `0` is reserved as the
+/// sentinel fallback to `DaoTreeParams::color_multiplier` and still wind.
+pub const TREE_INSTANCES: Handle<ShaderBuffer> = bevy::asset::uuid_handle!("9c4f8a12-7e3b-4d61-a215-6b8e0f4c3d92");
+
+/// One row of [`TREE_INSTANCES`], laid out as `shaders/dao_tree.wesl`'s `TreeInstance`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TreeInstance {
+    /// Decoded `g_vColorMultiplier`: linear RGB and shadow blend weight `w`.
+    pub color_multiplier: Vec4,
+    /// `x`: wind table layer (`0..5`), `y`: wind matrix offset (`0..6`),
+    /// `z`: `leaf_scalars.x` (rock) bits, `w`: `leaf_scalars.y` (rustle) bits.
+    pub wind: UVec4,
+}
+
+impl Default for TreeInstance {
+    fn default() -> Self {
+        Self {
+            color_multiplier: Vec4::ONE,
+            wind: UVec4::ZERO,
+        }
+    }
+}
+
+impl TreeInstance {
+    const BYTES: usize = 32;
+
+    fn to_bytes(self) -> [u8; Self::BYTES] {
+        let mut bytes = [0u8; Self::BYTES];
+        for (dst, c) in bytes[..16]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(self.color_multiplier.to_array())
+        {
+            *dst = c.to_ne_bytes();
+        }
+        for (dst, w) in bytes[16..].as_chunks_mut::<4>().0.iter_mut().zip(self.wind.to_array()) {
+            *dst = w.to_ne_bytes();
+        }
+        bytes
+    }
+}
+
+/// Shared per-instance buffer backing all [`DaoTree`] meshes in the active level so trees and grass
+/// with distinct per-instance `EnvTreeColorTint` values share one [`DaoTree`] material per
+/// `(model, part)` and GPU-instance cleanly across prepass, shadow, and main passes.
+#[derive(Resource)]
+pub struct TreeInstances {
+    bytes: Vec<u8>,
+    len: u32,
+    dedup: HashMap<([u32; 4], u32, u32, [u32; 2]), u16>,
+    dirty: bool,
+    revision: u64,
+}
+
+impl Default for TreeInstances {
+    fn default() -> Self {
+        const MIN_ROWS: usize = 64;
+        let mut bytes = vec![0u8; MIN_ROWS * TreeInstance::BYTES];
+        bytes[..TreeInstance::BYTES].copy_from_slice(&TreeInstance::default().to_bytes());
+        Self {
+            bytes,
+            len: 1,
+            dedup: HashMap::default(),
+            dirty: true,
+            revision: 0,
+        }
+    }
+}
+
+impl TreeInstances {
+    /// Clears per-level instance rows while preserving row `0` (sentinel) and backing capacity so
+    /// subsequent level loads reuse the GPU buffer without unnecessary reallocations.
+    pub fn reset(&mut self) {
+        self.dedup.clear();
+        let occupied = (self.len as usize) * TreeInstance::BYTES;
+        if occupied <= self.bytes.len() {
+            self.bytes[..occupied].fill(0);
+        }
+        self.bytes[..TreeInstance::BYTES].copy_from_slice(&TreeInstance::default().to_bytes());
+        self.len = 1;
+        self.dirty = true;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Registers a placed tree's authored `EnvTreeColorTint`, packed `wind_tag`, and leaf angle
+    /// scalars `[rock, rustle]` (returning the high-16-bit `MeshTag` mask `(row << 16)` to OR
+    /// with `lod_tag`).
+    pub fn add(&mut self, authored_tint: Vec4, wind_packed: u32, leaf_scalars: [f32; 2]) -> u32 {
+        let tint_key = authored_tint.to_array().map(f32::to_bits);
+        let wind_layer = (wind_packed >> 16) & 7;
+        let wind_offset = (wind_packed >> 19) & 7;
+        let leaf_bits = leaf_scalars.map(f32::to_bits);
+        if let Some(&row) = self.dedup.get(&(tint_key, wind_layer, wind_offset, leaf_bits)) {
+            return (row as u32) << 16;
+        }
+        if self.len > u32::from(u16::MAX) {
+            return u32::from(u16::MAX) << 16;
+        }
+        let row_idx = self.len;
+        self.len += 1;
+        let needed = (self.len as usize).next_power_of_two() * TreeInstance::BYTES;
+        if self.bytes.len() < needed {
+            self.bytes.resize(needed, 0);
+        }
+        let row = TreeInstance {
+            color_multiplier: srgb_to_linear_rgb(authored_tint.truncate()).extend(authored_tint.w),
+            wind: UVec4::new(wind_layer, wind_offset, leaf_bits[0], leaf_bits[1]),
+        };
+        let offset = row_idx as usize * TreeInstance::BYTES;
+        self.bytes[offset..offset + TreeInstance::BYTES].copy_from_slice(&row.to_bytes());
+        let row_u16 = row_idx as u16;
+        self.dedup
+            .insert((tint_key, wind_layer, wind_offset, leaf_bits), row_u16);
+        self.dirty = true;
+        self.revision = self.revision.wrapping_add(1);
+        (row_idx) << 16
+    }
+
+    /// Number of active rows including sentinel row `0`.
+    pub fn len(&self) -> u32 {
+        self.len
+    }
+
+    /// Whether only the sentinel row is present.
+    pub fn is_empty(&self) -> bool {
+        self.len <= 1
+    }
+
+    fn upload(&mut self, buffers: &mut Assets<ShaderBuffer>) {
+        if !self.dirty {
+            return;
+        }
+        if let Some(existing) = buffers.get_mut_untracked(TREE_INSTANCES.id())
+            && let Some(data) = existing.cast_slice_mut::<u8>()
+            && data.len() == self.bytes.len()
+        {
+            data.copy_from_slice(&self.bytes);
+            self.dirty = false;
+            return;
+        }
+        if let Some(mut existing) = buffers.get_mut(TREE_INSTANCES.id()) {
+            existing.clear();
+            existing.extend_from_slice(&self.bytes);
+        } else if let Err(e) = buffers.insert(
+            TREE_INSTANCES.id(),
+            ShaderBuffer::new(self.bytes.clone(), RenderAssetUsages::default()),
+        ) {
+            error!("tree instances buffer {}: {e}", TREE_INSTANCES.id());
+            return;
+        }
+        self.dirty = false;
+    }
+}
+
+/// Ensures [`TREE_INSTANCES`] exists and commits any growth resize BEFORE `AssetEventSystems`
+/// flushes so `prepare_erased_assets::<MeshMaterial3d<DaoTree>>` always sees the full buffer.
+pub(in crate::render::material) fn sync_tree_instances(
+    mut instances: ResMut<TreeInstances>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+) {
+    if !buffers.contains(TREE_INSTANCES.id()) {
+        instances.dirty = true;
+    }
+    instances.upload(&mut buffers);
+}
+
+/// Writes updated [`TreeInstances`] rows into the prepared GPU buffer in place when the level's
+/// instance table changed or the GPU buffer was recreated.
+pub(in crate::render::material) fn write_tree_instances(
+    instances: Extract<Res<TreeInstances>>,
+    buffers: Res<RenderAssets<GpuShaderBuffer>>,
+    queue: Res<RenderQueue>,
+    mut last: Local<Option<(BufferId, u64)>>,
+) {
+    let Some(gpu) = buffers.get(TREE_INSTANCES.id()) else {
+        return;
+    };
+    let current = (gpu.buffer.id(), instances.revision);
+    let active_bytes = (instances.len as usize) * TreeInstance::BYTES;
+    if *last != Some(current) && (active_bytes as u64) <= gpu.buffer.size() {
+        queue.write_buffer(&gpu.buffer, 0, &instances.bytes[..active_bytes]);
+        *last = Some(current);
+    }
+}
 
 /// The uniform block of [`DaoTree`], laid out as `shaders/dao_tree.wesl`'s `DaoTree`.
 #[derive(ShaderType, Clone, Debug)]
@@ -100,8 +294,8 @@ impl Default for DaoTreeParams {
 }
 
 /// The SpeedTree materials (SPT_Branch.mat, SPT_Fronds.mat, SPT_LeafCards.mat, the billboards'), their vertex
-/// shaders' placing and pixel shaders' lighting ported (`shaders/dao_tree.wesl`). Textures are
-/// bound as stored (not sRGB).
+/// shaders' placing and pixel shaders' lighting ported (`shaders/dao_tree.wesl`). Diffuse maps are decoded as
+/// sRGB; normal maps remain linear.
 #[derive(Asset, TypePath, Clone, Debug, Default)]
 pub struct DaoTree {
     pub params: DaoTreeParams,
@@ -134,6 +328,8 @@ pub struct DaoTreeBindings {
     normal_map: Handle<Image>,
     #[texture(5, dimension = "2d_array", sample_type = "float", filterable = false)]
     wind: Handle<Image>,
+    #[storage(6, read_only, visibility(vertex))]
+    instances: Handle<ShaderBuffer>,
     #[storage(17, read_only, visibility(fragment))]
     dynamic_lights: Handle<ShaderBuffer>,
     #[storage(40, read_only, visibility(fragment))]
@@ -165,6 +361,7 @@ impl AsBindGroup for DaoTree {
             diffuse: self.diffuse.clone(),
             normal_map: self.normal_map.clone(),
             wind: self.wind.clone(),
+            instances: TREE_INSTANCES,
             dynamic_lights: DYNAMIC_LIGHTS,
             scene_fog: SCENE_FOG,
         }
@@ -291,8 +488,36 @@ impl Material for DaoTree {
                     target.blend = Some(crate::render::state::FadeMode::blend());
                 }
             }
+        } else {
+            apply_prepass_early_z(descriptor, key.mesh_key);
         }
         Ok(())
+    }
+}
+
+/// When the main pass runs with a depth prepass (`DEPTH_PREPASS`), non-faded `DaoTree` meshes have already run
+/// `tree_prepass_discard` with the identical invariant vertex shader in the prepass. Comparing `Equal` without depth
+/// writes and eliding `discard` via `PREPASS_ALPHA_TESTED` restores hardware Early-Z / TBDR HSR across dense foliage.
+fn apply_prepass_early_z(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshPipelineKey) {
+    if !mesh_key.contains(MeshPipelineKey::DEPTH_PREPASS) {
+        return;
+    }
+    let is_prepass = descriptor
+        .vertex
+        .shader_defs
+        .iter()
+        .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"));
+    if is_prepass {
+        return;
+    }
+    if let Some(depth) = descriptor.depth_stencil.as_mut() {
+        depth.depth_compare = Some(CompareFunction::Equal);
+        depth.depth_write_enabled = Some(false);
+    }
+    if let Some(fragment) = descriptor.fragment.as_mut() {
+        fragment
+            .shader_defs
+            .push(ShaderDefVal::Bool("PREPASS_ALPHA_TESTED".into(), true));
     }
 }
 
@@ -410,5 +635,164 @@ mod tests {
         let mut billboard = tree(TreePart::Billboard, 1.0);
         billboard.params.variant.z = 84.0 / 255.0;
         assert_eq!(billboard.alpha_mode(), AlphaMode::Mask(84.0 / 255.0));
+    }
+
+    #[test]
+    fn tree_instances_decodes_tints_unpacks_wind_deduplicates_and_uploads_cleanly() {
+        use super::{TREE_INSTANCES, TreeInstance, TreeInstances, sync_tree_instances};
+        use bevy::render::storage::ShaderBuffer;
+
+        let mut app = App::new();
+        app.add_plugins(bevy::asset::AssetPlugin::default())
+            .init_asset::<ShaderBuffer>()
+            .init_resource::<TreeInstances>()
+            .add_systems(PostUpdate, sync_tree_instances);
+        app.update();
+        app.world_mut()
+            .resource_mut::<Messages<AssetEvent<ShaderBuffer>>>()
+            .clear();
+
+        let tint = Vec4::new(0.5, 0.25, 0.75, 0.8);
+        let wind_packed = (3u32 << 16) | (5u32 << 19);
+        let leaf_scalars = [0.4f32, 1.5f32];
+        let (tag_a, tag_b, tag_c) = {
+            let mut instances = app.world_mut().resource_mut::<TreeInstances>();
+            let a = instances.add(tint, wind_packed, leaf_scalars);
+            let b = instances.add(tint, wind_packed, leaf_scalars);
+            let c = instances.add(Vec4::new(0.2, 0.3, 0.4, 1.0), wind_packed, leaf_scalars);
+            (a, b, c)
+        };
+        assert_eq!(tag_a, 1 << 16);
+        assert_eq!(
+            tag_b, tag_a,
+            "identical (tint, wind, leaf_scalars) tuples reuse one row"
+        );
+        assert_eq!(tag_c, 2 << 16);
+
+        // In-place upload within initial 64-row capacity emits no AssetEvent::Modified.
+        app.update();
+        let modified = app
+            .world()
+            .resource::<Messages<AssetEvent<ShaderBuffer>>>()
+            .iter_current_update_messages()
+            .filter(|e| matches!(e, AssetEvent::Modified { id } if *id == TREE_INSTANCES.id()))
+            .count();
+        assert_eq!(modified, 0);
+
+        let buffers = app.world().resource::<Assets<ShaderBuffer>>();
+        let raw = buffers.get(&TREE_INSTANCES).unwrap().cast_slice::<u8>().unwrap();
+        let row1 = &raw[TreeInstance::BYTES..2 * TreeInstance::BYTES];
+        let expected_rgb = srgb_to_linear_rgb(tint.truncate());
+        let actual_color: Vec<f32> = row1[..16]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| f32::from_ne_bytes(*c))
+            .collect();
+        assert_eq!(actual_color, vec![expected_rgb.x, expected_rgb.y, expected_rgb.z, 0.8]);
+        let actual_wind: Vec<u32> = row1[16..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| u32::from_ne_bytes(*c))
+            .collect();
+        assert_eq!(
+            actual_wind,
+            vec![3, 5, leaf_scalars[0].to_bits(), leaf_scalars[1].to_bits()]
+        );
+
+        // Growing past 64 rows resizes the ShaderBuffer and emits AssetEvent::Modified.
+        {
+            let mut instances = app.world_mut().resource_mut::<TreeInstances>();
+            for i in 0..80u32 {
+                instances.add(Vec4::new(i as f32 * 0.01, 0.5, 0.5, 1.0), 0, [0.0, 0.0]);
+            }
+        }
+        app.update();
+        let resized = app
+            .world()
+            .resource::<Messages<AssetEvent<ShaderBuffer>>>()
+            .iter_current_update_messages()
+            .any(|e| matches!(e, AssetEvent::Modified { id } if *id == TREE_INSTANCES.id()));
+        assert!(resized, "growth beyond initial capacity must notify RenderApp");
+    }
+
+    #[test]
+    fn prepass_early_z_enables_equal_depth_and_elides_discard_only_on_main_pass_with_depth_prepass() {
+        use super::apply_prepass_early_z;
+        use bevy::pbr::MeshPipelineKey;
+        use bevy::render::render_resource::{
+            CompareFunction, DepthBiasState, DepthStencilState, FragmentState, MultisampleState, PrimitiveState,
+            RenderPipelineDescriptor, StencilState, TextureFormat, VertexState,
+        };
+        use bevy::shader::{Shader, ShaderDefVal};
+
+        let make_desc = |prepass: bool| {
+            let mut vertex_defs = Vec::new();
+            if prepass {
+                vertex_defs.push(ShaderDefVal::Bool("PREPASS_PIPELINE".into(), true));
+            }
+            RenderPipelineDescriptor {
+                label: None,
+                layout: Vec::new(),
+                immediate_size: 0,
+                vertex: VertexState {
+                    shader: Handle::<Shader>::default(),
+                    shader_defs: vertex_defs,
+                    entry_point: None,
+                    buffers: Vec::new(),
+                    constants: default(),
+                },
+                primitive: PrimitiveState::default(),
+                depth_stencil: Some(DepthStencilState {
+                    format: TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(CompareFunction::GreaterEqual),
+                    stencil: StencilState::default(),
+                    bias: DepthBiasState::default(),
+                }),
+                multisample: MultisampleState::default(),
+                fragment: Some(FragmentState {
+                    shader: Handle::<Shader>::default(),
+                    shader_defs: Vec::new(),
+                    entry_point: None,
+                    targets: Vec::new(),
+                    constants: default(),
+                }),
+                zero_initialize_workgroup_memory: false,
+            }
+        };
+
+        // Main pass with DEPTH_PREPASS gets CompareFunction::Equal, no depth write, and PREPASS_ALPHA_TESTED.
+        let mut main_prepass = make_desc(false);
+        apply_prepass_early_z(&mut main_prepass, MeshPipelineKey::DEPTH_PREPASS);
+        let ds = main_prepass.depth_stencil.as_ref().unwrap();
+        assert_eq!(ds.depth_compare, Some(CompareFunction::Equal));
+        assert_eq!(ds.depth_write_enabled, Some(false));
+        assert!(
+            main_prepass
+                .fragment
+                .as_ref()
+                .unwrap()
+                .shader_defs
+                .iter()
+                .any(|d| matches!(d, ShaderDefVal::Bool(name, true) if name == "PREPASS_ALPHA_TESTED"))
+        );
+
+        // Prepass pipeline itself must remain unchanged (keeps depth writes and alpha-test discard).
+        let mut prepass_pipe = make_desc(true);
+        apply_prepass_early_z(&mut prepass_pipe, MeshPipelineKey::DEPTH_PREPASS);
+        let ds = prepass_pipe.depth_stencil.as_ref().unwrap();
+        assert_eq!(ds.depth_compare, Some(CompareFunction::GreaterEqual));
+        assert_eq!(ds.depth_write_enabled, Some(true));
+        assert!(prepass_pipe.fragment.as_ref().unwrap().shader_defs.is_empty());
+
+        // Camera without DEPTH_PREPASS remains unchanged.
+        let mut no_prepass = make_desc(false);
+        apply_prepass_early_z(&mut no_prepass, MeshPipelineKey::empty());
+        let ds = no_prepass.depth_stencil.as_ref().unwrap();
+        assert_eq!(ds.depth_compare, Some(CompareFunction::GreaterEqual));
+        assert_eq!(ds.depth_write_enabled, Some(true));
+        assert!(no_prepass.fragment.as_ref().unwrap().shader_defs.is_empty());
     }
 }

@@ -43,7 +43,7 @@ import bevy_pbr::prepass::io::FragmentOutput;
 @if(!PREPASS_PIPELINE)
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 @if(!PREPASS_PIPELINE)
-import paragon_engine::render::shaders::dao_shadow::sun_shadow_taps;
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_foliage};
 
 @if(PREPASS_PIPELINE)
 @group(0) @binding(0) var<uniform> view: View;
@@ -73,6 +73,11 @@ struct DaoTree {
     billboard: array<vec4<f32>, 32>, // g_v360TexCoords: per image right top, left top; left bottom, right bottom
 };
 
+struct TreeInstance {
+    color_multiplier: vec4<f32>, // decoded g_vColorMultiplier: linear RGB + shadow weight w
+    wind: vec4<u32>,             // x: wind layer (0..5), y: wind offset (0..6), z/w: leaf_scalars (rock, rustle) bits
+};
+
 const TAU: f32 = 6.28318548;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoTree;
@@ -80,6 +85,8 @@ const TAU: f32 = 6.28318548;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var diffuse_sampler: sampler;
 // The wind table: layer = which of the five winds, x = texel (24 matrix rows, 4 of leaf angles), y = sample at 30 Hz.
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var wind_table: texture_2d_array<f32>;
+// Per-instance tint and wind parameters, indexed by `get_tag(instance_index) >> 16` (row 0 = sentinel fallback).
+@group(constants::MATERIAL_BIND_GROUP) @binding(6) var<storage, read> tree_instances: array<TreeInstance>;
 @if(!PREPASS_PIPELINE)
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var normal_texture: texture_2d<f32>;
 @if(!PREPASS_PIPELINE)
@@ -124,7 +131,7 @@ struct Vertex {
 };
 
 struct VertexOutput {
-    @builtin(position) clip_position: vec4<f32>,
+    @invariant @builtin(position) clip_position: vec4<f32>,
     @location(0) world_position: vec3<f32>,
     @location(1) world_normal: vec3<f32>,
     @location(2) world_tangent: vec4<f32>,
@@ -139,6 +146,8 @@ struct VertexOutput {
     @location(6) @interpolate(flat) alpha: vec2<f32>,
     @if(UNCLIPPED_DEPTH_ORTHO_EMULATION)
     @location(7) unclipped_depth: f32,
+    @if(!PREPASS_PIPELINE)
+    @location(8) @interpolate(flat) color_multiplier: vec4<f32>,
 };
 
 // The alpha test of the SpeedTree states: the alpha written, as a byte, above the reference.
@@ -192,18 +201,22 @@ fn wind_apply(frame: WindFrame, wind: u32, m: u32, p: vec4<f32>) -> vec4<f32> {
 }
 
 // The vertex shaders' two lerps: p toward p M[idx0] by weight0, then that toward its M[idx1] by weight1. The matrix is
-// 4 fmod(idx + g_fWindMatrixOffset, 6); the instance's wind and offset are in the MeshTag's bits 16 to 21.
-fn wind_move(p: vec3<f32>, vertex_wind: vec4<f32>, tag: u32) -> vec3<f32> {
+// 4 fmod(idx + g_fWindMatrixOffset, 6); `wind_info` carries (wind_layer, wind_offset) from `tree_instances`.
+fn wind_move(p: vec3<f32>, vertex_wind: vec4<f32>, wind_info: vec2<u32>) -> vec3<f32> {
     if (vertex_wind.y == 0.0 && vertex_wind.w == 0.0) {
         return p;
     }
-    let wind = (tag >> 16u) & 7u;
-    let offset = (tag >> 19u) & 7u;
+    let wind = wind_info.x;
+    let offset = wind_info.y;
     let frame = wind_frame();
-    let p0 = vec4<f32>(p, 1.0);
-    let p1 = mix(p0, wind_apply(frame, wind, (u32(vertex_wind.x) + offset) % 6u, p0), vertex_wind.y);
-    let p2 = mix(p1, wind_apply(frame, wind, (u32(vertex_wind.z) + offset) % 6u, p1), vertex_wind.w);
-    return p2.xyz;
+    var p_cur = vec4<f32>(p, 1.0);
+    if (vertex_wind.y != 0.0) {
+        p_cur = mix(p_cur, wind_apply(frame, wind, (u32(vertex_wind.x) + offset) % 6u, p_cur), vertex_wind.y);
+    }
+    if (vertex_wind.w != 0.0) {
+        p_cur = mix(p_cur, wind_apply(frame, wind, (u32(vertex_wind.z) + offset) % 6u, p_cur), vertex_wind.w);
+    }
+    return p_cur.xyz;
 }
 
 // Bevy's axes (Y up) in the game's (Z up) and back, for the wind matrices are the game's.
@@ -212,8 +225,8 @@ fn from_game(v: vec3<f32>) -> vec3<f32> {
 }
 
 // A leaf angle (rock, rustle) in radians at the sample.
-fn leaf_angles(tag: u32, index: u32) -> vec2<f32> {
-    let texel = wind_texel(wind_frame(), (tag >> 16u) & 7u, 24 + i32(index / 2u));
+fn leaf_angles(wind_layer: u32, index: u32) -> vec2<f32> {
+    let texel = wind_texel(wind_frame(), wind_layer, 24 + i32(index / 2u));
     return select(texel.xy, texel.zw, (index & 1u) == 1u);
 }
 
@@ -231,10 +244,10 @@ fn eye_angles() -> vec2<f32> {
 // A leaf card's corner (right, up) about its centre, in the game's axes: spt_leafcards.vsh's rotation by the eye's
 // azimuth and pitch plus the card's offsets (v4.xy), the rustle added to the azimuth, and the rock about the card's
 // axis.
-fn card_corner(corner: vec2<f32>, leaf: vec4<f32>, tag: u32) -> vec3<f32> {
-    let angles = leaf_angles(tag, u32(leaf.z));
-    let rock = material.leaf_scalars.x * angles.x;
-    let rustle = material.leaf_scalars.y * angles.y;
+fn card_corner(corner: vec2<f32>, leaf: vec4<f32>, wind_layer: u32, leaf_scalars: vec2<f32>) -> vec3<f32> {
+    let angles = leaf_angles(wind_layer, u32(leaf.z));
+    let rock = leaf_scalars.x * angles.x;
+    let rustle = leaf_scalars.y * angles.y;
     let eye = eye_angles();
     let phi = eye.x + leaf.x + rustle;
     let theta = eye.y + leaf.y;
@@ -263,23 +276,23 @@ fn corner_of(in: Vertex) -> vec2<f32> {
 // the mesh's x axis by the leaf's rock, set into the leaf's frame (x T + y B + z N), and added to the leaf's wind-moved
 // centre. Returns the world position and the height above the foot (metres).
 @if(LEAF_MESH)
-fn leaf_mesh_world(in: Vertex, world_from_local: mat4x4<f32>, scale: f32, tag: u32) -> vec4<f32> {
+fn leaf_mesh_world(in: Vertex, world_from_local: mat4x4<f32>, scale: f32, wind_info: vec2<u32>, leaf_scalars: vec2<f32>) -> vec4<f32> {
     let d = in.position - in.centre;
     let local = vec3<f32>(dot(d, in.tangent.xyz), dot(d, in.frame_b), dot(d, in.frame_n));
-    let rock = material.leaf_scalars.x * leaf_angles(tag, u32(in.leaf.z)).x;
+    let rock = leaf_scalars.x * leaf_angles(wind_info.x, u32(in.leaf.z)).x;
     let c = cos(rock);
     let s = sin(rock);
     let m = vec3<f32>(local.x, c * local.y - s * local.z, s * local.y + c * local.z);
     let v = m.x * in.tangent.xyz + m.y * in.frame_b + m.z * in.frame_n;
     let foot = world_from_local[3].xyz;
     let at = world_from_local * vec4<f32>(in.centre, 1.0);
-    let moved = wind_move(game_axes(at.xyz - foot) / scale, in.wind, tag);
+    let moved = wind_move(game_axes(at.xyz - foot) / scale, in.wind, wind_info);
     let offset = (world_from_local * vec4<f32>(v, 0.0)).xyz;
     return vec4<f32>(foot + from_game(moved * scale) + offset, (in.centre.z + v.z) * scale);
 }
 
 @if(!LEAF_MESH)
-fn leaf_mesh_world(in: Vertex, world_from_local: mat4x4<f32>, scale: f32, tag: u32) -> vec4<f32> {
+fn leaf_mesh_world(in: Vertex, world_from_local: mat4x4<f32>, scale: f32, wind_info: vec2<u32>, leaf_scalars: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(0.0);
 }
 
@@ -291,8 +304,25 @@ fn vertex(in: Vertex) -> VertexOutput {
     var world: vec4<f32>;
     out.uv = in.uv;
     out.images = vec2<u32>(0u);
-    // The instance's alpha reference or billboard fade (trees.rs's tree_levels), in the tag's low 16 bits.
-    let lod = f32(get_tag(in.instance_index) & 0xffffu) / 65535.0;
+    // Low 16 bits: instance alpha reference or billboard fade (`tree_levels`); high 16 bits: row in `tree_instances`.
+    let tag = get_tag(in.instance_index);
+    let lod = f32(tag & 0xffffu) / 65535.0;
+    let row = tag >> 16u;
+    var wind_info = vec2<u32>(0u, 0u);
+    var leaf_scalars = material.leaf_scalars.xy;
+    @if(!PREPASS_PIPELINE)
+    var color_multiplier = material.color_multiplier;
+    if (row > 0u && row < arrayLength(&tree_instances)) {
+        let inst = tree_instances[row];
+        wind_info = inst.wind.xy;
+        leaf_scalars = vec2<f32>(bitcast<f32>(inst.wind.z), bitcast<f32>(inst.wind.w));
+        @if(!PREPASS_PIPELINE) {
+            color_multiplier = inst.color_multiplier;
+        }
+    }
+    @if(!PREPASS_PIPELINE) {
+        out.color_multiplier = color_multiplier;
+    }
     out.alpha = vec2<f32>(lod);
     let part = u32(material.variant.x);
     if (part == 3u) {
@@ -325,7 +355,7 @@ fn vertex(in: Vertex) -> VertexOutput {
         out.world_normal = normalize(cross(right, up));
         out.world_tangent = vec4<f32>(right, 1.0);
     } else if (part == 4u) {
-        let placed = leaf_mesh_world(in, world_from_local, scale, get_tag(in.instance_index));
+        let placed = leaf_mesh_world(in, world_from_local, scale, wind_info, leaf_scalars);
         world = vec4<f32>(placed.xyz, 1.0);
         out.height = placed.w;
     } else if (part == 2u) {
@@ -335,15 +365,15 @@ fn vertex(in: Vertex) -> VertexOutput {
         let foot = world_from_local[3].xyz;
         let at = world_from_local * vec4<f32>(centre, 1.0);
         // The centre is moved by the wind before the scale and the corner added to it (the vsh's r1, then r0 * c55).
-        let moved = wind_move(game_axes(at.xyz - foot) / scale, in.wind, get_tag(in.instance_index));
-        let game = moved + card_corner(corner_of(in), in.leaf, get_tag(in.instance_index));
+        let moved = wind_move(game_axes(at.xyz - foot) / scale, in.wind, wind_info);
+        let game = moved + card_corner(corner_of(in), in.leaf, wind_info.x, leaf_scalars);
         world = vec4<f32>(foot + from_game(game * scale), 1.0);
         out.height = (centre.z + corner_of(in).y) * scale;
     } else {
         world = world_from_local * vec4<f32>(in.position, 1.0);
         // The branch and frond vsh scale, turn and then move the point by the wind, about the foot.
         let foot = world_from_local[3].xyz;
-        world = vec4<f32>(foot + from_game(wind_move(game_axes(world.xyz - foot), in.wind, get_tag(in.instance_index))), 1.0);
+        world = vec4<f32>(foot + from_game(wind_move(game_axes(world.xyz - foot), in.wind, wind_info)), 1.0);
         out.height = in.position.z * scale;
     }
     out.world_position = world.xyz;
@@ -401,8 +431,7 @@ fn fragment(in: VertexOutput) {
 // The darkening toward the ground: 1 + 0.6 (w sh - 1), where sh is the sun's shadow factor, raised
 // by a smoothstep over 2 to 10 m (spt_branch.psh c20/c21, spt_fronds.psh c15/c18), saturated.
 @if(!PREPASS_PIPELINE)
-fn darkening(height: f32, sh: f32) -> f32 {
-    let w = material.color_multiplier.w;
+fn darkening(height: f32, sh: f32, w: f32) -> f32 {
     let s = saturate((height - 2.0) * 0.125);
     return saturate(s * s * (3.0 - 2.0 * s) + (w * sh - 1.0) * 0.6 + 1.0);
 }
@@ -423,20 +452,27 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let decal1 = textureSample(diffuse_texture, diffuse_sampler, uv1);
         let pass0 = alpha_passes(decal0.a * in.alpha.x, material.variant.z);
         let pass1 = alpha_passes(decal1.a * in.alpha.y, material.variant.z);
-        if (!pass0 && !pass1) {
-            discard;
+        @if(!PREPASS_ALPHA_TESTED) {
+            if (!pass0 && !pass1) {
+                discard;
+            }
         }
         uv = select(uv0, uv1, pass1);
         decal = select(decal0, decal1, pass1);
     } else {
         decal = textureSample(diffuse_texture, diffuse_sampler, uv);
         // The fronds and leaves by the instance's alpha reference; the branch writes 1 and is not cut.
-        if (material.variant.y > 0.0 && !alpha_passes(decal.a, in.alpha.x)) {
-            discard;
+        // When `PREPASS_ALPHA_TESTED` is set, the depth prepass already alpha-tested this pixel and the
+        // main pass runs with `depth_compare = Equal`, restoring hardware Early-Z / TBDR HSR.
+        @if(!PREPASS_ALPHA_TESTED) {
+            if (material.variant.y > 0.0 && !alpha_passes(decal.a, in.alpha.x)) {
+                discard;
+            }
         }
     }
     let sun = select(vec3<f32>(0.0), linear_to_authored_signed(material.sun_color.rgb), material.sun_direction.w > 0.0);
-    let ambient = linear_to_authored_signed(material.color_multiplier.rgb);
+    let color_multiplier = in.color_multiplier;
+    let ambient = linear_to_authored_signed(color_multiplier.rgb);
     let l = -material.sun_direction.xyz;                                       // g_vLightDir
     // The geometric normal as the vertex shader gives it, whichever side is seen: none of the listings reads
     // the face (no vFace register), so a frond or card seen from behind is lit as from the front.
@@ -453,7 +489,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let nm = textureSample(normal_texture, normal_sampler, uv).xyz * 2.0 - 1.0;
         let n = normalize(nm.x * t + nm.y * b + nm.z * geometric);
         shade_normal = n;
-        let w = material.color_multiplier.w;
+        let w = color_multiplier.w;
         let scalar = mix(material.billboard_light.x, material.billboard_light.y, material.sun_color.w);
         lit = ambient + max(dot(n, l), 0.0) * sun * scalar * ((w - 1.0) * 0.6 + 1.0);
         kept = 1.0;
@@ -467,7 +503,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let n = normalize(nm.x * t + nm.y * b + nm.z * geometric);
         shade_normal = n;
         lit = ambient + max(dot(n, l), 0.05) * sun;
-        let w = material.color_multiplier.w;
+        let w = color_multiplier.w;
         // The shadow lerped toward lit by minus the geometric normal's N.L (lrp r1.x, -r0.z, 1, r0.x),
         // and what it takes from the darkening again, half of its lack (c21.w).
         let n_dot_l = dot(geometric, l);
@@ -483,20 +519,22 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             shadow = sun_shadow_taps(biased, false);
         }
         let sh = -n_dot_l + (1.0 + n_dot_l) * shadow;
-        let d = darkening(in.height, sh);
+        let d = darkening(in.height, sh, w);
         let up_trunk = (in.height - 0.5) * 0.157142863 + 0.45;
         kept = max(saturate(w * (d * up_trunk - d) + d) - 0.5 * (1.0 - sh), 0.25);
     } else {
         // spt_fronds.vsh lights per vertex (o2: max(N.L, 0) by g_vLightDiffuse) and
         // spt_leafcards.psh per pixel, both on the geometric normal; the darkening alone.
-        lit = ambient + max(dot(geometric, l), 0.0) * sun;
         // Fronds, leaf cards, leaf meshes, and grass all receive dynamic tree, architecture,
-        // and character sun shadows with sun-aligned depth bias for two-sided cards.
+        // and character sun shadows. Modulate direct sun by `sh` while keeping sky/ambient
+        // intact (softly dimmed to 0.75 in shadow) so self-shadowed wheat and grass stay warm
+        // and match shadowed terrain instead of crushing to pitch black.
         var sh = 1.0;
         if (material.receives_sun_shadow != 0u || material.sun_direction.w > 0.0) {
-            sh = sun_shadow_taps(in.world_position, false);
+            sh = sun_shadow_foliage(in.world_position);
         }
-        kept = max(darkening(in.height, sh) - 0.5 * (1.0 - sh), 0.25);
+        lit = ambient * mix(0.75, 1.0, sh) + max(dot(geometric, l), 0.0) * sun * sh;
+        kept = darkening(in.height, 1.0, color_multiplier.w);
     }
     var dynamic_diffuse = vec3<f32>(0.0);
     let two_sided = part != 0u && part != 3u;

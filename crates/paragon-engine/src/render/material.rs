@@ -16,7 +16,7 @@ use crate::render::material::static_mesh::{
     upload_static_lighting, write_dynamic_lights, write_scene_lights, write_static_instances,
 };
 use crate::render::material::terrain::{DaoTerrain, DaoVista};
-use crate::render::material::tree::DaoTree;
+use crate::render::material::tree::{DaoTree, TreeInstances, sync_tree_instances, write_tree_instances};
 use crate::render::material::water::{DaoFlowingWater, DaoLava, DaoWater};
 use crate::render::state::Draw;
 use bevy::asset::{RenderAssetUsages, embedded_asset};
@@ -147,6 +147,7 @@ impl Plugin for DaoMaterialPlugin {
             .init_resource::<DynamicLights>()
             .init_resource::<CharacterLights>()
             .init_resource::<SceneFogs>()
+            .init_resource::<TreeInstances>()
             .init_resource::<crate::world::level::loader::AreaRenderCache>();
         app.add_plugins((
             MaterialPlugin::<DaoStatic>::default(),
@@ -169,6 +170,7 @@ impl Plugin for DaoMaterialPlugin {
                 upload_static_lighting,
                 sync_character_lights,
                 sync_scene_fog,
+                sync_tree_instances,
             ),
         )
         .add_systems(Startup, load_common_library)
@@ -189,6 +191,7 @@ impl Plugin for DaoMaterialPlugin {
                     .after(crate::render::render_path::apply_materials),
                 sync_character_lights,
                 sync_scene_fog,
+                sync_tree_instances,
             )
                 .before(bevy::asset::AssetEventSystems),
         )
@@ -219,6 +222,7 @@ impl Plugin for DaoMaterialPlugin {
                     write_dynamic_lights,
                     write_character_lights,
                     write_scene_fog,
+                    write_tree_instances,
                 ),
             );
         }
@@ -668,6 +672,7 @@ fn fragment() -> @location(0) vec4<f32> {
             (
                 "embedded://paragon_engine/render/shaders/dao_shadow.wesl",
                 r#"fn sun_shadow_taps(p: vec3<f32>, fast: bool) -> f32 { return 1.0; }
+                   fn sun_shadow_foliage(p: vec3<f32>) -> f32 { return 1.0; }
                    fn sun_shadow_prefiltered(p: vec3<f32>, t: texture_2d<f32>, s: sampler) -> f32 { return 1.0; }
                    fn sun_shadow_to_light() -> vec3<f32> { return vec3<f32>(0.0, 1.0, 0.0); }"#,
             ),

@@ -379,7 +379,7 @@ fn near_grass_casters_toggle_by_camera_distance_with_hysteresis() {
         .spawn((
             NearGrassShadowCaster,
             NotShadowCaster,
-            GlobalTransform::from_translation(Vec3::new(10.0, 0.0, 0.0)),
+            GlobalTransform::from_translation(Vec3::new(30.0, 0.0, 0.0)),
         ))
         .id();
     let far_tuft = app
@@ -387,7 +387,7 @@ fn near_grass_casters_toggle_by_camera_distance_with_hysteresis() {
         .spawn((
             NearGrassShadowCaster,
             NotShadowCaster,
-            GlobalTransform::from_translation(Vec3::new(35.0, 0.0, 0.0)),
+            GlobalTransform::from_translation(Vec3::new(75.0, 0.0, 0.0)),
         ))
         .id();
 
@@ -395,17 +395,46 @@ fn near_grass_casters_toggle_by_camera_distance_with_hysteresis() {
     assert!(app.world().get::<NotShadowCaster>(near_tuft).is_none());
     assert!(app.world().get::<NotShadowCaster>(far_tuft).is_some());
 
-    // Move camera so near_tuft is at 18 m (inside 16..20 m hysteresis band): stays enabled.
+    // Move camera so near_tuft is at 52 m (inside 48..58 m hysteresis band): stays enabled.
     *app.world_mut().get_mut::<GlobalTransform>(cam).unwrap() =
-        GlobalTransform::from_translation(Vec3::new(-8.0, 0.0, 0.0));
+        GlobalTransform::from_translation(Vec3::new(-22.0, 0.0, 0.0));
     app.update();
     assert!(app.world().get::<NotShadowCaster>(near_tuft).is_none());
 
-    // Move camera so near_tuft is at 25 m (> 20 m disable threshold): disabled.
+    // Move camera so near_tuft is at 62 m (> 58 m disable threshold): disabled.
     *app.world_mut().get_mut::<GlobalTransform>(cam).unwrap() =
-        GlobalTransform::from_translation(Vec3::new(-15.0, 0.0, 0.0));
+        GlobalTransform::from_translation(Vec3::new(-32.0, 0.0, 0.0));
     app.update();
     assert!(app.world().get::<NotShadowCaster>(near_tuft).is_some());
+}
+
+#[test]
+fn near_grass_casters_expand_when_tactical_camera_shifts_cascades() {
+    let mut app = App::new();
+    app.insert_resource(Quality(ShadowMaps::default()))
+        .add_systems(Update, sync_near_grass_casters);
+
+    // Tactical camera elevated 24 m above a wheat tuft 48 m downrange (53.6 m 3D distance).
+    app.world_mut()
+        .spawn((PathCamera, GlobalTransform::from_translation(Vec3::new(0.0, 24.0, 0.0))));
+    let sun = app.world_mut().spawn(vanilla_sun(Vec3::NEG_Z)).id();
+    let tuft = app
+        .world_mut()
+        .spawn((
+            NearGrassShadowCaster,
+            NotShadowCaster,
+            GlobalTransform::from_translation(Vec3::new(48.0, 0.0, 0.0)),
+        ))
+        .id();
+
+    // Default over-the-shoulder mid-cascade (42 m -> enable 48 m): 53.6 m tuft is outside.
+    app.update();
+    assert!(app.world().get::<NotShadowCaster>(tuft).is_some());
+
+    // Tactical cascade shift (+10 m -> mid-cascade 52 m -> enable 58 m): 53.6 m tuft enables immediately.
+    app.world_mut().get_mut::<CascadeShadowConfig>(sun).unwrap().bounds = cascade_bounds_for(1.0, 0.0).to_vec();
+    app.update();
+    assert!(app.world().get::<NotShadowCaster>(tuft).is_none());
 }
 
 #[test]
@@ -517,13 +546,16 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     assert!(to_light.contains("(lights.directional_lights[0].flags & 1u) == 0u"));
     assert!(to_light.contains("lights.directional_lights[0].direction_to_light"));
 
-    let csm = crate::render::shader_fn_body(shadow_src, "sun_shadow_csm");
+    let csm = crate::render::shader_fn_body(shadow_src, "sun_shadow_csm_taps");
     assert!(csm.contains("(*sun).num_cascades"));
     assert!(csm.contains("interleaved_gradient_noise"));
-    assert!(csm.contains("pcf_vogel_16"));
-    let pcf = crate::render::shader_fn_body(shadow_src, "pcf_vogel_16");
+    assert!(csm.contains("pcf_vogel"));
+    let pcf = crate::render::shader_fn_body(shadow_src, "pcf_vogel");
     assert!(pcf.contains("textureSampleCompareLevel"));
-    assert!(pcf.contains("VOGEL_TAPS"));
+    let main_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow");
+    assert!(main_shadow.contains("VOGEL_TAPS"));
+    let foliage_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow_foliage");
+    assert!(foliage_shadow.contains("VOGEL_TAPS_FOLIAGE"));
 
     let static_frag = crate::render::shader_fn_body(include_str!("../shaders/dao_static.wesl"), "fragment");
     assert!(static_frag.contains("sun_shadow_to_light()"));
