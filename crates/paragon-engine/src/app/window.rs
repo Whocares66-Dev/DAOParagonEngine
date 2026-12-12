@@ -63,6 +63,10 @@ pub fn create_main_window(size: UVec2, vsync: bool) -> Window {
             ..default()
         },
         position: bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Primary),
+        // The game's framebuffer is always an opaque 3D/GUI composite; leftover shader alpha
+        // (glow masks, punch-through decal alpha, cloud blend alpha) must never composite with
+        // the OS desktop behind the window (e.g. macOS Metal dark outlines on Static1_Punch edges).
+        composite_alpha_mode: bevy::window::CompositeAlphaMode::Opaque,
         ..default()
     }
 }

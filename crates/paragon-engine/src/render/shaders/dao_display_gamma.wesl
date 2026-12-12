@@ -24,5 +24,5 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let colour = textureLoad(frame, vec2<i32>(in.position.xy), 0);
     let byte = vec3<u32>(round(saturate(iec_linear_to_srgb(colour.rgb)) * 255.0));
     let ramp_srgb = vec3<f32>(shown(byte.r), shown(byte.g), shown(byte.b));
-    return vec4<f32>(iec_srgb_to_linear(ramp_srgb), colour.a);
+    return vec4<f32>(iec_srgb_to_linear(ramp_srgb), 1.0);
 }

@@ -175,7 +175,7 @@ pub fn image_as_swf(img: &paragon_assets::atlas::Image, stage_width: u32, stage_
         let premul = |c: u8| ((u32::from(c) * a + 127) / 255) as u8;
         argb.extend_from_slice(&[p[3], premul(p[0]), premul(p[1]), premul(p[2])]);
     }
-    let mut z = ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut z = ZlibEncoder::new(Vec::new(), flate2::Compression::none());
     z.write_all(&argb).expect("memory");
     let compressed = z.finish().expect("memory");
 

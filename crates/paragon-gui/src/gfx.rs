@@ -38,8 +38,19 @@ pub fn stage_size(movie: &[u8]) -> Option<(u32, u32)> {
     Some((((xmax - xmin) / 20) as u32, ((ymax - ymin) / 20) as u32))
 }
 
-/// Encodes a picture as a PNG (8-bit RGBA), for a player that loads pictures by their bytes (`img://`).
+/// Encodes a picture as a PNG (8-bit RGBA) with fast zlib compression, suitable for writing to disk.
 pub fn encode_png(image: &Image) -> Vec<u8> {
+    encode_png_with_level(image, flate2::Compression::fast())
+}
+
+/// Encodes a picture as a valid uncompressed PNG (stored deflate blocks, zero LZ77 work) for
+/// low-latency in-memory `img://` handoff to Ruffle, avoiding multi-tens-of-milliseconds compression
+/// + decompression overhead on large area maps and portraits.
+pub fn encode_png_uncompressed(image: &Image) -> Vec<u8> {
+    encode_png_with_level(image, flate2::Compression::none())
+}
+
+fn encode_png_with_level(image: &Image, compression: flate2::Compression) -> Vec<u8> {
     fn chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
         out.extend_from_slice(&(data.len() as u32).to_be_bytes());
         let mut crc = flate2::Crc::new();
@@ -54,7 +65,7 @@ pub fn encode_png(image: &Image) -> Vec<u8> {
         raw.push(0);
         raw.extend_from_slice(row);
     }
-    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), compression);
     z.write_all(&raw).expect("memory");
     let mut head = Vec::new();
     head.extend_from_slice(&image.width.to_be_bytes());

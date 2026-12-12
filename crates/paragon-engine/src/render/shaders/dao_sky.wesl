@@ -76,13 +76,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // The disc, along the way to the sun (Sky.vsh's TEXCOORD2 from mml_vSkyParams[5..8]).
+    // Evaluate UV and sample in uniform control flow so hardware quad derivatives (mipmap LOD) stay
+    // smooth across the [0, 1] disc bounds instead of spiking to the coarsest mip along the top/left edges.
     let toward = dot(material.disc_toward.xyz, p);
-    if (toward > 0.0) {
-        let uv = vec2<f32>(dot(material.disc_right.xyz, p), dot(material.disc_up.xyz, p)) / material.disc_right.w + 0.5;
-        if (all(uv >= vec2<f32>(0.0)) && all(uv <= vec2<f32>(1.0))) {
-            let disc = textureSample(disc_texture, disc_sampler, uv);
-            colour += iec_to_working_linear(disc.rgb) * disc.a * material.params[4].x;  // c4.x, the moon's alpha
-        }
+    let uv = vec2<f32>(dot(material.disc_right.xyz, p), dot(material.disc_up.xyz, p))
+        / max(material.disc_right.w, 1e-3) + 0.5;
+    let disc = textureSample(disc_texture, disc_sampler, uv);
+    if (toward > 0.0 && all(uv >= vec2<f32>(0.0)) && all(uv <= vec2<f32>(1.0))) {
+        colour += iec_to_working_linear(disc.rgb) * disc.a * material.params[4].x;  // c4.x, the moon's alpha
     }
     return vec4<f32>(frame_colour(colour), 1.0);
 }

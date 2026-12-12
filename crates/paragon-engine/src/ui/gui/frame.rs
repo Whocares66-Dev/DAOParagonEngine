@@ -263,6 +263,7 @@ pub(crate) fn interface_over_frame(
     shared: Res<Shared>,
     mut ctx: RenderContext,
     mut encode: Local<Option<SrgbBlit>>,
+    mut copy_opaque: Local<Option<SrgbBlit>>,
     mut decode: Local<Option<SrgbBlit>>,
     mut picture_view: Local<Option<(wgpu::Texture, wgpu::TextureView)>>,
 ) {
@@ -311,12 +312,25 @@ pub(crate) fn interface_over_frame(
             ..Default::default()
         });
     } else {
-        match encoding {
-            FrameEncoding::SrgbBytes => {
-                ctx.command_encoder()
-                    .copy_texture_to_texture(place, over.picture.as_image_copy(), size);
+        // Seed the shared Ruffle backdrop with opaque alpha (`1.0`). The 3D scene framebuffer's alpha
+        // channel holds per-pass scratch data (bloom/glow masks, cloud blend alpha, vista/static opacity,
+        // DoF CoC), never transparency behind the game world. Leaving `dst.a < 1.0` causes Ruffle's
+        // Porter-Duff complex blend shaders (`BlendMode::Multiply` on white-backed DXT1 blood splatters
+        // in `notifications.gfx` and `gameover.gfx`) to add `src.rgb * (1 - dst.a)` over the sprite's
+        // entire bounding rectangle.
+        match frame.format() {
+            wgpu::TextureFormat::Rgba8Unorm => {
+                copy_opaque
+                    .get_or_insert_with(|| SrgbBlit::copy_opaque(ctx.render_device()))
+                    .draw(
+                        &mut ctx,
+                        target.main_texture_view(),
+                        cached_picture_view,
+                        over.origin,
+                        size,
+                    );
             }
-            FrameEncoding::LinearHdr => {
+            wgpu::TextureFormat::Rgba8UnormSrgb | wgpu::TextureFormat::Rgba16Float => {
                 encode
                     .get_or_insert_with(|| SrgbBlit::encode(ctx.render_device()))
                     .draw(
@@ -326,6 +340,10 @@ pub(crate) fn interface_over_frame(
                         over.origin,
                         size,
                     );
+            }
+            _ => {
+                ctx.command_encoder()
+                    .copy_texture_to_texture(place, over.picture.as_image_copy(), size);
             }
         }
     }
@@ -359,7 +377,7 @@ pub(crate) fn interface_over_frame(
         }
         FrameEncoding::LinearHdr => {
             decode
-                .get_or_insert_with(|| SrgbBlit::new(ctx.render_device(), false))
+                .get_or_insert_with(|| SrgbBlit::decode(ctx.render_device()))
                 .draw(
                     &mut ctx,
                     cached_picture_view,
@@ -391,7 +409,13 @@ fn encode(in: VertexOutput) -> @location(0) vec4<f32> {
     let rgb = saturate(value.rgb);
     let srgb = select(1.055 * pow(rgb, vec3<f32>(1.0 / 2.4)) - 0.055, rgb * 12.92,
                       rgb <= vec3<f32>(0.0031308));
-    return vec4<f32>(srgb, value.a);
+    return vec4<f32>(srgb, 1.0);
+}
+
+@fragment
+fn copy_opaque(in: VertexOutput) -> @location(0) vec4<f32> {
+    let value = textureLoad(source, vec2<i32>(in.position.xy) + vec2<i32>(in.origin_x, 0), 0);
+    return vec4<f32>(value.rgb, 1.0);
 }
 
 @fragment
@@ -400,15 +424,22 @@ fn decode(in: VertexOutput) -> @location(0) vec4<f32> {
     let rgb = value.rgb;
     let linear = select(pow((rgb + 0.055) / 1.055, vec3<f32>(2.4)), rgb / 12.92,
                         rgb <= vec3<f32>(0.04045));
-    return vec4<f32>(linear, value.a);
+    return vec4<f32>(linear, 1.0);
 }
 ";
 
-/// Transfers between the post-tonemap linear frame and the gamma bytes used by Ruffle and save pictures.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BlitMode {
+    Encode,
+    CopyOpaque,
+    Decode,
+}
+
+/// Transfers between the post-tonemap frame and the opaque gamma backdrop used by Ruffle and save pictures.
 pub(crate) struct SrgbBlit {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
-    encode: bool,
+    mode: BlitMode,
     /// Two-slot cache for Bevy's double-buffered `ViewTarget` textures.
     cached_groups: [Option<(wgpu::TextureView, wgpu::BindGroup)>; 2],
     next_slot: usize,
@@ -416,10 +447,18 @@ pub(crate) struct SrgbBlit {
 
 impl SrgbBlit {
     pub(crate) fn encode(device: &RenderDevice) -> Self {
-        Self::new(device, true)
+        Self::new(device, BlitMode::Encode)
     }
 
-    fn new(device: &RenderDevice, encode: bool) -> Self {
+    fn copy_opaque(device: &RenderDevice) -> Self {
+        Self::new(device, BlitMode::CopyOpaque)
+    }
+
+    fn decode(device: &RenderDevice) -> Self {
+        Self::new(device, BlitMode::Decode)
+    }
+
+    fn new(device: &RenderDevice, mode: BlitMode) -> Self {
         let device = device.wgpu_device();
         let label = Some("paragon interface sRGB transfer");
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -444,10 +483,10 @@ impl SrgbBlit {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let (entry_point, format) = if encode {
-            ("encode", wgpu::TextureFormat::Rgba8Unorm)
-        } else {
-            ("decode", wgpu::TextureFormat::Rgba16Float)
+        let (entry_point, format) = match mode {
+            BlitMode::Encode => ("encode", wgpu::TextureFormat::Rgba8Unorm),
+            BlitMode::CopyOpaque => ("copy_opaque", wgpu::TextureFormat::Rgba8Unorm),
+            BlitMode::Decode => ("decode", wgpu::TextureFormat::Rgba16Float),
         };
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label,
@@ -473,7 +512,7 @@ impl SrgbBlit {
         Self {
             pipeline,
             layout,
-            encode,
+            mode,
             cached_groups: [None, None],
             next_slot: 0,
         }
@@ -512,6 +551,7 @@ impl SrgbBlit {
             index
         };
         let group = &self.cached_groups[slot].as_ref().expect("bind group cached").1;
+        let is_decode = self.mode == BlitMode::Decode;
         let mut pass = ctx.command_encoder().begin_render_pass(&wgpu::RenderPassDescriptor {
             label,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -519,17 +559,17 @@ impl SrgbBlit {
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: if self.encode {
-                        wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
-                    } else {
+                    load: if is_decode {
                         wgpu::LoadOp::Load
+                    } else {
+                        wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
                     },
                     store: wgpu::StoreOp::Store,
                 },
             })],
             ..Default::default()
         });
-        if !self.encode {
+        if is_decode {
             pass.set_scissor_rect(origin, 0, size.width, size.height);
         }
         pass.set_pipeline(&self.pipeline);
@@ -639,7 +679,7 @@ pub(crate) mod tests {
             let movie_view = movie.create_view(&Default::default());
             let output_view = output.create_view(&Default::default());
             let mut encode = SrgbBlit::encode(ctx.render_device());
-            let mut decode = SrgbBlit::new(ctx.render_device(), false);
+            let mut decode = SrgbBlit::decode(ctx.render_device());
             encode.draw(&mut ctx, &frame_view, &movie_view, 1, movie.size());
             decode.draw(&mut ctx, &movie_view, &composited_view, 1, movie.size());
             encode.draw(&mut ctx, &composited_view, &output_view, 0, output.size());
@@ -656,10 +696,59 @@ pub(crate) mod tests {
         let slice = readback.slice(..);
         slice.map_async(wgpu::MapMode::Read, |result| result.unwrap());
         device.wgpu_device().poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        // Scene alpha (0.25) is normalized to opaque 255 so Ruffle's Multiply/complex blends treat the
+        // 3D frame as an opaque backdrop rather than adding `src.rgb * (1 - dst.a)` over sprite bounds.
         assert_eq!(
             &*slice.get_mapped_range().unwrap(),
-            &[0, 0, 255, 255, 137, 188, 255, 64, 0, 0, 255, 255]
+            &[0, 0, 255, 255, 137, 188, 255, 255, 0, 0, 255, 255]
         );
+    }
+
+    #[test]
+    fn srgb_bytes_transfer_forces_opaque_backdrop_alpha() {
+        let Some((device, queue)) = test_device() else { return };
+        for format in [wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Rgba8UnormSrgb] {
+            let frame = texture(&device, format, 1);
+            let backdrop = texture(&device, wgpu::TextureFormat::Rgba8Unorm, 1);
+            // Non-opaque 3D scene pixel (alpha = 64) such as glow/cloud/DoF leftover alpha.
+            queue.write_texture(
+                frame.as_image_copy(),
+                &[137u8, 188, 255, 64],
+                wgpu::TexelCopyBufferLayout::default(),
+                frame.size(),
+            );
+            let readback = device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: 4,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let buffer = readback.clone();
+            let mut schedule = Schedule::default();
+            schedule.add_systems(move |mut ctx: RenderContext| {
+                let frame_view = frame.create_view(&Default::default());
+                let backdrop_view = backdrop.create_view(&Default::default());
+                let mut blit = if format == wgpu::TextureFormat::Rgba8Unorm {
+                    SrgbBlit::copy_opaque(ctx.render_device())
+                } else {
+                    SrgbBlit::encode(ctx.render_device())
+                };
+                blit.draw(&mut ctx, &frame_view, &backdrop_view, 0, backdrop.size());
+                ctx.command_encoder().copy_texture_to_buffer(
+                    backdrop.as_image_copy(),
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &buffer,
+                        layout: Default::default(),
+                    },
+                    backdrop.size(),
+                );
+            });
+            submit(&device, &queue, schedule);
+            let slice = readback.slice(..);
+            slice.map_async(wgpu::MapMode::Read, |result| result.unwrap());
+            device.wgpu_device().poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            assert_eq!(&*slice.get_mapped_range().unwrap(), &[137, 188, 255, 255], "{format:?}");
+        }
     }
 
     #[test]

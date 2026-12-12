@@ -42,18 +42,16 @@ impl Grid {
         // (`BRUSH_DOUBLE`, `BRUSH_SPREAD`), 180 / width for the 36 m radius. A clip unit is half the mask's side.
         let scale = (f64::from(RADIUS) / self.world_width() * BRUSH_DOUBLE * BRUSH_DOUBLE * BRUSH_SPREAD) as f32;
         let clip_unit = MASK as f64 / CLIP_SCALE;
+        let inv_clip_unit = 1.0 / clip_unit;
         let side = f64::from(scale) * clip_unit;
         let reach = (side * std::f64::consts::SQRT_2 / 2.0).ceil() as i64 + 1;
-        let sample = |u: f64, v: f64| {
-            // Bilinear, clamped at the edge, with the texel centres half a texel in.
-            sample_bilinear(
-                brush_w,
-                brush_h,
-                u * brush_w as f64 - 0.5,
-                v * brush_h as f64 - 0.5,
-                |x, y| f64::from(brush[y * brush_w + x]),
-            )
-        };
+        let mut alpha_buf = [0u8; MASK * MASK];
+        let mut opaque_count = 0usize;
+        let bw_f = brush_w as f64;
+        let bh_f = brush_h as f64;
+        let bw_max = brush_w.saturating_sub(1);
+        let bh_max = brush_h.saturating_sub(1);
+
         // x over the width (+0x18) outer, 0x007C9C9E..0x007C9D06; y over the height (+0x1C) inner,
         // 0x007C9CAC..0x007C9CF3; the stamp at 0x007C9CE1.
         for ix in 0..self.w as i64 {
@@ -65,51 +63,68 @@ impl Grid {
                 // The quad's matrix (0x0072F040), which the pixels are taken back through to the brush.
                 let [[m00, m01, clip_x], [m10, m11, clip_y]] =
                     stamp_brush([clip_x, clip_y], scale, random).map(|row| row.map(f64::from));
-                if !pictured {
+                if !pictured || opaque_count == MASK * MASK {
                     continue;
                 }
-                let det = m00 * m11 - m01 * m10;
-                let (cx, cy) = ((clip_x + 1.0) / 2.0 * MASK as f64, (1.0 - clip_y) / 2.0 * MASK as f64);
+                let inv_det = 1.0 / (m00 * m11 - m01 * m10);
+                let (cx, cy) = (
+                    (clip_x + 1.0) * (MASK as f64 * 0.5),
+                    (1.0 - clip_y) * (MASK as f64 * 0.5),
+                );
                 let (px, py) = (cx.round() as i64, cy.round() as i64);
-                for y in (py - reach).max(0)..(py + reach + 1).min(MASK as i64) {
-                    for x in (px - reach).max(0)..(px + reach + 1).min(MASK as i64) {
-                        // The pixel's offset from the centre in clip units (y up), taken back through the stamp's
-                        // matrix into the quad's own units, then its texture coordinate: u = x + 1/2, v = y + 1/2
-                        // (`QUAD_HALF`), so the brush's first row is the quad's -y edge. A pixel is sampled at its
-                        // whole coordinates, as the Direct3D 9 draw of 0x0072F0F7 rasterises (the viewport's 0 to 256
-                        // maps clip -1 to 1).
-                        let (dx, dy) = ((x as f64 - cx) / clip_unit, (cy - y as f64) / clip_unit);
-                        let (bx, by) = (
-                            (m11 * dx - m01 * dy) / det + QUAD_HALF,
-                            (m00 * dy - m10 * dx) / det + QUAD_HALF,
-                        );
-                        if !(0.0..1.0).contains(&bx) || !(0.0..1.0).contains(&by) {
-                            continue;
+                let y_min = (py - reach).max(0) as usize;
+                let y_max = (py + reach + 1).min(MASK as i64).max(0) as usize;
+                let x_min = (px - reach).max(0) as usize;
+                let x_max = (px + reach + 1).min(MASK as i64).max(0) as usize;
+                if x_min >= x_max || y_min >= y_max {
+                    continue;
+                }
+                let du_dx = m11 * inv_det * inv_clip_unit;
+                let dv_dx = -m10 * inv_det * inv_clip_unit;
+                let du_dy = -m01 * inv_det;
+                let dv_dy = m00 * inv_det;
+                let dx0 = (x_min as f64 - cx) * inv_clip_unit;
+                let bx_x0 = m11 * dx0 * inv_det + QUAD_HALF;
+                let by_x0 = -m10 * dx0 * inv_det + QUAD_HALF;
+
+                for y in y_min..y_max {
+                    let dy = (cy - y as f64) * inv_clip_unit;
+                    let mut bx = bx_x0 + du_dy * dy;
+                    let mut by = by_x0 + dv_dy * dy;
+                    let row = &mut alpha_buf[y * MASK..y * MASK + MASK];
+                    for pixel in &mut row[x_min..x_max] {
+                        if *pixel != 255 && (0.0..1.0).contains(&bx) && (0.0..1.0).contains(&by) {
+                            let fx = bx * bw_f - 0.5;
+                            let fy = by * bh_f - 0.5;
+                            let x0_f = fx.floor();
+                            let y0_f = fy.floor();
+                            let tx = fx - x0_f;
+                            let ty = fy - y0_f;
+                            let ix0 = (x0_f as i64).clamp(0, bw_max as i64) as usize;
+                            let ix1 = (x0_f as i64 + 1).clamp(0, bw_max as i64) as usize;
+                            let iy0 = (y0_f as i64).clamp(0, bh_max as i64) as usize * brush_w;
+                            let iy1 = (y0_f as i64 + 1).clamp(0, bh_max as i64) as usize * brush_w;
+                            let top = f64::from(brush[iy0 + ix0]) * (1.0 - tx) + f64::from(brush[iy0 + ix1]) * tx;
+                            let bottom = f64::from(brush[iy1 + ix0]) * (1.0 - tx) + f64::from(brush[iy1 + ix1]) * tx;
+                            let alpha = (top * (1.0 - ty) + bottom * ty).round() as u8;
+                            if alpha > *pixel {
+                                *pixel = alpha;
+                                if alpha == 255 {
+                                    opaque_count += 1;
+                                }
+                            }
                         }
-                        let alpha = sample(bx, by).round() as u8;
-                        let a = &mut rgba[(y as usize * MASK + x as usize) * 4 + 3];
-                        *a = (*a).max(alpha);
+                        bx += du_dx;
+                        by += dv_dx;
                     }
                 }
             }
         }
+        for (dst, &a) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(alpha_buf.iter()) {
+            dst[3] = a;
+        }
         rgba
     }
-}
-
-/// Clamped bilinear sample of a `w` by `h` grid at pixel coordinates `(fx, fy)`.
-fn sample_bilinear(w: usize, h: usize, fx: f64, fy: f64, at: impl Fn(usize, usize) -> f64) -> f64 {
-    let (x0, y0) = (fx.floor(), fy.floor());
-    let (tx, ty) = (fx - x0, fy - y0);
-    let clamped = |x: f64, y: f64| {
-        at(
-            (x as i64).clamp(0, w as i64 - 1) as usize,
-            (y as i64).clamp(0, h as i64 - 1) as usize,
-        )
-    };
-    let top = clamped(x0, y0) * (1.0 - tx) + clamped(x0 + 1.0, y0) * tx;
-    let bottom = clamped(x0, y0 + 1.0) * (1.0 - tx) + clamped(x0 + 1.0, y0 + 1.0) * tx;
-    top * (1.0 - ty) + bottom * ty
 }
 
 /// The map's picture shown through the mask: the `cw` by `ch` top left corner of a `pw` by `ph` RGBA picture (the part
@@ -121,25 +136,41 @@ fn sample_bilinear(w: usize, h: usize, fx: f64, fy: f64, at: impl Fn(usize, usiz
 /// as the one mask clip.
 pub fn compose(mask: &[u8], picture: &[u8], pw: usize, ph: usize, cw: usize, ch: usize) -> Vec<u8> {
     let mut out = vec![0u8; cw * ch * 4];
-    if pw == 0 || ph == 0 || picture.len() < pw * ph * 4 || mask.len() < MASK * MASK * 4 {
+    if pw == 0 || ph == 0 || cw == 0 || ch == 0 || picture.len() < pw * ph * 4 || mask.len() < MASK * MASK * 4 {
         return out;
     }
-    let alpha = |x: f64, y: f64| {
-        sample_bilinear(
-            MASK,
-            MASK,
-            x * MASK as f64 / cw as f64 - 0.5,
-            y * MASK as f64 / ch as f64 - 0.5,
-            |mx, my| f64::from(mask[(my * MASK + mx) * 4 + 3]),
-        )
-    };
+    let scale_x = MASK as f64 / cw as f64;
+    let scale_y = MASK as f64 / ch as f64;
+    let mask_max = (MASK - 1) as i64;
+    let x_lut: Vec<(usize, usize, usize, f64)> = (0..cw)
+        .map(|x| {
+            let fx = (x as f64 + 0.5) * scale_x - 0.5;
+            let x0_f = fx.floor();
+            let tx = fx - x0_f;
+            let mx0 = (x0_f as i64).clamp(0, mask_max) as usize * 4 + 3;
+            let mx1 = (x0_f as i64 + 1).clamp(0, mask_max) as usize * 4 + 3;
+            (x.min(pw - 1) * 4, mx0, mx1, tx)
+        })
+        .collect();
     for y in 0..ch {
-        for x in 0..cw {
-            let from = (y.min(ph - 1) * pw + x.min(pw - 1)) * 4;
-            let to = (y * cw + x) * 4;
-            out[to..to + 3].copy_from_slice(&picture[from..from + 3]);
-            let a = f64::from(picture[from + 3]) * alpha(x as f64 + 0.5, y as f64 + 0.5) / 255.0;
-            out[to + 3] = a.round() as u8;
+        let fy = (y as f64 + 0.5) * scale_y - 0.5;
+        let y0_f = fy.floor();
+        let ty = fy - y0_f;
+        let my0 = (y0_f as i64).clamp(0, mask_max) as usize * MASK * 4;
+        let my1 = (y0_f as i64 + 1).clamp(0, mask_max) as usize * MASK * 4;
+        let mask_row0 = &mask[my0..my0 + MASK * 4];
+        let mask_row1 = &mask[my1..my1 + MASK * 4];
+        let src_row = &picture[y.min(ph - 1) * pw * 4..];
+        let dst_row = &mut out[y * cw * 4..(y + 1) * cw * 4];
+        let one_minus_ty = 1.0 - ty;
+        for (dst_px, &(src_off, mx0, mx1, tx)) in dst_row.as_chunks_mut::<4>().0.iter_mut().zip(x_lut.iter()) {
+            dst_px[..3].copy_from_slice(&src_row[src_off..src_off + 3]);
+            let one_minus_tx = 1.0 - tx;
+            let top = f64::from(mask_row0[mx0]) * one_minus_tx + f64::from(mask_row0[mx1]) * tx;
+            let bottom = f64::from(mask_row1[mx0]) * one_minus_tx + f64::from(mask_row1[mx1]) * tx;
+            let mask_alpha = top * one_minus_ty + bottom * ty;
+            let a = f64::from(src_row[src_off + 3]) * mask_alpha / 255.0;
+            dst_px[3] = a.round() as u8;
         }
     }
     out
