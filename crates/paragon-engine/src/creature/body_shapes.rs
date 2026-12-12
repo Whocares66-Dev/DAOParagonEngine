@@ -94,36 +94,78 @@ pub(crate) fn body_shapes(
     Some(by_node.into_values().flatten().collect())
 }
 
+/// A creature's posed `.phy` body shape in world space (mask 2): a capsule, a sphere (represented as a zero-length
+/// capsule), or an oriented box (used by bears, bereskarns, nugs, and cats).
+#[derive(Clone, Copy, Debug)]
+pub enum PosedBodyShape {
+    Capsule {
+        a: Vec3,
+        b: Vec3,
+        radius: f32,
+    },
+    Box {
+        center: Vec3,
+        rotation: Quat,
+        half_extents: Vec3,
+    },
+}
+
+impl PosedBodyShape {
+    /// Analytic first surface-entry distance (in metres, in `0.0..=reach`) of a ray `(origin, direction)` against this
+    /// posed body shape.
+    #[inline]
+    pub fn ray_hit(self, origin: Vec3, direction: Vec3, reach: f32) -> Option<f32> {
+        match self {
+            Self::Capsule { a, b, radius } => ray_capsule(origin, direction, reach, a, b, radius),
+            Self::Box {
+                center,
+                rotation,
+                half_extents,
+            } => ray_box(origin, direction, reach, center, rotation, half_extents),
+        }
+    }
+}
+
 impl BodyShapes {
-    /// Zero-allocation iterator over the creature's body capsules in world space (mask 2, following their bones:
-    /// kinematic actors of `MMHNodeCollisionObjType` 1, DAOLib dev/GUI.md "Creatures in the cursor's mask"): each a
-    /// segment between its hemispheres' centres in the world's space, with its radius. A sphere is a segment of no
-    /// length; a box is not met.
-    pub fn capsules_iter<'a>(
+    /// Zero-allocation iterator over the creature's posed body shapes in world space (mask 2, following their bones:
+    /// kinematic actors of `MMHNodeCollisionObjType` 1, DAOLib dev/GUI.md "Creatures in the cursor's mask"): capsules,
+    /// spheres (zero-length capsules), and oriented boxes (bears, bereskarns, nugs, cats).
+    pub fn shapes_iter<'a>(
         &'a self,
         globals: &'a Query<&GlobalTransform>,
-    ) -> impl Iterator<Item = (Vec3, Vec3, f32)> + 'a {
+    ) -> impl Iterator<Item = PosedBodyShape> + 'a {
         self.0.iter().filter_map(|(node, local, shape)| {
             let at = globals.get(*node).ok()?.affine() * *local;
-            let radius = shape.radius * at.matrix3.y_axis.length();
             match shape.kind {
-                ShapeKind::Capsule => Some((
-                    at.transform_point3(Vec3::new(0.0, -shape.height * 0.5, 0.0)),
-                    at.transform_point3(Vec3::new(0.0, shape.height * 0.5, 0.0)),
-                    radius,
-                )),
-                ShapeKind::Sphere => {
-                    let c = Vec3::from(at.translation);
-                    Some((c, c, radius))
+                ShapeKind::Capsule => {
+                    let radius = shape.radius * at.matrix3.y_axis.length();
+                    Some(PosedBodyShape::Capsule {
+                        a: at.transform_point3(Vec3::new(0.0, -shape.height * 0.5, 0.0)),
+                        b: at.transform_point3(Vec3::new(0.0, shape.height * 0.5, 0.0)),
+                        radius,
+                    })
                 }
-                _ => None,
+                ShapeKind::Sphere => {
+                    let radius = shape.radius * at.matrix3.y_axis.length();
+                    let c = Vec3::from(at.translation);
+                    Some(PosedBodyShape::Capsule { a: c, b: c, radius })
+                }
+                ShapeKind::Box => {
+                    let (scale, rotation, center) = at.to_scale_rotation_translation();
+                    let half_extents = Vec3::from_array(shape.dimensions) * scale.abs();
+                    (half_extents.is_finite()
+                        && half_extents.min_element() > 0.0
+                        && rotation.is_finite()
+                        && center.is_finite())
+                    .then_some(PosedBodyShape::Box {
+                        center,
+                        rotation,
+                        half_extents,
+                    })
+                }
+                ShapeKind::Other => None,
             }
         })
-    }
-
-    /// Collects [`Self::capsules_iter`] into a `Vec`.
-    pub fn capsules(&self, globals: &Query<&GlobalTransform>) -> Vec<(Vec3, Vec3, f32)> {
-        self.capsules_iter(globals).collect()
     }
 }
 
@@ -240,6 +282,65 @@ pub(crate) fn ray_capsule(origin: Vec3, direction: Vec3, reach: f32, a: Vec3, b:
     best
 }
 
+/// Analytic first surface-entry distance (in metres, in `0.0..=reach`) of a ray `(origin, direction)` against an
+/// oriented box `(center, rotation, half_extents)`. `direction` need not be unit length. Returns `Some(0.0)` when
+/// `origin` starts inside or on the box, and `None` for non-finite inputs or non-positive extents.
+pub(crate) fn ray_box(
+    origin: Vec3,
+    direction: Vec3,
+    reach: f32,
+    center: Vec3,
+    rotation: Quat,
+    half_extents: Vec3,
+) -> Option<f32> {
+    if !origin.is_finite()
+        || !direction.is_finite()
+        || !reach.is_finite()
+        || !center.is_finite()
+        || !rotation.is_finite()
+        || !half_extents.is_finite()
+        || reach < 0.0
+        || half_extents.min_element() <= 0.0
+    {
+        return None;
+    }
+    let inv_rot = rotation.inverse();
+    let local_o = inv_rot * (origin - center);
+    if local_o.abs().cmple(half_extents).all() {
+        return Some(0.0);
+    }
+    let dir_len_sq = direction.length_squared();
+    if reach <= 0.0 || dir_len_sq <= 1e-12 {
+        return None;
+    }
+    let local_d = inv_rot * (direction / dir_len_sq.sqrt());
+    let mut tmin = 0.0_f32;
+    let mut tmax = reach;
+    for axis in 0..3 {
+        let o = local_o[axis];
+        let dir = local_d[axis];
+        let h = half_extents[axis];
+        if dir.abs() <= 1e-12 {
+            if o < -h || o > h {
+                return None;
+            }
+        } else {
+            let inv_d = 1.0 / dir;
+            let mut t1 = (-h - o) * inv_d;
+            let mut t2 = (h - o) * inv_d;
+            if t1 > t2 {
+                std::mem::swap(&mut t1, &mut t2);
+            }
+            tmin = tmin.max(t1);
+            tmax = tmax.min(t2);
+            if tmin > tmax {
+                return None;
+            }
+        }
+    }
+    Some(tmin)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,5 +398,35 @@ mod tests {
         assert!(ray_capsule(Vec3::splat(f32::NAN), Vec3::X, 10.0, Vec3::ZERO, Vec3::Y, 0.4).is_none());
         assert!(ray_capsule(Vec3::ONE, Vec3::X, f32::INFINITY, Vec3::ZERO, Vec3::Y, 0.4).is_none());
         assert!(ray_capsule(Vec3::ONE, Vec3::X, 10.0, Vec3::ZERO, Vec3::Y, -0.4).is_none());
+    }
+
+    #[test]
+    fn analytic_ray_box_handles_oriented_boxes_inside_reach_and_invalid_inputs() {
+        let center = Vec3::new(2.0, 1.0, -3.0);
+        let half = Vec3::new(0.5, 0.25, 1.0);
+        let entry = ray_box(
+            Vec3::new(2.0, 1.0, 2.0),
+            Vec3::NEG_Z,
+            10.0,
+            center,
+            Quat::IDENTITY,
+            half,
+        )
+        .unwrap();
+        assert!((entry - 4.0).abs() < 1e-4, "axis-aligned front face: {entry}");
+        assert!(ray_box(Vec3::new(2.0, 1.0, 2.0), Vec3::NEG_Z, 3.9, center, Quat::IDENTITY, half).is_none());
+        assert!(ray_box(Vec3::new(2.0, 1.0, 2.0), Vec3::Z, 10.0, center, Quat::IDENTITY, half).is_none());
+        assert_eq!(
+            ray_box(center, Vec3::ZERO, 0.0, center, Quat::IDENTITY, half),
+            Some(0.0)
+        );
+
+        // 90-degree Y rotation swaps X and Z half-extents (depth along Z becomes 0.5 instead of 1.0).
+        let rot = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        let entry = ray_box(Vec3::new(2.0, 1.0, 2.0), Vec3::NEG_Z, 10.0, center, rot, half).unwrap();
+        assert!((entry - 4.5).abs() < 1e-4, "rotated box face: {entry}");
+
+        assert!(ray_box(Vec3::splat(f32::NAN), Vec3::X, 10.0, center, Quat::IDENTITY, half).is_none());
+        assert!(ray_box(Vec3::ZERO, Vec3::X, 10.0, center, Quat::IDENTITY, Vec3::ZERO).is_none());
     }
 }

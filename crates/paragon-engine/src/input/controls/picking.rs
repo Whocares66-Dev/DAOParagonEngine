@@ -3,7 +3,7 @@
 #[cfg(feature = "remote")]
 use super::LastPick;
 use super::creatures::{BodyCapsules, active_creature, creature_bodies};
-use super::{Creatures, body_hit, body_size, selection_capsule};
+use super::{Creatures, body_size, selection_capsule};
 use crate::camera::projection::Segment;
 use crate::movement::ground::{CURSOR_HITS, Ground};
 use bevy::prelude::*;
@@ -96,7 +96,7 @@ impl PickScene<'_, '_> {
         self.near_fade.as_ref().is_some_and(|n| n.is_faded_object(creature))
     }
 
-    fn body_capsules(&self, creature: Entity) -> impl Iterator<Item = (Vec3, Vec3, f32)> + '_ {
+    fn body_shapes(&self, creature: Entity) -> impl Iterator<Item = crate::creature::body_shapes::PosedBodyShape> + '_ {
         self.bodies.of(creature)
     }
 
@@ -176,13 +176,26 @@ pub(super) fn cursor_pick(
                 continue;
             };
             let (ps, height) = body_size(install, w.creature(c.id), model);
-            let selection =
-                (!w.creature_dead(c.id)).then(|| ("selection", selection_capsule(at.translation(), ps, height)));
-            let bodies = scene.body_capsules(entity).map(|b| ("bone", b));
-            for (what, (a, b, r)) in selection.into_iter().chain(bodies) {
-                if let Some(t) = body_hit(ray, a, b, r) {
+            let selection = (!w.creature_dead(c.id)).then(|| {
+                let (a, b, radius) = selection_capsule(at.translation(), ps, height);
+                (
+                    "selection",
+                    crate::creature::body_shapes::PosedBodyShape::Capsule { a, b, radius },
+                )
+            });
+            let bodies = scene.body_shapes(entity).map(|b| ("bone", b));
+            for (what, shape) in selection.into_iter().chain(bodies) {
+                if let Some(t) = shape.ray_hit(ray.origin, *ray.direction, f32::MAX) {
+                    let desc = match shape {
+                        crate::creature::body_shapes::PosedBodyShape::Capsule { radius, .. } => {
+                            format!("capsule r {radius:.2}")
+                        }
+                        crate::creature::body_shapes::PosedBodyShape::Box { half_extents, .. } => {
+                            format!("box {:.2}x{:.2}x{:.2}", half_extents.x, half_extents.y, half_extents.z)
+                        }
+                    };
                     trace.push(format!(
-                        "{t:.2} m {what} capsule of {} r {r:.2} (PS {ps:.2} H {height:.2}, shown {})",
+                        "{t:.2} m {what} {desc} of {} (PS {ps:.2} H {height:.2}, shown {})",
                         c.tag,
                         *v != Visibility::Hidden
                     ));
@@ -197,7 +210,7 @@ pub(super) fn cursor_pick(
     for (id, distance, selection) in creature_bodies(
         w,
         |c, model| body_size(install, w.creature(c.id), model),
-        |e| scene.body_capsules(e),
+        |e| scene.body_shapes(e),
         |e| scene.is_faded_object(e),
         ray,
         creatures.iter(),

@@ -492,10 +492,9 @@ fn pointer_over(
                     .get(clone)
                     .ok()
                     .and_then(|f| shapes.get(f.entity()).ok())
-                    .map(|shapes| shapes.capsules(globals))
                     .into_iter()
-                    .flatten()
-                    .filter_map(|(a, b, r)| body_hit(ray, a, b, r))
+                    .flat_map(|shapes| shapes.shapes_iter(globals))
+                    .filter_map(|shape| shape.ray_hit(ray.origin, *ray.direction, f32::MAX))
                     .min_by(f32::total_cmp);
                 if let Some(t) = body {
                     let groups = crate::creature::body_shapes::BODY_MASK;

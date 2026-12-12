@@ -1,5 +1,6 @@
 //! Creature selection and body capsules used by cursor picks and projectile sweeps.
 
+use crate::creature::body_shapes::PosedBodyShape;
 use crate::scripting::Draws;
 use bevy::prelude::*;
 use paragon_assets::GdaTables;
@@ -40,7 +41,7 @@ impl CreatureShapes<'_, '_> {
         }
         let held = Arc::get_mut(&mut cached).unwrap();
         held.creatures.clear();
-        held.capsules.clear();
+        held.shapes.clear();
         for (entity, drawn, at, visibility) in &self.creatures {
             if *visibility == Visibility::Hidden {
                 continue;
@@ -48,31 +49,31 @@ impl CreatureShapes<'_, '_> {
             let Ok(id) = self.ids.get(drawn.0) else {
                 continue;
             };
-            let start = held.capsules.len();
-            held.capsules.extend(self.bodies.of(entity));
+            let start = held.shapes.len();
+            held.shapes.extend(self.bodies.of(entity));
             held.creatures.push(HeldCreature {
                 id: id.0,
                 feet: at.translation(),
-                capsules: start..held.capsules.len(),
+                shapes: start..held.shapes.len(),
             });
         }
         HeldShapes(Arc::clone(&cached))
     }
 }
 
-/// [`CreatureShapes`] as [`CreatureShapes::held`] read them: each creature's object, place and body capsules.
+/// [`CreatureShapes`] as [`CreatureShapes::held`] read them: each creature's object, place and body shapes.
 pub struct HeldShapes(Arc<ShapeBuffers>);
 
 #[derive(Default)]
 struct ShapeBuffers {
     creatures: Vec<HeldCreature>,
-    capsules: Vec<(Vec3, Vec3, f32)>,
+    shapes: Vec<PosedBodyShape>,
 }
 
 struct HeldCreature {
     id: u32,
     feet: Vec3,
-    capsules: Range<usize>,
+    shapes: Range<usize>,
 }
 
 /// Conservative bounding-sphere radius (m) around a creature's torso (`feet + Vec3::Y`) used to reject rays that pass
@@ -102,7 +103,7 @@ impl HeldShapes {
             return Vec::new();
         }
         let direction = (end - origin) / reach;
-        let meets = |(a, b, radius)| capsule_hit(origin, direction, reach, a, b, radius);
+        let meets = |shape: PosedBodyShape| shape.ray_hit(origin, direction, reach);
         let mut found: Vec<(f32, u32)> = self
             .0
             .creatures
@@ -125,10 +126,11 @@ impl HeldShapes {
                 // The selection actor is posed by `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE).
                 let selection = (selection_mask && !w.creature_dead(id)).then(|| {
                     let (ps, height) = body_size(install, w.creature(id), model);
-                    selection_capsule(creature.feet, ps, height)
+                    let (a, b, radius) = selection_capsule(creature.feet, ps, height);
+                    PosedBodyShape::Capsule { a, b, radius }
                 });
                 let bodies = if body_mask {
-                    &self.0.capsules[creature.capsules.start..creature.capsules.end]
+                    &self.0.shapes[creature.shapes.start..creature.shapes.end]
                 } else {
                     &[]
                 };
@@ -145,7 +147,7 @@ impl HeldShapes {
     }
 }
 
-/// A creature's body capsules in the world's space (creature/body_shapes.rs `BodyShapes`), none until its figure has
+/// A creature's body shapes in the world's space (creature/body_shapes.rs `BodyShapes`), none until its figure has
 /// them.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct BodyCapsules<'w, 's> {
@@ -155,13 +157,13 @@ pub(super) struct BodyCapsules<'w, 's> {
 }
 
 impl BodyCapsules<'_, '_> {
-    pub(super) fn of(&self, creature: Entity) -> impl Iterator<Item = (Vec3, Vec3, f32)> + '_ {
+    pub(super) fn of(&self, creature: Entity) -> impl Iterator<Item = PosedBodyShape> + '_ {
         self.figures
             .get(creature)
             .ok()
             .and_then(|f| self.shapes.get(f.entity()).ok())
             .into_iter()
-            .flat_map(|s| s.capsules_iter(&self.globals))
+            .flat_map(|s| s.shapes_iter(&self.globals))
     }
 }
 
@@ -230,10 +232,10 @@ pub(crate) fn selection_capsule(feet: Vec3, ps: f32, h: f32) -> (Vec3, Vec3, f32
 
 /// The creatures' shapes the ray meets, each with the creature's id, how far along the ray, and whether it is the
 /// selection actor's: each creature's selection capsule (the living's only, [`selection_capsule`]; the selection group,
-/// whose hit the pick keeps as a fallback, 0x0070ECC7) and the nearest of its body capsules (its model's `.phy` bone
-/// shapes under the cursor's mask bit 2, for the living and the dead alike, `body`; a hit that ends the walk); active
-/// and drawn creatures only.
-pub(super) fn creature_bodies<'a, B: IntoIterator<Item = (Vec3, Vec3, f32)>>(
+/// whose hit the pick keeps as a fallback, 0x0070ECC7) and the nearest of its body shapes (its model's `.phy` bone
+/// capsules, spheres, and oriented boxes under the cursor's mask bit 2, for the living and the dead alike, `body`; a
+/// hit that ends the walk); active and drawn creatures only.
+pub(super) fn creature_bodies<'a, B: IntoIterator<Item = PosedBodyShape>>(
     w: &'a paragon_core::world::World,
     size: impl Fn(
         &paragon_core::world::state::object::Object,
@@ -264,11 +266,12 @@ pub(super) fn creature_bodies<'a, B: IntoIterator<Item = (Vec3, Vec3, f32)>>(
                 .ecs()
                 .get::<paragon_core::world::state::object::model_state::ModelState>(drawn.0)?;
             let id = c.id;
-            let met = |(a, b, r): (Vec3, Vec3, f32)| body_hit(ray, a, b, r);
+            let met = |shape: PosedBodyShape| shape.ray_hit(ray.origin, *ray.direction, f32::MAX);
             let selection = (!w.creature_dead(id))
                 .then(|| {
                     let (ps, height) = size(c, model);
-                    selection_capsule(at.translation(), ps, height)
+                    let (a, b, radius) = selection_capsule(at.translation(), ps, height);
+                    PosedBodyShape::Capsule { a, b, radius }
                 })
                 .and_then(met)
                 .map(|t| (id, t, true));
@@ -441,8 +444,8 @@ mod tests {
     }
 
     /// A creature `friend` at the origin, drawn and shown, met by a ray through it at the height of 1 with the body
-    /// capsules given: the friend and what met it.
-    fn friend_met(bodies: Vec<(Vec3, Vec3, f32)>) -> (u32, Vec<(u32, f32, bool)>) {
+    /// shapes given: the friend and what met it.
+    fn friend_met(bodies: Vec<PosedBodyShape>) -> (u32, Vec<(u32, f32, bool)>) {
         let (mut w, _, area) = with_hero();
         let friend = w.add(ObjectType::Creature, "friend", "friend", area, Vec3::ZERO.core());
         let (object, place, visible) = (
@@ -483,7 +486,11 @@ mod tests {
     /// by the record's groups, 0x0070ECC7).
     #[test]
     fn create_coarse_selection_actor_0x006a1730_a_creature_has_one_selection_actor() {
-        let body = (Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 1.5, 0.0), 0.2);
+        let body = PosedBodyShape::Capsule {
+            a: Vec3::new(0.0, 0.5, 0.0),
+            b: Vec3::new(0.0, 1.5, 0.0),
+            radius: 0.2,
+        };
         let (friend, met) = friend_met(vec![body, body]);
         assert_eq!(met.len(), 2);
         assert_eq!((met[0].0, met[0].2), (friend, true));
@@ -491,6 +498,47 @@ mod tests {
         // The selection capsule (radius 0.4) is met before the body (0.2).
         assert!((met[0].1 - 9.6).abs() < 1e-3);
         assert!((met[1].1 - 9.8).abs() < 1e-3);
+    }
+
+    /// A dead creature whose `.phy` uses only `ShapeKind::Box` body shapes (bears, bereskarns, nugs, cats) has no
+    /// selection capsule once dead and must still be picked by its oriented box body shapes so its corpse can be looted.
+    #[test]
+    fn dead_box_body_creature_is_still_picked_by_its_box_shapes() {
+        let (mut w, _, area) = with_hero();
+        let bereskarn = w.add(ObjectType::Creature, "bereskarn", "bereskarn", area, Vec3::ZERO.core());
+        paragon_core::world::objects::script_commands::set_health(
+            &mut paragon_core::scripting::delivery::functions(&mut w).game,
+            bereskarn,
+            0,
+        );
+        assert!(w.creature_dead(bereskarn));
+        let (object, place, visible) = (
+            drawing(&w, bereskarn),
+            GlobalTransform::from(Transform::IDENTITY),
+            Visibility::Inherited,
+        );
+        let torso_box = PosedBodyShape::Box {
+            center: Vec3::new(0.0, 0.4, 0.0),
+            rotation: Quat::IDENTITY,
+            half_extents: Vec3::new(0.8, 0.4, 0.6),
+        };
+        let ray = Ray3d::new(Vec3::new(0.0, 5.0, 0.0), Dir3::NEG_Y);
+        let met: Vec<_> = creature_bodies(
+            &w,
+            |_, _| (0.9, 1.5),
+            |_| std::iter::once(torso_box),
+            |_| false,
+            ray,
+            std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
+        )
+        .collect();
+        assert_eq!(met.len(), 1);
+        assert_eq!((met[0].0, met[0].2), (bereskarn, false));
+        assert!(
+            (met[0].1 - 4.2).abs() < 1e-4,
+            "top face of torso box at y=0.8: {}",
+            met[0].1
+        );
     }
 
     /// Once made it is posed by UpdateCoarseSelectionActor (0x006A6FF0 at 0x006A19C3), not left where MakeCapsuleBody
