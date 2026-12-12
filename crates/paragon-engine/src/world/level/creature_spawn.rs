@@ -93,8 +93,35 @@ pub(super) fn spawn_creature(
     lighting: &ObjectLighting,
     animated_by: Option<Entity>,
 ) -> Creature {
+    spawn_creature_with(
+        loader,
+        commands,
+        bindposes,
+        parent,
+        file,
+        look,
+        lighting,
+        animated_by,
+        false,
+    )
+}
+
+pub(super) fn spawn_creature_with(
+    loader: &mut Loader,
+    commands: &mut Commands,
+    bindposes: &mut Assets<SkinnedMeshInverseBindposes>,
+    parent: Entity,
+    file: &str,
+    look: Option<&paragon_assets::Look>,
+    lighting: &ObjectLighting,
+    animated_by: Option<Entity>,
+    skip_vfx_meshes: bool,
+) -> Creature {
     let _phase = paragon_assets::profile::phase("spawn_creature (self)");
-    let mut assembly = Assembly::default();
+    let mut assembly = Assembly {
+        skip_vfx_meshes,
+        ..Assembly::default()
+    };
     let Appearance {
         models,
         appearance,

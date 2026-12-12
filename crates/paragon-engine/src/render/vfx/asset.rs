@@ -94,6 +94,8 @@ pub struct EffectLibrary {
     pub(crate) images: HashMap<String, Option<Handle<Image>>>,
     /// The model effects, by model in lower case.
     models: HashMap<String, Option<Arc<EffectAsset>>>,
+    /// Cutscene model effects, by `(model in lower case, crust)`.
+    cutscene_models: HashMap<(String, bool), Option<Arc<EffectAsset>>>,
     /// The rows read, by ID.
     rows: HashMap<i64, Option<EffectRow>>,
     /// The rows' effects by row, model slot and tint.
@@ -112,6 +114,7 @@ impl EffectLibrary {
         self.trail_distortions.clear();
         self.images.clear();
         self.models.clear();
+        self.cutscene_models.clear();
         self.sized.clear();
     }
 
@@ -234,6 +237,47 @@ impl EffectLibrary {
             })
             .map(Arc::new);
         self.models.insert(key.into_owned(), made.clone());
+        made
+    }
+
+    /// A cutscene actor's bare model (`.mmh`) loaded for VFX/light playback (`nemt` emitters, `nplt` lights,
+    /// VFX meshes, remote material). Unlike [`Self::model_effect`], no `.anb` phase tree is loaded because a
+    /// cutscene drives animations explicitly via `PlayAnimation` tracks; `crust` marks actors with `crust_target`.
+    pub(crate) fn cutscene_effect(
+        &mut self,
+        install: &paragon_assets::Index,
+        definitions: &paragon_assets::Materials,
+        assets: &mut VfxAssets,
+        model: &str,
+        crust: bool,
+    ) -> Option<Arc<EffectAsset>> {
+        let key = ascii_lowercase(model.trim()).into_owned();
+        if let Some(found) = self.cutscene_models.get(&(key.clone(), crust)) {
+            return found.clone();
+        }
+        let row = EffectRow {
+            label: key.clone(),
+            kind: "D".into(),
+            crust,
+            ..EffectRow::default()
+        };
+        let made = self.build(install, definitions, assets, row, &key, None);
+        if let Err(e) = &made {
+            warn!("cutscene effect {key}: {e}");
+        }
+        let made = made
+            .ok()
+            .filter(|asset| {
+                asset
+                    .effect
+                    .items
+                    .iter()
+                    .any(|i| i.emitter.is_some() || i.light.is_some())
+                    || !asset.meshes.is_empty()
+                    || asset.effect.remote_material.is_some()
+            })
+            .map(Arc::new);
+        self.cutscene_models.insert((key, crust), made.clone());
         made
     }
 
@@ -367,7 +411,7 @@ fn ascii_lowercase(name: &str) -> Cow<'_, str> {
 
 /// A phase's clip, its channels bound by the exports they name (a channel naming none is
 /// ignored, as the engine ignores it), and its events (`<clip>.evt` beside it).
-fn phase_clip(install: &paragon_assets::Index, effect: &Effect, file: &str) -> Result<PhaseClip, String> {
+pub(crate) fn phase_clip(install: &paragon_assets::Index, effect: &Effect, file: &str) -> Result<PhaseClip, String> {
     let clip = install
         .read(file)
         .and_then(|b| paragon_assets::Clip::parse(&b))

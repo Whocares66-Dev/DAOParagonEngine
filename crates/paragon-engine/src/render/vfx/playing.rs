@@ -10,7 +10,7 @@ mod placement;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use channels::{VfxMeshNode, advance_effects};
+pub(crate) use channels::{CutsceneClipSample, CutsceneVfxDrive, VfxMeshNode, advance_effects};
 pub(crate) use lifetime::{Leaving, clip_of_phase, fitted_duration, kept_life_of, life_of, object_delta, stop};
 #[cfg(any(feature = "gui", test))]
 pub(crate) use lifetime::{advance_phase, start_held_effect};
@@ -19,10 +19,11 @@ pub(crate) use placement::{end, follow_owners, node_of, spawn_visual};
 use crate::render::vfx::asset::EffectAsset;
 use crate::render::vfx::emitter::EmitterSim;
 use crate::render::vfx::start::BoundShape;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use channels::ChannelBindings;
 use paragon_core::rendering::lights::effect::LightSim;
-use paragon_core::rendering::visual_effect::phases::EffectLife;
+use paragon_core::rendering::visual_effect::{clip::PhaseClip, phases::EffectLife};
 use std::sync::Arc;
 
 /// An entity an effect owns: its nodes, its root, the entities drawing its emitters and the anchor of one at a
@@ -117,6 +118,12 @@ pub struct VisualEffect {
     /// (RemoteMaterialTintColor, FresnelFalloff and Alpha are bound live to the remote material's own fields:
     /// lib-agent-2's reading, 0x0055D9A0, 0x00542A50).
     pub(crate) remote: Option<paragon_assets::RemoteMaterial>,
+    /// The cutscene actor entity owning this effect's lifecycle, visibility, `CutLight`, and [`CutsceneVfxDrive`]
+    /// when spawned for a cutscene actor (`CutsceneEffect`). Equals `owner` for standalone cutscene models; for
+    /// crust cutscene actors `owner` is the crust target while `cutscene_actor` is the crust actor itself.
+    pub(crate) cutscene_actor: Option<Entity>,
+    /// Cutscene `PlayAnimation` clips parsed and bound against `self.asset.effect`, keyed by `.ani` filename.
+    pub(crate) cutscene_clips: HashMap<String, Option<Arc<PhaseClip>>>,
 }
 
 impl VisualEffect {
@@ -158,6 +165,8 @@ impl VisualEffect {
             followed: Vec::new(),
             anchor: None,
             remote,
+            cutscene_actor: None,
+            cutscene_clips: HashMap::default(),
         }
     }
 }

@@ -158,15 +158,19 @@ pub(in crate::world::level) fn spawn(
                 None
             };
             // The engine's .rml loop has no filter on the model's kind (0x005CEA80): any placed model whose
-            // hierarchy has emitters plays them (vfx.rs skips the rest). Not ported: the loop's second list, the
-            // .rml's EnvScatterInstanceList (3365, read by World::ReadScatterObject 0x00A288E0 after the 3050 models),
-            // which is empty in all 3,526 shipped .rml (dev/exe_ledger.csv, 0x00A288E0).
-            commands.entity(placed_entity).insert(crate::render::vfx::RoomEffect {
-                model: model_file.clone(),
-                scale: placed.scale,
-                params: std::mem::take(&mut placed.user_params),
-                cut_away: cut_away_override.unwrap_or(false),
-            });
+            // hierarchy has emitters plays them. Checking `has_emitters()` on the already-parsed model avoids
+            // stamping `RoomEffect` onto static room geometry and re-parsing those `.mmh` files in `EffectLibrary`.
+            // Not ported: the loop's second list, the .rml's EnvScatterInstanceList (3365, read by
+            // World::ReadScatterObject 0x00A288E0 after the 3050 models), which is empty in all 3,526 shipped .rml
+            // (dev/exe_ledger.csv, 0x00A288E0).
+            if model.source.has_emitters() {
+                commands.entity(placed_entity).insert(crate::render::vfx::RoomEffect {
+                    model: model_file.clone(),
+                    scale: placed.scale,
+                    params: std::mem::take(&mut placed.user_params),
+                    cut_away: cut_away_override.unwrap_or(false),
+                });
+            }
             // The placed model's Object is flagged 0x10000 by any prop-class mesh (`ObjectLighting::owner_prop`).
             let owner_prop = model.owner_prop(loader);
             // Its default animation: its nodes are driven by a player on the placed model's entity.

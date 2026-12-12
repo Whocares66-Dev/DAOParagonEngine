@@ -350,6 +350,9 @@ mod tests {
         // A paperdoll's cloned figure (ui/paperdoll/view.rs): holds the source figure entity so it rebuilds whenever
         // the source creature's figure is replaced (e.g. companion equipment change).
         ("ClonedFrom", Home::Own),
+        // A cutscene actor's pending VFX/light spawn (render/vfx/start/scene.rs): consumed by `start_effects` once
+        // its optional crust target figure is drawn, and despawned with the cutscene actor on release.
+        ("CutsceneEffect", Home::Own),
     ];
 
     /// The words of a struct's fields, comments left out.

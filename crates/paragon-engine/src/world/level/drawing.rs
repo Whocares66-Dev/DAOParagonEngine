@@ -6,7 +6,7 @@ use crate::render::material::{
     static_mesh::{DaoStatic, SceneLights, StaticInstances},
 };
 use crate::render::render_path::AreaLook;
-use crate::world::level::creature_spawn::{Creature, DrawnAs, spawn_creature};
+use crate::world::level::creature_spawn::{Creature, DrawnAs};
 use crate::world::level::lights::{LevelLamp, LevelLights, LevelProbe, ObjectLighting};
 use crate::world::level::loader::{AreaRenderCache, Loader};
 use crate::world::level::model_tree::{Assembly, spawn_model_tree};
@@ -165,13 +165,24 @@ impl Drawing<'_, '_, '_, '_> {
         transform: Transform,
         look: Option<&paragon_assets::Look>,
     ) -> (Entity, Creature) {
+        self.draw_figure_with(entity, template, transform, look, false)
+    }
+
+    pub(super) fn draw_figure_with(
+        &mut self,
+        entity: Entity,
+        template: &str,
+        transform: Transform,
+        look: Option<&paragon_assets::Look>,
+        skip_vfx_meshes: bool,
+    ) -> (Entity, Creature) {
         let entity = self.place_into(entity, format!("creature {template}"), transform);
         let at = transform.translation;
         let lighting = match self.lights {
             Some(lights) => lights.for_figure(at + Vec3::Z, self.ambient, self.fills_from),
             None => self.lighting_at(at),
         };
-        let built = spawn_creature(
+        let built = super::creature_spawn::spawn_creature_with(
             self.loader,
             self.commands,
             self.bindposes,
@@ -180,6 +191,7 @@ impl Drawing<'_, '_, '_, '_> {
             look,
             &lighting,
             Some(entity),
+            skip_vfx_meshes,
         );
         self.commands
             .entity(entity)

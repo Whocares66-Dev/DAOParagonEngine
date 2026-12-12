@@ -47,6 +47,17 @@ pub(super) fn spawn_meshes(
             continue;
         }
         let Some(mesh) = &node.mesh else { continue };
+        if assembly.skip_vfx_meshes
+            && (mesh.is_vfx_mesh || {
+                let lower = mesh.material.to_ascii_lowercase();
+                let key = lower.strip_suffix(".mao").unwrap_or(&lower);
+                loader
+                    .object(key)
+                    .is_some_and(|o| o.definition == "vfx.mat" && o.pixel_shader == "vfxchunky0.psh")
+            })
+        {
+            continue;
+        }
         let Some((mut handle, _, _)) = loader.chunk_retained(&model.mesh_file, &mesh.chunk, false) else {
             continue;
         };

@@ -110,3 +110,79 @@ fn a_cut_silences_the_party_but_its_own_actors() {
         "the cut's own actor emits"
     );
 }
+
+/// Hiding a cutscene effect actor (`ChangeVisibility` -> `InheritedVisibility::HIDDEN`) stops emitter simulation and
+/// hides its sprite mesh, splat mesh, and mesh-particle entities.
+#[test]
+fn hidden_cutscene_effect_hides_emitter_meshes_and_skips_emission() {
+    use crate::render::dynamic_mesh::VertexWrites;
+    use crate::render::material::effects::DaoVfxMesh;
+    use crate::render::vfx::emitter::PlaceTeleport;
+    use crate::render::vfx::emitter::fill::QuadBudget;
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut world = World::new();
+    world.init_resource::<QuadBudget>();
+    world.init_resource::<VertexWrites>();
+    world.init_resource::<Assets<DaoVfxMesh>>();
+    world.init_resource::<Assets<Mesh>>();
+    world.init_resource::<Lcg>();
+    world.init_resource::<Time<Real>>();
+    world.init_resource::<crate::camera::cutoff::RoofFade>();
+    world.init_resource::<Messages<PlaceTeleport>>();
+    world.spawn((LevelRoot, GlobalTransform::IDENTITY));
+    world.spawn((PathCamera, GlobalTransform::IDENTITY));
+
+    let actor = world.spawn(InheritedVisibility::HIDDEN).id();
+    let root = world
+        .spawn((GlobalTransform::IDENTITY, InheritedVisibility::VISIBLE))
+        .id();
+    let mesh_entity = world.spawn(Visibility::Visible).id();
+    let splat_entity = world.spawn(Visibility::Visible).id();
+    let chunky_entity = world.spawn(Visibility::Visible).id();
+
+    let emitter = Emitter {
+        birth_rate: 50.0,
+        life: 1.0,
+        ..Emitter::default()
+    };
+    let asset = crate::render::vfx::asset::EffectAsset {
+        emitters: vec![Some(emitter.clone())],
+        effect: paragon_assets::Effect {
+            items: vec![paragon_assets::EffectItem {
+                emitter: Some(paragon_assets::Emitter::default()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut sim = EmitterSim::bare(0, &emitter);
+    sim.mesh_entity = mesh_entity;
+    sim.splat_mesh = Some((splat_entity, Handle::default()));
+    sim.chunky.push((chunky_entity, Handle::default()));
+    let life = crate::render::vfx::playing::life_of(&asset, false);
+    let effect_entity = world
+        .spawn(VisualEffect {
+            nodes: vec![root],
+            emitters: vec![sim],
+            step: 0.1,
+            cutscene_actor: Some(actor),
+            ..VisualEffect::new(std::sync::Arc::new(asset), life, root, root)
+        })
+        .id();
+
+    world
+        .run_system_once_with(simulate_emitters, EntityHashSet::default())
+        .expect("simulate_emitters runs");
+
+    assert_eq!(*world.get::<Visibility>(mesh_entity).unwrap(), Visibility::Hidden);
+    assert_eq!(*world.get::<Visibility>(splat_entity).unwrap(), Visibility::Hidden);
+    assert_eq!(*world.get::<Visibility>(chunky_entity).unwrap(), Visibility::Hidden);
+    assert!(
+        world.get::<VisualEffect>(effect_entity).unwrap().emitters[0]
+            .sim
+            .particles()
+            .is_empty()
+    );
+}

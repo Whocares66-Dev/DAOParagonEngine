@@ -28,6 +28,9 @@ pub(in super::super) fn bind(
     drawn: &HashMap<u32, (Entity, Transform)>,
     mut participants: Option<&mut Participants>,
 ) {
+    // Crust actors (`Actor::Bind` 0x007E38C0..0x007E38F7) reference another actor by id, which may appear later in
+    // `bind_order`, so resolve their parent entities once all other actors have been bound.
+    let mut pending_crusts: Vec<(usize, String, f32, u32)> = Vec::new();
     // In the list's order as state 1 binds (0x007E3E20, after the moves at 0x007E3DD8): a `HENCHMAN` actor takes the
     // party's next member in that order. An actor LoadCutscene mapped is not resolved (`Actor::Bind` 0x007E36B0
     // resolves only while its +0x1C0 is -1).
@@ -132,21 +135,16 @@ pub(in super::super) fn bind(
             acted.bind_pose(None);
         }
         // `Actor::Bind` (0x007E36B0, daodecomp CutscenePlayer.cpp:1220-1306) makes the model of any actor that names
-        // one, or the figure of its template, and adds it to the scene, tracks or not: one placed by a JumpToPlace
-        // alone, or standing at its origin, is drawn. The null model draws nothing.
+        // one (including effect models `fx*`, `vfx_height_fog_p`, and `base_light`), or the figure of its template,
+        // and adds it to the scene, tracks or not: one placed by a JumpToPlace alone, or standing at its origin, is
+        // drawn. The null model draws nothing.
         let null = actor.model.eq_ignore_ascii_case("tools_null");
-        // An effect's model (fxm_, fxa_: the mercury, a transition's glow) is the effects' to draw
-        // (#28), not a figure's.
-        let effect = actor
-            .model
-            .get(..2)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("fx"));
         // A pair that made the model the null one (`BindObjectToActor` 0x007E32F8) leaves nothing to draw:
         // `Actor::Bind` makes the model its name gives before it looks at the template (0x007E3862 on, core's rule).
         let Some(own) = rules::player::bind_own_model(&actor.model, &actor.creature) else {
             continue;
         };
-        if actor.master || effect || pair.null_model || null {
+        if actor.master || pair.null_model || null {
             continue;
         }
         let template = match own {
@@ -155,6 +153,17 @@ pub(in super::super) fn bind(
             rules::player::OwnModel::Model => actor.model.trim_end_matches(".mmh").to_owned(),
             rules::player::OwnModel::Figure => actor.creature.trim_end_matches(".utc").to_owned(),
         };
+        if own == rules::player::OwnModel::Model
+            && let Some(target_id) = actor.crust_target
+        {
+            pending_crusts.push((
+                i,
+                template,
+                rules::player::bind_model_scale(actor.scale).unwrap_or(1.0),
+                target_id,
+            ));
+            continue;
+        }
         // Drawn where its origin puts it until its tracks say otherwise.
         let (stage_at, stage_turn) = playing.player.stage();
         let (at, turn) = stage_pose(
@@ -176,6 +185,7 @@ pub(in super::super) fn bind(
                 level: (own == rules::player::OwnModel::Figure)
                     .then(|| paragon_core::rendering::model_node::force_model_level(actor.lod)),
                 scale: rules::player::bind_model_scale(actor.scale),
+                bare_model: own == rules::player::OwnModel::Model,
             },
             Acting,
         );
@@ -186,6 +196,40 @@ pub(in super::super) fn bind(
         });
         acted.entity = Some(entity);
         acted.figure = true;
+    }
+    // Crust actors (`Actor::Bind` 0x007E38C0..0x007E38F7): attached over their parent actor's model handle,
+    // and omitted where the cutscene has no bound actor of that id (`JZ` at 0x007E38CE).
+    for (i, template, scale, target_id) in pending_crusts {
+        let Some(target) = playing
+            .cut
+            .actors
+            .iter()
+            .position(|a| a.id == target_id)
+            .and_then(|ti| playing.actors[ti].entity)
+        else {
+            continue;
+        };
+        let entity = ids.alloc();
+        let name = format!("cutscene crust {}", playing.cut.actors[i].name);
+        queue.push(move |world: &mut World| {
+            let bundle = (
+                Name::new(name),
+                Transform::IDENTITY,
+                Visibility::default(),
+                Acting,
+                crate::render::vfx::CutsceneEffect {
+                    model: template,
+                    scale,
+                    crust_target: Some(target),
+                },
+                crate::render::vfx::CutsceneVfxDrive::default(),
+            );
+            if let Err(e) = world.spawn_at(entity, bundle) {
+                warn!("cutscene crust: {e}");
+            }
+        });
+        playing.actors[i].entity = Some(entity);
+        playing.actors[i].figure = true;
     }
     // Each actor's bind ends by telling each of its actions it is bound (`Actor::Bind`'s loop at 0x007E3A35, the
     // action's slot +0x20): a JumpToPlace that starts at or before 0 puts its actor at its place at once (core's

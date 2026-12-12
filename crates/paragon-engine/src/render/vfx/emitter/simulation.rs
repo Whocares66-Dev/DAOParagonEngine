@@ -82,7 +82,7 @@ pub(crate) fn simulate_emitters(
     mut draw: EmitterDraw,
     cameras: Query<&GlobalTransform, With<PathCamera>>,
     frusta: Query<&Frustum, With<PathCamera>>,
-    mut visibility: Query<&mut Visibility>,
+    (mut visibility, inherited): (Query<&mut Visibility>, Query<&InheritedVisibility>),
     mut random: ResMut<Lcg>,
     real: Res<Time<Real>>,
     physics: Option<Res<crate::movement::ground::PhysicsStep>>,
@@ -141,6 +141,16 @@ pub(crate) fn simulate_emitters(
         |(world_shapes, followed_shapes), (effect_entity, mut effect)| {
             let effect = &mut *effect;
             if effect.emitters.is_empty() {
+                return;
+            }
+            let shown = inherited.get(effect.root).map_or(true, |v| v.get())
+                && effect
+                    .cutscene_actor
+                    .is_none_or(|actor| inherited.get(actor).map_or(true, |v| v.get()));
+            if !shown {
+                for sim in &mut effect.emitters {
+                    sim.pending_frame = None;
+                }
                 return;
             }
             let in_level = |entity: Entity| globals.get(entity).ok().map(|g| to_level * g.affine());
@@ -259,6 +269,12 @@ pub(crate) fn simulate_emitters(
             };
             let Some((frame, reach)) = sim.pending_frame.take() else {
                 show(&mut visibility, sim.mesh_entity, false);
+                if let Some((splat_entity, _)) = sim.splat_mesh.as_ref() {
+                    show(&mut visibility, *splat_entity, false);
+                }
+                for &(chunk_entity, _) in &sim.chunky {
+                    show(&mut visibility, chunk_entity, false);
+                }
                 continue;
             };
             if let Some(aabb) = draw_splats(

@@ -25,6 +25,9 @@ pub(super) struct Acted {
     /// is an overlay (additive, or of an overlay tree: mh_o.eyelids), which the pose's share leaves
     /// out.
     pub(super) clips: HashMap<usize, Clip>,
+    /// Resolved `.ani` filenames for `PlayAnimation` actions on actors that carry a [`crate::render::vfx::CutsceneVfxDrive`],
+    /// keyed by action index, so VFX channels are driven even when the model has no Bevy `AnimationPlayer`.
+    pub(super) vfx_clips: HashMap<usize, String>,
     /// Tiny-weight rest-pose clip on `layers.base` covering bones targeted by additive clips in
     /// this cutscene, so `layers.add` never blends against `Vec3::ZERO`/`Quat::IDENTITY` when no
     /// normal/override clip keys those bones.
@@ -140,6 +143,8 @@ pub struct Figure {
     /// The scale its actor's bind gives its model (core's `cutscene::player::bind_model_scale`); none leaves it as
     /// drawn.
     pub scale: Option<f32>,
+    /// True when bound from a bare `.mmh` model name (`OwnModel::Model`) rather than a `.utc` creature template.
+    pub bare_model: bool,
 }
 
 /// An entity a cutscene drives: its transform and clips are the cut's while it plays (walk.rs leaves

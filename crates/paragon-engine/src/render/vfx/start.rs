@@ -15,7 +15,7 @@ pub(crate) use markers::{MoveMarkers, keep_move_markers, take_move_markers, upda
 pub use paperdoll::PaperEffects;
 pub(crate) use paperdoll::{PaperEffectsStarted, start_paperdoll_effects};
 pub(crate) use plan::{EffectOrders, EffectPlan, PictureEvents, PictureStart, plan_effects, take_effect_orders};
-pub use scene::{LocationAnchor, ModelEffect, PlacedEffect, RoomEffect};
+pub use scene::{CutsceneEffect, LocationAnchor, ModelEffect, PlacedEffect, RoomEffect};
 pub(crate) use scene::{spawn_location_anchor, start_effects};
 pub(crate) use spawn::spawn_effect;
 

@@ -46,6 +46,18 @@ pub struct RoomEffect {
     pub cut_away: bool,
 }
 
+/// A cutscene actor's bare model (`.mmh`) whose hierarchy has VFX/light parts (`nemt` emitters, `nplt` lights,
+/// VFX meshes, or a remote material). Removed from the actor entity once [`start_effects`] spawns its
+/// [`VisualEffect`]; when `crust_target` is set, waits until the target figure is drawn/redressed so crust hooks
+/// and character materials are ready.
+#[derive(Component, Clone, Debug)]
+#[component(storage = "SparseSet")]
+pub struct CutsceneEffect {
+    pub model: String,
+    pub scale: f32,
+    pub crust_target: Option<Entity>,
+}
+
 /// The place of a visual effect held by an area, applied at a location (Engine_ApplyEffectAtLocation), or of an
 /// area of effect's visual: the area's slot 0x3C (`CCArea::vfunction16`, its call to 0x0079F540 at 0x0067AB96) makes it
 /// with the effect's vector 0 and 1, and its slot 0x40 (`CCArea::vfunction17`) hands both to `VfxManager::Place`,
@@ -229,10 +241,15 @@ pub(crate) fn start_effects(
     roots: Query<Entity, With<LevelRoot>>,
     mut playing: Query<(Entity, &mut VisualEffect)>,
     mut owner_hooks: Local<Vec<(u8, Entity)>>,
-    (models, room_models, placed_rows): (
+    (models, room_models, placed_rows, cutscene_models): (
         Query<(Entity, &ModelEffect), Added<ModelEffect>>,
         Query<(Entity, &RoomEffect), Added<RoomEffect>>,
         Query<(Entity, &PlacedEffect), Added<PlacedEffect>>,
+        Query<(Entity, &CutsceneEffect)>,
+    ),
+    (figures, redresses): (
+        Query<&crate::conversation::cutscene::Figure>,
+        Query<(), With<crate::world::level::redraw::Redress>>,
     ),
 ) {
     let Ok(level_root) = roots.single() else { return };
@@ -286,6 +303,61 @@ pub(crate) fn start_effects(
         }
         effect.life = kept_life_of(&effect.asset);
         spawn_visual(&mut commands, Name::new(format!("vfx {model} on {owner}")), effect);
+    }
+    // Cutscene bare models with VFX/light parts (`fx*`, `vfx_height_fog_p`, `base_light`, etc.).
+    for (actor, cut) in &cutscene_models {
+        if let Some(target) = cut.crust_target
+            && (figures.get(target).is_ok_and(|f| !f.drawn) || redresses.contains(target))
+        {
+            continue;
+        }
+        commands.entity(actor).remove::<CutsceneEffect>();
+        let crust = cut.crust_target.is_some();
+        let Some(asset) = library.cutscene_effect(&install.0, &definitions.0, &mut assets, &cut.model, crust) else {
+            continue;
+        };
+        let owner = cut.crust_target.unwrap_or(actor);
+        owner_hooks.clear();
+        if crust {
+            collect_owner_hooks(&mut owner_hooks, owner, &children, &hooks, &physics.weapon_holders);
+        }
+        // For standalone cutscene actors, `actor` already carries `Transform::scale = Vec3::splat(cut.scale)`
+        // (from `draw_figures`), so keep `effect.root` local scale at 1.0 and pass `cut.scale` to particle sizing.
+        // For crust actors, nodes hang under the target creature's hooks, so apply `cut.scale` on the effect root/hooks.
+        let spawn_scale = if crust { cut.scale } else { 1.0 };
+        let crust_attached = crust && crate::render::vfx::remote::crust_attached(&asset);
+        let mut effect = spawn_effect(
+            &mut commands,
+            &mut assets.meshes,
+            asset,
+            owner,
+            &owner_hooks,
+            level_root,
+            None,
+            spawn_scale,
+            assets.settings.as_deref(),
+        );
+        effect.scale = cut.scale;
+        effect.cutscene_actor = Some(actor);
+        if crust_attached {
+            attach_effect_object(&mut commands, &effect, &children, &physics.names, level_root);
+        }
+        if crust {
+            bind_emitter_attachments(
+                &mut effect,
+                &install.0,
+                &owner_hooks,
+                false,
+                &children,
+                &objects,
+                &physics,
+            );
+        }
+        spawn_visual(
+            &mut commands,
+            Name::new(format!("cutscene vfx {} on {actor}", cut.model)),
+            effect,
+        );
     }
     // The rows the engine places on an object itself (a projectile's crust effect).
     for (owner, placed) in &placed_rows {

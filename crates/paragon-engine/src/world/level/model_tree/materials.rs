@@ -293,6 +293,7 @@ mod tint_block_tests {
             rotation: [0.0, 0.0, 0.0, 1.0],
             scale: 1.0,
             bone: None,
+            crust_hook: None,
             mesh: None,
             trail: None,
         }

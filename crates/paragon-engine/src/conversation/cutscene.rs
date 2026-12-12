@@ -73,7 +73,9 @@
 //!   its clips' times, firing the events they passed, and dispatches the sounds among them to the creature (0x007DB400
 //!   into 0x007CE560; [`hear_clips`]). A figure's, and every other kind of event, are dropped with the frame's list.
 //!
-//! Not yet: effects' models (fxm_, fxa_: #28).
+//! - Cutscene bare models with VFX/light nodes (`fx*`, `vfx_height_fog_p`, `base_light`, and crust actors with
+//!   `crust_target`) spawn [`crate::render::vfx::CutsceneEffect`]s whose VFX channels are driven by the actor's
+//!   `PlayAnimation` tracks, `ChangeVisibility`, `LinkToActor`, and `CutLight` actions.
 //!
 //! The screen over a script's cutscene is the Conversation scene (conversation.gfx: its two bars and its NPC line,
 //! which observes `Cutscene.SubtitleText`), not the Cutscene scene (0x05, cutscene.gfx): GameModeCutscene's enter shows

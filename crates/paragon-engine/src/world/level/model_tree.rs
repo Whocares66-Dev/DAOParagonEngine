@@ -116,6 +116,10 @@ pub(super) struct Assembly<'a> {
     pub(super) owner_flags: Option<u32>,
     /// True when spawning a level's sky dome, whose meshes never cast shadows into the sun maps.
     pub(super) sky_dome: bool,
+    /// True when a [`crate::render::vfx::VisualEffect`] is also drawing this model's VFX meshes
+    /// (`DaoVfxMesh`), so `spawn_meshes` skips `VFXChunky0.psh` / `MMHMeshIsVFXMesh` nodes to avoid
+    /// double-drawing them with a `StandardMaterial` fallback.
+    pub(super) skip_vfx_meshes: bool,
 }
 
 /// The block's appearance slot names its mesh (ApplyMaterialOverrides 0x00A5DEC0).
@@ -199,30 +203,8 @@ pub(super) fn spawn_draw_model(
         let _phase = paragon_assets::profile::phase("model nodes/bones (shim)");
         model.nodes()
     };
-    // Its crust hooks' ids (MMHNodeCrustHookID), where it has any: what a crust effect's own hooks
-    // follow (vfx.rs). The model reader doesn't give them; core's effect reader reads any model.
-    // Lower LOD files (`_2`, `_3`) supply alternate meshes only and must not duplicate the level-0
-    // model's crust hooks.
-    let effect = if !assembly.lower_lod && nodes.iter().any(|n| n.kind == "crst") {
-        loader
-            .install
-            .read(&format!("{}.mmh", ascii_lowercase(file)))
-            .and_then(|bytes| paragon_assets::Effect::parse(&bytes))
-            .ok()
-    } else {
-        None
-    };
-
     let owner_flags = assembly.owner_flags.unwrap_or_else(|| model.owner_flags(loader));
-    let spawned = nodes::spawn_nodes(
-        commands,
-        parent,
-        animated_by,
-        assembly,
-        skeleton,
-        nodes,
-        effect.as_ref(),
-    );
+    let spawned = nodes::spawn_nodes(commands, parent, animated_by, assembly, skeleton, nodes);
     let mut drawn_meshes = std::mem::take(&mut assembly.meshes);
     let drawn = meshes::spawn_meshes(
         loader,

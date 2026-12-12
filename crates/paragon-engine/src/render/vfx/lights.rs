@@ -64,8 +64,11 @@ pub(crate) fn light_effects(
             running: false,
         });
         joined.running = true;
-        let cut = cut.get(effect.owner).ok();
-        let shown = visibility.get(effect.root).map_or(true, |v| v.get());
+        let cut = cut.get(effect.cutscene_actor.unwrap_or(effect.owner)).ok();
+        let shown = visibility.get(effect.root).map_or(true, |v| v.get())
+            && effect
+                .cutscene_actor
+                .is_none_or(|actor| visibility.get(actor).map_or(true, |v| v.get()));
         for (light, &id) in effect.lights.iter_mut().zip(&joined.ids) {
             if let Some(cut) = cut {
                 light.apply_cut(&cut.0, &effect.bound);
@@ -165,6 +168,91 @@ mod tests {
             let id = lights.scene.manager.list(ListKind::LevelDynamic)[0];
             assert!(lights.scene.manager.light(id).unwrap().shown);
             assert_eq!(app.world().resource::<DynamicLights>().lights().len(), 1);
+        }
+    }
+
+    #[test]
+    fn crust_cutscene_light_reads_cut_light_and_visibility_from_cutscene_actor() {
+        let mut app = App::new();
+        app.insert_resource(LevelLights::of_lamps(Vec::new(), Vec::new(), 3))
+            .init_resource::<DynamicLights>()
+            .add_systems(
+                Update,
+                (light_effects, (|| Vec::new()).pipe(light_level_meshes)).chain(),
+            );
+
+        let level_root = app.world_mut().spawn((LevelRoot, GlobalTransform::default())).id();
+        let target = app
+            .world_mut()
+            .spawn((Transform::IDENTITY, GlobalTransform::default()))
+            .id();
+        let actor = app
+            .world_mut()
+            .spawn((
+                Transform::IDENTITY,
+                InheritedVisibility::VISIBLE,
+                CutLight(paragon_core::conversation::cutscene::step::Light {
+                    radius: Some(15.0),
+                    intensity: Some(2.0),
+                    colour: Some([0.2, 0.4, 0.8]),
+                }),
+            ))
+            .id();
+        let mut meshes = Assets::<Mesh>::default();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let root_entity = {
+            let mut commands = Commands::new(&mut queue, app.world());
+            let mut effect = spawn_effect(
+                &mut commands,
+                &mut meshes,
+                Arc::new(EffectAsset::default()),
+                target,
+                &[],
+                level_root,
+                None,
+                1.0,
+                None,
+            );
+            let root = effect.root;
+            effect.cutscene_actor = Some(actor);
+            effect.lights.push(LightSim {
+                item: 0,
+                copy: 0,
+                colour: [1.0, 1.0, 1.0, 1.0],
+                radius: 5.0,
+                domain: 2,
+                tint: [1.0; 4],
+                wave: (0.0, 0.0, 0.0),
+                intensity: 1.0,
+            });
+            spawn_visual(&mut commands, Name::new("cutscene crust light"), effect);
+            root
+        };
+        queue.apply(app.world_mut());
+        app.world_mut()
+            .entity_mut(root_entity)
+            .insert(InheritedVisibility::VISIBLE);
+
+        app.update();
+        {
+            let lights = app.world().resource::<LevelLights>();
+            let id = lights.scene.manager.list(ListKind::LevelDynamic)[0];
+            let node = lights.scene.manager.light(id).unwrap();
+            assert!(node.shown);
+            assert!(node.priority, "cutscene actor light is marked priority");
+            let paragon_core::rendering::lights::node::LightKind::Point(point) = node.kind else {
+                panic!("expected point light");
+            };
+            assert_eq!(point.radius, 15.0);
+        }
+
+        // Hiding the crust actor turns its light off even while the target creature stays visible.
+        app.world_mut().entity_mut(actor).insert(InheritedVisibility::HIDDEN);
+        app.update();
+        {
+            let lights = app.world().resource::<LevelLights>();
+            let id = lights.scene.manager.list(ListKind::LevelDynamic)[0];
+            assert!(!lights.scene.manager.light(id).unwrap().shown);
         }
     }
 }

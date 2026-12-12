@@ -72,12 +72,39 @@ pub fn draw_figures(
                     .retain(|item| paragon_core::animation::character::cut_keeps(inventory, item.slot));
                 look
             });
-        let (entity, built) = d.draw_figure(entity, &figure.template, transform, look.as_ref());
+        // A bare cutscene model (`.mmh`) may contain emitters, `nplt` lights, VFX meshes, or a remote material
+        // (`fx*`, `vfx_height_fog_p`, `base_light`, etc.). Inspect the already-cached model once and attach
+        // `CutsceneEffect` + `CutsceneVfxDrive` whenever present (skipping VFX meshes in `spawn_meshes` so they
+        // are drawn only by `DaoVfxMesh`).
+        let has_vfx = figure.bare_model
+            && d.loader.draw_model(&figure.template).is_some_and(|model| {
+                model.source.has_vfx_parts()
+                    || model.nodes().iter().any(|node| {
+                        node.mesh.as_ref().is_some_and(|mesh| {
+                            let lower = mesh.material.to_ascii_lowercase();
+                            let key = lower.strip_suffix(".mao").unwrap_or(&lower);
+                            d.loader
+                                .object(key)
+                                .is_some_and(|o| o.definition == "vfx.mat" && o.pixel_shader == "vfxchunky0.psh")
+                        })
+                    })
+            });
+        let (entity, built) = d.draw_figure_with(entity, &figure.template, transform, look.as_ref(), has_vfx);
         // The scale its actor's bind gives the model (Actor::Bind 0x007E36B0, the model's slot 0xAC at 0x007E3B5F).
         if let Some(scale) = figure.scale {
             d.commands
                 .entity(entity)
                 .insert(transform.with_scale(Vec3::splat(scale)));
+        }
+        if has_vfx {
+            d.commands.entity(entity).insert((
+                crate::render::vfx::CutsceneEffect {
+                    model: figure.template.clone(),
+                    scale: figure.scale.unwrap_or(1.0),
+                    crust_target: None,
+                },
+                crate::render::vfx::CutsceneVfxDrive::default(),
+            ));
         }
         d.animate_figure(entity, transform.translation, transform.rotation, &built);
         info!("cutscene figure {}: {} meshes", figure.template, built.drawn);

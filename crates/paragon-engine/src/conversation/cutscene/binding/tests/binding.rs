@@ -461,3 +461,114 @@ fn rebinding_a_released_actor_in_the_same_frame_clears_released() {
         "unrebound actor still settles"
     );
 }
+
+/// `Actor::Bind` (0x007E36B0) has no `"fx"` prefix exclusion: bare cutscene effect models (`fx*`, `vfx_height_fog_p`)
+/// and light models (`base_light`) bind as `Figure { bare_model: true }`, crust actors (`crust_target`) resolve their
+/// target actor regardless of order in `cut.actors` (omitting missing targets per 0x007E38CE), and releasing the cut
+/// despawns all of them while leaving mapped creatures alive.
+#[test]
+fn fx_and_light_bare_models_bind_and_crusts_resolve_targets_out_of_order() {
+    let mut ecs = World::new();
+    let mut world = paragon_core::world::World::default();
+    let area = area_of(&mut world, "area");
+    let hero = world.hero();
+    world.put_in_area(hero, area);
+    let mage = world.add(ObjectType::Creature, "mage", "mage", area, Vec3::ZERO.core());
+    crate::scripting::rules::rules_into(&mut ecs, world);
+    let mage_entity = crate::scripting::objects::spawn_drawing(&mut ecs, mage, Transform::default());
+
+    let mut playing = play(cut_of(
+        5.0,
+        vec![
+            // Crust actor listed BEFORE its target actor (id 10) to verify out-of-order resolution.
+            Actor {
+                id: 1,
+                name: "VFX crust".into(),
+                model: "fxa_ent_conj_aoe_c.mmh".into(),
+                crust_target: Some(10),
+                scale: 1.25,
+                ..blank_actor()
+            },
+            // Crust actor with a missing target actor id -> must be omitted.
+            Actor {
+                id: 2,
+                name: "VFX orphan crust".into(),
+                model: "fxa_ent_conj_aoe_c".into(),
+                crust_target: Some(999),
+                scale: 1.0,
+                ..blank_actor()
+            },
+            // Standalone fx* bare model with scale.
+            Actor {
+                id: 3,
+                name: "VFX 1".into(),
+                model: "fxa_ice_con_c".into(),
+                scale: 1.5,
+                ..blank_actor()
+            },
+            // Cutscene point light bare model.
+            Actor {
+                id: 4,
+                name: "Light 1".into(),
+                model: "base_light".into(),
+                scale: 1.0,
+                ..blank_actor()
+            },
+            // Mapped creature target for actor 1's crust.
+            Actor {
+                id: 10,
+                name: "mage".into(),
+                mapping_tag: "mage".into(),
+                scale: 1.0,
+                ..blank_actor()
+            },
+        ],
+    ));
+
+    bind_over(&mut ecs, &mut playing);
+
+    let crust_entity = playing.actors[0].entity.expect("valid crust actor binds");
+    assert!(playing.actors[0].figure);
+    let crust = ecs
+        .get::<crate::render::vfx::CutsceneEffect>(crust_entity)
+        .expect("crust actor carries CutsceneEffect");
+    assert_eq!(crust.model, "fxa_ent_conj_aoe_c");
+    assert_eq!(crust.scale, 1.25);
+    assert_eq!(crust.crust_target, Some(mage_entity));
+    assert!(
+        ecs.entity(crust_entity)
+            .contains::<crate::render::vfx::CutsceneVfxDrive>()
+    );
+
+    assert_eq!(playing.actors[1].entity, None, "orphan crust target is omitted");
+
+    let fx_entity = playing.actors[2].entity.expect("fx* bare model binds");
+    assert!(playing.actors[2].figure);
+    let fx_figure = ecs.get::<Figure>(fx_entity).expect("fx* spawns Figure");
+    assert_eq!(fx_figure.template, "fxa_ice_con_c");
+    assert!(fx_figure.bare_model);
+    assert_eq!(fx_figure.scale, Some(1.5));
+
+    let light_entity = playing.actors[3].entity.expect("base_light binds");
+    let light_figure = ecs.get::<Figure>(light_entity).expect("base_light spawns Figure");
+    assert_eq!(light_figure.template, "base_light");
+    assert!(light_figure.bare_model);
+
+    // Release despawns all cutscene figures/crusts while preserving the mapped target creature.
+    let mut queue = bevy::ecs::world::CommandQueue::default();
+    {
+        let rules = paragon_core::world::World::from_ecs_mut(&mut ecs);
+        release(&mut queue, playing, rules, None, None);
+    }
+    queue.apply(&mut ecs);
+    assert!(
+        ecs.get_entity(crust_entity).is_err(),
+        "crust actor despawned on release"
+    );
+    assert!(ecs.get_entity(fx_entity).is_err(), "fx* actor despawned on release");
+    assert!(ecs.get_entity(light_entity).is_err(), "base_light despawned on release");
+    assert!(
+        ecs.get_entity(mage_entity).is_ok(),
+        "mapped target creature survives release"
+    );
+}

@@ -55,6 +55,8 @@ pub struct Node {
     pub rotation: [f32; 4],
     pub scale: f32,
     pub bone: Option<u32>,
+    /// A `crst` node's MMHNodeCrustHookID: the place on a creature it is an effect's hook for.
+    pub crust_hook: Option<u8>,
     pub mesh: Option<MeshRef>,
     /// A weapon trail node's (wtrl) streak.
     pub trail: Option<WeaponTrail>,
@@ -87,6 +89,8 @@ pub struct MeshRef {
     /// MMHMeshCastRuntimeShadow (6176): the mesh casts into the sun's shadow maps (`ReadMeshBlueprint` 0x00594F5A into
     /// the blueprint's +0x1A4, the node's casts-shadow slot 0x0055B450; DAOLib #322).
     pub casts_shadow: bool,
+    /// MMHMeshIsVFXMesh (6334): the mesh is a VFX mesh node (`ObjectNodeVFXMesh`).
+    pub is_vfx_mesh: bool,
 }
 
 /// A model's hierarchy (`.mmh`): its nodes, their meshes, trails and cloths, and its bones.
@@ -127,6 +131,35 @@ impl Model {
         self.0.bounding_box
     }
 
+    /// Whether the hierarchy contains any emitter nodes (`nemt`).
+    pub fn has_emitters(&self) -> bool {
+        self.0.nodes.iter().any(|n| n.kind == "nemt")
+    }
+
+    /// Whether the hierarchy contains any point light nodes (`nplt`).
+    pub fn has_lights(&self) -> bool {
+        self.0.nodes.iter().any(|n| n.kind == "nplt")
+    }
+
+    /// Whether the hierarchy carries a remote material overlay (`MMHRemoteMaterialTint`).
+    pub fn has_remote_material(&self) -> bool {
+        self.0.has_remote_material
+    }
+
+    /// Whether the hierarchy contains any VFX mesh nodes (`MMHMeshIsVFXMesh`).
+    pub fn has_vfx_meshes(&self) -> bool {
+        self.0
+            .nodes
+            .iter()
+            .any(|n| n.mesh.as_ref().is_some_and(|m| m.is_vfx_mesh))
+    }
+
+    /// Whether the hierarchy contains any VFX/light parts (`nemt` emitters, `nplt` lights, VFX meshes,
+    /// or a remote material overlay) that are instantiated by the VFX runtime.
+    pub fn has_vfx_parts(&self) -> bool {
+        self.has_emitters() || self.has_lights() || self.has_remote_material() || self.has_vfx_meshes()
+    }
+
     /// The nodes in the file's order, each before its children.
     pub fn nodes(&self) -> Vec<Node> {
         self.0
@@ -141,6 +174,7 @@ impl Model {
                     cut_away: m.cut_away,
                     use_variation_tint: m.use_variation_tint,
                     casts_shadow: m.casts_runtime_shadow,
+                    is_vfx_mesh: m.is_vfx_mesh,
                 });
                 let trail = n.trail.as_ref().map(|t| WeaponTrail {
                     material: node_material(n),
@@ -156,6 +190,7 @@ impl Model {
                     rotation: n.rotation,
                     scale: n.scale.unwrap_or(1.0),
                     bone: n.bone,
+                    crust_hook: n.crust_hook,
                     mesh,
                     trail,
                 }

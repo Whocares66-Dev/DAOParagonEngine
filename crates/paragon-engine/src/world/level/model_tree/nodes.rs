@@ -28,16 +28,11 @@ fn transforms_match(a: Transform, b: Transform) -> bool {
 ///   `CrustHook`s, hidden stumps, `Prop01`, morphed nodes, and `eyeLookAt` on the head part.
 /// - Skeleton models (`skeleton && !lower_lod`) keep their full rig except dead `crst` leaves
 ///   that carry no `CrustHook` component.
-fn compute_needed_nodes(
-    nodes: &[paragon_assets::Node],
-    effect: Option<&paragon_assets::Effect>,
-    assembly: &Assembly,
-    skeleton: bool,
-) -> Vec<bool> {
+fn compute_needed_nodes(nodes: &[paragon_assets::Node], assembly: &Assembly, skeleton: bool) -> Vec<bool> {
     let mut needed = vec![false; nodes.len()];
     let mut key = String::new();
     for (i, node) in nodes.iter().enumerate() {
-        let has_hook = effect.and_then(|e| e.items.get(i)?.crust_hook).is_some();
+        let has_hook = !assembly.lower_lod && node.crust_hook.is_some();
         needed[i] = if assembly.lower_lod {
             node.mesh.is_some() || node.kind == "nclt" || node.bone.is_some()
         } else if skeleton {
@@ -74,9 +69,8 @@ pub(super) fn spawn_nodes(
     assembly: &mut Assembly,
     skeleton: bool,
     nodes: &[paragon_assets::Node],
-    effect: Option<&paragon_assets::Effect>,
 ) -> Vec<(Entity, Mat4)> {
-    let needed = compute_needed_nodes(nodes, effect, assembly, skeleton);
+    let needed = compute_needed_nodes(nodes, assembly, skeleton);
     let mut spawned: Vec<(Entity, Mat4)> = Vec::with_capacity(nodes.len());
     let mut key = String::new();
     for (i, node) in nodes.iter().enumerate() {
@@ -132,8 +126,9 @@ pub(super) fn spawn_nodes(
             spawned.push((shared, rest));
             continue;
         }
-        let hook = effect
-            .and_then(|e| e.items.get(spawned.len())?.crust_hook)
+        let hook = (!assembly.lower_lod)
+            .then_some(node.crust_hook)
+            .flatten()
             .map(crate::creature::model_parts::CrustHook);
         let structural = is_structural_node(node, hook.is_some());
         if !skeleton
@@ -222,6 +217,7 @@ mod tests {
             rotation: [0.0, 0.0, 0.0, 1.0],
             scale: 1.0,
             bone,
+            crust_hook: None,
             mesh: None,
             trail: None,
         }
@@ -236,6 +232,7 @@ mod tests {
             rotation: [0.0, 0.0, 0.0, 1.0],
             scale: 1.0,
             bone: None,
+            crust_hook: None,
             mesh: Some(MeshRef {
                 chunk: "chunk".to_owned(),
                 material: "mat".to_owned(),
@@ -244,6 +241,7 @@ mod tests {
                 cut_away: false,
                 use_variation_tint: false,
                 casts_shadow: true,
+                is_vfx_mesh: false,
             }),
             trail: None,
         }
@@ -270,15 +268,7 @@ mod tests {
 
         let skel_spawned = {
             let mut commands = world.commands();
-            let spawned = spawn_nodes(
-                &mut commands,
-                body_root,
-                None,
-                &mut assembly,
-                true,
-                &skeleton_nodes,
-                None,
-            );
+            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, true, &skeleton_nodes);
             world.flush();
             spawned
         };
@@ -300,7 +290,7 @@ mod tests {
 
         let part_spawned = {
             let mut commands = world.commands();
-            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, false, &part_nodes, None);
+            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, false, &part_nodes);
             world.flush();
             spawned
         };
@@ -342,6 +332,7 @@ mod tests {
                 rotation: [0.0, 0.0, 0.0, 1.0],
                 scale: 1.0,
                 bone: None,
+                crust_hook: None,
                 mesh: None,
                 trail: Some(WeaponTrail {
                     material: "trail".to_owned(),
@@ -358,6 +349,7 @@ mod tests {
                 rotation: [0.0, 0.0, 0.0, 1.0],
                 scale: 1.0,
                 bone: None,
+                crust_hook: None,
                 mesh: None,
                 trail: None,
             },
@@ -365,15 +357,7 @@ mod tests {
 
         let skel_spawned = {
             let mut commands = world.commands();
-            let spawned = spawn_nodes(
-                &mut commands,
-                body_root,
-                None,
-                &mut assembly,
-                true,
-                &skeleton_nodes,
-                None,
-            );
+            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, true, &skeleton_nodes);
             world.flush();
             spawned
         };
@@ -403,6 +387,7 @@ mod tests {
                 rotation: [0.0, 0.0, 0.0, 1.0],
                 scale: 1.0,
                 bone: None,
+                crust_hook: None,
                 mesh: None,
                 trail: Some(WeaponTrail {
                     material: "trail".to_owned(),
@@ -419,6 +404,7 @@ mod tests {
                 rotation: [0.0, 0.0, 0.0, 1.0],
                 scale: 1.0,
                 bone: None,
+                crust_hook: None,
                 mesh: None,
                 trail: None,
             },
@@ -426,7 +412,7 @@ mod tests {
 
         let part_spawned = {
             let mut commands = world.commands();
-            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, false, &part_nodes, None);
+            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, false, &part_nodes);
             world.flush();
             spawned
         };
@@ -462,7 +448,7 @@ mod tests {
         ];
         let lod0_spawned = {
             let mut commands = world.commands();
-            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, false, &lod0_head, None);
+            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, false, &lod0_head);
             world.flush();
             spawned
         };
@@ -479,7 +465,7 @@ mod tests {
         ];
         let lod2_spawned = {
             let mut commands = world.commands();
-            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, false, &lod2_head, None);
+            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, false, &lod2_head);
             world.flush();
             spawned
         };
@@ -511,7 +497,6 @@ mod tests {
                 &mut assembly,
                 true,
                 &skeleton_nodes,
-                None,
             );
             world.flush();
             spawned
@@ -550,6 +535,7 @@ mod tests {
                 rotation: [0.0, 0.0, 0.0, 1.0],
                 scale: 1.0,
                 bone: None,
+                crust_hook: None,
                 mesh: None,
                 trail: None,
             },
@@ -557,7 +543,7 @@ mod tests {
         ];
         let part_spawned = {
             let mut commands = world.commands();
-            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, false, &part_nodes, None);
+            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, false, &part_nodes);
             world.flush();
             spawned
         };
@@ -583,6 +569,7 @@ mod tests {
                 rotation: [0.0, 0.0, 0.0, 1.0],
                 scale: 1.0,
                 bone: None,
+                crust_hook: None,
                 mesh: None,
                 trail: None,
             },
@@ -590,7 +577,7 @@ mod tests {
         ];
         let lod2_spawned = {
             let mut commands = world.commands();
-            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, false, &lod2_nodes, None);
+            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, false, &lod2_nodes);
             world.flush();
             spawned
         };

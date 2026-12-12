@@ -91,6 +91,8 @@ pub struct MeshRef {
     /// MMHMeshCastRuntimeShadow: the mesh is drawn into the shadow maps; not where absent (`ReadMeshBlueprint`
     /// 0x00594F5A, 0 when absent).
     pub casts_runtime_shadow: bool,
+    /// MMHMeshIsVFXMesh (6334): the mesh is a VFX mesh node (`ObjectNodeVFXMesh`, `ReadMeshBlueprint` 0x005950D3).
+    pub is_vfx_mesh: bool,
 }
 
 /// A controller a node exports: the name a clip's channel goes by, and what it drives.
@@ -237,6 +239,8 @@ pub struct Hierarchy {
     /// `bbox` child read sets anew (`ReadNodeBoundingBox` 0x0058D2F0), so the last in the readers' walk; zeros where
     /// the file has none (the blueprint's constructor, 0x00568A30).
     pub bounding_box: [[f32; 4]; 2],
+    /// Whether the top struct carries `MMHRemoteMaterialTint` (6332), indicating a remote material overlay.
+    pub has_remote_material: bool,
 }
 
 impl Hierarchy {

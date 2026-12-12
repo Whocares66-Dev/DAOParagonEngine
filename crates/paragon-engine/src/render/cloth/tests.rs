@@ -942,6 +942,7 @@ fn shape_held_vertices_pins_horizontal_streamer_only_at_pole_capsule() {
             rotation: [0.0, 0.0, 0.0, 1.0],
             scale: 1.0,
             bone: None,
+            crust_hook: None,
             mesh: None,
             trail: None,
         },
@@ -953,6 +954,7 @@ fn shape_held_vertices_pins_horizontal_streamer_only_at_pole_capsule() {
             rotation: [0.0, 0.0, 0.0, 1.0],
             scale: 1.0,
             bone: None,
+            crust_hook: None,
             mesh: None,
             trail: None,
         },
@@ -1040,6 +1042,7 @@ fn shape_held_vertices_respects_named_shape_attachment() {
         rotation: [0.0, 0.0, 0.0, 1.0],
         scale: 1.0,
         bone: None,
+        crust_hook: None,
         mesh: None,
         trail: None,
     }];

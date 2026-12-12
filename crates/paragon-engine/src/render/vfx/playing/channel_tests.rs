@@ -424,3 +424,99 @@ fn a_duplicate_track_samples_the_first_keyed_track() {
     assert_eq!(bound(&world, entity), [channel]);
     assert_eq!(translation_of(&world, nodes[0]), Vec3::new(1.0, 2.0, 3.0));
 }
+
+/// Cutscene `VisualEffect`s evaluate their bound channels from `CutsceneVfxDrive` (resetting to rest once clips
+/// stop), mirror a crust actor's `InheritedVisibility` onto `effect.root`, and clean up their `PartOf` entities
+/// when the cutscene actor despawns even when the crust target creature survives.
+#[test]
+fn cutscene_vfx_drive_animates_emitter_mirrors_crust_visibility_and_cleans_up_on_actor_despawn() {
+    use crate::render::vfx::emitter::EmitterSim;
+    use crate::render::vfx::playing::{CutsceneClipSample, CutsceneVfxDrive, PartOf};
+    use paragon_core::animation::{clip_set::Sampling, controllers::Channel};
+    use paragon_core::rendering::emitter::blueprint::Emitter;
+
+    let mut world = World::new();
+    world.init_resource::<Time<crate::frame::Animation>>();
+    world.init_resource::<Assets<DaoVfxMesh>>();
+
+    let target = world.spawn((Transform::IDENTITY, Visibility::Visible)).id();
+    let root = world
+        .spawn((Transform::IDENTITY, Visibility::Inherited, ChildOf(target)))
+        .id();
+    let actor = world
+        .spawn((
+            Transform::IDENTITY,
+            Visibility::Visible,
+            InheritedVisibility::VISIBLE,
+            CutsceneVfxDrive {
+                clips: vec![CutsceneClipSample {
+                    file: "fxa_test.impa.ani".to_owned(),
+                    time: 0.25,
+                    weight: 1.0,
+                }],
+            },
+        ))
+        .id();
+
+    let emitter_bp = Emitter {
+        birth_rate: 4.0,
+        ..Emitter::default()
+    };
+    let asset = Arc::new(EffectAsset {
+        emitters: vec![Some(emitter_bp.clone())],
+        effect: paragon_assets::Effect {
+            items: vec![paragon_assets::EffectItem {
+                emitter: Some(paragon_assets::Emitter::default()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let clip = Arc::new(PhaseClip {
+        length: 1.0,
+        seconds: 1.0,
+        channels: vec![Channel {
+            item: 0,
+            parameter: tag::BIRTH_RATE,
+            keys: vec![(0.0, [25.0, 0.0, 0.0, 0.0]), (1.0, [25.0, 0.0, 0.0, 0.0])],
+        }],
+        events: Vec::new(),
+        sampling: Sampling::Normal,
+    });
+    let life = life_of(&asset, false);
+    let mut effect = VisualEffect {
+        nodes: vec![root],
+        rest: vec![Transform::IDENTITY],
+        emitters: vec![EmitterSim::bare(0, &emitter_bp)],
+        cutscene_actor: Some(actor),
+        ..VisualEffect::new(asset, life, root, target)
+    };
+    effect.cutscene_clips.insert("fxa_test.impa.ani".to_owned(), Some(clip));
+    let effect_entity = world.spawn(effect).id();
+    world.entity_mut(root).insert(PartOf(effect_entity));
+
+    // Active cutscene clip drives emitter birth rate from rest 4.0 -> 25.0.
+    frame(&mut world);
+    assert_eq!(effect_of(&world, effect_entity).emitters[0].live().birth_rate, 25.0);
+
+    // Clearing active clips restores bound channel back to rest value (4.0).
+    world.get_mut::<CutsceneVfxDrive>(actor).unwrap().clips.clear();
+    frame(&mut world);
+    assert_eq!(effect_of(&world, effect_entity).emitters[0].live().birth_rate, 4.0);
+
+    // Hiding the crust actor mirrors Visibility::Hidden onto effect.root under the visible target creature.
+    world.entity_mut(actor).insert(InheritedVisibility::HIDDEN);
+    frame(&mut world);
+    assert_eq!(*world.get::<Visibility>(root).unwrap(), Visibility::Hidden);
+
+    // Despawning the cutscene actor ends the VisualEffect and despawns its PartOf entities while target survives.
+    world.entity_mut(actor).despawn();
+    frame(&mut world);
+    assert!(world.get_entity(effect_entity).is_err(), "VisualEffect despawned");
+    assert!(
+        world.get_entity(root).is_err(),
+        "effect root despawned with VisualEffect"
+    );
+    assert!(world.get_entity(target).is_ok(), "crust target creature survives");
+}

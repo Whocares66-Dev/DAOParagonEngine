@@ -57,11 +57,11 @@ use bevy::transform::TransformSystems;
 pub use asset::EffectLibrary;
 pub use emitter::PlaceTeleport;
 pub(crate) use materials::VfxAssets;
-pub(crate) use playing::object_delta;
+pub(crate) use playing::{CutsceneClipSample, CutsceneVfxDrive, object_delta};
 pub use projectile::Landed;
 #[cfg_attr(not(feature = "gui"), allow(unused_imports))]
 pub use start::PaperEffects;
-pub use start::{ModelEffect, PlacedEffect, RoomEffect};
+pub use start::{CutsceneEffect, ModelEffect, PlacedEffect, RoomEffect};
 
 pub struct VfxPlugin;
 
@@ -99,8 +99,12 @@ impl Plugin for VfxPlugin {
                 )
                     .chain()
                     // The effects the world pass put on or took off its objects are started and stopped in its frame
-                    // (`VfxManager::Update` is the client pass's own, `ClientAIMaster::Update` 0x0064A2D0).
+                    // (`VfxManager::Update` is the client pass's own, `ClientAIMaster::Update` 0x0064A2D0). Running
+                    // after cutscenes and dialogue ensures newly bound cutscene effect models start and sample on
+                    // frame 0 with their actors' figures/hooks already drawn.
                     .after(crate::frame::WorldPassSet)
+                    .after(crate::conversation::cutscene::CutsceneStepSet)
+                    .after(crate::conversation::dialogue::DialogueSystems)
                     .before(crate::frame::InterfaceUpdateSet),
             )
             .add_systems(PostUpdate, playing::follow_owners.before(TransformSystems::Propagate))
@@ -108,6 +112,7 @@ impl Plugin for VfxPlugin {
                 PostUpdate,
                 (silent_effects.pipe(simulate_emitters), effect_sounds)
                     .after(TransformSystems::Propagate)
+                    .after(VisibilitySystems::VisibilityPropagate)
                     .after(VisibilitySystems::UpdateFrusta)
                     .after(crate::camera::CameraFadeSystems)
                     .before(bevy::asset::AssetEventSystems),

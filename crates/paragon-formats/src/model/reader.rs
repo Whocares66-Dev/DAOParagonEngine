@@ -25,6 +25,8 @@ pub(super) const SOUND_MATERIAL: u32 = 6330;
 /// MMHBoundingBoxMin and MMHBoundingBoxMax (0x17A6, 0x17A7): a `bbox` child's corners, four floats each.
 pub(super) const BOUNDING_BOX_MIN: u32 = 6054;
 pub(super) const BOUNDING_BOX_MAX: u32 = 6055;
+const REMOTE_TINT: u32 = 6332;
+const IS_VFX_MESH: u32 = 6334;
 const USE_VARIATION_TINT: u32 = 6340;
 const MESH_DEFAULT_HIDDEN: u32 = 6346;
 pub(super) const MMH_NAME: u32 = 6000;
@@ -80,6 +82,7 @@ fn mesh_of(s: &gff4::Struct<'_>) -> Option<MeshRef> {
         use_variation_tint: flag(s, USE_VARIATION_TINT),
         default_hidden: flag(s, MESH_DEFAULT_HIDDEN),
         casts_runtime_shadow: flag(s, MESH_CAST_RUNTIME_SHADOW),
+        is_vfx_mesh: flag(s, IS_VFX_MESH),
     })
 }
 
@@ -172,5 +175,6 @@ pub fn read(bytes: &[u8]) -> Result<Hierarchy, ReadError> {
         total_bones: word(&root, TOTAL_BONES),
         nodes: tree.nodes,
         bounding_box: tree.bounding_box,
+        has_remote_material: root.has(REMOTE_TINT),
     })
 }

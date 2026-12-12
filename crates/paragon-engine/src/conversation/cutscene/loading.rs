@@ -330,6 +330,7 @@ pub(super) fn prepare(
         Has<Transform>,
         Has<crate::creature::figure::CutPrepared>,
         Option<&crate::world::level::ClipTree>,
+        Has<crate::render::vfx::CutsceneVfxDrive>,
     )>,
     bodies: crate::creature::clipset::Rows,
 ) {
@@ -366,6 +367,7 @@ pub(super) fn prepare(
             acted.prepared = false;
             acted.on_graph = false;
             acted.clips.clear();
+            acted.vfx_clips.clear();
             acted.pose = None;
             acted.entering = None;
             acted.transition = None;
@@ -377,7 +379,9 @@ pub(super) fn prepare(
             acted.prepared = true;
             continue;
         };
-        let Ok((graph, rest, player, transitions, walker, figure, placed, _, tree)) = actors.get_mut(entity) else {
+        let Ok((graph, rest, player, transitions, walker, figure, placed, _, tree, has_vfx_drive)) =
+            actors.get_mut(entity)
+        else {
             continue;
         };
         // A figure is ready once level.rs has drawn it (its transform and clips put on together).
@@ -441,6 +445,23 @@ pub(super) fn prepare(
             walker.path.clear();
             walker.next = 0;
             walker.speed = 0.0;
+        }
+        if has_vfx_drive {
+            let actor = &playing.cut.actors[i];
+            for (n, x) in actor.actions.iter().enumerate() {
+                if kind_number(x, Some(&*acted), n) != ANIMATION {
+                    continue;
+                }
+                let Kind::PlayAnimation(animation) = &x.kind else {
+                    continue;
+                };
+                if animation.animation.is_empty() {
+                    continue;
+                }
+                if let Some(file) = install.0.tree_node_clip(tree_name, &animation.animation) {
+                    acted.vfx_clips.insert(n, file);
+                }
+            }
         }
         let (Some(graph), Some(rest), Some(mut player)) = (graph, rest, player) else {
             continue;

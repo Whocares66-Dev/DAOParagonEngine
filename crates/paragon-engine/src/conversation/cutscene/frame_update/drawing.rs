@@ -13,7 +13,11 @@ use bevy::ecs::system::InMut;
 use bevy::ecs::world::CommandQueue;
 use bevy::prelude::*;
 
-type ActorDrawing<'a> = (&'a mut Transform, Option<&'a mut AnimationPlayer>);
+type ActorDrawing<'a> = (
+    &'a mut Transform,
+    Option<&'a mut AnimationPlayer>,
+    Option<&'a mut crate::render::vfx::CutsceneVfxDrive>,
+);
 
 impl Playing {
     /// The objects bound to the cut's actors, in actor order.
@@ -38,6 +42,7 @@ pub(super) struct DrawScratch {
     playing_now: Vec<(AnimationNodeIndex, f32, f32, f32)>,
     stale: Vec<AnimationNodeIndex>,
     set: Vec<(AnimationNodeIndex, f32, f32)>,
+    vfx_clips: Vec<crate::render::vfx::CutsceneClipSample>,
 }
 
 pub(super) fn draw_step(
@@ -54,6 +59,7 @@ pub(super) fn draw_step(
         playing_now,
         stale,
         set,
+        vfx_clips,
     } = &mut *scratch;
     let mut commands = commands.rebound_to(later);
     // The face actions whose first run fell in this frame's runs (`ActionAnimateFace::Update` 0x007CE9A0, asked for by
@@ -94,7 +100,7 @@ pub(super) fn draw_step(
             // their events.
             acted.heard.clear();
         }
-        let Ok((mut at, player)) = actors.get_mut(entity) else {
+        let Ok((mut at, player, vfx_drive)) = actors.get_mut(entity) else {
             continue;
         };
         if playing.cut.actors[i]
@@ -151,7 +157,31 @@ pub(super) fn draw_step(
         // A seek leaves the face where it is: the action's seek path (`SeekAnimation` 0x00850BB0, called at 0x007CEAA9)
         // acts only in the player's state 5 (0x007CEA56), which `CutscenePlayer::Update` (0x007E3D30) enters only with
         // the +0x99 bit 4, set by none of the player's writers (the constructor, `Start`, `Skip`, `SetBlockingLoad`).
+        // Drive VFX channels on cutscene effect actors from their live `PlayAnimation` tracks (even when the model
+        // has no skeleton or Bevy `AnimationPlayer`).
+        if let Some(mut vfx_drive) = vfx_drive
+            && !playing.actors[i].vfx_clips.is_empty()
+        {
+            let live = playing.weights(i);
+            let acted = &playing.actors[i];
+            vfx_clips.clear();
+            for &(n, weight, clip_time) in &live {
+                if weight > 0.0
+                    && let Some(file) = acted.vfx_clips.get(&n)
+                {
+                    vfx_clips.push(crate::render::vfx::CutsceneClipSample {
+                        file: file.clone(),
+                        time: clip_time,
+                        weight,
+                    });
+                }
+            }
+            if vfx_drive.clips != *vfx_clips {
+                vfx_drive.clips.clone_from(vfx_clips);
+            }
+        }
         let Some(mut player) = player else { continue };
+        let acted = &mut playing.actors[i];
         if acted.clips.is_empty() && acted.pose.is_none() && acted.entering.is_none() && acted.transition.is_none() {
             continue;
         }
