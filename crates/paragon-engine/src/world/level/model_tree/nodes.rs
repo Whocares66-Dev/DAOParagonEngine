@@ -149,11 +149,10 @@ pub(super) fn spawn_nodes(
         } else {
             Visibility::default()
         };
-        // Only attach animation target components to nodes that DAO clips can actually drive
-        // (bones and structural rig nodes — never `crst` crust hooks, mesh nodes, `nclt` cloth,
-        // or static `GOB`/`GOD`/`eyeLookAtBase` wrappers).
-        let animatable =
-            skeleton && node.mesh.is_none() && node.kind == "node" && !matches!(key, "gob" | "god" | "eyelookatbase");
+        // Only attach animation target components to skeleton rig nodes (`kind == "node"`, including `GOB`/`GOD`,
+        // whose `god_rotation` channel aligns characters forward from their 180-degree `.mmh` rest pose) — never
+        // `crst` crust hooks, `mshh` mesh nodes, or `nclt` cloth nodes.
+        let animatable = skeleton && node.mesh.is_none() && node.kind == "node";
         let animated = animatable.then_some(animated_by).flatten().map(|player| {
             (
                 crate::creature::anim::target_of(key),
@@ -484,8 +483,21 @@ mod tests {
 
         let skeleton_nodes = vec![
             structural_node("GOB", None, [0.0, 0.0, 0.0], None),
-            structural_node("Head", Some(0), [0.0, 0.0, 1.6], Some(0)),
+            structural_node("GOD", Some(0), [0.0, 0.0, 0.0], None),
+            structural_node("Head", Some(1), [0.0, 0.0, 1.6], Some(0)),
             mesh_node("BodyM1", Some(0)),
+            Node {
+                name: "CrustHook1".to_owned(),
+                kind: "crst".to_owned(),
+                parent: Some(2),
+                translation: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: 1.0,
+                bone: None,
+                crust_hook: Some(1),
+                mesh: None,
+                trail: None,
+            },
         ];
         let player = world.spawn_empty().id();
         let skel_spawned = {
@@ -502,11 +514,13 @@ mod tests {
             spawned
         };
         let count_after_skeleton = world.query::<&Name>().iter(&world).count();
-        assert_eq!(count_after_skeleton, 3);
+        assert_eq!(count_after_skeleton, 5);
+        // GOB, GOD (driven by `god_rotation` in locomotion clips), and bones receive AnimationTargetId;
+        // mesh (`mshh`) and crust hook (`crst`) nodes do not.
         assert!(
             world
                 .get::<bevy::animation::AnimationTargetId>(skel_spawned[0].0)
-                .is_none()
+                .is_some()
         );
         assert!(
             world
@@ -516,21 +530,32 @@ mod tests {
         assert!(
             world
                 .get::<bevy::animation::AnimationTargetId>(skel_spawned[2].0)
+                .is_some()
+        );
+        assert!(
+            world
+                .get::<bevy::animation::AnimationTargetId>(skel_spawned[3].0)
+                .is_none()
+        );
+        assert!(
+            world
+                .get::<bevy::animation::AnimationTargetId>(skel_spawned[4].0)
                 .is_none()
         );
 
-        // Merged non-head armor part containing dead crst hooks (effect = None) and eyeLookAt* helpers.
+        // Merged non-head armor part containing dead crst hooks and eyeLookAt* helpers.
         let part_nodes = vec![
             structural_node("GOB", None, [0.0, 0.0, 0.0], None),
-            structural_node("Head", Some(0), [0.0, 0.0, 1.6], Some(0)),
-            structural_node("eyeLookAtBase", Some(1), [0.0, 0.1, 0.0], None),
-            structural_node("eyeLookAt", Some(2), [0.0, 0.2, 0.0], None),
-            structural_node("eye_LeftLookat", Some(3), [-0.05, 0.0, 0.0], None),
-            structural_node("eye_RightLookat", Some(3), [0.05, 0.0, 0.0], None),
+            structural_node("GOD", Some(0), [0.0, 0.0, 0.0], None),
+            structural_node("Head", Some(1), [0.0, 0.0, 1.6], Some(0)),
+            structural_node("eyeLookAtBase", Some(2), [0.0, 0.1, 0.0], None),
+            structural_node("eyeLookAt", Some(3), [0.0, 0.2, 0.0], None),
+            structural_node("eye_LeftLookat", Some(4), [-0.05, 0.0, 0.0], None),
+            structural_node("eye_RightLookat", Some(4), [0.05, 0.0, 0.0], None),
             Node {
                 name: "CrustHook1".to_owned(),
                 kind: "crst".to_owned(),
-                parent: Some(1),
+                parent: Some(2),
                 translation: [0.0; 3],
                 rotation: [0.0, 0.0, 0.0, 1.0],
                 scale: 1.0,
@@ -551,9 +576,10 @@ mod tests {
         assert_eq!(world.query::<&Name>().iter(&world).count(), count_after_skeleton + 1);
         assert_eq!(part_spawned[0].0, skel_spawned[0].0);
         assert_eq!(part_spawned[1].0, skel_spawned[1].0);
-        assert_eq!(part_spawned[2].0, Entity::PLACEHOLDER);
-        assert_eq!(part_spawned[6].0, Entity::PLACEHOLDER);
-        assert_ne!(part_spawned[7].0, Entity::PLACEHOLDER);
+        assert_eq!(part_spawned[2].0, skel_spawned[2].0);
+        assert_eq!(part_spawned[3].0, Entity::PLACEHOLDER);
+        assert_eq!(part_spawned[7].0, Entity::PLACEHOLDER);
+        assert_ne!(part_spawned[8].0, Entity::PLACEHOLDER);
 
         // Lower LOD of a part with its own CrustHook + eye helpers + Prop01 must only spawn its mesh.
         assembly.lower_lod = true;
