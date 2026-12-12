@@ -198,8 +198,9 @@ pub(crate) fn set_device_window(
 ///
 /// On macOS, `WindowMode::Fullscreen` (winit `Fullscreen::Exclusive`) calls `CGDisplayCapture`, which captures
 /// the display hardware behind a shielding window and blocks `Cmd+Tab`, Mission Control, and Space switching.
-/// Using `WindowMode::BorderlessFullscreen` enters a native macOS full-screen Space so `Cmd+Tab` and desktop
-/// switching work seamlessly while hiding the Dock and menu bar.
+/// Using `WindowMode::BorderlessFullscreen` (with Bevy's default `borderless_game = true`) enters winit's
+/// `simple_fullscreen` with `NSApplicationPresentationHideDock | NSApplicationPresentationHideMenuBar`, so the
+/// menu bar never pops down when the mouse hits the top edge while `Cmd+Tab` works immediately.
 fn fullscreen_window_mode(m: paragon_core::gui::panels::options::ListedMode) -> bevy::window::WindowMode {
     #[cfg(target_os = "macos")]
     {
