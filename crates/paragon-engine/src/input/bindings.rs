@@ -44,13 +44,13 @@ pub fn keymap_rows(install: &paragon_assets::Index) -> Vec<(String, String)> {
 /// The key bindings' files as Paragon reads them, in order: the player's `KeyBindings.ini` (the game's, never written),
 /// then Paragon's own, which the Options screen's OK writes (as options.rs keeps Paragon's options over DragonAge.ini).
 fn key_binding_files(options_file: Option<&std::path::Path>) -> impl Iterator<Item = String> {
-    [
-        crate::ui::options::settings_file(KEY_BINDINGS_FILE),
-        crate::ui::options::own_settings_file_at(KEY_BINDINGS_FILE, options_file),
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(|p| std::fs::read_to_string(p).ok())
+    let settings = crate::ui::options::settings_file(KEY_BINDINGS_FILE);
+    let own = crate::ui::options::own_settings_file_at(KEY_BINDINGS_FILE, options_file)
+        .filter(|p| settings.as_ref() != Some(p));
+    [settings, own]
+        .into_iter()
+        .flatten()
+        .filter_map(|p| std::fs::read_to_string(p).ok())
 }
 
 impl ActionKeys {

@@ -106,6 +106,7 @@ fn scan_hero_slots(hero: &str) -> Vec<ScannedSlot> {
     }
     let own_root = paragon_assets::save::own_characters_dir();
     let roots = paragon_assets::save::characters_dir()
+        .filter(|c| *c != own_root)
         .into_iter()
         .map(|c| (c, false))
         .chain([(own_root, true)]);
@@ -233,7 +234,11 @@ pub fn heroes(install: &paragon_assets::Index, talks: &Talks, for_import: Option
     let dates = super::datetime::dates(install, talks);
     let mut names: Vec<String> = Vec::new();
     let own_root = paragon_assets::save::own_characters_dir();
-    for characters in paragon_assets::save::characters_dir().into_iter().chain([own_root]) {
+    for characters in paragon_assets::save::characters_dir()
+        .filter(|c| *c != own_root)
+        .into_iter()
+        .chain([own_root])
+    {
         if let Ok(dir) = std::fs::read_dir(characters) {
             for d in dir.filter_map(Result::ok).filter(|d| d.path().is_dir()) {
                 names.push(d.file_name().to_string_lossy().into_owned());
