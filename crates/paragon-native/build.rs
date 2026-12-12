@@ -53,26 +53,40 @@ fn main() {
         &toolchain,
         &std::fs::read(native.join("physx.cmake")).unwrap(),
     );
+    let ffmpeg = (target.os != "windows").then(|| {
+        prebuilt(
+            root,
+            "ffmpeg",
+            &target,
+            &configure,
+            &toolchain,
+            &std::fs::read(native.join("ffmpeg.cmake")).unwrap(),
+        )
+    });
 
     let (build_root, build, install, lock_path) = build_plan::native_paths(root, &target);
     std::fs::create_dir_all(&build_root).unwrap();
     let _native_lock = build_plan::os_lock(&lock_path);
 
     let configured = build.join("native-config.txt");
-    let wanted = build_plan::native_config_stamp(&target, &physx, &configure, &toolchain);
+    let wanted = build_plan::native_config_stamp(&target, &physx, ffmpeg.as_deref(), &configure, &toolchain);
     if !build.join("CMakeCache.txt").exists() || std::fs::read_to_string(&configured).ok().as_deref() != Some(&*wanted)
     {
         if build.exists() {
             let _ = std::fs::remove_dir_all(&build);
         }
-        run(Command::new("cmake")
-            .arg("-S")
+        let mut cmd = Command::new("cmake");
+        cmd.arg("-S")
             .arg(&native)
             .arg("-B")
             .arg(&build)
             .args(&configure)
             .arg(format!("-DPHYSX_PREBUILT={}", physx.display()))
-            .arg(format!("-DCMAKE_INSTALL_PREFIX={}", install.display())));
+            .arg(format!("-DCMAKE_INSTALL_PREFIX={}", install.display()));
+        if let Some(ffmpeg) = &ffmpeg {
+            cmd.arg(format!("-DFFMPEG_PREBUILT={}", ffmpeg.display()));
+        }
+        run(&mut cmd);
         std::fs::write(&configured, &wanted).expect("record what the native tree is configured with");
     }
     run(Command::new("cmake").arg("--build").arg(&build));
@@ -89,6 +103,9 @@ fn main() {
     println!("cargo:rerun-if-changed={}", stamp_path.display());
 
     println!("cargo:rustc-link-search=native={}", physx.join("lib").display());
+    if let Some(ffmpeg) = &ffmpeg {
+        println!("cargo:rustc-link-search=native={}", ffmpeg.join("lib").display());
+    }
     println!("cargo:rustc-link-search=native={}", install.join("lib").display());
     for lib in [
         "paragon_native",
@@ -99,14 +116,14 @@ fn main() {
         "paragon_PhysXCooking",
         "paragon_PhysXCommon",
         "paragon_PhysXFoundation",
+        "avformat",
+        "avcodec",
+        "avutil",
     ] {
         println!("cargo:rustc-link-lib=static={lib}");
     }
     match target.os.as_str() {
         "windows" => {
-            for lib in ["avformat", "avcodec", "avutil"] {
-                println!("cargo:rustc-link-lib=static={lib}");
-            }
             // FFmpeg's Windows dependencies.
             for lib in [
                 "ole32", "advapi32", "bcrypt", "user32", "ws2_32", "secur32", "mfuuid", "strmiids", "mfplat", "mf",
@@ -115,19 +132,10 @@ fn main() {
             }
         }
         "macos" => {
-            for dir in build_plan::macos_lib_search_dirs(&target.arch) {
-                if Path::new(dir).exists() {
-                    println!("cargo:rustc-link-search=native={dir}");
-                }
-            }
-            for lib in ["c++", "avformat", "avcodec", "avutil"] {
-                println!("cargo:rustc-link-lib=dylib={lib}");
-            }
+            println!("cargo:rustc-link-lib=dylib=c++");
         }
         _ => {
-            for lib in ["stdc++", "avformat", "avcodec", "avutil"] {
-                println!("cargo:rustc-link-lib=dylib={lib}");
-            }
+            println!("cargo:rustc-link-lib=dylib=stdc++");
         }
     }
 

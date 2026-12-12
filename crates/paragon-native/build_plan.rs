@@ -119,21 +119,20 @@ pub(crate) fn native_paths(root: &Path, target: &TargetInfo) -> (PathBuf, PathBu
     (build_root, build, install, lock)
 }
 
-pub(crate) fn native_config_stamp(target: &TargetInfo, physx: &Path, configure: &[String], toolchain: &str) -> String {
+pub(crate) fn native_config_stamp(
+    target: &TargetInfo,
+    physx: &Path,
+    ffmpeg: Option<&Path>,
+    configure: &[String],
+    toolchain: &str,
+) -> String {
+    let ffmpeg_line = ffmpeg.map_or_else(String::new, |p| format!("\nffmpeg={}", p.display()));
     format!(
-        "paragon_native\ntarget={}\nphysx={}\nflags={}\ntoolchain:\n{toolchain}",
+        "paragon_native\ntarget={}\nphysx={}{ffmpeg_line}\nflags={}\ntoolchain:\n{toolchain}",
         target.triple,
         physx.display(),
         configure.join(" "),
     )
-}
-
-pub(crate) fn macos_lib_search_dirs(target_arch: &str) -> [&'static str; 2] {
-    if target_arch == "x86_64" {
-        ["/usr/local/lib", "/opt/homebrew/lib"]
-    } else {
-        ["/opt/homebrew/lib", "/usr/local/lib"]
-    }
 }
 
 pub(crate) fn os_lock(path: &Path) -> std::fs::File {

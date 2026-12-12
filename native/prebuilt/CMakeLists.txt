@@ -1,8 +1,8 @@
-# Shared prebuilt native library (PhysX 5.9.1, one build per native/physx.cmake key).
-# crates/daolib-sys/build.rs builds it once into ../native-build/physx-<key>, and
-# native/CMakeLists.txt links what it installs there.
+# Shared prebuilt native libraries (PhysX 5.9.1 and LGPL Bink-only FFmpeg 7.1.2).
+# crates/paragon-native/build.rs builds each once into ../native-build/<part>-<target>-<key>,
+# and native/CMakeLists.txt links what is installed there.
 cmake_minimum_required(VERSION 3.21)
-project(paragon_prebuilt LANGUAGES CXX)
+project(paragon_prebuilt LANGUAGES C CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Paragon's native libraries are built 64-bit")
@@ -15,6 +15,10 @@ if(PART STREQUAL "physx")
     add_dependencies(prebuilt PhysXCharacterKinematic PhysXExtensions PhysX PhysXPvdSDK PhysXCommon PhysXCooking
                      PhysXFoundation)
     install(DIRECTORY "${paragon_physx_SOURCE_DIR}/physx/include/" DESTINATION include)
+elseif(PART STREQUAL "ffmpeg")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/../ffmpeg.cmake")
+    add_custom_target(prebuilt ALL)
+    add_dependencies(prebuilt paragon_ffmpeg)
 else()
-    message(FATAL_ERROR "PART must be physx")
+    message(FATAL_ERROR "PART must be physx or ffmpeg")
 endif()

@@ -38,10 +38,12 @@ if(WIN32)
     find_path(FFMPEG_INCLUDE libavcodec/avcodec.h REQUIRED)
     target_include_directories(paragon_native PRIVATE ${FFMPEG_INCLUDE})
 else()
-    find_path(FFMPEG_INCLUDE libavcodec/avcodec.h
-        HINTS /opt/homebrew/include /usr/local/include
-        REQUIRED)
-    target_include_directories(paragon_native SYSTEM PRIVATE ${FFMPEG_INCLUDE})
+    # FFmpeg's Bink (video.cpp), built statically from native/ffmpeg.cmake (LGPL, Bink alone).
+    set(FFMPEG_PREBUILT "" CACHE PATH "The shared folder holding static FFmpeg")
+    if(NOT EXISTS "${FFMPEG_PREBUILT}/include/libavcodec/avcodec.h")
+        message(FATAL_ERROR "No FFmpeg at FFMPEG_PREBUILT=${FFMPEG_PREBUILT}: crates/paragon-native/build.rs builds it")
+    endif()
+    target_include_directories(paragon_native SYSTEM PRIVATE "${FFMPEG_PREBUILT}/include")
 endif()
 
 install(TARGETS paragon_native ARCHIVE DESTINATION lib)

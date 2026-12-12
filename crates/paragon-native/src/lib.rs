@@ -27,8 +27,7 @@ mod build_plan;
 #[cfg(test)]
 mod build_plan_tests {
     use super::build_plan::{
-        TargetInfo, configure_flags, macos_lib_search_dirs, native_config_stamp, native_paths, os_lock, prebuilt_dir,
-        toolchain_identity,
+        TargetInfo, configure_flags, native_config_stamp, native_paths, os_lock, prebuilt_dir, toolchain_identity,
     };
     use std::path::Path;
     use std::sync::{Arc, Barrier};
@@ -82,8 +81,10 @@ mod build_plan_tests {
         assert_ne!(arm_install, x64_install);
         assert_ne!(arm_lock, x64_lock);
 
-        assert_eq!(macos_lib_search_dirs("aarch64")[0], "/opt/homebrew/lib");
-        assert_eq!(macos_lib_search_dirs("x86_64")[0], "/usr/local/lib");
+        let arm_ffmpeg = prebuilt_dir(root, "ffmpeg", &arm, &arm_flags, "", &[b"ffmpeg"]);
+        let x64_ffmpeg = prebuilt_dir(root, "ffmpeg", &x64, &x64_flags, "", &[b"ffmpeg"]);
+        assert_ne!(arm_ffmpeg, x64_ffmpeg);
+        assert_ne!(arm_ffmpeg, arm_prebuilt);
     }
 
     #[test]
@@ -117,9 +118,14 @@ mod build_plan_tests {
             prebuilt_dir(root, "physx", &gnu, &gnu_flags, &tc_a, &[b"recipe"]),
             prebuilt_dir(root, "physx", &gnu, &gnu_flags, &tc_b, &[b"recipe"]),
         );
+        let ffmpeg_dir = prebuilt_dir(root, "ffmpeg", &gnu, &gnu_flags, &tc_a, &[b"ffmpeg"]);
         assert_ne!(
-            native_config_stamp(&gnu, &gnu_dir, &gnu_flags, &tc_a),
-            native_config_stamp(&gnu, &gnu_dir, &gnu_flags, &tc_b),
+            native_config_stamp(&gnu, &gnu_dir, Some(&ffmpeg_dir), &gnu_flags, &tc_a),
+            native_config_stamp(&gnu, &gnu_dir, Some(&ffmpeg_dir), &gnu_flags, &tc_b),
+        );
+        assert_ne!(
+            native_config_stamp(&gnu, &gnu_dir, Some(&ffmpeg_dir), &gnu_flags, &tc_a),
+            native_config_stamp(&gnu, &gnu_dir, None, &gnu_flags, &tc_a),
         );
     }
 

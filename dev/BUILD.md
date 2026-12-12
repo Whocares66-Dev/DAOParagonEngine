@@ -18,11 +18,11 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 Install build and asset-unpacking dependencies with [Homebrew](https://brew.sh):
 
 ```bash
-brew install cmake ninja ffmpeg innoextract mingw-w64
+brew install cmake ninja innoextract mingw-w64
 brew install --cask --no-quarantine wine-stable
 ```
 
-- `cmake`, `ninja`, `ffmpeg` — required to build Paragon (PhysX & Bink video decoding).
+- `cmake`, `ninja` — required to build Paragon's statically linked native libraries (PhysX 5.9.1 and minimal LGPL Bink-only FFmpeg 7.1.2, both fetched and compiled automatically).
 - `innoextract` — unpacks the GOG Windows installer without running Windows.
 - `mingw-w64` (`i686-w64-mingw32-g++`) & `wine-stable` — used **once** during SpeedTree baking to run the game's 32-bit `speedtreert.dll`. Paragon itself runs 100% natively on macOS (Metal / Bevy) and never invokes Wine during gameplay.
 
@@ -59,13 +59,21 @@ Dragon Age: Origins stores trees, bushes, and grass as SpeedTree 4.1 `.spt` file
 
 This compiles [`tools/spt_bake/spt_bake.cpp`](../tools/spt_bake/spt_bake.cpp) via `i686-w64-mingw32-g++`, bakes all `.spt` meshes (`.ptree`) and `.wnd` wind tables (`.pwnd`) in parallel using Wine, and caches the result permanently inside `~/game/dao/paragon/speedtree/`. Once baked, Wine is no longer needed to play.
 
-### 5. Build Paragon
+### 5. Build Paragon (or Package `Paragon.app` / `.dmg`)
 
 Build the engine and launcher in release mode (`CARGO_INCREMENTAL=0` is recommended for faster, cleaner release builds):
 
 ```bash
 CARGO_INCREMENTAL=0 cargo build --release -p paragon -p paragon-launcher
 ```
+
+To build a self-contained **`Paragon.app`** bundle (containing both `paragon-launcher` and `paragon`, with zero Homebrew runtime dependencies) and a drag-to-Applications **`.dmg`** under `target/macos/`:
+
+```bash
+./tools/package_macos.sh
+```
+
+Pass `--app-only` to build `target/macos/Paragon.app` without creating the `.dmg`, or `--no-build` to package already-built release binaries.
 
 ### 6. Run
 
