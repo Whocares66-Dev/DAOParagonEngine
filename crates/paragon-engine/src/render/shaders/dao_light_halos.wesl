@@ -76,7 +76,11 @@ fn point_light_scatter(light_pos: vec3<f32>, radius: f32, core: f32, ray_dir: ve
     let core_sq = core * core;
     let a = sqrt(d_perp_sq + core_sq);
     let integral = (atan(s1 / a) - atan(s0 / a)) / a - (s1 - s0) / (r_sq + core_sq);
-    return max(integral, 0.0) * core;
+    // Smooth cubic radial feather dissolves the outer bounding sphere so halos melt organically
+    // into surrounding air instead of showing a spherical/oval silhouette.
+    let radial = saturate(1.0 - d_perp_sq / r_sq);
+    let feather = radial * radial * radial;
+    return max(integral, 0.0) * core * feather;
 }
 
 @fragment

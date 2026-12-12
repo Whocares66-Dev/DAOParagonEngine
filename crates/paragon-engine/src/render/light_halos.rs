@@ -48,13 +48,13 @@ const FADE_START_DISTANCE: f32 = 38.0;
 /// Fallback ray length (metres) when depth buffer holds reverse-Z sky (`0.0`).
 const SKY_FALLBACK_DEPTH: f32 = 120.0;
 /// Subtle linear HDR atmospheric scattering gain calibrated for DAO's dark fantasy contrast.
-const SCATTER_STRENGTH: f32 = 0.006;
+const SCATTER_STRENGTH: f32 = 0.0038;
 /// Halo sphere radius as a fraction of the light's authored reach.
-const HALO_RADIUS_SCALE: f32 = 0.14;
+const HALO_RADIUS_SCALE: f32 = 0.22;
 /// Minimum atmospheric halo radius (metres).
-const MIN_HALO_RADIUS: f32 = 0.25;
+const MIN_HALO_RADIUS: f32 = 0.30;
 /// Maximum atmospheric halo radius (metres) to avoid room-filling fog orbs around braziers.
-const MAX_HALO_RADIUS: f32 = 1.35;
+const MAX_HALO_RADIUS: f32 = 2.10;
 /// Squared world distance threshold (5 cm) below which a `FigureDynamic` light is treated as
 /// the dual-domain twin of an already-collected `LevelDynamic` VFX light.
 const DUAL_DOMAIN_DEDUP_DIST_SQ: f32 = 0.05 * 0.05;
@@ -170,7 +170,7 @@ pub(crate) fn select_halo_lights(
             continue;
         }
 
-        let core_radius = (halo_radius * 0.06).max(0.08);
+        let core_radius = (halo_radius * 0.045).max(0.05);
         let score = luma * halo_radius * fade / (dist * dist + 1.0);
         ranked.push((
             score,
@@ -784,7 +784,9 @@ mod tests {
         let core_sq = core * core;
         let a = (d_perp_sq + core_sq).sqrt();
         let integral = ((s1 / a).atan() - (s0 / a).atan()) / a - (s1 - s0) / (r_sq + core_sq);
-        integral.max(0.0) * core
+        let radial = (1.0 - d_perp_sq / r_sq).clamp(0.0, 1.0);
+        let feather = radial * radial * radial;
+        integral.max(0.0) * core * feather
     }
 
     #[test]

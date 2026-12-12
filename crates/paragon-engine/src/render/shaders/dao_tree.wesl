@@ -522,13 +522,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             shadow = sun_shadow_taps(biased, false);
         }
         // Keep shadow factor in [0, 1] (fade to unshadowed on back-faces without going negative on
-        // sun-facing bark) and modulate direct sunlight while preserving warm forest ambient so
-        // dynamic canopy shadows never triple-darken tree trunks to pitch black.
+        // sun-facing bark) and add wrapped sky/canopy bounce proportional to sunlight so dark-barked
+        // trunks stay legible on their shadow side instead of crushing to pitch black, while staying
+        // naturally dark at night (sun == 0).
+        let wrap = saturate(dot(n, l) * 0.5 + 0.5);
         let sh = mix(shadow, 1.0, saturate(-n_dot_l));
-        lit = ambient * mix(0.75, 1.0, sh) + max(dot(n, l), 0.05) * sun * sh;
+        let sky_bounce = sun * (0.45 + 0.20 * wrap) * mix(0.75, 1.0, sh);
+        let direct = max(dot(n, l), 0.0) * sun * sh;
+        lit = ambient * mix(1.15, 1.35, sh) + sky_bounce + direct;
         let d = darkening(in.height, 1.0, w);
-        let up_trunk = (in.height - 0.5) * 0.157142863 + 0.45;
-        kept = max(saturate(w * (d * up_trunk - d) + d), 0.45);
+        let up_trunk = mix(0.85, 1.0, saturate((in.height - 0.5) * 0.25));
+        kept = max(saturate(w * (d * up_trunk - d) + d), 0.80);
     } else {
         // spt_fronds.vsh lights per vertex (o2: max(N.L, 0) by g_vLightDiffuse) and
         // spt_leafcards.psh per pixel, both on the geometric normal; the darkening alone.
@@ -564,6 +568,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var colour = frame_colour(albedo * irradiance);
     colour = apply_scene_fog(colour, view.world_position - in.world_position, scene_fog[material.fog_scene.x]);
     // The branch writes g_fAlphaMultiplier as its alpha (1 but in the faded draw); fronds and cards the texture's by it.
-    let alpha = select(decal.a * material.variant.w, material.variant.w, part == 0u);
+    // In linear HDR blending, vanilla DX9's 0.12 tactical cutoff floor leaves cut-away trees nearly invisible
+    // over bright terrain; remap faded alpha [0.12, 1.0] -> [0.38, 1.0] so tactical trees stay clearly translucent.
+    let fade_mult = select(
+        material.variant.w,
+        mix(0.38, 1.0, saturate((material.variant.w - 0.12) / 0.88)),
+        material.variant.w < 0.999,
+    );
+    let alpha = select(decal.a * fade_mult, fade_mult, part == 0u);
     return vec4<f32>(colour, alpha);
 }
