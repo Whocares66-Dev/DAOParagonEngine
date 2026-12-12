@@ -117,7 +117,7 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-fn luminance(rgb: Vec3) -> f32 {
+pub(crate) fn luminance(rgb: Vec3) -> f32 {
     rgb.dot(Vec3::new(0.2126, 0.7152, 0.0722))
 }
 
@@ -245,8 +245,8 @@ pub(crate) fn register(app: &mut App) {
 }
 
 #[derive(Resource, Default)]
-struct ExtractedPracticalLights {
-    lights: Vec<PracticalLight>,
+pub(crate) struct ExtractedPracticalLights {
+    pub(crate) lights: Vec<PracticalLight>,
 }
 
 /// Decodes a practical light's chromaticity into linear HDR and soft-compresses its total
@@ -291,7 +291,7 @@ fn extract_node_light(
     })
 }
 
-fn collect_practical_lights(
+pub(crate) fn collect_practical_lights(
     manager: &paragon_core::rendering::lights::manager::LightManager,
     root: &GlobalTransform,
     out: &mut Vec<PracticalLight>,

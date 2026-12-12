@@ -257,7 +257,7 @@ fn update_sky(
     // are dirtied on animated skies or tactical camera zoom.
     if fogs
         .bypass_change_detection()
-        .set(crate::render::material::scene_fog::FogScene::Level, fog)
+        .set_with_sun(crate::render::material::scene_fog::FogScene::Level, fog, look.sun)
     {
         fogs.set_changed();
     }

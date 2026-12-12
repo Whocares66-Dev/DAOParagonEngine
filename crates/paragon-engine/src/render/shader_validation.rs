@@ -381,6 +381,12 @@ fn water_and_flowing_water_ssr_shaders_link_and_validate() {
             include_str!("shaders/dao_common.wesl"),
         ),
         (
+            "embedded://paragon_engine/render/shaders/dao_shadow.wesl",
+            r#"fn sun_shadow_taps(p: vec3<f32>, fast: bool) -> f32 { return 1.0; }
+               fn sun_shadow_to_light() -> vec3<f32> { return vec3<f32>(0.0, 1.0, 0.0); }
+               fn point_light_shadow(p: vec3<f32>, g: vec3<f32>, lp: vec3<f32>) -> f32 { return 1.0; }"#,
+        ),
+        (
             "embedded://paragon_engine/render/shaders/dao_ssr.wesl",
             include_str!("shaders/dao_ssr.wesl"),
         ),
@@ -565,14 +571,33 @@ struct DirectionalLight {
     cascades_overlap_proportion: f32,
     depth_texture_base_index: u32,
 };
+struct ClusteredLight {
+    light_custom_data: vec4<f32>,
+    color_inverse_square_range: vec4<f32>,
+    position_radius: vec4<f32>,
+    flags: u32,
+    shadow_depth_bias: f32,
+    shadow_normal_bias: f32,
+    spot_light_tan_angle: f32,
+    soft_shadow_size: f32,
+    shadow_map_near_z: f32,
+    decal_index: u32,
+    range: f32,
+};
+struct ClusteredLights {
+    data: array<ClusteredLight>,
+};
 struct Lights {
     directional_lights: array<DirectionalLight, 1>,
     n_directional_lights: u32,
 };
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<uniform> lights: Lights;
+@group(0) @binding(2) var point_shadow_textures: texture_depth_cube_array;
+@group(0) @binding(3) var point_shadow_textures_comparison_sampler: sampler_comparison;
 @group(0) @binding(5) var directional_shadow_textures: texture_depth_2d_array;
 @group(0) @binding(6) var directional_shadow_textures_comparison_sampler: sampler_comparison;
+@group(0) @binding(8) var<storage> clustered_lights: ClusteredLights;
 @group(0) @binding(11) var<uniform> globals: Globals;"#,
         "embedded://bevy_pbr/render/mesh_view_bindings.wesl",
     );
@@ -612,11 +637,12 @@ fn mesh_tangent_local_to_world(_m: mat4x4<f32>, t: vec4<f32>, _instance: u32) ->
     );
 
     let shadow_caller = register(
-        r#"import paragon_engine::render::shaders::dao_shadow::{sun_shadow, sun_shadow_taps, sun_shadow_to_light};
+        r#"import paragon_engine::render::shaders::dao_shadow::{sun_shadow, sun_shadow_taps, sun_shadow_to_light, point_light_shadow};
 @fragment
 fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
     let to_light = sun_shadow_to_light();
-    return vec4<f32>(sun_shadow(p), sun_shadow_taps(p, true), to_light.x, to_light.y);
+    let pt = point_light_shadow(p, vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 2.0, 3.0));
+    return vec4<f32>(sun_shadow(p), sun_shadow_taps(p, true), to_light.x, pt);
 }"#,
         "shaders/unified_shadow_caller.wesl",
     );
@@ -637,7 +663,10 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
         "embedded://paragon_engine/render/shaders/dao_character.wesl",
     );
 
-    let base_defs = vec![ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3)];
+    let base_defs = vec![
+        ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
+        ShaderDefVal::Bool("AVAILABLE_STORAGE_BUFFER_BINDINGS__GE_3".into(), true),
+    ];
     for (name, id, defs) in [
         ("dao_shadow_caller", shadow_caller, base_defs.clone()),
         ("dao_static", dao_static, base_defs.clone()),
@@ -666,6 +695,23 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
             vec![
                 ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
                 ShaderDefVal::Bool("PREPASS_ALPHA_TESTED".into(), true),
+            ],
+        ),
+        (
+            "dao_tree_foliage_a2c",
+            dao_tree,
+            vec![
+                ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
+                ShaderDefVal::Bool("FOLIAGE_A2C".into(), true),
+            ],
+        ),
+        (
+            "dao_tree_foliage_a2c_prepass",
+            dao_tree,
+            vec![
+                ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
+                ShaderDefVal::Bool("PREPASS_PIPELINE".into(), true),
+                ShaderDefVal::Bool("FOLIAGE_A2C_PREPASS".into(), true),
             ],
         ),
         (

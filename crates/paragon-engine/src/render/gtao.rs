@@ -116,6 +116,47 @@ pub(crate) fn sun_view_dir(world_from_view: Mat4, to_sun_world: Option<Vec3>) ->
     (in_gtao_view / len_sq.sqrt()).extend(1.0)
 }
 
+/// Selects the dominant nearby practical light for indoor/night screen-space contact shadows and
+/// transforms it into `dao_gtao.wesl` view space (`+X` right, `+Y` up, `+Z` into screen, `w = reach`).
+/// Returns `Vec4::ZERO` outdoors (`to_sun_world.is_some()`) or when no practical light is in range.
+pub(crate) fn indoor_point_view_pos(
+    world_from_view: Mat4,
+    to_sun_world: Option<Vec3>,
+    practicals: &[crate::render::light_halos::PracticalLight],
+) -> Vec4 {
+    if to_sun_world.is_some() || practicals.is_empty() {
+        return Vec4::ZERO;
+    }
+    let camera_pos = world_from_view.w_axis.truncate();
+    let camera_fwd = -world_from_view.z_axis.truncate().normalize_or(Vec3::NEG_Z);
+    let focus = camera_pos + camera_fwd * 4.0;
+    let mut best: Option<(f32, &crate::render::light_halos::PracticalLight)> = None;
+    for light in practicals {
+        if light.reach <= 0.5 {
+            continue;
+        }
+        let dist = light.position.distance(focus);
+        let max_dist = light.reach.min(20.0) + 4.0;
+        if dist >= max_dist {
+            continue;
+        }
+        let luma = crate::render::light_halos::luminance(light.color.max(Vec3::ZERO));
+        if luma <= 0.08 {
+            continue;
+        }
+        let score = luma * light.reach / (dist * dist + 1.5);
+        if best.is_none_or(|(best_score, _)| score > best_score) {
+            best = Some((score, light));
+        }
+    }
+    let Some((_, light)) = best else {
+        return Vec4::ZERO;
+    };
+    let view_from_world = world_from_view.inverse();
+    let vp = view_from_world.transform_point3(light.position);
+    Vec4::new(vp.x, vp.y, -vp.z, light.reach)
+}
+
 /// Uniform parameters for `dao_gtao.wesl`.
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
 pub(crate) struct GtaoUniform {
@@ -126,6 +167,9 @@ pub(crate) struct GtaoUniform {
     /// Unit direction pointing *toward* the outdoor sun in GTAO view space (`+X` right, `+Y` up,
     /// `+Z` into screen), with `w == 1.0` outdoors and `w == 0.0` indoors.
     pub(crate) sun_view_dir: Vec4,
+    /// Dominant nearby indoor/night practical light position in GTAO view space (`+X` right, `+Y` up,
+    /// `+Z` into screen), with `w = reach` when active indoors and `w == 0.0` outdoors.
+    pub(crate) point_view_pos: Vec4,
     /// `(contact_strength, contact_range_meters, bounce_strength, 0.0)`.
     pub(crate) lighting: Vec4,
     /// Active level fog colour (working linear RGB) and squared fog intensity in `w` (`SceneFogRow::colour`).
@@ -138,10 +182,31 @@ pub(crate) struct GtaoUniform {
 ///
 /// `params.zw` encodes the inverse dimensions of the resolution-adaptive AO scratch buffer
 /// (full-res at `<= 1080p`, half-res above `1080p`).
+#[cfg(test)]
 pub(crate) fn gtao_uniform(
     clip_from_view: Mat4,
     world_from_view: Mat4,
     to_sun_world: Option<Vec3>,
+    level_fog: SceneFogRow,
+    quality: GtaoQuality,
+    size: Extent3d,
+) -> GtaoUniform {
+    gtao_uniform_with_lights(
+        clip_from_view,
+        world_from_view,
+        to_sun_world,
+        &[],
+        level_fog,
+        quality,
+        size,
+    )
+}
+
+pub(crate) fn gtao_uniform_with_lights(
+    clip_from_view: Mat4,
+    world_from_view: Mat4,
+    to_sun_world: Option<Vec3>,
+    practicals: &[crate::render::light_halos::PracticalLight],
     level_fog: SceneFogRow,
     quality: GtaoQuality,
     size: Extent3d,
@@ -159,6 +224,7 @@ pub(crate) fn gtao_uniform(
         lens_proj: Vec4::new(lens_x, lens_y, proj_c22, proj_c32),
         params: Vec4::new(quality.ao_strength, quality.ao_radius, inv_w, inv_h),
         sun_view_dir: sun_view_dir(world_from_view, to_sun_world),
+        point_view_pos: indoor_point_view_pos(world_from_view, to_sun_world, practicals),
         lighting: Vec4::new(
             quality.contact_strength,
             quality.contact_range,
@@ -436,6 +502,7 @@ fn create_scratch_target(device: &RenderDevice, size: Extent3d, label: &'static 
 fn prepare_gtao_resources(
     enhancements: Option<Res<GraphicsEnhancements>>,
     sun: Option<Res<ExtractedSunDir>>,
+    practicals: Option<Res<crate::render::light_halos::ExtractedPracticalLights>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     mut scratch: ResMut<GtaoScratch>,
@@ -456,10 +523,12 @@ fn prepare_gtao_resources(
     });
     let to_sun_world = sun.as_deref().and_then(|s| s.to_sun_world);
     let level_fog = sun.as_deref().map_or_else(SceneFogRow::default, |s| s.level_fog);
-    scratch.uniform.set(gtao_uniform(
+    let practical_slice = practicals.as_deref().map_or(&[][..], |p| p.lights.as_slice());
+    scratch.uniform.set(gtao_uniform_with_lights(
         view.clip_from_view,
         view.world_from_view.to_matrix(),
         to_sun_world,
+        practical_slice,
         level_fog,
         quality,
         size,

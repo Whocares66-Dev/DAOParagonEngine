@@ -34,7 +34,7 @@
 // Not yet: the branches' fade near the eye (oC0.w), the depth for depth of field
 // (oC1), the billboards' own normals per image (g_amBBNormals), leaf meshes (spt_leafmeshes).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, apply_scene_fog, SceneFog, alpha_test_discard, frame_colour, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, lamp_falloff};
+import paragon_engine::render::shaders::dao_common::{game_axes, apply_scene_fog, SceneFog, alpha_test_discard, frame_colour, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, lamp_falloff, dao_foliage_translucency};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 @if(PREPASS_PIPELINE)
 import bevy_render::{view::View, globals::Globals};
@@ -405,14 +405,22 @@ fn tree_prepass_discard(in: VertexOutput) {
         let uv1 = billboard_uv(in.images.y, in.uv);
         let decal0 = textureSample(diffuse_texture, diffuse_sampler, uv0);
         let decal1 = textureSample(diffuse_texture, diffuse_sampler, uv1);
-        let pass0 = alpha_passes(decal0.a * in.alpha.x, material.variant.z);
-        let pass1 = alpha_passes(decal1.a * in.alpha.y, material.variant.z);
+        var ref_a = material.variant.z;
+        @if(FOLIAGE_A2C_PREPASS) {
+            ref_a = min(ref_a + 0.14, 0.92);
+        }
+        let pass0 = alpha_passes(decal0.a * in.alpha.x, ref_a);
+        let pass1 = alpha_passes(decal1.a * in.alpha.y, ref_a);
         if (!pass0 && !pass1) {
             discard;
         }
     } else if (material.variant.y > 0.0) {
         let decal = textureSample(diffuse_texture, diffuse_sampler, in.uv);
-        if (!alpha_passes(decal.a, in.alpha.x)) {
+        var ref_a = in.alpha.x;
+        @if(FOLIAGE_A2C_PREPASS) {
+            ref_a = min(ref_a + 0.14, 0.92);
+        }
+        if (!alpha_passes(decal.a, ref_a)) {
             discard;
         }
     }
@@ -450,6 +458,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let part = u32(material.variant.x);
     var uv = in.uv;
     var decal: vec4<f32>;
+    var a2c_raw_alpha = 1.0;
+    var a2c_ref = 0.0;
     if (part == 3u) {
         // Both images, each alpha tested as its own draw, alpha = texture alpha x fade term
         // (spt_billboards0.psh's oC0.w) above 84 (SPT_Billboards.sta). Where both pass, the later
@@ -458,21 +468,29 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let uv1 = billboard_uv(in.images.y, in.uv);
         let decal0 = textureSample(diffuse_texture, diffuse_sampler, uv0);
         let decal1 = textureSample(diffuse_texture, diffuse_sampler, uv1);
-        let pass0 = alpha_passes(decal0.a * in.alpha.x, material.variant.z);
-        let pass1 = alpha_passes(decal1.a * in.alpha.y, material.variant.z);
-        @if(!PREPASS_ALPHA_TESTED) {
+        let a0 = decal0.a * in.alpha.x;
+        let a1 = decal1.a * in.alpha.y;
+        let pass0 = alpha_passes(a0, material.variant.z);
+        let pass1 = alpha_passes(a1, material.variant.z);
+        a2c_raw_alpha = max(a0, a1);
+        a2c_ref = material.variant.z;
+        @if(!PREPASS_ALPHA_TESTED && !FOLIAGE_A2C) {
             if (!pass0 && !pass1) {
                 discard;
             }
         }
-        uv = select(uv0, uv1, pass1);
-        decal = select(decal0, decal1, pass1);
+        uv = select(uv0, uv1, pass1 || (!pass0 && a1 > a0));
+        decal = select(decal0, decal1, pass1 || (!pass0 && a1 > a0));
     } else {
         decal = textureSample(diffuse_texture, diffuse_sampler, uv);
+        a2c_raw_alpha = decal.a;
+        a2c_ref = in.alpha.x;
         // The fronds and leaves by the instance's alpha reference; the branch writes 1 and is not cut.
         // When `PREPASS_ALPHA_TESTED` is set, the depth prepass already alpha-tested this pixel and the
         // main pass runs with `depth_compare = Equal`, restoring hardware Early-Z / TBDR HSR.
-        @if(!PREPASS_ALPHA_TESTED) {
+        // When `FOLIAGE_A2C` is set (MSAA > 1), hardware Alpha-to-Coverage converts sharpened alpha
+        // into subpixel coverage without binary `discard`.
+        @if(!PREPASS_ALPHA_TESTED && !FOLIAGE_A2C) {
             if (material.variant.y > 0.0 && !alpha_passes(decal.a, in.alpha.x)) {
                 discard;
             }
@@ -541,7 +559,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (material.receives_sun_shadow != 0u || material.sun_direction.w > 0.0) {
             sh = sun_shadow_foliage(in.world_position);
         }
-        lit = ambient * mix(0.75, 1.0, sh) + max(dot(geometric, l), 0.0) * sun * sh;
+        let translucency = dao_foliage_translucency(geometric, view.world_position - in.world_position, l, sun, sh);
+        lit = ambient * mix(0.75, 1.0, sh) + max(dot(geometric, l), 0.0) * sun * sh + translucency;
         kept = darkening(in.height, 1.0, color_multiplier.w);
     }
     var dynamic_diffuse = vec3<f32>(0.0);
@@ -564,6 +583,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var colour = frame_colour(albedo * irradiance);
     colour = apply_scene_fog(colour, view.world_position - in.world_position, scene_fog[material.fog_scene.x]);
     // The branch writes g_fAlphaMultiplier as its alpha (1 but in the faded draw); fronds and cards the texture's by it.
-    let alpha = select(decal.a * material.variant.w, material.variant.w, part == 0u);
-    return vec4<f32>(colour, alpha);
+    // Under hardware Alpha-to-Coverage (`FOLIAGE_A2C`), sharpen alpha across the cutout threshold by screen-space
+    // derivative `fwidth` so 4× MSAA resolves smooth subpixel leaf/grass silhouettes without blurring interior opacity.
+    @if(FOLIAGE_A2C) {
+        let a2c = saturate((a2c_raw_alpha - a2c_ref) / max(fwidth(a2c_raw_alpha), 0.0001) + 0.5);
+        return vec4<f32>(colour, a2c);
+    }
+    @else {
+        let alpha = select(decal.a * material.variant.w, material.variant.w, part == 0u);
+        return vec4<f32>(colour, alpha);
+    }
 }

@@ -488,10 +488,48 @@ impl Material for DaoTree {
                     target.blend = Some(crate::render::state::FadeMode::blend());
                 }
             }
+        } else if key.bind_group_data.alpha_tested && descriptor.multisample.count > 1 {
+            apply_foliage_alpha_to_coverage(descriptor);
         } else {
             apply_prepass_early_z(descriptor, key.mesh_key);
         }
         Ok(())
+    }
+}
+
+/// Enables hardware Alpha-to-Coverage (A2C) for alpha-tested foliage when MSAA is active (`sample_count > 1`).
+///
+/// - On the MSAA depth prepass (`PREPASS_PIPELINE`, 0 color targets): tightens discard to the solid leaf interior
+///   (`FOLIAGE_A2C_PREPASS`) so GTAO/SunShafts/Hi-Z see opaque leaf cores while leaving the 1-px edge fringe clear.
+/// - On the MSAA main pass (with color target 0): enables `alpha_to_coverage_enabled` and `FOLIAGE_A2C`, turning
+///   4× MSAA into smooth 5-level subpixel coverage across leaf, frond, and grass edges with zero extra passes.
+/// - Shadow maps always run at `sample_count == 1`, so they keep the standard binary cutout threshold.
+fn apply_foliage_alpha_to_coverage(descriptor: &mut RenderPipelineDescriptor) {
+    let is_prepass = descriptor
+        .vertex
+        .shader_defs
+        .iter()
+        .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"));
+    if is_prepass {
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            fragment
+                .shader_defs
+                .push(ShaderDefVal::Bool("FOLIAGE_A2C_PREPASS".into(), true));
+        }
+        return;
+    }
+    let has_color_target = descriptor
+        .fragment
+        .as_ref()
+        .is_some_and(|fragment| fragment.targets.iter().any(Option::is_some));
+    if !has_color_target {
+        return;
+    }
+    descriptor.multisample.alpha_to_coverage_enabled = true;
+    if let Some(fragment) = descriptor.fragment.as_mut() {
+        fragment
+            .shader_defs
+            .push(ShaderDefVal::Bool("FOLIAGE_A2C".into(), true));
     }
 }
 
@@ -521,21 +559,25 @@ fn apply_prepass_early_z(descriptor: &mut RenderPipelineDescriptor, mesh_key: Me
     }
 }
 
-/// What [`DaoTree`]'s pipeline is keyed by: whether its part is seen from both sides, and whether it is faded.
+/// What [`DaoTree`]'s pipeline is keyed by: whether its part is seen from both sides, leaf mesh layout, faded state,
+/// and alpha-tested cutout status.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(C)]
 pub struct DaoTreeKey {
     two_sided: bool,
     leaf_mesh: bool,
     faded: bool,
+    alpha_tested: bool,
 }
 
 impl From<&DaoTree> for DaoTreeKey {
     fn from(material: &DaoTree) -> Self {
+        let is_billboard = material.params.variant.x == TreePart::Billboard as u8 as f32;
         Self {
             two_sided: material.params.variant.x != TreePart::Branch as u8 as f32,
             leaf_mesh: material.params.variant.x == TreePart::LeafMesh as u8 as f32,
             faded: material.params.variant.w < 1.0,
+            alpha_tested: material.params.variant.y > 0.0 || (is_billboard && material.params.variant.z > 0.0),
         }
     }
 }
@@ -794,5 +836,90 @@ mod tests {
         assert_eq!(ds.depth_compare, Some(CompareFunction::GreaterEqual));
         assert_eq!(ds.depth_write_enabled, Some(true));
         assert!(no_prepass.fragment.as_ref().unwrap().shader_defs.is_empty());
+    }
+
+    #[test]
+    fn foliage_alpha_to_coverage_sets_a2c_on_msaa_main_pass_and_tight_prepass_only() {
+        use super::apply_foliage_alpha_to_coverage;
+        use bevy::render::render_resource::{
+            ColorTargetState, ColorWrites, CompareFunction, DepthBiasState, DepthStencilState, FragmentState,
+            MultisampleState, PrimitiveState, RenderPipelineDescriptor, StencilState, TextureFormat, VertexState,
+        };
+        use bevy::shader::{Shader, ShaderDefVal};
+
+        let make_msaa_desc = |prepass: bool, with_color: bool| {
+            let vertex_defs = if prepass {
+                vec![ShaderDefVal::Bool("PREPASS_PIPELINE".into(), true)]
+            } else {
+                Vec::new()
+            };
+            let targets = if with_color {
+                vec![Some(ColorTargetState {
+                    format: TextureFormat::Rgba16Float,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                })]
+            } else {
+                Vec::new()
+            };
+            RenderPipelineDescriptor {
+                label: None,
+                layout: Vec::new(),
+                immediate_size: 0,
+                vertex: VertexState {
+                    shader: Handle::<Shader>::default(),
+                    shader_defs: vertex_defs,
+                    entry_point: None,
+                    buffers: Vec::new(),
+                    constants: default(),
+                },
+                primitive: PrimitiveState::default(),
+                depth_stencil: Some(DepthStencilState {
+                    format: TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(CompareFunction::GreaterEqual),
+                    stencil: StencilState::default(),
+                    bias: DepthBiasState::default(),
+                }),
+                multisample: MultisampleState { count: 4, ..default() },
+                fragment: Some(FragmentState {
+                    shader: Handle::<Shader>::default(),
+                    shader_defs: Vec::new(),
+                    entry_point: None,
+                    targets,
+                    constants: default(),
+                }),
+                zero_initialize_workgroup_memory: false,
+            }
+        };
+
+        let mut main_msaa = make_msaa_desc(false, true);
+        apply_foliage_alpha_to_coverage(&mut main_msaa);
+        assert!(main_msaa.multisample.alpha_to_coverage_enabled);
+        assert!(
+            main_msaa
+                .fragment
+                .as_ref()
+                .unwrap()
+                .shader_defs
+                .iter()
+                .any(|d| matches!(d, ShaderDefVal::Bool(name, true) if name == "FOLIAGE_A2C"))
+        );
+
+        let mut prepass_msaa = make_msaa_desc(true, false);
+        apply_foliage_alpha_to_coverage(&mut prepass_msaa);
+        assert!(
+            !prepass_msaa.multisample.alpha_to_coverage_enabled,
+            "depth-only prepass must never enable alpha_to_coverage without color targets"
+        );
+        assert!(
+            prepass_msaa
+                .fragment
+                .as_ref()
+                .unwrap()
+                .shader_defs
+                .iter()
+                .any(|d| matches!(d, ShaderDefVal::Bool(name, true) if name == "FOLIAGE_A2C_PREPASS"))
+        );
     }
 }

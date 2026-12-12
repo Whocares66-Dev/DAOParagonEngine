@@ -9,7 +9,10 @@ use crate::render::render_path::PathCamera;
 use crate::vector::ToGlam;
 use bevy::asset::embedded_asset;
 use bevy::camera::primitives::Aabb;
-use bevy::light::{CascadeShadowConfig, DirectionalLightShadowMap, NotShadowCaster, SimulationLightSystems};
+use bevy::light::{
+    CascadeShadowConfig, DirectionalLightShadowMap, NotShadowCaster, PointLight, PointLightShadowMap,
+    SimulationLightSystems,
+};
 use bevy::prelude::*;
 use paragon_core::rendering::shadow_maps::{SPLIT_BLEND_FROM, ShadowMaps, ShadowReach};
 use paragon_core::rendering::shadow_partition::SIDE;
@@ -22,6 +25,17 @@ use fitting::fit;
 
 /// Unified shadow map side length in texels per cascade.
 pub const SHADOW_MAP_SIZE: usize = 2048;
+/// Cube shadow map side length per face for indoor/night dynamic practical point lights.
+pub const POINT_SHADOW_MAP_SIZE: usize = 512;
+/// Maximum number of concurrent shadow-casting indoor/night practical point lights.
+const MAX_PRACTICAL_SHADOW_LIGHTS: usize = 2;
+/// Minimum separation (metres) between selected shadow-casting practical lights so paired flame
+/// nodes on one brazier or campfire do not consume both shadow slots.
+const PRACTICAL_SHADOW_MIN_SEPARATION_SQ: f32 = 1.5 * 1.5;
+/// Hysteresis stickiness multiplier for lights already occupying a shadow slot.
+const PRACTICAL_SHADOW_HYSTERESIS: f32 = 1.25;
+/// Maximum position delta (metres) to match a candidate against an active shadow slot for hysteresis.
+const PRACTICAL_SHADOW_MATCH_DIST_SQ: f32 = 0.35 * 0.35;
 /// Unified 3-cascade reaches in metres (~1.6 cm/texel near, ~4.8 cm/texel mid, up to 105 m outdoor coverage).
 pub const CASCADE_BOUNDS: [f32; 3] = [14.0, 42.0, 105.0];
 /// Overlap fraction between adjacent cascades for smooth cross-fade in `dao_shadow.wesl`.
@@ -52,39 +66,44 @@ pub(crate) fn register(app: &mut App) {
     {
         embedded_asset!(app, "shaders/dao_shadow.wesl");
     }
-    app.add_systems(Startup, (read_quality, load_library).chain())
-        .init_resource::<Reach>()
-        .init_resource::<SplitBlend>()
-        .add_systems(
-            PostUpdate,
-            (
-                classify,
-                classify_enhanced_architecture,
-                apply,
-                far_reach.after(crate::camera::CameraSystems::Apply),
-                sync_enhanced_casters.after(TransformSystems::Propagate),
-                sync_near_grass_casters.after(TransformSystems::Propagate),
-            )
-                .chain(),
+    app.insert_resource(PointLightShadowMap {
+        size: POINT_SHADOW_MAP_SIZE,
+    })
+    .add_systems(Startup, (read_quality, load_library).chain())
+    .init_resource::<Reach>()
+    .init_resource::<SplitBlend>()
+    .add_systems(
+        PostUpdate,
+        (
+            classify,
+            classify_enhanced_architecture,
+            apply,
+            far_reach.after(crate::camera::CameraSystems::Apply),
+            sync_enhanced_casters.after(TransformSystems::Propagate),
+            sync_near_grass_casters.after(TransformSystems::Propagate),
         )
-        .add_systems(
-            PostUpdate,
-            sync_fadeout_casters
-                .after(sync_near_grass_casters)
-                .after(crate::camera::CameraFadeSystems)
-                .before(fit),
-        )
-        .add_systems(
-            PostUpdate,
-            fit.after(SimulationLightSystems::UpdateDirectionalLightCascades)
-                .before(SimulationLightSystems::UpdateLightFrusta),
-        )
-        .add_systems(
-            PostUpdate,
-            steer_sun
-                .after(crate::render::lights::prepare_lights)
-                .before(SimulationLightSystems::UpdateDirectionalLightCascades),
-        );
+            .chain(),
+    )
+    .add_systems(
+        PostUpdate,
+        sync_fadeout_casters
+            .after(sync_near_grass_casters)
+            .after(crate::camera::CameraFadeSystems)
+            .before(fit),
+    )
+    .add_systems(
+        PostUpdate,
+        fit.after(SimulationLightSystems::UpdateDirectionalLightCascades)
+            .before(SimulationLightSystems::UpdateLightFrusta),
+    )
+    .add_systems(
+        PostUpdate,
+        (steer_sun, sync_practical_shadow_lights)
+            .after(crate::render::lights::prepare_lights)
+            .after(TransformSystems::Propagate)
+            .before(SimulationLightSystems::UpdateDirectionalLightCascades)
+            .before(SimulationLightSystems::UpdateLightFrusta),
+    );
 }
 
 /// The shadow shader library (`dao_shadow.wesl`), held alive so receiver shader imports resolve.
@@ -721,5 +740,151 @@ fn apply(
     let size = if enabled { SHADOW_MAP_SIZE } else { SIDE };
     if map.size != size {
         map.size = size;
+    }
+}
+
+/// Shadow-only Bevy [`PointLight`] tracking a dominant nearby indoor/night practical light
+/// (campfire, hearth, brazier, torch) so moving characters and props cast dynamic 360° shadows.
+#[derive(Component)]
+struct PracticalShadowLight {
+    slot: usize,
+}
+
+/// Returns `true` when the level is indoor or dim enough (night/twilight) that practical point lights
+/// should cast dynamic cube shadow maps.
+fn practical_point_shadows_eligible(lights: Option<&crate::world::level::lights::LevelLights>) -> bool {
+    let Some(lights) = lights else {
+        return false;
+    };
+    let sun = lights.scene.manager.sun();
+    let max_level = sun.level_colour[..3].iter().copied().fold(0.0_f32, f32::max);
+    let max_figure = sun.figure_colour[..3].iter().copied().fold(0.0_f32, f32::max);
+    max_level < 0.25 && max_figure < 0.25
+}
+
+/// Selects up to [`MAX_PRACTICAL_SHADOW_LIGHTS`] dominant nearby practical lights for cube shadow
+/// casting, enforcing minimum separation between lights and hysteresis stickiness on active slots.
+pub(crate) fn select_practical_shadow_lights(
+    candidates: &[crate::render::light_halos::PracticalLight],
+    focus: Vec3,
+    previous_positions: &[Vec3],
+) -> Vec<crate::render::light_halos::PracticalLight> {
+    let mut ranked: Vec<(f32, crate::render::light_halos::PracticalLight)> = candidates
+        .iter()
+        .filter_map(|&light| {
+            if light.reach < 2.5 {
+                return None;
+            }
+            let luma = crate::render::light_halos::luminance(light.color.max(Vec3::ZERO));
+            if luma < 0.14 {
+                return None;
+            }
+            let dist = light.position.distance(focus);
+            if dist > light.reach + 12.0 {
+                return None;
+            }
+            let mut score = luma * light.reach / (dist * dist + 2.0);
+            if previous_positions
+                .iter()
+                .any(|prev| prev.distance_squared(light.position) <= PRACTICAL_SHADOW_MATCH_DIST_SQ)
+            {
+                score *= PRACTICAL_SHADOW_HYSTERESIS;
+            }
+            Some((score, light))
+        })
+        .collect();
+
+    ranked.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+
+    let mut chosen: Vec<crate::render::light_halos::PracticalLight> = Vec::with_capacity(MAX_PRACTICAL_SHADOW_LIGHTS);
+    for (_, light) in ranked {
+        if chosen.len() >= MAX_PRACTICAL_SHADOW_LIGHTS {
+            break;
+        }
+        if chosen
+            .iter()
+            .any(|c| c.position.distance_squared(light.position) < PRACTICAL_SHADOW_MIN_SEPARATION_SQ)
+        {
+            continue;
+        }
+        chosen.push(light);
+    }
+    chosen
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_practical_shadow_lights(
+    mut commands: Commands,
+    quality: Res<Quality>,
+    lights: Option<Res<crate::world::level::lights::LevelLights>>,
+    roots: Query<&GlobalTransform, (With<crate::world::level::LevelRoot>, Without<PracticalShadowLight>)>,
+    cameras: Query<&GlobalTransform, (With<PathCamera>, Without<PracticalShadowLight>)>,
+    mut existing: Query<(
+        Entity,
+        &PracticalShadowLight,
+        &mut PointLight,
+        &mut Transform,
+        &mut GlobalTransform,
+    )>,
+    mut candidates: Local<Vec<crate::render::light_halos::PracticalLight>>,
+) {
+    let enabled = quality.0.maps().is_some() && practical_point_shadows_eligible(lights.as_deref());
+    let selected = if enabled
+        && let Some(lights) = lights.as_deref()
+        && let Some(root) = roots.iter().next()
+        && let Some(cam) = cameras.iter().next()
+    {
+        candidates.clear();
+        crate::render::light_halos::collect_practical_lights(&lights.scene.manager, root, &mut candidates);
+        let focus = cam.translation() + cam.forward().as_vec3() * 5.0;
+        let prev: Vec<Vec3> = existing.iter().map(|(_, _, _, _, g)| g.translation()).collect();
+        select_practical_shadow_lights(&candidates, focus, &prev)
+    } else {
+        Vec::new()
+    };
+
+    let mut matched = [false; MAX_PRACTICAL_SHADOW_LIGHTS];
+    for (entity, marker, mut point, mut transform, mut global) in &mut existing {
+        if let Some(target) = selected.get(marker.slot) {
+            matched[marker.slot] = true;
+            let range = target.reach.clamp(4.0, 24.0);
+            if (point.range - range).abs() > 0.05 {
+                point.range = range;
+            }
+            if !point.shadow_maps_enabled {
+                point.shadow_maps_enabled = true;
+            }
+            if transform.translation != target.position {
+                transform.translation = target.position;
+                *global = GlobalTransform::from(*transform);
+            }
+        } else {
+            commands.entity(entity).despawn();
+        }
+    }
+
+    for (slot, target) in selected.iter().enumerate() {
+        if matched[slot] {
+            continue;
+        }
+        let transform = Transform::from_translation(target.position);
+        commands.spawn((
+            Name::new(format!("practical shadow light {slot}")),
+            PracticalShadowLight { slot },
+            PointLight {
+                color: Color::BLACK,
+                intensity: 1.0,
+                range: target.reach.clamp(4.0, 24.0),
+                radius: 0.0,
+                shadow_maps_enabled: true,
+                contact_shadows_enabled: false,
+                shadow_depth_bias: 0.02,
+                shadow_normal_bias: 0.02,
+                shadow_map_near_z: 0.12,
+                ..default()
+            },
+            transform,
+            GlobalTransform::from(transform),
+        ));
     }
 }

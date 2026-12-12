@@ -27,6 +27,9 @@ struct GtaoUniform {
     // xyz: unit direction pointing toward the outdoor sun in GTAO view space (+X right, +Y up, +Z into screen)
     // w:   > 0.0 when an outdoor directional sun is active; 0.0 indoors
     sun_view_dir: vec4<f32>,
+    // xyz: dominant nearby indoor/night practical light position in GTAO view space (+X right, +Y up, +Z into screen)
+    // w:   light reach in meters (> 0.0 indoors when a practical light is nearby; 0.0 outdoors)
+    point_view_pos: vec4<f32>,
     // x: contact shadow max darkening strength (0..1)
     // y: contact shadow base world-space range in meters
     // z: subtle indirect bounce composite gain
@@ -175,14 +178,37 @@ fn bounce_sample(
     return clamped * (cos_receiver * prox);
 }
 
-// Screen-space contact shadow (micro-shadow) raymarch along the outdoor sun direction in view space.
-// Returns visibility in [1 - contact_strength, 1.0]; returns 1.0 indoors or beyond fade distance.
+// Screen-space contact shadow (micro-shadow) raymarch along the outdoor sun direction or the
+// dominant nearby indoor/night practical light in view space.
+// Returns visibility in [1 - contact_strength, 1.0]; returns 1.0 when unlit or beyond fade distance.
 fn contact_shadow(here: vec3<f32>, normal: vec3<f32>, jitter: f32) -> f32 {
-    if (u.sun_view_dir.w <= 0.0 || u.lighting.x <= 0.0 || here.z >= CONTACT_FADE_END) {
+    if (u.lighting.x <= 0.0 || here.z >= CONTACT_FADE_END) {
         return 1.0;
     }
-    let sun_vs = u.sun_view_dir.xyz;
-    let n_dot_l = dot(normal, sun_vs);
+
+    var light_vs = vec3<f32>(0.0);
+    var light_atten = 1.0;
+    // Gracefully scale ray reach with camera distance: fine ~0.08-0.15 m for close-up
+    // conversation faces, expanding smoothly to base contact_range (~0.42-0.62 m) at mid-range.
+    var ray_len = clamp(here.z * 0.075, 0.08, u.lighting.y);
+
+    if (u.sun_view_dir.w > 0.0) {
+        light_vs = u.sun_view_dir.xyz;
+    } else if (u.point_view_pos.w > 0.0) {
+        let to_light = u.point_view_pos.xyz - here;
+        let light_dist = length(to_light);
+        if (light_dist <= 0.08 || light_dist >= u.point_view_pos.w) {
+            return 1.0;
+        }
+        light_vs = to_light / light_dist;
+        let fall = cos(saturate(light_dist / u.point_view_pos.w) * GTAO_HALF_PI);
+        light_atten = fall * fall;
+        ray_len = min(ray_len, light_dist * 0.85);
+    } else {
+        return 1.0;
+    }
+
+    let n_dot_l = dot(normal, light_vs);
     if (n_dot_l <= 0.05) {
         return 1.0;
     }
@@ -190,9 +216,6 @@ fn contact_shadow(here: vec3<f32>, normal: vec3<f32>, jitter: f32) -> f32 {
     let dist_fade = 1.0 - smoothstep(CONTACT_FADE_START, CONTACT_FADE_END, here.z);
     let facing_fade = smoothstep(0.05, 0.18, n_dot_l);
 
-    // Gracefully scale ray reach with camera distance: fine ~0.08-0.15 m for close-up
-    // conversation faces, expanding smoothly to base contact_range (~0.42-0.62 m) at mid-range.
-    let ray_len = clamp(here.z * 0.075, 0.08, u.lighting.y);
     let origin = here + normal * (0.004 + 0.0025 * here.z);
     let depth_bias = 0.004 + 0.002 * here.z + (1.0 - n_dot_l) * 0.015 * ray_len;
     let max_thickness = max(0.06, ray_len * 0.45) + 0.015 * here.z;
@@ -203,7 +226,7 @@ fn contact_shadow(here: vec3<f32>, normal: vec3<f32>, jitter: f32) -> f32 {
     var occluded = 0.0;
     for (var i = 0; i < CONTACT_STEPS; i += 1) {
         let t = (f32(i) + 0.15 + 0.85 * jitter) / f32(CONTACT_STEPS);
-        let sample_pos = origin + sun_vs * (t * ray_len);
+        let sample_pos = origin + light_vs * (t * ray_len);
         if (sample_pos.z <= 1e-4) {
             break;
         }
@@ -226,7 +249,7 @@ fn contact_shadow(here: vec3<f32>, normal: vec3<f32>, jitter: f32) -> f32 {
         }
     }
 
-    let shadow_amount = occluded * u.lighting.x * dist_fade * facing_fade;
+    let shadow_amount = occluded * u.lighting.x * dist_fade * facing_fade * light_atten;
     return 1.0 - clamp(shadow_amount, 0.0, 0.60);
 }
 

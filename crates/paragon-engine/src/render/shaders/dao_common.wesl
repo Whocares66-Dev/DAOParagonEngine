@@ -97,14 +97,40 @@ fn mix_hdr_fog(colour: vec3<f32>, fog: vec3<f32>, kept: f32) -> vec3<f32> {
 }
 
 // A scene's fog, a row of the shared buffer the level's families bind (render/material/scene_fog.rs): mml_vFogParams,
-// the colour with the intensity squared in w, then x one less the cap and y 1 where the scene has fog.
+// the colour with the intensity squared in w, then x one less the cap and y 1 where the scene has fog,
+// plus outdoor sun direction (Bevy world space, toward sun, w > 0 when active) and linear sun colour for
+// distance fog aerial in-scattering.
 struct SceneFog {
     colour: vec4<f32>,
     params: vec4<f32>,
+    sun_dir: vec4<f32>,
+    sun_colour: vec4<f32>,
 };
 
+@if(ENHANCED_RELIEF)
+fn fog_inscatter_colour(fog: SceneFog, to_eye: vec3<f32>, d2: f32, kept: f32) -> vec3<f32> {
+    if (fog.sun_dir.w <= 0.0) {
+        return fog.colour.rgb;
+    }
+    let view_dir = -to_eye * inverseSqrt(max(d2, 1e-6));
+    let sun_cos = saturate(dot(view_dir, fog.sun_dir.xyz));
+    let scatter = pow(sun_cos, 6.0) * fog.sun_dir.w * (1.0 - kept);
+    let sun_tint = fog.sun_colour.rgb / (vec3<f32>(1.0) + fog.sun_colour.rgb * 0.5);
+    return fog.colour.rgb + sun_tint * (scatter * 0.40);
+}
+@else
+fn fog_inscatter_colour(fog: SceneFog, to_eye: vec3<f32>, d2: f32, kept: f32) -> vec3<f32> {
+    return fog.colour.rgb;
+}
+
 fn apply_scene_fog(colour: vec3<f32>, to_eye: vec3<f32>, fog: SceneFog) -> vec3<f32> {
-    return apply_fog(colour, to_eye, fog.colour, fog.params);
+    if (fog.params.y > 0.0) {
+        let d2 = dot(to_eye, to_eye);
+        let kept = max(min(exp(-d2 * fog.colour.w), 1.0), fog.params.x);
+        let fog_rgb = fog_inscatter_colour(fog, to_eye, d2, kept);
+        return mix_hdr_fog(colour, fog_rgb, kept);
+    }
+    return colour;
 }
 
 fn apply_fog(colour: vec3<f32>, to_eye: vec3<f32>, fog_colour: vec4<f32>, fog_params: vec4<f32>) -> vec3<f32> {
@@ -204,4 +230,71 @@ fn dao_calmed_exponent(exponent: f32, n: vec3<f32>) -> f32 {
 @else
 fn dao_calmed_exponent(exponent: f32, n: vec3<f32>) -> f32 {
     return exponent;
+}
+
+// View-dependent sun translucency for thin foliage (leaves, fronds, bushes, grass).
+// Illuminated only where unshadowed (`shadow`) and viewed toward or backlit by the sun.
+@if(ENHANCED_RELIEF)
+fn dao_foliage_translucency(
+    geometric: vec3<f32>,
+    to_eye: vec3<f32>,
+    to_sun: vec3<f32>,
+    sun_authored: vec3<f32>,
+    shadow: f32,
+) -> vec3<f32> {
+    let v = normalize(to_eye);
+    let back_l = normalize(to_sun + geometric * 0.35);
+    let view_trans = pow(saturate(dot(v, -back_l)), 3.0) * 0.50;
+    let wrap_trans = saturate(dot(-geometric, to_sun)) * 0.22;
+    return sun_authored * (shadow * (view_trans + wrap_trans)) * vec3<f32>(1.12, 1.05, 0.72);
+}
+@else
+fn dao_foliage_translucency(
+    geometric: vec3<f32>,
+    to_eye: vec3<f32>,
+    to_sun: vec3<f32>,
+    sun_authored: vec3<f32>,
+    shadow: f32,
+) -> vec3<f32> {
+    return vec3<f32>(0.0);
+}
+
+// Pre-integrated warm red-shifted skin subsurface wrap smoothly bridging the N.L == 0 terminator.
+@if(ENHANCED_RELIEF)
+fn dao_skin_subsurface(n_dot_l: f32, scatter_width: f32) -> vec3<f32> {
+    let wrap_band = smoothstep(-0.32, 0.04, n_dot_l) * (1.0 - smoothstep(0.0, 0.42, n_dot_l));
+    return wrap_band * vec3<f32>(0.22, 0.068, 0.028) * saturate(0.5 + 0.5 * scatter_width);
+}
+@else
+fn dao_skin_subsurface(n_dot_l: f32, scatter_width: f32) -> vec3<f32> {
+    return vec3<f32>(0.0);
+}
+
+// Subtle wet clearcoat sheen on blood-splattered character skin, armor, and weapons.
+@if(ENHANCED_RELIEF)
+fn dao_gore_wet_sheen(
+    wetness: f32,
+    n: vec3<f32>,
+    v: vec3<f32>,
+    env_authored: vec3<f32>,
+    irradiance: vec3<f32>,
+) -> vec3<f32> {
+    if (wetness <= 0.01) {
+        return vec3<f32>(0.0);
+    }
+    let fresnel = pow(1.0 - saturate(dot(n, v)), 3.0);
+    let env_lin = srgb_to_linear_extended(max(env_authored, vec3<f32>(0.0)));
+    let luma_gate = saturate(dot(irradiance, vec3<f32>(0.2126, 0.7152, 0.0722)) * 2.5);
+    let tint = mix(vec3<f32>(0.42, 0.07, 0.05), vec3<f32>(1.0, 0.86, 0.84), fresnel);
+    return (env_lin * 0.45 + vec3<f32>(0.08) * luma_gate) * tint * ((0.18 + 0.82 * fresnel) * wetness * 0.35);
+}
+@else
+fn dao_gore_wet_sheen(
+    wetness: f32,
+    n: vec3<f32>,
+    v: vec3<f32>,
+    env_authored: vec3<f32>,
+    irradiance: vec3<f32>,
+) -> vec3<f32> {
+    return vec3<f32>(0.0);
 }

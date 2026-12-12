@@ -604,7 +604,7 @@ fn fragment() -> @location(0) vec4<f32> {
     let probe = probe_irradiance(array<vec4<f32>, 12>(), vec4<f32>(n, 1.0)) * relief;
     let diffuse = lit.diffuse * half_lambert_squared(1.0) * lamp_falloff(n, 2.0);
     let tinted = tint_divide(diffuse + lit.specular + probe, vec4<f32>(0.0));
-    let fog = SceneFog(vec4<f32>(0.0), vec4<f32>(0.0));
+    let fog = SceneFog(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     let colour = apply_scene_fog(apply_fog(tinted, game_axes(n), vec4<f32>(0.0), vec4<f32>(0.0)), game_axes(n), fog);
     if (alpha_test_discard(1.0, vec4<f32>(33.0, 0.0, 1.0, 0.0))) { discard; }
     return vec4<f32>(colour, 1.0);
@@ -697,12 +697,15 @@ fn fragment() -> @location(0) vec4<f32> {
                 r#"fn sun_shadow_taps(p: vec3<f32>, fast: bool) -> f32 { return 1.0; }
                    fn sun_shadow_foliage(p: vec3<f32>) -> f32 { return 1.0; }
                    fn sun_shadow_prefiltered(p: vec3<f32>, t: texture_2d<f32>, s: sampler) -> f32 { return 1.0; }
-                   fn sun_shadow_to_light() -> vec3<f32> { return vec3<f32>(0.0, 1.0, 0.0); }"#,
+                   fn sun_shadow_to_light() -> vec3<f32> { return vec3<f32>(0.0, 1.0, 0.0); }
+                   fn point_light_shadow(p: vec3<f32>, g: vec3<f32>, lp: vec3<f32>) -> f32 { return 1.0; }"#,
             ),
             (
                 "embedded://paragon_engine/render/shaders/dao_ssr.wesl",
-                r#"fn bevy_axes(v: vec3<f32>) -> vec3<f32> { return v; }
-                   fn water_ssr_reflection(_wp: vec3<f32>, _r: vec3<f32>, _pos: vec4<f32>, _t: texture_2d<f32>, _s: sampler) -> vec4<f32> { return vec4<f32>(0.0); }"#,
+                r#"struct WaterRefraction { colour: vec3<f32>, shore_fade: f32, has_scene: f32, depth: f32 };
+                   fn bevy_axes(v: vec3<f32>) -> vec3<f32> { return v; }
+                   fn water_ssr_reflection(_wp: vec3<f32>, _r: vec3<f32>, _pos: vec4<f32>, _t: texture_2d<f32>, _s: sampler) -> vec4<f32> { return vec4<f32>(0.0); }
+                   fn water_refraction_and_shore(_wp: vec3<f32>, _w: vec3<f32>, _pos: vec4<f32>, _t: texture_2d<f32>, _s: sampler) -> WaterRefraction { return WaterRefraction(vec3<f32>(0.0), 1.0, 0.0, 100.0); }"#,
             ),
             (
                 "embedded://paragon_engine/render/shaders/dao_common.wesl",

@@ -17,8 +17,9 @@
 // Not here: the pass of distortion FlowingWater has beside it (mml_fdistortion_*), and the second
 // render target (oC1, the depth for depth of field).
 
-import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, SceneFog, iec_to_working_linear};
-import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection};
+import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, fog_inscatter_colour, SceneFog, iec_to_working_linear};
+import paragon_engine::render::shaders::dao_shadow::sun_shadow_taps;
+import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection, water_refraction_and_shore};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 
@@ -90,12 +91,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let binormal = cross(geometric, tangent) * in.world_tangent.w;
     let n = normalize(n_tangent.y * tangent + n_tangent.x * binormal + n_tangent.z * geometric);
 
+    var water_sh = 1.0;
+    if (material.sun_direction.w > 0.0) {
+        water_sh = sun_shadow_taps(in.world_position.xyz + vec3<f32>(0.0, 0.04, 0.0), false);
+    }
+
     let sun = -material.sun_direction.xyz;
     let v = normalize(to_eye);
     let h = normalize(v + sun);
     let n_dot_l = dot(n, sun);
     let highlight = select(0.0, max(dot(n, h), 0.0), n_dot_l >= 0.0);
-    let diffuse = n_dot_l * vertex_colour.rgb;
+    let diffuse = n_dot_l * vertex_colour.rgb * mix(0.45, 1.0, water_sh);
 
     // The Fresnel term, from the eye's angle to the normal; none from below.
     let n_dot_v = dot(v, n);
@@ -112,7 +118,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         ssr_scene_sampler,
     );
     let env_reflection = mix(cube, ssr.rgb, ssr.a);
-    let mirrored = (pow(highlight, material.psh[1].z) * material.sun_color.rgb + env_reflection) * material.psh[1].y;
+    let mirrored = (pow(highlight, material.psh[1].z) * material.sun_color.rgb * water_sh + env_reflection) * material.psh[1].y;
     var colour = frame_colour(fresnel * (mirrored - diffuse) + diffuse);
 
     // The foam: two scrolling copies of smpDecal added by the product of their alphas.
@@ -131,8 +137,22 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let fog = scene_fog[material.fog_scene.x];
     if (fog.params.y > 0.0) {
         let kept = max(fog_kept, material.water_fog.y);
-        colour = mix_hdr_fog(colour, fog.colour.rgb, kept);
+        let fog_rgb = fog_inscatter_colour(fog, view.world_position - in.world_position.xyz, d2, kept);
+        colour = mix_hdr_fog(colour, fog_rgb, kept);
+    }
+
+    let refr = water_refraction_and_shore(
+        in.world_position.xyz,
+        bevy_axes(n - geometric),
+        in.position,
+        ssr_scene_texture,
+        ssr_scene_sampler,
+    );
+    let surface_alpha = saturate(alpha);
+    let surface_rgb = frame_colour(colour);
+    if (refr.has_scene > 0.5) {
+        return vec4<f32>(mix(refr.colour, surface_rgb, surface_alpha), refr.shore_fade);
     }
     // The game's 8-bit target clamped the colour and alpha; a float target must.
-    return vec4<f32>(frame_colour(colour), saturate(alpha));
+    return vec4<f32>(surface_rgb, surface_alpha * refr.shore_fade);
 }

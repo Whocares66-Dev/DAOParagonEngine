@@ -119,6 +119,7 @@ mod live_atmosphere_tests {
         let SceneFogRow {
             colour: hdr,
             params: hdr_fog,
+            ..
         } = SceneFogRow::of(area_look_live(&layout, &[]).fog);
         let expected_fog = crate::render::frame_space::srgb_to_linear_rgb(Vec3::new(0.35, 0.25, 0.28));
         assert!(hdr.truncate().abs_diff_eq(expected_fog, 1e-6));

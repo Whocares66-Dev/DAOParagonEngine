@@ -49,7 +49,7 @@ import paragon_engine::render::shaders::dao_common::{game_axes, blinn_phong_ligh
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::view;
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_to_light};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_to_light, point_light_shadow};
 @if(BINDLESS)
 import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d, bindless_textures_cube};
 @if(BINDLESS)
@@ -651,7 +651,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let pos_reach = light.pos_reach;
         let to_light = pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
-        let fall = lamp_falloff(to_light, pos_reach.w);
+        let fall = lamp_falloff(to_light, pos_reach.w) * point_light_shadow(p, geometric, pos_reach.xyz);
         if (moving && light.color.w >= 0.5) {
             let lit = blinn_phong_light(n, v, to_light / d, light.color.rgb, exponent);
             diffuse_linear += fall * lit.diffuse;
@@ -686,7 +686,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             continue;
         }
         let d = max(length(to_light), 0.001);
-        let fall = lamp_falloff(to_light, reach);
+        let fall = lamp_falloff(to_light, reach) * point_light_shadow(p, geometric, light.pos_reach.xyz);
         if (moving && light.color.w >= 0.5) {
             let lit = blinn_phong_light(n, v, to_light / d, light.color.rgb, exponent);
             dynamic_diffuse_linear += fall * lit.diffuse;

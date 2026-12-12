@@ -69,11 +69,11 @@
 // light in [9]/[11] (g_bShaderControlBooleans[0]),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, apply_scene_fog, SceneFog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_to_linear_signed, authored_relief, dao_relief_factor, dao_calmed_exponent};
+import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, apply_scene_fog, SceneFog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_to_linear_signed, authored_relief, dao_relief_factor, dao_calmed_exponent, dao_skin_subsurface, dao_gore_wet_sheen};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_to_light};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_to_light, point_light_shadow};
 @if(BINDLESS)
 import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d, bindless_textures_3d, bindless_textures_cube};
 @if(BINDLESS)
@@ -412,14 +412,15 @@ fn model_xy(in: VertexOutput) -> vec2<f32> {
     }
 }
 
-// The factor the lit colour is multiplied by: 1 where the mesh has no gore, else the map's dark made blood.
-fn gore_factor(in: VertexOutput, face: bool, weapon: bool) -> vec3<f32> {
+// The factor the lit colour is multiplied by (rgb) and wet-blood coverage in w:
+// (1, 1, 1, 0) where the mesh has no gore, else the map's dark made blood plus wetness = 1 - t.
+fn gore_factor(in: VertexOutput, face: bool, weapon: bool) -> vec4<f32> {
     let depths = gore_depths(in);
     let z = select(depths.x, depths.y, face);
     // The baked stand-ins (variant 2) are no family of the listings'.
     let variant = mat_variant();
     if (z <= 0.0 || (variant.x > 1.5 && variant.x < 2.5)) {
-        return vec3<f32>(1.0);
+        return vec4<f32>(1.0, 1.0, 1.0, 0.0);
     }
     var uv = in.uv;
     if (face) {
@@ -435,7 +436,8 @@ fn gore_factor(in: VertexOutput, face: bool, weapon: bool) -> vec3<f32> {
     }
     // At level 0 (the map has no mips), which keeps the read out of the uniformity analysis: the tag is per instance.
     let t = sample_gore_level(vec3<f32>(uv, z), 0.0).x;
-    return vec3<f32>(0.56, 0.09, 0.0) + t * vec3<f32>(0.44, 0.91, 1.0);
+    let rgb = vec3<f32>(0.56, 0.09, 0.0) + t * vec3<f32>(0.44, 0.91, 1.0);
+    return vec4<f32>(rgb, saturate(1.0 - t));
 }
 
 fn smooth3(x: f32) -> f32 {
@@ -465,7 +467,7 @@ fn face_light(
     out.diffuse = vec3<f32>(0.0);
     out.specular = vec3<f32>(0.0);
     let n_dot_l = dot(n, l);
-    if (n_dot_l <= 0.0) {
+    if (n_dot_l <= -0.32) {
         return out;
     }
     var shadow = 1.0;
@@ -478,9 +480,14 @@ fn face_light(
     }
     let sc = mat_scatter();
     let s = sc.w;
+    let skin_sss = dao_skin_subsurface(n_dot_l, s);
+    if (n_dot_l <= 0.0) {
+        out.diffuse = att * shadow * skin_sss * colour;
+        return out;
+    }
     let t = saturate((n_dot_l + s) / (1.0 + s));
     let scatter = smooth3(t) - smooth3(saturate(n_dot_l));
-    let wrapped = n_dot_l + saturate(0.5 * scatter * sc.xyz);
+    let wrapped = n_dot_l + saturate(0.5 * scatter * sc.xyz) + skin_sss;
     out.diffuse = att * shadow * wrapped * colour;
     let h = normalize(v + l);
     let nh = clamp(dot(n, h), 0.001, 1.0);
@@ -521,7 +528,7 @@ fn face_lit(
         let light = load_character_light(light_slice.x + i);
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
-        let f = lamp_falloff(to_light, light.pos_reach.w);
+        let f = lamp_falloff(to_light, light.pos_reach.w) * point_light_shadow(p, geometric, light.pos_reach.xyz);
         if (light.color.w >= 0.5) {
             let lit = face_light(p, n, v, to_light / d, light.color.rgb, f, strength, rim_view, m);
             total.diffuse_linear += lit.diffuse;
@@ -547,7 +554,7 @@ fn face_lit(
         let l = -sun_dir.xyz;
         let lit = face_light(p, n, v, l, linear_to_authored_signed(mat_sun_color().rgb), 1.0, strength, rim_view, m);
         var sun_sh = 1.0;
-        if (dot(n, l) > 0.0) {
+        if (dot(n, l) > -0.32) {
             sun_sh = character_sun_shadow(p, geometric, sun_shadow_to_light());
         }
         total.diffuse_authored += lit.diffuse * sun_sh;
@@ -597,7 +604,7 @@ fn hair(in: VertexOutput) -> vec4<f32> {
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let l = to_light / d;
-        let fall = lamp_falloff(to_light, light.pos_reach.w);
+        let fall = lamp_falloff(to_light, light.pos_reach.w) * point_light_shadow(p, n, light.pos_reach.xyz);
         let along = dot(strand, normalize(v + l));
         let s = sqrt(max(1.0 - along * along, 1e-6));
         let wrap = fall * max(dot(n, l) * 0.75 + 0.25, 0.0);
@@ -711,7 +718,7 @@ fn eye(in: VertexOutput) -> vec4<f32> {
         let light = load_character_light(light_slice.x + i);
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
-        let f = lamp_falloff(to_light, light.pos_reach.w);
+        let f = lamp_falloff(to_light, light.pos_reach.w) * point_light_shadow(p, geometric, light.pos_reach.xyz);
         let weight = f * max(dot(n, to_light / d), 0.0);
         if (light.color.w >= 0.5) {
             diffuse_linear += weight * light.color.rgb;
@@ -785,7 +792,7 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
         let light = load_character_light(light_slice.x + i);
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
-        let f = lamp_falloff(to_light, light.pos_reach.w);
+        let f = lamp_falloff(to_light, light.pos_reach.w) * point_light_shadow(p, n, light.pos_reach.xyz);
         let weight = f * max(dot(n, to_light / d) * 0.75 + 0.25, 0.0);
         if (light.color.w >= 0.5) {
             lit_linear += weight * light.color.rgb;
@@ -899,7 +906,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let light = load_character_light(light_slice.x + i);
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
-        let fall = lamp_falloff(to_light, light.pos_reach.w);
+        let fall = lamp_falloff(to_light, light.pos_reach.w) * point_light_shadow(p, geometric, light.pos_reach.xyz);
         if (light.color.w >= 0.5) {
             let lit = blinn_phong_light(n, v, to_light / d, light.color.rgb, exponent);
             diffuse_linear += fall * lit.diffuse;
@@ -1032,6 +1039,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let total_specular = max(srgb_to_linear_extended(specular_authored * 3.0 + reflection_authored) + specular_linear * 1.5, vec3<f32>(0.0));
     let irradiance = max(srgb_to_linear_extended(ambient_authored + diffuse_authored) + diffuse_linear, vec3<f32>(0.0));
     var colour = irradiance * colour_of + total_specular * highlight_of * falloff;
+    var active_irradiance = irradiance;
     if (face) {
         // Face0.psh: the baked diffuse's alpha is the highlight's strength (convert.rs).
         // The roughness (lines 154-163): each emotion mask's channel and the tint mask's red (the lips) give their
@@ -1044,6 +1052,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let f = face_lit(p, n, geometric, v, to_eye, decal.a * mat_face().y, roughness);
         let face_irradiance = max(srgb_to_linear_extended(ambient_authored + f.diffuse_authored) + f.diffuse_linear, vec3<f32>(0.0));
         let face_specular = max(srgb_to_linear_extended(f.specular_authored) + f.specular_linear, vec3<f32>(0.0));
+        active_irradiance = face_irradiance;
         colour = face_irradiance * colour_of + face_specular;
     }
 
@@ -1053,8 +1062,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         colour += iec_to_working_linear(sample_emissive(in.uv).rgb);
     }
 
-    // Gore (see the head): the lit colour times the blood's factor, before the remote material.
-    colour *= gore_factor(in, face, family.z > 0.5);
+    // Gore (see the head): the lit colour times the blood's factor, plus wet clearcoat sheen, before the remote material.
+    let gore = gore_factor(in, face, family.z > 0.5);
+    colour *= gore.rgb;
+    colour += dao_gore_wet_sheen(gore.w, n, v, reflection_authored, active_irradiance);
 
     // The remote material (Ch1.psh's block under g_bShaderControlBooleans[4], lib-agent-2's ghost-remote note from
     // ch1.asm lines 245-262), the rim for an inversion of 0.

@@ -166,3 +166,89 @@ fn water_ssr_reflection(
 ) -> vec4<f32> {
     return vec4<f32>(0.0);
 }
+
+struct WaterRefraction {
+    colour: vec3<f32>,
+    shore_fade: f32,
+    has_scene: f32,
+    depth: f32,
+};
+
+const WATER_SHORE_FADE_METERS: f32 = 0.28;
+const WATER_REFRACTION_MAX_UV: f32 = 0.018;
+
+@if(DEPTH_PREPASS)
+fn water_refraction_and_shore(
+    world_pos: vec3<f32>,
+    wave_offset_world: vec3<f32>,
+    frag_pos: vec4<f32>,
+    scene_tex: texture_2d<f32>,
+    scene_sampler: sampler,
+) -> WaterRefraction {
+    var out: WaterRefraction;
+    out.colour = vec3<f32>(0.0);
+    out.shore_fade = 1.0;
+    out.has_scene = 0.0;
+    out.depth = 100.0;
+
+    let water_z = -(view.view_from_world * vec4<f32>(world_pos, 1.0)).z;
+    let raw_depth = prepass_utils::prepass_depth(frag_pos, 0u);
+    if (raw_depth > 1e-6) {
+        let scene_z = -depth_ndc_to_view_z(raw_depth);
+        out.depth = max(scene_z - water_z, 0.0);
+    }
+    out.shore_fade = smoothstep(0.0, WATER_SHORE_FADE_METERS, out.depth);
+
+    let tex_dims = textureDimensions(scene_tex);
+    if (tex_dims.x <= 1u || tex_dims.y <= 1u) {
+        return out;
+    }
+
+    let dims_f = vec2<f32>(tex_dims);
+    let base_uv = frag_pos.xy / dims_f;
+    let ripple_vs = (view.view_from_world * vec4<f32>(wave_offset_world, 0.0)).xy;
+    let depth_scale = saturate(out.depth / 1.2);
+    let dist_scale = clamp(6.0 / max(water_z, 1.0), 0.25, 1.0);
+    let uv_offset = clamp(
+        vec2<f32>(ripple_vs.x, -ripple_vs.y) * (0.045 * depth_scale * dist_scale),
+        vec2<f32>(-WATER_REFRACTION_MAX_UV),
+        vec2<f32>(WATER_REFRACTION_MAX_UV),
+    );
+    let refr_uv = clamp(base_uv + uv_offset, vec2<f32>(0.0), vec2<f32>(1.0));
+    let refr_px = clamp(refr_uv * dims_f, vec2<f32>(0.0), dims_f - vec2<f32>(1.0));
+    let refr_raw = prepass_utils::prepass_depth(vec4<f32>(refr_px, 0.0, 0.0), 0u);
+
+    var sample_uv = refr_uv;
+    var sample_depth = out.depth;
+    if (refr_raw > 1e-6) {
+        let refr_z = -depth_ndc_to_view_z(refr_raw);
+        if (refr_z < water_z + 0.02) {
+            sample_uv = base_uv;
+        } else {
+            sample_depth = max(refr_z - water_z, 0.0);
+        }
+    }
+
+    let bg = max(textureSampleLevel(scene_tex, scene_sampler, sample_uv, 0.0).rgb, vec3<f32>(0.0));
+    let transmittance = exp(-sample_depth * 0.22);
+    let tint = mix(vec3<f32>(0.55, 0.72, 0.78), vec3<f32>(1.0), transmittance);
+    out.colour = bg * tint;
+    out.has_scene = 1.0;
+    return out;
+}
+
+@else
+fn water_refraction_and_shore(
+    world_pos: vec3<f32>,
+    wave_offset_world: vec3<f32>,
+    frag_pos: vec4<f32>,
+    scene_tex: texture_2d<f32>,
+    scene_sampler: sampler,
+) -> WaterRefraction {
+    var out: WaterRefraction;
+    out.colour = vec3<f32>(0.0);
+    out.shore_fade = 1.0;
+    out.has_scene = 0.0;
+    out.depth = 100.0;
+    return out;
+}

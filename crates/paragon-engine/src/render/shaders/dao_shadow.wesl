@@ -9,12 +9,16 @@
 import bevy_pbr::render::mesh_view_bindings::{
     view,
     lights,
+    clustered_lights,
     directional_shadow_textures,
     directional_shadow_textures_comparison_sampler,
+    point_shadow_textures,
+    point_shadow_textures_comparison_sampler,
 };
 
 const VOGEL_TAPS: i32 = 16;
 const VOGEL_TAPS_FOLIAGE: i32 = 4;
+const POINT_VOGEL_TAPS: i32 = 8;
 const GOLDEN_ANGLE: f32 = 2.39996323;
 const SHADOW_TAU: f32 = 6.2831853;
 
@@ -143,4 +147,60 @@ fn sun_shadow_taps(p: vec3<f32>, single: bool) -> f32 {
 // Lightweight 4-tap Jimenez-rotated Vogel-disk PCF for high-overdraw thin foliage (fronds, leaf cards, grass).
 fn sun_shadow_foliage(p: vec3<f32>) -> f32 {
     return sun_shadow_csm_taps(p, VOGEL_TAPS_FOLIAGE);
+}
+
+// Samples Bevy's shadow cubemap with 8-tap Jimenez-rotated Vogel-disk hardware 2x2 PCF if an
+// active shadow-casting indoor/night PointLight matches `light_pos` (within 0.25 m).
+// Returns 1.0 immediately outdoors (0 active PointLights) or on non-shadowed lamps.
+fn point_light_shadow(world_pos: vec3<f32>, geometric: vec3<f32>, light_pos: vec3<f32>) -> f32 {
+    @if(!NO_CUBE_ARRAY_TEXTURES_SUPPORT && AVAILABLE_STORAGE_BUFFER_BINDINGS__GE_3) {
+        let count = min(arrayLength(&clustered_lights.data), 2u);
+        for (var i = 0u; i < count; i += 1u) {
+            let cl = &clustered_lights.data[i];
+            if (((*cl).flags & 1u) == 0u || ((*cl).flags & 32u) != 0u) {
+                continue;
+            }
+            let diff = (*cl).position_radius.xyz - light_pos;
+            if (dot(diff, diff) > 0.0625) {
+                continue;
+            }
+            let to_light = (*cl).position_radius.xyz - world_pos;
+            let dist = length(to_light);
+            if (dist <= 0.05 || dist >= (*cl).range) {
+                return 1.0;
+            }
+            let abs_tl = abs(to_light);
+            let major = max(abs_tl.x, max(abs_tl.y, abs_tl.z));
+            let biased = world_pos
+                + geometric * ((*cl).shadow_normal_bias * major)
+                + (to_light / dist) * (*cl).shadow_depth_bias;
+            let frag_ls = biased - (*cl).position_radius.xyz;
+            let abs_ls = abs(frag_ls);
+            let major_ls = max(abs_ls.x, max(abs_ls.y, abs_ls.z));
+            let zw = -major_ls * (*cl).light_custom_data.xy + (*cl).light_custom_data.zw;
+            let depth = zw.x / zw.y;
+            let dir_n = normalize(frag_ls * vec3<f32>(1.0, 1.0, -1.0));
+            let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(dir_n.y) > 0.9);
+            let t = normalize(cross(up, dir_n));
+            let b = cross(dir_n, t);
+            let rot = interleaved_gradient_noise(floor(screen_pixel_of(world_pos))) * SHADOW_TAU;
+            let spread = 0.011;
+            var sum = 0.0;
+            for (var k = 0; k < POINT_VOGEL_TAPS; k += 1) {
+                let r = sqrt((f32(k) + 0.5) / f32(POINT_VOGEL_TAPS));
+                let theta = f32(k) * GOLDEN_ANGLE + rot;
+                let sample_dir = dir_n + (t * cos(theta) + b * sin(theta)) * (spread * r);
+                sum += textureSampleCompareLevel(
+                    point_shadow_textures,
+                    point_shadow_textures_comparison_sampler,
+                    sample_dir,
+                    i32(i),
+                    depth,
+                );
+            }
+            let fade = 1.0 - smoothstep((*cl).range * 0.85, (*cl).range, dist);
+            return mix(1.0, sum / f32(POINT_VOGEL_TAPS), fade);
+        }
+    }
+    return 1.0;
 }

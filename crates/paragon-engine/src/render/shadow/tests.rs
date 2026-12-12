@@ -578,9 +578,52 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
 
     let tree_src = include_str!("../shaders/dao_tree.wesl");
     let prepass = crate::render::shader_fn_body(tree_src, "tree_prepass_discard");
-    assert!(prepass.contains("alpha_passes(decal.a, in.alpha.x)"));
+    assert!(prepass.contains("alpha_passes(decal.a, ref_a)"));
     let tree_vert = crate::render::shader_fn_body(tree_src, "vertex");
     assert!(tree_vert.contains("wind_move("));
+}
+
+#[test]
+fn practical_shadow_selection_respects_limit_separation_and_hysteresis() {
+    use crate::render::light_halos::PracticalLight;
+
+    let focus = Vec3::ZERO;
+    let a = PracticalLight {
+        position: Vec3::new(2.0, 1.5, 0.0),
+        reach: 10.0,
+        color: Vec3::new(1.2, 0.7, 0.3),
+    };
+    // Paired flame in the same brazier (0.4 m away) must not consume the second slot.
+    let a_twin = PracticalLight {
+        position: Vec3::new(2.4, 1.5, 0.0),
+        reach: 10.0,
+        color: Vec3::new(1.1, 0.65, 0.25),
+    };
+    let b = PracticalLight {
+        position: Vec3::new(-4.0, 1.5, 0.0),
+        reach: 10.0,
+        color: Vec3::new(1.0, 0.6, 0.2),
+    };
+    let c = PracticalLight {
+        position: Vec3::new(0.0, 1.5, 6.0),
+        reach: 10.0,
+        color: Vec3::new(0.9, 0.5, 0.2),
+    };
+
+    let chosen = super::select_practical_shadow_lights(&[a, a_twin, b, c], focus, &[]);
+    assert_eq!(chosen.len(), 2);
+    assert_eq!(chosen[0].position, a.position);
+    assert_eq!(chosen[1].position, b.position);
+
+    // Hysteresis keeps `c` over slightly stronger `b` when `c` already holds a slot.
+    let b_close = PracticalLight {
+        position: Vec3::new(-5.8, 1.5, 0.0),
+        reach: 10.0,
+        color: Vec3::new(0.95, 0.55, 0.2),
+    };
+    let sticky = super::select_practical_shadow_lights(&[a, b_close, c], focus, &[a.position, c.position]);
+    assert_eq!(sticky.len(), 2);
+    assert!(sticky.iter().any(|l| l.position == c.position));
 }
 
 #[test]

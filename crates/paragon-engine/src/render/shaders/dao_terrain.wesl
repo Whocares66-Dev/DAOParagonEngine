@@ -45,7 +45,7 @@
 import paragon_engine::render::shaders::dao_common::{game_axes, apply_scene_fog, SceneFog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief, lamp_falloff, blinn_phong_light};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_to_light};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_to_light, point_light_shadow};
 
 struct SceneLight {
     pos_reach: vec4<f32>,
@@ -316,7 +316,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             continue;
         }
         let d = max(length(to_light), 0.001);
-        let fall = lamp_falloff(to_light, reach);
+        let fall = lamp_falloff(to_light, reach) * point_light_shadow(p, geometric, light.pos_reach.xyz);
         let dl = blinn_phong_light(n, to_eye_unit, to_light / d, linear_to_authored_signed(light.color.rgb), power);
         dynamic_diffuse += fall * dl.diffuse;
         dynamic_specular += fall * dl.specular;

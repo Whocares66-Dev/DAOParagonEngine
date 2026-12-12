@@ -18,8 +18,9 @@
 // taken from the world's; the cube is the level's nearest probe's, as Static1's.
 // Not yet: the second render target (oC1, the depth for depth of field).
 
-import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, SceneFog, iec_to_working_linear};
-import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection};
+import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, fog_inscatter_colour, SceneFog, iec_to_working_linear};
+import paragon_engine::render::shaders::dao_shadow::sun_shadow_taps;
+import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection, water_refraction_and_shore};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 
@@ -116,13 +117,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let ssr = water_ssr_reflection(wp, bevy_axes(reflected), in.position, ssr_scene_texture, ssr_scene_sampler);
     let env_reflection = mix(cube, ssr.rgb, ssr.a);
 
+    var water_sh = 1.0;
+    if (material.sun_direction.w > 0.0) {
+        water_sh = sun_shadow_taps(wp + vec3<f32>(0.0, 0.04, 0.0), false);
+    }
+
     let n_dot_l = dot(n, sun);
-    let diffuse = n_dot_l * v1.rgb;
+    let diffuse = n_dot_l * v1.rgb * mix(0.45, 1.0, water_sh);
     var mirrored = env_reflection * material.psh[1].y;
     if (material.variant.x > 0.5) {
         let h = normalize(v + sun);
         let highlight = select(0.0, max(dot(n, h), 0.0), n_dot_l >= 0.0);
-        mirrored = (pow(highlight, material.psh[1].z) * material.sun_color.rgb + env_reflection) * material.psh[1].y;
+        mirrored = (pow(highlight, material.psh[1].z) * material.sun_color.rgb * water_sh + env_reflection) * material.psh[1].y;
     }
     // Mixed by the Fresnel term, not the alpha (mad_sat r0.xyz, r0.x: r0.x is the cmp's): the
     // alpha's floor, the vertex alpha to a power, runs far past 1 in deep water.
@@ -131,8 +137,21 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let fog = scene_fog[material.fog_scene.x];
     if (fog.params.y > 0.0) {
         let kept = max(fog_kept, material.water_fog.y);
-        colour = mix_hdr_fog(colour, fog.colour.rgb, kept);
+        let fog_rgb = fog_inscatter_colour(fog, view.world_position - wp, d2, kept);
+        colour = mix_hdr_fog(colour, fog_rgb, kept);
+    }
+
+    let refr = water_refraction_and_shore(
+        wp,
+        bevy_axes(vec3<f32>(n.x, n.y, 0.0)),
+        in.position,
+        ssr_scene_texture,
+        ssr_scene_sampler,
+    );
+    let surface_alpha = saturate(alpha);
+    if (refr.has_scene > 0.5) {
+        return vec4<f32>(mix(refr.colour, colour, surface_alpha), refr.shore_fade);
     }
     // The game's 8-bit target clamped the alpha; a float target must (elgara-agent).
-    return vec4<f32>(colour, saturate(alpha));
+    return vec4<f32>(colour, surface_alpha * refr.shore_fade);
 }
