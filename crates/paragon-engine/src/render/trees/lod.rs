@@ -105,7 +105,7 @@ impl LodSample<'_> {
 
 /// Which of an instance's parts an entity draws: the branches, the fronds, one of GetLodValues' two
 /// leaf levels, or the billboard.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum LodSlot {
     Branch,
     Frond,

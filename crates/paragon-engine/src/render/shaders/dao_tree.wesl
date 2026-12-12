@@ -307,7 +307,11 @@ fn vertex(in: Vertex) -> VertexOutput {
     // Low 16 bits: instance alpha reference or billboard fade (`tree_levels`); high 16 bits: row in `tree_instances`.
     let tag = get_tag(in.instance_index);
     let lod = f32(tag & 0xffffu) / 65535.0;
-    let row = tag >> 16u;
+    let part = u32(material.variant.x);
+    // Merged static grass chunks pack per-tuft `TreeInstances` row in `corner.x` with `corner.y > 0.5`,
+    // and per-tuft foot offset + local height in `in.leaf`.
+    let chunked_tuft = part != 2u && part != 3u && part != 4u && corner_of(in).y > 0.5;
+    let row = select(tag >> 16u, u32(corner_of(in).x), chunked_tuft);
     var wind_info = vec2<u32>(0u, 0u);
     var leaf_scalars = material.leaf_scalars.xy;
     @if(!PREPASS_PIPELINE)
@@ -324,7 +328,6 @@ fn vertex(in: Vertex) -> VertexOutput {
         out.color_multiplier = color_multiplier;
     }
     out.alpha = vec2<f32>(lod);
-    let part = u32(material.variant.x);
     if (part == 3u) {
         // spt_billboards0.vsh and spt_billboards1.vsh: the quad turned about the tree's Z to the
         // eye's azimuth (g_vCameraAngles.x, the same for every billboard: the eye's right, level),
@@ -372,9 +375,14 @@ fn vertex(in: Vertex) -> VertexOutput {
     } else {
         world = world_from_local * vec4<f32>(in.position, 1.0);
         // The branch and frond vsh scale, turn and then move the point by the wind, about the foot.
-        let foot = world_from_local[3].xyz;
+        // Merged grass chunks store each tuft's chunk-local foot in `in.leaf.xyz` and height in `in.leaf.w`.
+        let foot = select(
+            world_from_local[3].xyz,
+            (world_from_local * vec4<f32>(in.leaf.xyz, 1.0)).xyz,
+            chunked_tuft,
+        );
         world = vec4<f32>(foot + from_game(wind_move(game_axes(world.xyz - foot), in.wind, wind_info)), 1.0);
-        out.height = in.position.z * scale;
+        out.height = select(in.position.z * scale, in.leaf.w, chunked_tuft);
     }
     out.world_position = world.xyz;
     out.clip_position = view.clip_from_world * world;

@@ -45,9 +45,87 @@ impl TreeVertices {
     }
 }
 
+/// One static grass/wheat tuft baked into a spatial chunk mesh.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ChunkPlacement {
+    /// Offset from the chunk origin in game space (tuft foot position).
+    pub(super) offset: Vec3,
+    /// Rotation about game Z (yaw).
+    pub(super) rotation: Quat,
+    /// Uniform instance scale.
+    pub(super) scale: f32,
+    /// Row index in `TreeInstances` (`instance_tag >> 16`) supplying per-tuft tint & wind.
+    pub(super) instance_row: u32,
+}
+
+/// Merges multiple static grass/wheat tufts (`Indexed` branches or fronds) into one mesh per non-empty LOD level,
+/// baking each tuft's transform into chunk-local space while preserving per-tuft wind pivots (`ATTRIBUTE_TREE_LEAF.xyz`),
+/// heights (`ATTRIBUTE_TREE_LEAF.w`), and `TreeInstances` rows (`ATTRIBUTE_UV_1 = [row, 1.0]`).
+pub(super) fn merged_indexed_meshes(set: &Indexed, placements: &[ChunkPlacement]) -> Vec<Option<Mesh>> {
+    if placements.is_empty() || set.lods.iter().all(Vec::is_empty) {
+        return vec![None; set.lods.len()];
+    }
+    let src_verts = set.positions.len();
+    let total_verts = src_verts * placements.len();
+    let mut vertices = TreeVertices::with_capacity(total_verts);
+    let mut uv1 = Vec::with_capacity(total_verts);
+    let base_handedness: Vec<f32> = (0..src_verts)
+        .map(|i| {
+            let n = Vec3::from_array(set.normals[i]);
+            let t = Vec3::from_array(set.tangents[i]);
+            let b = Vec3::from_array(set.binormals[i]);
+            if n.cross(t).dot(b) < 0.0 { -1.0 } else { 1.0 }
+        })
+        .collect();
+    for placement in placements {
+        let row_tag = [placement.instance_row as f32, 1.0];
+        let foot = placement.offset;
+        for i in 0..src_verts {
+            let p = Vec3::from_array(set.positions[i]);
+            let pos = foot + placement.rotation * (p * placement.scale);
+            let n = (placement.rotation * Vec3::from_array(set.normals[i])).normalize_or_zero();
+            let t = (placement.rotation * Vec3::from_array(set.tangents[i])).normalize_or_zero();
+            vertices.positions.push(pos.to_array());
+            vertices.normals.push(n.to_array());
+            vertices.uv.push(set.uv[i]);
+            vertices.tangents.push(t.extend(base_handedness[i]).to_array());
+            vertices.winds.push(set.wind[i]);
+            vertices.turns.push([foot.x, foot.y, foot.z, p.z * placement.scale]);
+            uv1.push(row_tag);
+        }
+    }
+    let mut base = vertices
+        .mesh(Vec::new())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, uv1);
+    let mut levels = vec![None; set.lods.len()];
+    let mut first_slot: Option<(usize, Vec<u32>)> = None;
+    for (lod_idx, lod_indices) in set.lods.iter().enumerate() {
+        if lod_indices.is_empty() {
+            continue;
+        }
+        let mut merged = Vec::with_capacity(lod_indices.len() * placements.len());
+        for (p_idx, _) in placements.iter().enumerate() {
+            let v_offset = (p_idx * src_verts) as u32;
+            merged.extend(lod_indices.iter().map(|&idx| idx + v_offset));
+        }
+        if first_slot.is_none() {
+            first_slot = Some((lod_idx, merged));
+        } else {
+            let mut mesh = base.clone();
+            mesh.insert_indices(Indices::U32(merged));
+            levels[lod_idx] = Some(mesh);
+        }
+    }
+    if let Some((lod_idx, indices)) = first_slot {
+        base.insert_indices(Indices::U32(indices));
+        levels[lod_idx] = Some(base);
+    }
+    levels
+}
+
 /// Branch/frond levels share vertices. Compute their tangent handedness and attributes once,
 /// then copy only for levels that have triangles. Bevy owns each level's vertex buffers.
-pub(super) fn indexed_meshes(set: Indexed) -> Vec<Option<Mesh>> {
+pub(super) fn indexed_meshes(set: &Indexed) -> Vec<Option<Mesh>> {
     if set.lods.iter().all(Vec::is_empty) {
         return vec![None; set.lods.len()];
     }
@@ -64,11 +142,11 @@ pub(super) fn indexed_meshes(set: Indexed) -> Vec<Option<Mesh>> {
         .collect();
     let count = set.positions.len();
     let mut base = TreeVertices {
-        positions: set.positions,
-        normals: set.normals,
-        uv: set.uv,
+        positions: set.positions.clone(),
+        normals: set.normals.clone(),
+        uv: set.uv.clone(),
         tangents,
-        winds: set.wind,
+        winds: set.wind.clone(),
         turns: vec![[0.0; 4]; count],
     }
     .mesh(Vec::new())
@@ -76,16 +154,16 @@ pub(super) fn indexed_meshes(set: Indexed) -> Vec<Option<Mesh>> {
     let mut levels = vec![None; set.lods.len()];
     let mut nonempty = set
         .lods
-        .into_iter()
+        .iter()
         .zip(&mut levels)
         .filter(|(indices, _)| !indices.is_empty());
     let (first_indices, first_level) = nonempty.next().expect("a nonempty level");
     for (indices, level) in nonempty {
         let mut mesh = base.clone();
-        mesh.insert_indices(Indices::U32(indices));
+        mesh.insert_indices(Indices::U32(indices.clone()));
         *level = Some(mesh);
     }
-    base.insert_indices(Indices::U32(first_indices));
+    base.insert_indices(Indices::U32(first_indices.clone()));
     *first_level = Some(base);
     levels
 }

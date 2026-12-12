@@ -1398,7 +1398,7 @@ fn indexed_levels_preserve_buffers_handedness_and_empty_slots() {
     let normals = set.normals.clone();
     let uv = set.uv.clone();
     let wind = set.wind.clone();
-    let levels = indexed_meshes(set);
+    let levels = indexed_meshes(&set);
     assert_eq!(levels.len(), 5);
     for (level, expected) in levels.iter().zip(&expected_lods) {
         if expected.is_empty() {
@@ -1418,12 +1418,12 @@ fn indexed_levels_preserve_buffers_handedness_and_empty_slots() {
             vec![[1.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, -1.0], [1.0, 0.0, 0.0, 1.0],]
         );
     }
-    assert!(indexed_meshes(Indexed::default()).is_empty());
+    assert!(indexed_meshes(&Indexed::default()).is_empty());
     let empty = Indexed {
         lods: vec![vec![], vec![]],
         ..Indexed::default()
     };
-    assert!(indexed_meshes(empty).iter().all(Option::is_none));
+    assert!(indexed_meshes(&empty).iter().all(Option::is_none));
 }
 
 #[test]
@@ -1842,4 +1842,64 @@ fn cache_dir_lives_under_game_paragon_speedtree_and_wine_paths_prefix_z_on_unix(
             target.as_os_str().to_os_string()
         );
     }
+}
+
+#[test]
+fn merged_indexed_meshes_packs_per_tuft_transform_foot_height_and_instance_row() {
+    use super::bake::Indexed;
+    use super::mesh::{ChunkPlacement, merged_indexed_meshes};
+    use crate::render::material::tree::ATTRIBUTE_TREE_LEAF;
+    use bevy::mesh::{Indices, VertexAttributeValues};
+
+    let base = Indexed {
+        positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 2.0]],
+        normals: vec![[0.0, 1.0, 0.0]; 3],
+        binormals: vec![[0.0, 0.0, 1.0]; 3],
+        tangents: vec![[1.0, 0.0, 0.0]; 3],
+        uv: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+        wind: vec![[0.0, 0.0, 0.0, 0.0], [1.0, 0.2, 2.0, 0.1], [1.0, 0.8, 2.0, 0.4]],
+        lods: vec![vec![0, 1, 2], vec![]],
+    };
+    let placements = [
+        ChunkPlacement {
+            offset: Vec3::new(-2.0, 1.0, 0.0),
+            rotation: Quat::IDENTITY,
+            scale: 1.5,
+            instance_row: 7,
+        },
+        ChunkPlacement {
+            offset: Vec3::new(3.0, -1.0, 0.5),
+            rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            scale: 2.0,
+            instance_row: 42,
+        },
+    ];
+    let merged = merged_indexed_meshes(&base, &placements);
+    assert_eq!(merged.len(), 2);
+    assert!(merged[1].is_none());
+    let mesh = merged[0].as_ref().expect("LOD 0 merged");
+
+    let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
+        panic!("expected Float32x3 positions");
+    };
+    assert_eq!(pos.len(), 6);
+    assert!((Vec3::from_array(pos[2]) - Vec3::new(-2.0, 1.0, 3.0)).length() < 1e-5);
+    assert!((Vec3::from_array(pos[4]) - Vec3::new(3.0, 1.0, 0.5)).length() < 1e-5);
+
+    let Some(VertexAttributeValues::Float32x2(uv1)) = mesh.attribute(Mesh::ATTRIBUTE_UV_1) else {
+        panic!("expected Float32x2 uv1");
+    };
+    assert_eq!(uv1[0], [7.0, 1.0]);
+    assert_eq!(uv1[3], [42.0, 1.0]);
+
+    let Some(VertexAttributeValues::Float32x4(leaf)) = mesh.attribute(ATTRIBUTE_TREE_LEAF) else {
+        panic!("expected Float32x4 leaf");
+    };
+    assert_eq!(leaf[2], [-2.0, 1.0, 0.0, 3.0]);
+    assert_eq!(leaf[5], [3.0, -1.0, 0.5, 4.0]);
+
+    let Some(Indices::U32(indices)) = mesh.indices() else {
+        panic!("expected U32 indices");
+    };
+    assert_eq!(indices, &[0, 1, 2, 3, 4, 5]);
 }

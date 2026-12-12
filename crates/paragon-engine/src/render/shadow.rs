@@ -492,11 +492,23 @@ fn sync_near_grass_casters(
     cameras: Query<&GlobalTransform, With<PathCamera>>,
     suns: Query<&CascadeShadowConfig, With<VanillaSun>>,
     all: Query<
-        (Entity, &GlobalTransform, Has<NotShadowCaster>, Has<FadeoutObject>),
+        (
+            Entity,
+            &GlobalTransform,
+            Option<&Aabb>,
+            Has<NotShadowCaster>,
+            Has<FadeoutObject>,
+        ),
         (With<NearGrassShadowCaster>, Without<CastsShadow>),
     >,
     added: Query<
-        (Entity, &GlobalTransform, Has<NotShadowCaster>, Has<FadeoutObject>),
+        (
+            Entity,
+            &GlobalTransform,
+            Option<&Aabb>,
+            Has<NotShadowCaster>,
+            Has<FadeoutObject>,
+        ),
         (Added<NearGrassShadowCaster>, Without<CastsShadow>),
     >,
     mut last_active: Local<Option<bool>>,
@@ -526,34 +538,38 @@ fn sync_near_grass_casters(
         *last_camera = camera_pos;
     }
 
-    let mut apply_one = |mesh: Entity, transform: &GlobalTransform, has_not_caster: bool, fadeout: bool| {
-        if !active || fadeout {
-            if !has_not_caster {
+    let mut apply_one =
+        |mesh: Entity, transform: &GlobalTransform, aabb: Option<&Aabb>, has_not_caster: bool, fadeout: bool| {
+            if !active || fadeout {
+                if !has_not_caster {
+                    commands.entity(mesh).try_insert(NotShadowCaster);
+                }
+                return;
+            }
+            let Some(eye) = camera_pos else {
+                if !has_not_caster {
+                    commands.entity(mesh).try_insert(NotShadowCaster);
+                }
+                return;
+            };
+            // Subtract bounding radius so merged grass chunks enable shadows whenever their nearest edge enters reach.
+            let radius = aabb.map_or(0.0, |b| b.half_extents.length());
+            let dist = (transform.translation().distance(eye) - radius).max(0.0);
+            let dist_sq = dist * dist;
+            if has_not_caster && dist_sq <= enable_dist_sq {
+                commands.entity(mesh).try_remove::<NotShadowCaster>();
+            } else if !has_not_caster && dist_sq > disable_dist_sq {
                 commands.entity(mesh).try_insert(NotShadowCaster);
             }
-            return;
-        }
-        let Some(eye) = camera_pos else {
-            if !has_not_caster {
-                commands.entity(mesh).try_insert(NotShadowCaster);
-            }
-            return;
         };
-        let dist_sq = transform.translation().distance_squared(eye);
-        if has_not_caster && dist_sq <= enable_dist_sq {
-            commands.entity(mesh).try_remove::<NotShadowCaster>();
-        } else if !has_not_caster && dist_sq > disable_dist_sq {
-            commands.entity(mesh).try_insert(NotShadowCaster);
-        }
-    };
 
     if active_changed || reach_changed || camera_moved {
-        for (mesh, transform, has_not_caster, fadeout) in &all {
-            apply_one(mesh, transform, has_not_caster, fadeout);
+        for (mesh, transform, aabb, has_not_caster, fadeout) in &all {
+            apply_one(mesh, transform, aabb, has_not_caster, fadeout);
         }
     } else {
-        for (mesh, transform, has_not_caster, fadeout) in &added {
-            apply_one(mesh, transform, has_not_caster, fadeout);
+        for (mesh, transform, aabb, has_not_caster, fadeout) in &added {
+            apply_one(mesh, transform, aabb, has_not_caster, fadeout);
         }
     }
 }

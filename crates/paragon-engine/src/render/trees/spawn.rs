@@ -1,9 +1,9 @@
 //! Level tree placement, shared meshes, materials, and collision actors.
 use super::{
     TreeLod,
-    bake::{Billboard, baked_trees, baker},
+    bake::{Billboard, Indexed, baked_trees, baker},
     lod::{LodSlot, TreeLevels},
-    mesh::{billboard_mesh, indexed_meshes, leaf_mesh, leaf_solid_mesh},
+    mesh::{ChunkPlacement, billboard_mesh, indexed_meshes, leaf_mesh, leaf_solid_mesh, merged_indexed_meshes},
     wind::WindCounter,
 };
 use crate::render::{
@@ -37,11 +37,17 @@ pub struct TreeAssets<'a> {
     pub counter: &'a mut WindCounter,
 }
 
+/// Spatial grid cell side (metres) used to merge static `_gra_` grass/wheat tufts into chunk meshes.
+const GRASS_CHUNK_SIZE: f32 = 16.0;
+
 /// A tree's parts, with what each is drawn from.
 struct Parts {
     /// Each instance's LOD slots and their initial meshes.
     slots: Vec<(LodSlot, Handle<Mesh>)>,
     levels: Arc<TreeLevels>,
+    /// Retained raw geometry for non-colliding `_gra_` grass models so co-located tufts can be merged into chunks.
+    grass_branches: Option<Indexed>,
+    grass_fronds: Option<Indexed>,
     half_extent: Vec3,
     bark: String,
     bark_normal: String,
@@ -50,6 +56,15 @@ struct Parts {
     billboard: Option<Billboard>,
     leaf_scalars: [f32; 2],
     collision: Arc<Vec<paragon_assets::TreeObject>>,
+}
+
+struct PendingGrassTuft {
+    at: Vec3,
+    rotation: Quat,
+    scale: f32,
+    near: f32,
+    far: f32,
+    instance_tag: u32,
 }
 
 /// The trees' collision, which the walk grid's step gives the area's scene (`ground::attach_to_physics_scene`): vanilla
@@ -141,14 +156,20 @@ pub(crate) fn spawn_with_baker(
             .as_ref()
             .filter(|_| !(name.contains("_bsh_") || name.contains("_gra_")))
             .map(billboard_mesh);
+        let is_chunkable_grass = name.contains("_gra_") && tree.collision.is_empty();
         let levels = TreeLevels {
-            branches: indexed_meshes(tree.branches).into_iter().map(&mut add).collect(),
-            fronds: indexed_meshes(tree.fronds).into_iter().map(&mut add).collect(),
+            branches: indexed_meshes(&tree.branches).into_iter().map(&mut add).collect(),
+            fronds: indexed_meshes(&tree.fronds).into_iter().map(&mut add).collect(),
             leaves: leaves.into_iter().map(&mut add).collect(),
             leaf_meshes: leaf_meshes.into_iter().map(&mut add).collect(),
             billboard: add(billboard),
             cut_away: !tree.collision.is_empty(),
             lods: tree.lods,
+        };
+        let (grass_branches, grass_fronds) = if is_chunkable_grass {
+            (Some(tree.branches), Some(tree.fronds))
+        } else {
+            (None, None)
         };
         // Two independently faded slots for both leaf cards and solid leaves; branches and fronds
         // keep the DLL's alpha references, while the billboard uses its fade.
@@ -172,6 +193,8 @@ pub(crate) fn spawn_with_baker(
             Parts {
                 slots,
                 levels: Arc::new(levels),
+                grass_branches,
+                grass_fronds,
                 half_extent: tree.half_extent,
                 bark: texture_stem(&tree.bark),
                 bark_normal: texture_stem(&tree.bark_normal),
@@ -192,8 +215,11 @@ pub(crate) fn spawn_with_baker(
     // level's composite texture into 1–2 instanced shadow/prepass/main bins).
     let mut shared_materials: HashMap<(TreePart, bool, String, String, Option<String>), PathMaterials> =
         HashMap::default();
+    let mut grass_chunks: HashMap<(i32, i32, &str, LodSlot), (PathMaterials, Vec<PendingGrassTuft>)> =
+        HashMap::default();
 
     let mut drawn = 0usize;
+    let mut chunked_tufts = 0usize;
     let mut actors = Vec::new();
     let offset = wind_offset(
         std::time::SystemTime::now()
@@ -215,10 +241,11 @@ pub(crate) fn spawn_with_baker(
         );
         let (at, q) = (at.glam(), q.glam());
         let heading = (-2.0 * (q.x * q.y - q.w * q.z)).atan2(1.0 - 2.0 * (q.x * q.x + q.z * q.z));
+        let rotation = paragon_core::math::Quat::from_yaw_pitch_roll_radians(0.0, 0.0, heading).glam();
         // The instance's turn (`SpeedTreeInstance::UpdateRenderTransform` 0x005317A0): its yaw alone.
         let transform = Transform {
             translation: at,
-            rotation: paragon_core::math::Quat::from_yaw_pitch_roll_radians(0.0, 0.0, heading).glam(),
+            rotation,
             scale: Vec3::splat(tree.scale),
         };
         // g_vColorMultiplier is the instance's EnvTreeColorTint alone (DAOLib dev/TREES.md, 4: 0x5CBFD5 copies the .rml
@@ -266,6 +293,29 @@ pub(crate) fn spawn_with_baker(
                     )
                 })
                 .clone();
+            let chunk_source = match slot {
+                LodSlot::Branch => tree_parts.grass_branches.as_ref(),
+                LodSlot::Frond => tree_parts.grass_fronds.as_ref(),
+                _ => None,
+            };
+            if chunk_source.is_some() {
+                let cell = (
+                    (at.x / GRASS_CHUNK_SIZE).floor() as i32,
+                    (at.y / GRASS_CHUNK_SIZE).floor() as i32,
+                );
+                let entry = grass_chunks
+                    .entry((cell.0, cell.1, name, slot))
+                    .or_insert_with(|| (materials, Vec::new()));
+                entry.1.push(PendingGrassTuft {
+                    at,
+                    rotation,
+                    scale: tree.scale,
+                    near,
+                    far,
+                    instance_tag,
+                });
+                continue;
+            }
             // Hidden until tree_levels assigns its distance-based LOD mesh and alpha in PostUpdate.
             let mut entity = commands.spawn_empty();
             crate::render::render_path::insert_rendered_mesh(
@@ -303,13 +353,130 @@ pub(crate) fn spawn_with_baker(
             drawn += 1;
         }
     }
+    // Emit merged spatial chunks for static `_gra_` grass/wheat tufts (falling back to the shared single mesh
+    // for isolated singletons so no extra vertex buffer is allocated for 1-tuft cells).
+    for ((_, _, name, slot), (materials, tufts)) in grass_chunks {
+        let Some(tree_parts) = parts.get(name) else { continue };
+        if tufts.len() == 1 {
+            let tuft = &tufts[0];
+            let Some((_, first)) = tree_parts.slots.iter().find(|(s, _)| *s == slot) else {
+                continue;
+            };
+            let mut entity = commands.spawn_empty();
+            crate::render::render_path::insert_rendered_mesh(
+                &mut entity,
+                (
+                    Name::new(format!("tree {name}")),
+                    Transform {
+                        translation: tuft.at,
+                        rotation: tuft.rotation,
+                        scale: Vec3::splat(tuft.scale),
+                    },
+                    Mesh3d(first.clone()),
+                    Visibility::Hidden,
+                    MeshTag::with_type::<TreeLod>(tuft.instance_tag),
+                    TreeLod {
+                        near2: tuft.near * tuft.near,
+                        far2: tuft.far * tuft.far,
+                        wind: tuft.instance_tag,
+                        slot,
+                        levels: tree_parts.levels.clone(),
+                    },
+                    ChildOf(root),
+                ),
+                materials,
+                false,
+            );
+            entity.insert(crate::render::shadow::NearGrassShadowCaster);
+            drawn += 1;
+            continue;
+        }
+        let Some(indexed) = (match slot {
+            LodSlot::Branch => tree_parts.grass_branches.as_ref(),
+            LodSlot::Frond => tree_parts.grass_fronds.as_ref(),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let inv_n = 1.0 / tufts.len() as f32;
+        let origin = tufts.iter().fold(Vec3::ZERO, |acc, t| acc + t.at) * inv_n;
+        let mut radius = 0.0f32;
+        let mut max_near = 0.0f32;
+        let mut max_far = 0.0f32;
+        let placements: Vec<ChunkPlacement> = tufts
+            .iter()
+            .map(|t| {
+                let offset = t.at - origin;
+                radius = radius.max(offset.length());
+                max_near = max_near.max(t.near);
+                max_far = max_far.max(t.far);
+                ChunkPlacement {
+                    offset,
+                    rotation: t.rotation,
+                    scale: t.scale,
+                    instance_row: t.instance_tag >> 16,
+                }
+            })
+            .collect();
+        let merged_handles: Vec<Option<Handle<Mesh>>> = merged_indexed_meshes(indexed, &placements)
+            .into_iter()
+            .map(|m| m.map(|mesh| assets.meshes.add(mesh)))
+            .collect();
+        let Some(first) = merged_handles.iter().flatten().next().cloned() else {
+            continue;
+        };
+        let chunk_levels = Arc::new(TreeLevels {
+            branches: if slot == LodSlot::Branch {
+                merged_handles.clone()
+            } else {
+                Vec::new()
+            },
+            fronds: if slot == LodSlot::Frond {
+                merged_handles
+            } else {
+                Vec::new()
+            },
+            leaves: Vec::new(),
+            leaf_meshes: Vec::new(),
+            billboard: None,
+            cut_away: false,
+            lods: tree_parts.levels.lods.clone(),
+        });
+        let near = max_near + radius;
+        let far = max_far + radius;
+        let mut entity = commands.spawn_empty();
+        crate::render::render_path::insert_rendered_mesh(
+            &mut entity,
+            (
+                Name::new(format!("grass chunk {name} ({})", tufts.len())),
+                Transform::from_translation(origin),
+                Mesh3d(first),
+                Visibility::Hidden,
+                MeshTag::with_type::<TreeLod>(0),
+                TreeLod {
+                    near2: near * near,
+                    far2: far * far,
+                    wind: 0,
+                    slot,
+                    levels: chunk_levels,
+                },
+                ChildOf(root),
+            ),
+            materials,
+            false,
+        );
+        entity.insert(crate::render::shadow::NearGrassShadowCaster);
+        chunked_tufts += tufts.len();
+        drawn += 1;
+    }
     let material_count = shared_materials.len();
     info!(
-        "{} trees and grass placed of {} files ({} baked), {} meshes drawn ({} materials, {} instance rows), in {:.2} s",
+        "{} trees and grass placed of {} files ({} baked), {} meshes drawn ({} grass tufts chunked, {} materials, {} instance rows), in {:.2} s",
         placed.len(),
         used.len(),
         baked_count,
         drawn,
+        chunked_tufts,
         material_count,
         assets.instances.len().saturating_sub(1),
         started.elapsed().as_secs_f32()
