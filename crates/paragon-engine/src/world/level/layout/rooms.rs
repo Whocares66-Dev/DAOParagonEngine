@@ -187,6 +187,10 @@ pub(in crate::world::level) fn spawn(
             }
             spawned.clear();
             spawned.reserve(nodes.len());
+            // Static (non-animated) room models only need mesh and cloth entities; intermediate
+            // empty GOB/GOD/helper nodes are folded into each child's local transform under
+            // `placed_entity` instead of spawning dead transform entities.
+            let flatten_static = !animated && nodes.iter().all(|n| n.scale > 0.0);
             let tell_meshes = tells_texture_variant(&placed);
             for (index, node) in nodes.iter().enumerate() {
                 let local = Transform {
@@ -194,26 +198,40 @@ pub(in crate::world::level) fn spawn(
                     rotation: quat(node.rotation),
                     scale: Vec3::splat(node.scale),
                 };
-                let (parent, parent_matrix) = node
-                    .parent
-                    .and_then(|p| spawned.get(p).copied())
-                    .unwrap_or((placed_entity, placed_matrix));
-                let matrix = parent_matrix * local.to_matrix();
-                let mut entity = commands.spawn((
-                    Name::new(node.name.clone()),
-                    local,
-                    Visibility::default(),
-                    ChildOf(parent),
+                let (parent, parent_matrix) = node.parent.and_then(|p| spawned.get(p).copied()).unwrap_or((
+                    placed_entity,
+                    if flatten_static { Mat4::IDENTITY } else { placed_matrix },
                 ));
-                if animated {
-                    entity.insert(crate::world::room_anim::driven_by(placed_entity, &node.name));
-                }
+                let local_or_world = parent_matrix * local.to_matrix();
+                let matrix = if flatten_static {
+                    placed_matrix * local_or_world
+                } else {
+                    local_or_world
+                };
+                let spawn_node_entity = |commands: &mut Commands| {
+                    let (spawn_parent, spawn_local) = if flatten_static {
+                        (placed_entity, Transform::from_matrix(local_or_world))
+                    } else {
+                        (parent, local)
+                    };
+                    let mut entity = commands.spawn((
+                        Name::new(node.name.clone()),
+                        spawn_local,
+                        Visibility::default(),
+                        ChildOf(spawn_parent),
+                    ));
+                    if animated {
+                        entity.insert(crate::world::room_anim::driven_by(placed_entity, &node.name));
+                    }
+                    entity.id()
+                };
                 if let Some(mesh) = &node.mesh
                     && let Some((handle, low, high)) = {
                         let colours = loader.is_water(&mesh.material);
                         loader.chunk(&model.mesh_file, &mesh.chunk, colours)
                     }
                 {
+                    let node_entity = spawn_node_entity(commands);
                     // A room's model is drawn without a skin.
                     let handle = loader.unskinned(&handle);
                     let cut_away = options.cut_away && cut_away_override.unwrap_or(mesh.cut_away);
@@ -257,12 +275,11 @@ pub(in crate::world::level) fn spawn(
                     // draws its `render pass 0` (the blended surface) after it, so the surface lies over the distorted
                     // frame: the distortion child here (the transmissive phase) comes before the blended surface (the
                     // transparent phase), as the game's.
-                    let parent = entity.id();
                     source.spawn_passes(
                         loader,
                         commands,
                         super::super::live_material::PassMesh {
-                            parent,
+                            parent: node_entity,
                             mesh: &handle,
                             skin: None,
                             name: &node.name,
@@ -270,7 +287,7 @@ pub(in crate::world::level) fn spawn(
                             layers: None,
                         },
                     );
-                    entity = commands.entity(parent);
+                    let mut entity = commands.entity(node_entity);
                     let casts_shadow = paragon_core::rendering::shadow_partition::casts_into_sun_maps(
                         paragon_core::rendering::shadow_partition::CasterSource::Level,
                         mesh.casts_shadow,
@@ -290,9 +307,11 @@ pub(in crate::world::level) fn spawn(
                     if cut_away {
                         entity.insert(crate::camera::cutoff::CutAway);
                     }
+                    spawned.push((node_entity, local_or_world));
                 } else if node.kind == "nclt"
                     && let Some(cloth) = model.source.cloth(index)
                 {
+                    let node_entity = spawn_node_entity(commands);
                     // A banner or flag: the centre of its rest mesh in the level for the lamps it is given.
                     let (low, high) = cloth.positions.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| {
                         (l.min(Vec3::from_array(*p)), h.max(Vec3::from_array(*p)))
@@ -316,6 +335,7 @@ pub(in crate::world::level) fn spawn(
                         model.phy_shapes(loader.install, &model_file),
                     );
                     let shape_held = crate::render::cloth::shape_held_vertices(&cloth, &shapes);
+                    let mut entity = commands.entity(node_entity);
                     if loader.spawn_cloth(&mut entity, &cloth, &lighting, shape_held) {
                         drawn += 1;
                         if options.room_markers
@@ -324,8 +344,13 @@ pub(in crate::world::level) fn spawn(
                             entity.insert(crate::world::rooms::RoomMember(id));
                         }
                     }
+                    spawned.push((node_entity, local_or_world));
+                } else if !flatten_static {
+                    let node_entity = spawn_node_entity(commands);
+                    spawned.push((node_entity, local_or_world));
+                } else {
+                    spawned.push((Entity::PLACEHOLDER, local_or_world));
                 }
-                spawned.push((entity.id(), matrix));
             }
         }
     }

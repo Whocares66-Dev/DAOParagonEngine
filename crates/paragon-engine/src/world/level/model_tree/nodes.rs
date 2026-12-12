@@ -19,6 +19,53 @@ fn transforms_match(a: Transform, b: Transform) -> bool {
         && a.scale.abs_diff_eq(b.scale, STRUCTURAL_EPS)
 }
 
+/// Computes which nodes in `nodes` actually require an ECS entity if they cannot reuse an
+/// existing shared bone/structural node.
+///
+/// - Lower LODs (`assembly.lower_lod`) supply alternate meshes/cloth only; non-mesh/non-cloth/
+///   non-bone helper subtrees (such as duplicate `CrustHook*` and `eyeLookAt*` nodes) are excluded.
+/// - Non-skeleton merged parts (`!skeleton`) only need meshes, cloth, bones, trails, active
+///   `CrustHook`s, hidden stumps, `Prop01`, morphed nodes, and `eyeLookAt` on the head part.
+/// - Skeleton models (`skeleton && !lower_lod`) keep their full rig except dead `crst` leaves
+///   that carry no `CrustHook` component.
+fn compute_needed_nodes(
+    nodes: &[paragon_assets::Node],
+    effect: Option<&paragon_assets::Effect>,
+    assembly: &Assembly,
+    skeleton: bool,
+) -> Vec<bool> {
+    let mut needed = vec![false; nodes.len()];
+    let mut key = String::new();
+    for (i, node) in nodes.iter().enumerate() {
+        let has_hook = effect.and_then(|e| e.items.get(i)?.crust_hook).is_some();
+        needed[i] = if assembly.lower_lod {
+            node.mesh.is_some() || node.kind == "nclt" || node.bone.is_some()
+        } else if skeleton {
+            !(node.kind == "crst" && !has_hook)
+        } else {
+            let k = super::node_key(&node.name, &mut key);
+            node.mesh.is_some()
+                || node.kind == "nclt"
+                || node.bone.is_some()
+                || node.trail.is_some()
+                || has_hook
+                || is_stump(&node.name)
+                || k == "prop01"
+                || (assembly.head_part && k == "eyelookat")
+                || assembly.offsets.contains_key(k)
+        };
+    }
+    // Any ancestor of a needed node is also needed so transforms and ChildOf chains remain intact.
+    for i in (0..nodes.len()).rev() {
+        if needed[i]
+            && let Some(p) = nodes[i].parent
+        {
+            needed[p] = true;
+        }
+    }
+    needed
+}
+
 pub(super) fn spawn_nodes(
     commands: &mut Commands,
     parent: Entity,
@@ -28,21 +75,24 @@ pub(super) fn spawn_nodes(
     nodes: &[paragon_assets::Node],
     effect: Option<&paragon_assets::Effect>,
 ) -> Vec<(Entity, Mat4)> {
+    let needed = compute_needed_nodes(nodes, effect, assembly, skeleton);
     let mut spawned: Vec<(Entity, Mat4)> = Vec::with_capacity(nodes.len());
     let mut key = String::new();
-    for node in nodes {
+    for (i, node) in nodes.iter().enumerate() {
         let local = Transform {
             translation: Vec3::from_array(node.translation),
             rotation: quat(node.rotation),
             scale: Vec3::splat(node.scale),
         };
         let key = super::node_key(&node.name, &mut key);
-        assembly.written.entry_ref(key).or_insert_with(|| node.name.clone());
-        if let Some(p) = node.parent {
-            assembly
-                .parent_of
-                .entry_ref(key)
-                .or_insert_with(|| nodes[p].name.to_ascii_lowercase());
+        if needed[i] {
+            assembly.written.entry_ref(key).or_insert_with(|| node.name.clone());
+            if let Some(p) = node.parent {
+                assembly
+                    .parent_of
+                    .entry_ref(key)
+                    .or_insert_with(|| nodes[p].name.to_ascii_lowercase());
+            }
         }
         // The skin is bound to the bones' rest with the morph's offsets (the engine's rest, which
         // its skinning inverts), so an offset moves the pivot a clip turns a bone about, not the
@@ -92,6 +142,10 @@ pub(super) fn spawn_nodes(
             && transforms_match(shared.transform, posed)
         {
             spawned.push((shared.entity, rest));
+            continue;
+        }
+        if !needed[i] {
+            spawned.push((Entity::PLACEHOLDER, rest));
             continue;
         }
         let visibility = if is_stump(&node.name) {
@@ -428,5 +482,99 @@ mod tests {
         assert_eq!(lod2_spawned[0].0, lod0_spawned[0].0, "GOB should be shared");
         assert_eq!(lod2_spawned[1].0, lod0_spawned[1].0, "Jaw face bone should be shared");
         assert_ne!(lod2_spawned[2].0, lod0_spawned[2].0, "LOD2 mesh must be distinct");
+    }
+
+    #[test]
+    fn lower_lod_and_merged_parts_skip_dead_crust_hooks_and_eye_helper_subtrees() {
+        let mut world = World::new();
+        let body_root = world.spawn_empty().id();
+        let mut assembly = Assembly::default();
+
+        let skeleton_nodes = vec![
+            structural_node("GOB", None, [0.0, 0.0, 0.0], None),
+            structural_node("Head", Some(0), [0.0, 0.0, 1.6], Some(0)),
+            mesh_node("BodyM1", Some(0)),
+        ];
+        let skel_spawned = {
+            let mut commands = world.commands();
+            let spawned = spawn_nodes(
+                &mut commands,
+                body_root,
+                None,
+                &mut assembly,
+                true,
+                &skeleton_nodes,
+                None,
+            );
+            world.flush();
+            spawned
+        };
+        let count_after_skeleton = world.query::<&Name>().iter(&world).count();
+        assert_eq!(count_after_skeleton, 3);
+
+        // Merged non-head armor part containing dead crst hooks (effect = None) and eyeLookAt* helpers.
+        let part_nodes = vec![
+            structural_node("GOB", None, [0.0, 0.0, 0.0], None),
+            structural_node("Head", Some(0), [0.0, 0.0, 1.6], Some(0)),
+            structural_node("eyeLookAtBase", Some(1), [0.0, 0.1, 0.0], None),
+            structural_node("eyeLookAt", Some(2), [0.0, 0.2, 0.0], None),
+            structural_node("eye_LeftLookat", Some(3), [-0.05, 0.0, 0.0], None),
+            structural_node("eye_RightLookat", Some(3), [0.05, 0.0, 0.0], None),
+            Node {
+                name: "CrustHook1".to_owned(),
+                kind: "crst".to_owned(),
+                parent: Some(1),
+                translation: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: 1.0,
+                bone: None,
+                mesh: None,
+                trail: None,
+            },
+            mesh_node("GlovesM1", Some(0)),
+        ];
+        let part_spawned = {
+            let mut commands = world.commands();
+            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, false, &part_nodes, None);
+            world.flush();
+            spawned
+        };
+        // Only GlovesM1 should be spawned; all 5 eye/crst helper nodes must be excluded at spawn time.
+        assert_eq!(world.query::<&Name>().iter(&world).count(), count_after_skeleton + 1);
+        assert_eq!(part_spawned[0].0, skel_spawned[0].0);
+        assert_eq!(part_spawned[1].0, skel_spawned[1].0);
+        assert_eq!(part_spawned[2].0, Entity::PLACEHOLDER);
+        assert_eq!(part_spawned[6].0, Entity::PLACEHOLDER);
+        assert_ne!(part_spawned[7].0, Entity::PLACEHOLDER);
+
+        // Lower LOD of a part with its own CrustHook + eye helpers + Prop01 must only spawn its mesh.
+        assembly.lower_lod = true;
+        let lod2_nodes = vec![
+            structural_node("GOB", None, [0.0, 0.0, 0.0], None),
+            structural_node("Head", Some(0), [0.0, 0.0, 1.6], Some(0)),
+            structural_node("Prop01", Some(1), [0.1, 0.0, 0.0], None),
+            Node {
+                name: "CrustHook2".to_owned(),
+                kind: "crst".to_owned(),
+                parent: Some(1),
+                translation: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: 1.0,
+                bone: None,
+                mesh: None,
+                trail: None,
+            },
+            mesh_node("GlovesM1_2", Some(0)),
+        ];
+        let lod2_spawned = {
+            let mut commands = world.commands();
+            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, false, &lod2_nodes, None);
+            world.flush();
+            spawned
+        };
+        assert_eq!(world.query::<&Name>().iter(&world).count(), count_after_skeleton + 2);
+        assert_eq!(lod2_spawned[2].0, Entity::PLACEHOLDER);
+        assert_eq!(lod2_spawned[3].0, Entity::PLACEHOLDER);
+        assert_ne!(lod2_spawned[4].0, Entity::PLACEHOLDER);
     }
 }

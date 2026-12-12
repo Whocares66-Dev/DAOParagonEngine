@@ -270,21 +270,21 @@ pub(super) fn draw_weapons(
         ));
         let bounds = loader.object_bounds(std::slice::from_ref(&weapon.model));
         let owner_flags = bounds.as_ref().map(|bounds| bounds.flags);
+        let mut own = Assembly {
+            owner_flags,
+            weapon_tint,
+            heraldry: weapon.heraldry.as_deref(),
+            meshes: std::mem::take(&mut weapon_meshes),
+            ..Assembly::default()
+        };
         let mut draw =
             |loader: &mut Loader, commands: &mut Commands, file: &str, model: Option<&DrawModel>, lods: &mut Vec<_>| {
-                let mut own = Assembly {
-                    owner_flags,
-                    weapon_tint,
-                    heraldry: weapon.heraldry.as_deref(),
-                    meshes: std::mem::take(&mut weapon_meshes),
-                    lower_lod: model.is_some(),
-                    ..Assembly::default()
-                };
+                let is_lower = model.is_some();
+                own.lower_lod = is_lower;
                 drawn += spawn_draw_model(
-                    loader, commands, bindposes, holder, file, lighting, None, &mut own, true, model,
+                    loader, commands, bindposes, holder, file, lighting, None, &mut own, !is_lower, model,
                 );
                 lods.extend(own.meshes.drain(..).map(|mesh| (mesh, 0)));
-                weapon_meshes = own.meshes;
                 own.root
             };
         let start = lods.len();
@@ -307,6 +307,7 @@ pub(super) fn draw_weapons(
                 draw(loader, commands, file, Some(model), lods);
             },
         );
+        weapon_meshes = own.meshes;
         let drawn_at = push(&weapon.drawn, push_on(wield));
         wielded.push(Wielded {
             holder,
