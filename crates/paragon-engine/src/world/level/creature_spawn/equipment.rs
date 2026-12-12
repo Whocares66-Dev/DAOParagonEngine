@@ -248,6 +248,7 @@ pub(super) fn draw_weapons(
         let holder = commands
             .spawn((
                 Name::new(format!("{} held", weapon.model)),
+                crate::creature::model_parts::WeaponHolder,
                 at_sheathed,
                 Visibility::default(),
                 ChildOf(sheathed),
@@ -276,6 +277,7 @@ pub(super) fn draw_weapons(
                     weapon_tint,
                     heraldry: weapon.heraldry.as_deref(),
                     meshes: std::mem::take(&mut weapon_meshes),
+                    lower_lod: model.is_some(),
                     ..Assembly::default()
                 };
                 drawn += spawn_draw_model(

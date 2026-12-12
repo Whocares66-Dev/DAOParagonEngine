@@ -104,6 +104,10 @@ pub(super) struct Assembly<'a> {
     /// Whether the model being spawned is a head part's lower level (model_lod.rs), whose face bones are the level 0
     /// head's (`face_bones`), so that the face's animation moves them alike.
     pub(super) lower_head: bool,
+    /// True when spawning a lower LOD (`_2`/`_3`) variant for `ModelLods`, which supplies alternate
+    /// meshes only and must not duplicate `CrustHook` or `WeaponTrail` components already spawned on
+    /// the level-0 model.
+    pub(super) lower_lod: bool,
     /// The node the model's Object tracks: the skeleton's first bone node (kind `node`) named
     /// [`ROOT_BONE`](paragon_core::rendering::scene_object::ROOT_BONE), case aside (`Object::RegisterBoneNode`
     /// 0x00546D10, called for every bone node by `ObjectNodeBoneBlueprint::Instantiate` 0x005B09A0).
@@ -197,7 +201,9 @@ pub(super) fn spawn_draw_model(
     };
     // Its crust hooks' ids (MMHNodeCrustHookID), where it has any: what a crust effect's own hooks
     // follow (vfx.rs). The model reader doesn't give them; core's effect reader reads any model.
-    let effect = if nodes.iter().any(|n| n.kind == "crst") {
+    // Lower LOD files (`_2`, `_3`) supply alternate meshes only and must not duplicate the level-0
+    // model's crust hooks.
+    let effect = if !assembly.lower_lod && nodes.iter().any(|n| n.kind == "crst") {
         loader
             .install
             .read(&format!("{}.mmh", ascii_lowercase(file)))

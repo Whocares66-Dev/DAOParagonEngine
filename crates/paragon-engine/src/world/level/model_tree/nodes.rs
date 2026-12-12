@@ -112,8 +112,10 @@ pub(super) fn spawn_nodes(
             (None, Some(anim)) => commands.spawn((base, anim)),
             (None, None) => commands.spawn(base),
         };
-        // A weapon trail node's streak (trails.rs).
-        if let Some(trail) = &node.trail {
+        // A weapon trail node's streak (trails.rs); lower LODs reuse the level-0 trail.
+        if !assembly.lower_lod
+            && let Some(trail) = &node.trail
+        {
             entity.insert(crate::render::trails::WeaponTrail::new(trail, parent));
         }
         if structural {

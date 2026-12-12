@@ -500,6 +500,7 @@ pub(super) fn crust(
     roots: Query<Entity, With<LevelRoot>>,
     children: Query<&Children>,
     hooks: Query<&crate::creature::model_parts::CrustHook>,
+    weapon_holders: Query<(), With<crate::creature::model_parts::WeaponHolder>>,
     mut figures: Query<(Entity, &mut PickerPose)>,
     mut effects: Query<&mut crate::render::vfx::playing::VisualEffect>,
 ) {
@@ -538,10 +539,14 @@ pub(super) fn crust(
             if let Some((asset, scale)) =
                 library.effect(&install.0, &definitions.0, &mut assets, i64::from(pose.row.vfx), size)
             {
-                let owner_hooks: Vec<(u8, Entity)> = children
-                    .iter_descendants(figure)
-                    .filter_map(|e| hooks.get(e).ok().map(|h| (h.0, e)))
-                    .collect();
+                let mut owner_hooks = Vec::new();
+                crate::creature::model_parts::collect_owner_hooks(
+                    &mut owner_hooks,
+                    figure,
+                    &children,
+                    &hooks,
+                    &weapon_holders,
+                );
                 if !(asset.row.crust && owner_hooks.is_empty()) {
                     let mut effect = crate::render::vfx::start::spawn_effect(
                         &mut commands,

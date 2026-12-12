@@ -57,7 +57,7 @@ pub(crate) fn start_paperdoll_effects(
         };
         commands.entity(owner).insert(super::PaperEffectsStarted);
         let size = library.appearance_size(&install.0, appearance);
-        collect_owner_hooks(&mut owner_hooks, owner, &children, &hooks);
+        collect_owner_hooks(&mut owner_hooks, owner, &children, &hooks, &physics.weapon_holders);
         for &row in &rows.0 {
             let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, row, size) else {
                 continue;

@@ -171,6 +171,7 @@ pub(super) fn spawn_creature(
                 }
                 assembly.head_part = false;
                 assembly.lower_head = i >= body;
+                assembly.lower_lod = true;
                 drawn += spawn_draw_model(
                     loader,
                     commands,
@@ -183,6 +184,7 @@ pub(super) fn spawn_creature(
                     false,
                     Some(drawable),
                 );
+                assembly.lower_lod = false;
                 assembly.lower_head = false;
                 lods.extend(assembly.meshes.drain(..).map(|mesh| (mesh, 0)));
             },

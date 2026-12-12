@@ -146,6 +146,7 @@ pub(in crate::scripting) fn places_to_world(
         hooks,
         changed_hooks,
         mut removed_hooks,
+        weapon_holders,
         named,
         changed_named,
         mut removed_named,
@@ -184,8 +185,18 @@ pub(in crate::scripting) fn places_to_world(
         {
             return cached;
         }
-        let found = std::iter::successors(Some(node), |e| parents.get(*e).ok().map(ChildOf::parent))
-            .find(|e| creatures.contains(*e));
+        let mut cur = Some(node);
+        let mut found = None;
+        while let Some(e) = cur {
+            if weapon_holders.contains(e) {
+                break;
+            }
+            if creatures.contains(e) {
+                found = Some(e);
+                break;
+            }
+            cur = parents.get(e).ok().map(ChildOf::parent);
+        }
         owners.insert(node, found);
         found
     };
@@ -428,6 +439,7 @@ pub(in crate::scripting) struct Places<'w, 's> {
         )>,
     >,
     removed_hooks: RemovedComponents<'w, 's, crate::creature::model_parts::CrustHook>,
+    weapon_holders: Query<'w, 's, (), With<crate::creature::model_parts::WeaponHolder>>,
     named: Query<'w, 's, (Entity, &'static NamedNode, Ref<'static, GlobalTransform>)>,
     changed_named: Query<
         'w,

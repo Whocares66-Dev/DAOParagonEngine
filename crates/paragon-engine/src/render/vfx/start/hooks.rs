@@ -1,6 +1,5 @@
 //! Pair crust hook copies and attach effects to their owner's model.
 use super::bindings::is_followed_actor_emitter;
-use crate::creature::model_parts::CrustHook;
 use crate::render::vfx::asset::EffectAsset;
 use crate::render::vfx::playing::VisualEffect;
 use bevy::prelude::*;
@@ -117,16 +116,4 @@ pub(super) fn copy_counts(
         .collect()
 }
 
-pub(super) fn collect_owner_hooks(
-    collected: &mut Vec<(u8, Entity)>,
-    owner: Entity,
-    children: &Query<&Children>,
-    hooks: &Query<&CrustHook>,
-) {
-    collected.clear();
-    collected.extend(
-        children
-            .iter_descendants(owner)
-            .filter_map(|e| hooks.get(e).ok().map(|h| (h.0, e))),
-    );
-}
+pub(super) use crate::creature::model_parts::collect_owner_hooks;

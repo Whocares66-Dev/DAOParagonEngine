@@ -9,6 +9,42 @@ use bevy::prelude::*;
 #[component(storage = "SparseSet")]
 pub struct CrustHook(pub u8);
 
+/// Root entity of a held weapon or shield attached to a creature's bone (`AttachWeaponToNode`
+/// 0x00A66B70). A weapon is an `Object` of its own with its own `CrustHookMap`: its crust hooks
+/// belong only to effects placed on the weapon itself (where the effect's `owner` is this holder),
+/// never to the wearer's crust effects or posed `ModelState::crust_nodes`.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct WeaponHolder;
+
+/// Collects every [`CrustHook`] belonging to `owner`'s own `Object` hierarchy (depth-first
+/// pre-order), stopping at any strict descendant [`WeaponHolder`] so a held weapon's hooks
+/// (such as a staff's `CrustHook1`) never leak into the wearer's crust effects while effects placed
+/// directly on a [`WeaponHolder`] still collect the weapon's own hooks.
+pub fn collect_owner_hooks(
+    collected: &mut Vec<(u8, Entity)>,
+    owner: Entity,
+    children: &Query<&Children>,
+    hooks: &Query<&CrustHook>,
+    weapon_holders: &Query<(), With<WeaponHolder>>,
+) {
+    collected.clear();
+    let mut stack = Vec::new();
+    if let Ok(direct) = children.get(owner) {
+        stack.extend(direct.iter().rev());
+    }
+    while let Some(entity) = stack.pop() {
+        if weapon_holders.contains(entity) {
+            continue;
+        }
+        if let Ok(hook) = hooks.get(entity) {
+            collected.push((hook.0, entity));
+        }
+        if let Ok(kids) = children.get(entity) {
+            stack.extend(kids.iter().rev());
+        }
+    }
+}
+
 /// A model part's physics file (`<model>.phy`), where level.rs spawns the part: what an effect's emitters with an
 /// attachment ("emat") are born on is the shapes of the owner's parts (`bind_shapes`; lib-agent-2's emat notes,
 /// 0x0054DD80). `scope` is the entity whose descendants are the part's nodes; `order` the part's place in the
@@ -20,4 +56,39 @@ pub struct PhysicsPart {
     pub scope: Entity,
     pub order: u32,
     pub item: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collect_owner_hooks_excludes_held_weapon_hooks_from_wearer_and_keeps_them_for_weapon() {
+        let mut world = World::new();
+        let wearer = world.spawn(Name::new("wearer")).id();
+        let body = world.spawn((Name::new("body"), ChildOf(wearer))).id();
+        let chest_hook = world.spawn((Name::new("CrustHook1"), CrustHook(1), ChildOf(body))).id();
+        let hand_bone = world.spawn((Name::new("RightHand"), ChildOf(body))).id();
+        let weapon = world
+            .spawn((Name::new("w_stf_st01a_0 held"), WeaponHolder, ChildOf(hand_bone)))
+            .id();
+        let staff_hook = world
+            .spawn((Name::new("CrustHook2"), CrustHook(1), ChildOf(weapon)))
+            .id();
+
+        let mut system_state: bevy::ecs::system::SystemState<(
+            Query<&Children>,
+            Query<&CrustHook>,
+            Query<(), With<WeaponHolder>>,
+        )> = bevy::ecs::system::SystemState::new(&mut world);
+        let (children, hooks, weapon_holders) = system_state.get(&world).unwrap();
+
+        let mut wearer_hooks = Vec::new();
+        collect_owner_hooks(&mut wearer_hooks, wearer, &children, &hooks, &weapon_holders);
+        assert_eq!(wearer_hooks, vec![(1, chest_hook)]);
+
+        let mut weapon_hooks = Vec::new();
+        collect_owner_hooks(&mut weapon_hooks, weapon, &children, &hooks, &weapon_holders);
+        assert_eq!(weapon_hooks, vec![(1, staff_hook)]);
+    }
 }

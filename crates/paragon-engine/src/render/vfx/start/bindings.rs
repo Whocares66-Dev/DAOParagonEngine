@@ -22,6 +22,7 @@ pub(crate) struct OwnerParts<'w, 's> {
     pub(super) names: Query<'w, 's, &'static Name>,
     pub(super) parents: Query<'w, 's, &'static ChildOf>,
     pub(super) weapons: crate::creature::figure::Figured<'w, 's, &'static crate::world::level::creature_spawn::Weapons>,
+    pub(super) weapon_holders: Query<'w, 's, (), With<crate::creature::model_parts::WeaponHolder>>,
     pub(super) markers: Res<'w, MoveMarkers>,
 }
 

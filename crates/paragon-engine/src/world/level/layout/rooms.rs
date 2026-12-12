@@ -104,7 +104,8 @@ pub(in crate::world::level) fn spawn(
             if placed.file.is_empty() {
                 continue;
             }
-            let Some(model) = loader.draw_model(&placed.file) else {
+            let model_file = std::mem::take(&mut placed.file);
+            let Some(model) = loader.draw_model(&model_file) else {
                 continue;
             };
             let transform = Transform {
@@ -114,7 +115,7 @@ pub(in crate::world::level) fn spawn(
             };
             let placed_entity = commands
                 .spawn((
-                    Name::new(placed.file.clone()),
+                    Name::new(model_file.clone()),
                     transform,
                     Visibility::default(),
                     ChildOf(room_entity),
@@ -161,7 +162,7 @@ pub(in crate::world::level) fn spawn(
             // .rml's EnvScatterInstanceList (3365, read by World::ReadScatterObject 0x00A288E0 after the 3050 models),
             // which is empty in all 3,526 shipped .rml (dev/exe_ledger.csv, 0x00A288E0).
             commands.entity(placed_entity).insert(crate::render::vfx::RoomEffect {
-                model: std::mem::take(&mut placed.file),
+                model: model_file.clone(),
                 scale: placed.scale,
                 params: std::mem::take(&mut placed.user_params),
                 cut_away: cut_away_override.unwrap_or(false),
@@ -312,7 +313,7 @@ pub(in crate::world::level) fn spawn(
                     let shapes = crate::render::cloth::cloth_shapes_for_node(
                         nodes,
                         index,
-                        model.phy_shapes(loader.install, &placed.file),
+                        model.phy_shapes(loader.install, &model_file),
                     );
                     let shape_held = crate::render::cloth::shape_held_vertices(&cloth, &shapes);
                     if loader.spawn_cloth(&mut entity, &cloth, &lighting, shape_held) {

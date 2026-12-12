@@ -154,7 +154,7 @@ fn apply_effect_plan(
         };
         owner_hooks.clear();
         if asset.row.crust {
-            collect_owner_hooks(owner_hooks, owner, children, hooks);
+            collect_owner_hooks(owner_hooks, owner, children, hooks, &physics.weapon_holders);
         }
         // A crust row is made only on an owner with crust hooks (0x00579EB0): a weapon model without one keeps its
         // remote material and no particles.
@@ -294,7 +294,7 @@ pub(crate) fn start_effects(
         };
         owner_hooks.clear();
         if asset.row.crust {
-            collect_owner_hooks(&mut owner_hooks, owner, &children, &hooks);
+            collect_owner_hooks(&mut owner_hooks, owner, &children, &hooks, &physics.weapon_holders);
         }
         if asset.row.crust && owner_hooks.is_empty() {
             continue;
