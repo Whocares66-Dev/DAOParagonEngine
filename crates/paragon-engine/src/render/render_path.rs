@@ -407,17 +407,28 @@ pub(crate) fn apply_materials(
             Entity,
             Ref<PathMaterials>,
             Has<AppliedMaterial>,
-            Has<MeshMaterial3d<DaoStatic>>,
-            Has<MeshMaterial3d<DaoCharacter>>,
-            Has<MeshMaterial3d<StandardMaterial>>,
+            Option<&MeshMaterial3d<DaoStatic>>,
+            Option<&MeshMaterial3d<DaoCharacter>>,
+            Option<&MeshMaterial3d<StandardMaterial>>,
         ),
         Changed<PathMaterials>,
     >,
 ) {
-    for (entity, materials, applied, has_static, has_char, has_std) in &added {
+    for (entity, materials, applied, cur_static, cur_char, cur_std) in &added {
         if materials.is_added() && applied {
-            continue;
+            let already_matches = match &materials.vanilla {
+                Vanilla::Static(h) => cur_static.is_some_and(|c| c.0.id() == h.id()),
+                Vanilla::Character(h) => cur_char.is_some_and(|c| c.0.id() == h.id()),
+                Vanilla::Standard(h) => cur_std.is_some_and(|c| c.0.id() == h.id()),
+                _ => true,
+            };
+            if already_matches {
+                continue;
+            }
         }
+        let has_static = cur_static.is_some();
+        let has_char = cur_char.is_some();
+        let has_std = cur_std.is_some();
         let mut entity = commands.entity(entity);
         let same_family = (has_static && matches!(materials.vanilla, Vanilla::Static(_)))
             || (has_char && matches!(materials.vanilla, Vanilla::Character(_)))
@@ -985,6 +996,41 @@ mod tests {
         assert!(
             app.world().get::<MeshMaterial3d<DaoCharacter>>(entity).is_some(),
             "MeshMaterial3d must be attached in the same frame after an Update spawn"
+        );
+    }
+
+    /// If a mesh spawned via `insert_rendered_mesh` (with `AppliedMaterial`) has its `PathMaterials` swapped in the
+    /// same frame (for example by `FadeAssets::set`), `apply_materials` must still update `MeshMaterial3d`.
+    #[test]
+    fn apply_materials_updates_mesh_material_when_swapped_on_spawn_frame() {
+        let mut app = App::new();
+        app.add_plugins(RenderPathPlugin)
+            .insert_resource(Assets::<DaoSky>::default())
+            .insert_resource(Assets::<DaoClouds>::default());
+        let first = Handle::<DaoCharacter>::default();
+        let second: Handle<DaoCharacter> = bevy::asset::uuid_handle!("00000000-0000-0000-0000-000000000001");
+        let entity = app
+            .world_mut()
+            .spawn((
+                PathMaterials {
+                    vanilla: Vanilla::Character(first.clone()),
+                    instance: None,
+                },
+                MeshMaterial3d(first),
+                AppliedMaterial,
+            ))
+            .id();
+        // Mutate PathMaterials in the same frame before PostUpdate::apply_materials runs.
+        app.world_mut()
+            .entity_mut(entity)
+            .get_mut::<PathMaterials>()
+            .unwrap()
+            .vanilla = Vanilla::Character(second.clone());
+        app.update();
+        assert_eq!(
+            app.world().get::<MeshMaterial3d<DaoCharacter>>(entity).unwrap().0.id(),
+            second.id(),
+            "same-frame PathMaterials swap must not be skipped by is_added() && AppliedMaterial"
         );
     }
 }

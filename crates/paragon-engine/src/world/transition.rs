@@ -963,6 +963,7 @@ pub(crate) fn despawn_level(world: &mut World) {
         }
     }
     crate::world::rooms::reset_area_rooms(world);
+    crate::scripting::performer::level_of_detail::reset_lod_state(world);
     crate::movement::ground::clear_current();
     if let Some(mut orders) = world.get_resource_mut::<paragon_core::app::host_orders::HostOrders>() {
         orders.clear_hero_placement();

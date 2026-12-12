@@ -253,15 +253,26 @@ macro_rules! character_material {
             }
 
             fn bindless_slot_count() -> Option<bevy::render::render_resource::BindlessSlabResourceLimit> {
-                DaoCharacterBindings::bindless_slot_count()
+                None
             }
 
-            fn bindless_supported(render_device: &RenderDevice) -> bool {
-                DaoCharacterBindings::bindless_supported(render_device)
+            fn bindless_supported(_render_device: &RenderDevice) -> bool {
+                // Disabled on Bevy 0.20 due to two upstream bugs in `bevy_render::material_bind_groups`:
+                // 1. `MaterialBindlessSlab::gpu_resources_are_unchanged` checks `self.buffers` instead of
+                //    `self.shader_buffers` for `ShaderBuffer` bindings, so `try_update_data()` always returns
+                //    `false` for `DaoCharacter` (which binds 3 `ShaderBuffer`s), forcing `free()` +
+                //    `allocate_unprepared()` on every material mutation and relocating `(group, slot)` without
+                //    re-extracting existing `RenderMeshInstances` (leaving `material_and_lightmap_bind_group_slot`
+                //    stale on GPU-preprocessed meshes).
+                // 2. `MaterialBindlessSlab::insert_resources` increments `allocated_resource_count` for each
+                //    duplicate texture/sampler in a material (`defaults.black`, shared samplers) while `free()`
+                //    only decrements once when `ref_count` hits 0, leaking permanent zombie slabs across areas
+                //    against macOS's 64-resource slab limit.
+                false
             }
 
             fn bindless_descriptor() -> Option<bevy::render::render_resource::BindlessDescriptor> {
-                DaoCharacterBindings::bindless_descriptor()
+                None
             }
 
             fn build_bind_group(
@@ -269,7 +280,7 @@ macro_rules! character_material {
                 layout: &BindGroupLayout,
                 render_device: &RenderDevice,
                 param: &mut SystemParamItem<'_, '_, Self::Param>,
-                force_no_bindless: bool,
+                _force_no_bindless: bool,
                 output: &mut BindGroupBuilder,
             ) -> Result<(), AsBindGroupError> {
                 BorrowedCharacterBindings {
@@ -279,11 +290,11 @@ macro_rules! character_material {
                     light_slices: CHARACTER_LIGHT_SLICES,
                     scene_fog: crate::render::material::scene_fog::SCENE_FOG,
                 }
-                .build_bind_group(layout, render_device, param, force_no_bindless, output)
+                .build_bind_group(layout, render_device, param, true, output)
             }
 
-            fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
-                DaoCharacterBindings::bind_group_layout_entries(render_device, force_no_bindless)
+            fn bind_group_layout_entries(render_device: &RenderDevice, _force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
+                DaoCharacterBindings::bind_group_layout_entries(render_device, true)
             }
         }
     };

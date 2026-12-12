@@ -40,14 +40,30 @@ use std::sync::Arc;
 /// x0.5 (the placeable's BaseType +0x638 is 1, 0x00617240), and the pass only shows or hides it
 /// (`paragon_core::world::objects::scene::shown_at`); the band an object is put in is used for a creature alone here.
 /// Not modelled: the bands' cost cap.
+/// Bumped on every level teardown (`despawn_level`) so [`lod_bands`] and [`apply_bands`] discard any stale
+/// previous-area `ChunkOrigin`, scene-bound set, and `LodManager` queues/tallies before classifying the new area.
+#[derive(Resource, Default)]
+pub(crate) struct LodResetGeneration(u64);
+
+/// Marks the LOD band pass and classifier to reset their area-scoped state on the next update.
+pub(crate) fn reset_lod_state(world: &mut World) {
+    let mut generation = world.get_resource_or_init::<LodResetGeneration>();
+    generation.0 = generation.0.wrapping_add(1);
+}
+
 pub(in crate::scripting) fn lod_bands(
     mut commands: Commands,
     object_table: Option<Res<Objects>>,
     mut asked: Option<MessageReader<BandPassAsked>>,
+    reset_gen: Option<Res<LodResetGeneration>>,
     scene: Option<LodScene>,
     mut bindings: Option<SceneBindings>,
     mut pass: Local<LodPass>,
 ) {
+    let generation = reset_gen.map_or(0, |g| g.0);
+    if pass.generation != generation {
+        pass.reset_for_area(generation);
+    }
     if object_table.is_none() {
         return;
     }
@@ -146,6 +162,7 @@ pub(in crate::scripting) fn lod_bands(
         Some((id, (tree.map(|t| (t.appearance, t.gender)), at.translation)))
     }));
     let update = LodUpdate {
+        generation,
         asked: std::mem::take(&mut pass.asked),
         shown: Arc::clone(&pass.shown),
         install: scene.install.0.clone(),
@@ -167,6 +184,7 @@ type ShownFigure = (Option<(i32, i32)>, Vec3);
 
 #[derive(Default)]
 pub(in crate::scripting) struct LodPass {
+    generation: u64,
     asked: bool,
     bound: Vec<u32>,
     chunk_origin: ChunkOrigin,
@@ -175,13 +193,26 @@ pub(in crate::scripting) struct LodPass {
     shown: Arc<HashMap<u32, ShownFigure>>,
 }
 
+impl LodPass {
+    fn reset_for_area(&mut self, generation: u64) {
+        self.generation = generation;
+        self.asked = true;
+        self.bound.clear();
+        self.chunk_origin = ChunkOrigin::default();
+        self.cut_seen = None;
+        self.line_seen = None;
+    }
+}
+
 #[derive(Default)]
 struct BandClassifier {
+    generation: u64,
     manager: LodManager,
     sizes: HashMap<(i32, i32, Option<u32>), f32>,
 }
 
 struct LodUpdate {
+    generation: u64,
     asked: bool,
     shown: Arc<HashMap<u32, ShownFigure>>,
     install: Arc<paragon_assets::Index>,
@@ -194,7 +225,11 @@ struct LodUpdate {
 
 // Applying a band updates the AI level and can reapply an object's effects through core's game API.
 fn apply_bands(In(update): In<LodUpdate>, world: &mut World, mut classifier: Local<BandClassifier>) {
-    let BandClassifier { manager, sizes } = &mut *classifier;
+    if classifier.generation != update.generation {
+        classifier.generation = update.generation;
+        classifier.manager = LodManager::default();
+    }
+    let BandClassifier { manager, sizes, .. } = &mut *classifier;
     if update.asked {
         manager.ask();
     }
@@ -378,5 +413,35 @@ mod tests {
             ),
         );
         app.update();
+    }
+
+    /// `reset_lod_state` (called by `despawn_level`) must advance `LodResetGeneration` and wipe previous-area
+    /// `ChunkOrigin`, scene-bound actors, and seen cutscenes so a new area never classifies creatures from the
+    /// prior area's camera focus.
+    #[test]
+    fn reset_lod_state_clears_previous_area_chunk_origin_and_asks_fresh_pass() {
+        let mut world = World::new();
+        let mut pass = LodPass::default();
+        pass.chunk_origin
+            .copy_focus(paragon_core::math::Vec3::new(236.0, 396.0, 0.76), true);
+        pass.bound.push(42);
+        pass.cut_seen = Some("old_cut".into());
+        pass.line_seen = Some(("old.dlg".into(), 7));
+        assert!(pass.chunk_origin.point().is_some());
+
+        reset_lod_state(&mut world);
+        let generation = world.resource::<LodResetGeneration>().0;
+        assert_ne!(generation, pass.generation);
+        pass.reset_for_area(generation);
+
+        assert_eq!(pass.generation, generation);
+        assert!(pass.asked, "fresh area must request an immediate band pass");
+        assert!(
+            pass.chunk_origin.point().is_none(),
+            "stale previous-area origin cleared"
+        );
+        assert!(pass.bound.is_empty());
+        assert!(pass.cut_seen.is_none());
+        assert!(pass.line_seen.is_none());
     }
 }

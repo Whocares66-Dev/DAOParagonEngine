@@ -151,9 +151,10 @@ fn layer_at(v: f32, uv: vec2<f32>) -> vec2<f32> {
     return fract(uv * scale) * material.palette_parameters.zw + cell_of(v);
 }
 
-// The first layer (r6.xy): the diffuse with its tiling's slopes (texldd r3, r6, s0, r3, r3.zwzw), the normal with
-// the x slope as both gradients (texldd r8, r6, s5, r3, r3).
-fn layer_first(v: f32, uv: vec2<f32>, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) -> Layer {
+// Sample a palette layer (diffuse + normal) with analytic tiling gradients so wrapped atlas cells
+// never suffer a `fract()` derivative spike at cell boundaries (which causes grid seam lines at
+// grazing/tactical angles, especially under anisotropic filtering).
+fn layer_sample(v: f32, uv: vec2<f32>, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) -> Layer {
     let scale = scale_of(pick(v));
     let inside = material.palette_parameters.zw;
     let at = layer_at(v, uv);
@@ -162,34 +163,18 @@ fn layer_first(v: f32, uv: vec2<f32>, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) -> L
     var out: Layer;
     let c = textureSampleGrad(palette_texture, palette_sampler, clamped(at, textureDimensions(palette_texture)), gx, gy);
     out.colour = vec4<f32>(iec_to_working_linear(c.rgb), c.a);
-    let n = textureSampleGrad(normal_texture, normal_sampler, clamped(at, textureDimensions(normal_texture)), gx, gx);
+    let n = textureSampleGrad(normal_texture, normal_sampler, clamped(at, textureDimensions(normal_texture)), gx, gy);
     out.normal = vec2<f32>(n.a, n.g);
     return out;
 }
 
-// The second and third (texld r9, r6.zwzw, s5; r1.xz): the hardware's slopes of the wrapped coordinates.
-fn layer_plain(v: f32, uv: vec2<f32>) -> Layer {
-    let at = layer_at(v, uv);
-    var out: Layer;
-    let c = textureSample(palette_texture, palette_sampler, clamped(at, textureDimensions(palette_texture)));
-    out.colour = vec4<f32>(iec_to_working_linear(c.rgb), c.a);
-    let n = textureSample(normal_texture, normal_sampler, clamped(at, textureDimensions(normal_texture)));
-    out.normal = vec2<f32>(n.a, n.g);
-    return out;
-}
-
-// Terrain3.psh's first layer, the diffuse alone (texldd r2, r2, s0, r4, r4.zwzw: the gradients of its own tiling).
-fn colour_first(v: f32, uv: vec2<f32>, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) -> vec4<f32> {
+// Terrain3.psh / SM2_Terrain3.psh layer sample (diffuse alone) with analytic tiling gradients.
+fn colour_sample(v: f32, uv: vec2<f32>, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) -> vec4<f32> {
     let scale = scale_of(pick(v));
     let inside = material.palette_parameters.zw;
     let at = layer_at(v, uv);
     let c = textureSampleGrad(palette_texture, palette_sampler, clamped(at, textureDimensions(palette_texture)),
         ddx_uv * inside * scale, ddy_uv * inside * scale);
-    return vec4<f32>(iec_to_working_linear(c.rgb), c.a);
-}
-
-fn colour_plain(v: f32, uv: vec2<f32>) -> vec4<f32> {
-    let c = textureSample(palette_texture, palette_sampler, clamped(layer_at(v, uv), textureDimensions(palette_texture)));
     return vec4<f32>(iec_to_working_linear(c.rgb), c.a);
 }
 
@@ -204,14 +189,11 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
     let mask_v = textureLoad(mask_v_texture, texel, 0);
     let mask_a = textureSample(mask_a_texture, mask_a_sampler, clamped(uv, textureDimensions(mask_a_texture)));
     let mask_a2 = textureSample(mask_a2_texture, mask_a2_sampler, clamped(uv, textureDimensions(mask_a2_texture)));
-    var first: vec4<f32>;
-    if (sm2) {
-        first = colour_plain(mask_v.r, uv);
-    } else {
-        first = colour_first(mask_v.r, uv, dpdx(uv), dpdy(uv));
-    }
-    let second = colour_plain(mask_v.g, uv);
-    let third = colour_plain(mask_v.b, uv);
+    let ddx_uv = dpdx(uv);
+    let ddy_uv = dpdy(uv);
+    let first = colour_sample(mask_v.r, uv, ddx_uv, ddy_uv);
+    let second = colour_sample(mask_v.g, uv, ddx_uv, ddy_uv);
+    let third = colour_sample(mask_v.b, uv, ddx_uv, ddy_uv);
     var w = vec3<f32>(
         weight_of(pick(mask_v.r), mask_a, mask_a2),
         weight_of(pick(mask_v.g), mask_a, mask_a2),
@@ -277,9 +259,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let ddx_uv = dpdx(uv);
     let ddy_uv = dpdy(uv);
-    let a = layer_first(mask_v.r, uv, ddx_uv, ddy_uv);
-    let b = layer_plain(mask_v.g, uv);
-    let c = layer_plain(mask_v.b, uv);
+    let a = layer_sample(mask_v.r, uv, ddx_uv, ddy_uv);
+    let b = layer_sample(mask_v.g, uv, ddx_uv, ddy_uv);
+    let c = layer_sample(mask_v.b, uv, ddx_uv, ddy_uv);
     var w = vec3<f32>(
         weight_of(pick(mask_v.r), mask_a, mask_a2),
         weight_of(pick(mask_v.g), mask_a, mask_a2),

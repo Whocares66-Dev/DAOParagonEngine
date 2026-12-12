@@ -95,6 +95,13 @@ impl Saving {
     }
 }
 
+/// Maximum extra wall-clock time (in capped per-frame steps) to wait for a pending GPU screenshot
+/// readback (`screen.dds`) after `KEY_FRAME_WAIT` elapses, preventing area-load hitches or slow
+/// GPU readbacks from dropping save thumbnails while guaranteeing saves never hang if no 3D camera
+/// is rendering.
+#[cfg(feature = "gui")]
+const MAX_PICTURE_WAIT: f32 = 1.5;
+
 /// A save the loading mode has taken.
 struct Run {
     asked: SaveAsked,
@@ -102,6 +109,9 @@ struct Run {
     /// The world's picture, taken as the save begins.
     #[cfg(feature = "gui")]
     picture: Option<crate::ui::picture::Destination>,
+    /// Extra time spent waiting for a pending GPU screenshot readback after `KEY_FRAME_WAIT`.
+    #[cfg(feature = "gui")]
+    picture_waited: f32,
     /// The first frame, the picture's: the scene is shown from the next.
     first: bool,
     waited: f32,
@@ -300,6 +310,19 @@ fn advance_save(
         saving.run.as_mut().expect("save run is active").waited = waited;
     }
     if waited > KEY_FRAME_WAIT {
+        #[cfg(feature = "gui")]
+        {
+            let run = saving.run.as_mut().expect("save run is active");
+            let picture_missing = run.picture.as_ref().is_some_and(|dest| dest.lock().unwrap().is_none());
+            let picture_pending = take_params
+                .picture
+                .as_deref()
+                .is_some_and(crate::ui::picture::Picture::is_pending);
+            if picture_missing && picture_pending && run.picture_waited < MAX_PICTURE_WAIT {
+                run.picture_waited += time.delta_secs().min(0.1);
+                return;
+            }
+        }
         saving.run.as_mut().expect("save run is active").write_queued = true;
         commands.queue(start_write);
     }
@@ -344,6 +367,8 @@ fn take(saving: &mut ResMut<Saving>, controller: &GameModeController, marks: &Sa
         file: what.file,
         #[cfg(feature = "gui")]
         picture,
+        #[cfg(feature = "gui")]
+        picture_waited: 0.0,
         first: true,
         waited: 0.0,
         writing: None,
@@ -686,5 +711,60 @@ mod tests {
             "player-visible HUD status alert must name the failed slot"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An autosave right after an area load can hit a single frame delta exceeding `KEY_FRAME_WAIT` before the GPU
+    /// finishes reading back `screen.dds`. `advance_save` must wait for a pending `Picture` readback (up to
+    /// `MAX_PICTURE_WAIT`) before queuing `start_write`, and then proceed immediately once the picture arrives.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn advance_save_waits_for_pending_picture_before_writing() {
+        let mut world = app_world();
+        world.insert_resource(crate::ui::picture::Picture::default());
+        assert!(ask_ignoring_gate(&mut world, what(SaveKind::Auto)));
+        paragon_core::world::World::from_ecs_mut(&mut world)
+            .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+
+        let mut last = Schedule::new(Last);
+        last.add_systems(advance_save);
+        // Frame 1: take() requests the screenshot from Picture.
+        last.run(&mut world);
+        assert!(world.resource::<crate::ui::picture::Picture>().is_pending());
+        // Frame 2: show_screen() displays the saving screen.
+        last.run(&mut world);
+
+        // Frame 3: simulate a 1.0s area-load hitch (> KEY_FRAME_WAIT) while Picture is still pending.
+        world
+            .resource_mut::<Time<Real>>()
+            .advance_by(std::time::Duration::from_secs_f32(1.0));
+        last.run(&mut world);
+        let run = world.resource::<Saving>().run.as_ref().expect("save run still active");
+        assert!(
+            !run.write_queued,
+            "must not queue write while Picture readback is still pending"
+        );
+        assert!(
+            (run.picture_waited - 0.1).abs() < 1e-4,
+            "single large hitch must only consume a capped slice of MAX_PICTURE_WAIT, got {}",
+            run.picture_waited
+        );
+
+        // Once the GPU readback completes, the next frame queues the write immediately with the picture intact.
+        world
+            .resource::<crate::ui::picture::Picture>()
+            .complete_pending_for_test(vec![0x44, 0x44, 0x53, 0x20]);
+        world
+            .resource_mut::<Time<Real>>()
+            .advance_by(std::time::Duration::from_millis(16));
+        last.run(&mut world);
+        // start_write runs during schedule command flush, finishing or spawning the write with `picture` taken.
+        let saving = world.resource::<Saving>();
+        assert!(
+            saving
+                .run
+                .as_ref()
+                .is_none_or(|r| r.write_queued || r.writing.is_some()),
+            "write should be queued or completed once Picture finishes"
+        );
     }
 }

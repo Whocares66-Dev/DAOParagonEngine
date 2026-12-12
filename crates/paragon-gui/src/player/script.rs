@@ -27,11 +27,11 @@ fn clip_target(path: &str) -> Option<&str> {
     }
 }
 
-/// The token's value now: a path that is not there is an empty string (the portraits of members that are not there
-/// hide on it). A token that is there and blank is the engine's empty string (its string attributes are made empty, as
-/// GameModeCutscene's `SubtitleText` ECString is, 0x006928A0), which Ruffle would make "null": it is marked, and the
-/// bridge's daoSet takes the mark off the batch's values. ("null" showed as a blank key, as the party picker's tooltip
-/// name, #147, kept the tutorial box faded, #162, and was a cutscene's subtitle in the letterbox, #170.)
+/// The token's value now: a missing path or blank string is the engine's empty string (as `ECString::Empty` in
+/// Scaleform's `BatchTokenReplacementValues`), which Ruffle SWF 8 would turn into the 4-character string `"null"` if
+/// passed unmarked (`bridge.as` `daoSet` strips a leading character 1 so ActionScript receives `""`). Leaving `None`
+/// unmarked delivered `"null"` to empty party picker slots (`PartyPicker.SelectedPartyMember.N.Portrait`), making
+/// `a_sPortrait.length > 0` true and showing the gray `PortraitBg_mc` over the black empty-slot frame.
 fn token_text(told: Option<&str>) -> String {
     match told {
         Some(text) if text.trim().is_empty() => {
@@ -41,7 +41,7 @@ fn token_text(told: Option<&str>) -> String {
             out
         }
         Some(text) => text.to_owned(),
-        None => String::new(),
+        None => String::from(char::from(1)),
     }
 }
 
@@ -293,5 +293,18 @@ impl Gui {
         };
         self.executor.run();
         value
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::token_text;
+
+    #[test]
+    fn missing_and_blank_tokens_are_marked_so_ruffle_swf8_delivers_empty_string_not_null() {
+        assert_eq!(token_text(None), "\u{0001}");
+        assert_eq!(token_text(Some("")), "\u{0001}");
+        assert_eq!(token_text(Some("   ")), "\u{0001}   ");
+        assert_eq!(token_text(Some("portrait_player")), "portrait_player");
     }
 }

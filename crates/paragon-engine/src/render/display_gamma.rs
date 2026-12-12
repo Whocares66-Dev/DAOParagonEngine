@@ -184,6 +184,6 @@ mod tests {
         let shader = include_str!("shaders/dao_display_gamma.wesl");
         let body = crate::render::shader_fn_body(shader, "fragment");
         assert!(body.contains("round(saturate(iec_linear_to_srgb(colour.rgb)) * 255.0)"));
-        assert!(body.contains("vec4<f32>(iec_srgb_to_linear(ramp_srgb), colour.a)"));
+        assert!(body.contains("vec4<f32>(iec_srgb_to_linear(ramp_srgb), 1.0)"));
     }
 }

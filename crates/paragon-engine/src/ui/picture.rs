@@ -17,11 +17,15 @@ use bevy::render::render_resource::{
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::view::ViewTarget;
 use bevy::render::{RenderApp, RenderSystems};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The bytes per pixel of the RGBA8 readback, in either render path.
 const PIXEL_BYTES: usize = 4;
+
+const MAP_PENDING: u8 = 0;
+const MAP_OK: u8 = 1;
+const MAP_ERR: u8 = 2;
 
 /// Where a picture's DDS goes.
 pub(crate) type Destination = Arc<Mutex<Option<Vec<u8>>>>;
@@ -37,7 +41,7 @@ struct State {
     /// Copied into a buffer in the frame being submitted.
     copied: Option<FrameCopy>,
     /// The buffer being mapped for reading.
-    mapping: Option<(FrameCopy, Arc<AtomicBool>)>,
+    mapping: Option<(FrameCopy, Arc<AtomicU8>)>,
 }
 
 /// The frame copied into a buffer to be read back, and where its DDS goes.
@@ -53,6 +57,19 @@ impl Picture {
     /// The next frame's picture without the interface is put in `destination`.
     pub(crate) fn ask(&self, destination: Destination) {
         self.0.lock().unwrap().asked = Some(destination);
+    }
+
+    /// Whether a requested screenshot is still awaiting capture or GPU readback.
+    pub(crate) fn is_pending(&self) -> bool {
+        let state = self.0.lock().unwrap();
+        state.asked.is_some() || state.copied.is_some() || state.mapping.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn complete_pending_for_test(&self, dds: Vec<u8>) {
+        if let Some(dest) = self.0.lock().unwrap().asked.take() {
+            *dest.lock().unwrap() = Some(dds);
+        }
     }
 }
 
@@ -158,19 +175,23 @@ fn copy_frame(
 fn read_back(picture: Res<Picture>) {
     let mut state = picture.0.lock().unwrap();
     if let Some(copy) = state.copied.take() {
-        let ready = Arc::new(AtomicBool::new(false));
+        let ready = Arc::new(AtomicU8::new(MAP_PENDING));
         let flag = ready.clone();
         copy.buffer.slice(..).map_async(MapMode::Read, move |result| {
-            flag.store(result.is_ok(), Ordering::Release);
+            flag.store(if result.is_ok() { MAP_OK } else { MAP_ERR }, Ordering::Release);
         });
         state.mapping = Some((copy, ready));
         return;
     }
-    if state
+    let status = state
         .mapping
         .as_ref()
-        .is_some_and(|(_, ready)| ready.load(Ordering::Acquire))
-    {
+        .map_or(MAP_PENDING, |(_, ready)| ready.load(Ordering::Acquire));
+    if status == MAP_ERR {
+        state.mapping = None;
+        return;
+    }
+    if status == MAP_OK {
         let Some((copy, _)) = state.mapping.take() else { return };
         let bytes = {
             let Ok(mapped) = copy.buffer.slice(..).get_mapped_range() else {

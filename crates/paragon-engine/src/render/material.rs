@@ -689,7 +689,7 @@ fn fragment() -> @location(0) vec4<f32> {
                 (
                     "embedded://paragon_engine/render/shaders/dao_static.wesl",
                     include_str!("shaders/dao_static.wesl"),
-                    &[15u32, 16, 17, 20, 40][..],
+                    &[15u32, 16, 17, 18, 19][..],
                 ),
                 (
                     "embedded://paragon_engine/render/shaders/dao_static_prepass.wesl",
@@ -719,7 +719,7 @@ fn fragment() -> @location(0) vec4<f32> {
                 (
                     "embedded://paragon_engine/render/shaders/dao_character.wesl",
                     include_str!("shaders/dao_character.wesl"),
-                    &[31u32, 32, 40][..],
+                    &[31u32, 32, 33][..],
                 ),
                 (
                     "embedded://paragon_engine/render/shaders/dao_character_prepass.wesl",

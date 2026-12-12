@@ -347,6 +347,9 @@ mod tests {
         // A party picker clone's held crust effect (picker_stage.rs): placed on the clone's hooks and taken away by
         // the crust system or with the clone.
         ("PickerPose", Home::Own),
+        // A paperdoll's cloned figure (ui/paperdoll/view.rs): holds the source figure entity so it rebuilds whenever
+        // the source creature's figure is replaced (e.g. companion equipment change).
+        ("ClonedFrom", Home::Own),
     ];
 
     /// The words of a struct's fields, comments left out.

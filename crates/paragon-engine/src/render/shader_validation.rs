@@ -681,3 +681,20 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
         );
     }
 }
+
+#[test]
+fn dao_terrain_samples_all_atlas_layers_with_explicit_gradients() {
+    let source = include_str!("shaders/dao_terrain.wesl");
+    assert!(
+        !source.contains("textureSample(palette_texture"),
+        "wrapped terrain palette atlas lookups must use textureSampleGrad to avoid fract() mip-seam grid lines"
+    );
+    assert!(
+        !source.contains("textureSample(normal_texture"),
+        "wrapped terrain normal atlas lookups must use textureSampleGrad to avoid fract() mip-seam grid lines"
+    );
+    assert!(
+        !source.contains(", gx, gx)"),
+        "terrain normal atlas gradient must pass (gx, gy), not (gx, gx)"
+    );
+}
