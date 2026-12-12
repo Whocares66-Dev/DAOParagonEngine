@@ -24,9 +24,20 @@ const COLUMN_REACH: i32 = 45;
 
 const FIRST_SETUP: &str = "OptAutoPause_mc_init";
 const ONLINE_TAB_SETUP: &str = "OnlineTab_mc_init";
+const ONLINE_TAB_INSTANCE: &str = "OnlineTab_mc";
+const LOGIN_WIDGET_CONTAINER: &str = "LoginWidgetContainer_mc";
 const DEBUG_TAB_SETUP: &str = "Debug_mc_init";
 const PARAGON_FRAME_LABEL: &str = "Online";
 const PARAGON_TAB_LABEL: &str = "Paragon";
+
+/// Uniform 189 px tab step inside `OptionTabsGroup_mc` (vanilla uses 190 px from `GameTab_mc` at `x = 1`, which
+/// leaves the rightmost `OnlineTab_mc` overhanging the right panel border by 4 px).
+const ALIGNED_TAB_X: &[(&str, i32)] = &[
+    ("ControlsTab_mc", 190),
+    ("AudioTab_mc", 379),
+    ("VideoTab_mc", 568),
+    (ONLINE_TAB_INSTANCE, 757),
+];
 const CHECKBOX_EXPORT: &str = "checkbox_mc";
 const HEADING_TEXT: &str = "txt_Game";
 const SLIDER_INSTANCE: &str = "OptTextureQuality_mc";
@@ -278,7 +289,9 @@ pub fn rows_of(section: &Section) -> usize {
 }
 
 /// Replaces the dead vanilla `Online` tab in `optionsmenu` with a clean two-column `Paragon` tab:
-/// renames the tab button label to `"Paragon"` and strips the vanilla Online headings and controls.
+/// renames the tab button label to `"Paragon"`, strips the vanilla Online headings, controls, and dead
+/// `"Logged Out"` login widget, and tightens the tab strip by 1 px per tab so the rightmost Paragon tab sits flush
+/// with the right panel border.
 ///
 /// Idempotent: calling this on an already-prepared movie returns a copy unchanged.
 pub fn prepare_paragon_tab(movie: &[u8]) -> Option<Vec<u8>> {
@@ -303,24 +316,45 @@ pub fn prepare_paragon_tab(movie: &[u8]) -> Option<Vec<u8>> {
             .iter()
             .any(|inst| VANILLA_ONLINE_CONTROLS.contains(&inst.name.as_str()))
     });
-    if !has_vanilla_headings && !has_vanilla_controls {
-        return Some(movie.to_vec());
-    }
 
     let mut out = movie.to_vec();
-    for sprite in headings.into_iter().chain(columns) {
-        for inst in patch::instances_of(&out, sprite) {
-            out = patch::remove_placed(&out, sprite, inst.depth)?;
+    if has_vanilla_headings || has_vanilla_controls {
+        for sprite in headings.into_iter().chain(columns) {
+            for inst in patch::instances_of(&out, sprite) {
+                out = patch::remove_placed(&out, sprite, inst.depth)?;
+            }
+        }
+        out = patch::insert_before(
+            &out,
+            &MemberSet {
+                reg: SETUP_REGISTER,
+                member: DEBUG_TAB_SETUP.to_owned(),
+            },
+            &paragon_tab_button_setup(),
+        )?;
+    }
+
+    // Remove the dead bottom-left "Logged Out" login bar (no BioWare online service exists).
+    if let Some(stripped) = patch::remove_timeline_instance(&out, LOGIN_WIDGET_CONTAINER) {
+        out = stripped;
+    }
+
+    // Pull the right edge of the 5-tab bar in by 4 px (1 px per tab step) so the rightmost Paragon tab aligns
+    // flush with the right border of the Options panel while keeping `GameTab_mc` flush on the left.
+    if let Some(online_tab) = patch::find_instance(&out, ONLINE_TAB_INSTANCE) {
+        let tabs_sprite = online_tab.sprite;
+        for &(name, target_x) in ALIGNED_TAB_X {
+            if let Some(inst) = patch::instances_of(&out, tabs_sprite)
+                .into_iter()
+                .find(|inst| inst.name == name)
+                && inst.x != target_x
+                && let Some(moved) = patch::move_in_sprite(&out, tabs_sprite, inst.depth, target_x, inst.y)
+            {
+                out = moved;
+            }
         }
     }
-    out = patch::insert_before(
-        &out,
-        &MemberSet {
-            reg: SETUP_REGISTER,
-            member: DEBUG_TAB_SETUP.to_owned(),
-        },
-        &paragon_tab_button_setup(),
-    )?;
+
     Some(out)
 }
 
@@ -1435,6 +1469,16 @@ mod tests {
 
         let current_tab = gui.get_variable("OptionsMenu.ms_nCurrentTab");
         assert_eq!(current_tab, ExternalValue::Number(1.0), "Paragon tab keeps tab index 1");
+        assert_eq!(
+            gui.get_variable("LoginWidgetContainer_mc._visible"),
+            ExternalValue::Undefined,
+            "dead Logged Out login widget must be stripped from optionsmenu"
+        );
+        assert_eq!(
+            gui.get_variable("OptionTabsGroup_mc.OnlineTab_mc._x"),
+            ExternalValue::Number(757.0),
+            "rightmost Paragon tab must align flush with the Options panel right border"
+        );
 
         // Verify no dead OnlineOptions token observers were registered when opening the Paragon tab.
         let tokens = seen_tokens.lock().unwrap().clone();

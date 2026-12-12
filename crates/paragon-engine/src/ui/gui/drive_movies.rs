@@ -610,7 +610,7 @@ fn drive_movies(
             advance_outro(gui, &movie.name, &mut movie.outro_played, &tree);
             // Enforce host-owned visibility overrides live (read-only when already hidden; self-heals if Flash
             // places or recreates the clip on a later frame).
-            if movie.name == "startmenu2" {
+            if matches!(movie.name.as_str(), "startmenu2" | "optionsmenu") {
                 gui.enforce_variable("LoginWidgetContainer_mc._visible", ExternalValue::Bool(false));
             } else if movie.name == "prccontentmanager" {
                 gui.enforce_variable("LoginWidget_mc._visible", ExternalValue::Bool(false));
