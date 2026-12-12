@@ -405,22 +405,14 @@ fn tree_prepass_discard(in: VertexOutput) {
         let uv1 = billboard_uv(in.images.y, in.uv);
         let decal0 = textureSample(diffuse_texture, diffuse_sampler, uv0);
         let decal1 = textureSample(diffuse_texture, diffuse_sampler, uv1);
-        var ref_a = material.variant.z;
-        @if(FOLIAGE_A2C_PREPASS) {
-            ref_a = min(ref_a + 0.14, 0.92);
-        }
-        let pass0 = alpha_passes(decal0.a * in.alpha.x, ref_a);
-        let pass1 = alpha_passes(decal1.a * in.alpha.y, ref_a);
+        let pass0 = alpha_passes(decal0.a * in.alpha.x, material.variant.z);
+        let pass1 = alpha_passes(decal1.a * in.alpha.y, material.variant.z);
         if (!pass0 && !pass1) {
             discard;
         }
     } else if (material.variant.y > 0.0) {
         let decal = textureSample(diffuse_texture, diffuse_sampler, in.uv);
-        var ref_a = in.alpha.x;
-        @if(FOLIAGE_A2C_PREPASS) {
-            ref_a = min(ref_a + 0.14, 0.92);
-        }
-        if (!alpha_passes(decal.a, ref_a)) {
+        if (!alpha_passes(decal.a, in.alpha.x)) {
             discard;
         }
     }
@@ -458,8 +450,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let part = u32(material.variant.x);
     var uv = in.uv;
     var decal: vec4<f32>;
-    var a2c_raw_alpha = 1.0;
-    var a2c_ref = 0.0;
     if (part == 3u) {
         // Both images, each alpha tested as its own draw, alpha = texture alpha x fade term
         // (spt_billboards0.psh's oC0.w) above 84 (SPT_Billboards.sta). Where both pass, the later
@@ -468,29 +458,21 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let uv1 = billboard_uv(in.images.y, in.uv);
         let decal0 = textureSample(diffuse_texture, diffuse_sampler, uv0);
         let decal1 = textureSample(diffuse_texture, diffuse_sampler, uv1);
-        let a0 = decal0.a * in.alpha.x;
-        let a1 = decal1.a * in.alpha.y;
-        let pass0 = alpha_passes(a0, material.variant.z);
-        let pass1 = alpha_passes(a1, material.variant.z);
-        a2c_raw_alpha = max(a0, a1);
-        a2c_ref = material.variant.z;
-        @if(!PREPASS_ALPHA_TESTED && !FOLIAGE_A2C) {
+        let pass0 = alpha_passes(decal0.a * in.alpha.x, material.variant.z);
+        let pass1 = alpha_passes(decal1.a * in.alpha.y, material.variant.z);
+        @if(!PREPASS_ALPHA_TESTED) {
             if (!pass0 && !pass1) {
                 discard;
             }
         }
-        uv = select(uv0, uv1, pass1 || (!pass0 && a1 > a0));
-        decal = select(decal0, decal1, pass1 || (!pass0 && a1 > a0));
+        uv = select(uv0, uv1, pass1);
+        decal = select(decal0, decal1, pass1);
     } else {
         decal = textureSample(diffuse_texture, diffuse_sampler, uv);
-        a2c_raw_alpha = decal.a;
-        a2c_ref = in.alpha.x;
         // The fronds and leaves by the instance's alpha reference; the branch writes 1 and is not cut.
         // When `PREPASS_ALPHA_TESTED` is set, the depth prepass already alpha-tested this pixel and the
         // main pass runs with `depth_compare = Equal`, restoring hardware Early-Z / TBDR HSR.
-        // When `FOLIAGE_A2C` is set (MSAA > 1), hardware Alpha-to-Coverage converts sharpened alpha
-        // into subpixel coverage without binary `discard`.
-        @if(!PREPASS_ALPHA_TESTED && !FOLIAGE_A2C) {
+        @if(!PREPASS_ALPHA_TESTED) {
             if (material.variant.y > 0.0 && !alpha_passes(decal.a, in.alpha.x)) {
                 discard;
             }
@@ -528,15 +510,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let nm = textureSample(normal_texture, normal_sampler, in.uv).xyz * 2.0 - 1.0;
         let n = normalize(nm.x * t + nm.y * b + nm.z * geometric);
         shade_normal = n;
-        lit = ambient + max(dot(n, l), 0.05) * sun;
         let w = color_multiplier.w;
-        // The shadow lerped toward lit by minus the geometric normal's N.L (lrp r1.x, -r0.z, 1, r0.x),
-        // and what it takes from the darkening again, half of its lack (c21.w).
         let n_dot_l = dot(geometric, l);
         var shadow = 1.0;
-        // Unlike static/terrain, this is a lerp, not max(shadow, back_face).
-        // Only a zero shadow coefficient permits an exact lookup early-out.
-        if ((material.receives_sun_shadow != 0u || material.sun_direction.w > 0.0) && 1.0 + n_dot_l != 0.0) {
+        if ((material.receives_sun_shadow != 0u || material.sun_direction.w > 0.0) && n_dot_l > -0.1) {
             let dist = length(view.world_position - in.world_position);
             let approx_texel = clamp(dist * 0.00125, 0.014, 0.18);
             let ndotl = saturate(n_dot_l);
@@ -544,10 +521,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let biased = in.world_position + geometric * (approx_texel * (0.85 + 1.5 * slope));
             shadow = sun_shadow_taps(biased, false);
         }
-        let sh = -n_dot_l + (1.0 + n_dot_l) * shadow;
-        let d = darkening(in.height, sh, w);
+        // Keep shadow factor in [0, 1] (fade to unshadowed on back-faces without going negative on
+        // sun-facing bark) and modulate direct sunlight while preserving warm forest ambient so
+        // dynamic canopy shadows never triple-darken tree trunks to pitch black.
+        let sh = mix(shadow, 1.0, saturate(-n_dot_l));
+        lit = ambient * mix(0.75, 1.0, sh) + max(dot(n, l), 0.05) * sun * sh;
+        let d = darkening(in.height, 1.0, w);
         let up_trunk = (in.height - 0.5) * 0.157142863 + 0.45;
-        kept = max(saturate(w * (d * up_trunk - d) + d) - 0.5 * (1.0 - sh), 0.25);
+        kept = max(saturate(w * (d * up_trunk - d) + d), 0.45);
     } else {
         // spt_fronds.vsh lights per vertex (o2: max(N.L, 0) by g_vLightDiffuse) and
         // spt_leafcards.psh per pixel, both on the geometric normal; the darkening alone.
@@ -583,14 +564,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var colour = frame_colour(albedo * irradiance);
     colour = apply_scene_fog(colour, view.world_position - in.world_position, scene_fog[material.fog_scene.x]);
     // The branch writes g_fAlphaMultiplier as its alpha (1 but in the faded draw); fronds and cards the texture's by it.
-    // Under hardware Alpha-to-Coverage (`FOLIAGE_A2C`), sharpen alpha across the cutout threshold by screen-space
-    // derivative `fwidth` so 4× MSAA resolves smooth subpixel leaf/grass silhouettes without blurring interior opacity.
-    @if(FOLIAGE_A2C) {
-        let a2c = saturate((a2c_raw_alpha - a2c_ref) / max(fwidth(a2c_raw_alpha), 0.0001) + 0.5);
-        return vec4<f32>(colour, a2c);
-    }
-    @else {
-        let alpha = select(decal.a * material.variant.w, material.variant.w, part == 0u);
-        return vec4<f32>(colour, alpha);
-    }
+    let alpha = select(decal.a * material.variant.w, material.variant.w, part == 0u);
+    return vec4<f32>(colour, alpha);
 }

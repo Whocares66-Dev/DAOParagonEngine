@@ -698,23 +698,6 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
             ],
         ),
         (
-            "dao_tree_foliage_a2c",
-            dao_tree,
-            vec![
-                ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
-                ShaderDefVal::Bool("FOLIAGE_A2C".into(), true),
-            ],
-        ),
-        (
-            "dao_tree_foliage_a2c_prepass",
-            dao_tree,
-            vec![
-                ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
-                ShaderDefVal::Bool("PREPASS_PIPELINE".into(), true),
-                ShaderDefVal::Bool("FOLIAGE_A2C_PREPASS".into(), true),
-            ],
-        ),
-        (
             "dao_tree_leaf_mesh",
             dao_tree,
             vec![

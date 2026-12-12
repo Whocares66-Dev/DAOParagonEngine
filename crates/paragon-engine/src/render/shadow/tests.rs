@@ -578,7 +578,7 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
 
     let tree_src = include_str!("../shaders/dao_tree.wesl");
     let prepass = crate::render::shader_fn_body(tree_src, "tree_prepass_discard");
-    assert!(prepass.contains("alpha_passes(decal.a, ref_a)"));
+    assert!(prepass.contains("alpha_passes(decal.a, in.alpha.x)"));
     let tree_vert = crate::render::shader_fn_body(tree_src, "vertex");
     assert!(tree_vert.contains("wind_move("));
 }
