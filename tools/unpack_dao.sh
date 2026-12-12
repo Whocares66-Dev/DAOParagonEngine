@@ -106,8 +106,9 @@ fi
 echo "Extracting installer with innoextract (this unpacks ~25 GB and may take a few minutes)..."
 innoextract --gog --silent --progress --output-dir "$STAGING" "$EXE_PATH"
 
-# GOG Inno Setup archives place game files under app/ (or directly at root for some builds).
-if [[ -d "$STAGING/app" ]]; then
+# Older Inno Setup builds place all game files under app/, while GOG Galaxy v2
+# (--gog) extracts game files directly at root (leaving a stray 3-file app/ folder).
+if [[ -d "$STAGING/app/packages/core" ]]; then
     GAME_SRC="$STAGING/app"
 else
     GAME_SRC="$STAGING"
@@ -120,11 +121,11 @@ fi
 
 mkdir -p "$DEST"
 # Preserve any pre-existing baked SpeedTree cache in $DEST/paragon when re-unpacking,
-# and skip Inno Setup installer-only scratch folders (tmp, commonappdata).
+# and skip Inno Setup installer-only scratch folders (tmp, commonappdata, stray app).
 for item in "$GAME_SRC"/*; do
     name="$(basename "$item")"
     case "$name" in
-        tmp|commonappdata) continue ;;
+        tmp|commonappdata|app) continue ;;
     esac
     rm -rf "$DEST/$name"
     mv "$item" "$DEST/$name"
