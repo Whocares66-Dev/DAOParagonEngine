@@ -161,3 +161,85 @@ fn collect_bones_keeps_skeleton_root_when_equipment_parts_have_duplicate_root_no
 
     assert_eq!(world.get::<Transform>(skeleton_root).unwrap().rotation, Quat::IDENTITY);
 }
+
+/// Regression: equipping a companion redresses their figure, and on the next frame in-world attachments
+/// (selection rings, sustained VFX hooks) add non-mesh children under `root`. `copy_of` + `dress` must
+/// still dress the clone using the exact `ClonedFrom` map captured at clone time instead of deadlocking
+/// on `descendants(copy) < descendants(root)` or misaligning skinned joints.
+#[test]
+fn copy_of_and_dress_succeed_when_source_gains_children_before_dressing() {
+    use super::dress::{Pair, Parts, dress};
+    use crate::render::material::character::DaoCharacter;
+    use crate::ui::portrait::{ClonedFrom, Rig, copy_of};
+    use bevy::camera::visibility::RenderLayers;
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::mesh::skinning::SkinnedMesh;
+
+    let mut world = World::new();
+    world.init_resource::<Assets<DaoCharacter>>();
+    let source = world.spawn((Transform::IDENTITY, Visibility::default())).id();
+    let bone = world
+        .spawn((Name::new("spine"), Transform::IDENTITY, ChildOf(source)))
+        .id();
+    let mesh = world
+        .spawn((
+            Name::new("armor"),
+            Transform::IDENTITY,
+            Visibility::default(),
+            Mesh3d::default(),
+            SkinnedMesh {
+                inverse_bindposes: default(),
+                joints: vec![bone],
+            },
+            ChildOf(source),
+        ))
+        .id();
+
+    let copy = world
+        .run_system_once(
+            move |mut commands: Commands, locals: Query<&mut Transform, Without<Rig>>| {
+                copy_of(&mut commands, source, &locals)
+            },
+        )
+        .unwrap();
+
+    // Simulate selection ring / sustained VFX re-attaching to the redressed companion before dress runs.
+    world.spawn((Name::new("selection_ring"), Transform::IDENTITY, ChildOf(source)));
+    world.spawn((Name::new("aura_vfx"), Transform::IDENTITY, ChildOf(source)));
+
+    let cloned_map = world.get::<ClonedFrom>(copy).expect("ClonedFrom attached by copy_of");
+    let cloned_bone = *cloned_map.0.get(&bone).expect("bone mapped");
+    let cloned_mesh = *cloned_map.0.get(&mesh).expect("mesh mapped");
+
+    world
+        .run_system_once(
+            move |mut commands: Commands,
+                  mut characters: ResMut<Assets<DaoCharacter>>,
+                  children: Query<&'static Children>,
+                  cloned_from: Query<&'static ClonedFrom>,
+                  skins: Query<&'static SkinnedMesh>,
+                  meshes: Query<(), With<Mesh3d>>,
+                  materials: Query<&'static MeshMaterial3d<DaoCharacter>>,
+                  models: crate::creature::figure::Figured<&'static crate::creature::model_lod::ModelLods>| {
+                let cloned = cloned_from.get(copy).expect("ClonedFrom present");
+                let parts = Parts {
+                    children: &children,
+                    skins: &skins,
+                    meshes: &meshes,
+                    materials: &materials,
+                    models: &models,
+                };
+                let pair = Pair {
+                    root: source,
+                    copy,
+                    layer: 2,
+                };
+                dress(&mut commands, &parts, &mut characters, &pair, &cloned.0, |m| m);
+            },
+        )
+        .unwrap();
+
+    assert_eq!(world.get::<SkinnedMesh>(cloned_mesh).unwrap().joints, vec![cloned_bone]);
+    assert_eq!(world.get::<RenderLayers>(cloned_mesh), Some(&RenderLayers::layer(2)));
+    assert!(world.get::<ClonedFrom>(copy).is_none());
+}

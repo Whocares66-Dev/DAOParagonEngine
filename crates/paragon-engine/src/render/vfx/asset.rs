@@ -323,7 +323,7 @@ impl EffectLibrary {
                 let sheet = splat
                     .contact_sheet()
                     .map(|[columns, rows, frames, _]| Vec3::new(columns, rows, frames));
-                match self.material_object(install, definitions, assets, &splat.material, sheet, None, false)? {
+                match self.material_object(install, definitions, assets, &splat.material, sheet, None, false, true)? {
                     VfxMaterial::Sprite(handle) => Some(handle),
                     _ => None,
                 }

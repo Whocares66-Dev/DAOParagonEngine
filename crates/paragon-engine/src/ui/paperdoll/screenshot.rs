@@ -75,6 +75,7 @@ impl CharGenScreenshot {
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct ScreenshotFigures<'w, 's> {
     children: Query<'w, 's, &'static Children>,
+    cloned_from: Query<'w, 's, &'static crate::ui::portrait::ClonedFrom>,
     transforms: Query<'w, 's, &'static GlobalTransform>,
     meshes: Query<'w, 's, (), With<Mesh3d>>,
     materials: Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
@@ -157,6 +158,7 @@ pub(crate) fn char_gen_screenshot(
 ) {
     let ScreenshotFigures {
         children,
+        cloned_from,
         transforms,
         meshes,
         materials,
@@ -269,7 +271,7 @@ pub(crate) fn char_gen_screenshot(
             screenshot.copy = None;
         } else if !copy.dressed {
             // Its bones need a frame to exist before they are dressed.
-            if children.iter_descendants(copy.entity).count() >= children.iter_descendants(copy.source).count() {
+            if let Ok(cloned) = cloned_from.get(copy.entity) {
                 copy.dressed = true;
                 let parts = Parts {
                     children: &children,
@@ -283,17 +285,23 @@ pub(crate) fn char_gen_screenshot(
                     copy: copy.entity,
                     layer: SCREENSHOT_LAYER,
                 };
-                let (of, own) = dress(&mut commands, &parts, &mut characters, &pair, |mut material| {
-                    material.state = material.state.apply_state(CHAR_GEN_SCREENSHOT_KEEPS_ALPHA);
-                    material
-                });
-                copy.materials = own;
+                copy.materials = dress(
+                    &mut commands,
+                    &parts,
+                    &mut characters,
+                    &pair,
+                    &cloned.0,
+                    |mut material| {
+                        material.state = material.state.apply_state(CHAR_GEN_SCREENSHOT_KEEPS_ALPHA);
+                        material
+                    },
+                );
                 for (wielded, figure) in &weapons {
                     if figure.0 != copy.source {
                         continue;
                     }
                     for weapon in &wielded.0 {
-                        if let Some(&holder) = of.get(&weapon.holder) {
+                        if let Some(&holder) = cloned.0.get(&weapon.holder) {
                             commands.entity(holder).insert(Visibility::Inherited);
                         }
                     }

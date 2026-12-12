@@ -103,7 +103,6 @@ impl SceneFogs {
     }
 
     /// The fog `scene` has.
-    #[cfg(test)]
     pub fn row(&self, scene: FogScene) -> SceneFogRow {
         self.rows[scene as usize]
     }

@@ -1,9 +1,9 @@
 use crate::render::material::character::DaoCharacter;
 use bevy::camera::visibility::RenderLayers;
+use bevy::ecs::entity::EntityHashMap;
 use bevy::mesh::skinning::SkinnedMesh;
 use bevy::prelude::*;
 use paragon_core::rendering::model_node::{CLONE_UNAVAILABLE_LEVELS, lod_of_band_unavailable};
-use std::collections::HashMap;
 
 /// What dressing a copy reads of the figures.
 pub(super) struct Parts<'a, 'w, 's> {
@@ -21,30 +21,25 @@ pub(super) struct Pair {
     pub(super) layer: usize,
 }
 
-/// A copy whose entities are all there is dressed as a paperdoll's clone: its skins joined to its own bones, its level
-/// of detail the clone's, its meshes on the copy's layer, and each character material its own, as `own` makes it of the
-/// figure's. Answers the copy's entity for each of the figure's, and the copy's own materials.
+/// A copy whose entities are all there is dressed as a paperdoll's clone: its skins joined to its own bones via the
+/// exact `of` (`source -> copy`) map captured during cloning, its level of detail the clone's, its meshes on the
+/// copy's layer, and each character material its own, as `own` makes it of the figure's. Answers the copy's own
+/// materials.
 pub(super) fn dress(
     commands: &mut Commands,
     parts: &Parts,
     characters: &mut Assets<DaoCharacter>,
     pair: &Pair,
+    of: &EntityHashMap<Entity>,
     own: impl Fn(DaoCharacter) -> DaoCharacter,
-) -> (HashMap<Entity, Entity>, Vec<Handle<DaoCharacter>>) {
-    // The copy's skins name the joints of the creature, not of the copy: by the two trees' common shape, each joint's
-    // counterpart (the portraits' studio does the same).
-    let of: HashMap<Entity, Entity> = parts
-        .children
-        .iter_descendants(pair.root)
-        .zip(parts.children.iter_descendants(pair.copy))
-        .collect();
+) -> Vec<Handle<DaoCharacter>> {
     // The copy draws level 0 whatever the figure's band: `RefreshPaperCreature` gives its clone
     // `SetUnavailableLevels(0xE)` (0x007B86B3, CALL 0x00695220 at 0x007B86BE), where the figure in the world shows the
     // meshes of its band's level.
     let clone_level = lod_of_band_unavailable(None, CLONE_UNAVAILABLE_LEVELS); // CALL 0x00A5D5D5
     if let Some(lods) = parts.models.of(pair.root) {
-        for (&own_entity, &copied) in &of {
-            if parts.meshes.get(copied).is_ok() {
+        for (&own_entity, &copied) in of {
+            if copied != pair.copy && parts.meshes.get(copied).is_ok() {
                 let shown = lods.shows_at(own_entity, clone_level);
                 commands.entity(copied).insert(if shown {
                     Visibility::Inherited
@@ -80,5 +75,6 @@ pub(super) fn dress(
             materials.push(made);
         }
     }
-    (of, materials)
+    commands.entity(pair.copy).remove::<crate::ui::portrait::ClonedFrom>();
+    materials
 }

@@ -3,8 +3,8 @@ use super::target::{FigureTarget, SIZE};
 use crate::render::material::character::DaoCharacter;
 use crate::ui::gui::SharedTree;
 use crate::ui::portrait::{
-    DisplayScale, Rig, aim, collect_bones, copy_of, figure_camera, figure_meshes, gamma_target, light, pose_sitter,
-    reset_to_rest, scaled_figure_size, stand_in_light,
+    ClonedFrom, DisplayScale, Rig, aim, collect_bones, copy_of, figure_camera, figure_meshes, gamma_target, light,
+    pose_sitter, reset_to_rest, scaled_figure_size, stand_in_light,
 };
 use bevy::camera::Hdr;
 use bevy::camera::visibility::RenderLayers;
@@ -70,6 +70,7 @@ struct Copied {
 pub(super) struct Figures<'w, 's> {
     objects: crate::scripting::ObjectDrawings<'w, 's>,
     children: Query<'w, 's, &'static Children>,
+    cloned_from: Query<'w, 's, &'static ClonedFrom>,
     named: Query<'w, 's, (&'static Name, &'static GlobalTransform)>,
     bone_nodes: Query<'w, 's, (&'static Name, Has<bevy::animation::AnimationTargetId>)>,
     transforms: Query<'w, 's, &'static GlobalTransform>,
@@ -150,6 +151,7 @@ pub(super) fn paperdoll(
     let Figures {
         objects,
         children,
+        cloned_from,
         named,
         bone_nodes,
         transforms,
@@ -254,9 +256,9 @@ pub(super) fn paperdoll(
     let creature = entity.and_then(|e| creatures.get(e).ok());
     // Its bones need a frame to exist before they are dressed.
     if !copy.dressed {
-        if children.iter_descendants(copy.entity).count() < children.iter_descendants(root).count() {
+        let Ok(cloned) = cloned_from.get(copy.entity) else {
             return;
-        }
+        };
         copy.dressed = true;
         info!("paperdoll: copy dressed");
         let parts = Parts {
@@ -271,7 +273,9 @@ pub(super) fn paperdoll(
             copy: copy.entity,
             layer: LAYER,
         };
-        (_, copy.materials) = dress(&mut commands, &parts, &mut characters, &pair, |material| material);
+        copy.materials = dress(&mut commands, &parts, &mut characters, &pair, &cloned.0, |material| {
+            material
+        });
         copy.bones = collect_bones(copy.entity, &children, &bone_nodes);
         copy.rest = rests.get(root).ok().cloned();
         let (appearance, gender) = clip_trees.get(root).ok().map_or_else(

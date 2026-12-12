@@ -339,7 +339,7 @@ fn dba_materials_resolve_at_sm3_and_sm2_with_depth_bias_and_pass_blend_state() {
         for object in ["fx_depthbias", "smoketemp"] {
             let resolved = {
                 let mut assets = state.get_mut(app.world_mut()).unwrap();
-                library.material_object(&install, &definitions, &mut assets, object, None, None, false)
+                library.material_object(&install, &definitions, &mut assets, object, None, None, false, false)
             };
             let Some(VfxMaterial::Sprite(handle)) = resolved else {
                 panic!("{object}.mao did not resolve to a DaoVfx sprite at detail {detail}");

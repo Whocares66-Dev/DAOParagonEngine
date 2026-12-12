@@ -67,7 +67,8 @@ pub struct DaoVfxParams {
     pub misc: Vec4,
     /// Soft-particle depth fade (`_DBA` families: `vfx0_dba.psh` / `sm2_vfx0_dba.psh`, #225):
     /// `x` is `mml_fDepthAlphaBias` in metres (default `1.0`), `y` is `1.0` when DBA is active
-    /// and `0.0` otherwise, `z` and `w` are unused.
+    /// and `0.0` otherwise, `z` is `1.0` to suppress universal soft-particle fading (ground-draped
+    /// splats and world-flat `facing 2` emitters), and `w` is unused.
     pub depth_alpha: Vec4,
 }
 

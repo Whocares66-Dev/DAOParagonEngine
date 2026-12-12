@@ -117,6 +117,10 @@ impl EffectLibrary {
         if mesh_emitter {
             return self.mesh_particle(install, definitions, assets, emitter);
         }
+        // Facing 2 (`WORLD_AXES`) lies flat in the horizontal ground plane (ground mist, water ripples,
+        // spell rings); suppress universal soft-particle fading so it stays visible flush on floors
+        // and from top-down tactical views while camera/velocity/vertical billboards remain soft.
+        let suppress_soft_particles = emitter.orientation_behavior == 2;
         self.material_object(
             install,
             definitions,
@@ -125,6 +129,7 @@ impl EffectLibrary {
             contact_sheet.map(|[columns, rows, frames, _]| Vec3::new(columns, rows, frames)),
             tint,
             emitter.use_variation_tint,
+            suppress_soft_particles,
         )
     }
 
@@ -166,7 +171,16 @@ impl EffectLibrary {
         assets: &mut VfxAssets,
         object: &str,
     ) -> Option<TrailMaterials> {
-        let sprite = match self.material_object(install, definitions, assets, object, Some(Vec3::ONE), None, false)? {
+        let sprite = match self.material_object(
+            install,
+            definitions,
+            assets,
+            object,
+            Some(Vec3::ONE),
+            None,
+            false,
+            false,
+        )? {
             VfxMaterial::Sprite(handle) => handle,
             VfxMaterial::Distortion(_) | VfxMaterial::Mesh(..) => return None,
         };
@@ -216,6 +230,7 @@ impl EffectLibrary {
     /// them (an emitter's, [`paragon_core::rendering::emitter::blueprint::Emitter::contact_sheet`]; a trail's is 1 by
     /// 1), and its material's own (1 by 1 where it has none) where `sheet` is None; its object given `tint` and its
     /// node's UseVariationTint as `use_variation_tint` ([`set_variation_tint`]).
+    #[expect(clippy::too_many_arguments, reason = "material lookup parameters")]
     pub(crate) fn material_object(
         &mut self,
         install: &paragon_assets::Index,
@@ -225,12 +240,14 @@ impl EffectLibrary {
         sheet: Option<Vec3>,
         tint: Option<Vec4>,
         use_variation_tint: bool,
+        suppress_soft_particles: bool,
     ) -> Option<VfxMaterial> {
         let object = object.to_ascii_lowercase();
         let key = format!(
-            "{object}/{sheet:?}/{:?}/{}",
+            "{object}/{sheet:?}/{:?}/{}/{}",
             set_variation_tint(tint, use_variation_tint, None),
-            definitions.detail()
+            definitions.detail(),
+            suppress_soft_particles,
         );
         if let Some(found) = self.materials.get(&key) {
             return found.clone();
@@ -295,6 +312,7 @@ impl EffectLibrary {
             } else {
                 1.0
             };
+            let suppress_universal = suppress_soft_particles || loaded.semantic.to_ascii_lowercase().contains("splat");
             let params = DaoVfxParams {
                 user_colour,
                 contact_sheet: sheet.extend(if sheet_shader { 1.0 } else { 0.0 }),
@@ -309,7 +327,7 @@ impl EffectLibrary {
                 depth_alpha: Vec4::new(
                     depth_alpha_bias,
                     if shader.depth_bias_alpha { 1.0 } else { 0.0 },
-                    0.0,
+                    if suppress_universal { 1.0 } else { 0.0 },
                     0.0,
                 ),
             };

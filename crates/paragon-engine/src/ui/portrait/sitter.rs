@@ -81,38 +81,58 @@ pub(crate) fn sitter_look_from_parts(
     (resref, look)
 }
 
+/// Exact `source_entity -> cloned_entity` map captured atomically when [`copy_of`] cloned a figure.
+///
+/// Paperdoll dressing (`ui::paperdoll::dress`) reads this map directly instead of re-zipping
+/// `iter_descendants(root)` against `iter_descendants(copy)` on a later frame, which deadlocked
+/// whenever a freshly redressed companion gained non-mesh children (selection rings, sustained VFX
+/// hooks) between the clone frame and the dress frame.
+#[derive(Component)]
+pub(crate) struct ClonedFrom(pub(crate) bevy::ecs::entity::EntityHashMap<Entity>);
+
 /// A copy of a figure for the book's paperdoll (gui::paperdoll.rs): its meshes, bones and materials, none of what moves
 /// it (no animation player, no look-at, no script object), put 1000 m aside, shown, on the portrait layer.
 pub(crate) fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut Transform, Without<Rig>>) -> Entity {
-    let clone = commands
-        .entity(root)
-        .clone_and_spawn_with_opt_in(|b| {
-            b.linked_cloning(true).allow::<(
-                Transform,
-                Visibility,
-                Name,
-                bevy::animation::AnimationTargetId,
-                Mesh3d,
-                bevy::mesh::skinning::SkinnedMesh,
-                MeshMaterial3d<DaoCharacter>,
-                MeshMaterial3d<StandardMaterial>,
-                crate::world::level::live_material::LiveMaterial,
-                crate::render::render_path::PathMaterials,
-                crate::render::render_path::AppliedMaterial,
-                ChildOf,
-                Children,
-            )>();
-        })
-        .id();
+    let clone = commands.spawn_empty().id();
     let at = locals.get(root).map_or(Transform::IDENTITY, |t| *t);
-    commands.entity(clone).insert((
-        Transform {
-            translation: at.translation + Vec3::new(1000.0, 0.0, 0.0),
-            ..at
-        },
-        Visibility::Inherited,
-        RenderLayers::layer(LAYER),
-    ));
+    commands.queue(move |world: &mut World| {
+        use bevy::ecs::entity::{EntityCloner, EntityHashMap, EntityMapper};
+
+        if world.get_entity(root).is_err() || world.get_entity(clone).is_err() {
+            return;
+        }
+        let mut map = EntityHashMap::<Entity>::new();
+        map.set_mapped(root, clone);
+        let mut builder = EntityCloner::build_opt_in(world);
+        builder.linked_cloning(true).allow::<(
+            Transform,
+            Visibility,
+            Name,
+            bevy::animation::AnimationTargetId,
+            Mesh3d,
+            bevy::mesh::skinning::SkinnedMesh,
+            MeshMaterial3d<DaoCharacter>,
+            MeshMaterial3d<StandardMaterial>,
+            crate::world::level::live_material::LiveMaterial,
+            crate::render::render_path::PathMaterials,
+            crate::render::render_path::AppliedMaterial,
+            ChildOf,
+            Children,
+        )>();
+        let mut cloner = builder.finish();
+        cloner.clone_entity_mapped(world, root, &mut map);
+        if let Ok(mut entity) = world.get_entity_mut(clone) {
+            entity.insert((
+                Transform {
+                    translation: at.translation + Vec3::new(1000.0, 0.0, 0.0),
+                    ..at
+                },
+                Visibility::Inherited,
+                RenderLayers::layer(LAYER),
+                ClonedFrom(map),
+            ));
+        }
+    });
     clone
 }
 

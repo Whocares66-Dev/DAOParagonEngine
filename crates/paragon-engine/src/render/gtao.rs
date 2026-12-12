@@ -14,6 +14,7 @@
 
 use crate::render::enhancements::{AoMode, GraphicsEnhancements};
 use crate::render::frame::GameFrameEffects;
+use crate::render::material::scene_fog::{FogScene, SceneFogRow, SceneFogs};
 use crate::render::pre_render::CachedBindGroup;
 use crate::render::render_path::AreaLook;
 use bevy::asset::embedded_asset;
@@ -74,11 +75,12 @@ pub(crate) fn gtao_quality(mode: AoMode) -> Option<GtaoQuality> {
     })
 }
 
-/// Outdoor sun direction (unit vector pointing *toward* the sun in Bevy Y-up world space),
-/// extracted from [`AreaLook`] for screen-space contact shadows. `None` indoors.
+/// Outdoor sun direction (unit vector pointing *toward* the sun in Bevy Y-up world space) and
+/// active level fog, extracted for screen-space contact shadows and fog-preserving AO compositing.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct ExtractedSunDir {
     pub(crate) to_sun_world: Option<Vec3>,
+    pub(crate) level_fog: SceneFogRow,
 }
 
 /// Extracts a unit vector pointing *toward* the outdoor sun in Bevy world space (Y-up) from
@@ -126,9 +128,13 @@ pub(crate) struct GtaoUniform {
     pub(crate) sun_view_dir: Vec4,
     /// `(contact_strength, contact_range_meters, bounce_strength, 0.0)`.
     pub(crate) lighting: Vec4,
+    /// Active level fog colour (working linear RGB) and squared fog intensity in `w` (`SceneFogRow::colour`).
+    pub(crate) fog_colour: Vec4,
+    /// Active level fog parameters: `x = 1.0 - cap`, `y = 1.0` when fog is active (`SceneFogRow::params`).
+    pub(crate) fog_params: Vec4,
 }
 
-/// Computes `dao_gtao.wesl`'s projection, sun direction, and quality uniform from the camera and [`GtaoQuality`].
+/// Computes `dao_gtao.wesl`'s projection, sun direction, fog, and quality uniform from the camera and [`GtaoQuality`].
 ///
 /// `params.zw` encodes the inverse dimensions of the resolution-adaptive AO scratch buffer
 /// (full-res at `<= 1080p`, half-res above `1080p`).
@@ -136,6 +142,7 @@ pub(crate) fn gtao_uniform(
     clip_from_view: Mat4,
     world_from_view: Mat4,
     to_sun_world: Option<Vec3>,
+    level_fog: SceneFogRow,
     quality: GtaoQuality,
     size: Extent3d,
 ) -> GtaoUniform {
@@ -158,6 +165,8 @@ pub(crate) fn gtao_uniform(
             quality.bounce_strength,
             0.0,
         ),
+        fog_colour: level_fog.colour,
+        fog_params: level_fog.params,
     }
 }
 
@@ -192,10 +201,18 @@ impl Plugin for GtaoPlugin {
     }
 }
 
-fn extract_sun_dir(mut target: ResMut<ExtractedSunDir>, look: Extract<Option<Res<AreaLook>>>) {
-    let next = look.as_deref().and_then(extract_to_sun_world);
-    if target.to_sun_world != next {
-        target.to_sun_world = next;
+fn extract_sun_dir(
+    mut target: ResMut<ExtractedSunDir>,
+    look: Extract<Option<Res<AreaLook>>>,
+    fogs: Extract<Option<Res<SceneFogs>>>,
+) {
+    let next_sun = look.as_deref().and_then(extract_to_sun_world);
+    let next_fog = fogs
+        .as_deref()
+        .map_or_else(SceneFogRow::default, |f| f.row(FogScene::Level));
+    if target.to_sun_world != next_sun || target.level_fog != next_fog {
+        target.to_sun_world = next_sun;
+        target.level_fog = next_fog;
     }
 }
 
@@ -438,10 +455,12 @@ fn prepare_gtao_resources(
         create_scratch_target(&device, extent, label)
     });
     let to_sun_world = sun.as_deref().and_then(|s| s.to_sun_world);
+    let level_fog = sun.as_deref().map_or_else(SceneFogRow::default, |s| s.level_fog);
     scratch.uniform.set(gtao_uniform(
         view.clip_from_view,
         view.world_from_view.to_matrix(),
         to_sun_world,
+        level_fog,
         quality,
         size,
     ));
@@ -647,7 +666,14 @@ mod tests {
         };
         let clip_from_view = proj.get_clip_from_view();
         let quality = gtao_quality(AoMode::Medium).expect("medium quality");
-        let u = gtao_uniform(clip_from_view, Mat4::IDENTITY, None, quality, TEST_SIZE);
+        let u = gtao_uniform(
+            clip_from_view,
+            Mat4::IDENTITY,
+            None,
+            SceneFogRow::default(),
+            quality,
+            TEST_SIZE,
+        );
         for z in [0.25_f32, 1.5, 8.0, 25.0, 55.0] {
             let view_pos = Vec4::new(0.0, 0.0, -z, 1.0);
             let clip = clip_from_view * view_pos;
@@ -752,7 +778,8 @@ mod tests {
         assert!(low.bounce_strength >= 0.10 && high.bounce_strength <= 0.25);
 
         let proj = PerspectiveProjection::default().get_clip_from_view();
-        let u = gtao_uniform(proj, Mat4::IDENTITY, Some(Vec3::Y), high, TEST_SIZE);
+        let fog = SceneFogRow::of(Some((Vec3::new(0.2, 0.25, 0.35), 0.04, 0.85)));
+        let u = gtao_uniform(proj, Mat4::IDENTITY, Some(Vec3::Y), fog, high, TEST_SIZE);
         assert_eq!(u.params.x, high.ao_strength);
         assert_eq!(u.params.y, high.ao_radius);
         assert_eq!(
@@ -760,6 +787,8 @@ mod tests {
             Vec4::new(high.contact_strength, high.contact_range, high.bounce_strength, 0.0)
         );
         assert_eq!(u.sun_view_dir.w, 1.0);
+        assert_eq!(u.fog_colour, fog.colour);
+        assert_eq!(u.fog_params, fog.params);
     }
 
     #[test]
@@ -910,7 +939,7 @@ mod tests {
             height: 1080,
             depth_or_array_layers: 1,
         };
-        let u_hd = gtao_uniform(proj, Mat4::IDENTITY, None, quality, hd);
+        let u_hd = gtao_uniform(proj, Mat4::IDENTITY, None, SceneFogRow::default(), quality, hd);
         assert!((u_hd.params.z - 1.0 / 1920.0).abs() < 1e-7);
         assert!((u_hd.params.w - 1.0 / 1080.0).abs() < 1e-7);
 
@@ -919,7 +948,7 @@ mod tests {
             height: 1440,
             depth_or_array_layers: 1,
         };
-        let u_qhd = gtao_uniform(proj, Mat4::IDENTITY, None, quality, qhd);
+        let u_qhd = gtao_uniform(proj, Mat4::IDENTITY, None, SceneFogRow::default(), quality, qhd);
         assert!((u_qhd.params.z - 1.0 / 1280.0).abs() < 1e-7);
         assert!((u_qhd.params.w - 1.0 / 720.0).abs() < 1e-7);
 
@@ -928,7 +957,7 @@ mod tests {
             height: 2160,
             depth_or_array_layers: 1,
         };
-        let u_uhd = gtao_uniform(proj, Mat4::IDENTITY, None, quality, uhd);
+        let u_uhd = gtao_uniform(proj, Mat4::IDENTITY, None, SceneFogRow::default(), quality, uhd);
         assert!((u_uhd.params.z - 1.0 / 1920.0).abs() < 1e-7);
         assert!((u_uhd.params.w - 1.0 / 1080.0).abs() < 1e-7);
 
@@ -937,7 +966,7 @@ mod tests {
             height: 1441,
             depth_or_array_layers: 1,
         };
-        let u_odd = gtao_uniform(proj, Mat4::IDENTITY, None, quality, odd_hi);
+        let u_odd = gtao_uniform(proj, Mat4::IDENTITY, None, SceneFogRow::default(), quality, odd_hi);
         assert!((u_odd.params.z - 1.0 / 1281.0).abs() < 1e-7);
         assert!((u_odd.params.w - 1.0 / 721.0).abs() < 1e-7);
     }

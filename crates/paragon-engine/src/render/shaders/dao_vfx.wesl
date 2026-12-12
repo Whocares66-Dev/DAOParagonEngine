@@ -37,7 +37,8 @@ struct DaoVfx {
     fog_scene: vec4<u32>,
     // Unused x, family (0 blend, 1 additive, 2 unfogged), volume mode, alpha test.
     misc: vec4<f32>,
-    // Soft-particle depth fade (_DBA): x = mml_fDepthAlphaBias (metres), y = DBA enabled flag.
+    // Soft-particle depth fade (_DBA): x = mml_fDepthAlphaBias (metres), y = DBA enabled flag,
+    // z = suppress universal soft-particle fade (1.0 for ground-draped splats and world-flat facing 2).
     depth_alpha: vec4<f32>,
 };
 
@@ -112,10 +113,18 @@ fn universal_soft_particle_fade(depth_delta: f32, bias: f32) -> f32 {
 
 // Protects world-locked horizontal ground decals/splats sitting flat on floors from being faded
 // away by the universal soft-particle ramp while keeping camera-facing billboards soft.
+// Normalizes `dwdx` and `dwdy` before taking their cross product so the guard is invariant to
+// camera distance and viewport resolution (unnormalized `|cross(dwdx, dwdy)|^2` scales as
+// `(distance / viewport_px)^4` and previously clipped below `1e-10` on foreground floors).
 fn ground_decal_guard(dwdx: vec3<f32>, dwdy: vec3<f32>, world_pos: vec3<f32>) -> f32 {
-    let quad_cross = cross(dwdx, dwdy);
+    let dx_len_sq = dot(dwdx, dwdx);
+    let dy_len_sq = dot(dwdy, dwdy);
+    if (dx_len_sq <= 1e-20 || dy_len_sq <= 1e-20) {
+        return 0.0;
+    }
+    let quad_cross = cross(dwdx * inverseSqrt(dx_len_sq), dwdy * inverseSqrt(dy_len_sq));
     let len_sq = dot(quad_cross, quad_cross);
-    if (len_sq <= 1e-10) {
+    if (len_sq <= 1e-6) {
         return 0.0;
     }
     let quad_n = quad_cross * inverseSqrt(len_sq);
@@ -152,13 +161,15 @@ fn dba_depth_factor(
     world_pos: vec3<f32>,
 ) -> f32 {
     let is_dba = depth_alpha.y > 0.5;
+    let suppress_universal = depth_alpha.z > 0.5;
     // `alpha_tested` in DaoVfx is only `out.a <= 0.0` (ALPHAREF 0 on `VFXBlendVolTex.sta` / `_DBA`),
     // never an opaque cutout, while non-blended / depth-writing pipelines disable universal soft
-    // particles via `DISABLE_UNIVERSAL_SOFT_PARTICLES` in `effects.rs`.
+    // particles via `DISABLE_UNIVERSAL_SOFT_PARTICLES` in `effects.rs`, and ground-draped splats
+    // plus world-flat horizontal (`facing 2`) emitters set `depth_alpha.z = 1.0`.
     @if(DISABLE_UNIVERSAL_SOFT_PARTICLES)
     let use_universal = false;
     @else
-    let use_universal = !is_dba;
+    let use_universal = !is_dba && !suppress_universal;
 
     if (!is_dba && !use_universal) {
         return 1.0;

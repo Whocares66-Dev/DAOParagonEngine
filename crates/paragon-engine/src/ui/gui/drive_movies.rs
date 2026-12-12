@@ -538,7 +538,7 @@ fn drive_movies(
                 movie.size = view;
                 movie.scale = ui_scale_factor;
                 movie.last_hit = None;
-                gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+                update_movie_layouts(&movie.name, gui, &tree);
             }
             let just_started = !movie.started;
             if just_started {
@@ -560,7 +560,7 @@ fn drive_movies(
                     );
                 }
                 gui.invoke("_root", "StartSceneFromGame", &[]);
-                gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+                update_movie_layouts(&movie.name, gui, &tree);
                 // Load any mod child SWFs configured via `ModScaleform::load_into` into `_root.<clip_name>`.
                 if let Some(sf) = &scaleform {
                     for (idx, child) in sf.child_loads_for(&movie.name).into_iter().enumerate() {
@@ -922,6 +922,18 @@ mod mouse {
                 }
             }
         }
+    }
+}
+
+fn update_movie_layouts(movie_name: &str, gui: &mut paragon_gui::player::Gui, tree: &SharedTree) {
+    gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+    // `portraits.gfx` attaches `Behaviour.AlignedLayout` to `SelectAllToggle_mc` and
+    // `HoldPositionToggle_mc` with their authored 4-portrait `VOffset` (397), whereas
+    // `Portraits.UpdateVisibleMemberCount` only sets their `_y` directly. Re-run it after
+    // `UpdateAllLayouts` so resizes, UI-scale changes, and restarts keep the party toggle
+    // buttons tucked right under the last visible portrait.
+    if movie_name == "portraits" && !tree.lock().members.is_empty() {
+        gui.invoke("Portraits.cm_mcPortraits", "UpdateVisibleMemberCount", &[]);
     }
 }
 
