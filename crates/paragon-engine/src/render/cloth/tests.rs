@@ -936,7 +936,7 @@ fn shape_held_vertices_pins_horizontal_streamer_only_at_pole_capsule() {
     let nodes = vec![
         Node {
             name: "GOB".into(),
-            kind: "node".into(),
+            kind: paragon_assets::NodeKind::Node,
             parent: None,
             translation: [0.0, 0.0, 0.0],
             rotation: [0.0, 0.0, 0.0, 1.0],
@@ -948,7 +948,7 @@ fn shape_held_vertices_pins_horizontal_streamer_only_at_pole_capsule() {
         },
         Node {
             name: "Plane04".into(),
-            kind: "nclt".into(),
+            kind: paragon_assets::NodeKind::Cloth,
             parent: Some(0),
             translation: [-2.7, 0.0, 2.6],
             rotation: [0.0, 0.0, 0.0, 1.0],
@@ -1036,7 +1036,7 @@ fn shape_held_vertices_respects_named_shape_attachment() {
 
     let nodes = vec![Node {
         name: "GOB".into(),
-        kind: "nclt".into(),
+        kind: paragon_assets::NodeKind::Cloth,
         parent: None,
         translation: [0.0; 3],
         rotation: [0.0, 0.0, 0.0, 1.0],

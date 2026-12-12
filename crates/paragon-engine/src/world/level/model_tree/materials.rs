@@ -287,7 +287,7 @@ mod tint_block_tests {
     fn node(name: &str) -> paragon_assets::Node {
         paragon_assets::Node {
             name: name.to_owned(),
-            kind: String::new(),
+            kind: paragon_assets::NodeKind::Node,
             parent: None,
             translation: [0.0; 3],
             rotation: [0.0, 0.0, 0.0, 1.0],

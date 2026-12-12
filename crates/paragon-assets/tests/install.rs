@@ -141,13 +141,21 @@ fn a_swords_weapon_trail() {
     // A longsword's wtrl node, Cylinder04 (DAOLib #236): its streak's material, 0.925 m long, kept 0.5 s.
     let model = Model::parse(&index.read("w_lsw_ls01a_0.mmh").expect("mmh")).expect("parse mmh");
     let nodes = model.nodes();
-    let node = nodes.iter().find(|n| n.kind == "wtrl").expect("a wtrl node");
+    let node = nodes
+        .iter()
+        .find(|n| n.kind == paragon_assets::NodeKind::WeaponTrail)
+        .expect("a wtrl node");
     assert_eq!(node.name, "Cylinder04");
     let trail = node.trail.as_ref().expect("its trail");
     assert_eq!(trail.material, "weapontrail_streaks");
     assert!((trail.segment_length - 0.925).abs() < 1e-4, "{}", trail.segment_length);
     assert!((trail.duration - 0.5).abs() < 1e-4, "{}", trail.duration);
-    assert!(nodes.iter().filter(|n| n.kind != "wtrl").all(|n| n.trail.is_none()));
+    assert!(
+        nodes
+            .iter()
+            .filter(|n| n.kind != paragon_assets::NodeKind::WeaponTrail)
+            .all(|n| n.trail.is_none())
+    );
 }
 
 #[test]
@@ -162,7 +170,7 @@ fn a_banners_cloth_and_a_levels_cloth_wind() {
     let at = model
         .nodes()
         .iter()
-        .position(|n| n.kind == "nclt")
+        .position(|n| n.kind == paragon_assets::NodeKind::Cloth)
         .expect("an nclt node");
     let cloth = model.cloth(at).expect("its cloth");
     assert_eq!(cloth.positions.len(), 16);
@@ -172,7 +180,7 @@ fn a_banners_cloth_and_a_levels_cloth_wind() {
     assert_eq!(cloth.attachments.len(), 1);
     assert_eq!(cloth.attachments[0].kind, 1);
     assert!(cloth.flags & paragon_assets::Cloth::GRAVITY != 0 && cloth.flags & paragon_assets::Cloth::BENDING != 0);
-    assert!(model.cloth(0).is_none() || model.nodes()[0].kind == "nclt");
+    assert!(model.cloth(0).is_none() || model.nodes()[0].kind == paragon_assets::NodeKind::Cloth);
 
     // Redcliffe's wind (lak200d_13380.wnd, render-49): response 10, limit 7, strength 0, gusts of 2 for 0.1 to 0.2 s
     // every 0.1 to 0.2 s.

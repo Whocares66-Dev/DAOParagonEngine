@@ -118,8 +118,8 @@ fn the_tree_reads_with_transforms_bones_and_meshes() {
         panic!("two nodes")
     };
     assert_eq!(
-        (root.name.as_str(), root.kind.as_str(), root.parent),
-        ("root", "node", None)
+        (root.name.as_str(), root.kind, root.parent),
+        ("root", NodeKind::Node, None)
     );
     assert_eq!(root.children, vec![1]);
     assert_eq!(
@@ -129,7 +129,7 @@ fn the_tree_reads_with_transforms_bones_and_meshes() {
     assert_eq!((root.bone, root.sound_material), (Some(1), Some(7)));
     assert_eq!(root.exports[0].name, "root_rotation");
     assert_eq!(root.exports[0].controller_type, 8);
-    assert_eq!((body.kind.as_str(), body.parent, body.bone), ("mshh", Some(0), None));
+    assert_eq!((body.kind, body.parent, body.bone), (NodeKind::Mesh, Some(0), None));
     assert_eq!(
         (body.translation, body.rotation, body.scale),
         ([0.0; 3], [0.0, 0.0, 0.0, 1.0], None)
@@ -401,4 +401,27 @@ fn a_child_that_is_no_mesh_group_is_no_mesh_at_rest() {
     g.generic_refs(root, CHILDREN, &[cloth]);
     let h = read(&g.bytes()).unwrap();
     assert_eq!(h.nodes[0].cloth.as_ref().map(|c| c.rest.is_none()), Some(true));
+}
+
+#[test]
+fn node_kind_round_trips_known_and_unknown_labels() {
+    let known = [
+        ("node", NodeKind::Node),
+        ("mshh", NodeKind::Mesh),
+        ("nplt", NodeKind::Light),
+        ("nemt", NodeKind::Emitter),
+        ("nemg", NodeKind::EmitterGroup),
+        ("emtg", NodeKind::EmitterTarget),
+        ("crst", NodeKind::Crust),
+        ("nclt", NodeKind::Cloth),
+        ("wtrl", NodeKind::WeaponTrail),
+        ("usrp", NodeKind::UsePoint),
+    ];
+    for (label, kind) in known {
+        assert_eq!(NodeKind::from_label(label), kind);
+        assert_eq!(kind.as_str(), label);
+    }
+    let other = NodeKind::from_label("colh");
+    assert_eq!(other, NodeKind::Other(*b"colh"));
+    assert_eq!(other.as_str(), "colh");
 }

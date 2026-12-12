@@ -122,7 +122,7 @@ pub(super) fn use_points(install: &paragon_assets::Index, appearance: i32) -> Ve
             .iter()
             .map(|node| paragon_core::world::objects::placeables::ModelNode {
                 parent: node.parent,
-                use_point: node.kind == paragon_core::world::objects::placeables::USE_POINT_NODE,
+                use_point: node.kind == paragon_assets::NodeKind::UsePoint,
                 translation: Vec3::from_array(node.translation),
                 rotation: paragon_core::math::Quat::from_array(node.rotation),
                 scale: node.scale,

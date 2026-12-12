@@ -312,7 +312,7 @@ pub(in crate::world::level) fn spawn(
                         entity.insert(crate::camera::cutoff::CutAway);
                     }
                     spawned.push((node_entity, local_or_world));
-                } else if node.kind == "nclt"
+                } else if node.kind == paragon_assets::NodeKind::Cloth
                     && let Some(cloth) = model.source.cloth(index)
                 {
                     let node_entity = spawn_node_entity(commands);

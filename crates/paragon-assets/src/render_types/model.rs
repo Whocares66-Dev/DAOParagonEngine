@@ -45,11 +45,13 @@ impl Cloth {
     pub const DAMPING: u32 = 1 << 8;
 }
 
+pub use fmt_model::NodeKind;
+
 /// A node of a model's tree.
 #[derive(Clone, Debug)]
 pub struct Node {
     pub name: String,
-    pub kind: String,
+    pub kind: NodeKind,
     pub parent: Option<usize>,
     pub translation: [f32; 3],
     pub rotation: [f32; 4],
@@ -133,12 +135,12 @@ impl Model {
 
     /// Whether the hierarchy contains any emitter nodes (`nemt`).
     pub fn has_emitters(&self) -> bool {
-        self.0.nodes.iter().any(|n| n.kind == "nemt")
+        self.0.nodes.iter().any(|n| n.kind == NodeKind::Emitter)
     }
 
     /// Whether the hierarchy contains any point light nodes (`nplt`).
     pub fn has_lights(&self) -> bool {
-        self.0.nodes.iter().any(|n| n.kind == "nplt")
+        self.0.nodes.iter().any(|n| n.kind == NodeKind::Light)
     }
 
     /// Whether the hierarchy carries a remote material overlay (`MMHRemoteMaterialTint`).
@@ -184,7 +186,7 @@ impl Model {
                 });
                 Node {
                     name: n.name.clone(),
-                    kind: n.kind.clone(),
+                    kind: n.kind,
                     parent: n.parent,
                     translation: n.translation,
                     rotation: n.rotation,

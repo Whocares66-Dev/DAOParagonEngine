@@ -477,12 +477,13 @@ mod tests {
     fn node(parent: Option<usize>, at: [f32; 3], chunk: Option<&str>) -> paragon_assets::Node {
         paragon_assets::Node {
             name: String::new(),
-            kind: String::new(),
+            kind: paragon_assets::NodeKind::Node,
             parent,
             translation: at,
             rotation: [0.0, 0.0, 0.0, 1.0],
             scale: 1.0,
             bone: None,
+            crust_hook: None,
             mesh: chunk.map(|c| paragon_assets::MeshRef {
                 chunk: c.to_owned(),
                 material: String::new(),
@@ -491,6 +492,7 @@ mod tests {
                 cut_away: false,
                 use_variation_tint: false,
                 casts_shadow: false,
+                is_vfx_mesh: false,
             }),
             trail: None,
         }

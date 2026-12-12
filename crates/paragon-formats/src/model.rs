@@ -170,13 +170,92 @@ pub struct Cloth {
     pub rest: Option<Chunk>,
 }
 
+/// The GFF4 struct kind of a model hierarchy (`.mmh`) node.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum NodeKind {
+    /// Generic transform / bone node (`"node"`).
+    #[default]
+    Node,
+    /// Mesh node (`"mshh"`).
+    Mesh,
+    /// Point light node (`"nplt"`).
+    Light,
+    /// Particle emitter node (`"nemt"`).
+    Emitter,
+    /// Emitter group node (`"nemg"`).
+    EmitterGroup,
+    /// Emitter target node (`"emtg"`).
+    EmitterTarget,
+    /// Crust hook node (`"crst"`).
+    Crust,
+    /// Cloth simulation node (`"nclt"`).
+    Cloth,
+    /// Weapon trail node (`"wtrl"`).
+    WeaponTrail,
+    /// Placeable use-point node (`"usrp"`).
+    UsePoint,
+    /// Any other 4-byte GFF4 struct tag (e.g. `"bbox"`, `"colh"`, `"nalt"`).
+    Other([u8; 4]),
+}
+
+impl NodeKind {
+    /// Parses a GFF4 struct label into a [`NodeKind`].
+    pub fn from_label(label: &str) -> Self {
+        match label {
+            "node" => Self::Node,
+            "mshh" => Self::Mesh,
+            "nplt" => Self::Light,
+            "nemt" => Self::Emitter,
+            "nemg" => Self::EmitterGroup,
+            "emtg" => Self::EmitterTarget,
+            "crst" => Self::Crust,
+            "nclt" => Self::Cloth,
+            "wtrl" => Self::WeaponTrail,
+            "usrp" => Self::UsePoint,
+            other => {
+                let mut bytes = [0u8; 4];
+                for (dst, &src) in bytes.iter_mut().zip(other.as_bytes()) {
+                    *dst = src;
+                }
+                Self::Other(bytes)
+            }
+        }
+    }
+
+    /// Returns the 4-byte ASCII GFF4 tag for display / diagnostics.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Node => "node",
+            Self::Mesh => "mshh",
+            Self::Light => "nplt",
+            Self::Emitter => "nemt",
+            Self::EmitterGroup => "nemg",
+            Self::EmitterTarget => "emtg",
+            Self::Crust => "crst",
+            Self::Cloth => "nclt",
+            Self::WeaponTrail => "wtrl",
+            Self::UsePoint => "usrp",
+            Self::Other(bytes) => {
+                let len = bytes.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
+                std::str::from_utf8(&bytes[..len]).unwrap_or("")
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for NodeKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// A node of a model's tree.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
     /// MMHName.
     pub name: String,
-    /// Its struct's label: `"node"`, `"mshh"`, `"nplt"` ...
-    pub kind: String,
+    /// Its GFF4 struct kind (`Node`, `Mesh`, `Light`, `Emitter`, `Crust`, `Cloth`, `WeaponTrail`, ...).
+    pub kind: NodeKind,
     /// Its parent's index in [`Hierarchy::nodes`]; none for a top node.
     pub parent: Option<usize>,
     /// Its children's indices, in the file's order.
@@ -207,7 +286,7 @@ impl Default for Node {
     fn default() -> Self {
         Self {
             name: String::new(),
-            kind: String::new(),
+            kind: NodeKind::Node,
             parent: None,
             children: Vec::new(),
             translation: [0.0; 3],

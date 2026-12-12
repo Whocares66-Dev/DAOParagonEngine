@@ -112,5 +112,10 @@ pub(crate) fn resolve_target(effect: &paragon_assets::Effect, emitter: &Emitter)
     let items = &effect.items;
     let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
     let parents: Vec<Option<usize>> = items.iter().map(|i| i.parent).collect();
-    Target::resolve(&names, &parents, |i| items[i].kind == "emtg", &emitter.target_name)
+    Target::resolve(
+        &names,
+        &parents,
+        |i| items[i].kind == paragon_assets::NodeKind::EmitterTarget,
+        &emitter.target_name,
+    )
 }

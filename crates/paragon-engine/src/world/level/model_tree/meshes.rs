@@ -36,7 +36,7 @@ pub(super) fn spawn_meshes(
     let mut drawn = 0;
     let mut key = String::new();
     for (i, (node, &(mesh_entity, mesh_rest))) in nodes.iter().zip(spawned).enumerate() {
-        if node.kind == "nclt"
+        if node.kind == paragon_assets::NodeKind::Cloth
             && let Some(cloth) = model.source.cloth(i)
         {
             let shapes = crate::render::cloth::cloth_shapes_for_node(nodes, i, model.phy_shapes(loader.install, file));

@@ -1,5 +1,7 @@
 use super::cloth::cloth_of;
-use super::{CHILDREN, Export, Hierarchy, MATERIAL_OBJECT, MeshRef, NODE_ID, NODES_DEEP, Node, WeaponTrail, flag};
+use super::{
+    CHILDREN, Export, Hierarchy, MATERIAL_OBJECT, MeshRef, NODE_ID, NODES_DEEP, Node, NodeKind, WeaponTrail, flag,
+};
 use crate::bytes::ReadError;
 use crate::gff4::{self, Type};
 use crate::mesh::{number, word};
@@ -87,24 +89,26 @@ fn mesh_of(s: &gff4::Struct<'_>) -> Option<MeshRef> {
 }
 
 fn node_of(s: &gff4::Struct<'_>, parent: Option<usize>) -> Node {
-    let kind = s.label();
+    let kind = NodeKind::from_label(s.label());
     Node {
         name: s.string(MMH_NAME).unwrap_or_default(),
         parent,
         sound_material: number(s, SOUND_MATERIAL).map(|m| m as u8),
-        crust_hook: number(s, CRUST_HOOK_ID).filter(|_| kind == "crst").map(|h| h as u8),
-        trail: (kind == "wtrl").then(|| WeaponTrail {
+        crust_hook: number(s, CRUST_HOOK_ID)
+            .filter(|_| kind == NodeKind::Crust)
+            .map(|h| h as u8),
+        trail: (kind == NodeKind::WeaponTrail).then(|| WeaponTrail {
             material: s.string(MATERIAL_OBJECT).unwrap_or_default(),
             segment_length: s.f32(TRAIL_SEGMENT_LENGTH).unwrap_or(0.0),
             duration: s.f32(TRAIL_DURATION).unwrap_or(0.0),
             use_variation_tint: flag(s, USE_VARIATION_TINT),
         }),
-        cloth: (kind == "nclt").then(|| cloth_of(s)),
+        cloth: (kind == NodeKind::Cloth).then(|| cloth_of(s)),
         bone: number(s, BONE_INDEX)
             .and_then(|b| i32::try_from(b).ok())
             .and_then(|b| u32::try_from(b).ok()),
         mesh: mesh_of(s),
-        kind: kind.to_owned(),
+        kind,
         ..Node::default()
     }
 }
@@ -112,7 +116,7 @@ fn node_of(s: &gff4::Struct<'_>, parent: Option<usize>) -> Node {
 /// The node kinds whose readers read a `bbox` child (`ReadBoneBlueprint` 0x00595610, `ReadMeshBlueprint` 0x00594D40,
 /// `ReadEmitterTargetBlueprint` 0x00595A90, `ReadCrustBlueprint` 0x00591460, each calling `ReadNodeBoundingBox`); any
 /// other kind's reader passes one over.
-const READS_BOX: [&str; 4] = ["node", "mshh", "emtg", "crst"];
+const READS_BOX: [NodeKind; 4] = [NodeKind::Node, NodeKind::Mesh, NodeKind::EmitterTarget, NodeKind::Crust];
 
 /// A corner a `bbox` gives: its field's four floats, (0, 0, 0, 1) where it has none (`ReadFloatVector4`'s default,
 /// 0x0058D2F0).
@@ -133,12 +137,12 @@ impl Tree {
             return;
         }
         let index = self.nodes.len();
-        self.nodes.push(node_of(s, parent));
+        let node = node_of(s, parent);
+        let reads_box = read_bounds && READS_BOX.contains(&node.kind);
+        self.nodes.push(node);
         if let Some(parent) = parent {
             self.nodes[parent].children.push(index);
         }
-
-        let reads_box = read_bounds && READS_BOX.contains(&s.label());
         let children = s.list(CHILDREN);
         for child in children.iter().flat_map(gff4::List::structs) {
             transform_of(&child, &mut self.nodes[index]);

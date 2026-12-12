@@ -250,7 +250,7 @@ pub(super) fn prepare_model_batch(
                         stage2_work.push(Stage2Work::Material(mao));
                     }
                 }
-            } else if node.kind == "nclt"
+            } else if node.kind == paragon_assets::NodeKind::Cloth
                 && definitions.is_some()
                 && let Some(cloth) = model.source.cloth(index)
             {

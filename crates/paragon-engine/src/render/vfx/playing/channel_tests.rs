@@ -25,7 +25,7 @@ fn effect_with(items: Vec<paragon_assets::EffectItem>) -> VisualEffect {
 #[test]
 fn a_point_lights_colour_and_radius_rest_at_its_models() {
     let light = paragon_assets::EffectItem {
-        kind: "nplt".into(),
+        kind: paragon_assets::NodeKind::Light,
         light: Some(paragon_assets::EffectLight {
             colour: [0.5, 0.25, 1.0, 1.0],
             radius: 6.0,
@@ -96,7 +96,7 @@ fn a_clips_material_colour_colours_its_vfx_mesh() {
     let shared = materials.add(vfx_mesh_material(rest));
     let mut made = asset([None, None, Some(keyed(&[(0, tag::MATERIAL_COLOUR)])), None]);
     made.effect.items = vec![paragon_assets::EffectItem {
-        kind: "mshh".into(),
+        kind: paragon_assets::NodeKind::Mesh,
         ..Default::default()
     }];
     made.meshes = vec![vfx_mesh(shared.clone(), rest)];
@@ -136,7 +136,7 @@ fn a_clips_material_colour_decodes_rgb_in_frame_space_and_preserves_alpha() {
     duration.channels[0].keys = vec![(0.0, first), (0.25, first), (0.5, second), (2.0, second)];
     let mut made = asset([None, None, Some(duration), None]);
     made.effect.items = vec![paragon_assets::EffectItem {
-        kind: "mshh".into(),
+        kind: paragon_assets::NodeKind::Mesh,
         ..Default::default()
     }];
     made.meshes = vec![vfx_mesh(shared.clone(), rest)];

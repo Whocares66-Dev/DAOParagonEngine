@@ -724,7 +724,7 @@ fn an_effect_light_takes_its_blueprints_colour_radius_and_flicker() {
     };
     let lamp = EffectItem {
         name: "lamp".into(),
-        kind: "nplt".into(),
+        kind: paragon_assets::NodeKind::Light,
         light: Some(light),
         ..Default::default()
     };

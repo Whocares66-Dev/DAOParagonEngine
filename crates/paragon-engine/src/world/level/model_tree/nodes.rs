@@ -1,6 +1,7 @@
 use super::{Assembly, SharedNode};
 use crate::world::level::quat;
 use bevy::prelude::*;
+use paragon_assets::NodeKind;
 use paragon_core::animation::character::is_stump;
 
 /// Tolerance for matching local translation and scale across merged parts' structural nodes.
@@ -9,7 +10,7 @@ const STRUCTURAL_EPS: f32 = 1e-4;
 /// Returns `true` when `node` is a pure structural transform `'node'` (no mesh, cloth, crust hook,
 /// weapon trail, or hidden neck stump) eligible for sharing across merged creature parts.
 fn is_structural_node(node: &paragon_assets::Node, has_hook: bool) -> bool {
-    node.kind == "node" && node.mesh.is_none() && node.trail.is_none() && !has_hook && !is_stump(&node.name)
+    node.kind == NodeKind::Node && node.mesh.is_none() && node.trail.is_none() && !has_hook && !is_stump(&node.name)
 }
 
 /// Returns `true` when two local transforms represent the same pose (invariant to quaternion sign).
@@ -34,14 +35,15 @@ fn compute_needed_nodes(nodes: &[paragon_assets::Node], assembly: &Assembly, ske
     for (i, node) in nodes.iter().enumerate() {
         let has_hook = !assembly.lower_lod && node.crust_hook.is_some();
         needed[i] = if assembly.lower_lod {
-            node.mesh.is_some() || node.kind == "nclt" || node.bone.is_some()
+            node.mesh.is_some() || node.kind == NodeKind::Cloth || node.bone.is_some()
         } else if skeleton {
             let k = super::node_key(&node.name, &mut key);
-            !(node.kind == "crst" && !has_hook) && !matches!(k, "eye_leftlookat" | "eye_rightlookat" | "eyelookbackat")
+            !(node.kind == NodeKind::Crust && !has_hook)
+                && !matches!(k, "eye_leftlookat" | "eye_rightlookat" | "eyelookbackat")
         } else {
             let k = super::node_key(&node.name, &mut key);
             node.mesh.is_some()
-                || node.kind == "nclt"
+                || node.kind == NodeKind::Cloth
                 || node.bone.is_some()
                 || node.trail.is_some()
                 || has_hook
@@ -149,10 +151,10 @@ pub(super) fn spawn_nodes(
         } else {
             Visibility::default()
         };
-        // Attach animation target components to skeleton/placeable rig and mesh nodes (`kind == "node"` including
-        // `GOB`/`GOD` for `god_rotation`, and `mshh` mesh nodes such as door leaves and chest lids driven by
-        // placeable state clips), skipping only `crst` crust hooks and `nclt` cloth nodes.
-        let animatable = skeleton && !matches!(node.kind.as_str(), "crst" | "nclt");
+        // Attach animation target components to skeleton/placeable rig and mesh nodes (`NodeKind::Node` including
+        // `GOB`/`GOD` for `god_rotation`, and `NodeKind::Mesh` such as door leaves and chest lids driven by
+        // placeable state clips), skipping only crust hooks and cloth nodes.
+        let animatable = skeleton && !matches!(node.kind, NodeKind::Crust | NodeKind::Cloth);
         let animated = animatable.then_some(animated_by).flatten().map(|player| {
             (
                 crate::creature::anim::target_of(key),
@@ -184,7 +186,7 @@ pub(super) fn spawn_nodes(
         }
         if skeleton {
             if assembly.root.is_none()
-                && node.kind == "node"
+                && node.kind == NodeKind::Node
                 && node
                     .name
                     .eq_ignore_ascii_case(paragon_core::rendering::scene_object::ROOT_BONE)
@@ -210,7 +212,7 @@ mod tests {
     fn structural_node(name: &str, parent: Option<usize>, translation: [f32; 3], bone: Option<u32>) -> Node {
         Node {
             name: name.to_owned(),
-            kind: "node".to_owned(),
+            kind: NodeKind::Node,
             parent,
             translation,
             rotation: [0.0, 0.0, 0.0, 1.0],
@@ -225,7 +227,7 @@ mod tests {
     fn mesh_node(name: &str, parent: Option<usize>) -> Node {
         Node {
             name: name.to_owned(),
-            kind: "mshh".to_owned(),
+            kind: NodeKind::Mesh,
             parent,
             translation: [0.0; 3],
             rotation: [0.0, 0.0, 0.0, 1.0],
@@ -325,7 +327,7 @@ mod tests {
             mesh_node("SharedName", Some(0)),
             Node {
                 name: "TrailNode".to_owned(),
-                kind: "node".to_owned(),
+                kind: NodeKind::Node,
                 parent: Some(0),
                 translation: [0.0; 3],
                 rotation: [0.0, 0.0, 0.0, 1.0],
@@ -342,7 +344,7 @@ mod tests {
             },
             Node {
                 name: "ClothNode".to_owned(),
-                kind: "nclt".to_owned(),
+                kind: NodeKind::Cloth,
                 parent: Some(0),
                 translation: [0.0; 3],
                 rotation: [0.0, 0.0, 0.0, 1.0],
@@ -380,7 +382,7 @@ mod tests {
             mesh_node("SharedName", Some(0)),
             Node {
                 name: "TrailNode".to_owned(),
-                kind: "node".to_owned(),
+                kind: NodeKind::Node,
                 parent: Some(0),
                 translation: [0.0; 3],
                 rotation: [0.0, 0.0, 0.0, 1.0],
@@ -397,7 +399,7 @@ mod tests {
             },
             Node {
                 name: "ClothNode".to_owned(),
-                kind: "nclt".to_owned(),
+                kind: NodeKind::Cloth,
                 parent: Some(0),
                 translation: [0.0; 3],
                 rotation: [0.0, 0.0, 0.0, 1.0],
@@ -488,7 +490,7 @@ mod tests {
             mesh_node("BodyM1", Some(0)),
             Node {
                 name: "CrustHook1".to_owned(),
-                kind: "crst".to_owned(),
+                kind: NodeKind::Crust,
                 parent: Some(2),
                 translation: [0.0; 3],
                 rotation: [0.0, 0.0, 0.0, 1.0],
@@ -554,7 +556,7 @@ mod tests {
             structural_node("eye_RightLookat", Some(4), [0.05, 0.0, 0.0], None),
             Node {
                 name: "CrustHook1".to_owned(),
-                kind: "crst".to_owned(),
+                kind: NodeKind::Crust,
                 parent: Some(2),
                 translation: [0.0; 3],
                 rotation: [0.0, 0.0, 0.0, 1.0],
@@ -589,7 +591,7 @@ mod tests {
             structural_node("Prop01", Some(1), [0.1, 0.0, 0.0], None),
             Node {
                 name: "CrustHook2".to_owned(),
-                kind: "crst".to_owned(),
+                kind: NodeKind::Crust,
                 parent: Some(1),
                 translation: [0.0; 3],
                 rotation: [0.0, 0.0, 0.0, 1.0],

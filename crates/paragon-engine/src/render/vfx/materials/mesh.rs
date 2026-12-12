@@ -46,7 +46,7 @@ impl EffectLibrary {
         file: &str,
         tint: Option<Vec4>,
     ) -> Vec<EffectMesh> {
-        if !effect.items.iter().any(|i| i.kind == "mshh") {
+        if !effect.items.iter().any(|i| i.kind == paragon_assets::NodeKind::Mesh) {
             return Vec::new();
         }
         let Ok(bytes) = install.read(file) else {
@@ -66,7 +66,7 @@ impl EffectLibrary {
             let Some(item) = effect
                 .items
                 .iter()
-                .position(|i| i.kind == "mshh" && i.name.eq_ignore_ascii_case(&node.name))
+                .position(|i| i.kind == paragon_assets::NodeKind::Mesh && i.name.eq_ignore_ascii_case(&node.name))
             else {
                 continue;
             };

@@ -166,8 +166,7 @@ pub struct EffectExport {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EffectItem {
     pub name: String,
-    /// "nemt", "nplt", "crst", "node", "nemg", "emtg", "mshh".
-    pub kind: String,
+    pub kind: crate::NodeKind,
     pub parent: Option<usize>,
     pub translation: [f32; 3],
     /// x, y, z, w.

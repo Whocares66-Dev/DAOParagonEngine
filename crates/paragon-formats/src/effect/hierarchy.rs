@@ -201,19 +201,19 @@ fn light_of(node: &gff4::Struct<'_>) -> Light {
     }
 }
 
-fn is_read(kind: &str, child: &str) -> bool {
+fn is_read(kind: model::NodeKind, child: &str) -> bool {
     if matches!(child, "trsl" | "rota" | "scal" | "xprt" | "bbox") {
         return true;
     }
-    kind == "nemt" && matches!(child, "amap" | "spnv" | "emas" | "spla")
+    kind == model::NodeKind::Emitter && matches!(child, "amap" | "spnv" | "emas" | "spla")
 }
 
 fn item_of(node: model::Node, from: &gff4::Struct<'_>) -> Item {
-    let kind = node.kind.as_str();
+    let kind = node.kind;
     let mut item = Item {
-        emitter: (kind == "nemt").then(|| emitter_of(from)),
-        light: (kind == "nplt").then(|| light_of(from)),
-        material: if kind == "nemg" || kind == "mshh" {
+        emitter: (kind == model::NodeKind::Emitter).then(|| emitter_of(from)),
+        light: (kind == model::NodeKind::Light).then(|| light_of(from)),
+        material: if matches!(kind, model::NodeKind::EmitterGroup | model::NodeKind::Mesh) {
             text(from, MATERIAL_OBJECT)
         } else {
             String::new()
@@ -233,7 +233,7 @@ fn item_of(node: model::Node, from: &gff4::Struct<'_>) -> Item {
                 floats_or(&child, BOX_MAX, [0.0; 4]),
             ]);
         }
-        if !is_read(&item.node.kind, child.label()) {
+        if !is_read(item.node.kind, child.label()) {
             item.parts.push(part_of(&child, 0));
         }
     }
