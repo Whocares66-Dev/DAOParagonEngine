@@ -222,25 +222,57 @@ pub(super) fn create_movie_view(made: bool, failed: bool, manager_on: bool) -> M
     }
 }
 
-/// The movies played converted ahead, in priority order, on a thread of their own while the first area loads, so that
-/// the start menu, loading covers, and early screens find them already converted.
-pub(super) fn convert_ahead(cache: MovieCache, index: Arc<paragon_assets::Index>, mut movies: Vec<String>) {
-    const PRIORITY: [&str; 4] = ["startmenu2", "load_town", "load_light", "saveload"];
+/// The movies played converted ahead, in priority order, across a bounded worker pool while the first area
+/// loads (or after a campaign switch), so the start menu, loading covers, and early HUD/screens find them
+/// already converted without blocking the main thread or starving level loading.
+pub(crate) fn convert_ahead(cache: MovieCache, index: Arc<paragon_assets::Index>, mut movies: Vec<String>) {
+    const PRIORITY: [&str; 11] = [
+        "startmenu2",
+        "load_town",
+        "load_light",
+        "saveload",
+        "chargen",
+        "partypicker",
+        "quickbar",
+        "portraits",
+        "minimap",
+        "notifications",
+        "conversation",
+    ];
     movies.sort_by_key(|name| PRIORITY.iter().position(|p| *p == name).unwrap_or(PRIORITY.len()));
-    let spawned = std::thread::Builder::new()
-        .name("gui movies converted ahead".into())
-        .spawn(move || {
-            for movie in movies {
-                let _ = paragon_assets::profile::on_pool(|| cache.converted(&index, &format!("{movie}.gfx")));
+    if movies.is_empty() {
+        return;
+    }
+    let queue = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(movies)));
+    let workers = std::thread::available_parallelism()
+        .map_or(2, std::num::NonZero::get)
+        .clamp(1, 4);
+    for worker in 0..workers {
+        let cache = cache.clone();
+        let index = index.clone();
+        let queue = queue.clone();
+        let spawned = std::thread::Builder::new()
+            .name(format!("gui movies converted ahead {worker}"))
+            .spawn(move || {
+                loop {
+                    let next = queue.lock().ok().and_then(|mut q| q.pop_front());
+                    let Some(movie) = next else {
+                        break;
+                    };
+                    let _ = paragon_assets::profile::on_pool(|| cache.converted(&index, &format!("{movie}.gfx")));
+                }
+            });
+        if let Err(e) = spawned {
+            if worker == 0 {
+                warn!("gui: the movies are converted as they open: {e}");
             }
-        });
-    if let Err(e) = spawned {
-        warn!("gui: the movies are converted as they open: {e}");
+            break;
+        }
     }
 }
 
 #[derive(Resource)]
-pub(crate) struct MovieNames(pub(super) Vec<String>);
+pub(crate) struct MovieNames(pub(crate) Vec<String>);
 
 /// A movie's picture: a texture of the window's size with no bytes of its own, which wgpu clears to zero (transparent
 /// black) before its first use; the movie's frames are copied into it on the GPU. One filled on the CPU was 8 MB a
@@ -356,8 +388,8 @@ pub(super) const HUD: [&str; 15] = [
 /// figure's window is the movie's picture `paperdoll`, given the figure's render target, gui::paperdoll.rs), so it is
 /// hidden. These are also the movies whose picture `paperdoll` is that target.
 pub(super) const PAPERDOLL_ART: [(&str, &str); 2] = [
-    ("inventory", "_root.instance29"),
-    ("characterrecord", "_root.instance37"),
+    ("inventory", "_root.instance29._visible"),
+    ("characterrecord", "_root.instance37._visible"),
 ];
 
 /// The players, on the main thread (Ruffle's is not Send).
@@ -524,10 +556,7 @@ pub(super) fn sync_mod_movies(
                 .is_some_and(|prev| prev.swf != spec.swf || prev.scale_mode != spec.scale_mode);
             if swf_changed {
                 existing.gui = None;
-                existing.started = false;
-                existing.finished = false;
-                existing.drawn = false;
-                existing.last_hit = None;
+                existing.reset_session_state(true);
             }
             // Always refresh metadata (`is_hud`, `hide_in_screenshots`, etc.) even when SWF bytes are identical.
             existing.mod_movie = Some(spec);
@@ -717,8 +746,10 @@ mod playback {
             // spells' scene comes up over it, a screen shown alone again) finds its record finished and starts it again
             // (`GuiMovie::Rewind` 0x00518E00: a record not shown has `StartSceneFromGame` called); one that stays
             // closed is dropped below.
-            if closed.iter().any(|screen| screen.movie() == movie.name) && movie.started && !movie.finished {
-                stop_movie(movie, at);
+            if closed.iter().any(|screen| screen.movie() == movie.name) {
+                if movie.started && !movie.finished {
+                    stop_movie(movie, at);
+                }
                 if tree.lock().screen_open(&movie.name) {
                     movie.reset_session_state(false);
                 }
@@ -804,7 +835,7 @@ mod playback {
 
         /// Resets per-session movie flags on both full close (`removed = true`) and same-frame close+reopen
         /// (`removed = false`, where the player stays alive and rewinds to `StartSceneFromGame`).
-        fn reset_session_state(&mut self, removed: bool) {
+        pub(super) fn reset_session_state(&mut self, removed: bool) {
             self.finished = false;
             self.started = false;
             self.elapsed = 0.0;
@@ -815,6 +846,8 @@ mod playback {
             self.held = [false; 3];
             self.outro_played = false;
             self.last_hit = None;
+            *self.time_scale.lock().unwrap() = paragon_core::gui::system::GUI_MOVIE_TIME_SCALE;
+            self.advances.lock().unwrap().clear();
             if removed {
                 self.picture_bound = false;
                 self.drawn = false;

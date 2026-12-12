@@ -132,6 +132,8 @@ pub struct Gui {
     /// Host-side dirty flag set whenever bridge/input calls mutate the movie outside Ruffle's 30 Hz `run_frame()`,
     /// ensuring `needs_render()` catches every update at 60–144 Hz until `render()` runs.
     dirty: bool,
+    /// Last pointer position passed to [`Self::mouse_move`], avoiding spurious dirtying on identical coords.
+    last_mouse: Option<(f64, f64)>,
 }
 
 impl Drop for Gui {
@@ -289,6 +291,7 @@ impl Gui {
             appeared: HashSet::new(),
             imm: Imm::present(),
             dirty: true,
+            last_mouse: None,
         })
     }
 

@@ -1,9 +1,11 @@
 use super::metadata::prepare;
-use super::{Made, Target, make_new_hero_folder_name, write_slot};
+use super::{Made, PreparedSlotWrite, Target, execute_slot_write, make_new_hero_folder_name, prepare_slot_write};
 use bevy::ecs::world::World;
 use paragon_assets::save::find_save;
 use paragon_core::gui::panels::saves::slot_folder_of;
 use paragon_core::world::World as RulesWorld;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 /// The hero folder name of the running game: set from the save it was loaded from, or by its first own save, as the
 /// `SaveGame`'s wstring at +0x18 is (0x006460E0). A new game has none.
@@ -27,6 +29,47 @@ pub(super) fn loaded_base_bytes(world: &World) -> Option<&[u8]> {
     world
         .get_resource::<crate::save::savegame::LoadedGame>()
         .and_then(|l| l.raw.as_ref().map(|r| r.bytes.as_ref()))
+}
+
+fn loaded_base_bytes_arc(world: &World) -> Option<Arc<[u8]>> {
+    world
+        .get_resource::<crate::save::savegame::LoadedGame>()
+        .and_then(|l| l.raw.as_ref().map(|r| Arc::clone(&r.bytes)))
+}
+
+/// Captured own-save payload ready to serialize and publish atomically on a background I/O thread.
+pub struct PreparedOwnSave {
+    write: PreparedSlotWrite,
+    saves_dir: Option<PathBuf>,
+}
+
+/// Captures world state for an own save on the main thread and returns a [`PreparedOwnSave`] whose
+/// `.das` serialization and disk writes can run off-thread via [`finish_prepared_own_save`].
+pub fn prepare_own_with_screenshot(
+    world: &mut World,
+    file: &str,
+    name: &str,
+    save_kind: i32,
+    screenshot: Option<&[u8]>,
+) -> Result<PreparedOwnSave, String> {
+    let slot = slot_folder_of(file).ok_or_else(|| format!("{file}: not a slot's name"))?;
+    prepare_own_slot_inner(world, Some(&slot), name, save_kind, true, screenshot)
+}
+
+/// Executes the off-thread GFF4 serialization, atomic slot publish, and `last_played` update for a
+/// [`PreparedOwnSave`].
+pub fn finish_prepared_own_save(prepared: PreparedOwnSave) -> Result<Made, String> {
+    let made = execute_slot_write(prepared.write)?;
+    let load_name = format!("own:{}/{}", made.character, made.slot);
+    if let Some(dir) = prepared.saves_dir {
+        let last_played = dir.join("last_played");
+        if let Err(e) = crate::save::capture::save_slots::set_last_played_game(&last_played, &load_name) {
+            bevy::log::warn!("last played: {e}");
+        }
+    } else {
+        crate::save::capture::save_slots::remember_played(&load_name);
+    }
+    Ok(made)
 }
 
 /// The running game's assigned hero folder name, if any: `HeroFolder` once assigned (by saving or hero import),
@@ -83,6 +126,18 @@ fn save_own_slot_inner(
     replace: bool,
     screenshot: Option<&[u8]>,
 ) -> Result<Made, String> {
+    let prepared = prepare_own_slot_inner(world, slot, name, save_kind, replace, screenshot)?;
+    finish_prepared_own_save(prepared)
+}
+
+fn prepare_own_slot_inner(
+    world: &mut World,
+    slot: Option<&str>,
+    name: &str,
+    save_kind: i32,
+    replace: bool,
+    screenshot: Option<&[u8]>,
+) -> Result<PreparedOwnSave, String> {
     world.init_resource::<HeroFolder>();
     let (mut save, _) = crate::save::capture::save_slots::capture_saving(world, save_kind)?;
     let meta = prepare(world, &mut save);
@@ -98,6 +153,7 @@ fn save_own_slot_inner(
     let cosave = crate::mods::cosave::encode_cosave(world);
     let script = RulesWorld::from_ecs(world);
     let deactivating = |id: u32| script.activity(id).is_some_and(|o| o.deactivating);
+    let base_bytes_arc = loaded_base_bytes_arc(world);
     let target = Target {
         characters: Some(&root),
         replace,
@@ -105,17 +161,9 @@ fn save_own_slot_inner(
         objects: Some(script),
         cosave: cosave.as_deref().map(str::as_bytes),
         screenshot,
-        base_bytes: loaded_base_bytes(world),
+        base_bytes: None,
+        base_bytes_arc,
     };
-    let made = write_slot(save, loaded_base(world), slot, name, &deactivating, meta, &target)?;
-    let load_name = format!("own:{}/{}", made.character, made.slot);
-    if let Some(dir) = saves_dir {
-        let last_played = dir.join("last_played");
-        if let Err(e) = crate::save::capture::save_slots::set_last_played_game(&last_played, &load_name) {
-            bevy::log::warn!("last played: {e}");
-        }
-    } else {
-        crate::save::capture::save_slots::remember_played(&load_name);
-    }
-    Ok(made)
+    let write = prepare_slot_write(save, loaded_base(world), slot, name, &deactivating, meta, &target)?;
+    Ok(PreparedOwnSave { write, saves_dir })
 }

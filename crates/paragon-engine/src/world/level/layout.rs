@@ -150,6 +150,7 @@ pub fn spawn_level(
     assets.instances.reset();
     assets.scene_lights.reset();
     let mut loader = assets.scene_loader(&install.0, &definitions.0, &defaults, AreaLook::default());
+    loader.stream_async = true;
     let mut pre = preparsed
         .as_deref_mut()
         .filter(|p| p.level.eq_ignore_ascii_case(&level.0));

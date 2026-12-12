@@ -22,7 +22,7 @@ use crate::ui::gui::frame::{
     copy_frames, extract_layers, finish_layers, interface_over_frame, over_frame, share_device, sync_blank_frame,
 };
 use crate::ui::gui::lend::Lend;
-use crate::ui::gui::movies::{MovieNames, Movies, convert_ahead, spawn_nodes, sync_mod_movies};
+use crate::ui::gui::movies::{Movies, convert_ahead, spawn_nodes, sync_mod_movies};
 use crate::ui::gui::remote_hooks::{GuiInput, release_remote_pointer};
 use crate::ui::gui::scene_host::{
     QuickSaveKey, book_blur, book_scene, chargen_left, explore_select_default, front_end, hud_on_mode_change,
@@ -86,7 +86,7 @@ pub struct GuiCalls(pub Arc<Mutex<Vec<String>>>);
 #[derive(Resource, Default, Clone)]
 struct Messages(Arc<Mutex<Vec<String>>>);
 
-pub(crate) use movies::MovieCache;
+pub(crate) use movies::{MovieCache, MovieNames, convert_ahead as preconvert_movies};
 /// The data tree, shared with the movies' hooks and exposed directly to Bevy mods.
 pub use paragon_plugin::gui::SharedTree;
 
@@ -180,7 +180,6 @@ impl Plugin for GuiPlugin {
                 Update,
                 hud_on_mode_change
                     .in_set(crate::frame::InterfacePhase::Views)
-                    .in_set(crate::frame::InterfaceUpdateSet)
                     .after(crate::conversation::dialogue::DialogueSystems)
                     .before(crate::ui::approval::refresh),
             )
@@ -195,8 +194,7 @@ impl Plugin for GuiPlugin {
                     announce_selection_change,
                 )
                     .chain()
-                    .in_set(crate::frame::InterfacePhase::Views)
-                    .in_set(crate::frame::InterfaceUpdateSet),
+                    .in_set(crate::frame::InterfacePhase::Views),
             )
             .add_systems(
                 Update,
@@ -204,7 +202,6 @@ impl Plugin for GuiPlugin {
                     .pipe(refreshed)
                     .in_set(TreeRefreshSet)
                     .in_set(crate::frame::InterfacePhase::TreeRefresh)
-                    .in_set(crate::frame::InterfaceUpdateSet)
                     .after(super::loadscreen::LoadScreenUpdate),
             )
             .add_systems(
@@ -219,8 +216,7 @@ impl Plugin for GuiPlugin {
                         .after(crate::ui::floaty::FloatyUpdate),
                 )
                     .chain()
-                    .in_set(crate::frame::InterfacePhase::Present)
-                    .in_set(crate::frame::InterfaceUpdateSet),
+                    .in_set(crate::frame::InterfacePhase::Present),
             )
             .init_resource::<TalkAsked>()
             .init_resource::<CharGenState>()
@@ -250,8 +246,7 @@ impl Plugin for GuiPlugin {
                     }),
                 )
                     .chain()
-                    .in_set(crate::frame::InterfacePhase::Views)
-                    .in_set(crate::frame::InterfaceUpdateSet),
+                    .in_set(crate::frame::InterfacePhase::Views),
             )
             // A save or a load needs the whole world; it runs where an area transition does (transition.rs), after the
             // frame. The presentation gate runs strictly after both so any `Last`-schedule world swap or late transition
@@ -313,8 +308,7 @@ impl Plugin for GuiPlugin {
                         .chain(),
                 )
                     .chain()
-                    .in_set(crate::frame::InterfacePhase::Views)
-                    .in_set(crate::frame::InterfaceUpdateSet),
+                    .in_set(crate::frame::InterfacePhase::Views),
             )
             .add_systems(
                 Update,
@@ -335,8 +329,7 @@ impl Plugin for GuiPlugin {
                     crate::ui::map::travel,
                 )
                     .chain()
-                    .in_set(crate::frame::InterfacePhase::PostDrive)
-                    .in_set(crate::frame::InterfaceUpdateSet),
+                    .in_set(crate::frame::InterfacePhase::PostDrive),
             );
         let plays = |movie: &str| self.0.iter().any(|m| m == movie);
         // Where the front end starts: the start menu if it is played, else creation if that is, else the game.

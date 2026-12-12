@@ -26,6 +26,7 @@ mod material_object;
 pub(crate) mod mesh;
 mod model_tree;
 pub(crate) mod module_events;
+pub(crate) mod pending;
 pub(crate) mod pictures;
 mod prepared;
 pub(crate) mod redraw;

@@ -336,12 +336,25 @@ pub(super) struct Loader<'a> {
     pub(super) look: AreaLook,
     pub(super) cache: &'a mut Cache,
     pub(super) pending: Vec<Pending>,
+    pub(super) pending_assets: Option<&'a mut super::pending::PendingAssets>,
+    /// When `true` (bulk level/area/hero spawns under a loading cover), pending pool work is handed to
+    /// [`super::pending::PendingAssets`] for budgeted non-blocking streaming; when `false` (live
+    /// gameplay redresses, portrait sitters, CharGen paperdoll swaps), `Drop` drains synchronously to
+    /// preserve same-frame swap invariants and avoid cross-`despawn_level` handle orphans.
+    pub(super) stream_async: bool,
 }
 
-/// What the pool's work has made is put into the assets when the loader that asked for it is dropped, so that a load
-/// that returns has all its pictures, as when they were read where they were asked for.
+/// Hands pending pool work to the world's non-blocking [`super::pending::PendingAssets`] queue when
+/// bulk async streaming is enabled for this loader, or drains synchronously otherwise.
 impl Drop for Loader<'_> {
     fn drop(&mut self) {
+        if self.stream_async
+            && !self.picture_stats.load_sync()
+            && let Some(queue) = self.pending_assets.as_deref_mut()
+        {
+            queue.push_pictures(self.pending.drain(..));
+            return;
+        }
         self.finish();
     }
 }

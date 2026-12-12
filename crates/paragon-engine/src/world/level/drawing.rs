@@ -38,10 +38,18 @@ pub(super) struct Drawing<'l, 'a, 'w, 's> {
     pub(super) made_clips: Vec<(Handle<AnimationClip>, crate::world::pool::Waiting<AnimationClip>)>,
 }
 
-/// The clips made on the pool put into the assets when the drawing that asked for them ends, so that a load that
-/// returns has them all, as when they were made where they were asked for.
+/// Hands pending pool animation clips to the world's non-blocking [`super::pending::PendingAssets`]
+/// queue when asynchronous streaming is active, or drains synchronously when `load_sync` is enabled
+/// or no queue resource exists.
 impl Drop for Drawing<'_, '_, '_, '_> {
     fn drop(&mut self) {
+        if self.loader.stream_async
+            && !self.loader.picture_stats.load_sync()
+            && let Some(queue) = self.loader.pending_assets.as_deref_mut()
+        {
+            queue.push_clips(std::mem::take(&mut self.made_clips));
+            return;
+        }
         let _phase = paragon_assets::profile::phase("waiting for the pool's clips");
         for (handle, waiting) in std::mem::take(&mut self.made_clips) {
             if let Some(clip) = waiting.wait() {
@@ -222,6 +230,7 @@ pub struct DrawAssets<'w> {
     pub(super) characters: ResMut<'w, Assets<crate::render::material::character::DaoCharacter>>,
     pub(super) images: ResMut<'w, Assets<Image>>,
     pub(super) picture_stats: ResMut<'w, super::pictures::PictureStats>,
+    pub(super) pending_assets: Option<ResMut<'w, super::pending::PendingAssets>>,
     pub(super) area_cache: ResMut<'w, AreaRenderCache>,
     pub(super) hero_morphs: Option<Res<'w, crate::creature::character::HeroMorphs>>,
 }
@@ -298,6 +307,8 @@ impl DrawAssets<'_> {
             look,
             cache: &mut self.area_cache.cache,
             pending: Vec::new(),
+            pending_assets: self.pending_assets.as_deref_mut(),
+            stream_async: false,
         }
     }
 }

@@ -133,15 +133,9 @@ pub(crate) fn register(app: &mut App) {
                     .run_if(|chargen: Res<crate::ui::gui::chargen_messages::CharGenState>| chargen.hero_stats_due),
             )
                 .chain()
-                .in_set(crate::frame::InterfacePhase::Views)
-                .in_set(crate::frame::InterfaceUpdateSet),
+                .in_set(crate::frame::InterfacePhase::Views),
         )
-        .add_systems(
-            Update,
-            script_messages
-                .in_set(crate::frame::InterfacePhase::Views)
-                .in_set(crate::frame::InterfaceUpdateSet),
-        );
+        .add_systems(Update, script_messages.in_set(crate::frame::InterfacePhase::Views));
     if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
         render_app
             .insert_resource(compiling)

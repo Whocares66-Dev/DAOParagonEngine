@@ -436,6 +436,7 @@ pub(super) fn make(
     paper: Query<(Entity, &Paperdoll)>,
     figures: Figures,
     compiling: Res<Compiling>,
+    pending_assets: Option<Res<crate::world::level::pending::PendingAssets>>,
     settings: Option<Res<crate::settings::Settings>>,
 ) {
     // Whether a subject has a figure in the scene (one not drawn yet, or not in the area, has no portrait yet).
@@ -577,9 +578,16 @@ pub(super) fn make(
                     }
                 }
             }
-            // Counted once the figure is dressed: its pipelines compile from then.
-            current.frames += 1;
-            current.quiet = if compiling.waiting() == 0 { current.quiet + 1 } else { 0 };
+            // Counted once the figure is dressed and all pending background assets have arrived.
+            let assets_ready = pending_assets
+                .as_deref()
+                .is_none_or(crate::world::level::pending::PendingAssets::is_empty);
+            if assets_ready {
+                current.frames += 1;
+                current.quiet = if compiling.waiting() == 0 { current.quiet + 1 } else { 0 };
+            } else {
+                current.quiet = 0;
+            }
         }
         let ready = drawn(current.frames, current.quiet);
         if ready && !current.read {
@@ -590,9 +598,12 @@ pub(super) fn make(
             );
             current.read = true;
             let expected_generation = studio.rules_generation;
+            let expected_camera = current.camera;
             commands.spawn(ReadbackOnce::texture(current.image.clone())).observe(
                 move |mut event: On<ReadbackComplete>, mut studio: ResMut<Studio>, mut commands: Commands| {
-                    if studio.rules_generation == expected_generation {
+                    if studio.rules_generation == expected_generation
+                        && studio.current.as_ref().is_some_and(|c| c.camera == expected_camera)
+                    {
                         studio.done = Some(std::mem::take(&mut event.data));
                     }
                     commands.entity(event.entity).try_despawn();

@@ -258,27 +258,36 @@ fn run_world_jobs(world: &mut World, back: bool, job: SaveJob) {
     }
     if let Some(name) = job.load {
         close_screens(world);
-        // `LoadGameFromSlot` (0x005DA500): a save that cannot be read shows the box (strref 0x5B697) and nothing is
-        // loaded; a module that fails to load asks for its own box, if any (`LoadModule` 0x005D95C0, `load_opened`).
-        let loaded = match crate::save::savegame::open(&name) {
-            Ok(loaded) => crate::save::savegame::loading::load_opened(world, loaded),
-            Err(e) => {
-                let talks = world.resource::<Talks>().clone();
-                world
-                    .resource_mut::<paragon_core::gui::Interface>()
-                    .load_game_from_slot_unreadable(|id| talks.string(id));
-                Err(e)
+        let sync = crate::settings::Settings::in_world(world).load_sync;
+        let has_load_screen = world.contains_resource::<crate::ui::loadscreen::LoadScreen>();
+        if !sync && has_load_screen {
+            // Defer `.das` parsing into `ActiveLoad` (`LoadStep::OpenSave`) on `ComputeTaskPool` so the
+            // loading screen opens immediately without stalling the main thread.
+            crate::save::savegame::loading::request_load_by_name(world, name.clone());
+            info!("save screen: queued async load for {name}");
+        } else {
+            // `LoadGameFromSlot` (0x005DA500): a save that cannot be read shows the box (strref 0x5B697) and nothing is
+            // loaded; a module that fails to load asks for its own box, if any (`LoadModule` 0x005D95C0, `load_opened`).
+            let loaded = match crate::save::savegame::open(&name) {
+                Ok(loaded) => crate::save::savegame::loading::load_opened(world, loaded),
+                Err(e) => {
+                    let talks = world.resource::<Talks>().clone();
+                    world
+                        .resource_mut::<paragon_core::gui::Interface>()
+                        .load_game_from_slot_unreadable(|id| talks.string(id));
+                    Err(e)
+                }
+            };
+            match loaded {
+                Ok(area) => {
+                    into_game(world);
+                    // No SetMode(0) here: the handler's call at 0x006D1FDB is behind `TEST AL, AL` / `JZ` (0x006D1FD3) on
+                    // `LoadGameFromSlot`'s answer, and that function answers 0 on every path (`XOR AL, AL` at 0x005DA784,
+                    // its one exit): the proxy's mode and save list are left to the screen's close (`GUISaveLoad::Close`).
+                    info!("loaded {name} at {area}");
+                }
+                Err(e) => error!("save screen: loading {name}: {e}"),
             }
-        };
-        match loaded {
-            Ok(area) => {
-                into_game(world);
-                // No SetMode(0) here: the handler's call at 0x006D1FDB is behind `TEST AL, AL` / `JZ` (0x006D1FD3) on
-                // `LoadGameFromSlot`'s answer, and that function answers 0 on every path (`XOR AL, AL` at 0x005DA784,
-                // its one exit): the proxy's mode and save list are left to the screen's close (`GUISaveLoad::Close`).
-                info!("loaded {name} at {area}");
-            }
-            Err(e) => error!("save screen: loading {name}: {e}"),
         }
     }
 }

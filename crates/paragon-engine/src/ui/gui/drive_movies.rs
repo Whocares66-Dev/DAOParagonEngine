@@ -597,8 +597,8 @@ fn drive_movies(
                 gui.enforce_variable("LoginWidgetContainer_mc._visible", ExternalValue::Bool(false));
             } else if movie.name == "prccontentmanager" {
                 gui.enforce_variable("LoginWidget_mc._visible", ExternalValue::Bool(false));
-            } else if let Some((_, clip)) = PAPERDOLL_ART.iter().find(|(m, _)| *m == movie.name) {
-                gui.enforce_variable(&format!("{clip}._visible"), ExternalValue::Bool(false));
+            } else if let Some((_, path)) = PAPERDOLL_ART.iter().find(|(m, _)| *m == movie.name) {
+                gui.enforce_variable(path, ExternalValue::Bool(false));
             }
             // The data the movie observes, delivered as the engine delivers it.
             tree.lock().resolution = size;

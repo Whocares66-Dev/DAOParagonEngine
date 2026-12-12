@@ -25,6 +25,7 @@ fn runs<M>(app: &mut App, label: impl ScheduleLabel, system: impl IntoSystem<(),
 #[test]
 fn a_figures_look_draws_in_the_modes_update_before_the_interfaces() {
     let mut app = App::new();
+    app.add_plugins(crate::frame::FrameOrderPlugin);
     register(&mut app);
     assert!(runs(&mut app, Update, look), "drawn in Update");
     assert!(!runs(&mut app, First, look), "not drawn in First");

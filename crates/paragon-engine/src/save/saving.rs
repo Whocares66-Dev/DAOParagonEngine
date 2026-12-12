@@ -23,6 +23,7 @@
 
 use crate::scripting::rules;
 use bevy::prelude::*;
+use bevy::tasks::{IoTaskPool, Task, block_on};
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::game_modes::game_mode_loading::LoadingRequest;
 use paragon_core::gui::mode_effects::LoadKind;
@@ -104,13 +105,19 @@ struct Run {
     /// The first frame, the picture's: the scene is shown from the next.
     first: bool,
     waited: f32,
+    /// Background I/O task serializing `.das` and publishing the slot atomically while `savescreen.gfx` animates.
+    writing: Option<Task<Result<crate::save::savewrite::Made, String>>>,
+    /// True once the main-thread prepare command has been queued for this run.
+    write_queued: bool,
 }
 
 pub(crate) fn register(app: &mut App) {
     app.init_resource::<Saving>().add_systems(
         Last,
         (
-            advance_save.in_set(crate::frame::LastPhase::Jobs),
+            advance_save
+                .in_set(crate::frame::LastPhase::Jobs)
+                .before(crate::save::profile::write_at_exit),
             crate::save::profile::write_at_exit,
         ),
     );
@@ -242,10 +249,39 @@ fn advance_save(
     marks: Res<SaveMarks>,
     time: Res<Time<Real>>,
     mut take_params: SaveTakeParams,
+    exits: Option<MessageReader<AppExit>>,
     mut commands: Commands,
 ) {
+    let exiting = exits.is_some_and(|mut r| r.read().next().is_some());
     if saving.run.is_none() {
         take(&mut saving, &controller, &marks, &mut take_params);
+        return;
+    }
+    // Always poll/finalize an already-spawned background save task before checking `marks.writing()`,
+    // and drain synchronously on `AppExit` so an in-flight save is never silently cancelled on quit or
+    // deadlocked if `marks.writing()` clears mid-save.
+    if let Some(run) = saving.run.as_mut()
+        && let Some(task) = run.writing.as_ref()
+    {
+        if !exiting && !task.is_finished() {
+            return;
+        }
+        let mut run = saving.run.take().expect("save run is active");
+        let task = run.writing.take().expect("checked Some above");
+        let result = block_on(task);
+        if marks.writing() || exiting {
+            commands.queue(move |world: &mut World| finish_write(world, &run.file, &run.asked, result));
+        } else {
+            saving.screen.up = false;
+            saving.screen.outro = false;
+        }
+        return;
+    }
+    if !marks.writing() {
+        // Mode left / module unloaded while waiting for key-frame or queued write: clear run so `busy()` never deadlocks.
+        saving.run = None;
+        saving.screen.up = false;
+        saving.screen.outro = false;
         return;
     }
     if Saving::show_screen(&mut saving) {
@@ -255,7 +291,7 @@ fn advance_save(
     if key_frame {
         saving.screen.key_frame = false;
     }
-    if !marks.writing() {
+    if saving.run.as_ref().is_some_and(|run| run.write_queued) {
         return;
     }
     let run = saving.run.as_ref().expect("save run is active");
@@ -264,8 +300,8 @@ fn advance_save(
         saving.run.as_mut().expect("save run is active").waited = waited;
     }
     if waited > KEY_FRAME_WAIT {
-        let run = saving.run.take().expect("save run is active");
-        commands.queue(move |world: &mut World| write_and_finish(world, &run));
+        saving.run.as_mut().expect("save run is active").write_queued = true;
+        commands.queue(start_write);
     }
 }
 
@@ -310,18 +346,51 @@ fn take(saving: &mut ResMut<Saving>, controller: &GameModeController, marks: &Sa
         picture,
         first: true,
         waited: 0.0,
+        writing: None,
+        write_queued: false,
     });
 }
 
-/// The worker's steps 2 to 10: the game written (`SaveGame::Write`), its `.das.met`, its `screen.dds`, and its mod
-/// co-save staged atomically; then step 0xB's profile (`OnlineFeatures::LoadOrCreateProfile` 0x0048A030) on success
-/// alone. On disk failure, profile write is skipped, the failure is propagated to the core save worker and surfaced
-/// to the player, and the Saving screen is dismissed without playing the success outro.
-fn write_and_finish(world: &mut World, run: &Run) {
+/// Captures world state on the main thread and either dispatches `.das` serialization + disk publication
+/// onto [`IoTaskPool`] (so `savescreen.gfx` keeps animating smoothly) or completes synchronously when
+/// `load_sync` is set or no saving movie is active (headless/tests).
+fn start_write(world: &mut World) {
     crate::mods::cosave::ensure_captured(world);
-    match write_das(world, run) {
+    let sync = crate::settings::Settings::in_world(world).load_sync;
+    let async_allowed = !sync && world.resource::<Saving>().screen.movie;
+    let Some(mut run) = world.resource_mut::<Saving>().run.take() else {
+        return;
+    };
+    let prepared = prepare_das(world, &run);
+    match prepared {
+        Ok(prepared) if async_allowed => {
+            let task = IoTaskPool::get_or_init(Default::default)
+                .spawn(async move { crate::save::savewrite::finish_prepared_own_save(prepared) });
+            run.writing = Some(task);
+            world.resource_mut::<Saving>().run = Some(run);
+        }
+        Ok(prepared) => {
+            let result = crate::save::savewrite::finish_prepared_own_save(prepared);
+            finish_write(world, &run.file, &run.asked, result);
+        }
+        Err(err) => {
+            finish_write(world, &run.file, &run.asked, Err(err));
+        }
+    }
+}
+
+/// The worker's steps 2 to 10 completion: writes step 0xB's profile (`OnlineFeatures::LoadOrCreateProfile`
+/// 0x0048A030) on success alone. On disk failure, profile write is skipped, the failure is propagated to the
+/// core save worker and surfaced to the player, and the Saving screen is dismissed without playing the outro.
+fn finish_write(
+    world: &mut World,
+    file: &str,
+    asked: &SaveAsked,
+    result: Result<crate::save::savewrite::Made, String>,
+) {
+    match result {
         Ok(made) => {
-            info!("save: {} ({:?}) to {}", run.file, run.asked, made.das.display());
+            info!("save: {file} ({asked:?}) to {}", made.das.display());
             let profile = crate::save::profile::profile_file_in(world);
             crate::save::profile::write_to(world.resource::<Interface>(), &profile);
             // The private loading worker belongs to core. Finish it at the same boundary as the write.
@@ -332,8 +401,8 @@ fn write_and_finish(world: &mut World, run: &Run) {
             saving.screen.up &= saving.screen.movie;
         }
         Err(err) => {
-            let slot = paragon_core::gui::panels::saves::slot_folder_of(&run.file).unwrap_or_else(|| run.file.clone());
-            error!("save: {} ({slot}): {err}", run.file);
+            let slot = paragon_core::gui::panels::saves::slot_folder_of(file).unwrap_or_else(|| file.to_owned());
+            error!("save: {file} ({slot}): {err}");
             let outcome = SaveOutcome::Failed {
                 slot: slot.clone(),
                 error: err.clone(),
@@ -357,16 +426,15 @@ fn write_and_finish(world: &mut World, run: &Run) {
     }
 }
 
-/// A save of the original's format in Paragon's own folder, with the picture the screens show beside it (`screen.dds`
-/// in the slot's folder, where the engine's is: `SaveLoadProxy::ScreenshotPath` 0x006CB7A0) and any mod co-save
-/// staged atomically inside the save transaction.
-fn write_das(world: &mut World, run: &Run) -> Result<crate::save::savewrite::Made, String> {
+/// Captures a save of the original's format in Paragon's own folder, with its optional `screen.dds` thumbnail
+/// and mod co-save ready for off-thread serialization and atomic publication.
+fn prepare_das(world: &mut World, run: &Run) -> Result<crate::save::savewrite::PreparedOwnSave, String> {
     let asked = &run.asked;
     #[cfg(feature = "gui")]
     let picture = run.picture.as_ref().and_then(|picture| picture.lock().unwrap().take());
     #[cfg(not(feature = "gui"))]
     let picture: Option<Vec<u8>> = None;
-    crate::save::savewrite::save_own_with_screenshot(
+    crate::save::savewrite::prepare_own_with_screenshot(
         world,
         &run.file,
         asked.description.trim(),
@@ -572,11 +640,17 @@ mod tests {
         last.run(&mut world);
         assert!(world.resource::<Saving>().screen.up);
 
-        // Frame 3: exceed KEY_FRAME_WAIT so write_and_finish() executes and fails on disk.
+        // Frame 3+: exceed KEY_FRAME_WAIT so the background save task starts, fails on disk, and finishes.
         world
             .resource_mut::<Time<Real>>()
             .advance_by(std::time::Duration::from_secs_f32(KEY_FRAME_WAIT + 0.1));
-        last.run(&mut world);
+        for _ in 0..200 {
+            last.run(&mut world);
+            if !world.resource::<Saving>().busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
 
         assert!(
             !dir.join("Profile.json").exists(),

@@ -125,8 +125,7 @@ impl Plugin for LoadScreenPlugin {
                 Update,
                 (run.in_set(LoadScreenUpdate), show_backdrop)
                     .chain()
-                    .in_set(crate::frame::InterfacePhase::LoadScreen)
-                    .in_set(crate::frame::InterfaceUpdateSet),
+                    .in_set(crate::frame::InterfacePhase::LoadScreen),
             );
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render
@@ -204,11 +203,12 @@ fn show_backdrop(screen: Res<LoadScreen>, mut backdrop: Query<&mut Visibility, W
     }
 }
 
-/// Cached valid loading tips read once from `loadhints` (m2da table 206) so saves and area transitions
-/// without an explicit script `SetLoadHint` display real Dragon Age tips instead of blank text.
+/// Cached spoiler-free gameplay tips read once per campaign from `deathhints` (m2da table 205, falling back
+/// to `loadhints` table 206) so saves and area transitions without an explicit script `SetLoadHint` display
+/// real Dragon Age tips instead of blank text or late-game story spoilers.
 #[derive(Default)]
 struct DefaultHints {
-    loaded: bool,
+    loaded_campaign: Option<String>,
     hints: Vec<String>,
     next_index: usize,
 }
@@ -218,29 +218,38 @@ impl DefaultHints {
         &mut self,
         install: Option<&crate::world::level::Install>,
         talks: Option<&crate::conversation::dialogue::talks::Talks>,
+        campaign: Option<&str>,
     ) -> Option<String> {
-        if !self.loaded {
+        let campaign_key = campaign.unwrap_or("Single Player");
+        if self.loaded_campaign.as_deref() != Some(campaign_key) {
             let (Some(install), Some(talks)) = (install, talks) else {
                 return None;
             };
-            self.loaded = true;
+            self.loaded_campaign = Some(campaign_key.to_owned());
+            self.hints.clear();
             let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-            let table = paragon_core::tables::loadhints::ID;
-            let count = paragon_core::world::game::Data::m2da_rows(&data, table, "").unwrap_or(0);
-            for idx in 0..count {
-                let Some(row) = paragon_core::world::game::Data::m2da_row_id(&data, table, idx, "") else {
-                    continue;
-                };
-                // Rows 0–1 of `loadhints` are BioWare's debug placeholders ("You are entering the default room of DA.").
-                if row <= 1 {
-                    continue;
+            for (table, min_row) in [
+                (paragon_core::tables::deathhints::ID, 0),
+                (paragon_core::tables::loadhints::ID, 2),
+            ] {
+                let count = paragon_core::world::game::Data::m2da_rows(&data, table, "").unwrap_or(0);
+                for idx in 0..count {
+                    let Some(row) = paragon_core::world::game::Data::m2da_row_id(&data, table, idx, "") else {
+                        continue;
+                    };
+                    if row < min_row {
+                        continue;
+                    }
+                    if let Some(strref) = paragon_core::gui::script_commands::set_load_hint(&data, table, row)
+                        && let Some(text) = talks.string(strref)
+                        && !text.trim().is_empty()
+                        && !text.contains('?')
+                    {
+                        self.hints.push(text);
+                    }
                 }
-                if let Some(strref) = paragon_core::gui::script_commands::set_load_hint(&data, table, row)
-                    && let Some(text) = talks.string(strref)
-                    && !text.trim().is_empty()
-                    && !text.contains('?')
-                {
-                    self.hints.push(text);
+                if !self.hints.is_empty() {
+                    break;
                 }
             }
             if !self.hints.is_empty() {
@@ -263,13 +272,14 @@ impl DefaultHints {
 /// `UseWorldMapAsScreen`: CALLs 0x006C647A, 0x006C64AC and 0x006C64CF.
 fn run(
     mut screen: ResMut<LoadScreen>,
-    (install, talks, mut default_hints): (
+    (install, talks, active_campaign, mut default_hints): (
         Option<Res<crate::world::level::Install>>,
         Option<Res<crate::conversation::dialogue::talks::Talks>>,
+        Option<Res<crate::save::savegame::loading::ActiveCampaign>>,
         Local<DefaultHints>,
     ),
     module: Option<Res<ModuleLoaded>>,
-    compiling: Res<Compiling>,
+    (compiling, pending_assets): (Res<Compiling>, Option<Res<crate::world::level::pending::PendingAssets>>),
     roots: Query<(), With<LevelRoot>>,
     meshes: Query<(), With<Mesh3d>>,
     mut last_mode: Local<GameMode>,
@@ -334,7 +344,13 @@ fn run(
         }
         let screen = &mut *screen;
         if screen.kind == Kind::Town {
-            if !script_hint_set && let Some(tip) = default_hints.pick(install.as_deref(), talks.as_deref()) {
+            if !script_hint_set
+                && let Some(tip) = default_hints.pick(
+                    install.as_deref(),
+                    talks.as_deref(),
+                    active_campaign.as_deref().map(|c| c.0.as_str()),
+                )
+            {
                 screen.hint = tip;
             }
             if screen.hint.contains('?') {
@@ -348,11 +364,14 @@ fn run(
         info!("load screen: {:?} up (hint {:?})", screen.kind, screen.text);
     }
     if screen.up {
+        let assets_ready = pending_assets
+            .as_deref()
+            .is_none_or(crate::world::level::pending::PendingAssets::is_empty);
         advance_outro(
             &mut screen,
             loading,
             &compiling,
-            !roots.is_empty() && !meshes.is_empty(),
+            assets_ready && !roots.is_empty() && !meshes.is_empty(),
         );
     }
     let held = screen.up && screen.kind == Kind::WorldMap && screen.world_map;
@@ -500,5 +519,58 @@ mod tests {
                 .load(std::sync::atomic::Ordering::Relaxed),
             0
         );
+    }
+
+    #[test]
+    fn load_screen_waits_for_pending_assets_before_outro() {
+        use super::{LoadScreenPlugin, ModuleLoaded};
+        use crate::world::level::pending::PendingAssets;
+        use bevy::prelude::*;
+        use paragon_core::game_modes::game_mode_controller::GameModeController;
+        use paragon_core::gui::{GameMode, Interface};
+        use paragon_core::save::marks::SaveMarks;
+        use paragon_core::world::state::object_table::Objects;
+        use paragon_core::world::worldmap::WorldMap;
+
+        let mut app = App::new();
+        app.add_plugins(LoadScreenPlugin)
+            .init_resource::<ModuleLoaded>()
+            .init_resource::<Objects>()
+            .init_resource::<GameModeController>()
+            .init_resource::<Interface>()
+            .init_resource::<SaveMarks>()
+            .init_resource::<WorldMap>()
+            .init_resource::<PendingAssets>();
+        app.world_mut()
+            .spawn((crate::world::level::LevelRoot, Mesh3d::default()));
+
+        // Enter GameMode::Loading -> LoadScreen goes up.
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Loading);
+        app.update();
+        assert!(app.world().resource::<LoadScreen>().up);
+
+        // Queue a pending background image and leave GameMode::Loading.
+        app.world_mut().resource_mut::<PendingAssets>().push_test_pending();
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Explore);
+
+        // Even after CALM_FRAMES updates, LoadScreen must remain up while PendingAssets is non-empty.
+        for _ in 0..(super::CALM_FRAMES + 2) {
+            app.update();
+        }
+        assert!(
+            app.world().resource::<LoadScreen>().up,
+            "load screen must wait until PendingAssets finishes draining"
+        );
+
+        // Once PendingAssets drains, CALM_FRAMES brings LoadScreen down cleanly.
+        app.world_mut().resource_mut::<PendingAssets>().advance_generation();
+        for _ in 0..super::CALM_FRAMES {
+            app.update();
+        }
+        assert!(!app.world().resource::<LoadScreen>().up);
     }
 }

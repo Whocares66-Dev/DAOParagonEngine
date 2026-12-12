@@ -14,10 +14,15 @@ impl Gui {
         if !self.input.admit(EventKind::Mouse, 0) {
             return;
         }
-        {
+        let moved = self.last_mouse != Some((x, y));
+        self.last_mouse = Some((x, y));
+        let event_dirty = {
             let mut player = self.player.lock().unwrap();
             player.set_mouse_in_stage(true);
-            player.handle_event(PlayerEvent::MouseMove { x, y });
+            player.handle_event(PlayerEvent::MouseMove { x, y })
+        };
+        if moved || event_dirty {
+            self.dirty = true;
         }
         self.sync_mouse_cursor();
     }

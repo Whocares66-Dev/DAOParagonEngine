@@ -219,10 +219,14 @@ impl Gui {
 
     /// Enforces a host-owned property value on a Flash clip without caching state in Rust:
     /// reads the live value first (read-only, does not dirty rendering) and only writes (and dirties)
-    /// when Flash differs or recreated/reset the clip. Returns whether the clip now holds `value`.
+    /// when the clip exists and Flash differs or recreated/reset it. Returns whether the clip now holds `value`.
     pub fn enforce_variable(&mut self, path: &str, value: Value) -> bool {
-        if self.get_variable(path) == value {
+        let current = self.get_variable(path);
+        if current == value {
             return true;
+        }
+        if matches!(current, Value::Undefined) {
+            return false;
         }
         self.set_variable_typed(path, value, SetType::Normal)
     }

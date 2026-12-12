@@ -38,6 +38,7 @@ pub(crate) struct PreparedAreaLoad {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LoadStage {
     WaitForScreen,
+    OpenSave,
     BackgroundPrep,
     NewGameModuleAndPlayer,
     NewGameAreaListAndFinish,
@@ -64,6 +65,9 @@ pub(super) enum LoadJob {
 pub(super) enum LoadStep {
     WaitForScreen {
         rendered_frames: u8,
+    },
+    OpenSave {
+        task: Task<Result<LoadedGame, String>>,
     },
     BackgroundPrep {
         task: Task<Result<PreparedAreaLoad, String>>,
@@ -93,6 +97,7 @@ impl ActiveLoad {
     pub(crate) fn stage(&self) -> LoadStage {
         match &self.step {
             LoadStep::WaitForScreen { .. } => LoadStage::WaitForScreen,
+            LoadStep::OpenSave { .. } => LoadStage::OpenSave,
             LoadStep::BackgroundPrep { .. } => LoadStage::BackgroundPrep,
             LoadStep::NewGameModuleAndPlayer => LoadStage::NewGameModuleAndPlayer,
             LoadStep::NewGameAreaListAndFinish => LoadStage::NewGameAreaListAndFinish,
@@ -273,7 +278,7 @@ pub(super) fn accept_arrival(
     None
 }
 
-fn finish_load(interface: &mut Interface, kind: i32) {
+pub(super) fn finish_load(interface: &mut Interface, kind: i32) {
     interface.loading_kind = kind;
     interface.loading.active = false;
     interface.loading.interruptible = false;

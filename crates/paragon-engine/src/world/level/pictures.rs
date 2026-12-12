@@ -226,6 +226,10 @@ impl PictureStats {
     pub(crate) fn clear_cache(&mut self) {
         self.cache.clear();
     }
+
+    pub(super) fn load_sync(&self) -> bool {
+        self.load_sync
+    }
 }
 
 /// What a figure's face is baked from: the files of its textures.
@@ -292,6 +296,23 @@ impl Work {
         match self {
             Self::Pool(task) => task.wait().unwrap_or_else(|| Err("its work failed".into())),
             Self::Done(made) => made,
+        }
+    }
+
+    /// Non-blocking poll: returns `Some(result)` when finished, `None` while still running on the pool.
+    pub(super) fn try_take(&mut self) -> Option<Result<Vec<Image>, String>> {
+        match self {
+            Self::Pool(task) => match task.try_take() {
+                crate::world::pool::Poll::Ready(result) => Some(result),
+                crate::world::pool::Poll::Disconnected => Some(Err("its work failed".into())),
+                crate::world::pool::Poll::Pending => None,
+            },
+            Self::Done(_) => {
+                let Self::Done(result) = std::mem::replace(self, Self::Done(Err(String::new()))) else {
+                    unreachable!()
+                };
+                Some(result)
+            }
         }
     }
 }
@@ -501,21 +522,42 @@ impl Loader<'_> {
             self.cache.cubes.insert(file, Some(hit.clone()));
             return hit;
         }
-        let made = self
-            .install
-            .read(&file)
-            .and_then(|b| paragon_assets::Cube::decode(&b))
-            .map(|cube| {
-                let img = convert::cube_image(&cube, true);
-                let bytes = image_bytes(&img);
-                let handle = self.images.add(img);
-                self.picture_stats.insert_cached(cache_key, handle.clone(), bytes);
-                handle
-            })
-            .map_err(|e| self.cache.missing.push(format!("{file}: {e}")))
-            .ok();
-        self.cache.cubes.insert(file, made.clone());
-        made.unwrap_or_else(|| self.defaults.black_cube.clone())
+        if !self.install.has(&file) {
+            self.cache.missing.push(format!("{file}: no resource {file}"));
+            self.cache.cubes.insert(file, None);
+            return self.defaults.black_cube.clone();
+        }
+        let file_for_pool = file.clone();
+        let handle = self.later(Some(cache_key), move |install| {
+            let decoded = install
+                .read(&file_for_pool)
+                .and_then(|b| paragon_assets::Cube::decode(&b))
+                .map(|cube| convert::cube_image(&cube, true));
+            match decoded {
+                Ok(img) => Ok(img),
+                Err(e) => {
+                    warn!("probe cube {file_for_pool}: {e}");
+                    let mut fallback = Image::new_fill(
+                        bevy::render::render_resource::Extent3d {
+                            width: 1,
+                            height: 1,
+                            depth_or_array_layers: 6,
+                        },
+                        bevy::render::render_resource::TextureDimension::D2,
+                        &[0, 0, 0, 255],
+                        bevy::render::render_resource::TextureFormat::Rgba8Unorm,
+                        RenderAssetUsages::RENDER_WORLD,
+                    );
+                    fallback.texture_view_descriptor = Some(bevy::render::render_resource::TextureViewDescriptor {
+                        dimension: Some(bevy::render::render_resource::TextureViewDimension::Cube),
+                        ..default()
+                    });
+                    Ok(fallback)
+                }
+            }
+        });
+        self.cache.cubes.insert(file, Some(handle.clone()));
+        handle
     }
 
     /// A tinted sRGB bake made on the pool and retained in the bounded cross-load texture cache under `cache_key`.

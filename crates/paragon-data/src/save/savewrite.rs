@@ -19,4 +19,7 @@ mod slot;
 mod tests;
 
 pub use model::quirks;
-pub use slot::{Made, Target, make_new_hero_folder_name, recover_saves_dir, write_slot};
+pub use slot::{
+    Made, PreparedSlotWrite, Target, execute_slot_write, make_new_hero_folder_name, prepare_slot_write,
+    recover_saves_dir, write_slot,
+};

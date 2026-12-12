@@ -135,6 +135,7 @@ impl Pen {
         } = params;
         let mut commands = commands.rebound_to(&mut self.queue);
         let (mut loader, _) = assets.loader(install, &definitions.0, &defaults, *look, None);
+        loader.stream_async = true;
         loader.lamps = std::mem::take(&mut self.lamps);
         loader.probes = std::mem::take(&mut self.probes);
         loader.pending = std::mem::take(&mut self.pending);

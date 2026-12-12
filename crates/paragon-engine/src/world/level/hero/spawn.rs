@@ -105,6 +105,9 @@ pub fn spawn_character(
         let walk = paragon_data::animation_clips::read_clip(&install.0, walk_file);
         let (mut loader, fills_from) =
             assets.loader(&install.0, &definitions.0, &defaults, *look, level_lights.as_deref());
+        // Stream hero assets non-blockingly during initial area/save loads (`redraw.is_none()`);
+        // drain synchronously on mid-gameplay equipment redraws (`redraw.is_some()`) to avoid T-pose pops.
+        loader.stream_async = redraw.is_none();
         let walker = match redraw {
             Some(entity) => {
                 commands.entity(entity).insert(Name::new(format!("character {file}")));

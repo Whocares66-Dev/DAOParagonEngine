@@ -148,7 +148,10 @@ pub(crate) fn char_gen_screenshot(
         &crate::creature::figure::FigureOf,
     )>,
     mut cameras: Query<&mut Camera>,
-    compiling: Option<Res<crate::ui::portrait::Compiling>>,
+    (compiling, pending_assets): (
+        Option<Res<crate::ui::portrait::Compiling>>,
+        Option<Res<crate::world::level::pending::PendingAssets>>,
+    ),
     mut random: ResMut<paragon_core::random::Randoms>,
     figures: ScreenshotFigures,
 ) {
@@ -308,12 +311,19 @@ pub(crate) fn char_gen_screenshot(
                     light(&mut material.params, &lights);
                 }
             }
-            copy.frames += 1;
-            copy.quiet = if compiling.as_ref().is_some_and(|c| c.waiting() == 0) {
-                copy.quiet + 1
+            let assets_ready = pending_assets
+                .as_deref()
+                .is_none_or(crate::world::level::pending::PendingAssets::is_empty);
+            if assets_ready {
+                copy.frames += 1;
+                copy.quiet = if compiling.as_ref().is_some_and(|c| c.waiting() == 0) {
+                    copy.quiet + 1
+                } else {
+                    0
+                };
             } else {
-                0
-            };
+                copy.quiet = 0;
+            }
             drawn_once = crate::ui::portrait::drawn(copy.frames, copy.quiet);
             draws = !drawn_once;
         }

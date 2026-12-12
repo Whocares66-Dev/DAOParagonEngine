@@ -177,6 +177,7 @@ fn request_load(
     let area = save.campaign.entry_area.clone();
     let request_id = tracker.queue(name.to_owned(), area.clone());
     commands.insert_resource(PendingLoad(Some(loaded)));
+    commands.insert_resource(PendingSaveName(None));
     ask_loading(controller.into(), LoadingRequest::Game { from_save: true });
     Ok((request_id, area))
 }
@@ -189,6 +190,46 @@ pub(crate) fn ask_loading(mut controller: Mut<GameModeController>, request: Load
 /// The saved game read and waiting for the loading mode's routine ([`load_routine`]).
 #[derive(Resource, Default)]
 pub struct PendingLoad(pub Option<LoadedGame>);
+
+/// A save slot name queued for asynchronous opening during `ActiveLoad` (`LoadStep::OpenSave`) so
+/// clicking Load in the GUI brings up the loading screen immediately without parsing `.das` on the main thread.
+#[derive(Resource, Default)]
+pub struct PendingSaveName(pub Option<String>);
+
+/// Queue a save load by slot name so `GameMode::Loading` opens the loading screen first and parses `.das`
+/// on the background task pool.
+pub fn request_load_by_name(world: &mut World, name: String) -> u64 {
+    world.init_resource::<LoadTracker>();
+    let request_id = world.resource_mut::<LoadTracker>().queue(name.clone(), String::new());
+    world.insert_resource(PendingLoad(None));
+    world.insert_resource(PendingSaveName(Some(name)));
+    ask_loading(
+        world.resource_mut::<GameModeController>(),
+        LoadingRequest::Game { from_save: true },
+    );
+    request_id
+}
+
+/// Validates that the opened save's campaign module exists on disk, surfacing the missing-module dialog if not.
+pub(crate) fn validate_opened_save_module(world: &mut World, loaded: &LoadedGame) -> Result<(), String> {
+    let Some(game) = world.get_resource::<GameDir>().map(|g| g.0.clone()) else {
+        return Ok(());
+    };
+    let module = &loaded.save.campaign.resource;
+    if !module.is_empty() && !crate::scripting::module_file_opens(&game, module) {
+        let add_ins = paragon_core::gui::load_slot::load_add_in_names(
+            loaded.save.add_ins.iter().map(|a| (a.uid.as_str(), a.names.as_slice())),
+            &paragon_assets::language(),
+        );
+        if let Some(talks) = world.get_resource::<Talks>().cloned() {
+            world
+                .resource_mut::<Interface>()
+                .module_missing(module, Some(&add_ins), |id| talks.string(id));
+        }
+        return Err(format!("save {}: its module {module} cannot be opened", loaded.name));
+    }
+    Ok(())
+}
 
 /// The saved game's load (`GameModeLoading::UpdateGameLoad` 0x006C76F0, kind 2), in the loading mode the controller
 /// entered for the request: what is shown let go, the world made again from the save with the controller and the
@@ -317,7 +358,11 @@ pub(crate) fn switch_campaign_if_needed(
         #[cfg(feature = "gui")]
         {
             if world.contains_resource::<crate::ui::gui::MovieCache>() {
-                world.insert_resource(crate::ui::gui::MovieCache::default());
+                let fresh_cache = crate::ui::gui::MovieCache::default();
+                if let Some(names) = world.get_resource::<crate::ui::gui::MovieNames>() {
+                    crate::ui::gui::preconvert_movies(fresh_cache.clone(), new_install.clone(), names.0.clone());
+                }
+                world.insert_resource(fresh_cache);
             }
             if let Some(mut chargen) = world.get_resource_mut::<crate::ui::gui::chargen_messages::CharGenState>() {
                 *chargen = crate::ui::gui::chargen_messages::CharGenState::default();
@@ -497,50 +542,52 @@ pub(crate) fn spawn_save_background_prep(
     let detail = world.resource::<Interface>().graphics_detail_level;
     let collision_enabled = !crate::settings::Settings::in_world(world).no_ground;
     bevy::tasks::ComputeTaskPool::get_or_init(Default::default).spawn(async move {
-        let mut area = Area::read(&install, &save.campaign.entry_area)?;
-        // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
-        if let Some(saved) = save.area(&area.tag) {
-            overlay_area(&mut area, saved, detail);
-            area.saved_file = raw;
-        } else {
-            area.select_creatures(detail);
-        }
-        let grade = area
-            .area_id
-            .and_then(|id| crate::render::grade::of_area(&install, id).ok());
-        let level_lower = area.layout.to_ascii_lowercase();
-        let arl_bytes = install
-            .read(&format!("{level_lower}.arl"))
-            .map_err(|e| format!("walk grid {level_lower}.arl: {e}"))?;
-        let (expects_grid, prepared_grid) = crate::movement::walk::grid_overlay::prepare_grid_from_arl(
-            &install,
-            Some(&arl_bytes),
-            &level_lower,
-            collision_enabled,
-        );
-        if expects_grid && let Err(ref e) = prepared_grid.grid {
-            return Err(format!("walk grid {level_lower}.arl: {e}"));
-        }
-        let walk_grid = Some(prepared_grid);
-        let level_assets = definitions
-            .as_deref()
-            .map(|defs| crate::world::level::layout::prepare_level_off_thread(&install, defs, &level_lower));
-        let area_assets = definitions.as_deref().map(|defs| {
-            crate::world::level::area_contents::prepare_area_assets_off_thread(
+        paragon_assets::profile::on_pool(move || {
+            let mut area = Area::read(&install, &save.campaign.entry_area)?;
+            // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
+            if let Some(saved) = save.area(&area.tag) {
+                overlay_area(&mut area, saved, detail);
+                area.saved_file = raw;
+            } else {
+                area.select_creatures(detail);
+            }
+            let grade = area
+                .area_id
+                .and_then(|id| crate::render::grade::of_area(&install, id).ok());
+            let level_lower = area.layout.to_ascii_lowercase();
+            let arl_bytes = install
+                .read(&format!("{level_lower}.arl"))
+                .map_err(|e| format!("walk grid {level_lower}.arl: {e}"))?;
+            let (expects_grid, prepared_grid) = crate::movement::walk::grid_overlay::prepare_grid_from_arl(
                 &install,
-                defs,
-                hero_morphs.as_ref(),
-                &area,
-                true,
-            )
-        });
-        Ok(crate::world::transition::PreparedAreaLoad {
-            area,
-            grade,
-            walk_grid,
-            expects_grid,
-            level_assets,
-            area_assets,
+                Some(&arl_bytes),
+                &level_lower,
+                collision_enabled,
+            );
+            if expects_grid && let Err(ref e) = prepared_grid.grid {
+                return Err(format!("walk grid {level_lower}.arl: {e}"));
+            }
+            let walk_grid = Some(prepared_grid);
+            let level_assets = definitions
+                .as_deref()
+                .map(|defs| crate::world::level::layout::prepare_level_off_thread(&install, defs, &level_lower));
+            let area_assets = definitions.as_deref().map(|defs| {
+                crate::world::level::area_contents::prepare_area_assets_off_thread(
+                    &install,
+                    defs,
+                    hero_morphs.as_ref(),
+                    &area,
+                    true,
+                )
+            });
+            Ok(crate::world::transition::PreparedAreaLoad {
+                area,
+                grade,
+                walk_grid,
+                expects_grid,
+                level_assets,
+                area_assets,
+            })
         })
     })
 }

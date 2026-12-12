@@ -132,8 +132,7 @@ pub(crate) fn register(app: &mut App) {
             )
                 .chain()
                 .run_if(picker_active)
-                .in_set(crate::frame::InterfacePhase::Views)
-                .in_set(crate::frame::InterfaceUpdateSet),
+                .in_set(crate::frame::InterfacePhase::Views),
         )
         .add_systems(
             PostUpdate,

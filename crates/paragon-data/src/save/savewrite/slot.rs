@@ -229,6 +229,25 @@ pub struct Target<'a> {
     /// Cached raw `.das` bytes of `base` (e.g. from `LoadedGame::base_das`), avoiding a repeat disk read when
     /// saving over the loaded game. Falls back to reading `base` from disk (or core's blank save) when `None`.
     pub base_bytes: Option<&'a [u8]>,
+    /// Shared owned version of `base_bytes` for zero-copy handoff to background I/O tasks.
+    pub base_bytes_arc: Option<Arc<[u8]>>,
+}
+
+/// Owned, `Send + 'static` save payload prepared on the main thread from ECS state and ready to serialize
+/// and publish atomically on an I/O worker thread via [`execute_slot_write`].
+pub struct PreparedSlotWrite {
+    save: Save,
+    meta: Meta,
+    name: String,
+    base_das: Option<PathBuf>,
+    base_bytes: Option<Arc<[u8]>>,
+    characters: Option<PathBuf>,
+    saves: PathBuf,
+    character: String,
+    explicit_slot: Option<String>,
+    allow_replace: bool,
+    cosave: Option<Vec<u8>>,
+    screenshot: Option<Vec<u8>>,
 }
 
 /// `SaveGame::MakeNewHeroFolderName` 0x00645A60 ([`paragon_core::gui::panels::saves::make_new_hero_folder_name`]): a
@@ -256,14 +275,47 @@ pub fn make_new_hero_folder_name(characters: &Path, hero_name: &str) -> String {
 /// first of the profile's. `slot` names it (a new name unless the target replaces), else the next `Slot_<n>`; `name` is
 /// the save's own name that the load screen shows; `meta` is what the load list shows of it.
 pub fn write_slot(
+    save: Save,
+    base: Option<&str>,
+    slot: Option<&str>,
+    name: &str,
+    deactivating: &dyn Fn(u32) -> bool,
+    meta: Meta,
+    target: &Target,
+) -> Result<Made, String> {
+    let mut borrowed_target = Target {
+        characters: target.characters,
+        replace: target.replace,
+        hero_folder: target.hero_folder,
+        objects: target.objects,
+        cosave: target.cosave,
+        screenshot: target.screenshot,
+        base_bytes: None,
+        base_bytes_arc: target.base_bytes_arc.clone(),
+    };
+    let prepared = prepare_slot_write(save, base, slot, name, deactivating, meta, &borrowed_target)?;
+    // Keep synchronous `write_slot` callers zero-copy when borrowing `target.base_bytes`.
+    let borrowed_base = if borrowed_target.base_bytes_arc.is_none() {
+        target.base_bytes
+    } else {
+        None
+    };
+    borrowed_target.base_bytes = target.base_bytes;
+    let _ = borrowed_target;
+    execute_slot_write_with_base(prepared, borrowed_base)
+}
+
+/// Performs the fast ECS-dependent capture/validation portion of [`write_slot`], returning an owned
+/// [`PreparedSlotWrite`] whose GFF4 serialization and atomic disk I/O can run off-thread.
+pub fn prepare_slot_write(
     mut save: Save,
     base: Option<&str>,
     slot: Option<&str>,
     name: &str,
     deactivating: &dyn Fn(u32) -> bool,
-    mut meta: Meta,
+    meta: Meta,
     target: &Target,
-) -> Result<Made, String> {
+) -> Result<PreparedSlotWrite, String> {
     let base_das = match base {
         Some(base) => Some(find_save(base).ok_or_else(|| format!("no save {base} to lay over"))?),
         None => None,
@@ -315,17 +367,6 @@ pub fn write_slot(
     {
         return Err(format!("the slot {s} exists: a write goes only to a new one"));
     }
-    let base_folder = base_das.as_ref().and_then(|d| d.parent());
-    let owned_original;
-    let original: &[u8] = if let Some(bytes) = target.base_bytes {
-        bytes
-    } else {
-        owned_original = match &base_das {
-            Some(das) => std::fs::read(das).map_err(|e| format!("{}: {e}", das.display()))?,
-            None => paragon_formats::save::blank(),
-        };
-        &owned_original
-    };
     quirks(&mut save, deactivating);
     if save.story.is_none()
         && let Some(world) = target.objects
@@ -334,11 +375,64 @@ pub fn write_slot(
             &world.ecs().resource::<Interface>().story_so_far,
         ));
     }
+    let base_bytes = target
+        .base_bytes_arc
+        .clone()
+        .or_else(|| target.base_bytes.map(Arc::from));
+    Ok(PreparedSlotWrite {
+        save,
+        meta,
+        name: name.to_owned(),
+        base_das,
+        base_bytes,
+        characters: target.characters.map(Path::to_path_buf),
+        saves,
+        character,
+        explicit_slot,
+        allow_replace,
+        cosave: target.cosave.map(<[u8]>::to_vec),
+        screenshot: target.screenshot.map(<[u8]>::to_vec),
+    })
+}
+
+/// Serializes and atomically publishes a [`PreparedSlotWrite`] to disk (safe to run on a background I/O thread).
+pub fn execute_slot_write(prepared: PreparedSlotWrite) -> Result<Made, String> {
+    execute_slot_write_with_base(prepared, None)
+}
+
+fn execute_slot_write_with_base(prepared: PreparedSlotWrite, borrowed_base: Option<&[u8]>) -> Result<Made, String> {
+    let PreparedSlotWrite {
+        save,
+        mut meta,
+        name,
+        base_das,
+        base_bytes,
+        characters,
+        saves,
+        character,
+        explicit_slot,
+        allow_replace,
+        cosave,
+        screenshot,
+    } = prepared;
+    let base_folder = base_das.as_ref().and_then(|d| d.parent());
+    let owned_original;
+    let original: &[u8] = if let Some(bytes) = borrowed_base {
+        bytes
+    } else if let Some(ref bytes) = base_bytes {
+        bytes
+    } else {
+        owned_original = match &base_das {
+            Some(das) => std::fs::read(das).map_err(|e| format!("{}: {e}", das.display()))?,
+            None => paragon_formats::save::blank(),
+        };
+        &owned_original
+    };
     let written = save.write_original(original)?;
     // The metadata, made fresh for every save as `WriteMetadata` (0x00648110) makes it, its `CreateMetaFile`
     // (0x00648050) first: core's blank metadata with this one's fields set, nothing of the base's `.das.met` taken.
     meta.seconds_played = save.seconds_played;
-    meta.name = name.to_owned();
+    meta.name.clone_from(&name);
     let met = meta.write(None)?;
     // In debug builds, read back before anything is touched to verify round-trip integrity.
     #[cfg(debug_assertions)]
@@ -354,12 +448,12 @@ pub fn write_slot(
     // autosave or a quicksave, which have none; a save laid over a base of the profile's keeps the base's file name. In
     // a characters folder of Paragon's own, the files and the hero's picture are `SaveGame::Write`'s, the folder the
     // `PLAYERS` alias.
-    let wrote = target.characters.map(|root| {
+    let wrote = characters.as_deref().map(|root| {
         paragon_core::gui::panels::saves::save_game_write(
             &format!("{}\\", root.display()),
             &character,
             &staging.to_string_lossy(),
-            name,
+            &name,
         )
     });
     let file: std::ffi::OsString = match (&base_das, &wrote) {
@@ -371,15 +465,15 @@ pub fn write_slot(
             .ok_or("the save has no file name")?
             .into(),
         (Some(das), None) => das.file_name().ok_or("the base save has no file name")?.to_owned(),
-        (None, None) => format!("{}.das", save_file_stem(name)).into(),
+        (None, None) => format!("{}.das", save_file_stem(&name)).into(),
     };
     let staged = (|| -> Result<(), String> {
         write_synced(&staging.join(&file), &written.bytes)?;
         write_synced(&staging.join(format!("{}.met", file.to_string_lossy())), &met)?;
-        if let Some(cosave) = target.cosave {
+        if let Some(ref cosave) = cosave {
             write_synced(&staging.join(format!("{}.cosave.json", file.to_string_lossy())), cosave)?;
         }
-        if let Some(dds) = target.screenshot {
+        if let Some(ref dds) = screenshot {
             let _ = std::fs::write(staging.join("screen.dds"), dds);
         }
         // The hero's picture, over any there, its failure not looked at (`SaveGame::Write` 0x00646607).
@@ -398,7 +492,7 @@ pub fn write_slot(
         }
         // The picture of the slot and the character's, from a base of the profile's, which the load screen shows (a
         // save of Paragon's own writes its own).
-        if let (Some(base_folder), None) = (base_folder, target.characters) {
+        if let (Some(base_folder), None) = (base_folder, characters.as_deref()) {
             for e in std::fs::read_dir(base_folder)
                 .map_err(|e| e.to_string())?
                 .filter_map(Result::ok)

@@ -17,7 +17,12 @@ pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(transition::TransitionPlugin);
+        app.init_resource::<level::pending::PendingAssets>()
+            .add_systems(
+                Update,
+                level::pending::poll_pending_assets.before(crate::frame::InterfaceUpdateSet),
+            )
+            .add_plugins(transition::TransitionPlugin);
         interact::register(app);
         doors::register(app);
         rooms::register(app);

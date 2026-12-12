@@ -250,9 +250,7 @@ impl Plugin for ScriptPlugin {
                         .before(crate::frame::ModeUpdateSet),
                     #[cfg(feature = "gui")]
                     // Read back the training seen this frame and hand the option to the next world pass.
-                    tutorial_option
-                        .in_set(crate::frame::InterfacePhase::PostDrive)
-                        .in_set(crate::frame::InterfaceUpdateSet),
+                    tutorial_option.in_set(crate::frame::InterfacePhase::PostDrive),
                 ),
             )
             // A destroyed object's drawing goes at the end of the frame of its destroy, before a transition's or a

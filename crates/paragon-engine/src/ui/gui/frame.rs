@@ -229,16 +229,9 @@ pub(super) fn sync_blank_frame(
     shared: Res<Shared>,
     blank_query: BlankQuery,
     load: Option<Res<crate::ui::loadscreen::LoadScreen>>,
-    swapped: Option<ResMut<crate::world::transition::WorldSwappedThisFrame>>,
+    swapped: Option<Res<crate::world::transition::WorldSwappedThisFrame>>,
 ) {
-    let world_swapped = swapped.is_some_and(|mut flag| {
-        if flag.0 {
-            flag.0 = false;
-            true
-        } else {
-            false
-        }
-    });
+    let world_swapped = swapped.is_some_and(|flag| flag.0);
     match decide_blank(blank_query.inputs(load.as_deref(), world_swapped)) {
         BlankAction::ShowWorld => {}
         BlankAction::BlankWorldKeepMovies => shared.0.layers.set_blank(true),
