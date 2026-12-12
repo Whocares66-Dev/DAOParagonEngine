@@ -137,6 +137,20 @@ pub(super) fn scene_model(
         if placeable {
             continue;
         }
+        // Out-of-scene entities are already hidden by `show_active` (`Visibility::Hidden`). Skip cloning
+        // materials at alpha 0.0 and release any prior fade override so distant/inactive creatures do not hold
+        // thousands of cloned `DaoCharacter` assets and `CameraFaded`/`FadeoutObject` components.
+        if !in_scene {
+            if faded.is_some() {
+                for part in children.iter_descendants(entity) {
+                    if let Ok(mut materials) = meshes.get_mut(part) {
+                        assets.set(&mut commands, part, &mut materials, 1.0, FadeMode::Model);
+                    }
+                }
+                commands.entity(entity).try_remove::<SceneFaded>();
+            }
+            continue;
+        }
         let Some(alpha) = alpha else { continue };
         let last = faded.map(|f| f.0);
         if !paragon_core::game::performing::scene_fade_needs_write(alpha, last) {
@@ -180,5 +194,103 @@ mod tests {
         release(&mut player, &held);
         assert!(!player.animation(node).unwrap().is_paused() && !player.animation(other).unwrap().is_paused());
         assert_eq!(player.animation(node).unwrap().seek_time(), 0.5);
+    }
+
+    #[test]
+    fn out_of_scene_creatures_do_not_clone_materials_and_release_fade_overrides() {
+        use crate::render::material::{character::DaoCharacter, character::DaoCharacterParams, static_mesh::DaoStatic};
+        use crate::render::material_fade::CameraFaded;
+        use crate::render::render_path::Vanilla;
+        use crate::render::shadow::FadeoutObject;
+        use crate::render::state::Draw;
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        world.init_resource::<Assets<DaoStatic>>();
+        let mut chars = Assets::<DaoCharacter>::default();
+        let original = chars.add(DaoCharacter {
+            origin: None,
+            params: DaoCharacterParams::default(),
+            decal: default(),
+            tint_mask: default(),
+            normal_map: default(),
+            specular_mask: default(),
+            noise: default(),
+            reflection: default(),
+            emissive: default(),
+            emotions_mask0: default(),
+            emotions_mask1: default(),
+            emotions_normal: default(),
+            age_normal: default(),
+            brow_stubble: default(),
+            brow_stubble_normal: default(),
+            gore: default(),
+            remote_decal: default(),
+            state: Draw::opaque(),
+            order: 0.0,
+            orders: default(),
+            after_opaque: false,
+        });
+        world.insert_resource(chars);
+
+        let part = world
+            .spawn(PathMaterials {
+                vanilla: Vanilla::Character(original.clone()),
+                override_state: None,
+                instance: None,
+            })
+            .id();
+        let creature = world.spawn_empty().add_child(part).id();
+
+        // Spawning out of the scene at alpha 0.0 must not clone DaoCharacter or tag CameraFaded/FadeoutObject.
+        world
+            .run_system_once_with(
+                scene_model,
+                vec![SceneState {
+                    entity: creature,
+                    in_scene: false,
+                    alpha: Some(0.0),
+                }],
+            )
+            .unwrap();
+        assert_eq!(world.resource::<Assets<DaoCharacter>>().len(), 1);
+        assert!(world.get::<SceneFaded>(creature).is_none());
+        assert!(world.get::<CameraFaded>(part).is_none());
+        assert!(world.get::<FadeoutObject>(part).is_none());
+
+        // Entering the scene at partial fade clones the material and applies FadeMode::Model.
+        world
+            .run_system_once_with(
+                scene_model,
+                vec![SceneState {
+                    entity: creature,
+                    in_scene: true,
+                    alpha: Some(0.5),
+                }],
+            )
+            .unwrap();
+        assert_eq!(world.resource::<Assets<DaoCharacter>>().len(), 2);
+        assert!(world.get::<SceneFaded>(creature).is_some());
+        assert!(world.get::<CameraFaded>(part).is_some());
+        assert!(world.get::<FadeoutObject>(part).is_some());
+
+        // Leaving the scene again restores the original handle and drops the temporary clone.
+        world
+            .run_system_once_with(
+                scene_model,
+                vec![SceneState {
+                    entity: creature,
+                    in_scene: false,
+                    alpha: Some(0.0),
+                }],
+            )
+            .unwrap();
+        assert!(world.get::<SceneFaded>(creature).is_none());
+        assert!(world.get::<CameraFaded>(part).is_none());
+        assert!(world.get::<FadeoutObject>(part).is_none());
+        assert!(matches!(
+            &world.get::<PathMaterials>(part).unwrap().vanilla,
+            Vanilla::Character(h) if h == &original
+        ));
     }
 }

@@ -146,16 +146,37 @@ pub const CHARACTER_LIGHTS: Handle<ShaderBuffer> = bevy::asset::uuid_handle!("ec
 pub const CHARACTER_LIGHT_SLICES: Handle<ShaderBuffer> =
     bevy::asset::uuid_handle!("6e8b9a43-5c21-4d7e-9c10-2b3f8d71a4e5");
 
-fn extend_range(target: &mut Option<std::ops::Range<usize>>, range: std::ops::Range<usize>) {
-    if range.is_empty() {
+/// Maximum number of disjoint byte ranges uploaded individually before collapsing to a single bounding span.
+const MAX_DISJOINT_UPLOADS: usize = 32;
+
+/// Clamps, sorts, and merges overlapping or adjacent byte ranges in place. If more than `max_runs` disjoint runs
+/// remain, collapses them to a single bounding span so bulk rebuilds do not issue excessive `queue.write_buffer` calls.
+fn coalesce_byte_ranges(ranges: &mut Vec<std::ops::Range<usize>>, max_len: usize, max_runs: usize) {
+    ranges.retain_mut(|r| {
+        r.start = r.start.min(max_len);
+        r.end = r.end.min(max_len);
+        r.start < r.end
+    });
+    if ranges.len() <= 1 {
         return;
     }
-    match target {
-        Some(existing) => {
-            existing.start = existing.start.min(range.start);
-            existing.end = existing.end.max(range.end);
+    ranges.sort_unstable_by_key(|r| (r.start, r.end));
+    let mut write = 0;
+    for read in 1..ranges.len() {
+        let next = ranges[read].clone();
+        if next.start <= ranges[write].end {
+            ranges[write].end = ranges[write].end.max(next.end);
+        } else {
+            write += 1;
+            ranges[write] = next;
         }
-        None => *target = Some(range),
+    }
+    ranges.truncate(write + 1);
+    if ranges.len() > max_runs {
+        let start = ranges[0].start;
+        let end = ranges[ranges.len() - 1].end;
+        ranges.clear();
+        ranges.push(start..end);
     }
 }
 
@@ -171,10 +192,10 @@ pub struct CharacterLights {
     free_slots: Vec<u32>,
     pending_assignments: Vec<(AssetId<DaoCharacter>, u32)>,
     dirty_materials: Vec<AssetId<DaoCharacter>>,
-    dirty_rows: Option<std::ops::Range<usize>>,
-    dirty_slices: Option<std::ops::Range<usize>>,
-    last_rows_upload: Option<std::ops::Range<usize>>,
-    last_slices_upload: Option<std::ops::Range<usize>>,
+    dirty_rows: Vec<std::ops::Range<usize>>,
+    dirty_slices: Vec<std::ops::Range<usize>>,
+    last_rows_upload: Vec<std::ops::Range<usize>>,
+    last_slices_upload: Vec<std::ops::Range<usize>>,
     full_rebuild: bool,
     slot_dirty: bool,
     rows_revision: u64,
@@ -193,10 +214,10 @@ impl Default for CharacterLights {
             free_slots: Vec::new(),
             pending_assignments: Vec::new(),
             dirty_materials: Vec::new(),
-            dirty_rows: None,
-            dirty_slices: None,
-            last_rows_upload: None,
-            last_slices_upload: None,
+            dirty_rows: Vec::new(),
+            dirty_slices: Vec::new(),
+            last_rows_upload: Vec::new(),
+            last_slices_upload: Vec::new(),
             full_rebuild: true,
             slot_dirty: false,
             rows_revision: 0,
@@ -236,7 +257,7 @@ impl CharacterLights {
         {
             next.write_into(row);
             let start = slot as usize * SLOT_BYTES;
-            extend_range(&mut self.dirty_slices, start..start + SLOT_BYTES);
+            self.dirty_slices.push(start..start + SLOT_BYTES);
         }
         self.slot_dirty = true;
     }
@@ -259,7 +280,7 @@ impl CharacterLights {
         {
             write_rmp_into(rmp, row);
             let start = slot as usize * SLOT_BYTES;
-            extend_range(&mut self.dirty_slices, start..start + SLOT_BYTES);
+            self.dirty_slices.push(start..start + SLOT_BYTES);
         }
         self.slot_dirty = true;
     }
@@ -337,38 +358,57 @@ fn upload_storage_rows<const N: usize>(
     handle: &Handle<ShaderBuffer>,
     rows: &[[u8; N]],
     min_capacity_rows: usize,
-    dirty_bytes: Option<std::ops::Range<usize>>,
-) -> Option<std::ops::Range<usize>> {
+    dirty_ranges: Option<&mut Vec<std::ops::Range<usize>>>,
+    out_ranges: &mut Vec<std::ops::Range<usize>>,
+) -> bool {
     let required_bytes = (rows.len() * N) as u64;
     let min_bytes = (min_capacity_rows * N) as u64;
     let existing_size = buffers.get(handle).map(ShaderBuffer::buffer_size);
     match existing_size {
         Some(existing_size) if required_bytes <= existing_size => {
             let src = rows.as_flattened();
-            let range = dirty_bytes.unwrap_or(0..src.len());
-            let clamped = range.start.min(src.len())..range.end.min(src.len());
-            if clamped.is_empty() {
-                return None;
-            }
-            if let Some(existing) = buffers.get_mut_untracked(handle.id()) {
-                if let Some(dst) = existing.cast_slice_mut::<u8>()
-                    && dst.len() >= clamped.end
-                {
-                    if dst[clamped.clone()] == src[clamped.clone()] {
-                        return None;
+            let Some(existing) = buffers.get_mut_untracked(handle.id()) else {
+                return false;
+            };
+            if let Some(dst) = existing.cast_slice_mut::<u8>()
+                && dst.len() >= src.len()
+            {
+                if let Some(dirty) = dirty_ranges {
+                    coalesce_byte_ranges(dirty, src.len(), MAX_DISJOINT_UPLOADS);
+                    let mut wrote = false;
+                    out_ranges.clear();
+                    for range in dirty.drain(..) {
+                        if dst[range.clone()] != src[range.clone()] {
+                            dst[range.clone()].copy_from_slice(&src[range.clone()]);
+                            out_ranges.push(range);
+                            wrote = true;
+                        }
                     }
-                    dst[clamped.clone()].copy_from_slice(&src[clamped.clone()]);
-                    return Some(clamped);
+                    return wrote;
                 }
-                let capacity = existing.buffer_size();
-                existing.clear();
-                existing.extend_from_slice(rows);
-                existing.resize(capacity);
-                return Some(0..src.len());
+                if dst[..src.len()] == *src {
+                    return false;
+                }
+                dst[..src.len()].copy_from_slice(src);
+                out_ranges.clear();
+                out_ranges.push(0..src.len());
+                return true;
             }
-            None
+            if let Some(dirty) = dirty_ranges {
+                dirty.clear();
+            }
+            let capacity = existing.buffer_size();
+            existing.clear();
+            existing.extend_from_slice(rows);
+            existing.resize(capacity);
+            out_ranges.clear();
+            out_ranges.push(0..src.len());
+            true
         }
         Some(existing_size) => {
+            if let Some(dirty) = dirty_ranges {
+                dirty.clear();
+            }
             let capacity = existing_size
                 .max(min_bytes)
                 .max((rows.len().next_power_of_two() * N) as u64);
@@ -376,9 +416,14 @@ fn upload_storage_rows<const N: usize>(
             buffer.clear();
             buffer.extend_from_slice(rows);
             buffer.resize(capacity);
-            Some(0..rows.len() * N)
+            out_ranges.clear();
+            out_ranges.push(0..rows.len() * N);
+            true
         }
         None => {
+            if let Some(dirty) = dirty_ranges {
+                dirty.clear();
+            }
             let capacity = min_bytes.max((rows.len().next_power_of_two() * N) as u64);
             let mut buffer = ShaderBuffer::with_size(capacity, default());
             buffer.extend_from_slice(rows);
@@ -386,7 +431,9 @@ fn upload_storage_rows<const N: usize>(
             buffers
                 .insert(handle.id(), buffer)
                 .expect("character light buffer uses a UUID handle");
-            Some(0..rows.len() * N)
+            out_ranges.clear();
+            out_ranges.push(0..rows.len() * N);
+            true
         }
     }
 }
@@ -441,7 +488,7 @@ fn sync_character_lights_inner(
                         if lights.rows[row_idx] != bytes {
                             lights.rows[row_idx] = bytes;
                             let byte_at = row_idx * CharacterLightData::BYTES;
-                            extend_range(&mut lights.dirty_rows, byte_at..byte_at + CharacterLightData::BYTES);
+                            lights.dirty_rows.push(byte_at..byte_at + CharacterLightData::BYTES);
                         }
                     }
                     if new_count as u32 != old_count {
@@ -453,7 +500,7 @@ fn sync_character_lights_inner(
                             write_slice_header(row, 0, 0);
                         }
                         let byte_at = slot_idx * SLOT_BYTES;
-                        extend_range(&mut lights.dirty_slices, byte_at..byte_at + SLOT_BYTES);
+                        lights.dirty_slices.push(byte_at..byte_at + SLOT_BYTES);
                     }
                 } else {
                     let new_start = lights.rows.len();
@@ -468,12 +515,11 @@ fn sync_character_lights_inner(
                     let new_count_u32 = u32::try_from(new_count).expect("character light count fits u32");
                     lights.slot_ranges[slot_idx] = (new_start_u32, new_count_u32, new_count_u32);
                     write_slice_header(&mut lights.slices[slot_idx], new_start_u32, new_count_u32);
-                    extend_range(
-                        &mut lights.dirty_rows,
+                    lights.dirty_rows.push(
                         new_start * CharacterLightData::BYTES..(new_start + new_count) * CharacterLightData::BYTES,
                     );
                     let byte_at = slot_idx * SLOT_BYTES;
-                    extend_range(&mut lights.dirty_slices, byte_at..byte_at + SLOT_BYTES);
+                    lights.dirty_slices.push(byte_at..byte_at + SLOT_BYTES);
                 }
             }
             lights.dirty_materials.clear();
@@ -484,29 +530,40 @@ fn sync_character_lights_inner(
 
         if !lights.full_rebuild {
             lights.slot_dirty = false;
-            if let Some(dirty_rows) = lights.dirty_rows.take()
-                && let Some(uploaded) = upload_storage_rows(
+            let CharacterLights {
+                rows,
+                slices,
+                dirty_rows,
+                dirty_slices,
+                last_rows_upload,
+                last_slices_upload,
+                rows_revision,
+                slices_revision,
+                ..
+            } = &mut *lights;
+            if !dirty_rows.is_empty()
+                && upload_storage_rows(
                     &mut buffers,
                     &CHARACTER_LIGHTS,
-                    &lights.rows,
+                    rows,
                     INITIAL_LIGHT_ROWS,
                     Some(dirty_rows),
+                    last_rows_upload,
                 )
             {
-                lights.last_rows_upload = Some(uploaded);
-                lights.rows_revision = lights.rows_revision.wrapping_add(1);
+                *rows_revision = rows_revision.wrapping_add(1);
             }
-            if let Some(dirty_slices) = lights.dirty_slices.take()
-                && let Some(uploaded) = upload_storage_rows(
+            if !dirty_slices.is_empty()
+                && upload_storage_rows(
                     &mut buffers,
                     &CHARACTER_LIGHT_SLICES,
-                    &lights.slices,
+                    slices,
                     INITIAL_SLICE_SLOTS,
                     Some(dirty_slices),
+                    last_slices_upload,
                 )
             {
-                lights.last_slices_upload = Some(uploaded);
-                lights.slices_revision = lights.slices_revision.wrapping_add(1);
+                *slices_revision = slices_revision.wrapping_add(1);
             }
             return;
         }
@@ -516,8 +573,8 @@ fn sync_character_lights_inner(
     lights.full_rebuild = false;
     lights.slot_dirty = false;
     lights.dirty_materials.clear();
-    lights.dirty_rows = None;
-    lights.dirty_slices = None;
+    lights.dirty_rows.clear();
+    lights.dirty_slices.clear();
 
     let CharacterLights {
         rows,
@@ -571,14 +628,24 @@ fn sync_character_lights_inner(
         slices.push([0; SLOT_BYTES]);
         slot_ranges.push((0, 0, 0));
     }
-    if let Some(uploaded) = upload_storage_rows(&mut buffers, &CHARACTER_LIGHTS, rows, INITIAL_LIGHT_ROWS, None) {
-        *last_rows_upload = Some(uploaded);
+    if upload_storage_rows(
+        &mut buffers,
+        &CHARACTER_LIGHTS,
+        rows,
+        INITIAL_LIGHT_ROWS,
+        None,
+        last_rows_upload,
+    ) {
         *rows_revision = rows_revision.wrapping_add(1);
     }
-    if let Some(uploaded) =
-        upload_storage_rows(&mut buffers, &CHARACTER_LIGHT_SLICES, slices, INITIAL_SLICE_SLOTS, None)
-    {
-        *last_slices_upload = Some(uploaded);
+    if upload_storage_rows(
+        &mut buffers,
+        &CHARACTER_LIGHT_SLICES,
+        slices,
+        INITIAL_SLICE_SLOTS,
+        None,
+        last_slices_upload,
+    ) {
         *slices_revision = slices_revision.wrapping_add(1);
     }
 }
@@ -598,22 +665,30 @@ pub(in crate::render::material) fn flush_character_lights_after_lights(
     sync_character_lights_inner(materials, lights, buffers, false);
 }
 
-fn incremental_range(
-    full_len: usize,
-    gpu_id: BufferId,
+fn write_incremental_ranges(
+    queue: &RenderQueue,
+    buffer: &bevy::render::render_resource::Buffer,
+    src: &[u8],
     revision: u64,
-    last_upload: Option<&std::ops::Range<usize>>,
+    last_upload: &[std::ops::Range<usize>],
     last: Option<(BufferId, u64)>,
-) -> std::ops::Range<usize> {
+) {
     if let Some((last_id, last_rev)) = last
-        && last_id == gpu_id
+        && last_id == buffer.id()
         && last_rev.wrapping_add(1) == revision
-        && let Some(range) = last_upload
-        && range.end <= full_len
+        && !last_upload.is_empty()
+        && last_upload.iter().all(|r| r.end <= src.len())
     {
-        return range.clone();
+        for range in last_upload {
+            if !range.is_empty() {
+                queue.write_buffer(buffer, range.start as u64, &src[range.clone()]);
+            }
+        }
+        return;
     }
-    0..full_len
+    if !src.is_empty() {
+        queue.write_buffer(buffer, 0, src);
+    }
 }
 
 pub(in crate::render::material) fn write_character_lights(
@@ -630,16 +705,14 @@ pub(in crate::render::material) fn write_character_lights(
             && !lights_src.is_empty()
             && (lights_src.len() as u64) <= gpu_lights.buffer.size()
         {
-            let range = incremental_range(
-                lights_src.len(),
-                gpu_lights.buffer.id(),
+            write_incremental_ranges(
+                &queue,
+                &gpu_lights.buffer,
+                lights_src,
                 lights.rows_revision,
-                lights.last_rows_upload.as_ref(),
+                &lights.last_rows_upload,
                 *last_rows,
             );
-            if !range.is_empty() {
-                queue.write_buffer(&gpu_lights.buffer, range.start as u64, &lights_src[range]);
-            }
             *last_rows = Some(current);
         }
     }
@@ -650,16 +723,14 @@ pub(in crate::render::material) fn write_character_lights(
             && !slices_src.is_empty()
             && (slices_src.len() as u64) <= gpu_slices.buffer.size()
         {
-            let range = incremental_range(
-                slices_src.len(),
-                gpu_slices.buffer.id(),
+            write_incremental_ranges(
+                &queue,
+                &gpu_slices.buffer,
+                slices_src,
                 lights.slices_revision,
-                lights.last_slices_upload.as_ref(),
+                &lights.last_slices_upload,
                 *last_slices,
             );
-            if !range.is_empty() {
-                queue.write_buffer(&gpu_slices.buffer, range.start as u64, &slices_src[range]);
-            }
             *last_slices = Some(current);
         }
     }
@@ -903,5 +974,73 @@ mod light_tests {
         assert_eq!(read_slice(buffers, many_slot), [0, 0, 0, 0]);
         assert_eq!(read_slice(buffers, few_slot), [0, 4, 0, 0]);
         assert_eq!(read_face(buffers, few_slot), (head, emotions));
+    }
+
+    #[test]
+    fn sparse_disjoint_face_updates_upload_only_touched_slots_and_coalesce_adjacent_runs() {
+        let mut ranges = vec![9600..9696, 96..192, 192..288, 96..192, 20_000..25_000];
+        coalesce_byte_ranges(&mut ranges, 12_000, MAX_DISJOINT_UPLOADS);
+        assert_eq!(ranges, vec![96..288, 9600..9696]);
+
+        // Exceeding `max_runs` collapses to one bounding span.
+        let mut many: Vec<_> = (0..40).map(|i| (i * 200)..(i * 200 + 96)).collect();
+        coalesce_byte_ranges(&mut many, 100_000, MAX_DISJOINT_UPLOADS);
+        assert_eq!(many, vec![0..(39 * 200 + 96)]);
+
+        // End-to-end: updating two distant face slots emits two 96-byte upload ranges rather than one huge span.
+        let mut app = App::new();
+        app.init_resource::<CharacterLights>()
+            .init_resource::<Assets<DaoCharacter>>()
+            .init_resource::<Assets<ShaderBuffer>>()
+            .add_systems(PostUpdate, sync_character_lights);
+
+        let blank = DaoCharacter {
+            origin: None,
+            params: DaoCharacterParams::default(),
+            decal: default(),
+            tint_mask: default(),
+            normal_map: default(),
+            specular_mask: default(),
+            noise: default(),
+            reflection: default(),
+            emissive: default(),
+            emotions_mask0: default(),
+            emotions_mask1: default(),
+            emotions_normal: default(),
+            age_normal: default(),
+            brow_stubble: default(),
+            brow_stubble_normal: default(),
+            gore: default(),
+            remote_decal: default(),
+            state: Draw::opaque(),
+            order: 0.0,
+            orders: default(),
+            after_opaque: false,
+        };
+        let handles: Vec<_> = {
+            let mut materials = app.world_mut().resource_mut::<Assets<DaoCharacter>>();
+            (0..64).map(|_| materials.add(blank.clone())).collect()
+        };
+        app.update();
+
+        let (first_id, last_id) = (handles[0].id(), handles[63].id());
+        let (first_slot, last_slot) = {
+            let lights = app.world().resource::<CharacterLights>();
+            (lights.slots[&first_id] as usize, lights.slots[&last_id] as usize)
+        };
+        {
+            let mut lights = app.world_mut().resource_mut::<CharacterLights>();
+            lights.update_face(first_id, Some(Vec4::new(1.0, 2.0, 3.0, 1.0)), [Vec4::ZERO; 2]);
+            lights.update_face(last_id, Some(Vec4::new(4.0, 5.0, 6.0, 1.0)), [Vec4::ZERO; 2]);
+        }
+        app.update();
+
+        let lights = app.world().resource::<CharacterLights>();
+        let mut expected = vec![
+            first_slot * SLOT_BYTES..(first_slot + 1) * SLOT_BYTES,
+            last_slot * SLOT_BYTES..(last_slot + 1) * SLOT_BYTES,
+        ];
+        expected.sort_unstable_by_key(|r| r.start);
+        assert_eq!(lights.last_slices_upload, expected);
     }
 }

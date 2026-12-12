@@ -22,15 +22,22 @@
 
 use crate::creature::clipset::ClipSet;
 use crate::creature::figure::FigureOf;
+use crate::render::render_path::PathCamera;
 use crate::scripting::Draws;
 use bevy::animation::{AnimatedBy, AnimationPlayer};
 use bevy::app::{AnimationSystems, PostUpdate};
 use bevy::ecs::relationship::RelationshipTarget;
 use bevy::prelude::*;
 use paragon_core::animation::{POSE_GATE_GRACE, pose_gate_step};
+use paragon_core::game::party::PartyData;
 use paragon_core::world::state::activity::Activity;
 use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::state::object_table::ObjectId;
 use std::collections::VecDeque;
+
+/// Squared distance (metres²) within which occluded non-party creatures keep posing so nearby
+/// off-screen or around-the-corner shadow casters stay animated cleanly.
+const OCCLUDED_POSE_NEAR_DIST_SQ: f32 = 20.0 * 20.0;
 
 /// Marks a creature drawing whose script object is inactive and out of the scene while hidden and
 /// not acting in a cutscene: its [`AnimationPlayer`] is paused and [`ClipSet`] / LOD visual work
@@ -124,6 +131,7 @@ fn sync_dormant_animations(
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "Bevy system parameters")]
 fn gate_poses(
     mut commands: Commands,
     mut figures: Query<(
@@ -137,18 +145,26 @@ fn gate_poses(
             Has<crate::conversation::cutscene::Acting>,
             Has<DormantAnimation>,
             Option<&Visibility>,
+            Option<&Draws>,
+            Option<&GlobalTransform>,
         ),
         (With<AnimationPlayer>, With<ClipSet>),
     >,
+    ids: Query<&ObjectId>,
+    cameras: Query<&GlobalTransform, With<PathCamera>>,
+    occlusion: Option<Res<crate::render::occlusion::CreatureOcclusion>>,
+    party: Option<Res<PartyData>>,
     children: Query<&Children>,
     meshes: Query<&ViewVisibility, With<Mesh3d>>,
     targets: Query<&AnimatedBy>,
     mut pending: Local<VecDeque<Entity>>,
 ) {
+    let camera_pos = cameras.iter().next().map(GlobalTransform::translation);
+    let active_party = party.as_deref().map(|p| p.membership.active());
     for (figure, of, gate, lods) in &mut figures {
         // The creature's player poses the bones of its figure.
         let player = of.0;
-        let Ok((acting, dormant, visibility)) = players.get(player) else {
+        let Ok((acting, dormant, visibility, draws, player_transform)) = players.get(player) else {
             continue;
         };
         let hidden = !acting && (dormant || visibility == Some(&Visibility::Hidden));
@@ -203,8 +219,13 @@ fn gate_poses(
             }
             continue;
         }
-        let mut seen = acting;
-        if !acting {
+        let in_party = active_party.is_some_and(|members| {
+            draws
+                .and_then(|d| ids.get(d.0).ok())
+                .is_some_and(|id| members.contains(&id.0))
+        });
+        let mut seen = acting || in_party;
+        if !seen {
             if let Some(lods) = lods {
                 seen = lods.mesh_entities().any(|e| meshes.get(e).is_ok_and(|v| v.get()));
             } else {
@@ -231,6 +252,21 @@ fn gate_poses(
                         }
                     }
                     gate_mut.age = 0;
+                }
+            }
+            // Match vanilla's Umbra flag `0x20` (`Object::IsVisible`): distant non-party creatures
+            // occluded behind hills/walls or outside the game camera's frustum (visible only to
+            // directional shadow cascades) skip per-frame skeleton posing while near-camera
+            // creatures keep animating smoothly for close shadows.
+            if seen
+                && let Some(gpu_vis) = occlusion.as_deref().and_then(|occ| occ.visibility_for(player))
+                && !gpu_vis.model_visible
+            {
+                let near_camera = camera_pos
+                    .zip(player_transform)
+                    .is_some_and(|(eye, at)| at.translation().distance_squared(eye) <= OCCLUDED_POSE_NEAR_DIST_SQ);
+                if !near_camera {
+                    seen = false;
                 }
             }
         }
@@ -704,5 +740,69 @@ mod tests {
             active(&app, creature, nodes[0]).is_paused(),
             "Statue must stay paused after activation"
         );
+    }
+
+    /// Distant non-party creatures occluded in the GPU Hi-Z snapshot strip `AnimatedBy` after
+    /// `POSE_GATE_GRACE`, while nearby occluded creatures (`<= 20 m`) and party members keep
+    /// posing and stale snapshots fall back cleanly to CPU `ViewVisibility`.
+    #[test]
+    fn gpu_occlusion_gates_distant_occluded_poses_and_preserves_near_and_fallback() {
+        use crate::render::occlusion::{
+            CreatureGpuVisibility, CreatureOcclusion, CreatureOcclusionSnapshot, MAX_OCCLUSION_LAG_FRAMES,
+        };
+        use bevy::ecs::entity::EntityHashMap;
+
+        let mut app = app();
+        let camera = app
+            .world_mut()
+            .spawn((PathCamera, GlobalTransform::from_translation(Vec3::ZERO)))
+            .id();
+        let c = animated_clip(&mut app);
+        let (far_npc, _, far_bone) = creature(&mut app, std::slice::from_ref(&c), true);
+        let (near_npc, _, near_bone) = creature(&mut app, &[c], true);
+        // Mark both creatures' meshes CPU-frustum-visible so only GPU Hi-Z occlusion distinguishes them.
+        let mut meshes = app.world_mut().query_filtered::<&mut ViewVisibility, With<Mesh3d>>();
+        for mut vis in meshes.iter_mut(app.world_mut()) {
+            *vis = ViewVisibility::VISIBLE;
+        }
+        app.world_mut()
+            .entity_mut(far_npc)
+            .insert(GlobalTransform::from_translation(Vec3::new(45.0, 0.0, 0.0)));
+        app.world_mut()
+            .entity_mut(near_npc)
+            .insert(GlobalTransform::from_translation(Vec3::new(10.0, 0.0, 0.0)));
+
+        let mut creatures = EntityHashMap::default();
+        for entity in [far_npc, near_npc] {
+            creatures.insert(
+                entity,
+                CreatureGpuVisibility {
+                    model_visible: false,
+                    ring_visible: None,
+                },
+            );
+        }
+        app.insert_resource(CreatureOcclusion {
+            current_frame: 10,
+            active_camera: Some(camera),
+            latest: Some(CreatureOcclusionSnapshot {
+                camera,
+                frame: 9,
+                creatures,
+            }),
+        });
+
+        // Frame 1 inserts PoseGate; frames 2..=3 exhaust POSE_GATE_GRACE on the distant occluded NPC.
+        frames(&mut app, usize::from(POSE_GATE_GRACE) + 1);
+        assert!(is_held(&app, far_bone), "distant occluded NPC must stop posing");
+        assert!(
+            !is_held(&app, near_bone),
+            "nearby occluded NPC must keep posing for close shadows"
+        );
+
+        // Stale GPU snapshot falls back to CPU ViewVisibility and resumes posing immediately.
+        app.world_mut().resource_mut::<CreatureOcclusion>().current_frame = 10 + MAX_OCCLUSION_LAG_FRAMES;
+        app.update();
+        assert!(!is_held(&app, far_bone));
     }
 }
