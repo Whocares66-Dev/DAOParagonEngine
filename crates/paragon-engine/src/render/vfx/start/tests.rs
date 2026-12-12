@@ -391,6 +391,48 @@ fn an_object_made_inactive_and_active_in_one_frame_has_its_pictures_made_again()
     );
 }
 
+/// Repeated `Stop -> Show -> Stop -> Show` pairs for the same effect within one frame (such as
+/// `reapply_hand_item_effects` running across multiple equipped items during save load) end in `Show`, so the
+/// intermediate `Stop` must not be carried into the next frame to destroy the newly started visual.
+#[test]
+fn repeated_stop_show_pairs_in_one_frame_do_not_carry_stale_stop_into_next_frame() {
+    use paragon_core::game::effects::visuals::Order;
+    let (mut app, c, drawing) = planned_frames();
+    tell(
+        &mut app,
+        [
+            VisualOrder::Visual(Order::Stop {
+                holder: c,
+                id: PICTURE_ID,
+                immediate: true,
+            }),
+            VisualOrder::Visual(Order::Show {
+                holder: c,
+                id: PICTURE_ID,
+                row: PICTURE_ROW,
+            }),
+            VisualOrder::Visual(Order::Stop {
+                holder: c,
+                id: PICTURE_ID,
+                immediate: true,
+            }),
+            VisualOrder::Visual(Order::Show {
+                holder: c,
+                id: PICTURE_ID,
+                row: PICTURE_ROW,
+            }),
+        ],
+    );
+    app.update();
+    // Spawn the newly started picture (as `start_effects` does) and advance a frame: it must survive.
+    spawn_picture(&mut app, c, drawing);
+    app.update();
+    assert_eq!(
+        app.world().resource::<Planned>().0,
+        [(Vec::new(), vec![(c, Some(PICTURE_ID))]), (Vec::new(), Vec::new())]
+    );
+}
+
 /// When the engine places a visual on an object itself, the host shall start its picture in the frame it was told.
 /// [VfxManager::Place 0x0079EDC0]
 #[test]

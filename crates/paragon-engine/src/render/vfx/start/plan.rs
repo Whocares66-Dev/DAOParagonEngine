@@ -66,7 +66,12 @@ pub(crate) fn take_effect_orders(
     }
     for order in told.read() {
         match order {
-            &VisualOrder::Visual(Order::Show { holder, id, row }) => waiting.applied.push((holder, id, row)),
+            &VisualOrder::Visual(Order::Show { holder, id, row }) => {
+                // A newer Show supersedes any earlier Stop for this (holder, id) within the frame
+                // (e.g. repeated `reapply_hand_item_effects` Stop->Show pairs during save load or multi-slot equip).
+                waiting.stops_after_show.retain(|&(h, i)| (h, i) != (holder, id));
+                waiting.applied.push((holder, id, row));
+            }
             &VisualOrder::Visual(Order::Stop { holder, id, immediate }) => {
                 if waiting.applied.iter().any(|&(h, i, _)| (h, i) == (holder, id)) {
                     waiting.stops_after_show.push((holder, id));
@@ -480,9 +485,11 @@ pub(crate) fn plan_effects(
             }
         }
     }
-    // A stop for a picture made this frame waits for its entity (above).
+    // A stop for a picture made this frame waits for its entity (above), unless superseded by a newer Show.
+    let superseded_by_show =
+        |key: &(u32, i32)| applied.iter().any(|&(h, i, _)| (h, i) == *key) && !stops_after_show.contains(key);
     seen.carried.extend(endings.unclaimed_stops().filter(|(key, _)| {
-        (stops_after_show.contains(key) || carried_before.contains(key))
+        (stops_after_show.contains(key) || (carried_before.contains(key) && !superseded_by_show(key)))
             && starts.iter().any(|s| (s.object, s.id) == (key.0, Some(key.1)))
     }));
     let instants = asked.into_iter().filter_map(|e| {
