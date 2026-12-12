@@ -56,9 +56,32 @@ macro_rules! state_pipeline {
             key: bevy::pbr::MaterialPipelineKey<Self>,
         ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
             crate::render::state::apply(descriptor, &key.bind_group_data);
+            crate::render::material::apply_opaque_no_discard(descriptor, key.mesh_key);
             Ok(())
         }
     };
+}
+
+/// Elides unreachable `discard` instructions from main-pass opaque shaders so GPU drivers (especially Apple Silicon
+/// TBDR / Metal) enable hardware Early-Z and Hidden Surface Removal across solid architecture and characters.
+pub(super) fn apply_opaque_no_discard(
+    descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+    mesh_key: bevy::pbr::MeshPipelineKey,
+) {
+    let is_prepass = descriptor
+        .vertex
+        .shader_defs
+        .iter()
+        .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"));
+    if is_prepass
+        || mesh_key.contains(bevy::pbr::MeshPipelineKey::MAY_DISCARD)
+        || (mesh_key & bevy::pbr::MeshPipelineKey::BLEND_RESERVED_BITS) != bevy::pbr::MeshPipelineKey::BLEND_OPAQUE
+    {
+        return;
+    }
+    if let Some(fragment) = descriptor.fragment.as_mut() {
+        fragment.shader_defs.push(ShaderDefVal::Bool("NO_DISCARD".into(), true));
+    }
 }
 
 pub(crate) mod character;
@@ -1344,5 +1367,70 @@ mod parameter_tests {
         let mut blended = base_static();
         blended.state.blend = Some(bevy::render::render_resource::BlendState::ALPHA_BLENDING);
         assert_eq!(blended.effective_alpha_mode(), AlphaMode::Blend);
+    }
+
+    #[test]
+    fn apply_opaque_no_discard_only_sets_def_on_opaque_main_pass_pipelines() {
+        use super::apply_opaque_no_discard;
+        use bevy::pbr::MeshPipelineKey;
+        use bevy::prelude::*;
+        use bevy::render::render_resource::{
+            FragmentState, MultisampleState, PrimitiveState, RenderPipelineDescriptor, VertexState,
+        };
+        use bevy::shader::{Shader, ShaderDefVal};
+
+        let make_desc = |prepass: bool| {
+            let mut vertex_defs = Vec::new();
+            if prepass {
+                vertex_defs.push(ShaderDefVal::Bool("PREPASS_PIPELINE".into(), true));
+            }
+            RenderPipelineDescriptor {
+                label: None,
+                layout: Vec::new(),
+                immediate_size: 0,
+                vertex: VertexState {
+                    shader: Handle::<Shader>::default(),
+                    shader_defs: vertex_defs,
+                    entry_point: None,
+                    buffers: Vec::new(),
+                    constants: default(),
+                },
+                primitive: PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: MultisampleState::default(),
+                fragment: Some(FragmentState {
+                    shader: Handle::<Shader>::default(),
+                    shader_defs: Vec::new(),
+                    entry_point: None,
+                    targets: Vec::new(),
+                    constants: default(),
+                }),
+                zero_initialize_workgroup_memory: false,
+            }
+        };
+        let has_no_discard = |d: &RenderPipelineDescriptor| {
+            d.fragment
+                .as_ref()
+                .unwrap()
+                .shader_defs
+                .iter()
+                .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == "NO_DISCARD"))
+        };
+
+        let mut opaque = make_desc(false);
+        apply_opaque_no_discard(&mut opaque, MeshPipelineKey::BLEND_OPAQUE);
+        assert!(has_no_discard(&opaque));
+
+        let mut masked = make_desc(false);
+        apply_opaque_no_discard(&mut masked, MeshPipelineKey::MAY_DISCARD);
+        assert!(!has_no_discard(&masked));
+
+        let mut blended = make_desc(false);
+        apply_opaque_no_discard(&mut blended, MeshPipelineKey::BLEND_ALPHA);
+        assert!(!has_no_discard(&blended));
+
+        let mut prepass = make_desc(true);
+        apply_opaque_no_discard(&mut prepass, MeshPipelineKey::BLEND_OPAQUE);
+        assert!(!has_no_discard(&prepass));
     }
 }

@@ -641,8 +641,24 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
     for (name, id, defs) in [
         ("dao_shadow_caller", shadow_caller, base_defs.clone()),
         ("dao_static", dao_static, base_defs.clone()),
+        (
+            "dao_static_no_discard",
+            dao_static,
+            vec![
+                ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
+                ShaderDefVal::Bool("NO_DISCARD".into(), true),
+            ],
+        ),
         ("dao_terrain", dao_terrain, base_defs.clone()),
         ("dao_character", dao_character, base_defs.clone()),
+        (
+            "dao_character_no_discard",
+            dao_character,
+            vec![
+                ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
+                ShaderDefVal::Bool("NO_DISCARD".into(), true),
+            ],
+        ),
         ("dao_tree", dao_tree, base_defs),
         (
             "dao_tree_prepass_alpha_tested",
@@ -679,6 +695,12 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
         ),
     ] {
         let wgsl = cache.get(0, id, &defs).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        if name.ends_with("_no_discard") || name == "dao_tree_prepass_alpha_tested" {
+            assert!(
+                !wgsl.contains("discard;"),
+                "{name} must not emit discard instructions so hardware Early-Z / TBDR HSR stays enabled"
+            );
+        }
         validate_and_lower_with_msl(
             name,
             &wgsl,

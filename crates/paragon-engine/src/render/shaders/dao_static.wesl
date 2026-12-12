@@ -351,8 +351,10 @@ fn finish(
 ) -> vec4<f32> {
     var colour = tint_divide(tint_divide(colour_in, material.tint), inst_tint);
     colour = apply_scene_fog(colour, to_eye, load_scene_fog(slot, material.fog_scene.x));
-    if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
-        discard;
+    @if(!NO_DISCARD) {
+        if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
+            discard;
+        }
     }
     return vec4<f32>(colour, saturate(out_alpha));
 }
@@ -506,8 +508,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let prop = variant == 4u || variant == 5u || variant == 6u;
     let alpha_blended = variant == 1u || variant == 5u || variant == 9u;
     if (variant == 3u) {
-        if (alpha_test_discard(1.0, material.alpha_test)) {
-            discard;
+        @if(!NO_DISCARD) {
+            if (alpha_test_discard(1.0, material.alpha_test)) {
+                discard;
+            }
         }
         return vec4<f32>(0.0, 0.0, 0.0, 1.0); // Black.psh
     }
@@ -542,8 +546,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Static1_Punch's and Prop1_Punch's texkill: gone where the texture's alpha times the opacity
     // is under 0.3.
     let alpha = decal.a * material.misc.x;
-    if ((variant == 2u || variant == 6u) && alpha < 0.3) {
-        discard;
+    @if(!NO_DISCARD) {
+        if ((variant == 2u || variant == 6u) && alpha < 0.3) {
+            discard;
+        }
     }
 
     let model = u32(material.variant.z);
@@ -575,8 +581,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         lit = mix(lit, material.tint.rgb, material.tint.a);
         lit = tint_divide(lit, inst_tint);
         let out_alpha = select(material.misc.x, alpha, variant == 9u);
-        if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
-            discard;
+        @if(!NO_DISCARD) {
+            if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
+                discard;
+            }
         }
         return vec4<f32>(apply_scene_fog(lit, to_eye, load_scene_fog(slot, material.fog_scene.x)), saturate(out_alpha));
     }

@@ -754,8 +754,10 @@ fn eye(in: VertexOutput) -> vec4<f32> {
 fn eyelash(in: VertexOutput) -> vec4<f32> {
     let decal = sample_decal_bias(in.uv, -2.5);
     let alpha = decal.a * mat_misc().x;
-    if (alpha_test_discard(alpha, mat_alpha_test())) {
-        discard;
+    @if(!NO_DISCARD) {
+        if (alpha_test_discard(alpha, mat_alpha_test())) {
+            discard;
+        }
     }
     let geometric = normalize(in.world_normal);
     let v = normalize(view.world_position - in.world_position.xyz);
@@ -836,8 +838,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // equal to that (CMP_EQUAL), and passes 3 and 4 blend the rest by the cover (source alpha, one less it), the
         // back faces and then the front. The tests are the states', here and in the pipeline.
         let cover = sample_decal(in.uv).b * misc.x;
-        if (alpha_test_discard(cover, mat_alpha_test())) {
-            discard;
+        @if(!NO_DISCARD) {
+            if (alpha_test_discard(cover, mat_alpha_test())) {
+                discard;
+            }
         }
         return hair(in);
     }
@@ -942,8 +946,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let decal = sample_decal(in.uv);
     // A baked colour (a face's, a hair card's) cut out where its alpha is under a half.
-    if (variant.y > 0.5 && decal.a < 0.5) {
-        discard;
+    @if(!NO_DISCARD) {
+        if (variant.y > 0.5 && decal.a < 0.5) {
+            discard;
+        }
     }
     var colour_of = iec_to_working_linear(decal.rgb);
     var highlight_of = iec_to_working_linear(mask.rgb);
@@ -1059,7 +1065,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Ch1Alph's alpha: the decal's times the opacity; the state (Character_alpha.sta) blends it and tests it, GREATEREQUAL 8.
     if (variant.z > 0.5) {
         let alpha = decal.a * misc.x;
-        if (alpha_test_discard(alpha, mat_alpha_test())) { discard; }
+        @if(!NO_DISCARD) {
+            if (alpha_test_discard(alpha, mat_alpha_test())) { discard; }
+        }
         return vec4<f32>(colour, saturate(alpha));
     }
     return vec4<f32>(colour, saturate(misc.x));

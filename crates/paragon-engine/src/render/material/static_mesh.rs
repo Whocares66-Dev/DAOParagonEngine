@@ -893,7 +893,7 @@ impl DaoStatic {
     pub(crate) fn effective_alpha_mode(&self) -> AlphaMode {
         if self.state.blend.is_some() || !self.state.depth_write || self.state.color_write_mask == 0 {
             AlphaMode::Blend
-        } else if self.state.alpha_test.is_some() || matches!(self.params.variant.x as u8, 2 | 6) {
+        } else if self.state.alpha_test.is_some() || matches!(self.params.variant.x as u8, 1 | 2 | 5 | 6 | 9) {
             AlphaMode::Mask(0.3)
         } else {
             AlphaMode::Opaque
