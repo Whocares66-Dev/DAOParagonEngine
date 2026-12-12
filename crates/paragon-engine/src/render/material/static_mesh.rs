@@ -816,19 +816,15 @@ macro_rules! static_material {
             }
 
             fn bindless_slot_count() -> Option<bevy::render::render_resource::BindlessSlabResourceLimit> {
-                None
+                DaoStaticBindings::bindless_slot_count()
             }
 
-            fn bindless_supported(_render_device: &RenderDevice) -> bool {
-                // Disabled on Bevy 0.20 due to the same upstream `bevy_render::material_bind_groups` bugs as
-                // `DaoCharacter`: `ShaderBuffer` bindings always fail `gpu_resources_are_unchanged()` (forcing
-                // slab relocation without mesh re-extraction on fade/room-dim mutations), and duplicate default
-                // textures/samplers leak `allocated_resource_count` across area loads/unloads.
-                false
+            fn bindless_supported(render_device: &RenderDevice) -> bool {
+                DaoStaticBindings::bindless_supported(render_device)
             }
 
             fn bindless_descriptor() -> Option<bevy::render::render_resource::BindlessDescriptor> {
-                None
+                DaoStaticBindings::bindless_descriptor()
             }
 
             fn build_bind_group(
@@ -836,7 +832,7 @@ macro_rules! static_material {
                 layout: &BindGroupLayout,
                 render_device: &RenderDevice,
                 param: &mut SystemParamItem<'_, '_, Self::Param>,
-                _force_no_bindless: bool,
+                force_no_bindless: bool,
                 output: &mut BindGroupBuilder,
             ) -> Result<(), AsBindGroupError> {
                 DaoStaticBindings {
@@ -846,11 +842,11 @@ macro_rules! static_material {
                     dynamic_lights: DYNAMIC_LIGHTS,
                     scene_fog: crate::render::material::scene_fog::SCENE_FOG,
                 }
-                .build_bind_group(layout, render_device, param, true, output)
+                .build_bind_group(layout, render_device, param, force_no_bindless, output)
             }
 
-            fn bind_group_layout_entries(render_device: &RenderDevice, _force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
-                DaoStaticBindings::bind_group_layout_entries(render_device, true)
+            fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
+                DaoStaticBindings::bind_group_layout_entries(render_device, force_no_bindless)
             }
         }
     };

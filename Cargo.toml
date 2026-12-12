@@ -11,6 +11,7 @@ rust-version = "1.99"
 
 [workspace.dependencies]
 # Pinned (the user, 2026-10-17): a move to a later release is a step of its own.
+# Patched below to Whocares66-Dev/bevy `dao-paragon` (v0.20.0 + bindless fixes).
 bevy = { version = "=0.20.0", features = ["dds", "jpeg", "free_camera", "mp3", "smaa_luts"] }
 paragon-assets = { path = "crates/paragon-assets" }
 paragon-anim = { path = "crates/paragon-anim" }
@@ -102,3 +103,22 @@ strip = "debuginfo"
 # Re-apply on a new branch when Bevy's winit moves.
 [patch.crates-io]
 winit = { git = "https://github.com/Whocares66-Dev/winit", rev = "c336f7401493d95d3a15261a380d898d7d5f4d3b" }
+# bevy 0.20.0 fork (branch dao-paragon): fixes bindless ShaderBuffer equality check,
+# duplicate-resource slot leak (#26429), and slab-relocation mesh slot sync.
+# All directly depended bevy_* crates are patched to the same rev to avoid duplicate copies.
+bevy = { git = "https://github.com/Whocares66-Dev/bevy", rev = "13baa821f98b5547460b0223d74746565ed5bc02" }
+bevy_app = { git = "https://github.com/Whocares66-Dev/bevy", rev = "13baa821f98b5547460b0223d74746565ed5bc02" }
+bevy_asset = { git = "https://github.com/Whocares66-Dev/bevy", rev = "13baa821f98b5547460b0223d74746565ed5bc02" }
+bevy_camera = { git = "https://github.com/Whocares66-Dev/bevy", rev = "13baa821f98b5547460b0223d74746565ed5bc02" }
+bevy_color = { git = "https://github.com/Whocares66-Dev/bevy", rev = "13baa821f98b5547460b0223d74746565ed5bc02" }
+bevy_ecs = { git = "https://github.com/Whocares66-Dev/bevy", rev = "13baa821f98b5547460b0223d74746565ed5bc02" }
+bevy_image = { git = "https://github.com/Whocares66-Dev/bevy", rev = "13baa821f98b5547460b0223d74746565ed5bc02" }
+bevy_input = { git = "https://github.com/Whocares66-Dev/bevy", rev = "13baa821f98b5547460b0223d74746565ed5bc02" }
+bevy_log = { git = "https://github.com/Whocares66-Dev/bevy", rev = "13baa821f98b5547460b0223d74746565ed5bc02" }
+bevy_pbr = { git = "https://github.com/Whocares66-Dev/bevy", rev = "13baa821f98b5547460b0223d74746565ed5bc02" }
+bevy_render = { git = "https://github.com/Whocares66-Dev/bevy", rev = "13baa821f98b5547460b0223d74746565ed5bc02" }
+bevy_state = { git = "https://github.com/Whocares66-Dev/bevy", rev = "13baa821f98b5547460b0223d74746565ed5bc02" }
+bevy_text = { git = "https://github.com/Whocares66-Dev/bevy", rev = "13baa821f98b5547460b0223d74746565ed5bc02" }
+bevy_time = { git = "https://github.com/Whocares66-Dev/bevy", rev = "13baa821f98b5547460b0223d74746565ed5bc02" }
+bevy_ui = { git = "https://github.com/Whocares66-Dev/bevy", rev = "13baa821f98b5547460b0223d74746565ed5bc02" }
+bevy_window = { git = "https://github.com/Whocares66-Dev/bevy", rev = "13baa821f98b5547460b0223d74746565ed5bc02" }
