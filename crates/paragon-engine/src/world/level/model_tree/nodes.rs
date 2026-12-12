@@ -149,10 +149,10 @@ pub(super) fn spawn_nodes(
         } else {
             Visibility::default()
         };
-        // Only attach animation target components to skeleton rig nodes (`kind == "node"`, including `GOB`/`GOD`,
-        // whose `god_rotation` channel aligns characters forward from their 180-degree `.mmh` rest pose) — never
-        // `crst` crust hooks, `mshh` mesh nodes, or `nclt` cloth nodes.
-        let animatable = skeleton && node.mesh.is_none() && node.kind == "node";
+        // Attach animation target components to skeleton/placeable rig and mesh nodes (`kind == "node"` including
+        // `GOB`/`GOD` for `god_rotation`, and `mshh` mesh nodes such as door leaves and chest lids driven by
+        // placeable state clips), skipping only `crst` crust hooks and `nclt` cloth nodes.
+        let animatable = skeleton && !matches!(node.kind.as_str(), "crst" | "nclt");
         let animated = animatable.then_some(animated_by).flatten().map(|player| {
             (
                 crate::creature::anim::target_of(key),
@@ -515,8 +515,8 @@ mod tests {
         };
         let count_after_skeleton = world.query::<&Name>().iter(&world).count();
         assert_eq!(count_after_skeleton, 5);
-        // GOB, GOD (driven by `god_rotation` in locomotion clips), and bones receive AnimationTargetId;
-        // mesh (`mshh`) and crust hook (`crst`) nodes do not.
+        // GOB, GOD (driven by `god_rotation` in locomotion clips), bones, and mesh (`mshh`, e.g. door leaves /
+        // chest lids) receive AnimationTargetId; crust hook (`crst`) nodes do not.
         assert!(
             world
                 .get::<bevy::animation::AnimationTargetId>(skel_spawned[0].0)
@@ -535,7 +535,7 @@ mod tests {
         assert!(
             world
                 .get::<bevy::animation::AnimationTargetId>(skel_spawned[3].0)
-                .is_none()
+                .is_some()
         );
         assert!(
             world
