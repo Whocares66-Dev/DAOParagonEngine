@@ -617,7 +617,9 @@ impl Plugin for GraphicsEnhancementsPlugin {
                 PostUpdate,
                 (
                     sync_bevy_dof.after(crate::render::frame::tick),
-                    sync_anisotropy_materials.before(AssetEventSystems),
+                    sync_anisotropy_materials
+                        .after(crate::render::render_path::apply_materials)
+                        .before(AssetEventSystems),
                 ),
             );
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {

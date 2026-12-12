@@ -157,6 +157,7 @@ pub(crate) fn register(app: &mut App) {
                 tell_tree.run_if(active),
             )
                 .chain()
+                .in_set(crate::frame::InterfacePhase::Views)
                 .in_set(crate::frame::InterfaceUpdateSet),
         )
         // The paperdoll's picture of its figure (`UpdateCharGenScreenshot` 0x007C0190), lit by the paperdoll's rig.
@@ -167,6 +168,7 @@ pub(crate) fn register(app: &mut App) {
                 .chain()
                 .run_if(active)
                 .after(hide_wielded)
+                .in_set(crate::frame::InterfacePhase::Views)
                 .in_set(crate::frame::InterfaceUpdateSet),
         )
         .add_systems(PostUpdate, camera.in_set(crate::camera::CameraSystems::Write));

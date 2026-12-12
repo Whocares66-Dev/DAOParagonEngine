@@ -38,7 +38,12 @@ pub(crate) fn register(app: &mut App) {
             PreUpdate,
             (restore_mod_ui, take).chain().after(crate::input::InputSet::Read),
         )
-        .add_systems(Last, (queue_mod_screenshots, save_queued).chain());
+        .add_systems(
+            Last,
+            (queue_mod_screenshots, save_queued)
+                .chain()
+                .in_set(crate::frame::LastPhase::Screenshot),
+        );
 }
 
 fn restore_mod_ui(mut clean: ResMut<CleanCaptureState>, scaleform: Option<Res<paragon_plugin::gui::ModScaleform>>) {
@@ -160,7 +165,11 @@ fn save_queued(
     mut screenshots: ResMut<Screenshots>,
     load: Option<Res<crate::ui::loadscreen::LoadScreen>>,
     movies: Option<Res<crate::ui::video::Movies>>,
+    swapped: Option<Res<crate::world::transition::WorldSwappedThisFrame>>,
 ) {
+    if swapped.is_some_and(|s| s.0) {
+        return;
+    }
     let frame = render_frame(
         load.is_some_and(|l| l.world_hidden()),
         movies.is_some_and(|m| m.playing()),

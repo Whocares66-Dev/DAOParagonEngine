@@ -300,6 +300,7 @@ pub(crate) fn register(app: &mut App) {
                 .pipe(update)
                 .run_if(crate::modes::mode_is(paragon_core::gui::GameMode::floaty_layer_updates))
                 .in_set(FloatyUpdate)
+                .in_set(crate::frame::InterfacePhase::Views)
                 .in_set(crate::frame::InterfaceUpdateSet)
                 .after(crate::frame::ModeUpdateSet),
         );

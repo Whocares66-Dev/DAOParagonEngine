@@ -67,8 +67,14 @@ pub(super) fn extract_layers(shared: Res<Shared>) {
     shared.0.layers.extract();
 }
 
-/// After the frame is submitted: the movies' frames handed on are done, their staging belts free again.
-pub(super) fn finish_layers(shared: Res<Shared>) {
+/// After the frame is submitted: submit any leftover `Layer::Kept` off-screen texture updates if
+/// `interface_over_frame` did not run this frame (e.g. minimized window or inactive 3D camera), then
+/// recall staging belts so Ruffle's `needs_render()` state can never desync from a movie's kept texture.
+pub(super) fn finish_layers(shared: Res<Shared>, queue: Res<bevy::render::renderer::RenderQueue>) {
+    let leftover = shared.0.layers.take_unsubmitted_kept_buffers();
+    if !leftover.is_empty() {
+        queue.submit(leftover);
+    }
     shared.0.layers.finish_frame();
 }
 
@@ -268,7 +274,17 @@ pub(crate) fn interface_over_frame(
     mut picture_view: Local<Option<(wgpu::Texture, wgpu::TextureView)>>,
 ) {
     let target = view.into_inner();
-    let Some(over) = shared.0.layers.take() else { return };
+    let Some(mut over) = shared.0.layers.take() else { return };
+    // The kept pictures' command buffers draw into their movies' own off-screen textures, nothing of the
+    // frame: submit ALL of them unconditionally BEFORE any early return so a resize/format mismatch can
+    // never leave a kept texture stale while Ruffle's `needs_render()` is false.
+    for (_, layer) in &mut over.buffers {
+        if let Layer::Kept { buffer, .. } = layer
+            && let Some(buffer) = buffer.take()
+        {
+            ctx.add_command_buffer(buffer);
+        }
+    }
     let frame: &wgpu::Texture = target.main_texture();
     let size = over.picture.size();
     let Some(encoding) = FrameEncoding::for_format(frame.format()) else {
@@ -276,16 +292,6 @@ pub(crate) fn interface_over_frame(
     };
     if over.origin.saturating_add(size.width) > frame.width() || size.height > frame.height() {
         return;
-    }
-    // The kept pictures' command buffers draw into their movies' own textures, nothing of the picture: all go first, so
-    // that the blends after them share one encoder (a command buffer costs its finish and its place in the submission).
-    let mut over = over;
-    for (_, layer) in &mut over.buffers {
-        if let Layer::Kept { buffer, .. } = layer
-            && let Some(buffer) = buffer.take()
-        {
-            ctx.add_command_buffer(buffer);
-        }
     }
     let cached_picture_view = match &mut *picture_view {
         Some((tex, view)) if *tex == over.picture => view,
@@ -337,8 +343,9 @@ pub(crate) fn interface_over_frame(
             match layer {
                 Layer::Replay(buffer) => {
                     if !kept_run.is_empty() {
-                        over.blend
-                            .lay_many(ctx.command_encoder(), picture_size, cached_picture_view, &kept_run);
+                        if let Some(blend) = &over.blend {
+                            blend.lay_many(ctx.command_encoder(), picture_size, cached_picture_view, &kept_run);
+                        }
                         kept_run.clear();
                     }
                     ctx.add_command_buffer(buffer);
@@ -346,9 +353,10 @@ pub(crate) fn interface_over_frame(
                 Layer::Kept { picture, .. } => kept_run.push(picture),
             }
         }
-        if !kept_run.is_empty() {
-            over.blend
-                .lay_many(ctx.command_encoder(), picture_size, cached_picture_view, &kept_run);
+        if !kept_run.is_empty()
+            && let Some(blend) = &over.blend
+        {
+            blend.lay_many(ctx.command_encoder(), picture_size, cached_picture_view, &kept_run);
         }
     }
     match encoding {

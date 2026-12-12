@@ -172,7 +172,10 @@ impl Plugin for DaoMaterialPlugin {
             ),
         )
         .add_systems(Startup, load_common_library)
-        .add_systems(PostUpdate, sync_common_shader_defs)
+        .add_systems(
+            PostUpdate,
+            sync_common_shader_defs.before(bevy::asset::AssetEventSystems),
+        )
         // Commit any `Last`/`Update` buffer resizes (level loads, spawned figures/placeables) BEFORE
         // `AssetEventSystems` flushes `AssetEvent<ShaderBuffer>` and `AssetEvent<DaoStatic>` /
         // `AssetEvent<DaoCharacter>`, so materials whose textures are already GPU-cached never draw
@@ -181,7 +184,9 @@ impl Plugin for DaoMaterialPlugin {
         .add_systems(
             PostUpdate,
             (
-                (reclaim_static_instances, upload_static_lighting).chain(),
+                (reclaim_static_instances, upload_static_lighting)
+                    .chain()
+                    .after(crate::render::render_path::apply_materials),
                 sync_character_lights,
                 sync_scene_fog,
             )

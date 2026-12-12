@@ -48,7 +48,7 @@ mod target;
 
 use self::chargen::{char_gen_save_info, hero_stats_taken, hero_stats_xml, save_info_steps, update_character_portrait};
 pub use self::studio::Studio;
-use self::studio::{ask, make, subject};
+use self::studio::{ask, make, subject, sync_generation};
 use self::target::count_compiling;
 use bevy::prelude::*;
 use bevy::render::{Render, RenderApp, RenderSystems};
@@ -122,6 +122,7 @@ pub(crate) fn register(app: &mut App) {
         .add_systems(
             Update,
             (
+                sync_generation,
                 read_rig,
                 ask,
                 subject.pipe(make).run_if(|studio: Res<Studio>| studio.has_work()),
@@ -132,9 +133,15 @@ pub(crate) fn register(app: &mut App) {
                     .run_if(|chargen: Res<crate::ui::gui::chargen_messages::CharGenState>| chargen.hero_stats_due),
             )
                 .chain()
+                .in_set(crate::frame::InterfacePhase::Views)
                 .in_set(crate::frame::InterfaceUpdateSet),
         )
-        .add_systems(Update, script_messages.in_set(crate::frame::InterfaceUpdateSet));
+        .add_systems(
+            Update,
+            script_messages
+                .in_set(crate::frame::InterfacePhase::Views)
+                .in_set(crate::frame::InterfaceUpdateSet),
+        );
     if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
         render_app
             .insert_resource(compiling)

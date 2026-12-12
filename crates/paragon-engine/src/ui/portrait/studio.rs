@@ -50,6 +50,8 @@ pub struct Studio {
     rendered_size: u32,
     /// The active portrait's pixels once the GPU readback completes.
     done: Option<Vec<u8>>,
+    /// Generation of [`crate::scripting::rules::RulesReplaced`] this studio state belongs to.
+    rules_generation: u32,
 }
 
 impl Studio {
@@ -63,6 +65,36 @@ impl Studio {
             self.extra_subjects.insert(creature_id);
         }
     }
+}
+
+/// Resets portrait studio queues, in-flight captures, and registered rendered portraits whenever a
+/// full rules-world replacement (save load, new game, or return to start menu) advances
+/// [`crate::scripting::rules::RulesReplaced`].
+pub(super) fn sync_generation(
+    rules_replaced: Option<Res<crate::scripting::rules::RulesReplaced>>,
+    mut studio: ResMut<Studio>,
+    mut names: ResMut<PortraitNames>,
+    registered: Res<Registered>,
+    mut commands: Commands,
+) {
+    let Some(replaced) = rules_replaced else {
+        return;
+    };
+    if replaced.0 == studio.rules_generation {
+        return;
+    }
+    studio.rules_generation = replaced.0;
+    studio.queue.clear();
+    studio.asked.clear();
+    studio.extra_subjects.clear();
+    studio.done = None;
+    if let Some(c) = studio.current.take() {
+        commands.entity(c.camera).try_despawn();
+        commands.entity(c.light).try_despawn();
+        commands.entity(c.scene).try_despawn();
+    }
+    names.0.clear();
+    registered.0.lock().unwrap().clear();
 }
 
 struct Current {
@@ -126,10 +158,20 @@ pub(super) fn ask(
     meshes: Query<(), With<Mesh3d>>,
     mut figures: Local<HashMap<u32, (Entity, Option<Entity>, usize, Option<i32>)>>,
     mut live_figures: Local<HashSet<u32>>,
-    (mut last_moves, mut members): (Local<Vec<(u8, f32)>>, Local<Vec<u32>>),
-    stage: Option<ResMut<crate::ui::stage::Stage>>,
+    (mut last_moves, mut members, mut last_rules_gen): (Local<Vec<(u8, f32)>>, Local<Vec<u32>>, Local<u32>),
+    (stage, rules_replaced): (
+        Option<ResMut<crate::ui::stage::Stage>>,
+        Option<Res<crate::scripting::rules::RulesReplaced>>,
+    ),
     display_scale: DisplayScale,
 ) {
+    if let Some(replaced) = rules_replaced
+        && replaced.0 != *last_rules_gen
+    {
+        *last_rules_gen = replaced.0;
+        figures.clear();
+        last_moves.clear();
+    }
     let desired_size = scaled_figure_size((PORTRAIT_SIZE, PORTRAIT_SIZE), display_scale.factor()).0;
     if studio.rendered_size != 0 && studio.rendered_size != desired_size {
         studio.asked.clear();
@@ -547,9 +589,12 @@ pub(super) fn make(
                 current.materials.len()
             );
             current.read = true;
+            let expected_generation = studio.rules_generation;
             commands.spawn(ReadbackOnce::texture(current.image.clone())).observe(
-                |mut event: On<ReadbackComplete>, mut studio: ResMut<Studio>, mut commands: Commands| {
-                    studio.done = Some(std::mem::take(&mut event.data));
+                move |mut event: On<ReadbackComplete>, mut studio: ResMut<Studio>, mut commands: Commands| {
+                    if studio.rules_generation == expected_generation {
+                        studio.done = Some(std::mem::take(&mut event.data));
+                    }
                     commands.entity(event.entity).try_despawn();
                 },
             );
@@ -826,6 +871,74 @@ mod tests {
             app.world().resource::<Studio>().queue,
             vec![hero_id],
             "studio.queue must not accumulate duplicate entries for the same creature"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_generation_clears_studio_and_registered_portraits_on_rules_replaced() {
+        let (mut app, dir) = ask_test_app("rules_replaced_reset");
+        let hero_id = app.world().resource::<ActiveHero>().0;
+        app.init_resource::<Registered>()
+            .insert_resource(crate::scripting::rules::RulesReplaced(0))
+            .add_systems(Update, sync_generation.before(ask));
+        {
+            let tree = app.world().resource::<crate::ui::gui::SharedTree>().clone();
+            let mut tree = tree.lock();
+            tree.front_end = 0;
+            tree.members.push(paragon_core::gui::tree::Member {
+                id: hero_id,
+                ..Default::default()
+            });
+        }
+        // Seed stale state from a previous save session.
+        {
+            let mut studio = app.world_mut().resource_mut::<Studio>();
+            studio.request_portrait(999);
+            studio.done = Some(vec![1, 2, 3, 4]);
+        }
+        app.world_mut()
+            .resource_mut::<PortraitNames>()
+            .0
+            .insert(hero_id, "portrait_old".to_owned());
+        app.world().resource::<Registered>().0.lock().unwrap().insert(
+            "portrait_old".to_owned(),
+            Picture {
+                width: 1,
+                height: 1,
+                rgba: vec![255, 0, 0, 255],
+            },
+        );
+
+        app.update();
+        assert_eq!(app.world().resource::<Studio>().queue, vec![999, hero_id]);
+
+        // Advance RulesReplaced (simulating Save Load / New Game / Exit to Start Menu).
+        app.world_mut()
+            .resource_mut::<crate::scripting::rules::RulesReplaced>()
+            .0 += 1;
+        app.update();
+
+        let studio = app.world().resource::<Studio>();
+        assert_eq!(studio.rules_generation, 1);
+        assert!(studio.done.is_none(), "stale GPU readback pixels must be discarded");
+        assert!(
+            studio.extra_subjects.is_empty(),
+            "stale extra portrait requests from the prior save must be cleared"
+        );
+        assert_eq!(
+            studio.queue,
+            vec![hero_id],
+            "active party member should be cleanly re-queued after reset"
+        );
+        assert!(
+            app.world().resource::<PortraitNames>().0.is_empty(),
+            "stale portrait token names must be cleared on rules replacement"
+        );
+        assert!(
+            app.world().resource::<Registered>().0.lock().unwrap().is_empty(),
+            "stale rendered portraits must be cleared on rules replacement"
         );
 
         let _ = std::fs::remove_dir_all(&dir);

@@ -58,6 +58,7 @@ pub(crate) fn register(app: &mut App) {
             Update,
             (crate::ui::portrait::read_rig, view::show_page.pipe(view::paperdoll))
                 .chain()
+                .in_set(crate::frame::InterfacePhase::Views)
                 .in_set(crate::frame::InterfaceUpdateSet),
         );
     if let Some(render) = app.get_sub_app_mut(RenderApp) {

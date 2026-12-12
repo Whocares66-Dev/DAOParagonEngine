@@ -129,6 +129,9 @@ pub struct Gui {
     appeared: HashSet<String>,
     /// The movie root's IMM32 block (`ime.rs`).
     imm: Imm,
+    /// Host-side dirty flag set whenever bridge/input calls mutate the movie outside Ruffle's 30 Hz `run_frame()`,
+    /// ensuring `needs_render()` catches every update at 60–144 Hz until `render()` runs.
+    dirty: bool,
 }
 
 impl Drop for Gui {
@@ -285,6 +288,7 @@ impl Gui {
             sticky: Sticky::default(),
             appeared: HashSet::new(),
             imm: Imm::present(),
+            dirty: true,
         })
     }
 
@@ -457,14 +461,18 @@ impl Gui {
     /// shapes draw whatever is drawn into the texture, stretched over the picture's own size. Once the movie is loaded
     /// (`is_ready`) and before its first frame is drawn: false when the movie has no such picture or has drawn it.
     pub fn bind_bitmap(&mut self, name: &str, texture: wgpu::Texture) -> bool {
-        self.with_player(|player| {
+        let bound = self.with_player(|player| {
             let renderer: &mut dyn std::any::Any = player.renderer_mut();
             let Some(backend) = renderer.downcast_mut::<WgpuRenderBackend<MovieTarget>>() else {
                 return false;
             };
             let handle = backend.register_texture(texture);
             player.set_bitmap_handle(name, handle)
-        })
+        });
+        if bound {
+            self.dirty = true;
+        }
+        bound
     }
 
     /// The engine's side, after the player is made.
@@ -476,9 +484,9 @@ impl Gui {
         self.preloaded
     }
 
-    /// Whether the movie has changed since it was last drawn (a frame run, an event, the view): `Player::needs_render`.
+    /// Whether the movie has changed since it was last drawn (a frame run, host bridge/input mutation, or view resize).
     pub fn needs_render(&self) -> bool {
-        self.player.lock().unwrap().needs_render()
+        self.dirty || self.player.lock().unwrap().needs_render()
     }
 
     /// Keep the movie's own texture even when it uses non-normal blend modes that only blend over the movie's own art.
@@ -499,6 +507,7 @@ impl Gui {
     }
 
     pub fn render(&mut self) {
+        self.dirty = false;
         // The staging belts of the frames the render world has submitted since, free again (layers.rs).
         let mut player = self.player.lock().unwrap();
         let renderer: &mut dyn std::any::Any = player.renderer_mut();
@@ -519,6 +528,7 @@ impl Gui {
     }
 
     pub fn resize_with_scale(&mut self, size: (u32, u32), no_scale_factor: f64) {
+        self.dirty = true;
         let scale_factor = match self.scale_mode {
             MovieScaleMode::NoScale => no_scale_factor.max(0.1),
             MovieScaleMode::ShowAll => 1.0,

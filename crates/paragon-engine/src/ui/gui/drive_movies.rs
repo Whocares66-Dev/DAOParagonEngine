@@ -561,12 +561,6 @@ fn drive_movies(
                 }
                 gui.invoke("_root", "StartSceneFromGame", &[]);
                 gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
-                // Strip the dead online Log In widget from the start menu and DLC manager (no BioWare servers exist).
-                if movie.name == "startmenu2" {
-                    gui.set_variable("LoginWidgetContainer_mc._visible", ExternalValue::Bool(false));
-                } else if movie.name == "prccontentmanager" {
-                    gui.set_variable("LoginWidget_mc._visible", ExternalValue::Bool(false));
-                }
                 // Load any mod child SWFs configured via `ModScaleform::load_into` into `_root.<clip_name>`.
                 if let Some(sf) = &scaleform {
                     for (idx, child) in sf.child_loads_for(&movie.name).into_iter().enumerate() {
@@ -597,12 +591,14 @@ fn drive_movies(
                 gui.invoke(&call.target, &call.method, &args);
             }
             advance_outro(gui, &movie.name, &mut movie.outro_played, &tree);
-            if !movie.art_hidden
-                && movie.elapsed > 0.5
-                && let Some((_, clip)) = PAPERDOLL_ART.iter().find(|(m, _)| *m == movie.name)
-            {
-                movie.art_hidden = true;
-                gui.set_variable(&format!("{clip}._visible"), ExternalValue::Bool(false));
+            // Enforce host-owned visibility overrides live (read-only when already hidden; self-heals if Flash
+            // places or recreates the clip on a later frame).
+            if movie.name == "startmenu2" {
+                gui.enforce_variable("LoginWidgetContainer_mc._visible", ExternalValue::Bool(false));
+            } else if movie.name == "prccontentmanager" {
+                gui.enforce_variable("LoginWidget_mc._visible", ExternalValue::Bool(false));
+            } else if let Some((_, clip)) = PAPERDOLL_ART.iter().find(|(m, _)| *m == movie.name) {
+                gui.enforce_variable(&format!("{clip}._visible"), ExternalValue::Bool(false));
             }
             // The data the movie observes, delivered as the engine delivers it.
             tree.lock().resolution = size;
@@ -623,7 +619,6 @@ fn drive_movies(
                 &tree,
                 &mut keep.map_batch,
                 suppress_pause_indicator,
-                &mut movie.pause_indicator_visible,
             );
             // The engine's calls into this movie (`InvokeCallbackMessage`, the message box's buttons, a screen's show).
             {

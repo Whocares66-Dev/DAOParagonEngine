@@ -125,6 +125,7 @@ impl Plugin for LoadScreenPlugin {
                 Update,
                 (run.in_set(LoadScreenUpdate), show_backdrop)
                     .chain()
+                    .in_set(crate::frame::InterfacePhase::LoadScreen)
                     .in_set(crate::frame::InterfaceUpdateSet),
             );
         if let Some(render) = app.get_sub_app_mut(RenderApp) {

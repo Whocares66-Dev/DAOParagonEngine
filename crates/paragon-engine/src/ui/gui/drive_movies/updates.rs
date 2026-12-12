@@ -16,7 +16,6 @@ pub(super) fn deliver(
     tree: &SharedTree,
     map_batch: &mut (u64, u64),
     suppress_pause_indicator: bool,
-    pause_indicator_visible: &mut Option<bool>,
 ) {
     // A travel's leg: the engine's load step 7 asks the world map's movie whether it is still travelling and
     // animating its route (GUIWorldMap 0x0072EDC0, WorldMap.as's `GetTravelling` and `GetAnimating`);
@@ -40,13 +39,10 @@ pub(super) fn deliver(
     // The floaty layer's lists, given once a frame as the engine's update gives them (0x0063E5B0, floaty.rs),
     // kept while the movie cannot take them.
     if name == "floatylayer" {
-        if started {
-            let want = !suppress_pause_indicator;
-            if *pause_indicator_visible != Some(want)
-                && gui.set_variable_took("_root.PauseIndicator_mc._visible", ExternalValue::Bool(want))
-            {
-                *pause_indicator_visible = Some(want);
-            }
+        // Only suppress the pause indicator while a mod explicitly requests it; never force `_visible = true`
+        // when unpaused or cache a one-shot latch that Flash can reset.
+        if started && suppress_pause_indicator {
+            gui.enforce_variable("_root.PauseIndicator_mc._visible", ExternalValue::Bool(false));
         }
         let batch = {
             let mut t = tree.lock();
@@ -95,10 +91,10 @@ pub(super) fn deliver(
     // The area map's fog: the clip for `mapmask` holds the picture through the explored ground (gui_map.rs,
     // fog.rs), shown as it is, in the place of the three layers' `alpha` and `erase` blends, which Ruffle does
     // not make of them what the game's Scaleform does: that clip is drawn normally and the two copies of the
-    // picture are hidden. Applied each frame the full map is up because `map.gfx` resets `MapMask_mc.blendMode`
-    // asynchronously after `img://mapmask.dds` finishes loading.
+    // picture are hidden. Enforced live so async `img://mapmask.dds` loads resetting `blendMode` self-heal
+    // without dirtying the stage once applied.
     if fogged {
-        gui.set_variable(
+        gui.enforce_variable(
             "Map.cm_MapContainer.Map_mc.MapMask_mc.blendMode",
             ExternalValue::String("normal".into()),
         );
@@ -106,7 +102,7 @@ pub(super) fn deliver(
             "Map.cm_MapContainer.Map_mc.MapImage_mc._visible",
             "Map.cm_MapContainer.Map_mc.MapImageAlpha_mc._visible",
         ] {
-            gui.set_variable(path, ExternalValue::Bool(false));
+            gui.enforce_variable(path, ExternalValue::Bool(false));
         }
     }
     if let Some((ids, positions, flags)) = pending {
@@ -208,14 +204,12 @@ fn deliver_callbacks(tree: &SharedTree, movies: &mut Movies, keep: &mut Kept, at
     keep.invokes
         .extend(tree.lock().invokes.extract_if(.., |call| call.argument.is_some()));
     for call in keep.invokes.drain(..) {
-        if let Some(gui) = movies
-            .list
-            .iter_mut()
-            .find(|m| m.name == call.movie)
-            .and_then(|m| m.gui.as_mut())
+        if let Some(movie) = movies.list.iter_mut().find(|m| m.name == call.movie)
+            && let Some(gui) = movie.gui.as_mut()
         {
             let args = call.argument.map(ExternalValue::String);
             gui.invoke(&call.object, &call.method, args.as_slice());
+            movie.last_hit = None;
         } else {
             debug!("gui: no movie {} for {}.{}", call.movie, call.object, call.method);
         }

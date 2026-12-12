@@ -163,8 +163,27 @@ impl Plugin for GuiPlugin {
                     crate::ui::ui_scale::register_options,
                 ),
             )
-            // Before every reader of the pointer: the GUI's frame and the world's (controls.rs `Pointer`).
-            .add_systems(PreUpdate, release_remote_pointer)
+            // Before every reader of the pointer: the GUI's frame and the world's (controls.rs `Pick`), after Bevy's
+            // input systems update window cursor positions for the frame.
+            .add_systems(
+                PreUpdate,
+                release_remote_pointer
+                    .after(bevy::input::InputSystems)
+                    .before(crate::input::controls::Pick),
+            )
+            // The mode switch's HUD is made in the frame of the switch, before the movies advance: the engine's mode
+            // enter hides it as the switch is made (CloseHud 0x00606CF0, HideHud 0x00606D50). A conversation's opening
+            // lines run before the switch (GameModeDialog::AcceptData 0x0068FDA0 calls Conversation::Start first), and
+            // an alert they raise must find the notifications already down, as it does in the engine, where no frame is
+            // drawn between.
+            .add_systems(
+                Update,
+                hud_on_mode_change
+                    .in_set(crate::frame::InterfacePhase::Views)
+                    .in_set(crate::frame::InterfaceUpdateSet)
+                    .after(crate::conversation::dialogue::DialogueSystems)
+                    .before(crate::ui::approval::refresh),
+            )
             .add_systems(
                 Update,
                 (
@@ -174,10 +193,23 @@ impl Plugin for GuiPlugin {
                     crate::ui::tutorials::refresh,
                     quickbars_update,
                     announce_selection_change,
-                    refresh_tree
-                        .pipe(refreshed)
-                        .in_set(TreeRefreshSet)
-                        .after(super::loadscreen::LoadScreenUpdate),
+                )
+                    .chain()
+                    .in_set(crate::frame::InterfacePhase::Views)
+                    .in_set(crate::frame::InterfaceUpdateSet),
+            )
+            .add_systems(
+                Update,
+                refresh_tree
+                    .pipe(refreshed)
+                    .in_set(TreeRefreshSet)
+                    .in_set(crate::frame::InterfacePhase::TreeRefresh)
+                    .in_set(crate::frame::InterfaceUpdateSet)
+                    .after(super::loadscreen::LoadScreenUpdate),
+            )
+            .add_systems(
+                Update,
+                (
                     write_back_newly_acquired,
                     sync_mod_movies,
                     over_frame,
@@ -185,11 +217,9 @@ impl Plugin for GuiPlugin {
                     drive
                         .after(crate::frame::ModeUpdateSet)
                         .after(crate::ui::floaty::FloatyUpdate),
-                    crate::ui::party::pointer.run_if(|tree: Res<SharedTree>, input: Res<GuiInput>| {
-                        input.last_press.is_some() || tree.lock().picker.is_some()
-                    }),
                 )
                     .chain()
+                    .in_set(crate::frame::InterfacePhase::Present)
                     .in_set(crate::frame::InterfaceUpdateSet),
             )
             .init_resource::<TalkAsked>()
@@ -210,7 +240,6 @@ impl Plugin for GuiPlugin {
                         .after(super::loadscreen::LoadScreenUpdate),
                     crate::ui::map::script_open,
                     crate::ui::map::label_keys,
-                    crate::ui::map::travel,
                     crate::ui::options_menu::alt_enter,
                     crate::ui::options_menu::apply,
                     crate::ui::options_menu::key_remap,
@@ -221,6 +250,7 @@ impl Plugin for GuiPlugin {
                     }),
                 )
                     .chain()
+                    .in_set(crate::frame::InterfacePhase::Views)
                     .in_set(crate::frame::InterfaceUpdateSet),
             )
             // A save or a load needs the whole world; it runs where an area transition does (transition.rs), after the
@@ -229,23 +259,12 @@ impl Plugin for GuiPlugin {
             .add_systems(
                 Last,
                 (
-                    crate::ui::saves::run_jobs,
+                    crate::ui::saves::run_jobs.in_set(crate::frame::LastPhase::Jobs),
                     sync_blank_frame
+                        .in_set(crate::frame::LastPhase::PresentGate)
                         .after(crate::ui::saves::run_jobs)
                         .after(crate::world::transition::WorldLoadSet),
                 ),
-            )
-            // The mode switch's HUD is made in the frame of the switch, before the movies advance: the engine's mode
-            // enter hides it as the switch is made (CloseHud 0x00606CF0, HideHud 0x00606D50). A conversation's opening
-            // lines run before the switch (GameModeDialog::AcceptData 0x0068FDA0 calls Conversation::Start first), and
-            // an alert they raise must find the notifications already down, as it does in the engine, where no frame is
-            // drawn between.
-            .add_systems(
-                Update,
-                hud_on_mode_change
-                    .in_set(crate::frame::InterfaceUpdateSet)
-                    .after(crate::conversation::dialogue::DialogueSystems)
-                    .before(crate::ui::approval::refresh),
             )
             .add_systems(
                 Update,
@@ -292,6 +311,14 @@ impl Plugin for GuiPlugin {
                         ),
                     )
                         .chain(),
+                )
+                    .chain()
+                    .in_set(crate::frame::InterfacePhase::Views)
+                    .in_set(crate::frame::InterfaceUpdateSet),
+            )
+            .add_systems(
+                Update,
+                (
                     actions,
                     appearance_head,
                     portrait_talk.pipe(talk_to),
@@ -302,8 +329,13 @@ impl Plugin for GuiPlugin {
                     saving_scene,
                     quit_asked,
                     front_end,
+                    crate::ui::party::pointer.run_if(|tree: Res<SharedTree>, input: Res<GuiInput>| {
+                        input.last_press.is_some() || tree.lock().picker.is_some()
+                    }),
+                    crate::ui::map::travel,
                 )
                     .chain()
+                    .in_set(crate::frame::InterfacePhase::PostDrive)
                     .in_set(crate::frame::InterfaceUpdateSet),
             );
         let plays = |movie: &str| self.0.iter().any(|m| m == movie);

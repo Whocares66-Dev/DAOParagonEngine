@@ -47,6 +47,7 @@ impl Gui {
             };
             player.handle_event(event)
         };
+        self.dirty = true;
         self.sync_mouse_cursor();
         handled
     }
@@ -56,6 +57,7 @@ impl Gui {
         if !self.input.admit(EventKind::Mouse, 0) {
             return;
         }
+        self.dirty = true;
         self.player.lock().unwrap().handle_event(PlayerEvent::MouseWheel {
             delta: ruffle_core::events::MouseWheelDelta::Lines(notches),
         });
@@ -68,6 +70,7 @@ impl Gui {
         if !self.input.admit(EventKind::Mouse, 0) {
             return;
         }
+        self.dirty = true;
         self.call_bridge(
             bridge::MOUSE,
             [Value::String(kind.into()), Value::Number(f64::from(button))],
@@ -160,6 +163,7 @@ impl Gui {
     /// A key event to the player, with what the host keeps of it: the code held down, and the toggle key Ruffle flips
     /// on its press.
     fn send(&mut self, event: PlayerEvent, code: u32, down: bool) {
+        self.dirty = true;
         self.player.lock().unwrap().handle_event(event);
         if down {
             if let Err(at) = self.sent_down.binary_search(&code) {
@@ -268,6 +272,7 @@ impl Gui {
                 .push(format!("Error: IMM32.DLL is not available, error code = 0x{code:X}"));
         }
         let mut player = self.player.lock().unwrap();
+        let mut applied_ime = false;
         for action in outcome.actions {
             let event = match action {
                 ime::Action::ReplaceSelectionWithEmpty => ImeEvent::Commit(String::new()),
@@ -277,6 +282,11 @@ impl Gui {
                 ime::Action::SetComposition(c) => ImeEvent::Preedit(c.to_string(), Some((c.len_utf8(), c.len_utf8()))),
             };
             player.handle_event(PlayerEvent::Ime(event));
+            applied_ime = true;
+        }
+        drop(player);
+        if applied_ime {
+            self.dirty = true;
         }
         outcome.answer
     }
@@ -291,6 +301,7 @@ impl Gui {
         if c.is_control() {
             return;
         }
+        self.dirty = true;
         self.player
             .lock()
             .unwrap()

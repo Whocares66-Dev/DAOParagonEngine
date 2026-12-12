@@ -250,14 +250,18 @@ impl Plugin for ScriptPlugin {
                         .before(crate::frame::ModeUpdateSet),
                     #[cfg(feature = "gui")]
                     // Read back the training seen this frame and hand the option to the next world pass.
-                    tutorial_option.in_set(crate::frame::InterfaceUpdateSet),
+                    tutorial_option
+                        .in_set(crate::frame::InterfacePhase::PostDrive)
+                        .in_set(crate::frame::InterfaceUpdateSet),
                 ),
             )
             // A destroyed object's drawing goes at the end of the frame of its destroy, before a transition's or a
             // load's routine makes the next area's.
             .add_systems(
                 Last,
-                objects::despawn_gone.before(crate::world::transition::update_loading_mode),
+                objects::despawn_gone
+                    .in_set(crate::frame::LastPhase::Despawn)
+                    .before(crate::world::transition::update_loading_mode),
             )
             // `FrameStep` (0x004025C0): the animation manager's update after the frame clock's.
             .add_systems(
@@ -274,6 +278,7 @@ impl Plugin for ScriptPlugin {
                 PostUpdate,
                 ShowActiveSet
                     .after(crate::camera::CameraSystems::Write)
+                    .before(TransformSystems::Propagate)
                     .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
             )
             .add_systems(

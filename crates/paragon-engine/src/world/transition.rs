@@ -72,6 +72,7 @@ impl Plugin for TransitionPlugin {
             .add_systems(
                 Update,
                 loading::prepare_load_screen
+                    .in_set(crate::frame::InterfacePhase::LoadScreen)
                     .in_set(crate::frame::InterfaceUpdateSet)
                     .before(crate::ui::loadscreen::LoadScreenUpdate),
             )
@@ -85,7 +86,8 @@ impl Plugin for TransitionPlugin {
                     run_world_load.run_if(loading::should_run_world_load),
                 )
                     .chain()
-                    .in_set(WorldLoadSet),
+                    .in_set(WorldLoadSet)
+                    .in_set(crate::frame::LastPhase::WorldLoad),
             )
             .add_systems(
                 Update,

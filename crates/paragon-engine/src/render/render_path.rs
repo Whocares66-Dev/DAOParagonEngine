@@ -51,8 +51,14 @@ impl Plugin for RenderPathPlugin {
                 ),
             )
             // Attach `MeshMaterial3d` after all `Update` figure spawns/redraws (such as `CutsceneDressSet`
-            // redrawing the hero when a conversation begins) so newly spawned meshes render on the same frame.
-            .add_systems(PostUpdate, apply_materials.before(TransformSystems::Propagate));
+            // redrawing the hero when a conversation begins) so newly spawned meshes render on the same frame,
+            // and before static-instance reclamation, anisotropy updates, asset events, and transform propagation.
+            .add_systems(
+                PostUpdate,
+                apply_materials
+                    .before(TransformSystems::Propagate)
+                    .before(bevy::asset::AssetEventSystems),
+            );
         crate::render::sun_shafts::register(app);
         crate::render::light_halos::register(app);
         crate::render::ssr::register(app);
@@ -394,7 +400,7 @@ pub(crate) fn insert_rendered_mesh(
 
 /// Puts each mesh's material on its entity as the `MeshMaterial3d` of its kind, as it is given or changed.
 #[allow(clippy::type_complexity)]
-fn apply_materials(
+pub(crate) fn apply_materials(
     mut commands: Commands,
     added: Query<
         (

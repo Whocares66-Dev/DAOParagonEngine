@@ -109,7 +109,7 @@ pub struct Over {
     pub blank: bool,
     pub hide_movies: bool,
     pub buffers: Vec<(usize, Layer)>,
-    pub blend: Arc<Blend>,
+    pub blend: Option<Arc<Blend>>,
 }
 
 impl Layers {
@@ -221,7 +221,9 @@ impl Layers {
             },
             None => Layer::Replay(buffer),
         };
-        if let Some((old, _)) = inner.recorded[place].replace((player, layer)) {
+        if let Some((old, old_layer)) = inner.recorded[place].replace((player, layer))
+            && !matches!(old_layer, Layer::Kept { buffer: None, .. })
+        {
             *inner.done.entry(old).or_default() += 1;
         }
     }
@@ -290,7 +292,7 @@ impl Layers {
             buffers,
         } = inner.extracted.take()?;
         let picture = picture?;
-        let blend = inner.blend.clone()?;
+        let blend = inner.blend.clone();
         if buffers.is_empty() && !blank {
             return None;
         }
@@ -302,6 +304,24 @@ impl Layers {
             buffers,
             blend,
         })
+    }
+
+    /// Drains any `Layer::Kept` off-screen texture update command buffers still sitting in `extracted` when
+    /// `interface_over_frame` did not run this frame (e.g. minimized window or inactive 3D camera), so Ruffle's
+    /// `needs_render()` state can never desync from a movie's kept texture.
+    pub fn take_unsubmitted_kept_buffers(&self) -> Vec<wgpu::CommandBuffer> {
+        let mut inner = self.0.lock().unwrap();
+        let Some(extracted) = inner.extracted.as_mut() else {
+            return Vec::new();
+        };
+        extracted
+            .buffers
+            .iter_mut()
+            .filter_map(|(_, layer)| match layer {
+                Layer::Kept { buffer, .. } => buffer.take(),
+                Layer::Replay(_) => None,
+            })
+            .collect()
     }
 
     /// In the render world, after the frame is submitted: the frames handed on are done (what was not taken is

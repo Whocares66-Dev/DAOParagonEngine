@@ -73,6 +73,7 @@ impl Gui {
                 full.push_str(&path);
                 full.push('.');
                 full.push_str(&name);
+                self.dirty = true;
                 self.call_bridge(bridge::SET, [Value::String(full), value]);
             }
         }
@@ -85,7 +86,14 @@ impl Gui {
     /// null, so a clip is detected by its `_target` string property.
     pub fn resolves(&mut self, path: &str) -> bool {
         if matches!(
-            self.invoke(path, "hasOwnProperty", &[Value::String(String::new())]),
+            self.call_bridge(
+                bridge::INVOKE,
+                [
+                    Value::String(path.into()),
+                    Value::String("hasOwnProperty".into()),
+                    Value::String(String::new()),
+                ],
+            ),
             Value::Bool(_)
         ) {
             return true;
@@ -209,6 +217,16 @@ impl Gui {
         self.set_variable_typed(path, value, SetType::Normal)
     }
 
+    /// Enforces a host-owned property value on a Flash clip without caching state in Rust:
+    /// reads the live value first (read-only, does not dirty rendering) and only writes (and dirties)
+    /// when Flash differs or recreated/reset the clip. Returns whether the clip now holds `value`.
+    pub fn enforce_variable(&mut self, path: &str, value: Value) -> bool {
+        if self.get_variable(path) == value {
+            return true;
+        }
+        self.set_variable_typed(path, value, SetType::Normal)
+    }
+
     /// `GFxMovieRoot::SetVariable(path, value, setType)` (0x0095A3B0): the set is tried; its answer is whether it took
     /// (a path with a ':', '/' or '.' needs the clip it names to resolve, `FUN_00930D20`; a plain name always takes). A
     /// set that did not take is logged for a normal set (0x0093DA90's "Error: SetVariable failed: can't resolve the
@@ -221,6 +239,7 @@ impl Gui {
             if kept {
                 self.sticky.keep(path, value.clone(), set_type);
             }
+            self.dirty = true;
             self.call_bridge(bridge::SET, [Value::String(path.to_owned()), value]);
             // A clip already there is not made again: its path is seen from now.
             if kept && let Some((key, _)) = sticky::sticky_key(path) {
@@ -247,6 +266,7 @@ impl Gui {
 
     /// `Invoke`: `method` of the object at `object` (`TokenManager`, `_root`) is called with `args` (up to six).
     pub fn invoke(&mut self, object: &str, method: &str, args: &[Value]) -> Value {
+        self.dirty = true;
         self.call_bridge(
             bridge::INVOKE,
             [Value::String(object.into()), Value::String(method.into())]

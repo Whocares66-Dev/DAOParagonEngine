@@ -162,7 +162,17 @@ fn every_frame_schedule_of_the_game_initializes() {
     let mut app = game_app();
     app.add_plugins(crate::mods::ModsHostPlugin);
     #[cfg(feature = "gui")]
-    app.add_plugins(crate::ui::gui::GuiPlugin(Vec::new()));
+    app.add_plugins(crate::ui::gui::GuiPlugin(vec![
+        "startmenu2".into(),
+        "load_town".into(),
+        "savescreen".into(),
+        "quickbar".into(),
+        "portraits".into(),
+        "inventory".into(),
+        "chargen".into(),
+        "floatylayer".into(),
+        "worldmap".into(),
+    ]));
     // Each schedule taken out alone (`schedule_scope`), so that a system's initialization that adds a schedule of its
     // own finds the schedules' resource in place.
     let labels: Vec<_> = app

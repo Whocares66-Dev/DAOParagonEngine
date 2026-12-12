@@ -86,6 +86,38 @@ pub struct ModeUpdateSet;
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct InterfaceUpdateSet;
 
+/// Explicit phases within [`InterfaceUpdateSet`] so loading-screen state, view producers, the shared
+/// GUI tree refresh, movie presentation (`drive`), and post-drive handlers execute in a deterministic DAG.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum InterfacePhase {
+    /// Loading-screen preparation and state machine (`prepare_load_screen`, `LoadScreenUpdate`).
+    LoadScreen,
+    /// Producers that populate view state, panels, portraits, stages, and floaties before tree refresh.
+    Views,
+    /// Shared GUI data-tree refresh (`refresh_tree -> refreshed`).
+    TreeRefresh,
+    /// Write-back, mod-movie sync, over-frame toggle, and Ruffle movie execution (`drive`).
+    Present,
+    /// Post-drive handlers consuming movie messages, screen transitions, actions, and picker/map travel.
+    PostDrive,
+}
+
+/// Explicit phases within `Last` so teardown, save/load jobs, world transitions, the end-of-frame
+/// presentation gate, and screenshot capture execute in a deterministic DAG.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LastPhase {
+    /// Despawn drawings for destroyed script objects before any transition or load builds the next area.
+    Despawn,
+    /// Save/load job dispatch and in-progress save advancement.
+    Jobs,
+    /// Multi-frame world loading (`update_loading_mode`, `run_world_load`).
+    WorldLoad,
+    /// End-of-frame presentation gate (`sync_blank_frame`), strictly after all world swaps and load state mutations.
+    PresentGate,
+    /// Frame screenshot queuing and capture, after presentation and world-swap state are finalized.
+    Screenshot,
+}
+
 /// `FrameStep` (0x004025C0), called by `EclipseGame::Update` (0x00412EB0) after `FrameUpdate` and before `UpdateGUI`:
 /// the frame clock's update ([`frame_step`]), then the animation manager's from it (the script world's
 /// `step_animation`). After the mode's update and the time scale's fade, before the interface's update.
@@ -115,6 +147,29 @@ impl Plugin for FrameOrderPlugin {
             .configure_sets(
                 Update,
                 (InputDispatchSet, WorldPassSet, ModeUpdateSet, InterfaceUpdateSet).chain(),
+            )
+            .configure_sets(
+                Update,
+                (
+                    InterfacePhase::LoadScreen,
+                    InterfacePhase::Views,
+                    InterfacePhase::TreeRefresh,
+                    InterfacePhase::Present,
+                    InterfacePhase::PostDrive,
+                )
+                    .chain()
+                    .in_set(InterfaceUpdateSet),
+            )
+            .configure_sets(
+                Last,
+                (
+                    LastPhase::Despawn,
+                    LastPhase::Jobs,
+                    LastPhase::WorldLoad,
+                    LastPhase::PresentGate,
+                    LastPhase::Screenshot,
+                )
+                    .chain(),
             )
             .configure_sets(
                 Update,

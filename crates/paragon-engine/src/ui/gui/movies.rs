@@ -309,8 +309,6 @@ pub(super) struct Movie {
     /// The buttons this movie was sent the press of and not yet the release (see `drive`: the release is the movie's
     /// whatever the pointer does meanwhile, as the manager's capture movie gets it, 0x00512340).
     pub(super) held: [bool; 3],
-    /// The paperdoll's frame art has been hidden (see `PAPERDOLL_ART`).
-    pub(super) art_hidden: bool,
     /// The movie's picture the engine renders into has been given its target (the paperdoll's, gui::paperdoll.rs).
     pub(super) picture_bound: bool,
     /// The movie has been drawn once, so its picture holds something to keep while nothing changes.
@@ -326,8 +324,6 @@ pub(super) struct Movie {
     /// The movie is in the manager's hit list this frame: a visible shape of it is under the pointer
     /// (`MoviesUnderPoint`).
     pub(super) over: bool,
-    /// Last `_root.PauseIndicator_mc._visible` sent to `floatylayer`, avoiding per-frame AVM1 bridge calls.
-    pub(super) pause_indicator_visible: Option<bool>,
     /// Cached `hit_test` answer for `(at, hit)` while the cursor is stationary and the movie's stage is unchanged.
     pub(super) last_hit: Option<((i32, i32), bool)>,
     /// Standalone mod SWF specification when this movie is registered by a mod via `ModScaleform`.
@@ -473,7 +469,6 @@ pub(super) fn spawn_nodes(
             last_press: [None; 3],
             double: [false; 3],
             held: [false; 3],
-            art_hidden: false,
             picture_bound: false,
             drawn: false,
             drawn_over: false,
@@ -481,7 +476,6 @@ pub(super) fn spawn_nodes(
             finished: false,
             hid: false,
             over: false,
-            pause_indicator_visible: None,
             last_hit: None,
             mod_movie,
         });
@@ -533,7 +527,6 @@ pub(super) fn sync_mod_movies(
                 existing.started = false;
                 existing.finished = false;
                 existing.drawn = false;
-                existing.pause_indicator_visible = None;
                 existing.last_hit = None;
             }
             // Always refresh metadata (`is_hud`, `hide_in_screenshots`, etc.) even when SWF bytes are identical.
@@ -573,7 +566,6 @@ pub(super) fn sync_mod_movies(
             last_press: [None; 3],
             double: [false; 3],
             held: [false; 3],
-            art_hidden: false,
             picture_bound: false,
             drawn: false,
             drawn_over: false,
@@ -581,7 +573,6 @@ pub(super) fn sync_mod_movies(
             finished: false,
             hid: false,
             over: false,
-            pause_indicator_visible: None,
             last_hit: None,
             mod_movie: Some(spec),
         });
@@ -729,8 +720,7 @@ mod playback {
             if closed.iter().any(|screen| screen.movie() == movie.name) && movie.started && !movie.finished {
                 stop_movie(movie, at);
                 if tree.lock().screen_open(&movie.name) {
-                    movie.started = false;
-                    movie.finished = false;
+                    movie.reset_session_state(false);
                 }
             }
             // Which movies are drawn is `IGraphicsInternal::DisplayMovies` (0x00528640): nothing while the screenshot's
@@ -797,20 +787,7 @@ mod playback {
                             }
                         }
                     }
-                    movie.finished = false;
-                    movie.started = false;
-                    movie.elapsed = 0.0;
-                    // The new movie has been sent no press: a press of the old one, timed on the old clock, is no first
-                    // half of a double click on the new one, and it holds no button.
-                    movie.last_press = [None; 3];
-                    movie.double = [false; 3];
-                    movie.held = [false; 3];
-                    movie.art_hidden = false;
-                    movie.picture_bound = false;
-                    movie.drawn = false;
-                    movie.outro_played = false;
-                    movie.pause_indicator_visible = None;
-                    movie.last_hit = None;
+                    movie.reset_session_state(true);
                     if movie.name == "floatylayer" {
                         tree.lock().floaty_removed();
                     }
@@ -823,6 +800,25 @@ mod playback {
                 return Scene::Hidden;
             }
             Scene::Open
+        }
+
+        /// Resets per-session movie flags on both full close (`removed = true`) and same-frame close+reopen
+        /// (`removed = false`, where the player stays alive and rewinds to `StartSceneFromGame`).
+        fn reset_session_state(&mut self, removed: bool) {
+            self.finished = false;
+            self.started = false;
+            self.elapsed = 0.0;
+            // The new session has been sent no press: a press of the old one, timed on the old clock, is no first
+            // half of a double click on the new one, and it holds no button.
+            self.last_press = [None; 3];
+            self.double = [false; 3];
+            self.held = [false; 3];
+            self.outro_played = false;
+            self.last_hit = None;
+            if removed {
+                self.picture_bound = false;
+                self.drawn = false;
+            }
         }
 
         pub(in crate::ui::gui) fn draw(&mut self, shared: &Shared, i: usize, resized: bool) {
@@ -1091,7 +1087,6 @@ mod tests {
             last_press: [None; 3],
             double: [false; 3],
             held: [false; 3],
-            art_hidden: false,
             picture_bound: false,
             drawn: false,
             drawn_over: false,
@@ -1099,7 +1094,6 @@ mod tests {
             finished: false,
             hid: false,
             over: false,
-            pause_indicator_visible: None,
             last_hit: None,
             mod_movie: None,
         }
