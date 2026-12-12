@@ -309,7 +309,13 @@ pub(in crate::world::level) fn spawn(
                         },
                         options.override_ambient,
                     );
-                    if loader.spawn_cloth(&mut entity, &cloth, &lighting) {
+                    let shapes = crate::render::cloth::cloth_shapes_for_node(
+                        nodes,
+                        index,
+                        model.phy_shapes(loader.install, &placed.file),
+                    );
+                    let shape_held = crate::render::cloth::shape_held_vertices(&cloth, &shapes);
+                    if loader.spawn_cloth(&mut entity, &cloth, &lighting, shape_held) {
                         drawn += 1;
                         if options.room_markers
                             && let Some(id) = room_id

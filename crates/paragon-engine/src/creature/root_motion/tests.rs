@@ -282,3 +282,95 @@ fn dying_creature_root_motion_collides_with_wall_until_controller_off() {
     // Keep Deaths imported cleanly.
     assert_eq!(world.resource::<Deaths>().dying.len(), 1);
 }
+
+/// Regression for ogre deathblow vibration: when `apply_sync` read `own.posed.root_node` from `places_to_world`
+/// (which captured a 1-frame-stale `GlobalTransform` before `PostUpdate` propagation), a nonzero local root-bone
+/// offset produced an undamped period-6 oscillation `e_t = e_{t-1} - e_{t-2}`, and also ran while tactically paused.
+/// Computing current-frame transforms via `TransformHelper` eliminates the feedback loop and `clock.paused()` halts
+/// sync motion cleanly.
+#[test]
+fn apply_sync_stays_steady_without_stale_global_transform_oscillation_and_stops_when_paused() {
+    use crate::creature::model_parts::CrustHook;
+    use crate::scripting::performer::places::{NamedNode, draw_places};
+    use paragon_core::animation::sync_align::{HOOK_ID, SyncAlign};
+    use paragon_core::world::state::object::ObjectType;
+
+    let mut core = paragon_core::world::World::default();
+    let area = core.add(ObjectType::Area, "area", "", core.module(), CoreVec3::ZERO);
+    let attacker = core.add(ObjectType::Creature, "alistair", "", area, CoreVec3::new(0.0, 0.0, 0.0));
+    let victim = core.add(ObjectType::Creature, "ogre", "", area, CoreVec3::new(2.0, 0.0, 0.0));
+
+    let mut sync = SyncAlign::new(attacker);
+    sync.bound = Some(victim);
+    {
+        let r = sync.record_mut();
+        r.creature = Some(victim);
+        r.attacker = true;
+        r.rate = 100.0;
+        r.reached = true;
+        r.dwarf_offset = 1.0;
+    }
+    core.insert_part(attacker, sync);
+    // Deliberately seed stale `posed` data from a prior frame; live child transforms must take precedence.
+    core.model_state_mut(attacker).unwrap().posed.root_node =
+        Some((CoreVec3::new(-9.0, 0.0, 0.0), paragon_core::math::Quat::IDENTITY));
+    core.model_state_mut(victim)
+        .unwrap()
+        .posed
+        .crust_nodes
+        .push((HOOK_ID, CoreVec3::new(9.0, 0.0, 0.0)));
+
+    let mut world = World::new();
+    rules::rules_into(&mut world, core);
+    let attacker_obj = world.resource::<Objects>().entity(attacker).unwrap();
+    let victim_obj = world.resource::<Objects>().entity(victim).unwrap();
+
+    // Attacker drawing with a nonzero animated `root` bone offset (e.g. climbing onto the ogre's chest).
+    let attacker_draw =
+        crate::scripting::objects::spawn_drawing(&mut world, attacker, Transform::from_xyz(0.0, 0.0, 0.0));
+    world.spawn((
+        ChildOf(attacker_draw),
+        NamedNode::Root,
+        Transform::from_xyz(0.6, 0.25, 0.0),
+        GlobalTransform::IDENTITY,
+    ));
+    let victim_draw = crate::scripting::objects::spawn_drawing(&mut world, victim, Transform::from_xyz(2.0, 0.0, 0.0));
+    world.spawn((
+        ChildOf(victim_draw),
+        CrustHook(HOOK_ID as u8),
+        Transform::from_xyz(0.1, 0.2, 0.0),
+        GlobalTransform::IDENTITY,
+    ));
+
+    let mut time = Time::<()>::default();
+    time.advance_by(std::time::Duration::from_millis(16));
+    world.insert_resource(time);
+    world.init_resource::<SteppedRecords>();
+    world.init_resource::<CapsuleBodies>();
+    world.init_resource::<SyncRootMotionOut>();
+
+    let mut schedule = Schedule::default();
+    schedule.add_systems((step_records, read_capsules, apply, apply_sync, draw_places).chain());
+
+    // Expected steady position: hook_world (2.1, 0.2) - root_local_offset (0.6, 0.25) = (1.5, -0.05).
+    let expected = CoreVec3::new(1.5, -0.05, 0.0);
+    for frame in 0..8 {
+        schedule.run(&mut world);
+        let pos = world.get::<Place>(attacker_obj).unwrap().position;
+        assert!(
+            (pos - expected).length() < 1e-4,
+            "frame {frame}: expected steady {expected:?}, got {pos:?}"
+        );
+    }
+
+    // While tactically paused, moving the victim hook must not move the attacker at all.
+    paragon_core::world::World::from_ecs_mut(&mut world).set_paused(true);
+    world.get_mut::<Transform>(victim_draw).unwrap().translation.x = 10.0;
+    schedule.run(&mut world);
+    let pos_paused = world.get::<Place>(attacker_obj).unwrap().position;
+    assert!(
+        (pos_paused - expected).length() < 1e-4,
+        "paused sync must not move attacker, got {pos_paused:?}"
+    );
+    let _ = victim_obj;
+}

@@ -16,6 +16,8 @@ pub enum ShapeKind {
 /// PhysX 2.8's does, standing on the file's position along the file frame's +z.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PhysicsShape {
+    /// `MMHShapeName`: the shape's own name (e.g. `"Capsule02"`), matched by type-2 cloth attachments.
+    pub name: String,
     /// The node it hangs under: "Chest1", "GOB".
     pub node: String,
     pub kind: ShapeKind,
@@ -69,6 +71,7 @@ fn read_phy_shape(shape: collision::Shape) -> Option<PhysicsShape> {
     };
     let local = collision::local_pose_of(&shape);
     Some(PhysicsShape {
+        name: shape.name,
         node: shape.node,
         kind,
         position: local.translation,

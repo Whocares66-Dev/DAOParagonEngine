@@ -3,14 +3,142 @@ use crate::vector::{ToCore, ToGlam};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use paragon_assets::Cloth;
-use paragon_core::physics::cloth::{Attachment, external_acceleration, held};
+use paragon_assets::{Cloth, Node, PhysicsShape, ShapeKind};
+use paragon_core::physics::cloth::{ATTACH_TO_OBJECT, ATTACH_TO_SHAPE, Attachment, external_acceleration, held};
 
-/// How near the top of the sheet a vertex must be to stand for one inside the object's shapes, in metres.
+/// How near the top of the sheet a vertex must be to stand for one inside the object's shapes, in metres,
+/// and the surface margin for `.phy` shape containment (`AttachToShapes`, 0x008304F0).
 const HELD_BAND: f32 = 0.02;
 
-/// What stands for the vertices inside the object's shapes: those within [`HELD_BAND`] of the highest in the game's z
-/// (left, see the module).
+/// One `.phy` shape transformed into a cloth node's local rest frame, for `PhysicsCloth::AttachToShapes` (0x008304F0).
+#[derive(Clone, Debug)]
+pub struct ClothShape {
+    pub name: String,
+    pub kind: ShapeKind,
+    /// Transforms a point from the cloth node's local rest frame into this shape's local frame.
+    pub shape_from_cloth: Mat4,
+    pub dimensions: Vec3,
+    pub radius: f32,
+    pub height: f32,
+}
+
+impl ClothShape {
+    /// Whether `point_cloth` (in the cloth node's local rest frame) lies inside or on this `.phy` shape.
+    pub fn contains(&self, point_cloth: Vec3) -> bool {
+        let p = self.shape_from_cloth.transform_point3(point_cloth);
+        match self.kind {
+            ShapeKind::Sphere => {
+                let r = self.radius + HELD_BAND;
+                p.length_squared() <= r * r
+            }
+            ShapeKind::Box => {
+                p.x.abs() <= self.dimensions.x + HELD_BAND
+                    && p.y.abs() <= self.dimensions.y + HELD_BAND
+                    && p.z.abs() <= self.dimensions.z + HELD_BAND
+            }
+            // PhysX capsules lie along local Y with hemisphere centres at +/- height/2 (`paragon_assets::PhysicsShape`).
+            ShapeKind::Capsule => {
+                let half_h = self.height * 0.5;
+                let dy = p.y - p.y.clamp(-half_h, half_h);
+                let r = self.radius + HELD_BAND;
+                p.x * p.x + dy * dy + p.z * p.z <= r * r
+            }
+            ShapeKind::Other => false,
+        }
+    }
+}
+
+fn unit_quat(q: [f32; 4]) -> Quat {
+    let quat = Quat::from_xyzw(q[0], q[1], q[2], q[3]);
+    if quat.length_squared() > 1e-12 {
+        quat.normalize()
+    } else {
+        Quat::IDENTITY
+    }
+}
+
+/// Rest-pose model-space matrix of each node in `nodes` (parent before child; falls back to root when parent is out of
+/// order or absent).
+fn node_rest_matrices(nodes: &[Node]) -> Vec<Mat4> {
+    let mut matrices = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let local = Mat4::from_scale_rotation_translation(
+            Vec3::splat(node.scale),
+            unit_quat(node.rotation),
+            Vec3::from_array(node.translation),
+        );
+        let parent = node
+            .parent
+            .and_then(|p| matrices.get(p).copied())
+            .unwrap_or(Mat4::IDENTITY);
+        matrices.push(parent * local);
+    }
+    matrices
+}
+
+/// Transforms a model's `.phy` shapes into the local rest frame of its cloth node `cloth_node_index`.
+pub fn cloth_shapes_for_node(nodes: &[Node], cloth_node_index: usize, phy: &[PhysicsShape]) -> Vec<ClothShape> {
+    if phy.is_empty() || cloth_node_index >= nodes.len() {
+        return Vec::new();
+    }
+    let rest = node_rest_matrices(nodes);
+    let cloth_rest = rest[cloth_node_index];
+    phy.iter()
+        .filter(|s| s.kind != ShapeKind::Other)
+        .map(|s| {
+            let owner_rest = if s.node.is_empty() {
+                Mat4::IDENTITY
+            } else {
+                nodes
+                    .iter()
+                    .position(|n| n.name.eq_ignore_ascii_case(&s.node))
+                    .map_or(Mat4::IDENTITY, |i| rest[i])
+            };
+            let shape_local = Mat4::from_rotation_translation(unit_quat(s.rotation), Vec3::from_array(s.position));
+            let shape_in_model = owner_rest * shape_local;
+            ClothShape {
+                name: s.name.clone(),
+                kind: s.kind,
+                shape_from_cloth: shape_in_model.inverse() * cloth_rest,
+                dimensions: Vec3::from_array(s.dimensions),
+                radius: s.radius,
+                height: s.height,
+            }
+        })
+        .collect()
+}
+
+/// Vertices of `cloth` held by `ATTACH_TO_OBJECT` (1) or `ATTACH_TO_SHAPE` (2) attachments against `shapes`
+/// (`PhysicsCloth::AttachToShapes`, 0x008304F0).
+pub fn shape_held_vertices(cloth: &Cloth, shapes: &[ClothShape]) -> Vec<usize> {
+    if shapes.is_empty() || cloth.positions.is_empty() {
+        return Vec::new();
+    }
+    let mut vertices = Vec::new();
+    for attachment in &cloth.attachments {
+        let match_all = match attachment.kind {
+            ATTACH_TO_OBJECT => true,
+            ATTACH_TO_SHAPE => false,
+            _ => continue,
+        };
+        for (i, pos) in cloth.positions.iter().enumerate() {
+            if vertices.contains(&i) {
+                continue;
+            }
+            let p = Vec3::from_array(*pos);
+            let inside = shapes
+                .iter()
+                .any(|shape| (match_all || shape.name.eq_ignore_ascii_case(&attachment.shape)) && shape.contains(p));
+            if inside {
+                vertices.push(i);
+            }
+        }
+    }
+    vertices
+}
+
+/// What stands for the vertices inside the object's shapes when no `.phy` shapes match: those within [`HELD_BAND`] of
+/// the highest in the game's z (left, see the module).
 pub fn top_row(rest: &[Vec3]) -> Vec<usize> {
     top_row_indices(rest).collect()
 }
@@ -24,17 +152,30 @@ fn top_row_indices(rest: &[Vec3]) -> impl Iterator<Item = usize> + '_ {
 
 /// The vertices a cloth at `rest` is held at (`PhysicsCloth::AttachToShapes` 0x008304F0, core's
 /// `physics::cloth::held`): the ones its attachments name, and for an attachment to the object's shapes the ones
-/// [`top_row`] stands in with. A cloth with no attachment is held nowhere.
+/// [`top_row`] stands in with when no `.phy` shapes are available. A cloth with no attachment is held nowhere.
 pub fn held_vertices(rest: &[Vec3], attachments: &[Attachment]) -> Vec<usize> {
+    held_vertices_with_shapes(rest, attachments, &[])
+}
+
+/// Like [`held_vertices`], preferring exact `.phy` shape containment (`shape_held`) when non-empty and falling back to
+/// [`top_row`] only when the model has no matching `.phy` shapes.
+pub(super) fn held_vertices_with_shapes(rest: &[Vec3], attachments: &[Attachment], shape_held: &[usize]) -> Vec<usize> {
     let held = held(attachments, rest.len());
     let mut vertices = held.vertices;
     if held.by_shapes {
-        if vertices.is_empty() {
+        if !shape_held.is_empty() {
+            for &vertex in shape_held {
+                if vertex < rest.len() && !vertices.contains(&vertex) {
+                    vertices.push(vertex);
+                }
+            }
+        } else if vertices.is_empty() {
             return super::top_row(rest);
-        }
-        for vertex in top_row_indices(rest) {
-            if !vertices.contains(&vertex) {
-                vertices.push(vertex);
+        } else {
+            for vertex in top_row_indices(rest) {
+                if !vertices.contains(&vertex) {
+                    vertices.push(vertex);
+                }
             }
         }
     }

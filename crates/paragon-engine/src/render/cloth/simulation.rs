@@ -1,4 +1,4 @@
-use super::{ClothNode, ClothRandom, LevelClothWind, MAX_TIMESTEP, Sheet, compute, held_vertices, sheet_bounds};
+use super::{ClothNode, ClothRandom, LevelClothWind, MAX_TIMESTEP, Sheet, compute, sheet, sheet_bounds};
 use crate::render::dynamic_mesh::VertexWrites;
 use crate::render::render_path::PathCamera;
 use crate::vector::{ToCore, ToGlam};
@@ -94,7 +94,7 @@ fn simulate_cloth(
             };
             rest.clear();
             rest.extend(cloth.rest.iter().map(|p| world_from_node.transform_point3(*p)));
-            let held = held_vertices(rest, &cloth.attachments);
+            let held = sheet::held_vertices_with_shapes(rest, &cloth.attachments, &cloth.shape_held);
             let sheet = Sheet::new(rest, &cloth.indices, &held);
             if let Some(mesh) = mesh {
                 cloth.gpu_sheet = Some(compute::ClothState::new(&sheet, &cloth.solver, &cloth.rest, mesh));

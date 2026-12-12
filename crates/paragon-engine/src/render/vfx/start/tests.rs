@@ -831,6 +831,7 @@ fn shape(node: &str, allow: bool) -> BoundShape {
         node: entity(BONE),
         local: Affine3A::IDENTITY,
         shape: paragon_assets::PhysicsShape {
+            name: String::new(),
             node: node.to_owned(),
             kind: paragon_assets::ShapeKind::Sphere,
             position: [0.0; 3],

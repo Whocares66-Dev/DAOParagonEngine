@@ -351,3 +351,48 @@ fn the_light_loading_ends_in_the_area_load_steps_with_the_world_map_its_screen()
     assert!(!to_area_load_steps(&mut idle));
     assert_eq!(load_kind(&idle), before);
 }
+
+/// When the party exits an area (`party_leaves_area` -> `SetEquippedItemsEffectsActive(false)`) and is then placed in
+/// the arrival area (`place_party`), equipped item visual effects such as Flaming Weapons (vfx 1067) must be resumed
+/// (`shown_row().is_some()`) so they survive the area transition.
+#[test]
+fn place_party_resumes_equipped_item_visual_effects_after_area_exit() {
+    let (mut w, _hero, ally, _new) = party_crossing();
+    let old_area = area_of(&w, ally);
+    let sword = object(&mut w, old_area, ObjectType::Item, "gen_im_wep_mel_lsw", Vec3::ZERO);
+    let mut sword_data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate::default());
+    sword_data.owner = ally;
+    w.insert_part(sword, sword_data);
+    w.holdings_mut(ally).unwrap().equipped.insert(0, sword);
+    w.with_installed_tables(|f| {
+        crate::game::effects::property_vfx::add_item_visual_effect(f, sword, 1067);
+    });
+    let shown_vfx = |w: &World| -> Vec<i32> {
+        w.effects(sword)
+            .unwrap()
+            .valid()
+            .filter_map(crate::game::effects::record::EffectData::shown_row)
+            .collect()
+    };
+    assert_eq!(
+        shown_vfx(&w),
+        vec![1067],
+        "fixture: Flaming Weapons visual active before area transition"
+    );
+
+    // Exiting the area suspends equipped item effects (`CCCreature::RemoveFromArea` 0x006B6F44).
+    let mut no_scripts = crate::test_support::NoScript;
+    crate::scripting::events::controlled_exits_area(&mut w, &mut no_scripts, &crate::game::NoTables);
+    assert!(
+        shown_vfx(&w).is_empty(),
+        "equipped item visuals are suspended on area exit"
+    );
+
+    // Placing the party in the destination area resumes equipped item effects (`CCCreature::SetLocation` 0x006B6DEC).
+    place_party(&mut w, arrival(), |_, spot| Some(spot));
+    assert_eq!(
+        shown_vfx(&w),
+        vec![1067],
+        "Flaming Weapons visual must resume after place_party"
+    );
+}

@@ -421,4 +421,17 @@ mod tests {
         assert_eq!(universal_soft_particle_fade(BIAS, BIAS), 1.0);
         assert_eq!(universal_soft_particle_fade(BIAS * 4.0, BIAS), 1.0);
     }
+
+    #[test]
+    fn additive_vfx_shader_preserves_linear_alpha_for_low_alpha_spell_auras() {
+        let src = include_str!("../shaders/dao_vfx.wesl");
+        assert!(
+            src.contains("let alpha_addv = min(saturate(tinted.a), srgb_peak);"),
+            "additive branch must keep authored alpha linear and clamp against sRGB peak"
+        );
+        assert!(
+            !src.contains("let alpha_lin = min(srgb_to_linear_extended"),
+            "additive branch must not gamma-crush low-alpha spell effects like Arcane Shield"
+        );
+    }
 }

@@ -103,6 +103,7 @@ pub(super) struct DrawModel {
     nodes: OnceLock<Vec<Node>>,
     bones: OnceLock<Vec<Option<usize>>>,
     owner_flags: OnceLock<u32>,
+    phy_shapes: OnceLock<Vec<paragon_assets::PhysicsShape>>,
 }
 
 impl DrawModel {
@@ -113,6 +114,7 @@ impl DrawModel {
             nodes: OnceLock::new(),
             bones: OnceLock::new(),
             owner_flags: OnceLock::new(),
+            phy_shapes: OnceLock::new(),
         })
     }
 
@@ -123,6 +125,7 @@ impl DrawModel {
             nodes: OnceLock::from(nodes),
             bones: OnceLock::new(),
             owner_flags: OnceLock::new(),
+            phy_shapes: OnceLock::new(),
         })
     }
 
@@ -140,6 +143,17 @@ impl DrawModel {
 
     pub(super) fn owner_flags(&self, loader: &mut Loader) -> u32 {
         *self.owner_flags.get_or_init(|| loader.owner_flags(self.nodes()))
+    }
+
+    /// Lazily parsed `.phy` shapes for this model (used by cloth `AttachToShapes`, 0x008304F0).
+    pub(super) fn phy_shapes(&self, install: &Index, model_name: &str) -> &[paragon_assets::PhysicsShape] {
+        self.phy_shapes.get_or_init(|| {
+            let lower = ascii_lowercase(model_name);
+            let stem = lower.strip_suffix(".mmh").unwrap_or(lower.as_ref());
+            install
+                .read(&format!("{stem}.phy"))
+                .map_or_default(|bytes| paragon_assets::physics_shapes(&bytes))
+        })
     }
 }
 

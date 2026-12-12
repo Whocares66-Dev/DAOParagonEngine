@@ -258,20 +258,63 @@ pub fn hand_out_clip_events(game: &mut Game<'_>, body: &mut dyn ClipEventBody) {
     for object in game.world.visible_order().to_vec() {
         hand_out_to(game, body, object);
     }
+    // Placeables (such as ballistas firing bolts on their transition clips) are not tracked by creature LOD's
+    // `visible_order`, so dispatch any remaining waiting events belonging to active placeables in an area before
+    // dropping untaken events (which still drops events for hidden/off-list creatures).
+    let waiting_placeables: Vec<u32> = game
+        .world
+        .ecs()
+        .resource::<ClipEvents>()
+        .owners()
+        .into_iter()
+        .filter(|&id| {
+            game.world.get(id).is_some_and(|o| o.kind == ObjectType::Placeable)
+                && game.world.area(id).is_some()
+                && game.world.activity(id).is_none_or(|a| a.active)
+        })
+        .collect();
+    for placeable in waiting_placeables {
+        hand_out_to(game, body, placeable);
+    }
     game.world.ecs_mut().resource_mut::<ClipEvents>().drop_untaken();
 }
 
 /// One object's events handed to it in the order raised, each once (`CCObject::DispatchAnimationEvents` 0x0069A600).
-/// A creature has its own readers; any other object the one every object has. A placeable's own
-/// (`CCPlaceable::OnAnimationEvent` 0x0074C360: a door's moving byte at its clip's end) is not ported here: the body
-/// raises no event of a placeable's clip, and a door's end is told to `world/objects/placeables.rs` by its opener.
+/// A creature has its own readers, a placeable has its projectile load/launch readers (`CCPlaceable::OnAnimationEvent`
+/// 0x0074C360), and any unhandled event falls through to the reader every object has.
 pub fn hand_out_to(game: &mut Game<'_>, body: &mut dyn ClipEventBody, object: u32) {
-    let is_creature = game.world.get(object).is_some_and(|o| o.kind == ObjectType::Creature);
+    let kind = game.world.get(object).map(|o| o.kind);
     for event in game.world.ecs_mut().resource_mut::<ClipEvents>().take_for(object) {
-        if is_creature {
-            creature_hears(game, body, &event);
-        } else {
-            object_reader(game, body, &event);
+        match kind {
+            Some(ObjectType::Creature) => creature_hears(game, body, &event),
+            Some(ObjectType::Placeable) => placeable_hears(game, body, &event),
+            _ => {
+                object_reader(game, body, &event);
+            }
+        }
+    }
+}
+
+/// One event through a placeable's readers (`CCPlaceable::OnAnimationEvent` 0x0074C360): projectile load
+/// (`CCPlaceable::OnAnimEventProjectileLoad` 0x00751410) and projectile fire (`CCObject::RaiseProjectileLaunched`
+/// 0x006985A0 popping the placeable's loaded-shot queue and launching the projectile), falling through to the base
+/// object reader otherwise.
+fn placeable_hears(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &ClipEvent) {
+    match event.kind {
+        ClipEventKind::ProjectileLoad => {
+            crate::world::objects::placeables::placeable_on_anim_event_projectile_load(game, event.owner);
+        }
+        ClipEventKind::ProjectileLaunch => {
+            let next = game
+                .world
+                .loaded_shots_mut(event.owner)
+                .and_then(|s| (!s.queue.is_empty()).then(|| s.queue.remove(0)));
+            if let Some(id) = next {
+                crate::game::effects::projectiles::launch_projectile(game, id);
+            }
+        }
+        _ => {
+            object_reader(game, body, event);
         }
     }
 }
@@ -609,5 +652,61 @@ mod tests {
         assert!(s.w.creature_data(c).decapitated);
         assert!(s.heard.order.contains(&"head"));
         assert_eq!(crate::ai::movement::interaction_count(&s.w, c), 1);
+    }
+
+    /// A shooting placeable (such as a ballista playing `prp_ballista_01.fire.ani`) loads its bolt on
+    /// `ProjectileLoad` (9) and launches it from its posed `CrustHook2` on `ProjectileLaunch` (10).
+    #[test]
+    fn a_placeable_loads_and_launches_its_projectile_on_clip_events_9_and_10() {
+        use crate::game::effects::projectiles::Phase;
+        use crate::math::Quat;
+        use crate::test_support::TableRows;
+
+        const PROJECTILE_LOAD: u32 = 9;
+        const PROJECTILE_LAUNCH: u32 = 10;
+
+        let tables = TableRows::default()
+            .int(crate::game::items::BITM_BASE, "Projectile", 51, 11)
+            .int(crate::tables::prj_base::ID, "Simulation", 11, 1)
+            .float(crate::tables::prj_base::ID, "InitialSpeed", 11, 35.0);
+
+        let mut s = Stage::new();
+        let ballista = s.w.add(ObjectType::Placeable, "genip_ballista", "", s.area, Vec3::ZERO);
+        // Placeables whose fade/scene state takes them off `visible_order` still fire their `ProjectileLoad` /
+        // `ProjectileLaunch` marks while active in an area.
+        s.w.visible_objects_mut().set_listed(ballista, false);
+        assert!(!s.w.visible_order().contains(&ballista));
+        let bolt = s.w.add(ObjectType::Item, "gen_im_ballista_bolt", "", 0, Vec3::ZERO);
+        s.w.insert_part(
+            bolt,
+            crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
+                base_item: 51,
+                stack: 1,
+                ..Default::default()
+            }),
+        );
+        s.w.holdings_mut(ballista).unwrap().inventory.push(bolt);
+        let hook_pos = Vec3::new(1.0, 2.0, 3.0);
+        let hook_turn = Quat::from_yaw_pitch_roll(90.0, 0.0, 0.0);
+        let posed = &mut s.w.model_state_mut(ballista).unwrap().posed;
+        posed.crust_nodes.push((2, hook_pos));
+        posed.crust_turns.push(hook_turn);
+
+        // Event 9 (ProjectileLoad) creates a held projectile owned by the ballista on its loaded_shots queue.
+        s.raise(ballista, PROJECTILE_LOAD, "");
+        super::hand_out_clip_events(&mut crate::game::Game::new(&mut s.w, &tables, None), &mut s.heard);
+        let loaded_id = s.w.loaded_shots(ballista).unwrap().queue[0];
+        let proj = s.w.projectile(loaded_id).expect("projectile created");
+        assert_eq!(proj.owner, ballista);
+        assert_eq!(proj.kind, 11);
+        assert_eq!(proj.phase, Phase::Held);
+
+        // Event 10 (ProjectileLaunch) pops the queue and launches the projectile from CrustHook2.
+        s.raise(ballista, PROJECTILE_LAUNCH, "");
+        super::hand_out_clip_events(&mut crate::game::Game::new(&mut s.w, &tables, None), &mut s.heard);
+        assert!(s.w.loaded_shots(ballista).unwrap().queue.is_empty());
+        let proj = s.w.projectile(loaded_id).expect("projectile still in world");
+        assert_eq!(proj.phase, Phase::Flying);
+        assert_eq!(proj.flying.at, hook_pos);
     }
 }

@@ -151,11 +151,12 @@ fn add_sound_event(clip: &mut AnimationClip, clip_name: &Arc<str>, event: parago
 /// The clip event a placeable's own sound is (events.gda 27, PlaceableSound: a door's ClosedToOpened).
 pub(super) const PLACEABLE_SOUND: u32 = 27;
 
-/// A placeable's clip's sound events put into the Bevy clip: its PlaceableSound, whose text names a column of
-/// placeable_types that its row gives the event of (CCPlaceable's handler 0x0074C360: `ClosedToOpened` is
-/// `glo_fly_plc/da_doors/door_open/small_open`; DAOLib dev/AUDIO.md 8.8). Played at the placeable, attenuated:
-/// `ForScript_PlaySound` (0x005BC7F0) gives the instance the position with `Set3DPosition`, and a 3-D event's rolloff
-/// is the event's own.
+/// A placeable's clip's events put into the Bevy clip: every gameplay mark for core's hand-out
+/// (`creature/clip_events.rs`, e.g. a ballista's `ProjectileLoad` / `ProjectileLaunch` marks) and its PlaceableSound
+/// events, whose text names a column of placeable_types that its row gives the event of (CCPlaceable's handler
+/// 0x0074C360: `ClosedToOpened` is `glo_fly_plc/da_doors/door_open/small_open`; DAOLib dev/AUDIO.md 8.8). Played at the
+/// placeable, attenuated: `ForScript_PlaySound` (0x005BC7F0) gives the instance the position with `Set3DPosition`, and a
+/// 3-D event's rolloff is the event's own.
 pub fn add_placeable_events(install: &Index, file: &str, clip: &mut AnimationClip) {
-    add_sound_events(install, file, clip, false, |id| id == PLACEABLE_SOUND);
+    add_sound_events(install, file, clip, true, |id| id == PLACEABLE_SOUND);
 }

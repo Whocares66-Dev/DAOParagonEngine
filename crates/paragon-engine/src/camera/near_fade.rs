@@ -337,6 +337,7 @@ mod tests {
     /// half-extents (1, 0.5, 0.25).
     fn body(kind: paragon_assets::ShapeKind, mask: u32) -> paragon_assets::PhysicsShape {
         paragon_assets::PhysicsShape {
+            name: String::new(),
             node: "Chest".into(),
             kind,
             position: [0.0; 3],

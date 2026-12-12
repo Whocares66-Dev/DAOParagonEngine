@@ -52,7 +52,7 @@ use paragon_core::physics::cloth::Attachment;
 use paragon_core::physics::cloth_wind::{ClothWindBlock, GustTrain, bounding_sphere_centre, bounding_sphere_radius};
 use paragon_core::physics::physics_scene::MAX_TIMESTEP;
 
-pub use sheet::{held_vertices, rest_mesh, top_row};
+pub use sheet::{ClothShape, cloth_shapes_for_node, held_vertices, rest_mesh, shape_held_vertices, top_row};
 
 /// The physics scene's gravity along z, which a cloth with the gravity flag falls by: -9.8 (`g_physicsGravityZ`, the
 /// float at 0x00B27634, given to the scene's description by `CreateScene` 0x00837410), not standard gravity's 9.81.
@@ -120,6 +120,8 @@ pub struct ClothNode {
     solver: Solver,
     /// The file's attachment list, which says where the sheet is held.
     attachments: Vec<Attachment>,
+    /// Vertices held by exact `.phy` shape containment (`AttachToShapes`, 0x008304F0); empty falls back to `top_row`.
+    shape_held: Vec<usize>,
     mesh: Handle<Mesh>,
     wind: Option<GustTrain>,
     sheet: Option<Sheet>,
@@ -178,6 +180,10 @@ pub fn wind_block(read: paragon_assets::ClothWindBlock) -> ClothWindBlock {
 
 impl ClothNode {
     pub fn new(cloth: &Cloth, mesh: Handle<Mesh>) -> Self {
+        Self::with_shape_held(cloth, mesh, Vec::new())
+    }
+
+    pub fn with_shape_held(cloth: &Cloth, mesh: Handle<Mesh>, shape_held: Vec<usize>) -> Self {
         Self {
             rest: cloth.positions.iter().map(|p| Vec3::from_array(*p)).collect(),
             indices: cloth.indices.clone(),
@@ -190,6 +196,7 @@ impl ClothNode {
                     vertex: a.vertex,
                 })
                 .collect(),
+            shape_held,
             mesh,
             wind: None,
             sheet: None,

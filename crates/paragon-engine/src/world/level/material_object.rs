@@ -485,6 +485,7 @@ impl Loader<'_> {
         entity: &mut EntityCommands,
         cloth: &paragon_assets::Cloth,
         lighting: &ObjectLighting,
+        shape_held: Vec<usize>,
     ) -> bool {
         let (materials, source) = self.bind_material(&cloth.material, None, lighting, None, false);
         // Its own mesh: nothing else shares it, the simulation rewrites it.
@@ -493,7 +494,7 @@ impl Loader<'_> {
             entity,
             (
                 Mesh3d(mesh.clone()),
-                crate::render::cloth::ClothNode::new(cloth, mesh.clone()),
+                crate::render::cloth::ClothNode::with_shape_held(cloth, mesh.clone(), shape_held),
                 bevy::camera::visibility::NoFrustumCulling,
             ),
             materials,

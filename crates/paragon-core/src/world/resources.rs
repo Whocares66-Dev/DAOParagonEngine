@@ -31,6 +31,17 @@ impl ClipEvents {
         self.raised.extract_if(.., |e| e.owner == owner).collect()
     }
 
+    /// Distinct owners that currently have waiting events, in raised order.
+    pub(crate) fn owners(&self) -> Vec<u32> {
+        let mut out = Vec::new();
+        for event in &self.raised {
+            if !out.contains(&event.owner) {
+                out.push(event.owner);
+            }
+        }
+        out
+    }
+
     /// What nobody took is dropped (`ClearEvents` 0x0080E3A0, the pass's call at 0x0064A4A1).
     pub(crate) fn drop_untaken(&mut self) {
         self.raised.clear();

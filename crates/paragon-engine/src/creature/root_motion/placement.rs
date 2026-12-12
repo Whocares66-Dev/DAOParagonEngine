@@ -100,7 +100,7 @@ pub(super) fn read_capsules(
     mut active_areas: Local<Vec<u32>>,
 ) {
     let any_sync = aligns.iter().any(|(a, _)| sync_running(a));
-    if clock.world_held() || (!stepped.has_pose() && !any_sync) {
+    if clock.world_held() || clock.paused() || (!stepped.has_pose() && !any_sync) {
         if !bodies.in_order.is_empty() {
             bodies.by_id.clear();
             bodies.in_order.clear();

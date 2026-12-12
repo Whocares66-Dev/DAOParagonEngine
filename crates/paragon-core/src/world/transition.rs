@@ -444,6 +444,13 @@ pub fn place_party(
             q.current = None;
         }
         world.put_in_area(member, area);
+        // `CCCreature::SetLocation` (0x006B6BC0, CALL at 0x006B6DEC) resumes the equipped items' effects after
+        // placing the creature in the new area, pairing symmetrically with `party_leaves_area`'s
+        // `SetEquippedItemsEffectsActive(false)` (`CCCreature::RemoveFromArea` 0x006B6F44) so weapon/item VFX
+        // such as Flaming Weapons and runes survive area transitions.
+        world.with_installed_tables(|f| {
+            crate::game::effects::suspend::set_equipped_items_effects_active(f, member, true);
+        });
         // sf-creatures (#18): placed as a teleport, so that a member already drawn (one the area itself places, entered
         // again: the camp's Alistair, Daveth and Jory back from the Wilds, drawn by spawn_area where the script world
         // had them, in the area left) is put at its slot with no streak of its effects along the way.

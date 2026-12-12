@@ -924,3 +924,174 @@ fn a_later_wind_replaces_the_one_before() {
     app.update();
     assert_eq!(taken(&app, second), Some(next));
 }
+
+/// A horizontal streamer (`prp_ds_banner_02_0` / `prp_ds_banner_03_0`) attached with `ATTACH_TO_OBJECT` (1)
+/// to a vertical pole capsule at its right end pins ONLY the vertices inside the capsule, letting the free
+/// horizontal tail droop under gravity instead of freezing the entire top edge rigid in mid-air.
+#[test]
+fn shape_held_vertices_pins_horizontal_streamer_only_at_pole_capsule() {
+    use paragon_assets::{ClothAttachment, Node, PhysicsShape, ShapeKind};
+    use paragon_core::physics::cloth::ATTACH_TO_OBJECT;
+
+    let nodes = vec![
+        Node {
+            name: "GOB".into(),
+            kind: "node".into(),
+            parent: None,
+            translation: [0.0, 0.0, 0.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: 1.0,
+            bone: None,
+            mesh: None,
+            trail: None,
+        },
+        Node {
+            name: "Plane04".into(),
+            kind: "nclt".into(),
+            parent: Some(0),
+            translation: [-2.7, 0.0, 2.6],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: 1.0,
+            bone: None,
+            mesh: None,
+            trail: None,
+        },
+    ];
+    // Vertical pole capsule on GOB at X = 0, Y = 0, Z in [0.5, 4.5] (local Y along world +Z via -90° around X).
+    let rot_y_to_z = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+    let phy = vec![PhysicsShape {
+        name: "Capsule03".into(),
+        node: "GOB".into(),
+        kind: ShapeKind::Capsule,
+        position: [0.0, 0.0, 2.5],
+        rotation: rot_y_to_z.to_array(),
+        dimensions: [0.0; 3],
+        radius: 0.4,
+        height: 3.0,
+        allow_emitter_spawn: false,
+        volume: 1.0,
+        mask: 0,
+    }];
+    // Horizontal strip in Plane04 local space: X from -2.6 (free left tip, GOB X=-5.3) to +2.6 (right end at pole, GOB X=-0.1).
+    let positions = vec![
+        [-2.6, 0.0, 0.1],
+        [0.0, 0.0, 0.1],
+        [2.6, 0.0, 0.1],
+        [-2.6, 0.0, -0.1],
+        [0.0, 0.0, -0.1],
+        [2.6, 0.0, -0.1],
+    ];
+    let cloth = Cloth {
+        material: String::new(),
+        stretching_stiffness: 1.0,
+        bending_stiffness: 0.5,
+        damping: 0.1,
+        density: 1.0,
+        solver_iterations: 5,
+        external_acceleration: [0.0; 3],
+        flags: Cloth::GRAVITY | Cloth::BENDING | Cloth::DAMPING,
+        positions: positions.clone(),
+        uvs: vec![[0.0, 0.0]; positions.len()],
+        indices: vec![0, 3, 1, 1, 3, 4, 1, 4, 2, 2, 4, 5],
+        attachments: vec![ClothAttachment {
+            kind: ATTACH_TO_OBJECT,
+            vertex: None,
+            two_way: false,
+            tearable: false,
+            shape: String::new(),
+            local_position: None,
+        }],
+    };
+    let shapes = cloth_shapes_for_node(&nodes, 1, &phy);
+    let held = shape_held_vertices(&cloth, &shapes);
+    assert_eq!(
+        held,
+        vec![2, 5],
+        "only the right-edge vertices inside the pole capsule should be pinned"
+    );
+
+    // Stepping under gravity pulls the unpinned left tip down while the pole-attached right end stays fixed.
+    let rest: Vec<Vec3> = positions.iter().map(|p| Vec3::from_array(*p)).collect();
+    let mut sheet = Sheet::new(&rest, &cloth.indices, &held);
+    let solver = Solver::of(&cloth);
+    for _ in 0..30 {
+        sheet.step(1.0 / 60.0, &solver, Vec3::ZERO);
+    }
+    assert!((sheet.places[2] - rest[2]).length() < 1e-5, "pole vertex stays fixed");
+    assert!(
+        sheet.places[0].z < rest[0].z - 0.5,
+        "free left tip must droop under gravity (was {}, now {})",
+        rest[0].z,
+        sheet.places[0].z
+    );
+}
+
+/// `ATTACH_TO_SHAPE` (2) pins only vertices inside the named `.phy` shape (Box / Sphere) and ignores other shapes.
+#[test]
+fn shape_held_vertices_respects_named_shape_attachment() {
+    use paragon_assets::{ClothAttachment, Node, PhysicsShape, ShapeKind};
+    use paragon_core::physics::cloth::ATTACH_TO_SHAPE;
+
+    let nodes = vec![Node {
+        name: "GOB".into(),
+        kind: "nclt".into(),
+        parent: None,
+        translation: [0.0; 3],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: 1.0,
+        bone: None,
+        mesh: None,
+        trail: None,
+    }];
+    let phy = vec![
+        PhysicsShape {
+            name: "IgnoredSphere".into(),
+            node: "GOB".into(),
+            kind: ShapeKind::Sphere,
+            position: [0.0, 0.0, 0.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            dimensions: [0.0; 3],
+            radius: 0.5,
+            height: 0.0,
+            allow_emitter_spawn: false,
+            volume: 1.0,
+            mask: 0,
+        },
+        PhysicsShape {
+            name: "AnchorBox".into(),
+            node: "GOB".into(),
+            kind: ShapeKind::Box,
+            position: [2.0, 0.0, 0.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            dimensions: [0.25, 0.25, 0.25],
+            radius: 0.0,
+            height: 0.0,
+            allow_emitter_spawn: false,
+            volume: 1.0,
+            mask: 0,
+        },
+    ];
+    let cloth = Cloth {
+        material: String::new(),
+        stretching_stiffness: 1.0,
+        bending_stiffness: 0.5,
+        damping: 0.1,
+        density: 1.0,
+        solver_iterations: 5,
+        external_acceleration: [0.0; 3],
+        flags: Cloth::GRAVITY,
+        positions: vec![[0.0, 0.0, 0.0], [2.0, 0.1, 0.0], [5.0, 0.0, 0.0]],
+        uvs: vec![[0.0, 0.0]; 3],
+        indices: vec![0, 1, 2],
+        attachments: vec![ClothAttachment {
+            kind: ATTACH_TO_SHAPE,
+            vertex: None,
+            two_way: false,
+            tearable: false,
+            shape: "anchorbox".into(),
+            local_position: None,
+        }],
+    };
+    let shapes = cloth_shapes_for_node(&nodes, 0, &phy);
+    assert_eq!(shape_held_vertices(&cloth, &shapes), vec![1]);
+}

@@ -220,16 +220,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         out = tinted;
     } else if (material.misc.y > 0.5) {
         // vfx0_addv.psh: the colour times the multiplier, its alpha no more than its brightest
-        // channel (min(a, max(r, g, b))); drawn SRCALPHA, ONE. In the linear HDR frame, decode
-        // the authored opacity directly in linear light (since srgb_to_linear is monotonic,
-        // srgb_to_linear(min(a, max(rgb_srgb))) == min(srgb_to_linear(a), max(rgb_lin))).
-        // Because `tex`, `in.colour`, `material.user_colour`, and `alpha_lin` are already in
-        // working linear light, unscaled emission preserves exact radiometric parity for single
-        // sprites while stacked fire/spell sprites still naturally accumulate > 1.0 HDR for bloom
-        // and AgX without turning stacked `dotblur_add` glow billboards into milky orange clouds.
-        let peak = max(max(tinted.r, tinted.g), tinted.b);
-        let alpha_lin = min(srgb_to_linear_extended(vec3<f32>(saturate(tinted.a))).x, peak);
-        out = vec4<f32>(tinted.rgb, alpha_lin);
+        // sRGB channel (min(a, max(r_srgb, g_srgb, b_srgb))); drawn SRCALPHA, ONE.
+        // Alpha is authored as a linear opacity factor (never gamma-encoded): applying
+        // `srgb_to_linear` to `tinted.a` crushed low-alpha additive spell effects (e.g. Arcane
+        // Shield's a=0.13 -> 0.0155, ~10x dimmer) into near-invisibility, while full-alpha fire
+        // and glow sprites (a=1.0) remain balanced without blowing out.
+        let srgb_rgb = linear_to_srgb_extended(max(tinted.rgb, vec3<f32>(0.0)));
+        let srgb_peak = max(max(srgb_rgb.r, srgb_rgb.g), srgb_rgb.b);
+        let alpha_addv = min(saturate(tinted.a), srgb_peak);
+        out = vec4<f32>(tinted.rgb, alpha_addv);
     } else {
         // vfx0.psh, vfx0_volumetexture.psh, and vfx0_dba.psh: the colour times the multiplier,
         // fogged by max(the share kept, the cap's floor), its alpha compensated for linear-HDR

@@ -1,8 +1,9 @@
 //! Dragon Age–styled performance stats overlay HUD and its **Paragon → Debug → Show stats** option.
 //!
-//! Renders a translucent rounded parchment-gold info card in the bottom-right corner above the 3D scene
-//! and Scaleform HUD. Completely non-interactive, throttled to ~4 Hz while enabled, and zero-cost when
-//! disabled (nodes are spawned lazily on first enable and hidden with `Display::None` when turned off).
+//! Renders a translucent rounded parchment-gold info card anchored at the middle-right edge above the
+//! 3D scene and Scaleform HUD (avoiding the bottom-right creature/object hover tooltip). Completely
+//! non-interactive, throttled to ~4 Hz while enabled, and zero-cost when disabled (nodes are spawned
+//! lazily on first enable and hidden with `Display::None` when turned off).
 
 mod metrics;
 
@@ -108,6 +109,9 @@ struct StatsOverlayCamera;
 struct StatsOverlayRoot;
 
 #[derive(Component)]
+struct StatsOverlayCard;
+
+#[derive(Component)]
 struct StatsOverlayTitle;
 
 #[derive(Component)]
@@ -122,6 +126,7 @@ struct StatsOverlayState {
     font_loaded: bool,
     camera: Option<Entity>,
     root: Option<Entity>,
+    card: Option<Entity>,
     title: Option<Entity>,
     divider: Option<Entity>,
     body: Option<Entity>,
@@ -185,8 +190,9 @@ fn spawn_overlay(
     commands: &mut Commands,
     font: Option<Handle<Font>>,
     scale: f32,
-) -> (Entity, Entity, Entity, Entity, Entity) {
+) -> (Entity, Entity, Entity, Entity, Entity, Entity) {
     let font_source = font.map_or_else(FontSource::default, FontSource::Handle);
+    let mut card_entity = Entity::PLACEHOLDER;
     let mut title_entity = Entity::PLACEHOLDER;
     let mut divider_entity = Entity::PLACEHOLDER;
     let mut body_entity = Entity::PLACEHOLDER;
@@ -210,59 +216,80 @@ fn spawn_overlay(
             bevy::ui::UiTargetCamera(camera),
             GlobalZIndex(OVERLAY_Z_INDEX),
             Pickable::IGNORE,
-            card_node(scale, true),
-            BackgroundColor(CARD_BG),
-            BorderColor::all(CARD_BORDER),
+            root_node(scale, true),
             Visibility::Inherited,
         ))
-        .with_children(|card| {
-            title_entity = card
+        .with_children(|container| {
+            card_entity = container
                 .spawn((
-                    StatsOverlayTitle,
+                    StatsOverlayCard,
                     Pickable::IGNORE,
-                    Text::new("Performance"),
-                    TextFont {
-                        font: font_source.clone(),
-                        font_size: FontSize::Px((BASE_TITLE_SIZE * scale).round()),
-                        ..default()
-                    },
-                    TextColor(TEXT_GOLD),
+                    card_node(scale),
+                    BackgroundColor(CARD_BG),
+                    BorderColor::all(CARD_BORDER),
                 ))
-                .id();
-            divider_entity = card
-                .spawn((
-                    StatsOverlayDivider,
-                    Pickable::IGNORE,
-                    divider_node(scale),
-                    BackgroundColor(DIVIDER_COLOR),
-                ))
-                .id();
-            body_entity = card
-                .spawn((
-                    StatsOverlayBody,
-                    Pickable::IGNORE,
-                    Text::new(""),
-                    TextFont {
-                        font: font_source,
-                        font_size: FontSize::Px((BASE_BODY_SIZE * scale).round()),
-                        ..default()
-                    },
-                    LineHeight::RelativeToFont(1.35),
-                    TextColor(TEXT_GOLD),
-                ))
+                .with_children(|card| {
+                    title_entity = card
+                        .spawn((
+                            StatsOverlayTitle,
+                            Pickable::IGNORE,
+                            Text::new("Performance"),
+                            TextFont {
+                                font: font_source.clone(),
+                                font_size: FontSize::Px((BASE_TITLE_SIZE * scale).round()),
+                                ..default()
+                            },
+                            TextColor(TEXT_GOLD),
+                        ))
+                        .id();
+                    divider_entity = card
+                        .spawn((
+                            StatsOverlayDivider,
+                            Pickable::IGNORE,
+                            divider_node(scale),
+                            BackgroundColor(DIVIDER_COLOR),
+                        ))
+                        .id();
+                    body_entity = card
+                        .spawn((
+                            StatsOverlayBody,
+                            Pickable::IGNORE,
+                            Text::new(""),
+                            TextFont {
+                                font: font_source,
+                                font_size: FontSize::Px((BASE_BODY_SIZE * scale).round()),
+                                ..default()
+                            },
+                            LineHeight::RelativeToFont(1.35),
+                            TextColor(TEXT_GOLD),
+                        ))
+                        .id();
+                })
                 .id();
         })
         .id();
 
-    (camera, root, title_entity, divider_entity, body_entity)
+    (camera, root, card_entity, title_entity, divider_entity, body_entity)
 }
 
-fn card_node(scale: f32, visible: bool) -> Node {
+fn root_node(scale: f32, visible: bool) -> Node {
     Node {
         display: if visible { Display::Flex } else { Display::None },
         position_type: PositionType::Absolute,
-        right: Val::Px((BASE_MARGIN * scale).round()),
-        bottom: Val::Px((BASE_MARGIN * scale).round()),
+        left: Val::Px(0.0),
+        right: Val::Px(0.0),
+        top: Val::Px(0.0),
+        bottom: Val::Px(0.0),
+        justify_content: JustifyContent::FlexEnd,
+        align_items: AlignItems::Center,
+        padding: UiRect::right(Val::Px((BASE_MARGIN * scale).round())),
+        ..default()
+    }
+}
+
+fn card_node(scale: f32) -> Node {
+    Node {
+        display: Display::Flex,
         min_width: Val::Px((BASE_MIN_WIDTH * scale).round()),
         flex_direction: FlexDirection::Column,
         padding: UiRect::axes(
@@ -288,6 +315,44 @@ fn divider_node(scale: f32) -> Node {
     }
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct OverlayNodes<'w, 's> {
+    cameras: Query<'w, 's, &'static mut Camera, With<StatsOverlayCamera>>,
+    roots: Query<
+        'w,
+        's,
+        (&'static mut Node, &'static mut Visibility),
+        (
+            With<StatsOverlayRoot>,
+            Without<StatsOverlayCard>,
+            Without<StatsOverlayDivider>,
+        ),
+    >,
+    cards: Query<
+        'w,
+        's,
+        &'static mut Node,
+        (
+            With<StatsOverlayCard>,
+            Without<StatsOverlayRoot>,
+            Without<StatsOverlayDivider>,
+        ),
+    >,
+    dividers: Query<
+        'w,
+        's,
+        &'static mut Node,
+        (
+            With<StatsOverlayDivider>,
+            Without<StatsOverlayRoot>,
+            Without<StatsOverlayCard>,
+        ),
+    >,
+    title_fonts: Query<'w, 's, &'static mut TextFont, (With<StatsOverlayTitle>, Without<StatsOverlayBody>)>,
+    body_query:
+        Query<'w, 's, (&'static mut Text, &'static mut TextFont), (With<StatsOverlayBody>, Without<StatsOverlayTitle>)>,
+}
+
 fn update_stats_overlay(
     mut commands: Commands,
     config: Res<StatsOverlayConfig>,
@@ -300,11 +365,7 @@ fn update_stats_overlay(
     mut fonts: Option<ResMut<Assets<Font>>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<paragon_plugin::gui::UiScale>>,
-    mut overlay_cameras: Query<&mut Camera, With<StatsOverlayCamera>>,
-    mut roots: Query<(&mut Node, &mut Visibility), (With<StatsOverlayRoot>, Without<StatsOverlayDivider>)>,
-    mut dividers: Query<&mut Node, (With<StatsOverlayDivider>, Without<StatsOverlayRoot>)>,
-    mut title_fonts: Query<&mut TextFont, (With<StatsOverlayTitle>, Without<StatsOverlayBody>)>,
-    mut body_query: Query<(&mut Text, &mut TextFont), (With<StatsOverlayBody>, Without<StatsOverlayTitle>)>,
+    mut nodes: OverlayNodes,
 ) {
     if !config.enabled {
         if state.visible {
@@ -313,12 +374,12 @@ fn update_stats_overlay(
             state.last_refresh = None;
             state.sampler.reset();
             if let Some(camera) = state.camera
-                && let Ok(mut camera) = overlay_cameras.get_mut(camera)
+                && let Ok(mut camera) = nodes.cameras.get_mut(camera)
             {
                 camera.is_active = false;
             }
             if let Some(root) = state.root
-                && let Ok((mut node, mut vis)) = roots.get_mut(root)
+                && let Ok((mut node, mut vis)) = nodes.roots.get_mut(root)
             {
                 node.display = Display::None;
                 *vis = Visibility::Hidden;
@@ -332,9 +393,10 @@ fn update_stats_overlay(
     let just_enabled = !state.visible;
     if state.root.is_none() {
         let font = state.load_font_once(install.as_deref(), fonts.as_deref_mut());
-        let (camera, root, title, divider, body) = spawn_overlay(&mut commands, font, scale);
+        let (camera, root, card, title, divider, body) = spawn_overlay(&mut commands, font, scale);
         state.camera = Some(camera);
         state.root = Some(root);
+        state.card = Some(card);
         state.title = Some(title);
         state.divider = Some(divider);
         state.body = Some(body);
@@ -343,12 +405,12 @@ fn update_stats_overlay(
     } else if just_enabled {
         state.visible = true;
         if let Some(camera) = state.camera
-            && let Ok(mut camera) = overlay_cameras.get_mut(camera)
+            && let Ok(mut camera) = nodes.cameras.get_mut(camera)
         {
             camera.is_active = true;
         }
         if let Some(root) = state.root
-            && let Ok((mut node, mut vis)) = roots.get_mut(root)
+            && let Ok((mut node, mut vis)) = nodes.roots.get_mut(root)
         {
             node.display = Display::Flex;
             *vis = Visibility::Inherited;
@@ -358,22 +420,27 @@ fn update_stats_overlay(
     if (scale - state.applied_scale).abs() > 0.01 {
         state.applied_scale = scale;
         if let Some(root) = state.root
-            && let Ok((mut node, _)) = roots.get_mut(root)
+            && let Ok((mut node, _)) = nodes.roots.get_mut(root)
         {
-            *node = card_node(scale, true);
+            *node = root_node(scale, true);
+        }
+        if let Some(card) = state.card
+            && let Ok(mut node) = nodes.cards.get_mut(card)
+        {
+            *node = card_node(scale);
         }
         if let Some(divider) = state.divider
-            && let Ok(mut node) = dividers.get_mut(divider)
+            && let Ok(mut node) = nodes.dividers.get_mut(divider)
         {
             *node = divider_node(scale);
         }
         if let Some(title) = state.title
-            && let Ok(mut tf) = title_fonts.get_mut(title)
+            && let Ok(mut tf) = nodes.title_fonts.get_mut(title)
         {
             tf.font_size = FontSize::Px((BASE_TITLE_SIZE * scale).round());
         }
         if let Some(body) = state.body
-            && let Ok((_, mut tf)) = body_query.get_mut(body)
+            && let Ok((_, mut tf)) = nodes.body_query.get_mut(body)
         {
             tf.font_size = FontSize::Px((BASE_BODY_SIZE * scale).round());
         }
@@ -395,7 +462,7 @@ fn update_stats_overlay(
     let Some(body_entity) = state.body else {
         return;
     };
-    let Ok((mut body_text, _)) = body_query.get_mut(body_entity) else {
+    let Ok((mut body_text, _)) = nodes.body_query.get_mut(body_entity) else {
         // Newly spawned card hasn't flushed its `Commands` yet; populate on the very next frame.
         return;
     };
@@ -624,10 +691,20 @@ mod tests {
             .single(app.world())
             .expect("stats overlay root spawned");
         assert_eq!(node.display, Display::Flex);
+        assert_eq!(node.justify_content, JustifyContent::FlexEnd);
+        assert_eq!(node.align_items, AlignItems::Center);
         assert_eq!(*vis, Visibility::Inherited);
         assert_eq!(z.0, OVERLAY_Z_INDEX);
         assert_eq!(*pickable, Pickable::IGNORE);
         assert_eq!(target_cam.entity(), cam_entity);
+
+        let card = app
+            .world_mut()
+            .query_filtered::<&Node, With<StatsOverlayCard>>()
+            .single(app.world())
+            .expect("stats overlay card spawned inside middle-right wrapper");
+        assert_eq!(card.bottom, Val::Auto);
+        assert_eq!(card.flex_direction, FlexDirection::Column);
 
         let body = app
             .world_mut()
