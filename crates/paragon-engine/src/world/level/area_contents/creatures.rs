@@ -242,6 +242,12 @@ pub(super) fn make_creatures(
                 &|r| paragon_core::game::performing::row_transition(&data, r),
             );
         }
+        // Creatures spawned playing dead (`CREATURE_SPAWN_DEAD = 2` -> `EFFECT_TYPE_SIMULATE_DEATH` with
+        // `SPAWNED_DEAD_MARK = 1`, including inactive decorative corpses) start lying in `DEAD` (3) on frame 0
+        // rather than standing upright until an active `ExecuteEffect` ticks.
+        if start_row.is_none() && paragon_core::game::effects::death::is_spawned_dead(world, object) {
+            start_row = Some(paragon_core::game::performing::DEAD);
+        }
         // The load's last step (`CCCreature::OnCreated` 0x006C2010), after the equipment, whose equip events sheathe
         // (`refresh_wielded_weapons`): the PHYSICS_DISABLED local's controller count, its model loaded (`OnModelLoaded`
         // 0x006C04C0 in its first mode: a template with WeaponsDrawn raises the draws of both hands at once, with no

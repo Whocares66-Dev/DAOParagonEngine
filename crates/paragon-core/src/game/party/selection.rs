@@ -141,10 +141,12 @@ pub fn controlled(party: &crate::game::party::PartyData) -> u32 {
 /// host is told (the interface's selected character, the bar it rebuilds), and the first selected, or none, is handed
 /// to `CCPlayer::SetControlled` ([`set_controlled`]). The selected flags (+0xB70) it writes are read from the
 /// selection.
-fn on_selection_changed(world: &mut World) {
+fn on_selection_changed(world: &mut World, previous: &[u32]) {
     world.party_state_mut().selection.changed = true;
-    let first = selection(world).first().copied().unwrap_or(OBJECT_INVALID);
+    let current = selection(world);
+    let first = current.first().copied().unwrap_or(OBJECT_INVALID);
     set_controlled(world, first);
+    crate::ai::tactics::controlled::on_selection_changed(world, previous, &current);
 }
 
 /// The selection made one creature (`CCParty::SetSelection` 0x006368F0): false where it already is just that. In order:
@@ -163,6 +165,7 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
     if world.party_state().selection.ids == [o] {
         return false;
     }
+    let previous = selection(world);
     let found = is_creature(world, o);
     let s = &mut world.party_state_mut().selection;
     s.ids = if found { vec![o] } else { Vec::new() };
@@ -173,7 +176,7 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
     if o != OBJECT_INVALID && o != leader(world.party_state()) {
         world.with_script_host(|f| send_training_event(f, SELECTED_ANOTHER, None));
     }
-    on_selection_changed(world);
+    on_selection_changed(world, &previous);
     follow::reset_catch_up(world);
     if found && click {
         world.tell(crate::gui::sound::SoundRequest::Gui {
@@ -218,6 +221,7 @@ pub fn set_selection_list(world: &mut World, ids: &[u32], clear_first: bool) -> 
     if ids.is_empty() || ids.iter().any(|&o| !is_creature(world, o)) {
         return false;
     }
+    let previous = selection(world);
     let s = &mut world.party_state_mut().selection;
     if clear_first {
         s.ids.clear();
@@ -227,7 +231,7 @@ pub fn set_selection_list(world: &mut World, ids: &[u32], clear_first: bool) -> 
             s.ids.push(o);
         }
     }
-    on_selection_changed(world);
+    on_selection_changed(world, &previous);
     true
 }
 
@@ -238,20 +242,22 @@ pub(crate) fn append_to_selection(world: &mut World, o: u32) -> bool {
     if !is_creature(world, o) {
         return false;
     }
+    let previous = selection(world);
     if !world.party_state().selection.ids.contains(&o) {
         world.party_state_mut().selection.ids.push(o);
     }
-    on_selection_changed(world);
+    on_selection_changed(world, &previous);
     true
 }
 
 /// A creature taken out of the selection where it is in it, as a member leaving the active party is (`CCParty::Remove`
 /// 0x006377E0 at 0x00637980), the observer told (slot +0x24): where it was the first, control passes to the next first.
 pub(in crate::game::party) fn take_out(world: &mut World, o: u32) {
+    let previous = selection(world);
     let ids = &mut world.party_state_mut().selection.ids;
     if let Some(at) = ids.iter().position(|&s| s == o) {
         ids.remove(at);
-        on_selection_changed(world);
+        on_selection_changed(world, &previous);
     }
 }
 
@@ -386,8 +392,8 @@ pub fn deselect(world: &mut World, o: u32) {
         return;
     }
     if s.len() > 1 {
-        world.party_state_mut().selection.ids = s.into_iter().filter(|&c| c != o).collect();
-        on_selection_changed(world);
+        world.party_state_mut().selection.ids = s.iter().copied().filter(|&c| c != o).collect();
+        on_selection_changed(world, &s);
     } else {
         select_next(world, CYCLE_NEXT);
     }

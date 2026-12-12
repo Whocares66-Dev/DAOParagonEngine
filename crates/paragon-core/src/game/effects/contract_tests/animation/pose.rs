@@ -226,3 +226,74 @@ fn a_saved_execute_effect_holds_the_sub_action_of_the_shown_effect() {
         "the shown effect's type"
     );
 }
+
+/// `EFFECT_TYPE_SIMULATE_DEATH` (1045) and `EFFECT_TYPE_FEIGN_DEATH` (1041) are shown as effect poses (not excluded
+/// like true `EFFECT_TYPE_DEATH` 7); a spawn-dead `SIMULATE_DEATH` (`SPAWNED_DEAD_MARK = 1`) starts directly in
+/// `DEAD` (3) so corpses lie flat on area entry instead of falling from standing.
+#[test]
+fn simulate_death_and_feign_death_show_as_poses_while_true_death_does_not() {
+    use crate::game::effects::animation::top_effect;
+    use crate::game::effects::death::{DEAD, SPAWNED_DEAD_MARK, TYPE_SIMULATE_DEATH, is_spawned_dead};
+
+    let mut w = World::default();
+    let c = drawn(&mut w, "skeleton");
+
+    // True death (type 7) stays excluded from top_effect (handled by `die`).
+    w.effects_mut(c).unwrap().push(EffectData {
+        kind: TYPE_DEATH,
+        animation: 250,
+        priority: 999,
+        duration_type: DURATION_DEATH,
+        ..Default::default()
+    });
+    assert!(
+        top_effect(&w, c).is_none(),
+        "true death is handled by die, not effect_poses"
+    );
+    assert!(!is_spawned_dead(&w, c));
+
+    // Spawn-dead SIMULATE_DEATH (CREATURE_SPAWN_DEAD = 2) shows as top_effect and starts straight in DEAD (3).
+    w.effects_mut(c).unwrap().clear();
+    let mut spawn_dead = EffectData {
+        kind: TYPE_SIMULATE_DEATH,
+        animation: 250,
+        priority: 997,
+        duration_type: DURATION_PERMANENT,
+        ..Default::default()
+    };
+    spawn_dead.engine.set(SPAWNED_DEAD_MARK, 1);
+    w.effects_mut(c).unwrap().push(spawn_dead);
+    assert!(is_spawned_dead(&w, c));
+    assert_eq!(
+        top_effect(&w, c).map(|(kind, row, ..)| (kind, row)),
+        Some((TYPE_SIMULATE_DEATH, 250))
+    );
+    assert_eq!(
+        effect_start_row(&w, c, &Tables::NONE, PAUSE_ROW),
+        Some(DEAD),
+        "spawned-dead corpse starts lying in DEAD (3)"
+    );
+
+    let states = TableRows::default()
+        .int(ANY, "State", PAUSE_ROW, 0)
+        .int(ANY, "State", 250, 1)
+        .int(ANY, "State", DEAD, 1)
+        .int(ANY, "TransitionTo", 250, DEAD)
+        .int(ANY, "Type", DEAD, 1);
+
+    // Non-spawn SIMULATE_DEATH and FEIGN_DEATH start with their animation (250 Die) to fall down first.
+    w.effects_mut(c).unwrap().clear();
+    w.effects_mut(c).unwrap().push(EffectData {
+        kind: FEIGN_DEATH,
+        animation: 250,
+        priority: 997,
+        duration_type: DURATION_TEMPORARY,
+        ..Default::default()
+    });
+    assert!(!is_spawned_dead(&w, c));
+    assert_eq!(
+        top_effect(&w, c).map(|(kind, row, ..)| (kind, row)),
+        Some((FEIGN_DEATH, 250))
+    );
+    assert_eq!(effect_start_row(&w, c, &states, PAUSE_ROW), Some(250));
+}

@@ -125,7 +125,14 @@ fn a_projectile_flown_over_1000_m_ends_with_no_impact() {
         let (mut w, id, hero) = straight(Vec3::new(x, 0.0, 0.0), true);
         set_flown(&mut w, id, flown);
         clear_frame(&mut w);
-        assert_eq!(w.get(id).is_none(), gone, "{case}");
+        if landed > 0 {
+            assert!(
+                w.projectile(id).is_some_and(|p| p.phase == Phase::Removed),
+                "{case}: landed projectile enters Removed phase until the next update"
+            );
+        } else {
+            assert_eq!(w.get(id).is_none(), gone, "{case}");
+        }
         if !gone {
             let at = w.projectile(id).unwrap().flying.at;
             assert!(near(at, Vec3::new(1.0, 0.0, 0.0)), "{case}: a whole step, {at:?}");

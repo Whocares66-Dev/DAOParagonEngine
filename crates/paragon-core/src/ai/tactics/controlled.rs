@@ -15,7 +15,7 @@
 //!    not emit `COMMAND_COMPLETE`), or when toggled on mid-combat — without ever interrupting player
 //!    commands or WASD movement.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ai::tactics::party_tactics::PartyTactics;
 use crate::game::Game;
@@ -34,6 +34,9 @@ const POKE_INTERVAL_MS: i64 = 250;
 pub struct ControlledTactics {
     enabled: bool,
     last_poke_ms: BTreeMap<u32, i64>,
+    /// Active party members recently deselected during combat that need a synthetic `COMMAND_COMPLETE`
+    /// if they become idle so regular companion tactics resume immediately instead of leaving them frozen.
+    resume_uncontrolled: BTreeSet<u32>,
 }
 
 impl ControlledTactics {
@@ -54,6 +57,7 @@ impl ControlledTactics {
     /// Clears per-creature poke timestamps when unloading a module so stale object IDs cannot throttle a new session.
     pub(crate) fn clear_pokes(&mut self) {
         self.last_poke_ms.clear();
+        self.resume_uncontrolled.clear();
     }
 
     #[cfg(test)]
@@ -79,6 +83,29 @@ impl World {
     }
 }
 
+/// Records party members deselected during combat so regular companion tactics kick back in if they are
+/// (or become) idle after losing player control.
+pub(crate) fn on_selection_changed(world: &mut World, previous: &[u32], current: &[u32]) {
+    let in_combat = world.game_mode_controller().mode() == GameMode::Combat;
+    let deselected: Vec<u32> = if in_combat {
+        previous
+            .iter()
+            .copied()
+            .filter(|id| !current.contains(id) && membership::is_active_party_member(world, *id))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut state = world.ecs_mut().resource_mut::<ControlledTactics>();
+    for &id in current {
+        state.resume_uncontrolled.remove(&id);
+    }
+    for id in deselected {
+        state.resume_uncontrolled.insert(id);
+        state.last_poke_ms.remove(&id);
+    }
+}
+
 /// Whether `creature` is currently eligible for automatic controlled-character combat tactics.
 pub(crate) fn is_active_for(world: &World, creature: u32) -> bool {
     world.controlled_tactics()
@@ -88,6 +115,24 @@ pub(crate) fn is_active_for(world: &World, creature: u32) -> bool {
         && membership::is_active_party_member(world, creature)
         && PartyTactics::of(world, creature).is_some_and(PartyTactics::party_ai)
         && world.creature(creature).is_some_and(|c| c.combat.is_in_combat())
+        && world.activity(creature).is_some_and(|a| a.active)
+        && !world.is_dead(creature)
+}
+
+/// Whether an uncontrolled active party member that recently left player control during combat should be
+/// poked when idle so regular companion tactics resume (respecting the tactics menu enable toggle and
+/// Hold Position).
+fn should_resume_uncontrolled(world: &World, creature: u32) -> bool {
+    world.game_mode_controller().mode() == GameMode::Combat
+        && !world.party_state().hold
+        && !selection::selection(world).contains(&creature)
+        && world
+            .ecs()
+            .resource::<ControlledTactics>()
+            .resume_uncontrolled
+            .contains(&creature)
+        && membership::is_active_party_member(world, creature)
+        && PartyTactics::of(world, creature).is_some_and(PartyTactics::party_ai)
         && world.activity(creature).is_some_and(|a| a.active)
         && !world.is_dead(creature)
 }
@@ -111,10 +156,19 @@ pub(crate) fn override_is_controlled(world: &World, caller: u32, target: u32) ->
     event.kind == COMMAND_COMPLETE && event.data.ints().get(1).copied() != Some(PATH_ACTION_REQUIRED)
 }
 
-/// If `creature` is an eligible controlled party member standing completely idle in combat, delivers a
-/// synthetic `EVENT_TYPE_COMMAND_COMPLETE` so `rules_core`'s tactics loop kicks in immediately.
+/// If `creature` is an eligible controlled party member (with controlled tactics enabled) or a recently
+/// deselected party member standing completely idle in combat, delivers a synthetic
+/// `EVENT_TYPE_COMMAND_COMPLETE` so `rules_core`'s tactics loop kicks in immediately.
 pub(crate) fn poke_if_idle(game: &mut Game<'_>, creature: u32, done: &mut Dispatched) {
-    if !is_active_for(game.world, creature) {
+    if game.world.game_mode_controller().mode() != GameMode::Combat {
+        let mut state = game.world.ecs_mut().resource_mut::<ControlledTactics>();
+        if !state.resume_uncontrolled.is_empty() {
+            state.resume_uncontrolled.clear();
+        }
+        return;
+    }
+    let resuming_uncontrolled = should_resume_uncontrolled(game.world, creature);
+    if !is_active_for(game.world, creature) && !resuming_uncontrolled {
         return;
     }
     let idle = game
@@ -144,6 +198,19 @@ pub(crate) fn poke_if_idle(game: &mut Game<'_>, creature: u32, done: &mut Dispat
     } else if game.world.has_script_host() {
         game.world.deliver_now(creature, ev, None);
         done.absorb(game.world.take_delivered_now());
+    }
+    if resuming_uncontrolled {
+        let now_busy = game
+            .world
+            .orders(creature)
+            .is_some_and(|orders| orders.current.is_some() || !orders.commands.is_empty());
+        if now_busy {
+            game.world
+                .ecs_mut()
+                .resource_mut::<ControlledTactics>()
+                .resume_uncontrolled
+                .remove(&creature);
+        }
     }
 }
 
@@ -435,5 +502,55 @@ mod tests {
             repoked += run_creature_update(&mut w, probe_script(true), hero, 100).ran.len();
         }
         assert_eq!(repoked, 1);
+    }
+
+    #[test]
+    fn switching_away_from_controlled_character_resumes_regular_tactics_unless_disabled() {
+        let (mut w, hero, ally) = combat_fixture();
+        w.set_controlled_tactics(true);
+
+        // Give ally an active command with a live sub-action so only hero is idle when control leaves hero.
+        {
+            let orders = w.orders_mut(ally).unwrap();
+            orders.current = Some(CommandData {
+                kind: ATTACK,
+                objects: vec![OBJECT_INVALID],
+                ..CommandData::default()
+            });
+            orders.sub_actions = SubActionList::of(vec![Entry::giving_way(SubAction::Drive)]);
+        }
+
+        // Switch control from hero to ally during combat -> hero is now uncontrolled and idle.
+        selection::select(&mut Game::bare(&mut w), ally, false);
+        let done = run_creature_update(&mut w, probe_script(true), hero, 50);
+        assert_eq!(
+            done.ran.len(),
+            1,
+            "deselected hero must be poked to resume regular tactics"
+        );
+        assert_eq!(local_int(&w, hero, "event_type"), COMMAND_COMPLETE);
+        assert_eq!(local_int(&w, hero, "seen_controlled"), 0);
+        assert_eq!(local_int(&w, hero, "tactics_ran"), 1);
+
+        // If tactics are disabled from the tactics menu on the deselected character, do NOT poke them.
+        selection::select(&mut Game::bare(&mut w), hero, false);
+        PartyTactics::of_mut(&mut w, hero).unwrap().set_party_ai(false);
+        selection::select(&mut Game::bare(&mut w), ally, false);
+        assert!(
+            run_creature_update(&mut w, probe_script(true), hero, 300)
+                .ran
+                .is_empty(),
+            "deselected character with tactics disabled must stay silent"
+        );
+
+        // Re-enable tactics, turn Hold Position on -> must not poke while holding.
+        PartyTactics::of_mut(&mut w, hero).unwrap().set_party_ai(true);
+        w.party_state_mut().hold = true;
+        assert!(
+            run_creature_update(&mut w, probe_script(true), hero, 300)
+                .ran
+                .is_empty(),
+            "deselected character must respect Hold Position"
+        );
     }
 }

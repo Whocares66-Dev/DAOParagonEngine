@@ -151,7 +151,8 @@ fn a_projectile_a_script_fires_is_drawn_from_its_source_to_its_landing() {
     let e = app.world().entity(fired[0]);
     assert_eq!(e.get_change_ticks::<Transform>().unwrap().changed, transform_change);
     assert_eq!(e.get_change_ticks::<Fired>().unwrap().changed, projectile_change);
-    // Core flies it: with no tables at hand it arrives on its first update, at its point, and its object goes.
+    // Core flies it: with no tables at hand it arrives on its first update, at its point, entering Removed phase so
+    // impact handlers can query its location before the next update destroys it.
     {
         let w = paragon_core::world::World::from_ecs_mut(app.world_mut());
         paragon_core::game::effects::projectiles::update_projectile(
@@ -159,12 +160,25 @@ fn a_projectile_a_script_fires_is_drawn_from_its_source_to_its_landing() {
             &mut paragon_core::game::effects::projectiles::NoLevel,
             id,
         );
-        assert!(w.get(id).is_none(), "gone at its arrival");
+        assert!(
+            w.projectile(id)
+                .is_some_and(|p| p.phase == paragon_core::game::effects::projectiles::Phase::Removed),
+            "enters Removed phase at its arrival"
+        );
     }
     app.update();
     // The drawing stays where it was last seen, left to Landed, and no other is made.
     let e = app.world().entity(fired[0]);
     assert!(e.get::<crate::render::vfx::Landed>().is_some(), "left to Landed");
+    {
+        let w = paragon_core::world::World::from_ecs_mut(app.world_mut());
+        paragon_core::game::effects::projectiles::update_projectile(
+            &mut paragon_core::scripting::delivery::functions(w).game,
+            &mut paragon_core::game::effects::projectiles::NoLevel,
+            id,
+        );
+        assert!(w.get(id).is_none(), "destroyed on the next update");
+    }
     app.update();
     assert_eq!(drawn(&mut app), fired);
 }

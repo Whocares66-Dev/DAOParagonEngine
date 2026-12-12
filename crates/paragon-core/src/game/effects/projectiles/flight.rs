@@ -208,8 +208,9 @@ pub fn update_projectile(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id:
 /// `CProjectile::Arrive` (0x007E90B0), as a flight ends, in its order: the impact raised with no hit list
 /// (`RaiseImpact` 0x007E89F0 at 0x007E90B7, [`raise_impact`]); its weapon trails off and its crust effect stopped, the
 /// host's drawing; with the object it ended on (+0x4C0), the stick and the impact's sound ([`arrival_on`]); its flight
-/// sound stopped and the stay begun (+0x448 3), which with the cessation after it is its drawing's: the object goes
-/// now.
+/// sound stopped and the stay begun (+0x448 3). The projectile object stays alive in [`Phase::Removed`] until the next
+/// projectile update destroys it so queued impact handlers (such as `placeable_core.ncs` `Trap_HandleImpact`) can still
+/// query `GetLocation(GetEventCreator(ev))` on the landed projectile.
 pub fn arrive(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Projectile) {
     raise_impact(game, id, &mut p, None);
     let on = if game.tables.has_install() {
@@ -219,7 +220,10 @@ pub fn arrive(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32, mut p
     };
     let at = p.flying.at;
     host.ended(game.world, id, &p, Some(Arrived { on, at }));
-    game.world.destroy(id);
+    p.phase = Phase::Removed;
+    if let Some(stored) = game.world.projectile_mut(id) {
+        *stored = p;
+    }
 }
 
 /// `CProjectile::RaiseImpact` (0x007E89F0): to its event target, which is its owner where none was given (the store at

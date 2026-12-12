@@ -22,6 +22,7 @@ struct HeroClips<'m, 'w> {
     graph: AnimationGraph,
     layers: crate::creature::anim::Layers,
     kinds: ClipKinds,
+    files: Vec<(String, (AnimationNodeIndex, f32))>,
 }
 
 impl HeroClips<'_, '_> {
@@ -39,6 +40,7 @@ impl HeroClips<'_, '_> {
         let sampling = Sampling::of(clip.additive, clip.is_override);
         let node = self.graph.add_clip(handle, 1.0, self.layers.parent(sampling));
         self.kinds.insert(node, sampling);
+        self.files.push((file.to_owned(), (node, clip.length)));
         node
     }
 
@@ -86,7 +88,7 @@ pub(super) fn animate_hero(
     walk: paragon_assets::Result<Arc<Clip>>,
     kept_performer: Option<Mut<Performer>>,
     appearance_override: Option<i32>,
-) -> bool {
+) -> (bool, Option<Stance>) {
     // The walk cycle and the pause (animation 1 from the creature's trees), each a clip on the
     // skeleton's rest translations as posed (the face's the head's), for their deltas.
     let pause_file = built.appearance.and_then(|a| install.anim_clip(a, built.gender, 1));
@@ -103,6 +105,7 @@ pub(super) fn animate_hero(
         graph,
         layers,
         kinds: ClipKinds::default(),
+        files: Vec::new(),
     };
     let mut animated = false;
     match walk {
@@ -258,7 +261,9 @@ pub(super) fn animate_hero(
             _ => None,
         }
     };
-    let HeroClips { graph, kinds, .. } = maker;
+    let HeroClips {
+        graph, kinds, files, ..
+    } = maker;
     if animated {
         commands.entity(walker).insert((
             walker_clips(
@@ -281,9 +286,13 @@ pub(super) fn animate_hero(
     // creature's: its pause between them; its walk cycle is walk's, as for a click. Its stances,
     // exploring's and combat's (scripting/commands.rs's `stance` swaps them).
     let mut shape_changed = false;
+    let mut kept_stance = None;
     if let Some(pause) = state.pause {
         let mut performer = Performer::new(pause, HashMap::default());
         performer.clips.follow(base, |_, _| None);
+        for (file, clip) in files {
+            performer.clips.insert_file(&file, clip);
+        }
         for (&row, &clip) in &own_clips {
             for &stamp in &stamps {
                 performer.clips.insert_for(stamp, row, clip);
@@ -322,7 +331,7 @@ pub(super) fn animate_hero(
             )
         });
         let [base, ..] = built.arrangements;
-        shape_changed =
+        (shape_changed, kept_stance) =
             super::performer::attach(install, commands, walker, performer, kept_performer, base, ctree, pause);
         if let Some(look) = built
             .appearance
@@ -353,7 +362,7 @@ pub(super) fn animate_hero(
         }
     );
 
-    shape_changed
+    (shape_changed, kept_stance)
 }
 #[cfg(test)]
 mod walker_clips_tests {

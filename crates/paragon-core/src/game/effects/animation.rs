@@ -323,8 +323,6 @@ pub(super) fn animate_effect(world: &World, tables: &dyn Data, target: u32, e: &
 
 /// EFFECT_TYPE_KNOCKDOWN (effects.gda 1014, Animation 148).
 pub const EFFECT_KNOCKDOWN: i32 = 1014;
-/// The effect types that are deaths (EFFECT_TYPE_DEATH, FEIGN_DEATH, SIMULATE_DEATH): `die` shows those.
-pub(crate) const DEATH_EFFECTS: [i32; 3] = [7, 1041, 1045];
 
 /// The sub-action 51 of a creature's ExecuteEffect as a save keeps it (`SubAction::Write` 0x00743C70), made of the
 /// effect it shows: the handler takes a new effect when its type differs from int 0 and then writes int 5 the effect's

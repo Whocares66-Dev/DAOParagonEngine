@@ -1,5 +1,5 @@
 use crate::creature::clipset::ClipSet;
-use crate::scripting::performer::Performer;
+use crate::scripting::performer::{Performer, Stance};
 use crate::world::level::creature_spawn::ClipTree;
 use bevy::prelude::*;
 use paragon_assets::Index;
@@ -15,13 +15,22 @@ pub(super) fn attach(
     base: TreeSet,
     ctree: ClipTree,
     pause: AnimationNodeIndex,
-) -> bool {
+) -> (bool, Option<Stance>) {
     let mut transitions = ClipSet::of_install(install);
     // A figure drawn again keeps what the creature is doing; only its figure's clips are new.
     if let Some(mut kept) = kept_performer {
         let shape_changed = kept.refigure(performer, |set, row| {
             crate::scripting::performer::clips::tree_file(install, ctree, set, row)
         });
+        let stance = kept.in_combat().then_some(kept.fighting).flatten();
+        if let Some(to) = stance {
+            kept.pause = to.pause;
+            if kept.walk.is_some() {
+                kept.walk = to.walk;
+                kept.run = to.run;
+            }
+        }
+        let pause = stance.map_or(pause, |to| to.pause);
         // The new figure's player starts in its pause: the kept Performer is not new, so nothing else would
         // start a clip on it, and the figure stood in its rest pose until the next command's clip.
         let mut player = AnimationPlayer::default();
@@ -40,12 +49,12 @@ pub(super) fn attach(
             )
             .repeat();
         commands.entity(walker).insert((player, transitions, rows));
-        shape_changed
+        (shape_changed, stance)
     } else {
         // The body's first rows with the trees its model was built with (`BuildModel` 0x006BDC70).
         let mut rows = PlayingRows::default();
         *rows.trees_mut() = base;
         commands.entity(walker).insert((performer, transitions, rows));
-        false
+        (false, None)
     }
 }

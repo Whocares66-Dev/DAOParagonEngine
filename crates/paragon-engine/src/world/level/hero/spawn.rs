@@ -168,7 +168,7 @@ pub fn spawn_character(
         }
 
         let (models, meshes) = (built.models.len(), built.drawn);
-        let shape_changed = animate_hero(
+        let (shape_changed, kept_stance) = animate_hero(
             &mut commands,
             &install.0,
             &mut clips,
@@ -187,6 +187,15 @@ pub fn spawn_character(
                 kept.refigure(state);
                 // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): the controller takes the model's level now.
                 kept.model_lod = Some(model_lod);
+                if let Some(to) = kept_stance {
+                    kept.walk = to.walk.map(|(node, _)| node);
+                    kept.run = to.run.map(|(node, _)| node);
+                    kept.pause = Some(to.pause);
+                    kept.walk_speed = to.speed;
+                    kept.clip_speed = to.clip_speed;
+                    kept.run_speed = to.run_speed;
+                    kept.run_clip_speed = to.run_clip_speed;
+                }
                 // A new appearance row stops the movement controller hard (`SetAppearanceType` 0x00A63D10 → `HardStop`
                 // 0x00A63AF0): a shape taken ends the walk; a new figure of the same row walks on.
                 if shape_changed {

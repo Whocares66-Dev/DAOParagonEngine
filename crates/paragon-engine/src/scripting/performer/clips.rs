@@ -8,8 +8,9 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::game::combat::ability::AbilityRow;
 use paragon_core::game::commands::queue::Orders;
-use paragon_core::game::commands::{INTERACT, PLAY_ANIMATION, USE_ABILITY, interact};
-use paragon_core::game::performing::{Tree, row_transition};
+use paragon_core::game::commands::{ATTACK, INTERACT, PLAY_ANIMATION, USE_ABILITY, interact};
+use paragon_core::game::performing::{DEATHBLOW_DEFAULT_CAST, Tree, row_transition};
+use paragon_core::game::swing::FIRE;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
 
@@ -94,6 +95,15 @@ pub(in crate::scripting) fn fetch_clips(
         USE_ABILITY => {
             if let Some(row) = AbilityRow::read(&data, command.int(0)) {
                 figures.load(install, entity, [row.conjure_anim, row.cast_anim], Some(&data));
+            }
+        }
+        ATTACK => {
+            let needs_swings = figures.creatures.get(entity).is_ok_and(|(performer, ..)| {
+                !performer.clips.contains_key(&DEATHBLOW_DEFAULT_CAST) && !performer.clips.contains_key(&FIRE)
+            });
+            if needs_swings {
+                let swings = crate::scripting::attack::swings(install);
+                figures.load(install, entity, swings.iter().copied(), None);
             }
         }
         _ => {}

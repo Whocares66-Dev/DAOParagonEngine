@@ -57,7 +57,10 @@ fn land(w: &mut World, id: u32) -> Vec<(u32, i64, EventData)> {
     rule(w, None, |f| {
         crate::game::effects::projectiles::arrive(&mut f.game, &mut NoLevel, id, p);
     });
-    assert!(w.get(id).is_none(), "the object goes at its arrival");
+    assert!(
+        w.projectile(id).is_some_and(|proj| proj.phase == Phase::Removed),
+        "arrival enters Removed phase so impact handlers can query the projectile's location"
+    );
     due(w)
 }
 
@@ -335,4 +338,44 @@ fn the_impacts_direction_is_the_flights_heading() {
     {
         assert!(near_by(heading, expect, tolerance), "{case}: {heading:?}");
     }
+}
+
+/// A landed projectile stays valid in `Phase::Removed` at its landing spot while queued impact handlers run
+/// `GetLocation(GetEventCreator(ev))` (e.g. `placeable_core.ncs::Trap_HandleImpact` for Fireball traps), and is
+/// destroyed on the next projectile update.
+#[test]
+fn an_arrived_projectile_keeps_its_location_until_the_next_update() {
+    use crate::scripting::commands::names::GET_LOCATION;
+
+    let (mut w, id, receiver, area) = impacting(0);
+    let events = land(&mut w, id);
+    let (_, _, impact) = events
+        .into_iter()
+        .find(|(to, _, e)| *to == receiver && e.kind == attack_impact::KIND)
+        .expect("landing raises ATTACK_IMPACT");
+    assert_eq!(impact.creator, id);
+    let place = w.place(id).expect("arrived projectile stays placed");
+    assert_eq!(place.area, area);
+    assert_eq!(place.position, Vec3::new(1.0, 2.0, 3.0));
+    let (answer, _) = cmd(&mut w, None, receiver, GET_LOCATION, &[Value::Object(impact.creator)]);
+    match &answer[..] {
+        [
+            Value::Engine(Engine {
+                kind: LOCATION,
+                data: Some(data),
+            }),
+        ] => match data.as_ref() {
+            EngineData::Location(loc) => {
+                assert_eq!(loc.area, area);
+                assert_eq!(loc.position, Vec3::new(1.0, 2.0, 3.0));
+            }
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+    clear_frame(&mut w);
+    assert!(
+        w.get(id).is_none(),
+        "removed projectile is destroyed on the next update"
+    );
 }

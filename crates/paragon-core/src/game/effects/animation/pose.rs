@@ -1,7 +1,7 @@
 //! Selecting the effect pose and tracking the impacts of its animation clip.
 
-use super::super::{EffectData, EffectList, death, queries, sync_pair};
-use super::{DEATH_EFFECTS, TYPE_PARALYZE, animation_priority, object_animation_loops};
+use super::super::{EffectData, EffectList, TYPE_DEATH, death, queries, sync_pair};
+use super::{TYPE_PARALYZE, animation_priority, object_animation_loops};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -27,12 +27,14 @@ fn pose_animation(e: &EffectData) -> i32 {
     if e.kind == TYPE_PARALYZE { 0 } else { e.animation }
 }
 
-/// The effect [`top_effect`] describes.
+/// The effect [`top_effect`] describes: true death (`EFFECT_TYPE_DEATH`, 7) is shown by `die`, while
+/// `EFFECT_TYPE_FEIGN_DEATH` (1041) and `EFFECT_TYPE_SIMULATE_DEATH` (1045) apply to living creatures and are
+/// shown here as effect poses (`250` Die -> `3` Dead -> `263` GetUp on removal).
 fn top_shown(effects: &EffectList) -> Option<&EffectData> {
     effects
         .list
         .iter()
-        .filter(|e| !e.invalid && !DEATH_EFFECTS.contains(&e.kind))
+        .filter(|e| !e.invalid && e.kind != TYPE_DEATH)
         .filter_map(|e| {
             // The same rank the queuing compares by (`CGameEffect::GetAnimationPriority` 0x00A65380).
             let priority = animation_priority(e); // 0x006977E9, as `QueueEffectAnimation` ranks them
@@ -65,6 +67,9 @@ pub fn pose_start_row(
     flags: impl FnOnce() -> i32,
 ) -> Option<i32> {
     let e = top_shown(effects)?;
+    if e.kind == death::TYPE_SIMULATE_DEATH && e.engine.get(death::SPAWNED_DEAD_MARK) == 1 {
+        return Some(death::DEAD);
+    }
     let row = initial_pose_row(data, e, pose_animation(e), current, loops);
     // Paralysis has its own branch (0x007AB02E), and row 0 fails the step (0x007AB06C).
     if e.kind != TYPE_PARALYZE && row != 0 && pose_uses_dead(data, e, current, flags()) {

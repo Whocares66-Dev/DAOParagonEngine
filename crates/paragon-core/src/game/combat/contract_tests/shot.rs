@@ -145,7 +145,9 @@ fn a_shots_attack_impact_comes_from_its_arrow_when_it_arrives() {
     let mut given = Vec::new();
     for frame_number in 0.. {
         let impacts = frame(&mut w, &mut level, shooter);
-        if w.get(arrow).is_some() {
+        if w.projectile(arrow)
+            .is_some_and(|p| p.phase != crate::game::effects::projectiles::Phase::Removed)
+        {
             assert!(impacts.is_empty(), "nothing before the arrival, frame {frame_number}");
             continue;
         }

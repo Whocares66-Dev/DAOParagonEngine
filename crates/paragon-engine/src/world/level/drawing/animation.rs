@@ -141,6 +141,7 @@ impl Drawing<'_, '_, '_, '_> {
         // S5: the conjures and casts of its abilities (scripting/abilities.rs).
         // sf-creatures: and its death (scripting/death.rs, `die`).
         let mut other_files: Vec<(i32, u64, String)> = Vec::new();
+        let mut chosen_files: Vec<(String, usize)> = Vec::new();
         let mut cast_events = HashMap::with_capacity(CASTS.len());
         for id in swings
             .iter()
@@ -169,7 +170,10 @@ impl Drawing<'_, '_, '_, '_> {
             {
                 cast_events.insert(id, crate::scripting::abilities::cast_events(install, file));
             }
-            if let Some(made) = file.as_deref().and_then(&mut make) {
+            if let Some(file) = file
+                && let Some(made) = make(&file)
+            {
+                chosen_files.push((file, chosen.len()));
                 chosen.push(made);
                 ids.push(id);
             }
@@ -183,9 +187,10 @@ impl Drawing<'_, '_, '_, '_> {
                 continue;
             };
             if let Some(made) = make(&file) {
+                draw_events.insert(row, crate::scripting::performer::weapons::weapon_events(install, &file));
+                chosen_files.push((file, chosen.len()));
                 chosen.push(made);
                 ids.push(row);
-                draw_events.insert(row, crate::scripting::performer::weapons::weapon_events(install, &file));
             }
         }
         let walk_at = walk.map(|w| {
@@ -202,7 +207,10 @@ impl Drawing<'_, '_, '_, '_> {
         });
         let mut stop_ids = Vec::with_capacity(TRANSITIONS.len());
         for row in TRANSITIONS {
-            if let Some(made) = clip_of(row).as_deref().and_then(&mut make) {
+            if let Some(file) = clip_of(row)
+                && let Some(made) = make(&file)
+            {
+                chosen_files.push((file, chosen.len()));
                 chosen.push(made);
                 stop_ids.push((row, chosen.len() - 1));
             }
@@ -247,6 +255,7 @@ impl Drawing<'_, '_, '_, '_> {
         let mut other_rows = Vec::with_capacity(other_files.len());
         for (id, stamp, file) in other_files {
             if let Some(made) = make(&file) {
+                chosen_files.push((file, chosen.len()));
                 chosen.push(made);
                 other_rows.push((id, stamp, chosen.len() - 1));
             }
@@ -316,6 +325,12 @@ impl Drawing<'_, '_, '_, '_> {
         let run_clip_speed = moves.anim_run_speed;
         let mut performer = crate::scripting::performer::Performer::new(pause_node, HashMap::default());
         performer.clips.follow(base, |_, _| None);
+        if let (Some(file), Some(length)) = (&pause_file_name, pause_length) {
+            performer.clips.insert_file(file, (pause_node, length));
+        }
+        for (file, at) in chosen_files {
+            performer.clips.insert_file(&file, (nodes[at], lengths[at]));
+        }
         // A row the figure was built with is its clip in each arrangement that finds the same file; the rows that
         // differ come after, for theirs.
         for (row, clip) in clips_by_id {

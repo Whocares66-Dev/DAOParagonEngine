@@ -372,6 +372,51 @@ mod run_tests {
         assert_eq!(performer.walk, Some((AnimationNodeIndex::new(6), 2.0)));
         assert_eq!(performer.run, Some((AnimationNodeIndex::new(7), 3.0)));
     }
+
+    /// After switching weapon sets or applying a mode tree, the creature's live `TreeSet` order can differ from both
+    /// `base` and `fighting` built on the new figure. Preloaded clips registered via `insert_file` must still resolve
+    /// through `refigure` so melee/ranged attacks never silently fall back to the idle pause.
+    #[test]
+    fn refigure_keeps_preloaded_weapon_swing_clips_for_reordered_tree_sets() {
+        use paragon_core::animation::trees::TreeSet;
+
+        const SWING_ROW: i32 = 107;
+        let mut live_trees = TreeSet::default();
+        live_trees.apply(0, "mh_d_cbt", None);
+        live_trees.apply(0, "hm_stealth", None);
+
+        let mut base = TreeSet::default();
+        base.apply(0, "hm_cbt_u", None);
+        base.apply(0, "mh_d_cbt", None);
+
+        let mut fighting = TreeSet::default();
+        fighting.apply(0, "mh_d_cbt", None);
+        fighting.apply(0, "hm_cbt_u", None);
+
+        let mut performer = figure_of_row(1);
+        performer.clips.follow(&live_trees, |_, _| None);
+
+        let mut new = figure_of_row(1);
+        let unarmed = (AnimationNodeIndex::new(10), 1.1);
+        let dual_wield = (AnimationNodeIndex::new(11), 0.9);
+        new.clips.follow(&base, |_, _| None);
+        new.clips.insert_file("hm_cbt_u.attack_v1.ani", unarmed);
+        new.clips.insert_file("mh_d_cbt.attack_v1.ani", dual_wield);
+        new.clips.insert_for(base.stamp(), SWING_ROW, unarmed);
+        new.clips.insert_for(fighting.stamp(), SWING_ROW, dual_wield);
+
+        assert!(!performer.refigure(new, |set, row| {
+            if row != SWING_ROW {
+                return None;
+            }
+            set.names().next().map(|name| format!("{name}.attack_v1.ani"))
+        }));
+        assert_eq!(
+            performer.clips.get(&SWING_ROW).copied(),
+            Some(dual_wield),
+            "dual-wield swing clip must remain available after refigure onto a novel TreeSet stamp"
+        );
+    }
 }
 
 #[cfg(test)]

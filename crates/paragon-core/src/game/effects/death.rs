@@ -287,7 +287,17 @@ pub(crate) fn has_simulate_death(effects: &EffectList) -> bool {
 /// effect's flag list (`CDataArrays+0xC`), apart from the flags word `+0x3C` that GetEffectFlags and GetEffectsFlags
 /// read; the test is `HasSimulateDeath(flagOnly)` (0x0079FD80), matcher 0x0079F2E0 `EngineFlagIs(effect, 4)`:
 /// `CDataArrays::GetFlag(4) == 1`; DAOLib dev/script_commands/effect_access.md, "Read for DAOParagonEngine #169".
-pub(super) const SPAWNED_DEAD_MARK: Flag = Flag::at(4);
+pub(crate) const SPAWNED_DEAD_MARK: Flag = Flag::at(4);
+
+/// Whether `creature` currently holds a spawn-dead `EFFECT_TYPE_SIMULATE_DEATH` (`CREATURE_SPAWN_DEAD = 2`),
+/// matching `HasSimulateDeath(1)` (`0x0079FD80`).
+pub fn is_spawned_dead(world: &World, creature: u32) -> bool {
+    world.effects(creature).is_some_and(|effects| {
+        effects
+            .valid()
+            .any(|e| e.kind == TYPE_SIMULATE_DEATH && e.engine.get(SPAWNED_DEAD_MARK) == 1)
+    })
+}
 
 /// The death effect's engine flag 0: set, its first tick plays its row from the start; clear, through `SkipToStateLoop`
 /// (0x00696060 at 0x007AACFD), which a held step leaves it ([`DeathPlay::Held`]).
