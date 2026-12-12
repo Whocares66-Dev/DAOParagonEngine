@@ -261,7 +261,12 @@ fn orders_told_by_a_replaced_rules_world_are_let_go_with_it() {
         let mut app = App::new();
         rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         let record = |In(orders): In<Option<EffectOrders>>, mut taken: ResMut<Taken>| {
-            taken.0.push(orders.map(|o| o.applied));
+            taken.0.push(orders.map(|o| {
+                o.visuals
+                    .into_iter()
+                    .filter_map(|((h, i), v)| v.show_row().map(|row| (h, i, row)))
+                    .collect()
+            }));
         };
         app.add_message::<VisualOrder>()
             .init_resource::<Taken>()
@@ -430,6 +435,77 @@ fn repeated_stop_show_pairs_in_one_frame_do_not_carry_stale_stop_into_next_frame
     assert_eq!(
         app.world().resource::<Planned>().0,
         [(Vec::new(), vec![(c, Some(PICTURE_ID))]), (Vec::new(), Vec::new())]
+    );
+}
+
+/// `Stop -> Show -> Stop` on an already-playing picture in one frame must end the old picture immediately on frame 0,
+/// start the replacement on frame 0, and end the replacement on frame 1.
+#[test]
+fn stop_show_stop_on_an_existing_picture_ends_both_the_old_and_new_pictures() {
+    use paragon_core::game::effects::visuals::Order;
+    let (mut app, c, drawing) = planned_frames();
+    let old = spawn_picture(&mut app, c, drawing);
+    tell(
+        &mut app,
+        [
+            VisualOrder::Visual(Order::Stop {
+                holder: c,
+                id: PICTURE_ID,
+                immediate: true,
+            }),
+            VisualOrder::Visual(Order::Show {
+                holder: c,
+                id: PICTURE_ID,
+                row: PICTURE_ROW,
+            }),
+            VisualOrder::Visual(Order::Stop {
+                holder: c,
+                id: PICTURE_ID,
+                immediate: false,
+            }),
+        ],
+    );
+    app.update();
+    app.world_mut().despawn(old);
+    let replacement = spawn_picture(&mut app, c, drawing);
+    app.update();
+    assert_eq!(
+        app.world().resource::<Planned>().0,
+        [
+            (vec![(old, Ending::Destroy)], vec![(c, Some(PICTURE_ID))]),
+            (vec![(replacement, Ending::Stop)], Vec::new()),
+        ]
+    );
+}
+
+/// `Show -> Stop` on an already-playing picture in one frame ends the playing picture on frame 0 without spawning a
+/// phantom duplicate to stop on frame 1.
+#[test]
+fn show_then_stop_on_an_already_playing_picture_ends_it_without_spawning_a_duplicate() {
+    use paragon_core::game::effects::visuals::Order;
+    let (mut app, c, drawing) = planned_frames();
+    let existing = spawn_picture(&mut app, c, drawing);
+    tell(
+        &mut app,
+        [
+            VisualOrder::Visual(Order::Show {
+                holder: c,
+                id: PICTURE_ID,
+                row: PICTURE_ROW,
+            }),
+            VisualOrder::Visual(Order::Stop {
+                holder: c,
+                id: PICTURE_ID,
+                immediate: false,
+            }),
+        ],
+    );
+    app.update();
+    app.world_mut().despawn(existing);
+    app.update();
+    assert_eq!(
+        app.world().resource::<Planned>().0,
+        [(vec![(existing, Ending::Stop)], Vec::new()), (Vec::new(), Vec::new())]
     );
 }
 
