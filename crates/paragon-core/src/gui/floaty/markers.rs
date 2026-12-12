@@ -42,13 +42,19 @@ impl FloatyLayer {
     pub fn markers(&mut self, f: &impl Frame, highlight_key: bool, options: &Choices) {
         let w = f.world();
         // Gone, or out of the world: its floaties go (`~CCObject`).
+        // Offscreen indicator arrows (`OffscreenIndicatorFloaty::Update` 0x00765210) do not depend on the
+        // object's visible byte (+0x1AC), so LOD-hidden distant party members keep their arrows until the
+        // object is actually destroyed or removed from the party (avoiding per-frame destroy/recreate churn).
         // Remove an owner's floaties together, in order of the owner's first floaty ID.
         let mut start = Unbounded;
-        while let Some((id, owner)) = self
-            .floaties
-            .range((start, Unbounded))
-            .find_map(|(&id, x)| (!in_world(f, x.owner)).then_some((id, x.owner)))
-        {
+        while let Some((id, owner)) = self.floaties.range((start, Unbounded)).find_map(|(&id, x)| {
+            let gone = if x.kind == super::Kind::Offscreen {
+                w.get(x.owner).is_none()
+            } else {
+                !in_world(f, x.owner)
+            };
+            gone.then_some((id, x.owner))
+        }) {
             self.remove_owner(owner);
             start = Excluded(id);
         }
@@ -131,7 +137,9 @@ impl FloatyLayer {
             }
         }
         for &m in joined {
-            self.set_offscreen_indicator_floaty(m, true);
+            if w.get(m).is_some() {
+                self.set_offscreen_indicator_floaty(m, true);
+            }
         }
     }
 

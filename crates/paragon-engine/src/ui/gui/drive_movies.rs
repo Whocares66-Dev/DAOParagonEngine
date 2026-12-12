@@ -181,7 +181,10 @@ fn drive_movies(
     let hud_was_closed = ui.hud_closed && !keep.hud_kept_across_transition;
     // The lists and `GUI.SelectedChar` set to what the views now hold, once a frame before any movie's observers look
     // (the tree's lists.rs): what changed tells the observers on its way.
-    world.resource::<SharedTree>().lock().file_lists();
+    {
+        let _span = bevy::log::info_span!("gui file_lists").entered();
+        world.resource::<SharedTree>().lock().file_lists();
+    }
     // The party member whose portrait a left click landed on: the portrait's rollover wrote its id to
     // `GameModeExplore.GUITargetedPlayer` (Portrait.as:69-82), which the engine reads as the cursor's target; the click
     // selects it (Party::Select, Shift adds).
@@ -330,6 +333,7 @@ fn drive_movies(
     let under = &mut keep.under;
     under.clear();
     if cursor.is_some() {
+        let _span = bevy::log::info_span!("gui hit_test").entered();
         let with_view = &mut keep.with_view;
         with_view.clear();
         {
@@ -551,6 +555,11 @@ fn drive_movies(
             let just_started = !movie.started;
             if just_started {
                 movie.started = true;
+                if movie.name == "minimap" {
+                    keep.map_batch.0 = 0;
+                } else if movie.name == "map" {
+                    keep.map_batch.1 = 0;
+                }
                 // PARAGON_GUI_TRACE_MOUSE: each mouse event the movie is sent, and what it lands on, in the log.
                 if trace_mouse {
                     gui.set_variable("_global.daoTrace", ExternalValue::Bool(true));
@@ -622,6 +631,7 @@ fn drive_movies(
             }
             // (The tree is locked once per observer scan and released before callbacks ask the hook for more.)
             if runs {
+                let _span = bevy::log::info_span!("gui pump_tokens").entered();
                 gui.pump_tokens(delta, || tree.lock(), |t, path| t.walk(path));
                 if just_started && is_loading_cover_movie(&movie.name) {
                     for _ in 0..LOAD_INTRO_WARMUP_STEPS {
@@ -630,14 +640,22 @@ fn drive_movies(
                     gui.pump_tokens(0.0, || tree.lock(), |t, path| t.walk(path));
                 }
             }
-            updates::deliver(
-                &movie.name,
-                movie.started,
-                gui,
-                &tree,
-                &mut keep.map_batch,
-                suppress_pause_indicator,
-            );
+            {
+                let _span = match movie.name.as_str() {
+                    "floatylayer" => bevy::log::info_span!("gui deliver:floatylayer").entered(),
+                    "minimap" => bevy::log::info_span!("gui deliver:minimap").entered(),
+                    "map" => bevy::log::info_span!("gui deliver:map").entered(),
+                    _ => bevy::log::info_span!("gui deliver:other").entered(),
+                };
+                updates::deliver(
+                    &movie.name,
+                    movie.started,
+                    gui,
+                    &tree,
+                    &mut keep.map_batch,
+                    suppress_pause_indicator,
+                );
+            }
             // The engine's calls into this movie (`InvokeCallbackMessage`, the message box's buttons, a screen's show).
             {
                 let mut t = tree.lock();

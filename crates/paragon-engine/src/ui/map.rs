@@ -410,6 +410,19 @@ pub fn map_view(
         // else the world's, kept by [`world_map_view`]: the build reads no icon of the world's.
         let icons = told.icons.get_or_insert_with(|| world.map_icons());
         let mut built = update_shared_map_creatures(world, map, (pivot, look), step, scale, minimap, icons);
+        // Skip bumping the minimap serial (and invoking Flash `MiniMap.Instance.UpdateMinimap`) when the
+        // 15 Hz batch matches what the minimap already displays.
+        if minimap {
+            let t = tree.lock();
+            let prev = &t.mapview.minimap_batch;
+            if prev.serial != 0
+                && prev.ids == built.ids
+                && prev.positions == built.positions
+                && prev.flags == built.flags
+            {
+                continue;
+            }
+        }
         batch.serial += 1;
         built.serial = batch.serial;
         if minimap {

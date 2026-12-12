@@ -3914,3 +3914,46 @@ fn update_0x0063e5b0_empties_the_lists_after_sending_and_keeps_them_until_the_mo
         assert_eq!(kept.update_ids, next.update_ids);
     }
 }
+
+/// A distant party member hidden by LOD (`scene.shown() == false`) must keep its `Kind::Offscreen` arrow instead of
+/// destroying and re-creating it every frame (which both broke distant offscreen arrows and churned Flash every frame).
+#[test]
+fn hidden_distant_party_member_keeps_offscreen_arrow_without_churn() {
+    let (mut h, ids) = host(2);
+    let (hero, companion) = (ids[0], ids[1]);
+    for o in [hero, companion] {
+        crate::game::party::membership::set_follower_state(&mut h.w, o, crate::game::party::membership::ACTIVE);
+    }
+    h.members = crate::game::party::membership::members(&h.w);
+    // Simulate companion standing on Hold > 85 m away, so LOD hid its scene visibility byte.
+    h.w.place_mut(companion).unwrap().position = Vec3::new(100.0, 0.0, 0.0);
+    show(&mut h.w, companion, false);
+
+    let mut layer = FloatyLayer::default();
+    let options = Choices::default();
+
+    // Frame 1: creates the arrows.
+    layer.markers(&h, false, &options);
+    let arrow_id = layer.find(companion, Kind::Offscreen).expect("companion arrow created");
+    let b1 = layer.pass(0.016, &FrameScene(&h));
+    assert!(b1.create_ids.contains(&arrow_id));
+
+    // Frame 2 & 3: arrow stays alive (same ID) with zero destroy/recreate churn and empty batches.
+    layer.markers(&h, false, &options);
+    assert_eq!(layer.find(companion, Kind::Offscreen), Some(arrow_id));
+    let b2 = layer.pass(0.016, &FrameScene(&h));
+    assert!(
+        b2.is_empty(),
+        "expected no destroy/recreate churn on frame 2, got {b2:?}"
+    );
+
+    layer.markers(&h, false, &options);
+    assert_eq!(layer.find(companion, Kind::Offscreen), Some(arrow_id));
+    let b3 = layer.pass(0.016, &FrameScene(&h));
+    assert!(b3.is_empty(), "expected empty steady-state batch, got {b3:?}");
+
+    // Destroying the companion still removes its arrow.
+    h.w.destroy(companion);
+    layer.markers(&h, false, &options);
+    assert!(layer.find(companion, Kind::Offscreen).is_none());
+}
