@@ -4,7 +4,7 @@
 //! places them (EnvRoomTreenodeList, core's level::PlacedTree, DAOLib #182). An `.spt` holds a
 //! tree's parameters, not its mesh: the geometry is made only by the game's own speedtreert.dll,
 //! which is 32-bit, so tools/spt_bake (built by this crate's build.rs) makes each tree once, on the
-//! player's machine, into a cache beside the index's (`<temp>/paragon-trees`), keyed by the file's
+//! player's machine, into a cache in the game directory (`<game>/paragon/speedtree`), keyed by the file's
 //! bytes; this reads the cache, running the baker for the trees it lacks. Nothing of the game's goes
 //! into the repository.
 //!
@@ -30,6 +30,7 @@ mod mesh;
 mod spawn;
 mod wind;
 
+pub use bake::{BakeSummary, bake_all, baker, cache_dir};
 pub use lod::{TreeLod, TreeLodFactor, TreesPlugin};
 pub(crate) use spawn::spawn_with_baker;
 pub use spawn::{TreeActors, TreeAssets, spawn};

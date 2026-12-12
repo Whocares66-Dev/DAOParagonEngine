@@ -1,12 +1,14 @@
 //! Baked SpeedTree wind tables and the instance wind counter.
-use super::bake::{baker, cache_dir, cache_hash, publish_file, staging_path};
+use super::bake::{
+    baker, baker_command, baker_path_arg, cache_dir, cache_hash, publish_file, speedtree_dll, staging_path,
+};
 use bevy::{
     asset::RenderAssetUsages,
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension},
 };
 use paragon_assets::{Index, LevelLayout};
-use std::{path::Path, process::Command};
+use std::path::Path;
 
 /// The wind matrices' counter (0x00C31868), retained across level loads in this app.
 #[derive(Resource, Default)]
@@ -34,7 +36,7 @@ pub fn wind_table(install: &Index, game: &Path, layout: &LevelLayout) -> Image {
 }
 
 pub(crate) fn wind_table_with_baker(install: &Index, game: &Path, layout: &LevelLayout, baker: Option<&Path>) -> Image {
-    wind_table_in(&cache_dir(), install, game, layout, baker)
+    wind_table_in(&cache_dir(game), install, game, layout, baker)
 }
 
 pub(super) fn wind_table_in(
@@ -54,54 +56,57 @@ pub(super) fn wind_table_in(
         })
         .flatten()
         .and_then(|bytes| paragon_assets::wind_read(&bytes));
-    let table = values.and_then(|values| {
-        let hash = cache_hash(values.iter().flat_map(|v| v.to_bits().to_le_bytes()));
-        let path = dir.join(format!("wind-{hash:016x}.pwnd"));
-        if let Ok(bytes) = std::fs::read(&path) {
-            if let Some(image) = wind_image(bytes) {
-                return Some(image);
-            }
-            warn!("wind cache {} invalid; rebuilding", path.display());
-            let _ = std::fs::remove_file(&path);
-        }
-        let _phase = paragon_assets::profile::phase("trees: wind baker process");
-        let baker = baker?;
-        std::fs::create_dir_all(dir).ok()?;
-        let staged = staging_path(dir, &format!("wind-{hash:016x}"), "pwnd");
-        let dll = game.join("bin_ship").join("speedtreert.dll");
-        let output = Command::new(baker)
-            .arg("--wind")
-            .arg(&dll)
-            .arg(&staged)
-            .args(values.iter().map(ToString::to_string))
-            .output()
-            .map_err(|e| warn!("wind baker: {e}"))
-            .ok()?;
-        if !output.status.success() {
-            warn!("wind baker: {}", String::from_utf8_lossy(&output.stdout).trim());
-            let _ = std::fs::remove_file(&staged);
-            return None;
-        }
-        let bytes = match std::fs::read(&staged) {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                warn!("wind baker output {}: {e}", staged.display());
-                let _ = std::fs::remove_file(&staged);
-                return None;
-            }
-        };
-        let Some(image) = wind_image(bytes) else {
-            warn!("wind baker produced invalid {}; discarding", staged.display());
-            let _ = std::fs::remove_file(&staged);
-            return None;
-        };
-        if let Err(e) = publish_file(&staged, &path) {
-            warn!("wind cache {}: {e}", path.display());
-            let _ = std::fs::remove_file(&staged);
-        }
-        Some(image)
-    });
+    let table = values.and_then(|values| bake_wind_values(dir, game, &values, baker));
     table.unwrap_or_else(still_wind)
+}
+
+/// Reads or bakes the `.pwnd` wind table for `values` inside `dir` (`<game>/paragon/speedtree`).
+pub(super) fn bake_wind_values(dir: &Path, game: &Path, values: &[f32; 9], baker: Option<&Path>) -> Option<Image> {
+    let hash = cache_hash(values.iter().flat_map(|v| v.to_bits().to_le_bytes()));
+    let path = dir.join(format!("wind-{hash:016x}.pwnd"));
+    if let Ok(bytes) = std::fs::read(&path) {
+        if let Some(image) = wind_image(bytes) {
+            return Some(image);
+        }
+        warn!("wind cache {} invalid; rebuilding", path.display());
+        let _ = std::fs::remove_file(&path);
+    }
+    let _phase = paragon_assets::profile::phase("trees: wind baker process");
+    let baker = baker?;
+    std::fs::create_dir_all(dir).ok()?;
+    let staged = staging_path(dir, &format!("wind-{hash:016x}"), "pwnd");
+    let dll = speedtree_dll(game);
+    let output = baker_command(baker)
+        .arg("--wind")
+        .arg(baker_path_arg(baker, &dll))
+        .arg(baker_path_arg(baker, &staged))
+        .args(values.iter().map(ToString::to_string))
+        .output()
+        .map_err(|e| warn!("wind baker: {e}"))
+        .ok()?;
+    if !output.status.success() {
+        warn!("wind baker: {}", String::from_utf8_lossy(&output.stdout).trim());
+        let _ = std::fs::remove_file(&staged);
+        return None;
+    }
+    let bytes = match std::fs::read(&staged) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            warn!("wind baker output {}: {e}", staged.display());
+            let _ = std::fs::remove_file(&staged);
+            return None;
+        }
+    };
+    let Some(image) = wind_image(bytes) else {
+        warn!("wind baker produced invalid {}; discarding", staged.display());
+        let _ = std::fs::remove_file(&staged);
+        return None;
+    };
+    if let Err(e) = publish_file(&staged, &path) {
+        warn!("wind cache {}: {e}", path.display());
+        let _ = std::fs::remove_file(&staged);
+    }
+    Some(image)
 }
 
 /// A baked wind file ("PWND", version 1, winds, samples, texels, then float4 texels) as the array texture.

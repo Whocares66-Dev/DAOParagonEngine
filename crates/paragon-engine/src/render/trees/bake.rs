@@ -4,11 +4,12 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use paragon_assets::Index;
 use paragon_core::math::angle::degrees_to_radians;
 use std::{
+    ffi::OsString,
     path::{Path, PathBuf},
     process::Command,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
 };
 
@@ -33,16 +34,83 @@ pub(super) fn publish_file(staged: &Path, dest: &Path) -> std::io::Result<()> {
 }
 
 /// The baker this crate's build made, unless PARAGON_SPT_BAKE names another; empty where the build
-/// had no x86 compiler.
-pub(super) fn baker() -> Option<PathBuf> {
+/// had no 32-bit x86 compiler.
+pub fn baker() -> Option<PathBuf> {
     let runtime = std::env::var("PARAGON_SPT_BAKE").ok();
     crate::settings::resolve_tree_baker(runtime.as_deref(), option_env!("PARAGON_SPT_BAKE"))
 }
 
-/// Where the baked trees are kept between runs, beside the index's cache.
-pub(super) fn cache_dir() -> PathBuf {
-    std::env::temp_dir().join("paragon-trees")
+/// Where the baked SpeedTree meshes (`.ptree`) and wind tables (`.pwnd`) are kept between runs:
+/// `<game>/paragon/speedtree`.
+pub fn cache_dir(game: &Path) -> PathBuf {
+    game.join("paragon").join("speedtree")
 }
+
+/// Locates `speedtreert.dll` inside `<game>/bin_ship`, matching case-insensitively on case-sensitive filesystems.
+pub(super) fn speedtree_dll(game: &Path) -> PathBuf {
+    let bin_ship = game.join("bin_ship");
+    let lower = bin_ship.join("speedtreert.dll");
+    if lower.exists() {
+        return lower;
+    }
+    if let Ok(entries) = std::fs::read_dir(&bin_ship) {
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case("speedtreert.dll")
+            {
+                return entry.path();
+            }
+        }
+    }
+    lower
+}
+
+/// Whether `baker` is a Windows `.exe` being invoked on a non-Windows host and therefore needs Wine.
+pub(super) fn uses_wine(baker: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let _ = baker;
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        baker.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+    }
+}
+
+/// Builds a `Command` that runs `baker` directly on Windows (or for native scripts on Unix), or through Wine when
+/// running a 32-bit Windows `.exe` baker on macOS / Linux (`PARAGON_WINE` overrides the `wine` binary name).
+pub(super) fn baker_command(baker: &Path) -> Command {
+    if uses_wine(baker) {
+        let wine = std::env::var_os("PARAGON_WINE")
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| OsString::from("wine"));
+        let mut cmd = Command::new(wine);
+        cmd.arg(baker).env("WINEDEBUG", "-all").env("MVK_CONFIG_LOG_LEVEL", "0");
+        cmd
+    } else {
+        Command::new(baker)
+    }
+}
+
+/// Formats a host path argument for `baker`: native path directly, or `Z:<abs_path>` when running under Wine.
+pub(super) fn baker_path_arg(baker: &Path, path: &Path) -> OsString {
+    if uses_wine(baker) {
+        let abs = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
+        };
+        let mut out = OsString::from("Z:");
+        out.push(abs.as_os_str());
+        out
+    } else {
+        path.as_os_str().to_os_string()
+    }
+}
+
 /// What the baker makes, by revision: a change to what it writes (the format, or the calls it makes
 /// before the DLL computes) makes new cache entries.
 const BAKE_REVISION: &[u8] = b"PTRE7";
@@ -68,6 +136,124 @@ pub(super) fn cache_hash(bytes: impl IntoIterator<Item = u8>) -> u64 {
         })
 }
 
+/// Summary of an offline [`bake_all`] pass over a Dragon Age: Origins install.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BakeSummary {
+    pub out_dir: PathBuf,
+    pub trees_total: usize,
+    pub trees_ok: usize,
+    pub trees_failed: usize,
+    pub winds_total: usize,
+    pub winds_ok: usize,
+    pub winds_failed: usize,
+}
+
+/// Pre-bakes every `.spt` SpeedTree mesh and `.wnd` wind table in `game` into `<game>/paragon/speedtree`
+/// in parallel across worker threads, skipping entries that are already present and valid in the cache.
+pub fn bake_all(game: &Path, baker: Option<&Path>) -> Result<BakeSummary, String> {
+    // Small batches let parallel workers saturate CPU cores while keeping Windows / Wine command lines short.
+    const BATCH_SIZE: usize = 16;
+    const MAX_WORKERS: usize = 8;
+
+    let dll = speedtree_dll(game);
+    if !dll.exists() {
+        return Err(format!(
+            "missing {} (pass the Dragon Age: Origins install directory)",
+            dll.display()
+        ));
+    }
+    let install = Index::build(game, None, None).map_err(|e| format!("indexing {}: {e}", game.display()))?;
+    let mut spts: Vec<String> = install.names().filter(|name| name.ends_with(".spt")).collect();
+    spts.sort();
+    spts.dedup();
+
+    let mut wnds: Vec<String> = install.names().filter(|name| name.ends_with(".wnd")).collect();
+    wnds.sort();
+    wnds.dedup();
+
+    // Deduplicate wind configs by content hash so parallel workers never race on the same `.pwnd` destination.
+    let mut unique_winds: Vec<[f32; 9]> = Vec::new();
+    let mut seen_winds = bevy::platform::collections::HashSet::new();
+    for wnd in &wnds {
+        let Ok(bytes) = install.read(wnd) else {
+            continue;
+        };
+        let Some(values) = paragon_assets::wind_read(&bytes) else {
+            continue;
+        };
+        let hash = cache_hash(values.iter().flat_map(|v| v.to_bits().to_le_bytes()));
+        if seen_winds.insert(hash) {
+            unique_winds.push(values);
+        }
+    }
+
+    let dir = cache_dir(game);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+
+    let tree_chunks: Vec<&[String]> = spts.chunks(BATCH_SIZE).collect();
+    let trees_ok = AtomicUsize::new(0);
+    let winds_ok = AtomicUsize::new(0);
+
+    // When invoking a Windows baker through Wine, run the first batch synchronously so `wineserver` and the
+    // prefix finish initializing before parallel workers spawn.
+    let start_chunk = if baker.is_some_and(uses_wine) && !tree_chunks.is_empty() {
+        let refs: Vec<&str> = tree_chunks[0].iter().map(String::as_str).collect();
+        let baked = baked_trees_in(&dir, &install, game, &refs, baker);
+        trees_ok.fetch_add(baked.len(), Ordering::Relaxed);
+        1
+    } else {
+        0
+    };
+
+    let remaining_chunks = &tree_chunks[start_chunk..];
+    let total_jobs = remaining_chunks.len() + unique_winds.len();
+    let workers = std::thread::available_parallelism()
+        .map_or(4, std::num::NonZero::get)
+        .min(MAX_WORKERS)
+        .min(total_jobs.max(1));
+    let next_job = AtomicUsize::new(0);
+
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let dir = &dir;
+            let install = &install;
+            let trees_ok = &trees_ok;
+            let winds_ok = &winds_ok;
+            let next_job = &next_job;
+            let unique_winds = &unique_winds;
+            scope.spawn(move || {
+                loop {
+                    let idx = next_job.fetch_add(1, Ordering::Relaxed);
+                    if idx < remaining_chunks.len() {
+                        let refs: Vec<&str> = remaining_chunks[idx].iter().map(String::as_str).collect();
+                        let baked = baked_trees_in(dir, install, game, &refs, baker);
+                        trees_ok.fetch_add(baked.len(), Ordering::Relaxed);
+                    } else if let Some(values) = unique_winds.get(idx - remaining_chunks.len()) {
+                        if super::wind::bake_wind_values(dir, game, values, baker).is_some() {
+                            winds_ok.fetch_add(1, Ordering::Relaxed);
+                        }
+                    } else {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+
+    let trees_ok = trees_ok.into_inner();
+    let winds_ok = winds_ok.into_inner();
+    let winds_total = unique_winds.len();
+    Ok(BakeSummary {
+        out_dir: dir,
+        trees_total: spts.len(),
+        trees_ok,
+        trees_failed: spts.len().saturating_sub(trees_ok),
+        winds_total,
+        winds_ok,
+        winds_failed: winds_total.saturating_sub(winds_ok),
+    })
+}
+
 /// The baked trees the level needs, by `.spt` name in lower case: read from the cache, the ones
 /// it lacks baked first by tools/spt_bake from the game's DLL.
 pub(super) fn baked_trees(
@@ -76,7 +262,7 @@ pub(super) fn baked_trees(
     names: &[&str],
     baker: Option<&Path>,
 ) -> HashMap<String, Baked> {
-    baked_trees_in(&cache_dir(), install, game, names, baker)
+    baked_trees_in(&cache_dir(game), install, game, names, baker)
 }
 
 pub(super) fn baked_trees_in(
@@ -182,7 +368,10 @@ fn bake_staged(dir: &Path, game: &Path, trees: &[(String, Vec<u8>)], baker: Opti
     let _phase = paragon_assets::profile::phase("trees: baker process");
     let mut decoded = HashMap::new();
     let Some(baker) = baker else {
-        warn!("no tree baker was built (no Visual Studio x86 compiler): trees are not drawn");
+        warn!(
+            "no tree baker was built (run `make speedtree` to pre-bake into {}): trees are not drawn",
+            dir.display()
+        );
         return decoded;
     };
     if let Err(e) = std::fs::create_dir_all(dir) {
@@ -203,8 +392,14 @@ fn bake_staged(dir: &Path, game: &Path, trees: &[(String, Vec<u8>)], baker: Opti
         })
         .collect();
     let started = std::time::Instant::now();
-    let dll = game.join("bin_ship").join("speedtreert.dll");
-    match Command::new(baker).arg(&dll).arg(&staging).args(&inputs).output() {
+    let dll = speedtree_dll(game);
+    let mut cmd = baker_command(baker);
+    cmd.arg(baker_path_arg(baker, &dll))
+        .arg(baker_path_arg(baker, &staging));
+    for input in &inputs {
+        cmd.arg(baker_path_arg(baker, input));
+    }
+    match cmd.output() {
         Ok(output) => {
             let said = String::from_utf8_lossy(&output.stdout);
             for line in said.lines().filter(|l| !l.starts_with("ok ")) {

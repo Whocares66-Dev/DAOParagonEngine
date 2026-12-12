@@ -1763,5 +1763,43 @@ fn corrupt_tree_and_wind_cache_entries_are_rebuilt_and_partial_baker_outputs_nev
     assert_eq!(rebuilt.texture_descriptor.size.height, 2);
     assert!(cache.join(&wind_key).exists());
 
+    // 5. Valid pre-baked cache entries load with baker = None (offline-baked <game>/paragon/speedtree).
+    let cached_only = super::bake::baked_trees_in(&cache, &install, &game, &["oak.spt"], None);
+    assert!(cached_only.contains_key("oak.spt"));
+    let wind_cached_only = super::wind::wind_table_in(&cache, &install, &game, &layout, None);
+    assert_eq!(wind_cached_only.texture_descriptor.size.height, 2);
+
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cache_dir_lives_under_game_paragon_speedtree_and_wine_paths_prefix_z_on_unix() {
+    let game = std::path::Path::new("/games/dao");
+    assert_eq!(super::bake::cache_dir(game), game.join("paragon").join("speedtree"));
+
+    let exe_baker = std::path::Path::new("/tmp/spt_bake.exe");
+    let script_baker = std::path::Path::new("/tmp/spt_bake.sh");
+    let target = std::path::Path::new("/games/dao/bin_ship/speedtreert.dll");
+    #[cfg(not(windows))]
+    {
+        assert!(super::bake::uses_wine(exe_baker));
+        assert!(!super::bake::uses_wine(script_baker));
+        assert_eq!(
+            super::bake::baker_path_arg(exe_baker, target),
+            std::ffi::OsString::from("Z:/games/dao/bin_ship/speedtreert.dll")
+        );
+        assert_eq!(
+            super::bake::baker_path_arg(script_baker, target),
+            std::ffi::OsString::from("/games/dao/bin_ship/speedtreert.dll")
+        );
+    }
+    #[cfg(windows)]
+    {
+        assert!(!super::bake::uses_wine(exe_baker));
+        assert!(!super::bake::uses_wine(script_baker));
+        assert_eq!(
+            super::bake::baker_path_arg(exe_baker, target),
+            target.as_os_str().to_os_string()
+        );
+    }
 }

@@ -62,7 +62,7 @@ pub(crate) fn default_game_install() -> PathBuf {
 /// 1. `PARAGON_GAME` environment variable override (when non-empty)
 /// 2. `[Launcher] GameDir` in `paragon.ini` (alongside `options.ini`, respecting `PARAGON_OPTIONS`)
 /// 3. Existing platform default / `GOG_INSTALL` fallback
-pub(crate) fn resolve_game_dir(env_game: Option<&Path>, options_file: Option<&Path>) -> PathBuf {
+pub fn resolve_game_dir(env_game: Option<&Path>, options_file: Option<&Path>) -> PathBuf {
     resolve_game_dir_with_fallback(env_game, options_file, default_game_install)
 }
 

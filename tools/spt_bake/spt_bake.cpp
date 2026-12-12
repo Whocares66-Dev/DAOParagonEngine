@@ -140,7 +140,8 @@ struct SpeedTree
     bool Bind(HMODULE dll, std::string &missing)
     {
         auto get = [&](auto &out, const char *name) {
-            out = reinterpret_cast<std::remove_reference_t<decltype(out)>>(GetProcAddress(dll, name));
+            out = reinterpret_cast<std::remove_reference_t<decltype(out)>>(
+                reinterpret_cast<void *>(GetProcAddress(dll, name)));
             if (!out)
                 missing = name;
         };
@@ -528,6 +529,7 @@ bool BakeInto(const SpeedTree &st, const std::vector<uint8_t> &spt, Out &out, st
 
 bool Guarded(const SpeedTree &st, const std::vector<uint8_t> &spt, Out &out, std::string &error, bool &crashed)
 {
+#ifdef _MSC_VER
     __try
     {
         return BakeInto(st, spt, out, error);
@@ -537,6 +539,10 @@ bool Guarded(const SpeedTree &st, const std::vector<uint8_t> &spt, Out &out, std
         crashed = true;
         return false;
     }
+#else
+    (void)crashed;
+    return BakeInto(st, spt, out, error);
+#endif
 }
 
 bool ReadFile(const std::wstring &path, std::vector<uint8_t> &out)
