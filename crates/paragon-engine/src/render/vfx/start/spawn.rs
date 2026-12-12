@@ -215,6 +215,7 @@ pub(crate) fn spawn_effect(
                 splat_mesh,
                 mesh_entity,
                 mesh,
+                pending_frame: None,
             });
         }
     }

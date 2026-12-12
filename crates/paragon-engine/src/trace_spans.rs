@@ -77,13 +77,13 @@ struct NameVisitor {
 
 impl Visit for NameVisitor {
     fn record_str(&mut self, field: &Field, value: &str) {
-        if field.name() == "name" {
+        if field.name() == "name" || (field.name() == "system" && self.name.is_none()) {
             self.name = Some(value.to_owned());
         }
     }
 
     fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-        if field.name() == "name" && self.name.is_none() {
+        if (field.name() == "name" || field.name() == "system") && self.name.is_none() {
             let formatted = format!("{value:?}");
             self.name = Some(formatted.trim_matches('"').to_owned());
         }

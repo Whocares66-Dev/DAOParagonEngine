@@ -50,6 +50,10 @@ import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::view;
 import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_to_light};
+@if(BINDLESS)
+import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d, bindless_textures_cube};
+@if(BINDLESS)
+import bevy_pbr::render::mesh_bindings::mesh;
 
 struct DaoStatic {
     ambient: vec4<f32>,               // g_vLightParams[4]: the area's ambient colour
@@ -71,9 +75,6 @@ struct DaoStatic {
     alpha_test: vec4<f32>,
 };
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoStatic;
-@group(constants::MATERIAL_BIND_GROUP) @binding(40) var<storage, read> scene_fog: array<SceneFog>;
-
 // Per-draw data, addressed by the mesh's tag.
 struct StaticInstance {
     lightmap_offset_scale: vec4<f32>, // mml_vLightmapOffsetAndScale: u and v offset, u and v scale
@@ -93,9 +94,56 @@ struct DynamicLights {
     lights: array<SceneLight>,
 };
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(15) var<storage, read> instances: array<StaticInstance>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(16) var<storage, read> scene_lights: array<SceneLight>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(17) var<storage, read> light_indices: array<u32>;
+@if(BINDLESS) {
+struct DaoStaticBindings {
+    material: u32,           // 0
+    decal_texture: u32,      // 1
+    decal_sampler: u32,      // 2
+    lightmap_texture: u32,   // 3
+    lightmap_sampler: u32,   // 4
+    normal_texture: u32,     // 5
+    normal_sampler: u32,     // 6
+    specular_texture: u32,   // 7
+    specular_sampler: u32,   // 8
+    emissive_texture: u32,   // 9
+    emissive_sampler: u32,   // 10
+    reflection_texture: u32, // 11
+    reflection_sampler: u32, // 12
+    relief_texture: u32,     // 13
+    relief_sampler: u32,     // 14
+    instances: u32,          // 15
+    scene_lights: u32,       // 16
+    light_indices: u32,      // 17
+    dynamic_lights: u32,     // 18
+    scene_fog: u32,          // 19
+};
+
+struct StaticInstancesBuffer {
+    rows: array<StaticInstance>,
+};
+
+struct SceneLightsBuffer {
+    rows: array<SceneLight>,
+};
+
+struct LightIndicesBuffer {
+    rows: array<u32>,
+};
+
+struct SceneFogBuffer {
+    rows: array<SceneFog>,
+};
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<storage> material_indices: array<DaoStaticBindings>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(10) var<storage> material_array: array<DaoStatic>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(15) var<storage, read> instances_array: binding_array<StaticInstancesBuffer>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(16) var<storage, read> scene_lights_array: binding_array<SceneLightsBuffer>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(17) var<storage, read> light_indices_array: binding_array<LightIndicesBuffer>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(18) var<storage, read> dynamic_lights_array: binding_array<DynamicLights>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(19) var<storage, read> scene_fog_array: binding_array<SceneFogBuffer>;
+}
+@else {
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material_uniform: DaoStatic;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var decal_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var decal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var lightmap_texture: texture_2d<f32>;
@@ -110,7 +158,173 @@ struct DynamicLights {
 @group(constants::MATERIAL_BIND_GROUP) @binding(12) var reflection_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(13) var relief_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(14) var relief_sampler: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(20) var<storage, read> dynamic_lights: DynamicLights;
+@group(constants::MATERIAL_BIND_GROUP) @binding(15) var<storage, read> instances: array<StaticInstance>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(16) var<storage, read> scene_lights: array<SceneLight>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(17) var<storage, read> light_indices: array<u32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(18) var<storage, read> dynamic_lights: DynamicLights;
+@group(constants::MATERIAL_BIND_GROUP) @binding(19) var<storage, read> scene_fog: array<SceneFog>;
+}
+
+fn load_material(slot: u32) -> DaoStatic {
+    @if(BINDLESS) {
+        return material_array[material_indices[slot].material];
+    }
+    @else {
+        return material_uniform;
+    }
+}
+
+fn load_scene_fog(slot: u32, fog_idx: u32) -> SceneFog {
+    @if(BINDLESS) {
+        return scene_fog_array[material_indices[slot].scene_fog].rows[fog_idx];
+    }
+    @else {
+        return scene_fog[fog_idx];
+    }
+}
+
+fn instances_len(slot: u32) -> u32 {
+    @if(BINDLESS) {
+        return arrayLength(&instances_array[material_indices[slot].instances].rows);
+    }
+    @else {
+        return arrayLength(&instances);
+    }
+}
+
+fn instance_light_slice(slot: u32, idx: u32) -> vec4<u32> {
+    @if(BINDLESS) {
+        return instances_array[material_indices[slot].instances].rows[idx].light_slice;
+    }
+    @else {
+        return instances[idx].light_slice;
+    }
+}
+
+fn instance_lightmap_offset_scale(slot: u32, idx: u32) -> vec4<f32> {
+    @if(BINDLESS) {
+        return instances_array[material_indices[slot].instances].rows[idx].lightmap_offset_scale;
+    }
+    @else {
+        return instances[idx].lightmap_offset_scale;
+    }
+}
+
+fn instance_tint(slot: u32, idx: u32) -> vec4<f32> {
+    @if(BINDLESS) {
+        return instances_array[material_indices[slot].instances].rows[idx].tint;
+    }
+    @else {
+        return instances[idx].tint;
+    }
+}
+
+fn dynamic_lights_count(slot: u32) -> u32 {
+    @if(BINDLESS) {
+        return dynamic_lights_array[material_indices[slot].dynamic_lights].count.x;
+    }
+    @else {
+        return dynamic_lights.count.x;
+    }
+}
+
+fn dynamic_lights_len(slot: u32) -> u32 {
+    @if(BINDLESS) {
+        return arrayLength(&dynamic_lights_array[material_indices[slot].dynamic_lights].lights);
+    }
+    @else {
+        return arrayLength(&dynamic_lights.lights);
+    }
+}
+
+fn load_dynamic_light(slot: u32, at: u32) -> SceneLight {
+    @if(BINDLESS) {
+        return dynamic_lights_array[material_indices[slot].dynamic_lights].lights[at];
+    }
+    @else {
+        return dynamic_lights.lights[at];
+    }
+}
+
+fn sample_decal_bias(slot: u32, uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    @if(BINDLESS) {
+        let b = material_indices[slot];
+        return textureSampleBias(bindless_textures_2d[b.decal_texture], bindless_samplers_filtering[b.decal_sampler], uv, bias);
+    }
+    @else {
+        return textureSampleBias(decal_texture, decal_sampler, uv, bias);
+    }
+}
+
+fn sample_lightmap(slot: u32, uv: vec2<f32>) -> vec4<f32> {
+    @if(BINDLESS) {
+        let b = material_indices[slot];
+        return textureSample(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], uv);
+    }
+    @else {
+        return textureSample(lightmap_texture, lightmap_sampler, uv);
+    }
+}
+
+fn sample_normal(slot: u32, uv: vec2<f32>) -> vec4<f32> {
+    @if(BINDLESS) {
+        let b = material_indices[slot];
+        return textureSample(bindless_textures_2d[b.normal_texture], bindless_samplers_filtering[b.normal_sampler], uv);
+    }
+    @else {
+        return textureSample(normal_texture, normal_sampler, uv);
+    }
+}
+
+fn sample_specular(slot: u32, uv: vec2<f32>) -> vec4<f32> {
+    @if(BINDLESS) {
+        let b = material_indices[slot];
+        return textureSample(bindless_textures_2d[b.specular_texture], bindless_samplers_filtering[b.specular_sampler], uv);
+    }
+    @else {
+        return textureSample(specular_texture, specular_sampler, uv);
+    }
+}
+
+fn sample_emissive(slot: u32, uv: vec2<f32>) -> vec4<f32> {
+    @if(BINDLESS) {
+        let b = material_indices[slot];
+        return textureSample(bindless_textures_2d[b.emissive_texture], bindless_samplers_filtering[b.emissive_sampler], uv);
+    }
+    @else {
+        return textureSample(emissive_texture, emissive_sampler, uv);
+    }
+}
+
+fn sample_reflection_bias(slot: u32, dir: vec3<f32>, bias: f32) -> vec4<f32> {
+    @if(BINDLESS) {
+        let b = material_indices[slot];
+        return textureSampleBias(bindless_textures_cube[b.reflection_texture], bindless_samplers_filtering[b.reflection_sampler], dir, bias);
+    }
+    @else {
+        return textureSampleBias(reflection_texture, reflection_sampler, dir, bias);
+    }
+}
+
+fn sample_reflection_level(slot: u32, dir: vec3<f32>, lod: f32) -> vec4<f32> {
+    @if(BINDLESS) {
+        let b = material_indices[slot];
+        return textureSampleLevel(bindless_textures_cube[b.reflection_texture], bindless_samplers_filtering[b.reflection_sampler], dir, lod);
+    }
+    @else {
+        return textureSampleLevel(reflection_texture, reflection_sampler, dir, lod);
+    }
+}
+
+fn sample_relief_level(slot: u32, uv: vec2<f32>, lod: f32) -> vec4<f32> {
+    @if(BINDLESS) {
+        let b = material_indices[slot];
+        return textureSampleLevel(bindless_textures_2d[b.relief_texture], bindless_samplers_filtering[b.relief_sampler], uv, lod);
+    }
+    @else {
+        return textureSampleLevel(relief_texture, relief_sampler, uv, lod);
+    }
+}
 
 fn shadow_normal_offset(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>) -> vec3<f32> {
     let dist = length(view.world_position - p);
@@ -127,14 +341,16 @@ fn static_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, fa
 // The tint, the fog and the alpha test at the end of every listing: a divide by one less the tint's colour, then its
 // alpha takes away; the fog; the opacity or the texture's alpha as the alpha.
 fn finish(
+    slot: u32,
+    material: DaoStatic,
     colour_in: vec3<f32>,
     to_eye: vec3<f32>,
     out_alpha: f32,
     alpha_blended: bool,
-    instance_tint: vec4<f32>,
+    inst_tint: vec4<f32>,
 ) -> vec4<f32> {
-    var colour = tint_divide(tint_divide(colour_in, material.tint), instance_tint);
-    colour = apply_scene_fog(colour, to_eye, scene_fog[material.fog_scene.x]);
+    var colour = tint_divide(tint_divide(colour_in, material.tint), inst_tint);
+    colour = apply_scene_fog(colour, to_eye, load_scene_fog(slot, material.fog_scene.x));
     if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
         discard;
     }
@@ -144,7 +360,7 @@ fn finish(
 // Static1_Relief.psh's walk (lines 83-118 of its listing): where the surface is seen through the
 // height map. `eye` is Static1_Relief.vsh's TEXCOORD6, the vector to the eye in the tangent frame
 // and in w one less the cosine to the normal; `depth` is the distance along the view axis (TEXCOORD5.w).
-fn relief_uv(uv: vec2<f32>, eye: vec4<f32>, depth: f32) -> vec2<f32> {
+fn relief_uv(slot: u32, relief_aspect: f32, uv: vec2<f32>, eye: vec4<f32>, depth: f32) -> vec2<f32> {
     // The depth of the relief fades out from 2 to 9 m: 0.05 near, smoothstep to nothing.
     let fade = saturate((depth - 2.0) / 7.0);
     let scale = (1.0 - fade * fade * (3.0 - 2.0 * fade)) * 0.05;
@@ -153,14 +369,14 @@ fn relief_uv(uv: vec2<f32>, eye: vec4<f32>, depth: f32) -> vec2<f32> {
     }
     let e = eye.xyz / length(eye); // dp4 v6, v6: the w counts in the length, as the game's does
     let slope = e.xy * (scale / e.z);
-    let shift = vec2<f32>(slope.x, slope.y * material.variant.y); // mml_fReliefAspect on y
+    let shift = vec2<f32>(slope.x, slope.y * relief_aspect); // mml_fReliefAspect on y
     var found = uv + shift * 0.5;
     var march = vec3<f32>(-shift / 3.0, -1.0 / 3.0);
     var level = 1.0;
     for (var i = 0; i < 6; i++) {
         let next = found + march.xy;
         let next_level = level + march.z;
-        let height = textureSampleLevel(relief_texture, relief_sampler, next, 0.0).x;
+        let height = sample_relief_level(slot, next, 0.0).x;
         if (height <= next_level) {
             found = next;
             level = next_level;
@@ -172,32 +388,55 @@ fn relief_uv(uv: vec2<f32>, eye: vec4<f32>, depth: f32) -> vec2<f32> {
 }
 
 // Evaluate the room probe's 3x(4x4) irradiance directly from read-only storage without copying 192 bytes into private registers.
-fn instance_irradiance(idx: u32, n: vec4<f32>) -> vec3<f32> {
-    let r = dot(n.x * instances[idx].irradiance[0] + n.y * instances[idx].irradiance[1] + n.z * instances[idx].irradiance[2] + instances[idx].irradiance[3], n);
-    let g = dot(n.x * instances[idx].irradiance[4] + n.y * instances[idx].irradiance[5] + n.z * instances[idx].irradiance[6] + instances[idx].irradiance[7], n);
-    let b = dot(n.x * instances[idx].irradiance[8] + n.y * instances[idx].irradiance[9] + n.z * instances[idx].irradiance[10] + instances[idx].irradiance[11], n);
-    return vec3<f32>(r, g, b);
+fn instance_irradiance(slot: u32, idx: u32, n: vec4<f32>) -> vec3<f32> {
+    @if(BINDLESS) {
+        let buf = material_indices[slot].instances;
+        let r = dot(n.x * instances_array[buf].rows[idx].irradiance[0] + n.y * instances_array[buf].rows[idx].irradiance[1] + n.z * instances_array[buf].rows[idx].irradiance[2] + instances_array[buf].rows[idx].irradiance[3], n);
+        let g = dot(n.x * instances_array[buf].rows[idx].irradiance[4] + n.y * instances_array[buf].rows[idx].irradiance[5] + n.z * instances_array[buf].rows[idx].irradiance[6] + instances_array[buf].rows[idx].irradiance[7], n);
+        let b = dot(n.x * instances_array[buf].rows[idx].irradiance[8] + n.y * instances_array[buf].rows[idx].irradiance[9] + n.z * instances_array[buf].rows[idx].irradiance[10] + instances_array[buf].rows[idx].irradiance[11], n);
+        return vec3<f32>(r, g, b);
+    }
+    @else {
+        let r = dot(n.x * instances[idx].irradiance[0] + n.y * instances[idx].irradiance[1] + n.z * instances[idx].irradiance[2] + instances[idx].irradiance[3], n);
+        let g = dot(n.x * instances[idx].irradiance[4] + n.y * instances[idx].irradiance[5] + n.z * instances[idx].irradiance[6] + instances[idx].irradiance[7], n);
+        let b = dot(n.x * instances[idx].irradiance[8] + n.y * instances[idx].irradiance[9] + n.z * instances[idx].irradiance[10] + instances[idx].irradiance[11], n);
+        return vec3<f32>(r, g, b);
+    }
 }
 
 // The global dynamic lights occupy the prefix of the moving-light buffer.
-fn mesh_lamp(slice: vec3<u32>, i: u32) -> SceneLight {
+fn mesh_lamp(slot: u32, slice: vec3<u32>, i: u32) -> SceneLight {
     if (slice.z != 0u) {
-        let dyn_len = arrayLength(&dynamic_lights.lights);
-        let at = dynamic_lights.count.x + slice.x + i;
+        let dyn_len = dynamic_lights_len(slot);
+        let at = dynamic_lights_count(slot) + slice.x + i;
         if (at >= dyn_len) {
             return SceneLight(vec4<f32>(0.0), vec4<f32>(0.0));
         }
-        return dynamic_lights.lights[at];
+        return load_dynamic_light(slot, at);
     }
     let idx_at = slice.x + i;
-    if (idx_at >= arrayLength(&light_indices)) {
-        return SceneLight(vec4<f32>(0.0), vec4<f32>(0.0));
+    @if(BINDLESS) {
+        let idx_buf = material_indices[slot].light_indices;
+        if (idx_at >= arrayLength(&light_indices_array[idx_buf].rows)) {
+            return SceneLight(vec4<f32>(0.0), vec4<f32>(0.0));
+        }
+        let light_idx = light_indices_array[idx_buf].rows[idx_at];
+        let light_buf = material_indices[slot].scene_lights;
+        if (light_idx >= arrayLength(&scene_lights_array[light_buf].rows)) {
+            return SceneLight(vec4<f32>(0.0), vec4<f32>(0.0));
+        }
+        return scene_lights_array[light_buf].rows[light_idx];
     }
-    let light_idx = light_indices[idx_at];
-    if (light_idx >= arrayLength(&scene_lights)) {
-        return SceneLight(vec4<f32>(0.0), vec4<f32>(0.0));
+    @else {
+        if (idx_at >= arrayLength(&light_indices)) {
+            return SceneLight(vec4<f32>(0.0), vec4<f32>(0.0));
+        }
+        let light_idx = light_indices[idx_at];
+        if (light_idx >= arrayLength(&scene_lights)) {
+            return SceneLight(vec4<f32>(0.0), vec4<f32>(0.0));
+        }
+        return scene_lights[light_idx];
     }
-    return scene_lights[light_idx];
 }
 
 struct SplitDiffuse {
@@ -207,13 +446,13 @@ struct SplitDiffuse {
 
 // Static3 and SM2 use the geometric normal for their diffuse lighting, accumulated in root-irradiance units
 // (with moving-object extra/dynamic figure lights accumulated directly in working linear HDR).
-fn geometric_lamps(light_slice: vec3<u32>, p: vec3<f32>, normal: vec3<f32>, sm2: bool) -> SplitDiffuse {
+fn geometric_lamps(slot: u32, light_slice: vec3<u32>, p: vec3<f32>, normal: vec3<f32>, sm2: bool) -> SplitDiffuse {
     var out: SplitDiffuse;
     out.authored = vec3<f32>(0.0);
     out.linear = vec3<f32>(0.0);
     let moving = light_slice.z != 0u;
     for (var i = 0u; i < light_slice.y; i++) {
-        let light = mesh_lamp(light_slice, i);
+        let light = mesh_lamp(slot, light_slice, i);
         let pos_reach = light.pos_reach;
         let to_light = pos_reach.xyz - p;
         let ndotl = dot(normal, normalize(to_light));
@@ -228,14 +467,14 @@ fn geometric_lamps(light_slice: vec3<u32>, p: vec3<f32>, normal: vec3<f32>, sm2:
     return out;
 }
 
-fn geometric_dynamic_lights(p: vec3<f32>, normal: vec3<f32>, sm2: bool, slice: vec2<u32>, moving: bool) -> SplitDiffuse {
+fn geometric_dynamic_lights(slot: u32, p: vec3<f32>, normal: vec3<f32>, sm2: bool, slice: vec2<u32>, moving: bool) -> SplitDiffuse {
     var out: SplitDiffuse;
     out.authored = vec3<f32>(0.0);
     out.linear = vec3<f32>(0.0);
-    let dyn_len = arrayLength(&dynamic_lights.lights);
+    let dyn_len = dynamic_lights_len(slot);
     let count = select(min(slice.y, dyn_len - slice.x), 0u, slice.x >= dyn_len);
     for (var i = 0u; i < count; i++) {
-        let light = dynamic_lights.lights[slice.x + i];
+        let light = load_dynamic_light(slot, slice.x + i);
         let reach = light.pos_reach.w;
         let to_light = light.pos_reach.xyz - p;
         if (reach <= 0.0 || dot(to_light, to_light) >= reach * reach) {
@@ -256,7 +495,12 @@ fn geometric_dynamic_lights(p: vec3<f32>, normal: vec3<f32>, sm2: bool, slice: v
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let inst_len = arrayLength(&instances);
+    @if(BINDLESS)
+    let slot = mesh[in.instance_index].material_and_lightmap_bind_group_slot & 0xffffu;
+    @if(!BINDLESS)
+    let slot = 0u;
+    let material = load_material(slot);
+    let inst_len = instances_len(slot);
     let idx = min(get_tag(in.instance_index), max(inst_len, 1u) - 1u);
     let variant = u32(material.variant.x);
     let prop = variant == 4u || variant == 5u || variant == 6u;
@@ -267,9 +511,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         return vec4<f32>(0.0, 0.0, 0.0, 1.0); // Black.psh
     }
-    let slice = instances[idx].light_slice;
+    let slice = instance_light_slice(slot, idx);
     let moving = slice.z != 0u;
-    let level_count = dynamic_lights.count.x;
+    let level_count = dynamic_lights_count(slot);
     let light_slice = vec3<u32>(slice.x, select(slice.y, slice.w, moving), slice.z);
     let dynamic_slice = select(vec2<u32>(0u, level_count),
         vec2<u32>(level_count + slice.x + slice.w, slice.y - slice.w), moving);
@@ -288,12 +532,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             vec4<f32>(p, 1.0),
         );
         let eye = vec4<f32>(dot(t, to_eye), dot(b, to_eye), dot(geometric, to_eye), 1.0 - dot(geometric, v));
-        uv = relief_uv(in.uv, eye, abs(view_z));
+        uv = relief_uv(slot, material.variant.y, in.uv, eye, abs(view_z));
     }
 
     // The diffuse half a mip sharper than the rest: the game sets smpDecal's MIPMAPLODBIAS to -0.5 (the normal map's 0;
     // elgara-agent's capture of the unmodified game's static draws, capture.frieze.jsonl, 2026-10-20; issue #105).
-    let decal_raw = textureSampleBias(decal_texture, decal_sampler, uv, -0.5);
+    let decal_raw = sample_decal_bias(slot, uv, -0.5);
     let decal = vec4<f32>(iec_to_working_linear(decal_raw.rgb), decal_raw.a);
     // Static1_Punch's and Prop1_Punch's texkill: gone where the texture's alpha times the opacity
     // is under 0.3.
@@ -307,18 +551,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let fast = model == 1u;
     let ambient_authored = linear_to_authored_signed(material.ambient.rgb);
     let sun_authored = linear_to_authored_signed(material.sun_color.rgb);
+    let inst_lm_scale = instance_lightmap_offset_scale(slot, idx);
+    let inst_tint = instance_tint(slot, idx);
     if (variant == 8u || variant == 9u) {
         // Static3.psh: lightmap, ambient, and the lamps' and sun's diffuse (Static3.vsh's COLOR0) by
         // the lightmap's alpha, times the diffuse texture; the tint is a lerp towards its colour. Static3_Alpha.psh
         // writes the texture's alpha times the opacity, not the opacity.
-        let lm_raw = textureSample(lightmap_texture, lightmap_sampler, in.uv_b * instances[idx].lightmap_offset_scale.zw + instances[idx].lightmap_offset_scale.xy);
+        let lm_raw = sample_lightmap(slot, in.uv_b * inst_lm_scale.zw + inst_lm_scale.xy);
         let lm_srgb = iec_linear_to_srgb(lm_raw.rgb);
         let sun_dot = dot(geometric, -material.sun_direction.xyz);
         let sun_diffuse = select(saturate(sun_dot), half_lambert_squared(sun_dot), sm2);
         let sun_on = select(0.0, 1.0, material.sun_direction.w > 0.0);
-        let lamp_sum = geometric_lamps(light_slice, p, geometric, sm2);
+        let lamp_sum = geometric_lamps(slot, light_slice, p, geometric, sm2);
         let vertex = lamp_sum.authored + sun_diffuse * sun_authored * sun_on;
-        let dyn_sum = geometric_dynamic_lights(p, geometric, sm2, dynamic_slice, moving);
+        let dyn_sum = geometric_dynamic_lights(slot, p, geometric, sm2, dynamic_slice, moving);
         let irradiance = max(
             srgb_to_linear_extended(lm_srgb + ambient_authored + dyn_sum.authored + lm_raw.a * vertex)
                 + dyn_sum.linear
@@ -327,37 +573,37 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         );
         var lit = irradiance * decal.rgb;
         lit = mix(lit, material.tint.rgb, material.tint.a);
-        lit = tint_divide(lit, instances[idx].tint);
+        lit = tint_divide(lit, inst_tint);
         let out_alpha = select(material.misc.x, alpha, variant == 9u);
         if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
             discard;
         }
-        return vec4<f32>(apply_scene_fog(lit, to_eye, scene_fog[material.fog_scene.x]), saturate(out_alpha));
+        return vec4<f32>(apply_scene_fog(lit, to_eye, load_scene_fog(slot, material.fog_scene.x)), saturate(out_alpha));
     }
 
     if (sm2) {
         // The SM2 listings of Static1, Static1_Alpha, Static1_Punch, Static1_Relief, Prop1, Prop1_Punch and PropAlpha1.
-        let mask_raw = textureSample(specular_texture, specular_sampler, uv);
+        let mask_raw = sample_specular(slot, uv);
         let mask = vec4<f32>(iec_to_working_linear(mask_raw.rgb), mask_raw.a);
         let power = mask.a * 255.0 + 1.0;
-        let lamp_sum = geometric_lamps(light_slice, p, geometric, true);
+        let lamp_sum = geometric_lamps(slot, light_slice, p, geometric, true);
         var lights = lamp_sum.authored;
         if (material.sun_direction.w > 0.0) {
             lights += half_lambert_squared(dot(geometric, -material.sun_direction.xyz)) * sun_authored;
         }
-        let dyn_sum = geometric_dynamic_lights(p, geometric, true, dynamic_slice, moving);
+        let dyn_sum = geometric_dynamic_lights(slot, p, geometric, true, dynamic_slice, moving);
         var lit_authored: vec3<f32>;
         var lit_linear: vec3<f32>;
         var emissive = vec3<f32>(0.0);
         if (prop) {
             // Prop1.vsh's COLOR (v1): the ambient and the probe's irradiance, no lightmap, the lights whole.
             let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
-            let probe = instance_irradiance(idx, g);
+            let probe = instance_irradiance(slot, idx, g);
             lit_authored = lights + ambient_authored + probe + dyn_sum.authored;
             lit_linear = lamp_sum.linear + dyn_sum.linear;
-            emissive = iec_to_working_linear(textureSample(emissive_texture, emissive_sampler, in.uv).rgb);
+            emissive = iec_to_working_linear(sample_emissive(slot, in.uv).rgb);
         } else {
-            let lm_raw = textureSample(lightmap_texture, lightmap_sampler, in.uv_b * instances[idx].lightmap_offset_scale.zw + instances[idx].lightmap_offset_scale.xy);
+            let lm_raw = sample_lightmap(slot, in.uv_b * inst_lm_scale.zw + inst_lm_scale.xy);
             let lm_srgb = iec_linear_to_srgb(lm_raw.rgb);
             lit_authored = lights * lm_raw.a + lm_srgb + ambient_authored + dyn_sum.authored;
             lit_linear = lamp_sum.linear * lm_raw.a + dyn_sum.linear;
@@ -370,20 +616,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let n_game = game_axes(geometric);
         let v_game = game_axes(v);
         let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
-        let cube_authored = iec_linear_to_srgb(textureSampleBias(reflection_texture, reflection_sampler, r_game, 8.49435329 - log2(power)).rgb) * material.misc.y * 1.5;
+        let cube_authored = iec_linear_to_srgb(sample_reflection_bias(slot, r_game, 8.49435329 - log2(power)).rgb) * material.misc.y * 1.5;
         let cube = srgb_to_linear_extended(cube_authored);
         let colour_sm2 = lit * decal.rgb + emissive + mask.rgb * cube * rim_sm2;
         let sm2_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u);
-        return finish(colour_sm2, to_eye, sm2_alpha, alpha_blended, instances[idx].tint);
+        return finish(slot, material, colour_sm2, to_eye, sm2_alpha, alpha_blended, inst_tint);
     }
 
     // The normal map keeps x in alpha and y in green (r1.xy = r1.wy * 2 - 1), z made up to length 1;
     // x runs along the tangent (v3) and y along the binormal (v2).
-    let nm = textureSample(normal_texture, normal_sampler, uv);
+    let nm = sample_normal(slot, uv);
     let normal = unpack_dx9_normal(nm);
     let n = normalize(normal.z * geometric + normal.x * t + normal.y * b);
 
-    let mask_raw = textureSample(specular_texture, specular_sampler, uv);
+    let mask_raw = sample_specular(slot, uv);
     let mask = vec4<f32>(iec_to_working_linear(mask_raw.rgb), mask_raw.a);
     let exponent = dao_calmed_exponent(mask.a * 255.0 + 1.0, n); // r1.w
 
@@ -393,7 +639,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var diffuse_linear = vec3<f32>(0.0);
     var specular_linear = vec3<f32>(0.0);
     for (var i = 0u; i < light_slice.y; i++) {
-        let light = mesh_lamp(light_slice, i);
+        let light = mesh_lamp(slot, light_slice, i);
         let pos_reach = light.pos_reach;
         let to_light = pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
@@ -422,10 +668,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var dynamic_specular = vec3<f32>(0.0);
     var dynamic_diffuse_linear = vec3<f32>(0.0);
     var dynamic_specular_linear = vec3<f32>(0.0);
-    let dyn_len = arrayLength(&dynamic_lights.lights);
+    let dyn_len = dynamic_lights_len(slot);
     let dyn_count = select(min(dynamic_slice.y, dyn_len - dynamic_slice.x), 0u, dynamic_slice.x >= dyn_len);
     for (var i = 0u; i < dyn_count; i++) {
-        let light = dynamic_lights.lights[dynamic_slice.x + i];
+        let light = load_dynamic_light(slot, dynamic_slice.x + i);
         let reach = light.pos_reach.w;
         let to_light = light.pos_reach.xyz - p;
         if (reach <= 0.0 || dot(to_light, to_light) >= reach * reach) {
@@ -458,10 +704,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (back_face < 1.0) {
         shadow = max(static_sun_shadow(p, geometric, to_shadow_light, fast), back_face);
     }
-    let lightmap_uv = in.uv_b * instances[idx].lightmap_offset_scale.zw + instances[idx].lightmap_offset_scale.xy;
+    let lightmap_uv = in.uv_b * inst_lm_scale.zw + inst_lm_scale.xy;
     // A prop has no lightmap: its lamps and sun count whole, as under a lightmap of alpha 1 and no
     // colour (Prop1.psh adds them to the ambient straight, and its highlight is not lowered).
-    let lm_raw = select(textureSample(lightmap_texture, lightmap_sampler, lightmap_uv), vec4<f32>(0.0, 0.0, 0.0, 1.0), prop);
+    let lm_raw = select(sample_lightmap(slot, lightmap_uv), vec4<f32>(0.0, 0.0, 0.0, 1.0), prop);
     let lm_srgb = select(iec_linear_to_srgb(lm_raw.rgb), vec3<f32>(0.0), prop);
     let darken = saturate(material.misc.w) * 0.35 + 0.15;
     var diffuse_shadow = shadow * lm_raw.a;
@@ -485,7 +731,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // The probe in the game's space: Bevy's (x, y, z) is the game's (x, -z, y). Prop1.vsh works
         // per vertex on the vertex's normal; per pixel on the same normal here.
         let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
-        ambient += instance_irradiance(idx, g) * relief;
+        ambient += instance_irradiance(slot, idx, g) * relief;
     }
     let total_diffuse = max(
         srgb_to_linear_extended(diffuse * diffuse_shadow + lm_srgb * lightmap_kept * relief + ambient)
@@ -507,7 +753,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let v_game = game_axes(v);
     let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
     let lod = (1.0 - exponent / 255.0) * 9.0;
-    let reflection_authored = iec_linear_to_srgb(textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb) * material.misc.y;
+    let reflection_authored = iec_linear_to_srgb(sample_reflection_level(slot, r_game, lod).rgb) * material.misc.y;
     let total_specular = max(
         srgb_to_linear_extended((specular * spec_shadow + dynamic_specular) * 3.0 + reflection_authored)
             + (specular_linear * spec_shadow + dynamic_specular_linear) * 1.5,
@@ -516,9 +762,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     var colour = total_specular * mask.rgb * rim + total_diffuse * decal.rgb;
     if (prop) {
-        colour += iec_to_working_linear(textureSample(emissive_texture, emissive_sampler, in.uv).rgb);
+        colour += iec_to_working_linear(sample_emissive(slot, in.uv).rgb);
     }
 
     let out_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u);
-    return finish(colour, to_eye, out_alpha, alpha_blended, instances[idx].tint);
+    return finish(slot, material, colour, to_eye, out_alpha, alpha_blended, inst_tint);
 }

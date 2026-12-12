@@ -768,7 +768,7 @@ pub(super) fn write_dynamic_lights(
 
 // Keep the material's construction API and derive the bindings from the same field list.
 macro_rules! static_material {
-    ($($(#[$binding:meta])+ $field:ident: $ty:ty),+ $(,)?) => {
+    ($($(#[$binding:meta])* $field:ident: $ty:ty),+ $(,)?) => {
         /// static.mat's "Default" semantic, Static1.vsh and Static1.psh and their variants.
         #[derive(Asset, TypePath, Clone, Debug)]
         pub struct DaoStatic {
@@ -780,16 +780,27 @@ macro_rules! static_material {
         }
 
         #[derive(AsBindGroup)]
+        #[data(0, DaoStaticParams, binding_array(10))]
+        #[bindless(index_table(range(0..20)))]
         pub struct DaoStaticBindings {
-            $($(#[$binding])+ $field: $ty,)+
-            #[storage(16, read_only, visibility(fragment))]
+            $($(#[$binding])* $field: $ty,)+
+            #[storage(16, read_only, visibility(fragment), binding_array(16))]
             scene_lights: Handle<ShaderBuffer>,
-            #[storage(17, read_only, visibility(fragment))]
+            #[storage(17, read_only, visibility(fragment), binding_array(17))]
             light_indices: Handle<ShaderBuffer>,
-            #[storage(20, read_only, visibility(fragment))]
+            #[storage(18, read_only, visibility(fragment), binding_array(18))]
             dynamic_lights: Handle<ShaderBuffer>,
-            #[storage(40, read_only, visibility(fragment))]
+            #[storage(19, read_only, visibility(fragment), binding_array(19))]
             scene_fog: Handle<ShaderBuffer>,
+        }
+
+        impl bevy::render::render_resource::AsBindGroupShaderType<DaoStaticParams> for DaoStaticBindings {
+            fn as_bind_group_shader_type(
+                &self,
+                _images: &bevy::render::render_asset::RenderAssets<bevy::render::texture::GpuImage>,
+            ) -> DaoStaticParams {
+                self.params.clone()
+            }
         }
 
         impl AsBindGroup for DaoStatic {
@@ -802,6 +813,18 @@ macro_rules! static_material {
 
             fn bind_group_data(&self) -> Draw {
                 self.state
+            }
+
+            fn bindless_slot_count() -> Option<bevy::render::render_resource::BindlessSlabResourceLimit> {
+                DaoStaticBindings::bindless_slot_count()
+            }
+
+            fn bindless_supported(render_device: &RenderDevice) -> bool {
+                DaoStaticBindings::bindless_supported(render_device)
+            }
+
+            fn bindless_descriptor() -> Option<bevy::render::render_resource::BindlessDescriptor> {
+                DaoStaticBindings::bindless_descriptor()
             }
 
             fn build_bind_group(
@@ -830,9 +853,8 @@ macro_rules! static_material {
 }
 
 static_material! {
-    #[uniform(0)]
     params: DaoStaticParams,
-    #[storage(15, read_only, visibility(fragment))]
+    #[storage(15, read_only, visibility(fragment), binding_array(15))]
     instances: Handle<ShaderBuffer>,
     #[texture(1)]
     #[sampler(2)]
@@ -909,7 +931,7 @@ mod static_instance_tests {
 
         let shader = include_str!("../shaders/dao_static.wesl");
         let (_, structs) = shader.split_once("struct StaticInstance").unwrap();
-        let (structs, _) = structs.split_once("@group").unwrap();
+        let (structs, _) = structs.split_once("@if(BINDLESS)").unwrap();
         let module = naga::front::wgsl::parse_str(&format!("struct StaticInstance{structs}")).unwrap();
         let check_layout = |name, expected_size, expected_fields: &[(&str, u32)]| {
             let (_, ty) = module

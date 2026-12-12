@@ -34,7 +34,7 @@ pub(crate) use level::light_level_meshes;
 use level::light_level_meshes;
 
 /// Sun and probe state for a moving mesh or the Object that shares lighting across its meshes.
-#[derive(Component, Default)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct FigureLit {
     layout_stamp: u32,
     sun_share: f32,

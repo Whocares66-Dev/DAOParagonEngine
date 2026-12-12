@@ -34,7 +34,7 @@ pub const REMOTE_SECOND_W: f32 = 1.0;
 
 macro_rules! character_params {
     ($($(#[$doc:meta])* $field:ident: $ty:ty,)+) => {
-        /// Character parameters and CPU-side point light inputs.
+        /// Character parameters and CPU-side point light / remote-material inputs.
         #[derive(Clone, Debug, PartialEq)]
         pub struct DaoCharacterParams {
             $($(#[$doc])* pub $field: $ty,)+
@@ -42,12 +42,17 @@ macro_rules! character_params {
             pub light_position_reach: [Vec4; 4],
             pub light_color: [Vec4; 4],
             pub(crate) extra_lights: Vec<CharacterLightData>,
+            /// mml_vRMPSettings, the remote material of an effect on the figure (vfx/remote.rs): (tint x the effect's
+            /// tint, the effect's tint.w), then (alpha, fresnel falloff, inverted fresnel, 1). Alpha 0 is none.
+            /// Uploaded per-material via `CharacterSlot` (`CHARACTER_LIGHT_SLICES`) so pulsing effects do not dirty
+            /// `Assets<DaoCharacter>` or rebuild bindless slabs.
+            pub rmp: [Vec4; 2],
             pub(crate) light_slice: UVec4,
         }
 
         /// The uniform block of `DaoCharacter` in `shaders/dao_character.wesl`.
-        #[derive(ShaderType)]
-        struct DaoCharacterUniform {
+        #[derive(Clone, ShaderType)]
+        pub struct DaoCharacterUniform {
             $($field: $ty,)+
             light_slice: UVec4,
         }
@@ -95,9 +100,6 @@ character_params! {
     /// g_vSpecularExponents (variant 4): the face's roughness by region, the emotion masks' eight channels, then the
     /// tint mask's red (the lips) and the rest.
     specular_exponents: [Vec4; 3],
-    /// mml_vRMPSettings, the remote material of an effect on the figure (vfx.rs): (tint x the effect's tint, the
-    /// effect's tint.w), then (alpha, fresnel falloff, inverted fresnel, 1). Alpha 0 is none.
-    rmp: [Vec4; 2],
     /// mml_vEyeSpecularParameters (variant 6): the cornea's power and mask, the sclera's power and mask.
     eye: Vec4,
     /// g_vFacialHairWeights (variant 4): against the brow and stubble texture, the brows' weights (where the second
@@ -193,29 +195,49 @@ macro_rules! character_material {
         }
 
         #[derive(AsBindGroup)]
+        #[data(0, DaoCharacterUniform, binding_array(10))]
+        #[bindless(index_table(range(0..34)))]
         pub struct DaoCharacterBindings {
-            #[uniform(0)]
             params: DaoCharacterUniform,
             $($(#[$attribute])+ $field: $ty,)+
-            #[storage(31, read_only, visibility(fragment))]
+            #[storage(31, read_only, visibility(fragment), binding_array(31))]
             lights: Handle<ShaderBuffer>,
-            #[storage(32, read_only, visibility(fragment))]
+            #[storage(32, read_only, visibility(fragment), binding_array(32))]
             light_slices: Handle<ShaderBuffer>,
-            #[storage(40, read_only, visibility(fragment))]
+            #[storage(33, read_only, visibility(fragment), binding_array(33))]
             scene_fog: Handle<ShaderBuffer>,
         }
 
+        impl bevy::render::render_resource::AsBindGroupShaderType<DaoCharacterUniform> for DaoCharacterBindings {
+            fn as_bind_group_shader_type(
+                &self,
+                _images: &bevy::render::render_asset::RenderAssets<bevy::render::texture::GpuImage>,
+            ) -> DaoCharacterUniform {
+                self.params.clone()
+            }
+        }
+
         #[derive(AsBindGroup)]
+        #[data(0, DaoCharacterUniform, binding_array(10))]
+        #[bindless(index_table(range(0..34)))]
         struct BorrowedCharacterBindings<'a> {
-            #[uniform(0)]
             params: DaoCharacterUniform,
             $($(#[$attribute])+ $field: CharacterTexture<'a>,)+
-            #[storage(31, read_only, visibility(fragment))]
+            #[storage(31, read_only, visibility(fragment), binding_array(31))]
             lights: Handle<ShaderBuffer>,
-            #[storage(32, read_only, visibility(fragment))]
+            #[storage(32, read_only, visibility(fragment), binding_array(32))]
             light_slices: Handle<ShaderBuffer>,
-            #[storage(40, read_only, visibility(fragment))]
+            #[storage(33, read_only, visibility(fragment), binding_array(33))]
             scene_fog: Handle<ShaderBuffer>,
+        }
+
+        impl bevy::render::render_resource::AsBindGroupShaderType<DaoCharacterUniform> for BorrowedCharacterBindings<'_> {
+            fn as_bind_group_shader_type(
+                &self,
+                _images: &bevy::render::render_asset::RenderAssets<bevy::render::texture::GpuImage>,
+            ) -> DaoCharacterUniform {
+                self.params.clone()
+            }
         }
 
         impl AsBindGroup for DaoCharacter {
@@ -228,6 +250,18 @@ macro_rules! character_material {
 
             fn bind_group_data(&self) -> Draw {
                 self.state
+            }
+
+            fn bindless_slot_count() -> Option<bevy::render::render_resource::BindlessSlabResourceLimit> {
+                DaoCharacterBindings::bindless_slot_count()
+            }
+
+            fn bindless_supported(render_device: &RenderDevice) -> bool {
+                DaoCharacterBindings::bindless_supported(render_device)
+            }
+
+            fn bindless_descriptor() -> Option<bevy::render::render_resource::BindlessDescriptor> {
+                DaoCharacterBindings::bindless_descriptor()
             }
 
             fn build_bind_group(

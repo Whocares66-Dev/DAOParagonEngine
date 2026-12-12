@@ -33,6 +33,7 @@ pub(crate) fn remote_materials(
     faded: Query<&crate::render::material_fade::CameraFaded>,
     marked: Query<Entity, With<RemoteOn>>,
     mut materials: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
+    mut character_lights: Option<ResMut<crate::render::material::character::CharacterLights>>,
     install: Res<crate::world::level::Install>,
     defaults: Res<crate::render::material::DefaultTextures>,
     mut images: ResMut<Assets<Image>>,
@@ -154,14 +155,30 @@ pub(crate) fn remote_materials(
             });
             let before = faded.get(e).ok().and_then(|f| f.original_character());
             for handle in bound.into_iter().chain(path).chain(before) {
-                if materials
-                    .get(handle)
-                    .is_some_and(|m| m.params.rmp != rmp || m.remote_decal != *decal)
-                    && let Some(mut m) = materials.get_mut(handle)
-                {
-                    m.params.rmp = rmp;
-                    if m.remote_decal != *decal {
+                let Some(existing) = materials.get(handle) else {
+                    continue;
+                };
+                let rmp_changed = existing.params.rmp != rmp;
+                let decal_changed = existing.remote_decal != *decal;
+                if !rmp_changed && !decal_changed {
+                    continue;
+                }
+                if decal_changed {
+                    if let Some(mut m) = materials.get_mut(handle) {
+                        m.params.rmp = rmp;
                         m.remote_decal = decal.clone();
+                    }
+                    if let Some(lights) = character_lights.as_deref_mut() {
+                        lights.update_remote(handle.id(), rmp);
+                    }
+                } else {
+                    if let Some(lights) = character_lights.as_deref_mut() {
+                        lights.update_remote(handle.id(), rmp);
+                        if let Some(m) = materials.bypass_change_detection().get_mut_untracked(handle) {
+                            m.params.rmp = rmp;
+                        }
+                    } else if let Some(mut m) = materials.get_mut(handle) {
+                        m.params.rmp = rmp;
                     }
                 }
             }

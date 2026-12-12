@@ -73,90 +73,14 @@ unnested_or_patterns = "warn"
 unused_self = "warn"
 use_self = "warn"
 
-# Bevy is slow unoptimised; our own code stays debuggable.
-[profile.dev.package."*"]
-opt-level = 3
-# Dependencies carry no debug info (Bevy's fast-build guide trims it): smaller target dir, quicker builds and links; our own crates keep theirs.
-debug = false
-
+# Clean separation between debug and release profiles:
+# - `dev`: unoptimised with full debug info and all debug assertions enabled (for debugging and fast unit-test builds).
+# - `release`: full optimisations (with thin LTO) and debug info stripped (for playtesting and performance profiling).
 [profile.dev]
-opt-level = 1
-
-# The per-pixel loops of the textures' conversions and the faces' bakes run on every area load (issue #93): optimised too, a
-# small crate so that the rest stays quick to build.
-# The game's rules run every frame against real-time budgets the exe measures (the AI slice, 0x00B06AFC), so the core is
-# optimised as the game is: at opt-level 1 a creature's update took a median 212 us against the slice's 192 us.
-[profile.dev.package.paragon-core]
-opt-level = 3
-
-[profile.dev.package.paragon-input]
-opt-level = 3
-
-[profile.dev.package.paragon-math]
-opt-level = 3
-
-[profile.dev.package.paragon-pathfinding]
-opt-level = 3
-
-[profile.dev.package.paragon-physics]
-opt-level = 3
-
-[profile.dev.package.paragon-anim]
-opt-level = 3
-
-[profile.dev.package.paragon-audio]
-opt-level = 3
-
-[profile.dev.package.paragon-camera]
-opt-level = 3
-
-[profile.dev.package.paragon-rendering]
-opt-level = 3
-
-# The app's Bevy side (rendering, the frame's systems, audio, the interface) moved into paragon-engine: it runs every
-# frame, so it is optimised as the crates above are; at the dev default (1) the game's frame rate fell with the move.
-[profile.dev.package.paragon-engine]
-opt-level = 3
-
-# The tests of paragon-core are built at opt-level 1, not the game's 3 (#350): the gate's test step, measured 2026-11-16
-# over the day's trains, went from 246 to 336 s at 3 to about 30 s warm at 1 for a patch touching one file of core. The
-# per-level figures of a single quiet run are still to be measured. The game itself keeps core at 3.
-[profile.test.package.paragon-core]
-opt-level = 1
-
-[profile.test.package.paragon-input]
-opt-level = 1
-
-[profile.test.package.paragon-math]
-opt-level = 1
-
-[profile.test.package.paragon-pathfinding]
-opt-level = 1
-
-[profile.test.package.paragon-physics]
-opt-level = 1
-
-[profile.test.package.paragon-anim]
-opt-level = 1
-
-[profile.test.package.paragon-audio]
-opt-level = 1
-
-[profile.test.package.paragon-camera]
-opt-level = 1
-
-[profile.test.package.paragon-rendering]
-opt-level = 1
-
-[profile.test.package.paragon-engine]
-opt-level = 1
-
-[profile.dev.package.paragon-convert]
-opt-level = 3
-
-# The interface's movies made plain SWF (their pictures cut, premultiplied and packed) on every first open (issue #93).
-[profile.dev.package.paragon-gui]
-opt-level = 3
+opt-level = 0
+debug = true
+debug-assertions = true
+overflow-checks = true
 
 # Ruffle's twips arithmetic as its release build has it, wrapping (#587): a clip placed past what an i32 of twips holds (a
 # script's `_x` of a far place or an infinity, which Flash and the game's Scaleform take) has its bounds wrapped by design
@@ -164,6 +88,14 @@ opt-level = 3
 # subtract with overflow" (swf's twips.rs).
 [profile.dev.package.swf]
 overflow-checks = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+debug = false
+debug-assertions = false
+overflow-checks = false
+strip = "debuginfo"
 
 # winit 0.30.13 (the version Bevy 0.20.0 resolves) with the monitor queries that panic when a display goes
 # answering defaults instead (#221): our fork's branch paragon-0.30.13, its PARAGON.md lists every change.

@@ -111,9 +111,10 @@ fn draw_at(mut at: Mut<Transform>, place: &Place, kind: ObjectType) {
 pub(in crate::scripting) struct PlacesScratch {
     nodes: EntityHashMap<ModelPlaces>,
     owners: EntityHashMap<Option<Entity>>,
-    node_poses: EntityHashMap<(Vec3, Quat)>,
     cached_heads: EntityHashMap<Vec3>,
+    dirty_owners: bevy::ecs::entity::EntityHashSet,
     last_to_level: Option<bevy::math::Affine3A>,
+    initialized: bool,
 }
 
 /// What the models' poses hand the rules each frame: each creature's movement controller's state, and the nodes the
@@ -138,26 +139,31 @@ pub(in crate::scripting) fn places_to_world(
     let Places {
         creatures,
         added_creatures,
+        mut removed_creatures,
         pose_gates,
         parents,
         changed_parents,
         hooks,
+        changed_hooks,
+        mut removed_hooks,
         named,
+        changed_named,
+        mut removed_named,
         roots,
     } = places;
     let PlacesScratch {
         nodes,
         owners,
-        node_poses,
         cached_heads,
+        dirty_owners,
         last_to_level,
+        initialized,
     } = &mut *scratch;
-    if !changed_parents.is_empty() || !added_creatures.is_empty() {
-        owners.clear();
-    }
-    for entry in nodes.values_mut() {
-        entry.clear();
-    }
+
+    let any_removed = removed_hooks.read().next().is_some()
+        || removed_named.read().next().is_some()
+        || removed_creatures.read().next().is_some();
+    let topology_changed = !changed_parents.is_empty() || !added_creatures.is_empty() || any_removed;
     let to_level = roots
         .single()
         .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
@@ -165,6 +171,13 @@ pub(in crate::scripting) fn places_to_world(
     if to_level_changed {
         *last_to_level = Some(to_level);
     }
+    let full_rebuild = !*initialized || to_level_changed || topology_changed;
+    *initialized = true;
+    dirty_owners.clear();
+    if full_rebuild && topology_changed {
+        owners.clear();
+    }
+
     let mut owner_of = |node: Entity| -> Option<Entity> {
         if let Some(&cached) = owners.get(&node)
             && cached.is_none_or(|e| creatures.contains(e))
@@ -176,50 +189,103 @@ pub(in crate::scripting) fn places_to_world(
         owners.insert(node, found);
         found
     };
-    let mut node_pose = |node: Entity, global: Ref<GlobalTransform>| -> (Vec3, Quat) {
-        if !to_level_changed
-            && !global.is_changed()
-            && let Some(&cached) = node_poses.get(&node)
-        {
-            return cached;
-        }
+    let compute_pose = |global: &GlobalTransform| -> (Vec3, Quat) {
         let at = to_level.transform_point3(global.translation());
         let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
-        node_poses.insert(node, (at, turn));
         (at, turn)
     };
-    for (node, hook, global) in &hooks {
-        if let Some(object) = owner_of(node) {
-            let (at, turn) = node_pose(node, global);
-            nodes
-                .entry(object)
-                .or_default()
-                .crust
-                .push((i32::from(hook.0), at, turn));
+
+    if full_rebuild {
+        for entry in nodes.values_mut() {
+            entry.clear();
         }
-    }
-    for (node, name, global) in &named {
-        if let Some(object) = owner_of(node) {
-            let places = nodes.entry(object).or_default();
+        for (node, hook, global) in &hooks {
+            if let Some(object) = owner_of(node) {
+                let (at, turn) = compute_pose(&global);
+                let entry = nodes.entry(object).or_default();
+                entry.crust.push((node, i32::from(hook.0), at, turn));
+                entry.crust_dirty = true;
+            }
+        }
+        for (node, name, global) in &named {
+            if let Some(object) = owner_of(node) {
+                let entry = nodes.entry(object).or_default();
+                match name {
+                    NamedNode::Root => {
+                        if entry.root_node.is_none() {
+                            entry.root_node = Some(node);
+                            entry.root = Some(compute_pose(&global));
+                        }
+                    }
+                    NamedNode::Head => {
+                        entry.head_node.get_or_insert(node);
+                    }
+                    NamedNode::Prop01 => {
+                        if entry.prop01_node.is_none() {
+                            entry.prop01_node = Some(node);
+                            entry.prop01 = Some(compute_pose(&global));
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        for (node, hook, global) in &changed_hooks {
+            let Some(object) = owner_of(node) else {
+                continue;
+            };
+            let (at, turn) = compute_pose(&global);
+            let id = i32::from(hook.0);
+            let entry = nodes.entry(object).or_default();
+            if let Some(existing) = entry.crust.iter_mut().find(|(e, ..)| *e == node) {
+                if existing.1 != id {
+                    existing.1 = id;
+                    entry.crust_dirty = true;
+                }
+                existing.2 = at;
+                existing.3 = turn;
+            } else {
+                entry.crust.push((node, id, at, turn));
+                entry.crust_dirty = true;
+            }
+            dirty_owners.insert(object);
+        }
+        for (node, name, global) in &changed_named {
+            let Some(object) = owner_of(node) else {
+                continue;
+            };
+            let entry = nodes.entry(object).or_default();
             match name {
                 NamedNode::Root => {
-                    let (at, turn) = node_pose(node, global);
-                    places.root.get_or_insert((at, turn));
+                    if entry.root_node.is_none() || entry.root_node == Some(node) {
+                        entry.root_node = Some(node);
+                        entry.root = Some(compute_pose(&global));
+                        dirty_owners.insert(object);
+                    }
                 }
-                NamedNode::Head => _ = places.head_node.get_or_insert(node),
+                NamedNode::Head => {
+                    if entry.head_node.is_none() {
+                        entry.head_node = Some(node);
+                        dirty_owners.insert(object);
+                    }
+                }
                 NamedNode::Prop01 => {
-                    let (at, turn) = node_pose(node, global);
-                    places.prop01.get_or_insert((at, turn));
+                    if entry.prop01_node.is_none() || entry.prop01_node == Some(node) {
+                        entry.prop01_node = Some(node);
+                        entry.prop01 = Some(compute_pose(&global));
+                        dirty_owners.insert(object);
+                    }
                 }
             }
         }
     }
+
     // Each head's place in the level, its transforms brought up to date (`GetHeight` 0x006A1A30 calls
     // `EnsureTransformsUpdated` before `GetWorldTranslation`): a model drawn or a creature moved this frame gives its
     // head where it stands, not at the origin or a frame behind its body. Stationary pose-gated creatures reuse their
     // cached head position to avoid redundant bone-chain traversals.
-    for (&owner, places) in nodes.iter_mut() {
-        let Some(node) = places.head_node else {
+    for (&owner, entry) in nodes.iter_mut() {
+        let Some(node) = entry.head_node else {
             continue;
         };
         let can_reuse = !to_level_changed
@@ -228,15 +294,25 @@ pub(in crate::scripting) fn places_to_world(
                 .is_some_and(crate::creature::pose_gate::PoseGate::is_held)
             && creatures.get(owner).is_ok_and(|(_, _, at, _)| !at.is_changed());
         if can_reuse && let Some(&cached) = cached_heads.get(&owner) {
-            places.head = Some(cached);
+            if entry.head != Some(cached) {
+                entry.head = Some(cached);
+                dirty_owners.insert(owner);
+            }
         } else if let Some(global) = crate::transforms::world_transform(&heads, node) {
             let at = to_level.transform_point3(global.translation());
             cached_heads.insert(owner, at);
-            places.head = Some(at);
+            if entry.head != Some(at) {
+                entry.head = Some(at);
+                dirty_owners.insert(owner);
+            }
         } else {
             cached_heads.remove(&owner);
+            if entry.head.take().is_some() {
+                dirty_owners.insert(owner);
+            }
         }
     }
+
     for (entity, draws, at, walker) in &creatures {
         let Ok((_, creature, model)) = objects.get_mut(draws.0) else {
             continue;
@@ -253,26 +329,32 @@ pub(in crate::scripting) fn places_to_world(
         // aims at them, `GetTargetHookNode` 0x007E6F00, and a strike lands on hook 1, `CCPlaceable::GetStrikePoint`
         // 0x0074D580).
         let Some(mut m) = model else { continue };
+        if !full_rebuild && !dirty_owners.contains(&entity) && !at.is_changed() && !m.is_added() {
+            continue;
+        }
         let c = &mut m.bypass_change_detection().posed;
-        if let Some(places) = nodes.get_mut(&entity) {
-            c.root_node = places.root.map(|(at, turn)| (at.core(), turn.core()));
+        if let Some(entry) = nodes.get_mut(&entity) {
+            c.root_node = entry.root.map(|(at, turn)| (at.core(), turn.core()));
             // Its model's crust nodes, where the animation has them (the melee rings 1 to 9 are centred on them,
             // melee_ring.rs: the node's world place as the graphics last updated it, 0x0055DDF0), by id (each reader
             // finds a hook by its id).
-            places.crust.sort_unstable_by_key(|(id, ..)| *id);
+            if entry.crust_dirty {
+                entry.crust.sort_unstable_by_key(|&(_, id, ..)| id);
+                entry.crust_dirty = false;
+            }
             c.crust_nodes.clear();
             c.crust_nodes
-                .extend(places.crust.iter().map(|(id, at, _)| (*id, at.core())));
+                .extend(entry.crust.iter().map(|&(_, id, at, _)| (id, at.core())));
             // Their world rotations and the model's own, which the look-at's eye placement reads
             // (`GetModelEyePlacement` 0x006CA450).
             c.crust_turns.clear();
             c.crust_turns
-                .extend(places.crust.iter().map(|(_, _, turn)| turn.core()));
+                .extend(entry.crust.iter().map(|&(_, _, _, turn)| turn.core()));
             c.model_turn = Some(at.rotation.core());
             // Its node `head`'s height above the model's own z (the attack's sight ends, 0x0067C750 via slot 0x1B0).
-            c.head = places.head.map(|h| h.z - at.translation.z);
+            c.head = entry.head.map(|h| h.z - at.translation.z);
             // Its node Prop01, where an attack's arrow is held (core's `caster_hold_node`, caster hook 0).
-            c.prop01 = places.prop01.map(|(at, turn)| (at.core(), turn.core()));
+            c.prop01 = entry.prop01.map(|(at, turn)| (at.core(), turn.core()));
         } else {
             c.root_node = None;
             c.crust_nodes.clear();
@@ -282,14 +364,13 @@ pub(in crate::scripting) fn places_to_world(
             c.prop01 = None;
         }
     }
-    nodes.retain(|entity, _| creatures.contains(*entity));
-    cached_heads.retain(|entity, _| creatures.contains(*entity));
-    let expected_nodes = hooks.iter().len() + named.iter().len();
-    if node_poses.len() > expected_nodes.saturating_mul(2).max(256) {
-        node_poses.retain(|node, _| hooks.contains(*node) || named.contains(*node));
-    }
-    if owners.len() > expected_nodes.saturating_mul(2).max(256) {
-        owners.retain(|node, _| hooks.contains(*node) || named.contains(*node));
+    if full_rebuild {
+        nodes.retain(|entity, _| creatures.contains(*entity));
+        cached_heads.retain(|entity, _| creatures.contains(*entity));
+        let expected_nodes = hooks.iter().len() + named.iter().len();
+        if owners.len() > expected_nodes.saturating_mul(2).max(256) {
+            owners.retain(|node, _| hooks.contains(*node) || named.contains(*node));
+        }
     }
 }
 
@@ -307,6 +388,7 @@ pub(in crate::scripting) struct Places<'w, 's> {
         ),
     >,
     added_creatures: Query<'w, 's, (), Added<Draws>>,
+    removed_creatures: RemovedComponents<'w, 's, Draws>,
     pose_gates: crate::creature::figure::Figured<'w, 's, &'static crate::creature::pose_gate::PoseGate>,
     parents: Query<'w, 's, &'static ChildOf>,
     changed_parents: Query<
@@ -331,30 +413,59 @@ pub(in crate::scripting) struct Places<'w, 's> {
             Ref<'static, GlobalTransform>,
         ),
     >,
+    changed_hooks: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static crate::creature::model_parts::CrustHook,
+            Ref<'static, GlobalTransform>,
+        ),
+        Or<(
+            Added<crate::creature::model_parts::CrustHook>,
+            Changed<crate::creature::model_parts::CrustHook>,
+            Changed<GlobalTransform>,
+        )>,
+    >,
+    removed_hooks: RemovedComponents<'w, 's, crate::creature::model_parts::CrustHook>,
     named: Query<'w, 's, (Entity, &'static NamedNode, Ref<'static, GlobalTransform>)>,
+    changed_named: Query<
+        'w,
+        's,
+        (Entity, &'static NamedNode, Ref<'static, GlobalTransform>),
+        Or<(Added<NamedNode>, Changed<NamedNode>, Changed<GlobalTransform>)>,
+    >,
+    removed_named: RemovedComponents<'w, 's, NamedNode>,
     roots: Query<'w, 's, &'static GlobalTransform, With<crate::world::level::LevelRoot>>,
 }
 
 /// The places of an object's model's nodes that `places_to_world` gives the script world, in the level's space.
 #[derive(Default)]
 struct ModelPlaces {
-    /// Each crust node: its id, its world place and its world rotation.
-    crust: Vec<(i32, Vec3, Quat)>,
+    /// Each crust node: its entity, its id, its world place and its world rotation.
+    crust: Vec<(Entity, i32, Vec3, Quat)>,
+    /// True when `crust` needs re-sorting by hook id before writing to `ModelState`.
+    crust_dirty: bool,
     /// The node `head`, and its place, brought up to date once the nodes are read.
     head_node: Option<Entity>,
     head: Option<Vec3>,
-    /// The node Prop01: its world place and rotation, where a plain ranged attack's arrow is held and leaves from.
+    /// The node Prop01: its entity, world place and rotation, where a plain ranged attack's arrow is held and leaves from.
+    prop01_node: Option<Entity>,
     prop01: Option<(Vec3, Quat)>,
-    /// The node named "root": its world place and rotation, for the sync-align (`UpdateRecord` 0x007C17C0).
+    /// The node named "root": its entity, world place and rotation, for the sync-align (`UpdateRecord` 0x007C17C0).
+    root_node: Option<Entity>,
     root: Option<(Vec3, Quat)>,
 }
 
 impl ModelPlaces {
     fn clear(&mut self) {
         self.crust.clear();
+        self.crust_dirty = false;
         self.head_node = None;
         self.head = None;
+        self.prop01_node = None;
         self.prop01 = None;
+        self.root_node = None;
         self.root = None;
     }
 }

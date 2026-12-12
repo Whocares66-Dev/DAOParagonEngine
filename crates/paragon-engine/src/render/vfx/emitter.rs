@@ -16,7 +16,7 @@ use crate::render::material::effects::{DaoVfxMesh, compute::GpuVfx};
 use bevy::camera::primitives::Aabb;
 use bevy::ecs::entity::EntityHashSet;
 use bevy::prelude::*;
-use paragon_core::rendering::emitter::{blueprint::Emitter, sim::WorldShape};
+use paragon_core::rendering::emitter::{blueprint::Emitter, sim::Frame};
 
 pub(crate) use blueprint::{blueprint, resolve_target};
 pub(crate) use scene::{node_frame, pose};
@@ -44,6 +44,8 @@ pub(crate) struct EmitterSim {
     pub(crate) mesh: Handle<Mesh>,
     pub(crate) scratch: fill::QuadScratch,
     pub(crate) splat_scratch: splats::SplatScratch,
+    /// Per-frame `(Frame, lod_reach)` computed by the parallel simulation pass and consumed by the draw pass.
+    pub(crate) pending_frame: Option<(Frame, f32)>,
 }
 
 impl std::ops::Deref for EmitterSim {
@@ -72,6 +74,7 @@ impl EmitterSim {
             mesh: Handle::default(),
             scratch: Default::default(),
             splat_scratch: Default::default(),
+            pending_frame: None,
         }
     }
 }
@@ -86,8 +89,6 @@ pub struct PlaceTeleport(pub Entity);
 #[derive(Default)]
 struct EmitterScratch {
     teleported: EntityHashSet,
-    shapes: Vec<WorldShape>,
-    followed: Vec<WorldShape>,
 }
 
 /// What an emitter's drawing writes, and what moves it.

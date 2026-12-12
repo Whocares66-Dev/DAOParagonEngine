@@ -109,19 +109,12 @@ pub(crate) fn simulate_emitters(
             .as_ref()
             .map_or(paragon_core::rendering::shadow_maps::DETAIL_MOST, |q| q.0.detail()),
     );
-    let EmitterScratch {
-        teleported,
-        shapes: world_shapes,
-        followed: followed_shapes,
-    } = &mut **scratch;
+    let EmitterScratch { teleported } = &mut **scratch;
     teleported.clear();
     teleported.extend(teleports.read().map(|t| t.0));
     budget.next_frame();
     let gpu_ready = gpu.as_mut().is_some_and(|gpu| gpu.begin_frame(meshes));
-    let scene = ground
-        .as_deref()
-        .and_then(crate::movement::ground::Ground::walk)
-        .map(|g| g as &dyn ParticleScene);
+    let walk = ground.as_deref().and_then(crate::movement::ground::Ground::walk);
     let to_level = root.affine().inverse();
     let eye_affine = to_level * camera.affine();
     let eye = Eye {
@@ -130,107 +123,144 @@ pub(crate) fn simulate_emitters(
         up: eye_affine.transform_vector3(Vec3::Y).normalize_or_zero().core(),
         right: eye_affine.transform_vector3(Vec3::X).normalize_or_zero().core(),
     };
-    let in_level = |entity: Entity| globals.get(entity).ok().map(|g| to_level * g.affine());
     let frustum = frusta.single().ok();
     let real_seconds = real.delta_secs();
     let physics_seconds = physics.as_ref().map_or(0.0, |p| p.seconds());
+    let cutoff_shown = cutoff.shown;
+    // Advance the frame RNG once and derive a deterministic per-effect seed so parallel simulation order never
+    // alters particle randomness.
+    let frame_seed = random.0.0.wrapping_mul(214_013).wrapping_add(2_531_011);
+    random.0.0 = frame_seed;
+
+    // Phase 1: parallel per-effect transform gathering, particle physics simulation, and distance fade across
+    // ComputeTaskPool. Each worker owns reusable shape scratch buffers; all ECS reads are immutable.
+    let silent_ref = &silent;
+    let teleported_ref = &*teleported;
+    effects.par_iter_mut().for_each_init(
+        || (Vec::<WorldShape>::new(), Vec::<WorldShape>::new()),
+        |(world_shapes, followed_shapes), (effect_entity, mut effect)| {
+            let effect = &mut *effect;
+            if effect.emitters.is_empty() {
+                return;
+            }
+            let in_level = |entity: Entity| globals.get(entity).ok().map(|g| to_level * g.affine());
+            let seen = effect_seen(effect, frustum, &globals);
+            let asset = &*effect.asset;
+            // The Object's emit bit, which the game writes (`CCObject::ApplyShownInRoomFlag` 0x0069A7A0 and its kin).
+            let emit = !silent_ref.contains(&effect_entity);
+            let level_shape =
+                |b: &BoundShape| -> Option<WorldShape> { Some(world_shape(in_level(b.node)? * b.local, b)) };
+            world_shapes.clear();
+            followed_shapes.clear();
+            if effect.emitters.iter().any(|sim| {
+                asset
+                    .emitter(sim.item())
+                    .is_some_and(|e| e.attachment.is_some() && e.spawn_volume.is_none())
+            }) {
+                world_shapes.extend(effect.shapes.iter().filter_map(level_shape));
+                followed_shapes.extend(effect.followed.iter().filter_map(level_shape));
+            }
+            // The cutoff's walk (0x004670C0) sets the emitters' opacity to the scene's cutoff for an owner with
+            // Object flag bit 8 (DAOLib dev/CAMERA.md, "The cutoff").
+            let opacity = effect.opacity * emitter_cutoff_opacity(effect.cut_away, cutoff_shown);
+            // The Object's orientation (`Object::GetOrientation` 0x0054F720): its model's root's turn in the level.
+            let root_pose = in_level(effect.root);
+            let orientation = root_pose.map_or(Quat::IDENTITY, |a| a.to_scale_rotation_translation().1);
+            let is_teleported = teleported_ref.contains(&effect.owner);
+            let mixed = u64::from(frame_seed) ^ effect_entity.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut local_rng = paragon_core::rendering::emitter::sim::Lcg(((mixed >> 32) ^ mixed) as u32);
+            let scene = walk.map(|g| g as &dyn ParticleScene);
+
+            for sim in &mut effect.emitters {
+                sim.pending_frame = None;
+                let Some(emitter) = asset.emitter(sim.item()) else {
+                    continue;
+                };
+                // Type 1 binds the owner's own shapes; type 4 a crust effect's hook bone's (0x0054B760), else the
+                // shapes of the actor the owner follows (0x00548A70).
+                let crust_bone = || {
+                    let bone = effect.bones.get(sim.item())?.get(sim.copy())?.as_ref()?;
+                    Some(
+                        effect
+                            .shapes
+                            .iter()
+                            .filter(|b| b.shape.node.eq_ignore_ascii_case(bone))
+                            .filter_map(level_shape)
+                            .collect(),
+                    )
+                };
+                if let Some(shapes) = attachment_shapes(emitter, world_shapes, crust_bone, followed_shapes) {
+                    sim.bind_shapes(shapes);
+                }
+                // A node that is gone (a hook on a part taken off) leaves nothing to draw from: its last quads are
+                // hidden in the draw phase.
+                let node = node_of(&effect.nodes, &effect.extra_nodes, sim.item(), sim.copy());
+                let Some(now) = node.and_then(in_level) else {
+                    continue;
+                };
+                // The carrying frame by ParticleInheritance: 1 the emitter, 2 its parent, 3 the model's root.
+                let carrier = match (emitter.particle_inheritance, node) {
+                    (2, Some(n)) => parents.get(n).ok().map(ChildOf::parent).and_then(in_level),
+                    (3, _) => root_pose,
+                    _ => None,
+                }
+                .unwrap_or(now);
+                // Where its target is (resolved when the effect was made): the world's origin where its node is
+                // missing.
+                let target = match sim.target() {
+                    Target::Untargeted => None,
+                    Target::Origin => Some(Vec3::ZERO),
+                    Target::Node(i) => Some(
+                        node_of(&effect.nodes, &effect.extra_nodes, i, sim.copy())
+                            .and_then(in_level)
+                            .map_or(Vec3::ZERO, |a| Vec3::from(a.translation)),
+                    ),
+                };
+                let frame = Frame {
+                    step: effect.step,
+                    real_seconds,
+                    physics_seconds,
+                    node: node_frame(now),
+                    carrier: pose(carrier),
+                    orientation: orientation.core(),
+                    target: target.map(ToCore::core),
+                    emit,
+                    seen,
+                    opacity,
+                    teleported: is_teleported,
+                    presimulate: effect.presimulate,
+                    eye,
+                    scale: effect.scale,
+                };
+                sim.update(emitter, &frame, scene, &mut local_rng);
+                // The distance fade, by the frame's real seconds toward its LOD's reach.
+                let reach = lod_distances
+                    .get(emitter.lod as usize)
+                    .or(lod_distances.last())
+                    .copied()
+                    .unwrap_or_default();
+                sim.fade_by_distance(real_seconds, eye.at, reach);
+                sim.pending_frame = Some((frame, reach));
+            }
+        },
+    );
+
+    // Phase 2: serial apply to Bevy meshes, GPU emitter slots, visibility, and Aabb bounds.
     for (effect_entity, mut effect) in &mut effects {
         let effect = &mut *effect;
         if effect.emitters.is_empty() {
             continue;
         }
-        let seen = effect_seen(effect, frustum, &globals);
         let asset = &*effect.asset;
-        // The Object's emit bit, which the game writes (`CCObject::ApplyShownInRoomFlag` 0x0069A7A0 and its kin).
-        let emit = !silent.contains(&effect_entity);
-        let level_shape = |b: &BoundShape| -> Option<WorldShape> { Some(world_shape(in_level(b.node)? * b.local, b)) };
-        world_shapes.clear();
-        followed_shapes.clear();
-        if effect.emitters.iter().any(|sim| {
-            asset
-                .emitter(sim.item())
-                .is_some_and(|e| e.attachment.is_some() && e.spawn_volume.is_none())
-        }) {
-            world_shapes.extend(effect.shapes.iter().filter_map(level_shape));
-            followed_shapes.extend(effect.followed.iter().filter_map(level_shape));
-        }
-        // The cutoff's walk (0x004670C0) sets the emitters' opacity to the scene's cutoff for an owner with Object flag
-        // bit 8 (DAOLib dev/CAMERA.md, "The cutoff").
-        let opacity = effect.opacity * emitter_cutoff_opacity(effect.cut_away, cutoff.shown);
-        // The Object's orientation (`Object::GetOrientation` 0x0054F720): its model's root's turn in the level.
-        let root_pose = in_level(effect.root);
-        let orientation = root_pose.map_or(Quat::IDENTITY, |a| a.to_scale_rotation_translation().1);
-        let teleported = teleported.contains(&effect.owner);
+        let opacity = effect.opacity * emitter_cutoff_opacity(effect.cut_away, cutoff_shown);
         for sim in &mut effect.emitters {
             let Some(emitter) = asset.emitter(sim.item()) else {
                 continue;
             };
-            // Type 1 binds the owner's own shapes; type 4 a crust effect's hook bone's (0x0054B760), else the shapes of
-            // the actor the owner follows (0x00548A70). That the owner's bones carry live actors is inferred (`bones`,
-            // start.rs).
-            let crust_bone = || {
-                let bone = effect.bones.get(sim.item())?.get(sim.copy())?.as_ref()?;
-                Some(
-                    effect
-                        .shapes
-                        .iter()
-                        .filter(|b| b.shape.node.eq_ignore_ascii_case(bone))
-                        .filter_map(level_shape)
-                        .collect(),
-                )
-            };
-            if let Some(shapes) = attachment_shapes(emitter, world_shapes, crust_bone, followed_shapes) {
-                sim.bind_shapes(shapes);
-            }
-            // A node that is gone (a hook on a part taken off) leaves nothing to draw from: its last quads are hidden.
-            let node = node_of(&effect.nodes, &effect.extra_nodes, sim.item(), sim.copy());
-            let Some(now) = node.and_then(in_level) else {
+            let Some((frame, reach)) = sim.pending_frame.take() else {
                 show(&mut visibility, sim.mesh_entity, false);
                 continue;
             };
-            // The carrying frame by ParticleInheritance: 1 the emitter, 2 its parent, 3 the model's root. The shipped
-            // models use 0 to 3 (DAOLib dev/EFFECTS.md, the emitter's fields); 4 and 5, the toolset's, are taken as 1.
-            let carrier = match (emitter.particle_inheritance, node) {
-                (2, Some(n)) => parents.get(n).ok().map(ChildOf::parent).and_then(in_level),
-                (3, _) => root_pose,
-                _ => None,
-            }
-            .unwrap_or(now);
-            // Where its target is (resolved when the effect was made): the world's origin where its node is missing.
-            let target = match sim.target() {
-                Target::Untargeted => None,
-                Target::Origin => Some(Vec3::ZERO),
-                Target::Node(i) => Some(
-                    node_of(&effect.nodes, &effect.extra_nodes, i, sim.copy())
-                        .and_then(in_level)
-                        .map_or(Vec3::ZERO, |a| Vec3::from(a.translation)),
-                ),
-            };
-            let frame = Frame {
-                step: effect.step,
-                real_seconds,
-                physics_seconds,
-                node: node_frame(now),
-                carrier: pose(carrier),
-                orientation: orientation.core(),
-                target: target.map(ToCore::core),
-                emit,
-                seen,
-                opacity,
-                teleported,
-                presimulate: effect.presimulate,
-                eye,
-                scale: effect.scale,
-            };
-            sim.update(emitter, &frame, scene, &mut random.0);
-            // The distance fade, by the frame's real seconds toward its LOD's reach (`SetGraphicsDetailLevel` sets the
-            // reaches).
-            let reach = lod_distances
-                .get(emitter.lod as usize)
-                .or(lod_distances.last())
-                .copied()
-                .unwrap_or_default();
-            sim.fade_by_distance(real_seconds, eye.at, reach);
             if let Some(aabb) = draw_splats(
                 sim.sim.splats(),
                 sim.sim.live().splat_colour,

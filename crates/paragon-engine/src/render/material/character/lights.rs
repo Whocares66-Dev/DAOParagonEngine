@@ -48,8 +48,9 @@ impl CharacterLightData {
 }
 
 /// Per-material slot layout matching `struct CharacterSlot` in `dao_character.wesl`:
-/// `[0..16]` = `light_slice: vec4<u32>`, `[16..32]` = `head: vec4<f32>`, `[32..64]` = `emotions: [vec4<f32>; 2]`.
-const SLOT_BYTES: usize = 64;
+/// `[0..16]` = `light_slice: vec4<u32>`, `[16..32]` = `head: vec4<f32>`, `[32..64]` = `emotions: [vec4<f32>; 2]`,
+/// `[64..96]` = `rmp: [vec4<f32>; 2]`.
+const SLOT_BYTES: usize = 96;
 const INITIAL_LIGHT_ROWS: usize = 4096;
 const INITIAL_SLICE_SLOTS: usize = 2048;
 
@@ -70,6 +71,17 @@ impl FaceSlotState {
         ) {
             *chunk = value.to_ne_bytes();
         }
+    }
+}
+
+fn write_rmp_into(rmp: [Vec4; 2], dst: &mut [u8; SLOT_BYTES]) {
+    for (chunk, value) in dst[64..96]
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(rmp[0].to_array().into_iter().chain(rmp[1].to_array()))
+    {
+        *chunk = value.to_ne_bytes();
     }
 }
 
@@ -134,17 +146,39 @@ pub const CHARACTER_LIGHTS: Handle<ShaderBuffer> = bevy::asset::uuid_handle!("ec
 pub const CHARACTER_LIGHT_SLICES: Handle<ShaderBuffer> =
     bevy::asset::uuid_handle!("6e8b9a43-5c21-4d7e-9c10-2b3f8d71a4e5");
 
+fn extend_range(target: &mut Option<std::ops::Range<usize>>, range: std::ops::Range<usize>) {
+    if range.is_empty() {
+        return;
+    }
+    match target {
+        Some(existing) => {
+            existing.start = existing.start.min(range.start);
+            existing.end = existing.end.max(range.end);
+        }
+        None => *target = Some(range),
+    }
+}
+
 #[derive(Resource)]
 pub struct CharacterLights {
     rows: Vec<[u8; CharacterLightData::BYTES]>,
     slices: Vec<[u8; SLOT_BYTES]>,
+    /// Per-slot `(start_row, active_count, reserved_capacity)` inside `rows` for in-place incremental updates.
+    slot_ranges: Vec<(u32, u32, u32)>,
     slots: HashMap<AssetId<DaoCharacter>, u32>,
     faces: HashMap<AssetId<DaoCharacter>, FaceSlotState>,
+    remotes: HashMap<AssetId<DaoCharacter>, [Vec4; 2]>,
     free_slots: Vec<u32>,
     pending_assignments: Vec<(AssetId<DaoCharacter>, u32)>,
-    dirty: bool,
-    face_dirty: bool,
-    revision: u64,
+    dirty_materials: Vec<AssetId<DaoCharacter>>,
+    dirty_rows: Option<std::ops::Range<usize>>,
+    dirty_slices: Option<std::ops::Range<usize>>,
+    last_rows_upload: Option<std::ops::Range<usize>>,
+    last_slices_upload: Option<std::ops::Range<usize>>,
+    full_rebuild: bool,
+    slot_dirty: bool,
+    rows_revision: u64,
+    slices_revision: u64,
 }
 
 impl Default for CharacterLights {
@@ -152,21 +186,38 @@ impl Default for CharacterLights {
         Self {
             rows: Vec::new(),
             slices: vec![[0; SLOT_BYTES]],
+            slot_ranges: vec![(0, 0, 0)],
             slots: HashMap::default(),
             faces: HashMap::default(),
+            remotes: HashMap::default(),
             free_slots: Vec::new(),
             pending_assignments: Vec::new(),
-            dirty: true,
-            face_dirty: false,
-            revision: 0,
+            dirty_materials: Vec::new(),
+            dirty_rows: None,
+            dirty_slices: None,
+            last_rows_upload: None,
+            last_slices_upload: None,
+            full_rebuild: true,
+            slot_dirty: false,
+            rows_revision: 0,
+            slices_revision: 0,
         }
     }
 }
 
 impl CharacterLights {
-    /// Marks character point-light data as changed after an untracked material light update.
+    /// Marks all character point-light data for a full rebuild.
+    #[allow(dead_code)]
     pub(crate) fn mark_dirty(&mut self) {
-        self.dirty = true;
+        self.full_rebuild = true;
+    }
+
+    /// Marks a single character material's point-light data as changed after an untracked light update,
+    /// allowing [`sync_character_lights`] to update its light rows in place without rescanning all materials.
+    pub(crate) fn mark_material_dirty(&mut self, id: AssetId<DaoCharacter>) {
+        if !self.full_rebuild {
+            self.dirty_materials.push(id);
+        }
     }
 
     /// Updates a face material's head bone position and expression weights directly in its storage slot.
@@ -184,20 +235,49 @@ impl CharacterLights {
             && let Some(row) = self.slices.get_mut(slot as usize)
         {
             next.write_into(row);
+            let start = slot as usize * SLOT_BYTES;
+            extend_range(&mut self.dirty_slices, start..start + SLOT_BYTES);
         }
-        self.face_dirty = true;
+        self.slot_dirty = true;
+    }
+
+    /// Updates a character material's remote-material parameters (`mml_vRMPSettings`) directly in its storage slot
+    /// without mutating `Assets<DaoCharacter>` or triggering bindless slab rebuilds.
+    pub(crate) fn update_remote(&mut self, id: AssetId<DaoCharacter>, rmp: [Vec4; 2]) {
+        if self.remotes.get(&id).copied() == Some(rmp) {
+            return;
+        }
+        if rmp[1].x <= 0.0 {
+            if self.remotes.remove(&id).is_none() {
+                return;
+            }
+        } else {
+            self.remotes.insert(id, rmp);
+        }
+        if let Some(&slot) = self.slots.get(&id)
+            && let Some(row) = self.slices.get_mut(slot as usize)
+        {
+            write_rmp_into(rmp, row);
+            let start = slot as usize * SLOT_BYTES;
+            extend_range(&mut self.dirty_slices, start..start + SLOT_BYTES);
+        }
+        self.slot_dirty = true;
     }
 
     fn alloc_slot(&mut self, id: AssetId<DaoCharacter>) -> u32 {
         let slot = self.free_slots.pop().unwrap_or_else(|| {
             let next = u32::try_from(self.slices.len()).expect("character light slot fits u32");
             self.slices.push([0; SLOT_BYTES]);
+            self.slot_ranges.push((0, 0, 0));
             next
         });
-        if let Some(face) = self.faces.get(&id).copied()
-            && let Some(row) = self.slices.get_mut(slot as usize)
-        {
-            face.write_into(row);
+        if let Some(row) = self.slices.get_mut(slot as usize) {
+            if let Some(face) = self.faces.get(&id).copied() {
+                face.write_into(row);
+            }
+            if let Some(rmp) = self.remotes.get(&id).copied() {
+                write_rmp_into(rmp, row);
+            }
         }
         self.slots.insert(id, slot);
         slot
@@ -212,9 +292,13 @@ impl CharacterLights {
                 if let Some(entry) = self.slices.get_mut(idx) {
                     *entry = [0; SLOT_BYTES];
                 }
+                if let Some(range) = self.slot_ranges.get_mut(idx) {
+                    *range = (0, 0, 0);
+                }
                 self.faces.remove(id);
+                self.remotes.remove(id);
                 self.free_slots.push(*slot);
-                self.dirty = true;
+                self.full_rebuild = true;
                 false
             }
         });
@@ -231,7 +315,7 @@ impl CharacterLights {
                 existing
             } else {
                 let assigned = self.alloc_slot(id);
-                self.dirty = true;
+                self.full_rebuild = true;
                 assigned
             };
             if material.params.light_slice.x != slot {
@@ -253,41 +337,46 @@ fn upload_storage_rows<const N: usize>(
     handle: &Handle<ShaderBuffer>,
     rows: &[[u8; N]],
     min_capacity_rows: usize,
-) -> bool {
+    dirty_bytes: Option<std::ops::Range<usize>>,
+) -> Option<std::ops::Range<usize>> {
     let required_bytes = (rows.len() * N) as u64;
     let min_bytes = (min_capacity_rows * N) as u64;
-    let existing = buffers.get(handle);
-    let existing_state = existing.map(|buffer| {
-        let same = buffer.cast_slice::<[u8; N]>().and_then(|data| data.get(..rows.len())) == Some(rows);
-        (same, buffer.buffer_size())
-    });
-    match existing_state {
-        Some((true, _)) => false,
-        Some((false, existing_size)) => {
-            if required_bytes <= existing_size
-                && let Some(existing) = buffers.get_mut_untracked(handle.id())
-            {
-                let src = rows.as_flattened();
-                if let Some(dst) = existing.cast_slice_mut::<u8>()
-                    && dst.len() >= src.len()
-                {
-                    dst[..src.len()].copy_from_slice(src);
-                } else {
-                    let capacity = existing.buffer_size();
-                    existing.clear();
-                    existing.extend_from_slice(rows);
-                    existing.resize(capacity);
-                }
-            } else {
-                let capacity = existing_size
-                    .max(min_bytes)
-                    .max((rows.len().next_power_of_two() * N) as u64);
-                let mut buffer = buffers.get_mut(handle).expect("character light buffer exists");
-                buffer.clear();
-                buffer.extend_from_slice(rows);
-                buffer.resize(capacity);
+    let existing_size = buffers.get(handle).map(ShaderBuffer::buffer_size);
+    match existing_size {
+        Some(existing_size) if required_bytes <= existing_size => {
+            let src = rows.as_flattened();
+            let range = dirty_bytes.unwrap_or(0..src.len());
+            let clamped = range.start.min(src.len())..range.end.min(src.len());
+            if clamped.is_empty() {
+                return None;
             }
-            true
+            if let Some(existing) = buffers.get_mut_untracked(handle.id()) {
+                if let Some(dst) = existing.cast_slice_mut::<u8>()
+                    && dst.len() >= clamped.end
+                {
+                    if dst[clamped.clone()] == src[clamped.clone()] {
+                        return None;
+                    }
+                    dst[clamped.clone()].copy_from_slice(&src[clamped.clone()]);
+                    return Some(clamped);
+                }
+                let capacity = existing.buffer_size();
+                existing.clear();
+                existing.extend_from_slice(rows);
+                existing.resize(capacity);
+                return Some(0..src.len());
+            }
+            None
+        }
+        Some(existing_size) => {
+            let capacity = existing_size
+                .max(min_bytes)
+                .max((rows.len().next_power_of_two() * N) as u64);
+            let mut buffer = buffers.get_mut(handle).expect("character light buffer exists");
+            buffer.clear();
+            buffer.extend_from_slice(rows);
+            buffer.resize(capacity);
+            Some(0..rows.len() * N)
         }
         None => {
             let capacity = min_bytes.max((rows.len().next_power_of_two() * N) as u64);
@@ -297,7 +386,7 @@ fn upload_storage_rows<const N: usize>(
             buffers
                 .insert(handle.id(), buffer)
                 .expect("character light buffer uses a UUID handle");
-            true
+            Some(0..rows.len() * N)
         }
     }
 }
@@ -318,77 +407,189 @@ fn sync_character_lights_inner(
 ) {
     let both_exist = buffers.get(&CHARACTER_LIGHTS).is_some() && buffers.get(&CHARACTER_LIGHT_SLICES).is_some();
     let materials_changed = check_materials_changed && materials.is_changed();
-    if !materials_changed && !lights.dirty && !lights.face_dirty && both_exist {
+    let has_dirty_materials = !lights.dirty_materials.is_empty();
+    if !materials_changed && !lights.full_rebuild && !has_dirty_materials && !lights.slot_dirty && both_exist {
         return;
     }
-    if materials_changed || lights.dirty || !both_exist {
-        lights.assign_missing_slots(&mut materials);
-        lights.dirty = false;
-        lights.face_dirty = false;
 
-        let CharacterLights {
-            rows,
-            slices,
-            slots,
-            faces,
-            revision,
-            ..
-        } = &mut *lights;
-        rows.clear();
-        slices.fill([0; SLOT_BYTES]);
-        for (id, material) in materials.iter() {
-            let Some(&slot) = slots.get(&id) else {
-                continue;
-            };
-            let start = rows.len();
-            rows.extend(material.params.lights().map(CharacterLightData::to_bytes));
-            let count = rows.len() - start;
-            let row = &mut slices[slot as usize];
-            if count > 0 {
-                write_slice_header(
-                    row,
-                    u32::try_from(start).expect("character light offset fits u32"),
-                    u32::try_from(count).expect("character light count fits u32"),
-                );
+    // Fast incremental path: only specific existing materials had their point lights updated (e.g. torch flicker)
+    // and/or faces updated, with no asset additions/removals or full rebuild requested.
+    if !materials_changed && !lights.full_rebuild && both_exist {
+        if has_dirty_materials {
+            let mut needs_rebuild = false;
+            let compact_limit = lights.slots.len().max(1024).saturating_mul(16);
+            let mut idx = 0;
+            while idx < lights.dirty_materials.len() {
+                let id = lights.dirty_materials[idx];
+                idx += 1;
+                let Some(&slot) = lights.slots.get(&id) else {
+                    needs_rebuild = true;
+                    break;
+                };
+                let Some(material) = materials.get(id) else {
+                    needs_rebuild = true;
+                    break;
+                };
+                let new_count = material.params.misc.z as usize;
+                let slot_idx = slot as usize;
+                let (start, old_count, cap) = lights.slot_ranges[slot_idx];
+                if new_count <= cap as usize {
+                    let start_usize = start as usize;
+                    for (offset, light) in material.params.lights().enumerate() {
+                        let bytes = light.to_bytes();
+                        let row_idx = start_usize + offset;
+                        if lights.rows[row_idx] != bytes {
+                            lights.rows[row_idx] = bytes;
+                            let byte_at = row_idx * CharacterLightData::BYTES;
+                            extend_range(&mut lights.dirty_rows, byte_at..byte_at + CharacterLightData::BYTES);
+                        }
+                    }
+                    if new_count as u32 != old_count {
+                        lights.slot_ranges[slot_idx].1 = new_count as u32;
+                        let row = &mut lights.slices[slot_idx];
+                        if new_count > 0 {
+                            write_slice_header(row, start, new_count as u32);
+                        } else {
+                            write_slice_header(row, 0, 0);
+                        }
+                        let byte_at = slot_idx * SLOT_BYTES;
+                        extend_range(&mut lights.dirty_slices, byte_at..byte_at + SLOT_BYTES);
+                    }
+                } else {
+                    let new_start = lights.rows.len();
+                    if new_start + new_count > compact_limit {
+                        needs_rebuild = true;
+                        break;
+                    }
+                    lights
+                        .rows
+                        .extend(material.params.lights().map(CharacterLightData::to_bytes));
+                    let new_start_u32 = u32::try_from(new_start).expect("character light offset fits u32");
+                    let new_count_u32 = u32::try_from(new_count).expect("character light count fits u32");
+                    lights.slot_ranges[slot_idx] = (new_start_u32, new_count_u32, new_count_u32);
+                    write_slice_header(&mut lights.slices[slot_idx], new_start_u32, new_count_u32);
+                    extend_range(
+                        &mut lights.dirty_rows,
+                        new_start * CharacterLightData::BYTES..(new_start + new_count) * CharacterLightData::BYTES,
+                    );
+                    let byte_at = slot_idx * SLOT_BYTES;
+                    extend_range(&mut lights.dirty_slices, byte_at..byte_at + SLOT_BYTES);
+                }
             }
-            if let Some(face) = faces.get(&id).copied() {
-                face.write_into(row);
+            lights.dirty_materials.clear();
+            if needs_rebuild {
+                lights.full_rebuild = true;
             }
         }
 
-        // Runtime-sized storage bindings need room for at least one row, even in an unlit scene.
-        if rows.is_empty() {
-            rows.push([0; CharacterLightData::BYTES]);
+        if !lights.full_rebuild {
+            lights.slot_dirty = false;
+            if let Some(dirty_rows) = lights.dirty_rows.take()
+                && let Some(uploaded) = upload_storage_rows(
+                    &mut buffers,
+                    &CHARACTER_LIGHTS,
+                    &lights.rows,
+                    INITIAL_LIGHT_ROWS,
+                    Some(dirty_rows),
+                )
+            {
+                lights.last_rows_upload = Some(uploaded);
+                lights.rows_revision = lights.rows_revision.wrapping_add(1);
+            }
+            if let Some(dirty_slices) = lights.dirty_slices.take()
+                && let Some(uploaded) = upload_storage_rows(
+                    &mut buffers,
+                    &CHARACTER_LIGHT_SLICES,
+                    &lights.slices,
+                    INITIAL_SLICE_SLOTS,
+                    Some(dirty_slices),
+                )
+            {
+                lights.last_slices_upload = Some(uploaded);
+                lights.slices_revision = lights.slices_revision.wrapping_add(1);
+            }
+            return;
         }
-        if slices.is_empty() {
-            slices.push([0; SLOT_BYTES]);
+    }
+
+    lights.assign_missing_slots(&mut materials);
+    lights.full_rebuild = false;
+    lights.slot_dirty = false;
+    lights.dirty_materials.clear();
+    lights.dirty_rows = None;
+    lights.dirty_slices = None;
+
+    let CharacterLights {
+        rows,
+        slices,
+        slot_ranges,
+        slots,
+        faces,
+        remotes,
+        rows_revision,
+        slices_revision,
+        last_rows_upload,
+        last_slices_upload,
+        ..
+    } = &mut *lights;
+    rows.clear();
+    slices.fill([0; SLOT_BYTES]);
+    slot_ranges.resize(slices.len(), (0, 0, 0));
+    slot_ranges.fill((0, 0, 0));
+    for (id, material) in materials.iter() {
+        let Some(&slot) = slots.get(&id) else {
+            continue;
+        };
+        let start = rows.len();
+        rows.extend(material.params.lights().map(CharacterLightData::to_bytes));
+        let count = rows.len() - start;
+        let slot_idx = slot as usize;
+        let row = &mut slices[slot_idx];
+        if count > 0 {
+            let start_u32 = u32::try_from(start).expect("character light offset fits u32");
+            let count_u32 = u32::try_from(count).expect("character light count fits u32");
+            write_slice_header(row, start_u32, count_u32);
+            slot_ranges[slot_idx] = (start_u32, count_u32, count_u32);
         }
-        let lights_changed = upload_storage_rows(&mut buffers, &CHARACTER_LIGHTS, rows, INITIAL_LIGHT_ROWS);
-        let slices_changed = upload_storage_rows(&mut buffers, &CHARACTER_LIGHT_SLICES, slices, INITIAL_SLICE_SLOTS);
-        if lights_changed || slices_changed {
-            *revision = revision.wrapping_add(1);
+        if let Some(face) = faces.get(&id).copied() {
+            face.write_into(row);
         }
-    } else if lights.face_dirty {
-        lights.face_dirty = false;
-        let slices_changed = upload_storage_rows(
-            &mut buffers,
-            &CHARACTER_LIGHT_SLICES,
-            &lights.slices,
-            INITIAL_SLICE_SLOTS,
-        );
-        if slices_changed {
-            lights.revision = lights.revision.wrapping_add(1);
+        if let Some(rmp) = remotes
+            .get(&id)
+            .copied()
+            .or_else(|| (material.params.rmp[1].x > 0.0).then_some(material.params.rmp))
+        {
+            write_rmp_into(rmp, row);
         }
+    }
+
+    // Runtime-sized storage bindings need room for at least one row, even in an unlit scene.
+    if rows.is_empty() {
+        rows.push([0; CharacterLightData::BYTES]);
+    }
+    if slices.is_empty() {
+        slices.push([0; SLOT_BYTES]);
+        slot_ranges.push((0, 0, 0));
+    }
+    if let Some(uploaded) = upload_storage_rows(&mut buffers, &CHARACTER_LIGHTS, rows, INITIAL_LIGHT_ROWS, None) {
+        *last_rows_upload = Some(uploaded);
+        *rows_revision = rows_revision.wrapping_add(1);
+    }
+    if let Some(uploaded) =
+        upload_storage_rows(&mut buffers, &CHARACTER_LIGHT_SLICES, slices, INITIAL_SLICE_SLOTS, None)
+    {
+        *last_slices_upload = Some(uploaded);
+        *slices_revision = slices_revision.wrapping_add(1);
     }
 }
 
 /// Separate system identity for flushing same-frame `LightApplySet` and `face_heads` updates after `AssetEventSystems`
 /// without creating a `SystemTypeSet` ordering cycle with the pre-`AssetEventSystems` upload.
 ///
-/// Only checks explicit `lights.dirty`/`face_dirty` flags rather than `materials.is_changed()`, because
-/// `AssetEventSystems::track_assets` drains `AssetEvent<DaoCharacter>` by mutably borrowing `Assets<DaoCharacter>`,
-/// which would otherwise re-trigger a full rebuild of every character material in the same frame after
-/// `sync_character_lights` already synced it.
+/// Only checks explicit `lights.full_rebuild`/`dirty_materials`/`face_dirty` flags rather than `materials.is_changed()`,
+/// because `AssetEventSystems::track_assets` drains `AssetEvent<DaoCharacter>` by mutably borrowing
+/// `Assets<DaoCharacter>`, which would otherwise re-trigger a full rebuild of every character material in the same frame
+/// after `sync_character_lights` already synced it.
 pub(in crate::render::material) fn flush_character_lights_after_lights(
     materials: ResMut<Assets<DaoCharacter>>,
     lights: ResMut<CharacterLights>,
@@ -397,32 +598,70 @@ pub(in crate::render::material) fn flush_character_lights_after_lights(
     sync_character_lights_inner(materials, lights, buffers, false);
 }
 
+fn incremental_range(
+    full_len: usize,
+    gpu_id: BufferId,
+    revision: u64,
+    last_upload: Option<&std::ops::Range<usize>>,
+    last: Option<(BufferId, u64)>,
+) -> std::ops::Range<usize> {
+    if let Some((last_id, last_rev)) = last
+        && last_id == gpu_id
+        && last_rev.wrapping_add(1) == revision
+        && let Some(range) = last_upload
+        && range.end <= full_len
+    {
+        return range.clone();
+    }
+    0..full_len
+}
+
 pub(in crate::render::material) fn write_character_lights(
     lights: Extract<Res<CharacterLights>>,
     buffers: Res<RenderAssets<GpuShaderBuffer>>,
     queue: Res<RenderQueue>,
-    mut last: Local<Option<(BufferId, BufferId, u64)>>,
+    mut last_rows: Local<Option<(BufferId, u64)>>,
+    mut last_slices: Local<Option<(BufferId, u64)>>,
 ) {
-    let (Some(gpu_lights), Some(gpu_slices)) = (
-        buffers.get(CHARACTER_LIGHTS.id()),
-        buffers.get(CHARACTER_LIGHT_SLICES.id()),
-    ) else {
-        return;
-    };
-    let current = (gpu_lights.buffer.id(), gpu_slices.buffer.id(), lights.revision);
-    if *last == Some(current) {
-        return;
+    if let Some(gpu_lights) = buffers.get(CHARACTER_LIGHTS.id()) {
+        let current = (gpu_lights.buffer.id(), lights.rows_revision);
+        let lights_src = lights.rows.as_flattened();
+        if *last_rows != Some(current)
+            && !lights_src.is_empty()
+            && (lights_src.len() as u64) <= gpu_lights.buffer.size()
+        {
+            let range = incremental_range(
+                lights_src.len(),
+                gpu_lights.buffer.id(),
+                lights.rows_revision,
+                lights.last_rows_upload.as_ref(),
+                *last_rows,
+            );
+            if !range.is_empty() {
+                queue.write_buffer(&gpu_lights.buffer, range.start as u64, &lights_src[range]);
+            }
+            *last_rows = Some(current);
+        }
     }
-    let lights_src = lights.rows.as_flattened();
-    let slices_src = lights.slices.as_flattened();
-    if !lights_src.is_empty()
-        && !slices_src.is_empty()
-        && (lights_src.len() as u64) <= gpu_lights.buffer.size()
-        && (slices_src.len() as u64) <= gpu_slices.buffer.size()
-    {
-        queue.write_buffer(&gpu_lights.buffer, 0, lights_src);
-        queue.write_buffer(&gpu_slices.buffer, 0, slices_src);
-        *last = Some(current);
+    if let Some(gpu_slices) = buffers.get(CHARACTER_LIGHT_SLICES.id()) {
+        let current = (gpu_slices.buffer.id(), lights.slices_revision);
+        let slices_src = lights.slices.as_flattened();
+        if *last_slices != Some(current)
+            && !slices_src.is_empty()
+            && (slices_src.len() as u64) <= gpu_slices.buffer.size()
+        {
+            let range = incremental_range(
+                slices_src.len(),
+                gpu_slices.buffer.id(),
+                lights.slices_revision,
+                lights.last_slices_upload.as_ref(),
+                *last_slices,
+            );
+            if !range.is_empty() {
+                queue.write_buffer(&gpu_slices.buffer, range.start as u64, &slices_src[range]);
+            }
+            *last_slices = Some(current);
+        }
     }
 }
 
@@ -457,6 +696,17 @@ mod light_tests {
         )
     }
 
+    fn read_rmp(buffers: &Assets<ShaderBuffer>, slot: u32) -> [Vec4; 2] {
+        let entries = buffers
+            .get(&CHARACTER_LIGHT_SLICES)
+            .unwrap()
+            .cast_slice::<[u8; SLOT_BYTES]>()
+            .unwrap();
+        let chunks = entries[slot as usize][64..96].as_chunks::<4>().0;
+        let f = |i| f32::from_ne_bytes(chunks[i]);
+        [Vec4::new(f(0), f(1), f(2), f(3)), Vec4::new(f(4), f(5), f(6), f(7))]
+    }
+
     #[test]
     fn packs_unbounded_and_legacy_character_lights_with_stable_slots() {
         let mut app = App::new();
@@ -477,8 +727,8 @@ mod light_tests {
         assert_eq!(read_slice(buffers, 0), [0, 0, 0, 0]);
         assert_eq!(size_of::<CharacterLightData>(), 32);
         assert_eq!(std::mem::offset_of!(CharacterLightData, color), 16);
-        // The fog is the scenes' table's (scene_fog.rs) and face head/emotions live in CharacterSlot.
-        assert_eq!(DaoCharacterUniform::min_size().get(), 784);
+        // The fog is the scenes' table's (scene_fog.rs) and face head/emotions + rmp live in CharacterSlot.
+        assert_eq!(DaoCharacterUniform::min_size().get(), 752);
 
         let inputs: Vec<_> = (0..128)
             .map(|i| PointLight {
@@ -586,6 +836,21 @@ mod light_tests {
             read_face(app.world().resource::<Assets<ShaderBuffer>>(), few_slot),
             (head, emotions)
         );
+
+        // Remote-material parameter updates also write straight to CharacterSlot without marking Assets<DaoCharacter> changed.
+        let rmp = [Vec4::new(0.2, 0.5, 1.0, 1.0), Vec4::new(0.45, 2.0, 0.0, 1.0)];
+        app.world_mut()
+            .resource_mut::<CharacterLights>()
+            .update_remote(few.id(), rmp);
+        app.update();
+        assert_eq!(
+            app.world()
+                .get_resource_ref::<Assets<DaoCharacter>>()
+                .unwrap()
+                .last_changed(),
+            tick_after_assign
+        );
+        assert_eq!(read_rmp(app.world().resource::<Assets<ShaderBuffer>>(), few_slot), rmp);
 
         // `set_character_lights` preserves `color.w` (0.0 base authored vs 1.0 linear extra)
         // across inline and overflow slots in the GPU buffer.

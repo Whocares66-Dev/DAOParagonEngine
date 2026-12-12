@@ -74,6 +74,10 @@ import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
 import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_to_light};
+@if(BINDLESS)
+import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d, bindless_textures_3d, bindless_textures_cube};
+@if(BINDLESS)
+import bevy_pbr::render::mesh_bindings::mesh;
 
 struct DaoCharacter {
     ambient: vec4<f32>,       // g_vLightParams[4]
@@ -99,9 +103,6 @@ struct DaoCharacter {
     scatter: vec4<f32>,
     face: vec4<f32>,
     specular_exponents: array<vec4<f32>, 3>, // g_vSpecularExponents
-    // mml_vRMPSettings (the remote material, c22 and c23): (tint.rgb x the effect's tint.rgb, the effect's tint.w),
-    // then (alpha, fresnel falloff, inverted fresnel 0 or 1, 1). Alpha 0 is none.
-    rmp: array<vec4<f32>, 2>,
     eye: vec4<f32>,                     // mml_vEyeSpecularParameters (variant 6)
     facial_hair: array<vec4<f32>, 2>,   // g_vFacialHairWeights (variant 4)
     age_normal: array<vec4<f32>, 3>,    // mml_fAgeBlendWeight[3] to [5] (variant 4)
@@ -119,10 +120,72 @@ struct CharacterSlot {
     light_slice: vec4<u32>,
     head: vec4<f32>,
     emotions: array<vec4<f32>, 2>,
+    // mml_vRMPSettings (the remote material, c22 and c23): (tint.rgb x the effect's tint.rgb, the effect's tint.w),
+    // then (alpha, fresnel falloff, inverted fresnel 0 or 1, 1). Alpha 0 is none.
+    rmp: array<vec4<f32>, 2>,
 };
 
+@if(BINDLESS) {
+struct DaoCharacterBindings {
+    material: u32,                    // 0
+    decal_texture: u32,               // 1
+    decal_sampler: u32,               // 2
+    tint_texture: u32,                // 3
+    tint_sampler: u32,                // 4
+    normal_texture: u32,              // 5
+    normal_sampler: u32,              // 6
+    specular_texture: u32,            // 7
+    specular_sampler: u32,            // 8
+    noise_texture: u32,               // 9
+    noise_sampler: u32,               // 10
+    reflection_texture: u32,          // 11
+    reflection_sampler: u32,          // 12
+    emissive_texture: u32,            // 13
+    emissive_sampler: u32,            // 14
+    emotions_mask0_texture: u32,      // 15
+    emotions_mask0_sampler: u32,      // 16
+    emotions_mask1_texture: u32,      // 17
+    _pad18: u32,                      // 18
+    emotions_normal_texture: u32,     // 19
+    _pad20: u32,                      // 20
+    age_normal_texture: u32,          // 21
+    _pad22: u32,                      // 22
+    brow_stubble_texture: u32,        // 23
+    _pad24: u32,                      // 24
+    brow_stubble_normal_texture: u32, // 25
+    _pad26: u32,                      // 26
+    gore_texture: u32,                // 27
+    gore_sampler: u32,                // 28
+    remote_decal_texture: u32,        // 29
+    remote_decal_sampler: u32,        // 30
+    character_lights: u32,            // 31
+    character_light_slices: u32,      // 32
+    scene_fog: u32,                   // 33
+};
+
+struct CharacterLightsBuffer {
+    rows: array<CharacterLightData>,
+};
+
+struct CharacterSlotsBuffer {
+    rows: array<CharacterSlot>,
+};
+
+struct SceneFogBuffer {
+    rows: array<SceneFog>,
+};
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<storage> material_indices: array<DaoCharacterBindings>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(10) var<storage> material_array: array<DaoCharacter>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(31) var<storage, read> character_lights_array: binding_array<CharacterLightsBuffer>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(32) var<storage, read> character_light_slices_array: binding_array<CharacterSlotsBuffer>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(33) var<storage, read> scene_fog_array: binding_array<SceneFogBuffer>;
+
+var<private> g_slot: u32;
+var<private> g_mat: u32;
+}
+@else {
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoCharacter;
-@group(constants::MATERIAL_BIND_GROUP) @binding(40) var<storage, read> scene_fog: array<SceneFog>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var decal_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var decal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var tint_texture: texture_2d<f32>;
@@ -144,29 +207,159 @@ struct CharacterSlot {
 @group(constants::MATERIAL_BIND_GROUP) @binding(21) var age_normal_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(23) var brow_stubble_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(25) var brow_stubble_normal_texture: texture_2d<f32>;
-
 @group(constants::MATERIAL_BIND_GROUP) @binding(27) var gore_texture: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(28) var gore_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(29) var remote_decal_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(30) var remote_decal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(31) var<storage, read> character_lights: array<CharacterLightData>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(32) var<storage, read> character_light_slices: array<CharacterSlot>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(33) var<storage, read> scene_fog: array<SceneFog>;
+}
+
+fn mat_ambient() -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].ambient; } @else { return material.ambient; } }
+fn mat_sun_direction() -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].sun_direction; } @else { return material.sun_direction; } }
+fn mat_sun_color() -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].sun_color; } @else { return material.sun_color; } }
+fn mat_tint() -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].tint; } @else { return material.tint; } }
+fn mat_falloff() -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].falloff; } @else { return material.falloff; } }
+fn mat_misc() -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].misc; } @else { return material.misc; } }
+fn mat_variant() -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].variant; } @else { return material.variant; } }
+fn mat_tint_mask() -> array<vec4<f32>, 10> { @if(BINDLESS) { return material_array[g_mat].tint_mask; } @else { return material.tint_mask; } }
+fn mat_fog_scene() -> vec4<u32> { @if(BINDLESS) { return material_array[g_mat].fog_scene; } @else { return material.fog_scene; } }
+fn mat_hair() -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].hair; } @else { return material.hair; } }
+fn mat_dynamic_light(i: u32) -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].dynamic_light[i]; } @else { return material.dynamic_light[i]; } }
+fn mat_scatter() -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].scatter; } @else { return material.scatter; } }
+fn mat_face() -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].face; } @else { return material.face; } }
+fn mat_specular_exponents() -> array<vec4<f32>, 3> { @if(BINDLESS) { return material_array[g_mat].specular_exponents; } @else { return material.specular_exponents; } }
+fn mat_eye() -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].eye; } @else { return material.eye; } }
+fn mat_facial_hair(i: u32) -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].facial_hair[i]; } @else { return material.facial_hair[i]; } }
+fn mat_age_normal() -> array<vec4<f32>, 3> { @if(BINDLESS) { return material_array[g_mat].age_normal; } @else { return material.age_normal; } }
+fn mat_family() -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].family; } @else { return material.family; } }
+fn mat_alpha_test() -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].alpha_test; } @else { return material.alpha_test; } }
+fn mat_light_slice_slot() -> u32 { @if(BINDLESS) { return material_array[g_mat].light_slice.x; } @else { return material.light_slice.x; } }
+
+fn load_scene_fog(idx: u32) -> SceneFog {
+    @if(BINDLESS) { return scene_fog_array[material_indices[g_slot].scene_fog].rows[idx]; }
+    @else { return scene_fog[idx]; }
+}
+
+fn load_character_light(idx: u32) -> CharacterLightData {
+    @if(BINDLESS) { return character_lights_array[material_indices[g_slot].character_lights].rows[idx]; }
+    @else { return character_lights[idx]; }
+}
+
+fn sample_decal(uv: vec2<f32>) -> vec4<f32> {
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSample(bindless_textures_2d[b.decal_texture], bindless_samplers_filtering[b.decal_sampler], uv); }
+    @else { return textureSample(decal_texture, decal_sampler, uv); }
+}
+fn sample_decal_bias(uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSampleBias(bindless_textures_2d[b.decal_texture], bindless_samplers_filtering[b.decal_sampler], uv, bias); }
+    @else { return textureSampleBias(decal_texture, decal_sampler, uv, bias); }
+}
+fn sample_tint(uv: vec2<f32>) -> vec4<f32> {
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSample(bindless_textures_2d[b.tint_texture], bindless_samplers_filtering[b.tint_sampler], uv); }
+    @else { return textureSample(tint_texture, tint_sampler, uv); }
+}
+fn sample_normal(uv: vec2<f32>) -> vec4<f32> {
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSample(bindless_textures_2d[b.normal_texture], bindless_samplers_filtering[b.normal_sampler], uv); }
+    @else { return textureSample(normal_texture, normal_sampler, uv); }
+}
+fn sample_specular(uv: vec2<f32>) -> vec4<f32> {
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSample(bindless_textures_2d[b.specular_texture], bindless_samplers_filtering[b.specular_sampler], uv); }
+    @else { return textureSample(specular_texture, specular_sampler, uv); }
+}
+fn sample_noise(uv: vec2<f32>) -> vec4<f32> {
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSample(bindless_textures_2d[b.noise_texture], bindless_samplers_filtering[b.noise_sampler], uv); }
+    @else { return textureSample(noise_texture, noise_sampler, uv); }
+}
+fn sample_noise_level(uv: vec2<f32>, lod: f32) -> vec4<f32> {
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSampleLevel(bindless_textures_2d[b.noise_texture], bindless_samplers_filtering[b.noise_sampler], uv, lod); }
+    @else { return textureSampleLevel(noise_texture, noise_sampler, uv, lod); }
+}
+fn sample_reflection_level(dir: vec3<f32>, lod: f32) -> vec4<f32> {
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSampleLevel(bindless_textures_cube[b.reflection_texture], bindless_samplers_filtering[b.reflection_sampler], dir, lod); }
+    @else { return textureSampleLevel(reflection_texture, reflection_sampler, dir, lod); }
+}
+fn sample_emissive(uv: vec2<f32>) -> vec4<f32> {
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSample(bindless_textures_2d[b.emissive_texture], bindless_samplers_filtering[b.emissive_sampler], uv); }
+    @else { return textureSample(emissive_texture, emissive_sampler, uv); }
+}
+fn sample_emotions_mask0(uv: vec2<f32>) -> vec4<f32> {
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSample(bindless_textures_2d[b.emotions_mask0_texture], bindless_samplers_filtering[b.emotions_mask0_sampler], uv); }
+    @else { return textureSample(emotions_mask0_texture, emotions_mask0_sampler, uv); }
+}
+fn sample_emotions_mask1(uv: vec2<f32>) -> vec4<f32> {
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSample(bindless_textures_2d[b.emotions_mask1_texture], bindless_samplers_filtering[b.emotions_mask0_sampler], uv); }
+    @else { return textureSample(emotions_mask1_texture, emotions_mask0_sampler, uv); }
+}
+fn sample_emotions_normal(uv: vec2<f32>) -> vec4<f32> {
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSample(bindless_textures_2d[b.emotions_normal_texture], bindless_samplers_filtering[b.emotions_mask0_sampler], uv); }
+    @else { return textureSample(emotions_normal_texture, emotions_mask0_sampler, uv); }
+}
+fn sample_age_normal(uv: vec2<f32>) -> vec4<f32> {
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSample(bindless_textures_2d[b.age_normal_texture], bindless_samplers_filtering[b.emotions_mask0_sampler], uv); }
+    @else { return textureSample(age_normal_texture, emotions_mask0_sampler, uv); }
+}
+fn sample_brow_stubble_bias(uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSampleBias(bindless_textures_2d[b.brow_stubble_texture], bindless_samplers_filtering[b.emotions_mask0_sampler], uv, bias); }
+    @else { return textureSampleBias(brow_stubble_texture, emotions_mask0_sampler, uv, bias); }
+}
+fn sample_brow_stubble_normal(uv: vec2<f32>) -> vec4<f32> {
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSample(bindless_textures_2d[b.brow_stubble_normal_texture], bindless_samplers_filtering[b.emotions_mask0_sampler], uv); }
+    @else { return textureSample(brow_stubble_normal_texture, emotions_mask0_sampler, uv); }
+}
+fn sample_gore_level(uvw: vec3<f32>, lod: f32) -> vec4<f32> {
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSampleLevel(bindless_textures_3d[b.gore_texture], bindless_samplers_filtering[b.gore_sampler], uvw, lod); }
+    @else { return textureSampleLevel(gore_texture, gore_sampler, uvw, lod); }
+}
+fn sample_remote_decal(uv: vec2<f32>) -> vec4<f32> {
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSample(bindless_textures_2d[b.remote_decal_texture], bindless_samplers_filtering[b.remote_decal_sampler], uv); }
+    @else { return textureSample(remote_decal_texture, remote_decal_sampler, uv); }
+}
 
 fn character_slot() -> CharacterSlot {
-    let slot = material.light_slice.x;
-    if (slot >= arrayLength(&character_light_slices)) {
-        return CharacterSlot(vec4<u32>(0u), vec4<f32>(0.0), array<vec4<f32>, 2>(vec4<f32>(0.0), vec4<f32>(0.0)));
+    let slot = mat_light_slice_slot();
+    @if(BINDLESS) {
+        let buf = material_indices[g_slot].character_light_slices;
+        if (slot >= arrayLength(&character_light_slices_array[buf].rows)) {
+            return CharacterSlot(
+                vec4<u32>(0u),
+                vec4<f32>(0.0),
+                array<vec4<f32>, 2>(vec4<f32>(0.0), vec4<f32>(0.0)),
+                array<vec4<f32>, 2>(vec4<f32>(0.0), vec4<f32>(0.0)),
+            );
+        }
+        return character_light_slices_array[buf].rows[slot];
     }
-    return character_light_slices[slot];
+    @else {
+        if (slot >= arrayLength(&character_light_slices)) {
+            return CharacterSlot(
+                vec4<u32>(0u),
+                vec4<f32>(0.0),
+                array<vec4<f32>, 2>(vec4<f32>(0.0), vec4<f32>(0.0)),
+                array<vec4<f32>, 2>(vec4<f32>(0.0), vec4<f32>(0.0)),
+            );
+        }
+        return character_light_slices[slot];
+    }
 }
 
 fn character_light_slice() -> vec2<u32> {
     let raw = character_slot().light_slice.xy;
-    let lights_len = arrayLength(&character_lights);
-    if (raw.x >= lights_len) {
-        return vec2<u32>(0u, 0u);
+    @if(BINDLESS) {
+        let buf = material_indices[g_slot].character_lights;
+        let lights_len = arrayLength(&character_lights_array[buf].rows);
+        if (raw.x >= lights_len) {
+            return vec2<u32>(0u, 0u);
+        }
+        return vec2<u32>(raw.x, min(raw.y, lights_len - raw.x));
     }
-    return vec2<u32>(raw.x, min(raw.y, lights_len - raw.x));
+    @else {
+        let lights_len = arrayLength(&character_lights);
+        if (raw.x >= lights_len) {
+            return vec2<u32>(0u, 0u);
+        }
+        return vec2<u32>(raw.x, min(raw.y, lights_len - raw.x));
+    }
 }
 
 // Characters, armor, faces, eyes, and hair always receive real-time sun shadows on direct sunlight
@@ -184,10 +377,18 @@ fn character_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>)
 // n^T M n, with the rows of the red, green and blue matrices in that order, in baked root-irradiance units.
 // The final row is added directly, matching the original homogeneous normal (n.w == 1).
 fn probe_authored(n: vec4<f32>) -> vec3<f32> {
-    let red = n.x * material.irradiance[0] + n.y * material.irradiance[1] + n.z * material.irradiance[2] + material.irradiance[3];
-    let green = n.x * material.irradiance[4] + n.y * material.irradiance[5] + n.z * material.irradiance[6] + material.irradiance[7];
-    let blue = n.x * material.irradiance[8] + n.y * material.irradiance[9] + n.z * material.irradiance[10] + material.irradiance[11];
-    return vec3<f32>(dot(red, n), dot(green, n), dot(blue, n));
+    @if(BINDLESS) {
+        let red = n.x * material_array[g_mat].irradiance[0] + n.y * material_array[g_mat].irradiance[1] + n.z * material_array[g_mat].irradiance[2] + material_array[g_mat].irradiance[3];
+        let green = n.x * material_array[g_mat].irradiance[4] + n.y * material_array[g_mat].irradiance[5] + n.z * material_array[g_mat].irradiance[6] + material_array[g_mat].irradiance[7];
+        let blue = n.x * material_array[g_mat].irradiance[8] + n.y * material_array[g_mat].irradiance[9] + n.z * material_array[g_mat].irradiance[10] + material_array[g_mat].irradiance[11];
+        return vec3<f32>(dot(red, n), dot(green, n), dot(blue, n));
+    }
+    @else {
+        let red = n.x * material.irradiance[0] + n.y * material.irradiance[1] + n.z * material.irradiance[2] + material.irradiance[3];
+        let green = n.x * material.irradiance[4] + n.y * material.irradiance[5] + n.z * material.irradiance[6] + material.irradiance[7];
+        let blue = n.x * material.irradiance[8] + n.y * material.irradiance[9] + n.z * material.irradiance[10] + material.irradiance[11];
+        return vec3<f32>(dot(red, n), dot(green, n), dot(blue, n));
+    }
 }
 
 fn probe_irradiance(n: vec4<f32>) -> vec3<f32> {
@@ -216,7 +417,8 @@ fn gore_factor(in: VertexOutput, face: bool, weapon: bool) -> vec3<f32> {
     let depths = gore_depths(in);
     let z = select(depths.x, depths.y, face);
     // The baked stand-ins (variant 2) are no family of the listings'.
-    if (z <= 0.0 || (material.variant.x > 1.5 && material.variant.x < 2.5)) {
+    let variant = mat_variant();
+    if (z <= 0.0 || (variant.x > 1.5 && variant.x < 2.5)) {
         return vec3<f32>(1.0);
     }
     var uv = in.uv;
@@ -232,7 +434,7 @@ fn gore_factor(in: VertexOutput, face: bool, weapon: bool) -> vec3<f32> {
         uv = vec2<f32>(u, v) * 2.0;
     }
     // At level 0 (the map has no mips), which keeps the read out of the uniformity analysis: the tag is per instance.
-    let t = textureSampleLevel(gore_texture, gore_sampler, vec3<f32>(uv, z), 0.0).x;
+    let t = sample_gore_level(vec3<f32>(uv, z), 0.0).x;
     return vec3<f32>(0.56, 0.09, 0.0) + t * vec3<f32>(0.44, 0.91, 1.0);
 }
 
@@ -274,15 +476,16 @@ fn face_light(
         let k = clamp(5.0 * saturate(dot(l, normalize(from_head)) + 0.5), 0.2, 1.0);
         shadow = 1.0 + z * (k - 1.0);
     }
-    let s = material.scatter.w;
+    let sc = mat_scatter();
+    let s = sc.w;
     let t = saturate((n_dot_l + s) / (1.0 + s));
     let scatter = smooth3(t) - smooth3(saturate(n_dot_l));
-    let wrapped = n_dot_l + saturate(0.5 * scatter * material.scatter.xyz);
+    let wrapped = n_dot_l + saturate(0.5 * scatter * sc.xyz);
     out.diffuse = att * shadow * wrapped * colour;
     let h = normalize(v + l);
     let nh = clamp(dot(n, h), 0.001, 1.0);
-    let beckmann = textureSampleLevel(noise_texture, noise_sampler, vec2<f32>(nh, m), 0.0).r;
-    let fresnel = pow(1.0 - saturate(dot(v, h)), 4.0) * material.face.x;
+    let beckmann = sample_noise_level(vec2<f32>(nh, m), 0.0).r;
+    let fresnel = pow(1.0 - saturate(dot(v, h)), 4.0) * mat_face().x;
     out.specular = att * n_dot_l * (beckmann * strength * shadow + rim_view * fresnel) * colour;
     return out;
 }
@@ -315,7 +518,7 @@ fn face_lit(
     total.specular_linear = vec3<f32>(0.0);
     let light_slice = character_light_slice();
     for (var i = 0u; i < light_slice.y; i++) {
-        let light = character_lights[light_slice.x + i];
+        let light = load_character_light(light_slice.x + i);
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let f = lamp_falloff(to_light, light.pos_reach.w);
@@ -330,17 +533,19 @@ fn face_lit(
         }
     }
     // A mesh with no dynamic light has both registers zeroed (LightState::Fill, 0x0046B504-0x0046B53E): no reach.
-    if (material.dynamic_light[0].w > 0.0) {
-        let to_light = material.dynamic_light[0].xyz - p;
+    let dyn0 = mat_dynamic_light(0u);
+    if (dyn0.w > 0.0) {
+        let to_light = dyn0.xyz - p;
         let d = max(length(to_light), 0.001);
-        let f = lamp_falloff(to_light, material.dynamic_light[0].w);
-        let lit = face_light(p, n, v, to_light / d, linear_to_authored_signed(material.dynamic_light[1].rgb), f, strength, rim_view, m);
+        let f = lamp_falloff(to_light, dyn0.w);
+        let lit = face_light(p, n, v, to_light / d, linear_to_authored_signed(mat_dynamic_light(1u).rgb), f, strength, rim_view, m);
         total.diffuse_authored += lit.diffuse;
         total.specular_authored += lit.specular;
     }
-    if (material.sun_direction.w > 0.0) {
-        let l = -material.sun_direction.xyz;
-        let lit = face_light(p, n, v, l, linear_to_authored_signed(material.sun_color.rgb), 1.0, strength, rim_view, m);
+    let sun_dir = mat_sun_direction();
+    if (sun_dir.w > 0.0) {
+        let l = -sun_dir.xyz;
+        let lit = face_light(p, n, v, l, linear_to_authored_signed(mat_sun_color().rgb), 1.0, strength, rim_view, m);
         var sun_sh = 1.0;
         if (dot(n, l) > 0.0) {
             sun_sh = character_sun_shadow(p, geometric, sun_shadow_to_light());
@@ -371,7 +576,7 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     let to_eye = view.world_position - p;
     let v = normalize(to_eye);
     let n = normalize(in.world_normal);
-    let packed = textureSample(decal_texture, decal_sampler, in.uv);
+    let packed = sample_decal(in.uv);
     // The strand's way: the mesh's tangent (a card's author-given direction), shifted along the
     // normal; where a mesh gives none, a way across the normal (no NaN into the colour).
     let given = in.world_tangent.xyz;
@@ -385,9 +590,10 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     var diffuse_linear = vec3<f32>(0.0);
     var first_linear = vec3<f32>(0.0);
     var second_linear = vec3<f32>(0.0);
+    let hair_p = mat_hair();
     let light_slice = character_light_slice();
     for (var i = 0u; i < light_slice.y; i++) {
-        let light = character_lights[light_slice.x + i];
+        let light = load_character_light(light_slice.x + i);
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let l = to_light / d;
@@ -395,8 +601,8 @@ fn hair(in: VertexOutput) -> vec4<f32> {
         let along = dot(strand, normalize(v + l));
         let s = sqrt(max(1.0 - along * along, 1e-6));
         let wrap = fall * max(dot(n, l) * 0.75 + 0.25, 0.0);
-        let hi1 = fall * pow(s, 8.0 * material.hair.y);
-        let hi2 = fall * pow(s, material.hair.z);
+        let hi1 = fall * pow(s, 8.0 * hair_p.y);
+        let hi2 = fall * pow(s, hair_p.z);
         if (light.color.w >= 0.5) {
             diffuse_linear += wrap * light.color.rgb;
             first_linear += hi1 * light.color.rgb;
@@ -408,22 +614,23 @@ fn hair(in: VertexOutput) -> vec4<f32> {
             second_authored += hi2 * colour;
         }
     }
-    if (material.sun_direction.w > 0.0) {
-        let l = -material.sun_direction.xyz;
-        let colour = linear_to_authored_signed(material.sun_color.rgb);
+    let sun_dir = mat_sun_direction();
+    if (sun_dir.w > 0.0) {
+        let l = -sun_dir.xyz;
+        let colour = linear_to_authored_signed(mat_sun_color().rgb);
         let along = dot(strand, normalize(v + l));
         let s = sqrt(max(1.0 - along * along, 1e-6));
         let sun_sh = character_sun_shadow(p, n, sun_shadow_to_light());
         diffuse_authored += max(dot(n, l) * 0.75 + 0.25, 0.0) * colour * sun_sh;
-        first_authored += pow(s, 8.0 * material.hair.y) * colour * sun_sh;
-        second_authored += pow(s, material.hair.z) * colour * sun_sh;
+        first_authored += pow(s, 8.0 * hair_p.y) * colour * sun_sh;
+        second_authored += pow(s, hair_p.z) * colour * sun_sh;
     }
     let g = vec4<f32>(n.x, -n.z, n.y, 1.0);
-    let irradiance = max(srgb_to_linear_extended(diffuse_authored + probe_authored(g) + linear_to_authored_signed(material.ambient.rgb)) + diffuse_linear, vec3<f32>(0.0));
+    let irradiance = max(srgb_to_linear_extended(diffuse_authored + probe_authored(g) + linear_to_authored_signed(mat_ambient().rgb)) + diffuse_linear, vec3<f32>(0.0));
     let first = max(srgb_to_linear_extended(first_authored) + first_linear, vec3<f32>(0.0));
     let second = max(srgb_to_linear_extended(second_authored) + second_linear, vec3<f32>(0.0));
-    let tm = material.tint_mask;
-    let noise = textureSample(noise_texture, noise_sampler, in.uv * material.hair.w).r;
+    let tm = mat_tint_mask();
+    let noise = sample_noise(in.uv * hair_p.w).r;
     let green = packed.g;
     // Tint colours are authored in sRGB (and some .tnt entries exceed 1.0 because mask weights scale them down).
     let diffuse_of = srgb_to_linear_extended(max(
@@ -435,13 +642,13 @@ fn hair(in: VertexOutput) -> vec4<f32> {
         vec3<f32>(0.0),
     ));
     // The packed alpha and primary highlight strength are authored as sRGB intensities.
-    let specular = srgb_to_linear_extended(vec3<f32>(packed.a, material.hair.x, 0.0));
+    let specular = srgb_to_linear_extended(vec3<f32>(packed.a, hair_p.x, 0.0));
     var colour = irradiance * diffuse_of + specular.x * (first * specular.y + second * highlight_of);
-    colour = tint_divide(colour, material.tint);
+    colour = tint_divide(colour, mat_tint());
     colour = remote(colour, n, v, in.uv);
-    colour = apply_scene_fog(colour, to_eye, scene_fog[material.fog_scene.x]);
+    colour = apply_scene_fog(colour, to_eye, load_scene_fog(mat_fog_scene().x));
     // The cover (oC0.w): the packed texture's blue times mml_fOpacityMultiplier (Hair0.vsh's COLOR.w).
-    return vec4<f32>(colour, saturate(packed.b * material.misc.x));
+    return vec4<f32>(colour, saturate(packed.b * mat_misc().x));
 }
 
 // The remote material's lerp (Ch1.psh's block under g_bShaderControlBooleans[4]; Eye0.psh's and Eyelash0.psh's are
@@ -450,22 +657,25 @@ fn hair(in: VertexOutput) -> vec4<f32> {
 // `mul r0.y, r3.w, c22.x`). The decal is the model's (`mml_tRMPDecal`): White.dds in most, rock_body in Rock Armor's
 // fxa_crt_pet_c.
 fn remote(colour: vec3<f32>, n: vec3<f32>, v: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
-    if (material.rmp[1].x <= 0.0) {
+    let rmp = character_slot().rmp;
+    let rmp1 = rmp[1u];
+    if (rmp1.x <= 0.0) {
         return colour;
     }
-    let falloff = material.rmp[1].y;
-    let invert = material.rmp[1].z;
+    let rmp0 = rmp[0u];
+    let falloff = rmp1.y;
+    let invert = rmp1.z;
     let x = saturate(abs(dot(n, v) / falloff) - invert);
-    let decal = textureSample(remote_decal_texture, remote_decal_sampler, uv);
-    let w = abs((1.0 - invert) - x) * decal.a * material.rmp[1].x * material.rmp[0].w;
-    return mix(colour, iec_to_working_linear(decal.rgb) * material.rmp[0].rgb, w);
+    let decal = sample_remote_decal(uv);
+    let w = abs((1.0 - invert) - x) * decal.a * rmp1.x * rmp0.w;
+    return mix(colour, iec_to_working_linear(decal.rgb) * rmp0.rgb, w);
 }
 
 // The probe's irradiance (Eye0.vsh's COLOR, as Char1.vsh's but with no rim raise) on the vertex's normal, in the
 // game's space, plus the area's ambient (g_vLightParams[4]).
 fn probe_ambient_authored(geometric: vec3<f32>) -> vec3<f32> {
     let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
-    return probe_authored(g) + linear_to_authored_signed(material.ambient.rgb);
+    return probe_authored(g) + linear_to_authored_signed(mat_ambient().rgb);
 }
 
 fn probe_ambient(geometric: vec3<f32>) -> vec3<f32> {
@@ -489,16 +699,16 @@ fn eye(in: VertexOutput) -> vec4<f32> {
     let geometric = normalize(in.world_normal);
     let t = normalize(in.world_tangent.xyz);
     let b = cross(geometric, t) * in.world_tangent.w;
-    let nm = textureSample(normal_texture, normal_sampler, in.uv).ag * 2.0 - 1.0;
+    let nm = sample_normal(in.uv).ag * 2.0 - 1.0;
     let n = normalize(nm.x * t + nm.y * b + sqrt(max(1.0 - dot(nm, nm), 0.0)) * geometric);
-    let cm = textureSample(specular_texture, specular_sampler, in.uv).ag * 2.0 - 1.0;
+    let cm = sample_specular(in.uv).ag * 2.0 - 1.0;
     let cornea = normalize(cm.x * t + cm.y * b + sqrt(max(1.0 - dot(cm, cm), 0.0)) * geometric);
 
     var diffuse_authored = vec3<f32>(0.0);
     var diffuse_linear = vec3<f32>(0.0);
     let light_slice = character_light_slice();
     for (var i = 0u; i < light_slice.y; i++) {
-        let light = character_lights[light_slice.x + i];
+        let light = load_character_light(light_slice.x + i);
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let f = lamp_falloff(to_light, light.pos_reach.w);
@@ -509,31 +719,32 @@ fn eye(in: VertexOutput) -> vec4<f32> {
             diffuse_authored += weight * linear_to_authored_signed(light.color.rgb);
         }
     }
-    if (material.sun_direction.w > 0.0) {
-        let l = -material.sun_direction.xyz;
+    let sun_dir = mat_sun_direction();
+    if (sun_dir.w > 0.0) {
+        let l = -sun_dir.xyz;
         let ndotl = max(dot(n, l), 0.0);
         var sun_sh = 1.0;
         if (ndotl > 0.0) {
             sun_sh = character_sun_shadow(p, geometric, sun_shadow_to_light());
         }
-        diffuse_authored += ndotl * linear_to_authored_signed(material.sun_color.rgb) * sun_sh;
+        diffuse_authored += ndotl * linear_to_authored_signed(mat_sun_color().rgb) * sun_sh;
     }
 
-    let decal = textureSample(decal_texture, decal_sampler, in.uv);
+    let decal = sample_decal(in.uv);
     let decal_srgb = iec_linear_to_srgb(decal.rgb);
-    let tm = material.tint_mask;
-    let w = textureSample(tint_texture, tint_sampler, in.uv).rgb * tm[0].rgb;
+    let tm = mat_tint_mask();
+    let w = sample_tint(in.uv).rgb * tm[0].rgb;
     let iris = tm[2].rgb * w.r + tm[4].rgb * w.g + tm[6].rgb * w.b;
     let colour_of = srgb_to_linear_extended(max(mix(decal_srgb, iris, w.r + w.g + w.b), vec3<f32>(0.0)));
 
-    let e = material.eye;
+    let e = mat_eye();
     let near = min(length(to_eye) * 0.25, 1.0);
     let fade = 1.0 - near * near * near * near;
     let sclera = pow(max(dot(n, v), 0.0), e.z) * (1.0 - decal.a) * e.w;
     let shine = pow(max(dot(cornea, v), 0.0), e.x) * decal.a * e.y;
     let irradiance = max(srgb_to_linear_extended(diffuse_authored + probe_ambient_authored(geometric)) + diffuse_linear, vec3<f32>(0.0));
     let colour = colour_of * irradiance + (sclera + shine) * fade;
-    return vec4<f32>(remote(colour, geometric, v, in.uv), saturate(material.misc.x));
+    return vec4<f32>(remote(colour, geometric, v, in.uv), saturate(mat_misc().x));
 }
 
 // Eye.mat's Eyelash semantic (variant 7): Eye0.vsh with Eyelash0.psh (eyelash0.psh.asm, read 2026-10-23): the diffuse
@@ -541,9 +752,9 @@ fn eye(in: VertexOutput) -> vec4<f32> {
 // alpha the diffuse's times mml_fOpacityMultiplier. EyelashPnch.sta blends it (source alpha, one less it), keeps what is
 // over 20 of 255 (DS_ALPHAREF 20, CMP_GREATER: the alpha test), writes depth and culls nothing.
 fn eyelash(in: VertexOutput) -> vec4<f32> {
-    let decal = textureSampleBias(decal_texture, decal_sampler, in.uv, -2.5);
-    let alpha = decal.a * material.misc.x;
-    if (alpha_test_discard(alpha, material.alpha_test)) {
+    let decal = sample_decal_bias(in.uv, -2.5);
+    let alpha = decal.a * mat_misc().x;
+    if (alpha_test_discard(alpha, mat_alpha_test())) {
         discard;
     }
     let geometric = normalize(in.world_normal);
@@ -564,12 +775,12 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
     let to_eye = view.world_position - p;
     let v = normalize(to_eye);
     let n = normalize(in.world_normal);
-    let packed = textureSample(decal_texture, decal_sampler, in.uv);
+    let packed = sample_decal(in.uv);
     var lit_authored = vec3<f32>(0.0);
     var lit_linear = vec3<f32>(0.0);
     let light_slice = character_light_slice();
     for (var i = 0u; i < light_slice.y; i++) {
-        let light = character_lights[light_slice.x + i];
+        let light = load_character_light(light_slice.x + i);
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let f = lamp_falloff(to_light, light.pos_reach.w);
@@ -580,12 +791,13 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
             lit_authored += weight * linear_to_authored_signed(light.color.rgb);
         }
     }
-    if (material.sun_direction.w > 0.0) {
+    let sun_dir = mat_sun_direction();
+    if (sun_dir.w > 0.0) {
         let sun_sh = character_sun_shadow(p, n, sun_shadow_to_light());
-        lit_authored += max(dot(n, -material.sun_direction.xyz) * 0.75 + 0.25, 0.0) * linear_to_authored_signed(material.sun_color.rgb) * sun_sh;
+        lit_authored += max(dot(n, -sun_dir.xyz) * 0.75 + 0.25, 0.0) * linear_to_authored_signed(mat_sun_color().rgb) * sun_sh;
     }
-    let tm = material.tint_mask;
-    let noise = textureSample(noise_texture, noise_sampler, in.uv * material.hair.w).r;
+    let tm = mat_tint_mask();
+    let noise = sample_noise(in.uv * mat_hair().w).r;
     let green = packed.g;
     let colour_of = srgb_to_linear_extended(max(
         tm[2].rgb * green + tm[4].rgb * noise + tm[6].rgb * (1.0 - green),
@@ -594,31 +806,37 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
     // Hair2 has diffuse and ambient lighting only.
     let irradiance = max(srgb_to_linear_extended(lit_authored + probe_ambient_authored(n)) + lit_linear, vec3<f32>(0.0));
     var colour = colour_of * irradiance;
-    colour = tint_divide(colour, material.tint);
+    colour = tint_divide(colour, mat_tint());
     colour = remote(colour, n, v, in.uv);
-    colour = apply_scene_fog(colour, to_eye, scene_fog[material.fog_scene.x]);
-    return vec4<f32>(colour, saturate(packed.b * material.misc.x));
+    colour = apply_scene_fog(colour, to_eye, load_scene_fog(mat_fog_scene().x));
+    return vec4<f32>(colour, saturate(packed.b * mat_misc().x));
 }
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    if (material.variant.x > 7.5 && material.variant.x < 8.5) {
+    @if(BINDLESS) {
+        g_slot = mesh[in.instance_index].material_and_lightmap_bind_group_slot & 0xffffu;
+        g_mat = material_indices[g_slot].material;
+    }
+    let variant = mat_variant();
+    let misc = mat_misc();
+    if (variant.x > 7.5 && variant.x < 8.5) {
         return hair2(in);
     }
-    if (material.variant.x > 5.5 && material.variant.x < 6.5) {
+    if (variant.x > 5.5 && variant.x < 6.5) {
         return eye(in);
     }
-    if (material.variant.x > 6.5 && material.variant.x < 7.5) {
+    if (variant.x > 6.5 && variant.x < 7.5) {
         return eyelash(in);
     }
-    if (material.variant.x > 2.5 && material.variant.x < 3.5) {
+    if (variant.x > 2.5 && variant.x < 3.5) {
         // HairAlpha.mat's Default semantic draws a card in four passes, each under its own state, each a draw of the
         // mesh: pass 1 (Hair0_Pass1.psh) writes only depth where the cover passes HairAlphaPass1.sta's test (DS_ALPHAREF
         // 255, CMP_GREATEREQUAL: the cover as written in eight bits, all of it), pass 2 the colour where the depth is
         // equal to that (CMP_EQUAL), and passes 3 and 4 blend the rest by the cover (source alpha, one less it), the
         // back faces and then the front. The tests are the states', here and in the pipeline.
-        let cover = textureSample(decal_texture, decal_sampler, in.uv).b * material.misc.x;
-        if (alpha_test_discard(cover, material.alpha_test)) {
+        let cover = sample_decal(in.uv).b * misc.x;
+        if (alpha_test_discard(cover, mat_alpha_test())) {
             discard;
         }
         return hair(in);
@@ -632,39 +850,40 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // the binormal.
     let t = normalize(in.world_tangent.xyz);
     let b = cross(geometric, t) * in.world_tangent.w;
-    let nm = textureSample(normal_texture, normal_sampler, in.uv);
+    let nm = sample_normal(in.uv);
     var raw = nm.ag;
     // Face0.psh (variant 4; face0.psh.asm lines 103-116), before the pair is widened to -1 to 1: the face's own
     // lerped to the age normal map by min(mask0 . age[3] + mask1 . age[4] + age[5].w, 1) (mml_fAgeBlendWeight); the
     // emotions' normal map, less a half, added by the emotion weights against the two masks; the brow and stubble
     // normal map, less a half, added by the facial hair's weight: the brow and stubble texture (read a mip sharper,
     // `texldb` at -1) by g_vFacialHairWeights[0] where the second mask's colour covers (the brows), by [1] elsewhere.
-    let face = material.variant.x > 3.5 && material.variant.x < 4.5;
+    let face = variant.x > 3.5 && variant.x < 4.5;
     var mask0 = vec4<f32>(0.0);
     var mask1 = vec4<f32>(0.0);
     if (face) {
-        mask0 = textureSample(emotions_mask0_texture, emotions_mask0_sampler, in.uv);
-        mask1 = textureSample(emotions_mask1_texture, emotions_mask0_sampler, in.uv);
-        let an = material.age_normal;
+        mask0 = sample_emotions_mask0(in.uv);
+        mask1 = sample_emotions_mask1(in.uv);
+        let an = mat_age_normal();
         let aged = min(dot(mask0, an[0]) + dot(mask1, an[1]) + an[2].w, 1.0);
-        raw = mix(raw, textureSample(age_normal_texture, emotions_mask0_sampler, in.uv).ag, aged);
-        let crease = textureSample(emotions_normal_texture, emotions_mask0_sampler, in.uv).ag - vec2<f32>(0.5);
+        raw = mix(raw, sample_age_normal(in.uv).ag, aged);
+        let crease = sample_emotions_normal(in.uv).ag - vec2<f32>(0.5);
         let emotions = character_slot().emotions;
         raw += crease * (dot(mask0, emotions[0]) + dot(mask1, emotions[1]));
-        let stubble = textureSampleBias(brow_stubble_texture, emotions_mask0_sampler, in.uv, -1.0);
+        let stubble = sample_brow_stubble_bias(in.uv, -1.0);
         let brows = saturate(dot(mask1.rgb, vec3<f32>(1.0)));
-        let hair = saturate(mix(dot(stubble, material.facial_hair[1]), dot(stubble, material.facial_hair[0]), brows));
-        let bristle = textureSample(brow_stubble_normal_texture, emotions_mask0_sampler, in.uv).ag - vec2<f32>(0.5);
+        let hair = saturate(mix(dot(stubble, mat_facial_hair(1u)), dot(stubble, mat_facial_hair(0u)), brows));
+        let bristle = sample_brow_stubble_normal(in.uv).ag - vec2<f32>(0.5);
         raw += bristle * hair;
     }
     let normal = unpack_dx9_normal(vec4<f32>(0.0, raw.y, 0.0, raw.x));
     // Ch2 (ch2armtnt.psh.asm line 69, `nrm r1.xyz, v2`): the vertex's normal. Face2 (face2.psh.asm: `dp3 r2.w, v2, r5`)
     // takes it as it was interpolated.
     let lower = select(geometric, in.world_normal, face);
-    let cloth = material.variant.x > 8.5 && material.variant.x < 9.5;
-    let n = select(normalize(normal.z * geometric + normal.x * t + normal.y * b), lower, material.family.x > 0.5 || cloth);
+    let cloth = variant.x > 8.5 && variant.x < 9.5;
+    let family = mat_family();
+    let n = select(normalize(normal.z * geometric + normal.x * t + normal.y * b), lower, family.x > 0.5 || cloth);
 
-    let mask = textureSample(specular_texture, specular_sampler, in.uv);
+    let mask = sample_specular(in.uv);
     let exponent = dao_calmed_exponent(mask.a * 255.0 + 1.0, n);
 
     var diffuse_authored = vec3<f32>(0.0);
@@ -673,7 +892,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var specular_linear = vec3<f32>(0.0);
     let light_slice = character_light_slice();
     for (var i = 0u; i < light_slice.y; i++) {
-        let light = character_lights[light_slice.x + i];
+        let light = load_character_light(light_slice.x + i);
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, light.pos_reach.w);
@@ -688,17 +907,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
     // A mesh with no dynamic light has both registers zeroed (LightState::Fill, 0x0046B504-0x0046B53E): no reach.
-    if (material.dynamic_light[0].w > 0.0) {
-        let to_light = material.dynamic_light[0].xyz - p;
+    let dyn0 = mat_dynamic_light(0u);
+    if (dyn0.w > 0.0) {
+        let to_light = dyn0.xyz - p;
         let d = max(length(to_light), 0.001);
-        let fall = lamp_falloff(to_light, material.dynamic_light[0].w);
-        let lit = blinn_phong_light(n, v, to_light / d, linear_to_authored_signed(material.dynamic_light[1].rgb), exponent);
+        let fall = lamp_falloff(to_light, dyn0.w);
+        let lit = blinn_phong_light(n, v, to_light / d, linear_to_authored_signed(mat_dynamic_light(1u).rgb), exponent);
         diffuse_authored += fall * lit.diffuse;
         specular_authored += fall * lit.specular;
     }
-    if (material.sun_direction.w > 0.0) {
-        let l = -material.sun_direction.xyz;
-        let lit = blinn_phong_light(n, v, l, linear_to_authored_signed(material.sun_color.rgb), exponent);
+    let sun_dir = mat_sun_direction();
+    if (sun_dir.w > 0.0) {
+        let l = -sun_dir.xyz;
+        let lit = blinn_phong_light(n, v, l, linear_to_authored_signed(mat_sun_color().rgb), exponent);
         var sun_sh = 1.0;
         if (dot(n, l) > 0.0) {
             sun_sh = character_sun_shadow(p, geometric, sun_shadow_to_light());
@@ -714,22 +935,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let probe = probe_authored(g);
     let char_relief_raw = dao_relief_factor(n, geometric, vec3<f32>(0.0), false);
     let char_relief = select(char_relief_raw, mix(1.0, char_relief_raw, 0.5), face);
-    let raise = rim(edge, material.falloff.x) * material.falloff.y * material.misc.w;
-    let ambient_authored = probe * (1.0 + raise) * authored_relief(char_relief) + linear_to_authored_signed(material.ambient.rgb);
-    let falloff = rim(edge, material.falloff.z) * material.falloff.w;
+    let fo = mat_falloff();
+    let raise = rim(edge, fo.x) * fo.y * misc.w;
+    let ambient_authored = probe * (1.0 + raise) * authored_relief(char_relief) + linear_to_authored_signed(mat_ambient().rgb);
+    let falloff = rim(edge, fo.z) * fo.w;
 
-    let decal = textureSample(decal_texture, decal_sampler, in.uv);
+    let decal = sample_decal(in.uv);
     // A baked colour (a face's, a hair card's) cut out where its alpha is under a half.
-    if (material.variant.y > 0.5 && decal.a < 0.5) {
+    if (variant.y > 0.5 && decal.a < 0.5) {
         discard;
     }
     var colour_of = iec_to_working_linear(decal.rgb);
     var highlight_of = iec_to_working_linear(mask.rgb);
-    if (material.variant.x < 0.5) {
+    if (variant.x < 0.5) {
         // Ch1ArmTnt: composite authored sRGB albedo & tint colours (including .tnt values > 1.0 scaled by w^2),
         // then decode the resulting albedo and highlight once into linear HDR space for lighting.
-        let tm = material.tint_mask;
-        let tint = textureSample(tint_texture, tint_sampler, in.uv);
+        let tm = mat_tint_mask();
+        let tint = sample_tint(in.uv);
         let decal_srgb = iec_linear_to_srgb(decal.rgb);
         let mask_srgb = iec_linear_to_srgb(mask.rgb);
         let w = tint * tm[0];                                   // r6
@@ -746,12 +968,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             mix(mask_srgb, tinted_highlight, s.r + s.g + s.b),
             vec3<f32>(0.0),
         ));
-    } else if (material.variant.x > 9.5) {
+    } else if (variant.x > 9.5) {
         // Ch1MulTnt.psh (variant 10; ch1multnt.psh from the install, read against ch1notnt.psh and ch1.psh): the skin and
         // the three tinted colours of Ch1ArmTnt, but multiplied on the texture, decal x skin x ((tinted - 1) x (w.r + w.g
         // + w.b) + 1), and Ch1's highlight over all four channels.
-        let tm = material.tint_mask;
-        let tint = textureSample(tint_texture, tint_sampler, in.uv);
+        let tm = mat_tint_mask();
+        let tint = sample_tint(in.uv);
         let decal_srgb = iec_linear_to_srgb(decal.rgb);
         let mask_srgb = iec_linear_to_srgb(mask.rgb);
         let w = tint * tm[0];
@@ -767,12 +989,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             mix(mask_srgb, tinted_highlight, s.r + s.g + s.b + s.a),
             vec3<f32>(0.0),
         ));
-    } else if (material.variant.x > 4.5) {
+    } else if (variant.x > 4.5) {
         // Ch1 (LerpedTint, and Cloth1.psh's, the same lines; ch1.psh.asm lines 219-232): the mask's alpha is a fourth tint like the others (C8, C9),
         // its colour put in the texture's place by the four channels' sum rather than multiplying it as
         // Ch1ArmTnt's skin does: the helmets' and weapons' metal (DAOLib dev/CHARACTERS.md, "Skin on a body part").
-        let tm = material.tint_mask;
-        let tint = textureSample(tint_texture, tint_sampler, in.uv);
+        let tm = mat_tint_mask();
+        let tint = sample_tint(in.uv);
         let decal_srgb = iec_linear_to_srgb(decal.rgb);
         let mask_srgb = iec_linear_to_srgb(mask.rgb);
         let w = tint * tm[0];                                   // r6
@@ -781,11 +1003,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let s = tint * tm[1];                                   // r5
         let tinted_highlight = tm[3].rgb * s.r + tm[5].rgb * s.g + tm[7].rgb * s.b + tm[9].rgb * s.a;
         var highlight_srgb = mix(mask_srgb, tinted_highlight, s.r + s.g + s.b + s.a);
-        if (cloth || material.variant.w > 0.5) {
+        if (cloth || variant.w > 0.5) {
             // Cloth1.psh and Weapon1.psh (variant.w, whose other users, the ch1em shaders, bind Default_Black with alpha
             // 1, which changes nothing): the heraldry map (s6) at the UV times (1, 2) under the colour, its alpha scaling
             // the highlight (weapon1.psh.asm, `mul r1.xy, c31.zxzw, v1`: c31 is 2, -1, 1, 255).
-            let heraldry = textureSample(noise_texture, noise_sampler, in.uv * vec2<f32>(1.0, 2.0));
+            let heraldry = sample_noise(in.uv * vec2<f32>(1.0, 2.0));
             colour_srgb = mix(iec_linear_to_srgb(heraldry.rgb), colour_srgb, heraldry.a);
             highlight_srgb = highlight_srgb * heraldry.a;
         }
@@ -800,7 +1022,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let v_game = game_axes(v);
     let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
     let lod = (1.0 - exponent / 255.0) * 9.0;
-    let reflection_authored = iec_linear_to_srgb(textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb) * material.misc.y;
+    let reflection_authored = iec_linear_to_srgb(sample_reflection_level(r_game, lod).rgb) * misc.y;
     let total_specular = max(srgb_to_linear_extended(specular_authored * 3.0 + reflection_authored) + specular_linear * 1.5, vec3<f32>(0.0));
     let irradiance = max(srgb_to_linear_extended(ambient_authored + diffuse_authored) + diffuse_linear, vec3<f32>(0.0));
     var colour = irradiance * colour_of + total_specular * highlight_of * falloff;
@@ -809,11 +1031,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // The roughness (lines 154-163): each emotion mask's channel and the tint mask's red (the lips) give their
         // region's g_vSpecularExponents, and what none covers the last: sat(e0 . m0 + e1 . m1 + red e2.x +
         // (1 - sat(red + m0 . 1 + m1 . 1)) e2.y).
-        let red = textureSample(tint_texture, tint_sampler, in.uv).r;
-        let se = material.specular_exponents;
+        let red = sample_tint(in.uv).r;
+        let se = mat_specular_exponents();
         let rest = 1.0 - saturate(red + dot(mask0, vec4<f32>(1.0)) + dot(mask1, vec4<f32>(1.0)));
         let roughness = saturate(dot(mask0, se[0]) + dot(mask1, se[1]) + red * se[2].x + rest * se[2].y);
-        let f = face_lit(p, n, geometric, v, to_eye, decal.a * material.face.y, roughness);
+        let f = face_lit(p, n, geometric, v, to_eye, decal.a * mat_face().y, roughness);
         let face_irradiance = max(srgb_to_linear_extended(ambient_authored + f.diffuse_authored) + f.diffuse_linear, vec3<f32>(0.0));
         let face_specular = max(srgb_to_linear_extended(f.specular_authored) + f.specular_linear, vec3<f32>(0.0));
         colour = face_irradiance * colour_of + face_specular;
@@ -821,24 +1043,24 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // The `em` variants and Weapon1 (variant.w 1): smpEmissiveMask's rgb added as light to the diffuse term, before the
     // highlights (ch1emnotnt, weapon1.psh.asm: `mad r3, r3, r7, r5` = D * albedo + emissive).
-    if (material.variant.w > 0.5) {
-        colour += iec_to_working_linear(textureSample(emissive_texture, emissive_sampler, in.uv).rgb);
+    if (variant.w > 0.5) {
+        colour += iec_to_working_linear(sample_emissive(in.uv).rgb);
     }
 
     // Gore (see the head): the lit colour times the blood's factor, before the remote material.
-    colour *= gore_factor(in, face, material.family.z > 0.5);
+    colour *= gore_factor(in, face, family.z > 0.5);
 
     // The remote material (Ch1.psh's block under g_bShaderControlBooleans[4], lib-agent-2's ghost-remote note from
     // ch1.asm lines 245-262), the rim for an inversion of 0.
     colour = remote(colour, n, v, in.uv);
 
-    colour = tint_divide(colour, material.tint);
-    colour = apply_scene_fog(colour, to_eye, scene_fog[material.fog_scene.x]);
+    colour = tint_divide(colour, mat_tint());
+    colour = apply_scene_fog(colour, to_eye, load_scene_fog(mat_fog_scene().x));
     // Ch1Alph's alpha: the decal's times the opacity; the state (Character_alpha.sta) blends it and tests it, GREATEREQUAL 8.
-    if (material.variant.z > 0.5) {
-        let alpha = decal.a * material.misc.x;
-        if (alpha_test_discard(alpha, material.alpha_test)) { discard; }
+    if (variant.z > 0.5) {
+        let alpha = decal.a * misc.x;
+        if (alpha_test_discard(alpha, mat_alpha_test())) { discard; }
         return vec4<f32>(colour, saturate(alpha));
     }
-    return vec4<f32>(colour, saturate(material.misc.x));
+    return vec4<f32>(colour, saturate(misc.x));
 }

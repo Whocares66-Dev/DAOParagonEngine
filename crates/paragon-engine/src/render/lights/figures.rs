@@ -361,6 +361,54 @@ pub(super) fn light_figures(
     Arc::clone(&scratch)
 }
 
+pub(super) struct ComputedFigureLight {
+    state: FigureLit,
+    needs_state: bool,
+    sun_colour: Vec4,
+    sun_direction: Vec4,
+    probe: Option<usize>,
+    points: Vec<CharacterLightData>,
+    static_count: u32,
+}
+
+fn compute_figure_light(
+    scene: &SceneLights,
+    figure: &FigureBody,
+    mut state: FigureLit,
+    needs_state: bool,
+    dt: f32,
+    sun_authored: Vec4,
+    sun_direction: Vec4,
+    root: &GlobalTransform,
+    points: &mut Vec<CharacterLightData>,
+) -> (FigureLit, bool, Vec4, Vec4, Option<usize>, u32) {
+    let body = &figure.body;
+    let subset = scene.figure_subset(figure.subset);
+    state.update(scene, body, subset, dt);
+    let (sun_colour, sun_direction) = match scene.low_detail_figure_sun(body, subset) {
+        Some(fallback) => (
+            light_colour(Vec4::from_array(fallback.colour), 1.0),
+            crate::coords::to_bevy(fallback.direction.glam())
+                .normalize_or_zero()
+                .extend(1.0),
+        ),
+        None => (light_colour(sun_authored, state.sun_share), sun_direction),
+    };
+    let probe = state.probe.and_then(|id| scene.probe_index(id));
+    points.clear();
+    let mut static_count = 0;
+    points.extend(scene.figure_points_ranked(body, subset).filter_map(|(_, light, role)| {
+        let point = light.point()?;
+        static_count += u32::from(point.is_static);
+        let factor = point.flicker * point.intensity;
+        Some(CharacterLightData {
+            pos_reach: root.transform_point(light.place.glam()).extend(point.radius),
+            color: figure_light_colour(Vec4::from_array(light.colour()).truncate(), factor, role),
+        })
+    }));
+    (state, needs_state, sun_colour, sun_direction, probe, static_count)
+}
+
 /// Choose once for each visible light state, from the owner's sphere or the mesh's own bounds.
 /// Bind the selected lamps, sun and probe to the draws that use that state.
 pub(super) fn fill_figures(
@@ -379,12 +427,16 @@ pub(super) fn fill_figures(
     mut materials: ResMut<Assets<DaoCharacter>>,
     mut statics: ResMut<Assets<DaoStatic>>,
     mut instances: ResMut<StaticInstances>,
-    mut points: Local<Vec<CharacterLightData>>,
+    mut computed: Local<Vec<ComputedFigureLight>>,
 ) -> Vec<SceneLight> {
+    const PARALLEL_MIN_BODIES: usize = 8;
     let mut moving_lights = Vec::new();
     let (Some(lights), Ok(root)) = (lights, roots.single()) else {
         return moving_lights;
     };
+    if visible.bodies.is_empty() {
+        return moving_lights;
+    }
     let scene = &lights.scene;
     let dt = time.delta_secs();
     let sun = scene.manager.sun();
@@ -392,47 +444,103 @@ pub(super) fn fill_figures(
         .normalize_or_zero()
         .extend(1.0);
     let sun_authored = Vec4::from_array(sun.figure_colour);
-    for figure in &visible.bodies {
-        let body = &figure.body;
-        let lit = states.get_mut(figure.object).ok();
-        let subset = scene.figure_subset(figure.subset);
-        let mut new_state = FigureLit::default();
-        let needs_state = lit.is_none();
-        let state = lit.map_or(&mut new_state, Mut::into_inner);
-        state.update(scene, body, subset, dt);
-        let (sun_colour, sun_direction) = match scene.low_detail_figure_sun(body, subset) {
-            Some(fallback) => (
-                light_colour(Vec4::from_array(fallback.colour), 1.0),
-                crate::coords::to_bevy(fallback.direction.glam())
-                    .normalize_or_zero()
-                    .extend(1.0),
-            ),
-            None => (light_colour(sun_authored, state.sun_share), sun_direction),
-        };
-        let probe = state.probe.and_then(|id| scene.probe_index(id));
-        let irradiance = probe
+
+    // Prepare reusable per-body output slots carrying each body's starting `FigureLit` state.
+    if computed.len() < visible.bodies.len() {
+        computed.resize_with(visible.bodies.len(), || ComputedFigureLight {
+            state: FigureLit::default(),
+            needs_state: false,
+            sun_colour: Vec4::ZERO,
+            sun_direction: Vec4::ZERO,
+            probe: None,
+            points: Vec::new(),
+            static_count: 0,
+        });
+    }
+    let slots = &mut computed[..visible.bodies.len()];
+    for (figure, slot) in visible.bodies.iter().zip(slots.iter_mut()) {
+        if let Ok(&existing) = states.get(figure.object) {
+            slot.state = existing;
+            slot.needs_state = false;
+        } else {
+            slot.state = FigureLit::default();
+            slot.needs_state = true;
+        }
+    }
+
+    // Parallelise per-figure spatial light selection across ComputeTaskPool when enough figures are visible.
+    if let Some(pool) = bevy::tasks::ComputeTaskPool::try_get()
+        && visible.bodies.len() >= PARALLEL_MIN_BODIES
+    {
+        let threads = pool.thread_num().max(1);
+        let chunk_size = visible.bodies.len().div_ceil(threads).max(4);
+        pool.scope(|scope| {
+            for (body_chunk, slot_chunk) in visible.bodies.chunks(chunk_size).zip(slots.chunks_mut(chunk_size)) {
+                scope.spawn(async move {
+                    for (figure, slot) in body_chunk.iter().zip(slot_chunk.iter_mut()) {
+                        let initial = std::mem::take(&mut slot.state);
+                        let (state, needs_state, sun_colour, sun_dir, probe, static_count) = compute_figure_light(
+                            scene,
+                            figure,
+                            initial,
+                            slot.needs_state,
+                            dt,
+                            sun_authored,
+                            sun_direction,
+                            root,
+                            &mut slot.points,
+                        );
+                        slot.state = state;
+                        slot.needs_state = needs_state;
+                        slot.sun_colour = sun_colour;
+                        slot.sun_direction = sun_dir;
+                        slot.probe = probe;
+                        slot.static_count = static_count;
+                    }
+                });
+            }
+        });
+    } else {
+        for (figure, slot) in visible.bodies.iter().zip(slots.iter_mut()) {
+            let initial = std::mem::take(&mut slot.state);
+            let (state, needs_state, sun_colour, sun_dir, probe, static_count) = compute_figure_light(
+                scene,
+                figure,
+                initial,
+                slot.needs_state,
+                dt,
+                sun_authored,
+                sun_direction,
+                root,
+                &mut slot.points,
+            );
+            slot.state = state;
+            slot.needs_state = needs_state;
+            slot.sun_colour = sun_colour;
+            slot.sun_direction = sun_dir;
+            slot.probe = probe;
+            slot.static_count = static_count;
+        }
+    }
+
+    for (figure, slot) in visible.bodies.iter().zip(slots.iter()) {
+        if slot.needs_state {
+            commands.entity(figure.object).insert(slot.state);
+        } else if let Ok(mut existing) = states.get_mut(figure.object) {
+            *existing = slot.state;
+        }
+        let irradiance = slot
+            .probe
             .and_then(|i| lights.probes.get(i))
             .map_or(&NO_IRRADIANCE, |p| &p.irradiance);
         let (rows, _) = irradiance.as_chunks::<4>();
         let irradiance = std::array::from_fn(|i| Vec4::from_array(rows[i]));
-        let cube = probe
+        let cube = slot
+            .probe
             .and_then(|i| lights.probe_cubes.get(i))
             .unwrap_or(&lights.black_cube);
-        if needs_state {
-            commands.entity(figure.object).insert(new_state);
-        }
-
-        points.clear();
-        let mut static_count = 0;
-        points.extend(scene.figure_points_ranked(body, subset).filter_map(|(_, light, role)| {
-            let point = light.point()?;
-            static_count += u32::from(point.is_static);
-            let factor = point.flicker * point.intensity;
-            Some(CharacterLightData {
-                pos_reach: root.transform_point(light.place.glam()).extend(point.radius),
-                color: figure_light_colour(Vec4::from_array(light.colour()).truncate(), factor, role),
-            })
-        }));
+        let points = &slot.points;
+        let static_count = slot.static_count;
         let mut static_slice = None;
         for part in &visible.meshes[figure.meshes.clone()] {
             let Ok((path, character_draw, static_draw)) = meshes.get(part.mesh) else {
@@ -445,9 +553,9 @@ pub(super) fn fill_figures(
                             &mut materials,
                             character_lights.as_deref_mut(),
                             handle,
-                            &points,
-                            sun_colour,
-                            sun_direction,
+                            points,
+                            slot.sun_colour,
+                            slot.sun_direction,
                             &irradiance,
                             cube,
                         );
@@ -468,13 +576,13 @@ pub(super) fn fill_figures(
                     for handle in material_handles(handle, static_draw) {
                         if statics.get(handle).is_some_and(|material| {
                             material.reflection != *cube
-                                || material.params.sun_direction != sun_direction
-                                || material.params.sun_color != sun_colour
+                                || material.params.sun_direction != slot.sun_direction
+                                || material.params.sun_color != slot.sun_colour
                         }) && let Some(mut material) = statics.get_mut(handle)
                         {
                             material.reflection = cube.clone();
-                            material.params.sun_direction = sun_direction;
-                            material.params.sun_color = sun_colour;
+                            material.params.sun_direction = slot.sun_direction;
+                            material.params.sun_color = slot.sun_colour;
                         }
                     }
                 }
@@ -535,7 +643,7 @@ fn fill_figure(
             if points_changed {
                 params.set_character_lights(points);
                 if let Some(character_lights) = character_lights {
-                    character_lights.mark_dirty();
+                    character_lights.mark_material_dirty(handle.id());
                 }
             }
             params.dynamic_light = [Vec4::ZERO; 2];
@@ -548,12 +656,12 @@ fn fill_figure(
         }
     } else if points_changed {
         // Point lights are read from the shared `CHARACTER_LIGHTS` storage buffer rather than the
-        // material uniform block. Keep the material untracked on flicker updates so Bevy does not
-        // rebuild its bind group unless `sync_character_lights` changes `light_slice`.
-        if let Some(material) = materials.get_mut_untracked(handle) {
+        // material uniform block. Bypass `ResMut<Assets<DaoCharacter>>` change detection as well as
+        // `AssetEvent<DaoCharacter>` so flicker updates stay on the incremental `dirty_materials` path.
+        if let Some(material) = materials.bypass_change_detection().get_mut_untracked(handle) {
             material.params.set_character_lights(points);
             if let Some(character_lights) = character_lights {
-                character_lights.mark_dirty();
+                character_lights.mark_material_dirty(handle.id());
             }
         }
     }
