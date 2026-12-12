@@ -103,22 +103,23 @@ strip = "debuginfo"
 # Re-apply on a new branch when Bevy's winit moves.
 [patch.crates-io]
 winit = { git = "https://github.com/Whocares66-Dev/winit", rev = "c336f7401493d95d3a15261a380d898d7d5f4d3b" }
-# bevy 0.20.0 fork (branch dao-paragon): bindless fixes (#26429, #26960, #26961) and
-# GPU preprocessing / clustering perf backports (#26418, #26580, #26588, #26634).
+# bevy 0.20.0 fork (branch dao-paragon): bindless fixes (#26429, #26960, #26961),
+# GPU preprocessing / clustering perf backports (#26418, #26580, #26588, #26634), and
+# empty par_iter + hidden/unchanged skinned-mesh bounds/skin extraction fixes.
 # All directly depended bevy_* crates are patched to the same rev to avoid duplicate copies.
-bevy = { git = "https://github.com/Whocares66-Dev/bevy", rev = "b9b4ed345d05b5faa67a2e2742f04c9175ab63a2" }
-bevy_app = { git = "https://github.com/Whocares66-Dev/bevy", rev = "b9b4ed345d05b5faa67a2e2742f04c9175ab63a2" }
-bevy_asset = { git = "https://github.com/Whocares66-Dev/bevy", rev = "b9b4ed345d05b5faa67a2e2742f04c9175ab63a2" }
-bevy_camera = { git = "https://github.com/Whocares66-Dev/bevy", rev = "b9b4ed345d05b5faa67a2e2742f04c9175ab63a2" }
-bevy_color = { git = "https://github.com/Whocares66-Dev/bevy", rev = "b9b4ed345d05b5faa67a2e2742f04c9175ab63a2" }
-bevy_ecs = { git = "https://github.com/Whocares66-Dev/bevy", rev = "b9b4ed345d05b5faa67a2e2742f04c9175ab63a2" }
-bevy_image = { git = "https://github.com/Whocares66-Dev/bevy", rev = "b9b4ed345d05b5faa67a2e2742f04c9175ab63a2" }
-bevy_input = { git = "https://github.com/Whocares66-Dev/bevy", rev = "b9b4ed345d05b5faa67a2e2742f04c9175ab63a2" }
-bevy_log = { git = "https://github.com/Whocares66-Dev/bevy", rev = "b9b4ed345d05b5faa67a2e2742f04c9175ab63a2" }
-bevy_pbr = { git = "https://github.com/Whocares66-Dev/bevy", rev = "b9b4ed345d05b5faa67a2e2742f04c9175ab63a2" }
-bevy_render = { git = "https://github.com/Whocares66-Dev/bevy", rev = "b9b4ed345d05b5faa67a2e2742f04c9175ab63a2" }
-bevy_state = { git = "https://github.com/Whocares66-Dev/bevy", rev = "b9b4ed345d05b5faa67a2e2742f04c9175ab63a2" }
-bevy_text = { git = "https://github.com/Whocares66-Dev/bevy", rev = "b9b4ed345d05b5faa67a2e2742f04c9175ab63a2" }
-bevy_time = { git = "https://github.com/Whocares66-Dev/bevy", rev = "b9b4ed345d05b5faa67a2e2742f04c9175ab63a2" }
-bevy_ui = { git = "https://github.com/Whocares66-Dev/bevy", rev = "b9b4ed345d05b5faa67a2e2742f04c9175ab63a2" }
-bevy_window = { git = "https://github.com/Whocares66-Dev/bevy", rev = "b9b4ed345d05b5faa67a2e2742f04c9175ab63a2" }
+bevy = { git = "https://github.com/Whocares66-Dev/bevy", rev = "fb4ea118544e6680ef238f031933209edad84d08" }
+bevy_app = { git = "https://github.com/Whocares66-Dev/bevy", rev = "fb4ea118544e6680ef238f031933209edad84d08" }
+bevy_asset = { git = "https://github.com/Whocares66-Dev/bevy", rev = "fb4ea118544e6680ef238f031933209edad84d08" }
+bevy_camera = { git = "https://github.com/Whocares66-Dev/bevy", rev = "fb4ea118544e6680ef238f031933209edad84d08" }
+bevy_color = { git = "https://github.com/Whocares66-Dev/bevy", rev = "fb4ea118544e6680ef238f031933209edad84d08" }
+bevy_ecs = { git = "https://github.com/Whocares66-Dev/bevy", rev = "fb4ea118544e6680ef238f031933209edad84d08" }
+bevy_image = { git = "https://github.com/Whocares66-Dev/bevy", rev = "fb4ea118544e6680ef238f031933209edad84d08" }
+bevy_input = { git = "https://github.com/Whocares66-Dev/bevy", rev = "fb4ea118544e6680ef238f031933209edad84d08" }
+bevy_log = { git = "https://github.com/Whocares66-Dev/bevy", rev = "fb4ea118544e6680ef238f031933209edad84d08" }
+bevy_pbr = { git = "https://github.com/Whocares66-Dev/bevy", rev = "fb4ea118544e6680ef238f031933209edad84d08" }
+bevy_render = { git = "https://github.com/Whocares66-Dev/bevy", rev = "fb4ea118544e6680ef238f031933209edad84d08" }
+bevy_state = { git = "https://github.com/Whocares66-Dev/bevy", rev = "fb4ea118544e6680ef238f031933209edad84d08" }
+bevy_text = { git = "https://github.com/Whocares66-Dev/bevy", rev = "fb4ea118544e6680ef238f031933209edad84d08" }
+bevy_time = { git = "https://github.com/Whocares66-Dev/bevy", rev = "fb4ea118544e6680ef238f031933209edad84d08" }
+bevy_ui = { git = "https://github.com/Whocares66-Dev/bevy", rev = "fb4ea118544e6680ef238f031933209edad84d08" }
+bevy_window = { git = "https://github.com/Whocares66-Dev/bevy", rev = "fb4ea118544e6680ef238f031933209edad84d08" }

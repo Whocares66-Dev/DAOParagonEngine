@@ -41,7 +41,8 @@ fn compute_needed_nodes(
         needed[i] = if assembly.lower_lod {
             node.mesh.is_some() || node.kind == "nclt" || node.bone.is_some()
         } else if skeleton {
-            !(node.kind == "crst" && !has_hook)
+            let k = super::node_key(&node.name, &mut key);
+            !(node.kind == "crst" && !has_hook) && !matches!(k, "eye_leftlookat" | "eye_rightlookat" | "eyelookbackat")
         } else {
             let k = super::node_key(&node.name, &mut key);
             node.mesh.is_some()
@@ -153,7 +154,12 @@ pub(super) fn spawn_nodes(
         } else {
             Visibility::default()
         };
-        let animated = skeleton.then_some(animated_by).flatten().map(|player| {
+        // Only attach animation target components to nodes that DAO clips can actually drive
+        // (bones and structural rig nodes — never `crst` crust hooks, mesh nodes, `nclt` cloth,
+        // or static `GOB`/`GOD`/`eyeLookAtBase` wrappers).
+        let animatable =
+            skeleton && node.mesh.is_none() && node.kind == "node" && !matches!(key, "gob" | "god" | "eyelookatbase");
+        let animated = animatable.then_some(animated_by).flatten().map(|player| {
             (
                 crate::creature::anim::target_of(key),
                 bevy::animation::AnimatedBy(player),
@@ -495,12 +501,13 @@ mod tests {
             structural_node("Head", Some(0), [0.0, 0.0, 1.6], Some(0)),
             mesh_node("BodyM1", Some(0)),
         ];
+        let player = world.spawn_empty().id();
         let skel_spawned = {
             let mut commands = world.commands();
             let spawned = spawn_nodes(
                 &mut commands,
                 body_root,
-                None,
+                Some(player),
                 &mut assembly,
                 true,
                 &skeleton_nodes,
@@ -511,6 +518,21 @@ mod tests {
         };
         let count_after_skeleton = world.query::<&Name>().iter(&world).count();
         assert_eq!(count_after_skeleton, 3);
+        assert!(
+            world
+                .get::<bevy::animation::AnimationTargetId>(skel_spawned[0].0)
+                .is_none()
+        );
+        assert!(
+            world
+                .get::<bevy::animation::AnimationTargetId>(skel_spawned[1].0)
+                .is_some()
+        );
+        assert!(
+            world
+                .get::<bevy::animation::AnimationTargetId>(skel_spawned[2].0)
+                .is_none()
+        );
 
         // Merged non-head armor part containing dead crst hooks (effect = None) and eyeLookAt* helpers.
         let part_nodes = vec![
