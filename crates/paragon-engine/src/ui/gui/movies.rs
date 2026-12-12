@@ -101,6 +101,13 @@ impl MovieCache {
             {
                 swf = patched;
             }
+            // Strip the dead online "Logged Out" widget from every screen (startmenu2, mainmenu/Esc, optionsmenu,
+            // chargen, prccontentmanager, guicommunityfeatures): no BioWare online servers exist.
+            for instance in ["LoginWidgetContainer_mc", "LoginWidget_mc"] {
+                if let Some(patched) = paragon_gui::patch::remove_timeline_instance(&swf, instance) {
+                    swf = patched;
+                }
+            }
             info!(
                 "gui: {file}: {} tags, {}/{} pictures from the atlases, {} missing",
                 report.tags,
@@ -1102,6 +1109,34 @@ mod tests {
             paragon_gui::patch::remove_timeline_instance(&swf, "blackbackground_mc").is_some(),
             "screen-scaled blackbackground_mc must remain intact"
         );
+    }
+
+    /// Every screen that shipped BioWare's online "Logged Out" login bar (`startmenu2`, `mainmenu`, `optionsmenu`,
+    /// `chargen`, `prccontentmanager`, `guicommunityfeatures`) has it stripped at conversion time.
+    #[test]
+    fn converted_movies_strip_dead_login_widgets() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let cache = MovieCache::default();
+        for file in [
+            "startmenu2.gfx",
+            "mainmenu.gfx",
+            "optionsmenu.gfx",
+            "chargen.gfx",
+            "prccontentmanager.gfx",
+            "guicommunityfeatures.gfx",
+        ] {
+            let swf = cache
+                .converted(&install, file)
+                .unwrap_or_else(|e| panic!("{file}: {e}"));
+            for instance in ["LoginWidgetContainer_mc", "LoginWidget_mc"] {
+                assert!(
+                    paragon_gui::patch::remove_timeline_instance(&swf, instance).is_none(),
+                    "{instance} must be stripped from converted {file}"
+                );
+            }
+        }
     }
 
     fn test_movie(name: &str, started: bool) -> Movie {

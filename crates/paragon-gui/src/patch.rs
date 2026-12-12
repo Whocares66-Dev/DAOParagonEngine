@@ -66,10 +66,11 @@ pub fn unpack(file: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// A value pushed onto the ActionScript 2 stack.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Text(String),
     Integer(i32),
+    Float(f32),
     Register(u8),
     Null,
 }
@@ -149,6 +150,10 @@ pub fn push(values: &[Value]) -> Vec<u8> {
             }
             Value::Integer(n) => {
                 body.push(7);
+                body.extend_from_slice(&n.to_le_bytes());
+            }
+            Value::Float(n) => {
+                body.push(1);
                 body.extend_from_slice(&n.to_le_bytes());
             }
             Value::Register(r) => {
@@ -577,45 +582,6 @@ pub fn move_on_timeline(movie: &[u8], character: u16, x: i32, y: i32) -> Option<
         }
         let placed = read_placed(&mut reader, tag);
         if !reader.good || placed.character != Some(character) {
-            reader.good = true;
-            continue;
-        }
-        let (fx, fy) = placed.place?;
-        let twips_x = x * 20;
-        let twips_y = y * 20;
-        if bits_for(twips_x).max(bits_for(twips_y)) > fx.count {
-            return None;
-        }
-        let mut out = movie.to_vec();
-        write_field(&mut out, fx, twips_x);
-        write_field(&mut out, fy, twips_y);
-        return Some(out);
-    }
-    None
-}
-
-/// Moves the `PlaceObject2` at `depth` on the first frame of `sprite` in place to `(x, y)` pixels.
-pub fn move_in_sprite(movie: &[u8], sprite: u16, depth: u16, x: i32, y: i32) -> Option<Vec<u8>> {
-    let mut reader = Reader::new(movie);
-    let first = first_tag(&mut reader)?;
-    let clip = sprite_tag(&mut reader, first, sprite)?;
-    let end = clip.body + clip.length;
-    let mut at = clip.body + 4;
-    while at < end {
-        let tag = read_tag(&mut reader, at);
-        if !reader.good
-            || tag.length > end.saturating_sub(tag.body)
-            || tag.code == TAG_END
-            || tag.code == TAG_SHOW_FRAME
-        {
-            break;
-        }
-        at = tag.body + tag.length;
-        if tag.code != TAG_PLACE_OBJECT2 || tag.length < 3 {
-            continue;
-        }
-        let placed = read_placed(&mut reader, tag);
-        if !reader.good || placed.depth != depth {
             reader.good = true;
             continue;
         }
