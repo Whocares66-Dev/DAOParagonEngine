@@ -10,7 +10,7 @@
 #   ./tools/bake_speedtree.sh [game-dir]
 #
 # Defaults:
-#   game-dir  ${PARAGON_GAME:-$HOME/game/dao}
+#   game-dir  ${PARAGON_GAME:-$HOME/Games/Dragon Age Origins}
 
 set -euo pipefail
 
@@ -21,7 +21,7 @@ Usage: ./tools/bake_speedtree.sh [game-dir]
 Pre-bakes SpeedTree meshes (.ptree) and wind tables (.pwnd) into
 <game-dir>/paragon/speedtree using the game's bin_ship/speedtreert.dll.
 
-Defaults to ${PARAGON_GAME:-$HOME/game/dao}.
+Defaults to ${PARAGON_GAME:-$HOME/Games/Dragon Age Origins}.
 
 Environment overrides:
   PARAGON_GAME      Path to the Dragon Age: Origins install
@@ -32,7 +32,7 @@ EOF
 fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GAME_DIR="${1:-${PARAGON_GAME:-$HOME/game/dao}}"
+GAME_DIR="${1:-${PARAGON_GAME:-$HOME/Games/Dragon Age Origins}}"
 
 if [[ ! -d "$GAME_DIR" ]]; then
     echo "error: game install directory not found: $GAME_DIR" >&2

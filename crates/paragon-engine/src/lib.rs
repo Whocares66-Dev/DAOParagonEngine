@@ -50,7 +50,7 @@ const GOG_INSTALL: &str = r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age O
 pub(crate) fn default_game_install() -> PathBuf {
     #[cfg(not(windows))]
     if let Some(home) = std::env::var_os("HOME") {
-        let mac_default = PathBuf::from(home).join("game").join("dao");
+        let mac_default = PathBuf::from(home).join("Games").join("Dragon Age Origins");
         if mac_default.exists() {
             return mac_default;
         }

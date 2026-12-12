@@ -126,7 +126,7 @@ pub fn auto_detect_install() -> Option<PathBuf> {
     let mut candidates = Vec::new();
     #[cfg(not(windows))]
     if let Some(home) = std::env::var_os("HOME") {
-        candidates.push(PathBuf::from(home).join("game").join("dao"));
+        candidates.push(PathBuf::from(home).join("Games").join("Dragon Age Origins"));
     }
     #[cfg(windows)]
     {

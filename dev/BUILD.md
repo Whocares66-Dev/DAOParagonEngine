@@ -41,11 +41,11 @@ Sign in to [gog.com](https://www.gog.com), open **Dragon Age: Origins - Ultimate
 Run [`tools/unpack_dao.sh`](../tools/unpack_dao.sh) pointing at the folder containing your downloaded `.exe` + `.bin` files:
 
 ```bash
-./tools/unpack_dao.sh ~/Downloads/dao-gog ~/game/dao
+./tools/unpack_dao.sh ~/Downloads/dao-gog
 ```
 
 This script:
-1. Unpacks the full GOG install into `~/game/dao` (Paragon's default auto-detected macOS install path; pass another destination or set `PARAGON_GAME` if you prefer a different location).
+1. Unpacks the full GOG install into `~/Games/Dragon Age Origins` (Paragon's default auto-detected macOS install path; pass a second argument or set `PARAGON_GAME` if you prefer a different location).
 2. Verifies `packages/core`, `bin_ship/DAOrigins.exe`, and `bin_ship/speedtreert.dll`.
 3. Initializes the classic Mac DAO user profile directories under `~/Documents/BioWare/Dragon Age/` and seeds default `DragonAge.ini`, `AddIns.xml`, and `offers.xml` (without overwriting any existing files).
 
@@ -54,10 +54,10 @@ This script:
 Dragon Age: Origins stores trees, bushes, and grass as SpeedTree 4.1 `.spt` files that require the game's 32-bit `bin_ship/speedtreert.dll` to expand into geometry and wind tables. Pre-bake them once into `<game>/paragon/speedtree`:
 
 ```bash
-./tools/bake_speedtree.sh ~/game/dao
+./tools/bake_speedtree.sh
 ```
 
-This compiles [`tools/spt_bake/spt_bake.cpp`](../tools/spt_bake/spt_bake.cpp) via `i686-w64-mingw32-g++`, bakes all `.spt` meshes (`.ptree`) and `.wnd` wind tables (`.pwnd`) in parallel using Wine, and caches the result permanently inside `~/game/dao/paragon/speedtree/`. Once baked, Wine is no longer needed to play.
+This compiles [`tools/spt_bake/spt_bake.cpp`](../tools/spt_bake/spt_bake.cpp) via `i686-w64-mingw32-g++`, bakes all `.spt` meshes (`.ptree`) and `.wnd` wind tables (`.pwnd`) in parallel using Wine, and caches the result permanently inside `~/Games/Dragon Age Origins/paragon/speedtree/`. Once baked, Wine is no longer needed to play.
 
 ### 5. Build Paragon (or Package `Paragon.app` / `.dmg`)
 
@@ -83,11 +83,11 @@ Launch via the graphical launcher or run the engine directly:
 # Launcher (lets you configure install path, graphics, resolution, and mods)
 ./target/release/paragon-launcher
 
-# Or launch the game directly (auto-detects ~/game/dao)
+# Or launch the game directly (auto-detects ~/Games/Dragon Age Origins)
 ./target/release/paragon
 
 # If you unpacked the game to a custom location:
-PARAGON_GAME=/path/to/dao ./target/release/paragon
+PARAGON_GAME="/path/to/Dragon Age Origins" ./target/release/paragon
 ```
 
 ---
@@ -98,8 +98,8 @@ Paragon follows the classic Mac Dragon Age: Origins user profile paths for confi
 
 | Purpose | Path |
 |---|---|
-| Game install (default) | `~/game/dao/` |
-| Baked SpeedTree cache | `~/game/dao/paragon/speedtree/` |
+| Game install (default) | `~/Games/Dragon Age Origins/` |
+| Baked SpeedTree cache | `~/Games/Dragon Age Origins/paragon/speedtree/` |
 | Game & Paragon configs (`DragonAge.ini`, `KeyBindings.ini`, `options.ini`, `paragon.ini`, `Profile.json`) | `~/Documents/BioWare/Dragon Age/Settings/` |
 | Mod overrides (loose `.erf`, `.gda`, `.ncs` files) | `~/Documents/BioWare/Dragon Age/packages/core/override/` |
 | Installed `.dazip` DLC / add-ons & manifest | `~/Documents/BioWare/Dragon Age/AddIns/` and `~/Documents/BioWare/Dragon Age/Settings/AddIns.xml` |

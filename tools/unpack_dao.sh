@@ -7,7 +7,7 @@
 #   ./tools/unpack_dao.sh <gog-installer-dir-or-exe> [dest-dir]
 #
 # Defaults:
-#   dest-dir  ${PARAGON_GAME:-$HOME/game/dao}
+#   dest-dir  ${PARAGON_GAME:-$HOME/Games/Dragon Age Origins}
 #   profile   ${PARAGON_DOCUMENTS:-$HOME/Documents/BioWare/Dragon Age}
 
 set -euo pipefail
@@ -17,8 +17,8 @@ usage() {
 Usage: ./tools/unpack_dao.sh <gog-installer-dir-or-exe> [dest-dir]
 
 Unpacks GOG Dragon Age: Origins - Ultimate Edition (.exe + .bin parts) using
-innoextract into [dest-dir] (default: ${PARAGON_GAME:-$HOME/game/dao}) and sets
-up ~/Documents/BioWare/Dragon Age/{Settings,Characters,AddIns,packages/core/override}.
+innoextract into [dest-dir] (default: ${PARAGON_GAME:-$HOME/Games/Dragon Age Origins})
+and sets up ~/Documents/BioWare/Dragon Age/{Settings,Characters,AddIns,packages/core/override}.
 
 Supports both GOG "Offline Backup Installers" (1.05 CompatCfg) and "(Classic)"
 multi-part downloads — place the .exe and all sibling .bin parts in one folder.
@@ -31,7 +31,7 @@ if [[ $# -lt 1 || $# -gt 2 || "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
 fi
 
 SRC="$1"
-DEST="${2:-${PARAGON_GAME:-$HOME/game/dao}}"
+DEST="${2:-${PARAGON_GAME:-$HOME/Games/Dragon Age Origins}}"
 PROFILE="${PARAGON_DOCUMENTS:-$HOME/Documents/BioWare/Dragon Age}"
 
 if ! command -v innoextract >/dev/null 2>&1; then
@@ -89,14 +89,22 @@ if [[ "$BIN_COUNT" -eq 0 ]]; then
 fi
 
 mkdir -p "$(dirname "$DEST")"
-STAGING="$(mktemp -d "${TMPDIR:-/tmp}/paragon-dao-unpack.XXXXXX")"
+# Keep staging on the same filesystem as $DEST so moving unpacked files is instant.
+STAGING="$(mktemp -d "$(dirname "$DEST")/.paragon-dao-unpack.XXXXXX")"
 cleanup() {
     rm -rf "$STAGING"
 }
 trap cleanup EXIT INT TERM
 
+# Inno Setup deduplicates identical files (e.g. >256 stub .tlk files across DLCs) into a single
+# chunk and innoextract opens all target files simultaneously. macOS defaults to `ulimit -n 256`,
+# which triggers EMFILE unless raised.
+if [[ "$(ulimit -n)" != "unlimited" ]] && [[ "$(ulimit -n)" -lt 4096 ]]; then
+    ulimit -n 10240 2>/dev/null || ulimit -n 4096 2>/dev/null || true
+fi
+
 echo "Extracting installer with innoextract (this unpacks ~25 GB and may take a few minutes)..."
-innoextract --gog --output-dir "$STAGING" "$EXE_PATH"
+innoextract --gog --silent --progress --output-dir "$STAGING" "$EXE_PATH"
 
 # GOG Inno Setup archives place game files under app/ (or directly at root for some builds).
 if [[ -d "$STAGING/app" ]]; then
@@ -111,9 +119,13 @@ if [[ ! -d "$GAME_SRC/__support" && -d "$STAGING/__support" ]]; then
 fi
 
 mkdir -p "$DEST"
-# Preserve any pre-existing baked SpeedTree cache in $DEST/paragon when re-unpacking.
+# Preserve any pre-existing baked SpeedTree cache in $DEST/paragon when re-unpacking,
+# and skip Inno Setup installer-only scratch folders (tmp, commonappdata).
 for item in "$GAME_SRC"/*; do
     name="$(basename "$item")"
+    case "$name" in
+        tmp|commonappdata) continue ;;
+    esac
     rm -rf "$DEST/$name"
     mv "$item" "$DEST/$name"
 done
