@@ -282,3 +282,26 @@ fn undrawn_walk_accumulates_short_steps_from_the_capsule_on_a_slope() {
     super::set_undrawn_position(&mut world, &Slope, c, Vec3::new(1.02, 0.0, 0.0), &mut capsule);
     assert_eq!(world.place(c).unwrap().position.z, 0.0);
 }
+
+#[test]
+fn undrawn_walk_without_physics_follows_terrain_but_respects_manual_placement() {
+    let mut world = World::default();
+    let c = lone(&mut world);
+    world
+        .script_state_mut(c)
+        .unwrap()
+        .locals
+        .ints
+        .insert(crate::gui::PHYSICS_DISABLED.into(), -1);
+    let mut capsule = None;
+    for x in [0.01, 4.0, 1.0] {
+        let z = world.place(c).unwrap().position.z;
+        super::set_undrawn_position(&mut world, &Slope, c, Vec3::new(x, 0.0, z), &mut capsule);
+        assert_eq!(world.place(c).unwrap().position.z, x / 2.0);
+        assert!(capsule.is_none());
+    }
+    world.place_mut(c).unwrap().placement.manual = true;
+    let staged = Vec3::new(3.0, 0.0, 5.0);
+    super::set_undrawn_position(&mut world, &Slope, c, staged, &mut capsule);
+    assert_eq!(world.place(c).unwrap().position, staged);
+}

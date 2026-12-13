@@ -58,6 +58,12 @@ pub(crate) fn set_undrawn_position(
         .map_or(place.position, |(_, feet)| feet);
     let position = if place.placement.manual || world.game_mode_controller().mode() == GameMode::Loading {
         to
+    } else if !has_controller(world, tables, object) {
+        // The path already supplies the horizontal step. Like walk_without_capsule on
+        // screen, ask for the floor at the destination from the previous height. The
+        // capsule snap below would leave these walkers at the old height indefinitely.
+        let at = Vec3::new(to.x, to.y, place.position.z);
+        Vec3::new(to.x, to.y, tables.ground_height(at).unwrap_or(to.z))
     } else if should_snap(place, feet, to, false) {
         snap_placement(world, tables, object, to)
     } else {
