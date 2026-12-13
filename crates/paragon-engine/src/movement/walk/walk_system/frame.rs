@@ -497,6 +497,30 @@ pub(in crate::movement::walk) fn walk(
             // clip holds the creature: a clip's root motion places it then, not the controller (core's
             // `Updated::places`).
             if !updated.places(held_now) {
+                // Reconcile a detached ground-snapped capsule once walking stops (unless held by
+                // root motion or manual placement) so a creature never freezes floating/sunk.
+                if !held_now
+                    && let Some((was, snapped)) = walker.capsule
+                    && (snapped.z - was.z).abs() > 1e-3
+                    && snapshot.at.translation.distance(was.glam()) <= 1e-2
+                    && !entry.object.is_some_and(|o| {
+                        objects
+                            .entity(o)
+                            .and_then(|e| writers.places.get(e).ok())
+                            .is_some_and(|p| p.placement.manual)
+                    })
+                {
+                    walker.capsule = None;
+                    leave(
+                        Some(objects),
+                        &mut writers.places,
+                        &mut writers.transforms,
+                        entry.entity,
+                        entry.object,
+                        Some(snapped.glam()),
+                        None,
+                    );
+                }
                 continue;
             }
             (updated, next, is_moving_now, removed_move_dir)

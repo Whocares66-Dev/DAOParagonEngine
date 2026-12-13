@@ -145,6 +145,66 @@ fn sdk_controller_stops_at_walls_and_slides_with_sdk_policy() {
 }
 
 #[test]
+fn sdk_controller_does_not_climb_low_nonwalkable_props_but_still_climbs_walkable_steps() {
+    // Low 0.32 m box marked STATIC_GEOMETRY | NONWALKABLE (0x0100_0020 = 16777248):
+    // must block/slide along the floor instead of stepping up onto it.
+    let mut nonwalkable_scene = level(
+        "",
+        concat!(
+            r#"<NxBoxShapeDesc dimensions="20 20 0.5"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 0 0 -0.5</localPose><NxGroupsMask bits0="33554464"/></NxShapeDesc></NxBoxShapeDesc>"#,
+            r#"<NxBoxShapeDesc dimensions="0.5 2 0.16"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 1.5 0 0.16</localPose><NxGroupsMask bits0="16777248"/></NxShapeDesc></NxBoxShapeDesc>"#,
+        ),
+        IDENTITY,
+    );
+    let mut centre = [0.0f32, 0.0, 0.85];
+    for _ in 0..10 {
+        let moved = nonwalkable_scene
+            .move_controller(
+                ControllerMove {
+                    centre,
+                    ..controller_move([0.2, 0.1, -9.81])
+                },
+                &[],
+            )
+            .unwrap();
+        centre = moved.centre;
+        assert!(
+            centre[2] < 0.87,
+            "controller climbed onto low NONWALKABLE prop: {moved:?}"
+        );
+    }
+    assert!(centre[1] > 0.5, "should still slide along the obstacle: {centre:?}");
+
+    // Same 0.32 m step marked STATIC_GEOMETRY | WALKABLE (0x0200_0020 = 33554464):
+    // must climb normally via stepOffset.
+    let mut walkable_scene = level(
+        "",
+        concat!(
+            r#"<NxBoxShapeDesc dimensions="20 20 0.5"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 0 0 -0.5</localPose><NxGroupsMask bits0="33554464"/></NxShapeDesc></NxBoxShapeDesc>"#,
+            r#"<NxBoxShapeDesc dimensions="0.5 2 0.16"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 1.5 0 0.16</localPose><NxGroupsMask bits0="33554464"/></NxShapeDesc></NxBoxShapeDesc>"#,
+        ),
+        IDENTITY,
+    );
+    let mut centre = [0.0f32, 0.0, 0.85];
+    for _ in 0..10 {
+        let moved = walkable_scene
+            .move_controller(
+                ControllerMove {
+                    centre,
+                    ..controller_move([0.2, 0.0, -9.81])
+                },
+                &[],
+            )
+            .unwrap();
+        centre = moved.centre;
+    }
+    assert!(
+        (centre[2] - 1.17).abs() < 0.03,
+        "controller should climb walkable 0.32 m step (expected centre.z ~1.17): {centre:?}"
+    );
+}
+
+#[test]
 fn sdk_controller_uses_other_controllers_and_releases_removed_ones() {
     let mut scene = controller_floor(false);
     let others = [[1.5, 0.0, 0.4, 0.9, 0.3]];

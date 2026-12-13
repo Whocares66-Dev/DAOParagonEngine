@@ -595,6 +595,46 @@ struct ControllerScene::Impl
         return actors.size() - 1;
     }
 
+    // DAO collision mask bits (paragon-formats/src/collision.rs).
+    static constexpr std::uint32_t kNonWalkable = 0x01000000U;
+    static constexpr std::uint32_t kWalkable = 0x02000000U;
+
+    struct HitReport : physx::PxUserControllerHitReport
+    {
+        bool nonWalkableSupport = false;
+        bool walkableSupport = false;
+        float nonWalkableNormalX = 0.0F;
+        float nonWalkableNormalY = 0.0F;
+
+        void Reset()
+        {
+            nonWalkableSupport = false;
+            walkableSupport = false;
+            nonWalkableNormalX = 0.0F;
+            nonWalkableNormalY = 0.0F;
+        }
+
+        void onShapeHit(const physx::PxControllerShapeHit &hit) override
+        {
+            if (hit.worldNormal.z <= 0.05F || !hit.shape)
+                return;
+            const auto bits = hit.shape->getQueryFilterData().word0;
+            if ((bits & kNonWalkable) != 0 && (bits & kWalkable) == 0)
+            {
+                nonWalkableSupport = true;
+                nonWalkableNormalX += hit.worldNormal.x;
+                nonWalkableNormalY += hit.worldNormal.y;
+            }
+            else
+            {
+                walkableSupport = true;
+            }
+        }
+
+        void onControllerHit(const physx::PxControllersHit &) override {}
+        void onObstacleHit(const physx::PxControllerObstacleHit &) override {}
+    } hitReport;
+
     physx::PxCapsuleController *Controller(float radius, float height, const physx::PxExtendedVec3 &centre,
                                            std::size_t userIndex)
     {
@@ -608,6 +648,8 @@ struct ControllerScene::Impl
         desc.upDirection = physx::PxVec3(0, 0, 1);
         desc.material = material;
         desc.climbingMode = physx::PxCapsuleClimbingMode::eCONSTRAINED;
+        if (userIndex == 0)
+            desc.reportCallback = &hitReport;
         desc.userData = reinterpret_cast<void *>(static_cast<std::uintptr_t>(userIndex));
         auto *controller = static_cast<physx::PxCapsuleController *>(manager->createController(desc));
         if (!controller)
@@ -773,8 +815,63 @@ std::uint32_t ControllerScene::Move(const Point &centre, float radius, float hei
     } cctFilter(others.size());
     const physx::PxFilterData groups(mask, 0, 0, 0);
     const physx::PxControllerFilters filters(&groups, &filter, &cctFilter);
-    const auto flags = mover.move(Vector(motion), minDistance, dt, filters);
-    const auto at = mover.getPosition();
+    const auto climbedNonWalkable = [&](const physx::PxExtendedVec3 &pos) {
+        return static_cast<float>(pos.z) > centre[2] + 0.005F && impl_->hitReport.nonWalkableSupport &&
+               !impl_->hitReport.walkableSupport;
+    };
+    impl_->hitReport.Reset();
+    auto flags = mover.move(Vector(motion), minDistance, dt, filters);
+    auto at = mover.getPosition();
+    // PhysX 5's CCT skips slope validation on analytic primitives (spheres, capsules, boxes)
+    // and can auto-step or roll its bottom hemisphere up onto low NONWALKABLE props (such as
+    // fireplace hearths or cooking spits). Retry with stepOffset = 0, and if the rounded bottom
+    // hemisphere still rolls up a low NONWALKABLE shape, project out the into-obstacle horizontal
+    // component so the capsule slides cleanly along the obstacle on the floor.
+    if (climbedNonWalkable(at))
+    {
+        if (step > 0.0F)
+        {
+            mover.setPosition(position(centre));
+            mover.invalidateCache();
+            mover.setStepOffset(0.0F);
+            impl_->hitReport.Reset();
+            flags = mover.move(Vector(motion), minDistance, dt, filters);
+            at = mover.getPosition();
+        }
+        if (climbedNonWalkable(at))
+        {
+            const float nx = impl_->hitReport.nonWalkableNormalX;
+            const float ny = impl_->hitReport.nonWalkableNormalY;
+            const float nlen = std::hypot(nx, ny);
+            Point slideMotion = {0.0F, 0.0F, motion[2]};
+            if (nlen > 1.0e-4F)
+            {
+                const float ux = nx / nlen;
+                const float uy = ny / nlen;
+                const float into = motion[0] * ux + motion[1] * uy;
+                if (into < 0.0F)
+                {
+                    slideMotion[0] = motion[0] - into * ux;
+                    slideMotion[1] = motion[1] - into * uy;
+                }
+            }
+            mover.setPosition(position(centre));
+            mover.invalidateCache();
+            mover.setStepOffset(0.0F);
+            impl_->hitReport.Reset();
+            flags = mover.move(Vector(slideMotion), minDistance, dt, filters);
+            at = mover.getPosition();
+            if (climbedNonWalkable(at))
+            {
+                mover.setPosition(position(centre));
+                mover.invalidateCache();
+                mover.setStepOffset(0.0F);
+                impl_->hitReport.Reset();
+                flags = mover.move(Vector({0.0F, 0.0F, motion[2]}), minDistance, dt, filters);
+                at = mover.getPosition();
+            }
+        }
+    }
     out = {static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)};
     return flags;
 }

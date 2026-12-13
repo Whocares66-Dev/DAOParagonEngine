@@ -205,12 +205,19 @@ where
         kept.core()
     }
     .glam();
-    let creature = if snapped.truncate().distance(kept.truncate()) > 1e-3 {
+    // If `kept.z < snapped.z`, the creature ended up below the terrain surface (e.g. walking up a
+    // steep slope while momentarily ungrounded): lift it onto `snapped` so it never embeds underground.
+    let creature = if snapped.truncate().distance(kept.truncate()) > 1e-3 || snapped.z > kept.z {
         snapped
     } else {
         kept
     };
-    walker.capsule = Some((creature.core(), snapped.core()));
+    walker.capsule =
+        if (creature.z - snapped.z).abs() <= 1e-3 && creature.truncate().distance(snapped.truncate()) <= 1e-3 {
+            None
+        } else {
+            Some((creature.core(), snapped.core()))
+        };
     creature
 }
 
@@ -427,6 +434,24 @@ mod physics_tests {
             Vec3::new(placed.x, placed.y, GROUND_Z),
             "the capsule on the ground"
         );
+    }
+
+    /// When an ungrounded step ends up BELOW the ground surface (e.g. ascending a steep cobblestone
+    /// slope without `eCOLLISION_DOWN`), `step_and_snap` must lift the creature onto `snapped.z`
+    /// and clear its detached capsule rather than leaving it embedded underground.
+    #[test]
+    fn sync_position_from_controller_lifts_creature_below_ground_surface() {
+        let ground = floor(false);
+        let below_ground = Vec3::new(0.0, 0.0, GROUND_Z - 0.95);
+        let (script, id) = one_creature(below_ground.to_array());
+        let mut walker = Walker::default();
+        let placed = step_x(&ground, &script, Some(&Ground2), id, below_ground, STEP, &mut walker);
+        assert!((placed.x - STEP).abs() < 0.01 && placed.y.abs() < 0.01, "{placed:?}");
+        assert!(
+            (placed.z - GROUND_Z).abs() < 1e-3,
+            "must lift embedded creature to ground height {GROUND_Z}, got {placed:?}"
+        );
+        assert!(walker.capsule.is_none(), "reconciled creature clears detached capsule");
     }
 
     #[test]
