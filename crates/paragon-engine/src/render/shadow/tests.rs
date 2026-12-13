@@ -739,3 +739,27 @@ fn enhanced_casters_distance_cull_by_tier_and_aabb_with_hysteresis() {
     app.update();
     assert!(app.world().get::<NotShadowCaster>(far_tree).is_none());
 }
+
+#[test]
+fn late_grass_aabb_enables_shadow_without_camera_motion() {
+    let mut app = App::new();
+    app.insert_resource(Quality(ShadowMaps::default()))
+        .add_systems(Update, sync_near_grass_casters);
+    app.world_mut().spawn((PathCamera, GlobalTransform::IDENTITY));
+    let grass = app
+        .world_mut()
+        .spawn((
+            NearGrassShadowCaster,
+            NotShadowCaster,
+            GlobalTransform::from_translation(Vec3::X * 62.0),
+        ))
+        .id();
+    app.update();
+    assert!(app.world().get::<NotShadowCaster>(grass).is_some());
+    let half = Vec3::new(6.0, 0.0, 8.0);
+    app.world_mut()
+        .entity_mut(grass)
+        .insert(Aabb::from_min_max(-half, half));
+    app.update();
+    assert!(app.world().get::<NotShadowCaster>(grass).is_none());
+}

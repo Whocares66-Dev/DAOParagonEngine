@@ -525,7 +525,11 @@ fn sync_near_grass_casters(
             Has<NotShadowCaster>,
             Has<FadeoutObject>,
         ),
-        (Added<NearGrassShadowCaster>, Without<CastsShadow>),
+        (
+            With<NearGrassShadowCaster>,
+            Or<(Added<NearGrassShadowCaster>, Added<Aabb>)>,
+            Without<CastsShadow>,
+        ),
     >,
     mut last_active: Local<Option<bool>>,
     mut last_camera: Local<Option<Vec3>>,
@@ -568,9 +572,7 @@ fn sync_near_grass_casters(
                 }
                 return;
             };
-            // Subtract bounding radius so merged grass chunks enable shadows whenever their nearest edge enters reach.
-            let radius = aabb.map_or(0.0, |b| b.half_extents.length());
-            let dist = (transform.translation().distance(eye) - radius).max(0.0);
+            let dist = caster_distance(eye, transform, aabb);
             let dist_sq = dist * dist;
             if has_not_caster && dist_sq <= enable_dist_sq {
                 commands.entity(mesh).try_remove::<NotShadowCaster>();
