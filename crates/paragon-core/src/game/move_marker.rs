@@ -55,7 +55,7 @@ impl AreaSlots {
     /// `UpdatePartyAreaSlot` for one creature: its slot after the update, none where it holds none.
     pub fn update(&mut self, world: &World, creature: u32) -> Option<Slot> {
         let wanted = (crate::game::party::membership::in_party(world, creature)
-            && crate::game::party::selection::selection(world).contains(&creature)
+            && crate::game::party::selection::selected_creatures(world).any(|id| id == creature)
             && !world.creature_dead(creature))
         .then(|| get_move_to_location_target(world, creature))
         .flatten();

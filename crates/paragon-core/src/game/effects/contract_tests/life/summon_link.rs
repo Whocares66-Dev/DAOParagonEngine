@@ -42,7 +42,7 @@ fn a_summons_link_object_is_its_one_links_first_object() {
 /// 0x0060C8F2, 0x0060C902, 0x0060C906-0x0060C910; `RefreshPoolMemberState` 0x006BBCB0: 0x006BBE89]
 #[test]
 fn a_summons_screens_open_on_its_links_object() {
-    use crate::game::effects::holder::{is_summoned_creature, summon_redirect};
+    use crate::game::effects::holder::{summon_redirect, summon_state};
     const SUMMON: u32 = 7;
     struct Case {
         case: &'static str,
@@ -77,10 +77,9 @@ fn a_summons_screens_open_on_its_links_object() {
             "{case}"
         );
     }
-    assert!(
-        is_summoned_creature(&[link(1, vec![])], SUMMON),
-        "a link without objects still marks a summon"
-    );
+    let missing = summon_state(&[link(1, vec![])], SUMMON);
+    assert!(missing.is_summoned, "a link without objects still marks a summon");
+    assert_eq!(missing.summoned_creature, Some(OBJECT_INVALID));
     assert_eq!(
         summon_redirect(&[link(1, vec![42])], 42, true, true),
         None,

@@ -2,24 +2,11 @@ use crate::game::combat::CreatureData;
 use crate::world::World;
 use crate::world::state::activity::Activity;
 use crate::world::state::object::{Object, ObjectType};
-use bevy_ecs::world::EntityRef;
 
 /// Whether `CCCreature::Update` runs for the creature at all: a creature in an AI level list (level 0 to 4), active,
 /// and not held by a conversation or a cut (`World::update_held`).
 pub(crate) fn updates(world: &World, id: u32) -> bool {
-    if world.update_skipped(id) {
-        return false;
-    }
-    let Some(entity) = world.entity_of(id) else {
-        return false;
-    };
-    let Ok(entity_ref) = world.ecs().get_entity(entity) else {
-        return false;
-    };
-    entity_ref
-        .get::<Object>()
-        .is_some_and(|o| o.kind == ObjectType::Creature)
-        && eligible(entity_ref, true)
+    updating_kind(world, id) == Some(ObjectType::Creature)
 }
 
 /// Whether an object's update runs at all this frame: a creature's as [`updates`] says; a placeable's, a trigger's, an
@@ -27,24 +14,17 @@ pub(crate) fn updates(world: &World, id: u32) -> bool {
 /// 0x00752B40, `CCAreaOfEffectObject::Update` 0x007E4AF0) when it is active (`World_Update` 0x0064B010 skips +0x2C5
 /// clear) and the pass has taken it (or none is made).
 pub(crate) fn object_updates(world: &World, id: u32) -> bool {
-    if world.update_skipped(id) {
-        return false;
-    }
-    let Some(entity) = world.entity_of(id) else {
-        return false;
-    };
-    let Ok(entity_ref) = world.ecs().get_entity(entity) else {
-        return false;
-    };
-    entity_ref
-        .get::<Object>()
-        .is_some_and(|o| eligible(entity_ref, o.kind == ObjectType::Creature))
+    updating_kind(world, id).is_some()
 }
 
-fn eligible(entity_ref: EntityRef<'_>, creature: bool) -> bool {
-    entity_ref
-        .get::<Activity>()
-        .is_some_and(|a| a.active && (!creature || a.ai_level.level >= 0))
+fn updating_kind(world: &World, id: u32) -> Option<ObjectType> {
+    if world.update_skipped(id) {
+        return None;
+    }
+    let entity = world.ecs().get_entity(world.entity_of(id)?).ok()?;
+    let kind = entity.get::<Object>()?.kind;
+    let activity = entity.get::<Activity>()?;
+    (activity.active && (kind != ObjectType::Creature || activity.ai_level.level >= 0)).then_some(kind)
 }
 
 /// The creature's byte +0xC95 (`CCCreature::GetPartyFlag`, `InPartyByte` 0x0069F140): set in the statue block of its

@@ -57,9 +57,7 @@ pub(crate) fn default_effect_flags(world: &World, data: &dyn Data, object: u32) 
 /// (DAOLib dev/GUI.md, "The cursor"). The attack cursor tests its bit 4 ([`super::FLAG_DISABLE_COMBAT`], `test bl, 4`
 /// at 0x0070CE4A).
 pub(crate) fn common_effect_flags(world: &World, data: &dyn Data) -> i32 {
-    crate::game::party::selection::selection(world)
-        .into_iter()
-        .fold(-1, |all, o| all & effects_flags(world, data, o))
+    crate::game::party::selection::selected_creatures(world).fold(-1, |all, o| all & effects_flags(world, data, o))
 }
 
 /// `SEffectsHolder::HasEffectOfType` (0x0079F6C0): whether the list holds an effect of the type

@@ -121,14 +121,17 @@ impl Selection {
 /// leaves it as the exe's does (`CCParty::Remove` 0x006377E0, forced, from `~CCCreature` 0x006BAFE0); any other
 /// creature selected and destroyed is passed over here.
 pub fn selection(world: &World) -> Vec<u32> {
+    selected_creatures(world).collect()
+}
+
+pub(crate) fn selected_creatures(world: &World) -> impl Iterator<Item = u32> + '_ {
     world
         .party_state()
         .selection
-        .ids
+        .ids()
         .iter()
         .copied()
         .filter(|&o| is_creature(world, o))
-        .collect()
 }
 
 /// The creature the player controls (`GetMainControlled`, `CCPlayer` +0x5C; `ControlledCreatureId` 0x00606F10 reads the
@@ -242,15 +245,7 @@ pub fn set_selection_list(world: &mut World, ids: &[u32], clear_first: bool) -> 
 /// with no creature. The observer runs for every creature, appended or already there (`NotifyObservers` after both
 /// pushes, daodecomp `src/Game/CCParty.cpp:1585`), so control passes to the first selected.
 pub(crate) fn append_to_selection(world: &mut World, o: u32) -> bool {
-    if !is_creature(world, o) {
-        return false;
-    }
-    let previous = selection(world);
-    if !world.party_state().selection.ids.contains(&o) {
-        world.party_state_mut().selection.ids.push(o);
-    }
-    on_selection_changed(world, &previous);
-    true
+    set_selection_list(world, &[o], false)
 }
 
 /// A creature taken out of the selection where it is in it, as a member leaving the active party is (`CCParty::Remove`
@@ -436,8 +431,7 @@ pub fn for_script_set_controllable(world: &mut World, o: u32, controllable: bool
 /// +0x194; `EffectsHolder::GetEffectsFlags` 0x00A64740): the movers of a group order (mask 0x81) and the primary
 /// click's (0x80).
 pub fn selection_filtered(world: &World, tables: &dyn Data, mask: i32) -> Vec<u32> {
-    selection(world)
-        .into_iter()
+    selected_creatures(world)
         .filter(|&o| queries::effects_flags(world, tables, o) & mask == 0)
         .collect()
 }

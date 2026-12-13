@@ -26,6 +26,7 @@
 //! `SEffectsHolder::StopEffectVisualsMatching` 0x007A07F0 as `GameModes::ClearType2EffectVisualsInArea` 0x007F2FF0
 //! calls it.
 
+use super::life::Applied;
 use super::visuals::{self, VisualApplied};
 use super::{DURATION_INNATE, EffectData};
 use crate::game::Game;
@@ -75,7 +76,9 @@ pub(super) fn shows_marker(world: &World, tables: &dyn Data, object: u32) -> boo
 /// a new innate effect of the marker's type, the object its own creator, applied to it at once, which starts the
 /// shimmer ([`apply_marker`]). Asking twice makes one marker.
 pub(crate) fn add_marker(game: &mut Game<'_>, object: u32) {
-    if !shows_marker(game.world, game.tables, object) || !innate_markers(game.world, object).is_empty() {
+    if !shows_marker(game.world, game.tables, object)
+        || markers(game.world, object).any(|e| e.duration_type == DURATION_INNATE)
+    {
         return;
     }
     let mut marker = super::record::new_effect(game.world, game.tables, TYPE_INTERACTIVE_MARKER, object);
@@ -86,53 +89,33 @@ pub(crate) fn add_marker(game: &mut Game<'_>, object: u32) {
 /// Takes an object's markers off it, each ended as any effect is (`CCObject::RemoveInnateType2Effects` 0x0069B830):
 /// when it stops being interactive, when its loot is taken, when a corpse is revived.
 pub(crate) fn remove_markers(game: &mut Game<'_>, object: u32) {
-    for id in innate_markers(game.world, object) {
+    let ids: Vec<_> = markers(game.world, object)
+        .filter(|e| e.duration_type == DURATION_INNATE)
+        .map(|e| e.id)
+        .collect();
+    for id in ids {
         super::life::remove_effect(game, object, id);
     }
-}
-
-/// The ids of the valid, innate marker effects an object holds: what the exe's matchers `TypeIs` 2, `DurationTypeIs` 5
-/// and `InvalidWordIs` 0 pass (0x0069B830, 0x0069B900).
-fn innate_markers(world: &World, object: u32) -> Vec<i32> {
-    world.effects(object).map_or_else(Vec::new, |o| {
-        o.valid()
-            .filter(|e| e.kind == TYPE_INTERACTIVE_MARKER && e.duration_type == DURATION_INNATE)
-            .map(|e| e.id)
-            .collect()
-    })
-}
-
-/// What the apply of a marker answers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum MarkerApplied {
-    /// The marker stands, with its visual made or, the option off, without one.
-    Stands,
-    /// Its visual was asked for and refused (an instant effect on a holder drawn at a far level of detail): the apply
-    /// lists the marker invalid.
-    Refused,
 }
 
 /// A marker's apply, the manager's handler for its type (`ApplyInteractiveMarker` 0x007A01A0): the effect is given the
 /// shimmer's row whatever the option says (0x007A01B5, before the option is read), and its visual is made only with the
 /// LootShimmer option on (the option's byte tested at 0x007A01CD).
-pub(super) fn apply_marker(world: &mut World, holder: u32, marker: &mut EffectData) -> MarkerApplied {
+pub(super) fn apply_marker(world: &mut World, holder: u32, marker: &mut EffectData) -> Applied {
     // A marker carries the row of its visual where a visual effect does: the maker of both reads it there
     // (`GetInteger(0)` at 0x007A00EA).
     marker.script.set(visuals::VFX_ROW, SHIMMER_ROW);
     if world.interface().loot_shimmer && visuals::make(world, holder, marker) == VisualApplied::Refused {
-        return MarkerApplied::Refused;
+        return Applied::Refused;
     }
-    MarkerApplied::Stands
+    Applied::Stands
 }
 
 /// A marker's turn in its holder's update (`EffectsManager::AgeEffect` 0x007A0B10, the step from 0x007A0BB1): its
 /// visual hidden while nothing may glitter ([`glitter_is_off`]), made again otherwise. Only for a valid marker of that
 /// id: an ended one is left as it is.
 pub(super) fn show_or_hide(world: &mut World, holder: u32, id: i32) {
-    let holds_the_marker = world
-        .effects(holder)
-        .is_some_and(|o| o.valid().any(|e| e.id == id && e.kind == TYPE_INTERACTIVE_MARKER));
-    if !holds_the_marker {
+    if !markers(world, holder).any(|e| e.id == id) {
         return;
     }
     if glitter_is_off(world) {
@@ -155,7 +138,7 @@ fn glitter_is_off(world: &World) -> bool {
 /// Whether an object holds a valid marker effect, innate or not: what the tests of an object's glitter look for.
 #[cfg(test)]
 pub(crate) fn has_marker(world: &World, holder: u32) -> bool {
-    !valid_markers(world, holder).is_empty()
+    markers(world, holder).next().is_some()
 }
 
 /// Hides the visuals of an object's valid markers at once, the markers staying on it (a conversation's start:
@@ -163,19 +146,19 @@ pub(crate) fn has_marker(world: &World, holder: u32) -> bool {
 /// `GameModes::ClearType2EffectVisualsInArea` 0x007F2FF0). The next update of the object outside a conversation shows
 /// them again ([`show_or_hide`]).
 pub(crate) fn hide(world: &mut World, holder: u32) {
-    for id in valid_markers(world, holder) {
+    let ids: Vec<_> = markers(world, holder).map(|e| e.id).collect();
+    for id in ids {
         visuals::stop(world, holder, id);
     }
 }
 
-/// The ids of the valid marker effects an object holds, of any duration type: the exe's matchers here are `TypeIs` 2
+/// The valid marker effects an object holds, of any duration type: the exe's matchers here are `TypeIs` 2
 /// (pushed at 0x007F30CE) and the `InvalidWordIs` 0 that the stop adds (pushed at 0x007A0820), with no test of the
 /// duration type.
-fn valid_markers(world: &World, holder: u32) -> Vec<i32> {
-    world.effects(holder).map_or_else(Vec::new, |o| {
-        o.valid()
-            .filter(|e| e.kind == TYPE_INTERACTIVE_MARKER)
-            .map(|e| e.id)
-            .collect()
-    })
+fn markers(world: &World, holder: u32) -> impl Iterator<Item = &EffectData> {
+    world
+        .effects(holder)
+        .into_iter()
+        .flat_map(super::EffectList::valid)
+        .filter(|e| e.kind == TYPE_INTERACTIVE_MARKER)
 }

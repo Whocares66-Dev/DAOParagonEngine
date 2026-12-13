@@ -2,6 +2,7 @@ use crate::game::Game;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::plots::flags::plot_flag;
+use std::borrow::Cow;
 
 /// One quest of the board, as the movie reads it (`Journal.ChanterBoard.ChanterEntries.<i>.*`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -56,14 +57,13 @@ impl ChanterBoard {
         accepted_flag: i32,
         accepted: bool,
     ) {
-        self.add_entry_with(game, plot_ref, visible_flag, accepted_flag, accepted, str::to_owned);
+        self.add_entry_with(game, Cow::Borrowed(plot_ref), visible_flag, accepted_flag, accepted);
     }
 
-    /// [`Self::add_entry`] taking an already-owned `plot_ref` so [`super::build_chanter_board`] avoids cloning it.
-    pub(super) fn add_entry_owned(
+    pub(super) fn add_entry_with(
         &mut self,
         game: &mut Game<'_>,
-        plot_ref: String,
+        plot_ref: Cow<'_, str>,
         visible_flag: i32,
         accepted_flag: i32,
         accepted: bool,
@@ -74,28 +74,7 @@ impl ChanterBoard {
         self.entries.push(ChanterEntry {
             plot_name,
             journal_text,
-            plot_res_ref: plot_ref,
-            accepted,
-            accepted_flag,
-        });
-    }
-
-    fn add_entry_with(
-        &mut self,
-        game: &mut Game<'_>,
-        plot_ref: &str,
-        visible_flag: i32,
-        accepted_flag: i32,
-        accepted: bool,
-        into_owned: impl FnOnce(&str) -> String,
-    ) {
-        let Some((plot_name, journal_text)) = resolve_entry_texts(game, plot_ref, visible_flag) else {
-            return;
-        };
-        self.entries.push(ChanterEntry {
-            plot_name,
-            journal_text,
-            plot_res_ref: into_owned(plot_ref),
+            plot_res_ref: plot_ref.into_owned(),
             accepted,
             accepted_flag,
         });

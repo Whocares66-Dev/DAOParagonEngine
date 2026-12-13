@@ -1,5 +1,4 @@
 use crate::game::combat::CreatureData;
-use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::effects_holder::Effects;
 use bevy_ecs::entity::Entity;
@@ -70,22 +69,13 @@ pub(super) fn refresh_pool_member_state_entity(
     let Some(effects) = world.ecs().get::<Effects>(entity) else {
         return;
     };
-    // The summon link is collected by its type alone (`CollectEffectsMatchingPattern` 0x00A64A80 with `TypeIs`): no
-    // validity asked. A creature that is itself summoned cannot also hold a self-owned summon link, so the second
-    // scan is skipped when `summoned` is true.
-    let list = effects.with_invalid();
-    let summoned = crate::game::effects::holder::is_summoned_creature(list, id);
-    let summoned_id = if summoned {
-        None
-    } else {
-        crate::game::effects::holder::summoned_creature_id(list, id)
-    };
+    // The type alone counts, even for a link already marked invalid.
+    let link = crate::game::effects::holder::summon_state(effects.with_invalid(), id);
     let Some(mut c) = world.ecs_mut().get_mut::<CreatureData>(entity) else {
         return;
     };
     c.gear.can_change_equipment = flags >> FLAG_EQUIPMENT_LOCK_SHIFT & 1 == 0;
-    c.summon_link.is_summoned = summoned;
-    c.summon_link.summoned_creature = Some(summoned_id.unwrap_or(OBJECT_INVALID));
+    c.summon_link = link;
 }
 
 /// `CCCreature::RefreshInputEffectGroups` (0x0069F200), run on the creatures

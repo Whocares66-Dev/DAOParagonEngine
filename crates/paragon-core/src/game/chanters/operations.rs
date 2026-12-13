@@ -3,6 +3,7 @@ use crate::game::Game;
 use crate::tables::{jobboardplots, jobboards};
 use crate::world::World;
 use crate::world::plots::flags::set_plot_flag;
+use std::borrow::Cow;
 
 /// `Journal::BuildChanterBoard` (0x006F46A0): the board `id`, built from the tables and the plots (each entry as
 /// `ChanterBoard::AddEntry` 0x006F3370 makes it: the plot's visible flag set, its name, the flag's journal text,
@@ -51,7 +52,7 @@ pub fn build_chanter_board(game: &mut Game<'_>, id: i32) -> ChanterBoard {
             continue;
         }
         let accepted = game.world.plots().journal.is_in_plot_list(&plot_ref);
-        board.add_entry_owned(game, plot_ref, visible, accepted_flag, accepted);
+        board.add_entry_with(game, Cow::Owned(plot_ref), visible, accepted_flag, accepted);
     }
     board
 }

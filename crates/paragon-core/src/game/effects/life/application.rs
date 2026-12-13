@@ -2,7 +2,7 @@
 
 use super::super::animation::{DEATH_PRIORITY, PARALYZE_FLAGS, PARALYZE_PRIORITY};
 use super::super::death::get_death_animation;
-use super::super::shimmer::{self, MarkerApplied};
+use super::super::shimmer;
 use super::super::totals::{self, Change};
 use super::super::visuals::{self, VisualApplied};
 use super::super::{DURATION_DEATH, DURATION_TEMPORARY, EffectData, EffectList, TYPE_UPKEEP};
@@ -130,10 +130,7 @@ fn apply_engine_type(
 ) -> Applied {
     match engine_type {
         EngineType::Nothing => Applied::Stands,
-        EngineType::Marker => match shimmer::apply_marker(game.world, holder, e) {
-            MarkerApplied::Stands => Applied::Stands,
-            MarkerApplied::Refused => Applied::Refused,
-        },
+        EngineType::Marker => shimmer::apply_marker(game.world, holder, e),
         EngineType::Visual => apply_visual(game.world, holder, e, applying),
         EngineType::AreaOfEffect
             if crate::game::combat::aoe::apply_area_of_effect(game.world, game.tables, holder, e, notify).refuses() =>
