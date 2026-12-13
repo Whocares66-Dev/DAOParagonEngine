@@ -12,6 +12,41 @@ use paragon_core::world::{
 };
 use serde_json::json;
 
+#[test]
+fn area_lock_status_follows_the_controllers_unlock_action() {
+    use paragon_core::world::game::Data;
+
+    struct Controller([i32; 2]);
+    impl Data for Controller {
+        fn placeable_state(&self, _: i32, state: i32) -> Option<[i32; 7]> {
+            let action = *self.0.get(state as usize)?;
+            Some([action, 0, 0, 0, 0, 0, 0])
+        }
+    }
+
+    let mut rules = RulesWorld::default();
+    let id = rules.add(
+        ObjectType::Placeable,
+        "chest",
+        "chest",
+        rules.hero(),
+        paragon_core::math::Vec3::ZERO,
+    );
+    // The Ishal door offers Open and the chest offers Loot in state zero.
+    // Both offer Unlock in state one. A lever never offers it.
+    for (actions, expected) in [
+        ([1, 3], [false, true]),
+        ([11, 3], [false, true]),
+        ([5, 5], [false, false]),
+        ([3, 1], [true, false]),
+    ] {
+        for (state, locked) in expected.into_iter().enumerate() {
+            rules.placeable_mut(id).unwrap().load(state as i32);
+            assert_eq!(super::area::locked(&rules, &Controller(actions), id), locked);
+        }
+    }
+}
+
 /// The report mirrors the engine angle as `GetFacing` does: a creature walking +y (engine angle 0) reads 180 and
 /// one walking -y (180) reads 0, as Eluvian's do; along x the two angles agree (#376).
 #[test]

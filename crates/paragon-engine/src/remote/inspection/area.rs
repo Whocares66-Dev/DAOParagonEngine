@@ -102,6 +102,12 @@ fn destination(state: &ScriptState) -> Option<Value> {
 
 const KINDS: [&str; 5] = ["creatures", "placeables", "triggers", "waypoints", "stores"];
 
+// State numbers are controller-specific. Use the same primary action as a click.
+pub(super) fn locked(w: &Rules, data: &dyn Data, id: u32) -> bool {
+    const UNLOCK: i32 = 3;
+    placeable::placeable_action(w, data, id, 0) == UNLOCK
+}
+
 pub(in crate::remote) fn area_objects(In(params): In<Option<Value>>, world: &World) -> BrpResult {
     let params = params.as_ref();
     let kind = match param(params, "kind") {
@@ -195,8 +201,7 @@ pub(in crate::remote) fn area_objects(In(params): In<Option<Value>>, world: &Wor
                 row["name"] = json!(name(w, o));
                 row["state"] = json!(state);
                 row["usable"] = json!(w.standing(id).is_some_and(|s| placeable::is_usable_now(p, s)));
-                // The standard door/container controller (see world/objects/door.rs).
-                row["locked"] = json!(state == 0);
+                row["locked"] = json!(locked(w, data, id));
                 row["destroyed"] = json!(state == 3);
                 row["open"] = json!(matches!(state, 2 | 4));
                 row["has_items"] = json!(count());
