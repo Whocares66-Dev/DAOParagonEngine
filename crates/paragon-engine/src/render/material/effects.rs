@@ -426,8 +426,8 @@ mod tests {
     fn additive_vfx_shader_balances_torch_halos_and_low_alpha_spell_auras() {
         let src = include_str!("../shaders/dao_vfx.wesl");
         assert!(
-            src.contains("let alpha_addv = pow(min(saturate(tinted.a), srgb_peak), 1.55);"),
-            "additive branch must apply intermediate 1.55 exponent to prevent dark-scene torch glow halos while keeping Arcane Shield legible"
+            src.contains("let alpha_addv = min(pow(saturate(tinted.a), 1.55), srgb_peak);"),
+            "additive branch must apply intermediate 1.55 exponent only to tinted.a so torch glow halos are tamed without double-crushing RGB-faded wispy flames"
         );
         assert!(
             !src.contains("let alpha_lin = min(srgb_to_linear_extended"),

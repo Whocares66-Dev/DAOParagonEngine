@@ -168,15 +168,35 @@ pub fn world_of_module(
             // The area lists GetObjectByTag is bounded by (World::by_tag): each area's list, the
             // tree's top-level group (pre01al_kings_camp: pre100ar_kings_camp alone;
             // pre04al_kings_camp_night: the night camp and charge_betrayal_ostagar).
-            let lists = campaign.areas.len();
+            // Include the base campaign's `.cif`, enabled add-ins' `.cif` files that extend it,
+            // and any remaining active `.lst` area lists from add-ins/offers (such as Sulcher's
+            // Pass `shl000ar_offer.lst` and Bann Loren's Lands `kco000ar_offer.lst`) so
+            // `DoAreaTransition` and `CSAreaList::LoadAreas` can load every installed DLC area.
             world.set_packages(campaign.packages.clone());
+            let mut all_areas = campaign.areas;
+            for uid in paragon_core::app::add_ins::collect_enabled_add_in_names(&records, module_name) {
+                let Ok(bytes) = install.read(&format!("{uid}.cif")) else {
+                    continue;
+                };
+                let Ok(add_in_cif) = paragon_formats::campaign::Campaign::parse(&bytes) else {
+                    continue;
+                };
+                for area in add_in_cif.areas {
+                    let already = all_areas.iter().any(|existing| {
+                        existing.resref.eq_ignore_ascii_case(&area.resref)
+                            && existing.list.eq_ignore_ascii_case(&area.list)
+                    });
+                    if !already {
+                        all_areas.push(area);
+                    }
+                }
+            }
             // Each list's entries as `CSAreaList::ReadAreas` (0x006FBFF0) reads them from its file, in the file's
             // order, which the list's load builds its areas in, each with the Area_ID `CSAreaList::LoadAreas`
             // (0x006FABB0) makes the area under; an entry is named by the tag the tree gives its area. A list with no
             // file keeps the tree's areas of it.
             let tag_of = |resref: &str| {
-                campaign
-                    .areas
+                all_areas
                     .iter()
                     .find(|a| a.resref.eq_ignore_ascii_case(resref))
                     .map(|a| {
@@ -187,29 +207,65 @@ pub fn world_of_module(
                         }
                     })
             };
-            let mut lists_read: Vec<&str> = Vec::new();
+            let mut lists_read: Vec<String> = Vec::new();
             let mut entries = Vec::new();
-            for a in &campaign.areas {
-                if lists_read.contains(&a.list.as_str()) {
+            for a in &all_areas {
+                if lists_read.iter().any(|l| l.eq_ignore_ascii_case(&a.list)) {
                     continue;
                 }
-                lists_read.push(&a.list);
+                lists_read.push(a.list.clone());
                 match area_list_elements(install, &a.list) {
                     Some(elements) => {
                         entries.extend(paragon_core::world::transition::read_areas(&a.list, &elements, tag_of));
                     }
-                    None => entries.extend(campaign.areas.iter().filter(|b| b.list == a.list).map(|b| {
+                    None => entries.extend(all_areas.iter().filter(|b| b.list == a.list).map(|b| {
                         let name = if b.tag.is_empty() { &b.resref } else { &b.tag };
                         paragon_core::world::transition::ListEntry::read(name, &b.list, None)
                     })),
                 }
             }
+            let mut area_list_pairs: Vec<(String, String)> = all_areas
+                .iter()
+                .flat_map(|a| {
+                    [(a.resref.clone(), a.list.clone()), (a.tag.clone(), a.list.clone())]
+                        .into_iter()
+                        .filter(|(name, _)| !name.is_empty())
+                })
+                .collect();
+            // Active `.lst` resources not named in any `.cif` (e.g. offer areas `shl000ar_offer.lst`
+            // and `kco000ar_offer.lst` whose world-map pins travel into them).
+            if let Ok(lst_files) = install.listed_files(".lst") {
+                for file in lst_files {
+                    let list_name = file.strip_suffix(".lst").unwrap_or(&file);
+                    if lists_read.iter().any(|l| l.eq_ignore_ascii_case(list_name)) {
+                        continue;
+                    }
+                    let Some(elements) = area_list_elements(install, list_name) else {
+                        continue;
+                    };
+                    if elements.is_empty() {
+                        continue;
+                    }
+                    lists_read.push(list_name.to_owned());
+                    entries.extend(paragon_core::world::transition::read_areas(
+                        list_name, &elements, tag_of,
+                    ));
+                    for (resref, _) in elements {
+                        let Some(resref) = resref.filter(|r| !r.is_empty()) else {
+                            continue;
+                        };
+                        if let Some(tag) = tag_of(&resref)
+                            && !tag.eq_ignore_ascii_case(&resref)
+                        {
+                            area_list_pairs.push((tag, list_name.to_owned()));
+                        }
+                        area_list_pairs.push((resref, list_name.to_owned()));
+                    }
+                }
+            }
+            let lists = entries.len();
             world.module_lists_mut().list_order = paragon_core::world::transition::ListOrder(entries);
-            world.set_area_lists(campaign.areas.into_iter().flat_map(|a| {
-                [(a.resref, a.list.clone()), (a.tag, a.list)]
-                    .into_iter()
-                    .filter(|(name, _)| !name.is_empty())
-            }));
+            world.set_area_lists(area_list_pairs);
             // The world's maps and their pins, objects of the module from the start (SetWorldMapPrimary is among the
             // first things sp_module_start does); they are made in the same order each time, so their ids are the same
             // in a saved game.
@@ -450,5 +506,39 @@ mod module_file_tests {
         ));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// DLC add-in and offer areas (Sulcher's Pass `shl000ar_offer`, Bann Loren's Lands `kco000ar_offer`,
+    /// Honnleath `shl100ar_honnleath`, Return to Ostagar `kcc100ar_ostagar`, Soldier's Peak `gwb200ar_soldiers_peak`)
+    /// must be registered in the campaign's area lists so `DoAreaTransition` accepts travel to them.
+    #[test]
+    fn single_player_registers_dlc_and_offer_area_lists() {
+        let Ok(game_env) = std::env::var("PARAGON_GAME") else {
+            return;
+        };
+        let game = std::path::PathBuf::from(game_env);
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let docs = paragon_assets::documents_folder().map(|d| d.join("BioWare").join("Dragon Age"));
+        paragon_assets::set_campaign("Single Player");
+        let install = paragon_assets::Index::build(&game, docs.as_deref(), None).expect("index");
+        if !install.whole("DAO_PRC_CP_2") || !install.whole("DAO_PRC_CP_1") {
+            return;
+        }
+        let profile = docs.as_deref().unwrap_or(&game);
+        let world = super::world_of_campaign(&game, &install, profile, &paragon_core::world::game::NoTables, |_| {});
+        for area in [
+            "shl000ar_offer",
+            "kco000ar_offer",
+            "shl100ar_honnleath",
+            "kcc100ar_ostagar",
+            "gwb200ar_soldiers_peak",
+        ] {
+            assert!(
+                world.module_has_area(area),
+                "DLC/offer area {area} must be registered in AreaListIndex"
+            );
+        }
     }
 }

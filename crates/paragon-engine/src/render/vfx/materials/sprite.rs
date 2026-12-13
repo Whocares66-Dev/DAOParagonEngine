@@ -119,9 +119,10 @@ impl EffectLibrary {
             return self.mesh_particle(install, definitions, assets, emitter);
         }
         // Facing 2 (`WORLD_AXES`) lies flat in the horizontal ground plane (ground mist, water ripples,
-        // spell rings); suppress universal soft-particle fading so it stays visible flush on floors
-        // and from top-down tactical views while camera/velocity/vertical billboards remain soft.
-        let suppress_soft_particles = emitter.orientation_behavior == 2;
+        // spell rings), and mesh-attached emitters (`attachment.is_some()`, e.g. Flaming/Frost/Telekinetic
+        // Weapons and character crusts) spawn directly inside/on weapon or body meshes where a 35 cm
+        // universal depth fade erases them whenever they sit flush against the blade or armor.
+        let suppress_soft_particles = emitter.orientation_behavior == 2 || emitter.attachment.is_some();
         self.material_object(
             install,
             definitions,

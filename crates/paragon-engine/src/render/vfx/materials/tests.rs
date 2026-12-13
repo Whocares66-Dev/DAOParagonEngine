@@ -354,3 +354,74 @@ fn dba_materials_resolve_at_sm3_and_sm2_with_depth_bias_and_pass_blend_state() {
         }
     }
 }
+
+/// Mesh-attached emitters (such as Flaming Weapons' `Fire_Whispy` spawned directly inside the sword's physics
+/// shapes) must suppress universal soft-particle fading so flush weapon/body flames are not erased by the blade
+/// or character armor behind them, while unattached camera-facing emitters retain universal soft particles.
+#[test]
+fn attached_weapon_emitters_suppress_universal_soft_particles() {
+    use bevy::asset::AssetPlugin;
+    use bevy::ecs::system::SystemState;
+    use paragon_assets::Attachment;
+
+    let (Some(game), Some(install)) = (crate::test_support::game(), crate::test_support::install()) else {
+        return;
+    };
+    let definitions = paragon_assets::Materials::open(&game).expect("materials.erf");
+    let mut app = App::new();
+    app.add_plugins(AssetPlugin::default())
+        .init_asset::<DaoVfx>()
+        .init_asset::<DaoVfxMesh>()
+        .init_asset::<DaoDistortion>()
+        .init_asset::<Image>()
+        .init_asset::<Mesh>();
+    let mut library = EffectLibrary::default();
+    let mut state: SystemState<VfxAssets> = SystemState::new(app.world_mut());
+
+    let attached_emitter = paragon_assets::Emitter {
+        material: "Sum_Conj_04".into(),
+        orientation_behavior: 0,
+        attachment: Some(Attachment {
+            kind: 1,
+            surface: false,
+            use_normal: false,
+        }),
+        ..Default::default()
+    };
+    let unattached_emitter = paragon_assets::Emitter {
+        attachment: None,
+        ..attached_emitter.clone()
+    };
+
+    let (attached_mat, unattached_mat) = {
+        let mut assets = state.get_mut(app.world_mut()).unwrap();
+        let a = library.material(
+            &install,
+            &definitions,
+            &mut assets,
+            &attached_emitter,
+            false,
+            None,
+            None,
+        );
+        let u = library.material(
+            &install,
+            &definitions,
+            &mut assets,
+            &unattached_emitter,
+            false,
+            None,
+            None,
+        );
+        (a, u)
+    };
+    let Some(VfxMaterial::Sprite(attached_h)) = attached_mat else {
+        panic!("attached emitter did not resolve to sprite");
+    };
+    let Some(VfxMaterial::Sprite(unattached_h)) = unattached_mat else {
+        panic!("unattached emitter did not resolve to sprite");
+    };
+    let vfx_assets = app.world().resource::<Assets<DaoVfx>>();
+    assert_eq!(vfx_assets.get(&attached_h).unwrap().params.depth_alpha.z, 1.0);
+    assert_eq!(vfx_assets.get(&unattached_h).unwrap().params.depth_alpha.z, 0.0);
+}

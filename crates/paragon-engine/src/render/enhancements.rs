@@ -925,14 +925,26 @@ pub struct DaoDofParams {
     pub max_blur: f32,
 }
 
-/// Converts DAO's authored `da_dof` focus parameters into Bevy's physical [`DepthOfField`] lens model,
-/// using the active camera's vertical `fov_radians` so telephoto cutscene lenses match DAO's sharp zone.
+/// Converts DAO's authored `da_dof` focus parameters into Bevy's physical [`DepthOfField`] lens model
+/// at a 1080p reference viewport height.
 pub fn dof_from_dao_params(params: DaoDofParams, mode: DepthOfFieldMode, fov_radians: f32) -> Option<DepthOfField> {
+    dof_from_dao_params_for_height(params, mode, fov_radians, 1080.0)
+}
+
+/// Converts DAO's authored `da_dof` focus parameters into Bevy's physical [`DepthOfField`] lens model,
+/// using the active camera's vertical `fov_radians` and physical `viewport_height` (pixels) so
+/// telephoto lenses, wide-zone cutscenes, and HiDPI/Retina displays all get consistent bokeh.
+pub fn dof_from_dao_params_for_height(
+    params: DaoDofParams,
+    mode: DepthOfFieldMode,
+    fov_radians: f32,
+    viewport_height: f32,
+) -> Option<DepthOfField> {
     // Super 35 cinema sensor (18.66mm), matching Bevy's `DepthOfField` default.
     const SENSOR_HEIGHT: f32 = 0.01866;
     const REF_VIEWPORT_HEIGHT: f32 = 1080.0;
-    // Maximum CoC (in 1080p pixels) allowed at the boundary of DAO's `fFocalRadius` sharp zone.
-    const SHARP_ZONE_EDGE_COC_PX: f32 = 0.75;
+    // Maximum CoC diameter (in 1080p pixels) allowed across the focused subject's head/shoulders.
+    const SUBJECT_EDGE_COC_PX: f32 = 1.5;
 
     if !params.max_blur.is_finite()
         || params.max_blur <= 0.001
@@ -948,31 +960,42 @@ pub fn dof_from_dao_params(params: DaoDofParams, mode: DepthOfFieldMode, fov_rad
     let raw_focus = params.focus_distance.max(0.25);
     let radius = params.focal_radius.max(0.0);
     let max_blur = params.max_blur.clamp(0.05, 1.0);
+    // Nonlinear ramp so DAO's common dialogue `MaxBlur = 0.5` still yields clear cinematic bokeh.
+    let blur_strength = max_blur.powf(0.75);
 
-    // Anchor focus directly on DAO's authored `fFocusDistance` (the speaker's face in close-ups)
-    // instead of shifting it backward by `focal_radius`, and stop down against the tighter of the
-    // near and far sharp-zone boundaries (since thin-lens CoC grows hyperbolically in the foreground).
+    // Anchor focus directly on DAO's authored `fFocusDistance` (the speaker's face in close-ups).
     let focus = raw_focus;
-    let near_sharp = (raw_focus - radius).max(raw_focus * 0.55).max(0.5);
     let far_sharp = (raw_focus + radius).max(focus + 0.1);
     let far_distance = (far_sharp + params.far_fade.max(0.5)).max(focus + 0.5);
 
     let lens_factor = (focal_length * focal_length / SENSOR_HEIGHT) * REF_VIEWPORT_HEIGHT;
     let denom_focus = (focus - focal_length).max(0.1);
 
-    // Target gentle cinematic blur (~9px at 1080p) at `far_distance`, while stopping down enough
-    // to keep DAO's entire `fFocalRadius` sharp zone crisp (both near and far) on narrow telephoto lenses.
+    // Target visible cinematic bokeh (~11px at MaxBlur=0.5, ~18px at MaxBlur=1.0, at 1080p) at
+    // `far_distance` (`focus + radius + far_fade`). Because `lens_factor` scales as `focal_length²`,
+    // narrow telephoto lenses stop down automatically to maintain the same physical blur envelope.
     let far_coc_fraction = (far_distance - focus) / (far_distance * denom_focus);
-    let target_far_coc_px = 9.0 * max_blur;
+    let target_far_coc_px = 18.0 * blur_strength;
     let aperture_for_far = lens_factor * far_coc_fraction / target_far_coc_px;
 
-    let near_coc_fraction = (focus - near_sharp).max(0.0) / (near_sharp * denom_focus);
-    let far_edge_coc_fraction = (far_sharp - focus).max(0.0) / (far_sharp * denom_focus);
-    let edge_coc_fraction = near_coc_fraction.max(far_edge_coc_fraction);
-    let aperture_for_sharp_zone = lens_factor * edge_coc_fraction / SHARP_ZONE_EDGE_COC_PX;
+    // Guard subject sharpness without killing background bokeh: in thin-lens optics, forcing sub-pixel
+    // CoC at `focus - radius` mathematically caps infinity CoC to `(focus - radius) / radius * edge`
+    // (~1.2px on typical DAO conversations where `radius ≈ 0.35 * focus`). For normal focus shots
+    // (`radius <= focus`) we guard the subject's head/shoulders (`±min(0.25 * radius, 0.25 m)`), and
+    // only widen the foreground guard when `radius > focus` (deep-focus / wide-zone shots where the
+    // artist wanted the entire foreground from camera to subject crisp).
+    let base_subject_half = (radius * 0.25).min(0.25);
+    let wide_t = ((radius / focus) - 1.0).clamp(0.0, 1.0);
+    let subject_half = base_subject_half + (focus * 0.45 - base_subject_half).max(0.0) * wide_t;
+    let near_subject = (focus - subject_half).max(focus * 0.55).max(0.35);
+    let near_coc_fraction = (focus - near_subject).max(0.0) / (near_subject * denom_focus);
+    let aperture_for_subject = lens_factor * near_coc_fraction / SUBJECT_EDGE_COC_PX;
 
-    let aperture_f_stops = aperture_for_far.max(aperture_for_sharp_zone).clamp(2.0, 128.0);
-    let max_coc_diameter = (16.0 * max_blur).clamp(4.0, 18.0);
+    let aperture_f_stops = aperture_for_far.max(aperture_for_subject).clamp(1.4, 128.0);
+    // Bevy's `max_circle_of_confusion_diameter` is in physical framebuffer pixels, so scale with
+    // actual viewport height so HiDPI/Retina displays don't prematurely clip bokeh radius.
+    let height_scale = (viewport_height / REF_VIEWPORT_HEIGHT).max(1.0);
+    let max_coc_diameter = ((24.0 * blur_strength).clamp(8.0, 26.0) * height_scale).min(48.0);
     let max_depth = if params.focal_plane.is_finite() && params.focal_plane > focus + 1.0 {
         params.focal_plane.min(200.0)
     } else {
@@ -1016,17 +1039,21 @@ fn sync_bevy_dof(
     mut commands: Commands,
     enhancements: Res<GraphicsEnhancements>,
     effects: Option<Res<FrameEffects>>,
-    cameras: Query<(Entity, Has<DepthOfField>, Option<&Projection>), With<PathCamera>>,
+    cameras: Query<(Entity, Has<DepthOfField>, Option<&Projection>, Option<&Camera>), With<PathCamera>>,
     added: Query<Entity, Added<PathCamera>>,
     mut last_applied: Local<Option<AppliedDofKey>>,
 ) {
     let fov_radians = cameras
         .iter()
-        .find_map(|(_, _, projection)| match projection {
+        .find_map(|(_, _, projection, _)| match projection {
             Some(Projection::Perspective(p)) => Some(p.fov),
             _ => None,
         })
         .unwrap_or(std::f32::consts::FRAC_PI_4);
+    let viewport_height = cameras
+        .iter()
+        .find_map(|(_, _, _, cam)| cam?.physical_viewport_size().map(|s| s.y as f32))
+        .unwrap_or(1080.0);
 
     let desired = enhancements.dof.bevy_mode().and_then(|mode| {
         if let Some(ov) = enhancements.dof_override {
@@ -1050,7 +1077,7 @@ fn sync_bevy_dof(
                 focal_plane,
                 max_blur,
             };
-            dof_from_dao_params(params, mode, fov_radians)
+            dof_from_dao_params_for_height(params, mode, fov_radians, viewport_height)
         }
     });
 
@@ -1060,7 +1087,7 @@ fn sync_bevy_dof(
     }
     *last_applied = key;
 
-    for (entity, has_dof, _) in &cameras {
+    for (entity, has_dof, _, _) in &cameras {
         match desired {
             Some(dof) => {
                 commands.entity(entity).insert(dof);
@@ -1226,13 +1253,53 @@ mod tests {
             .expect("active dialogue dof");
         assert_eq!(dof.mode, DepthOfFieldMode::Bokeh);
         assert_eq!(dof.focal_distance, 2.0);
-        assert!((2.0..=64.0).contains(&dof.aperture_f_stops));
-        assert!((4.0..=18.0).contains(&dof.max_circle_of_confusion_diameter));
+        assert!((1.4..=64.0).contains(&dof.aperture_f_stops));
+        assert!((8.0..=26.0).contains(&dof.max_circle_of_confusion_diameter));
         assert_eq!(dof.max_depth, 100.0);
 
         // Telephoto cutscene lens stops down proportionally so the sharp zone does not collapse.
         let tele = dof_from_dao_params(dialogue, DepthOfFieldMode::Bokeh, 0.35).expect("telephoto dof");
         assert!(tele.aperture_f_stops > dof.aperture_f_stops * 2.0);
+
+        // Real DAO dialogue shot (`morrigan_main.dlg` line 589: 45° horiz / 28.1° vert FOV,
+        // focus=1.93m, radius=0.70m, far_fade=4.73m, max_blur=0.50) must produce genuine visible
+        // background bokeh (~10+ px at 1080p) while keeping Morrigan's face/shoulders crisp, and
+        // scale `max_circle_of_confusion_diameter` on HiDPI/Retina viewports.
+        let morrigan = DaoDofParams {
+            far_fade: 4.727_044,
+            focus_distance: 1.931_761,
+            focal_radius: 0.7,
+            focal_plane: 100.0,
+            max_blur: 0.5,
+        };
+        let morrigan_fov = 28.1_f32.to_radians();
+        let m1080 = dof_from_dao_params_for_height(morrigan, DepthOfFieldMode::Bokeh, morrigan_fov, 1080.0)
+            .expect("morrigan dof");
+        let f_len = 0.5 * m1080.sensor_height / (0.5 * morrigan_fov).tan();
+        let coc_at = |depth: f32| {
+            let scale = f_len * f_len / (m1080.sensor_height * m1080.aperture_f_stops);
+            (scale * (depth - m1080.focal_distance).abs() / (depth * (m1080.focal_distance - f_len))) * 1080.0
+        };
+        assert!(
+            coc_at(20.0) >= 10.0,
+            "background houses at 20m must have clearly visible bokeh (>=10px), got {:.2}px (f/{:.1})",
+            coc_at(20.0),
+            m1080.aperture_f_stops
+        );
+        assert!(
+            coc_at(1.80) <= 2.0 && coc_at(2.08) <= 2.0,
+            "speaker face/shoulders (±15cm) must stay crisp, got {:.2}px / {:.2}px",
+            coc_at(1.80),
+            coc_at(2.08)
+        );
+        let m_retina = dof_from_dao_params_for_height(morrigan, DepthOfFieldMode::Bokeh, morrigan_fov, 1890.0)
+            .expect("morrigan retina dof");
+        assert!(
+            m_retina.max_circle_of_confusion_diameter > m1080.max_circle_of_confusion_diameter * 1.5,
+            "Retina viewport must scale max_coc proportionally ({} vs {})",
+            m_retina.max_circle_of_confusion_diameter,
+            m1080.max_circle_of_confusion_diameter
+        );
 
         // Wide sharp-zone cutscene (`focus < radius`) stays anchored on the authored focus distance
         // so close-up foreground NPCs are not shifted behind the focal plane.
