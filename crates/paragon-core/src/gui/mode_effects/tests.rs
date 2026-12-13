@@ -182,6 +182,7 @@ fn a_failed_load_names_its_message_by_code_then_kind() {
         }
     );
     assert_eq!(fail_load(0, FAIL_LOAD_AREA).string, 0);
+    assert_eq!(fail_load(0, FAIL_LOAD_AREA).popup(), None);
 }
 
 /// The modes a base request can name (their slot +0x28).

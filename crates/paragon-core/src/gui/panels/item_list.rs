@@ -9,11 +9,15 @@ mod refresh;
 pub use filter::{ALL_ITEMS_KEY, ItemFilter};
 pub use refresh::{gui_inventory_on_show, refresh};
 
-use crate::gui::views::ItemView;
+use super::openers::index;
+use crate::gui::views::{ItemView, Slot};
 use crate::world::World;
 
 /// One entry of an inventory or store item view (`GroupSize`, `AbilityInstance`, `Item.*`).
-pub(super) fn item_entry(item: &ItemView, instance: Option<&crate::gui::views::Slot>, tail: &[&str]) -> Option<String> {
+pub(super) fn item_entry(items: &[ItemView], instances: &[Option<Slot>], n: &str, tail: &[&str]) -> Option<String> {
+    let at = index(n)?;
+    let item = items.get(at)?;
+    let instance = instances.get(at).and_then(Option::as_ref);
     match tail {
         ["AbilityInstance"] => Some(instance.map_or(0, |s| s.ability).to_string()),
         ["AbilityInstance", field @ ..] => crate::gui::tree::Tree::slot(instance?, field),

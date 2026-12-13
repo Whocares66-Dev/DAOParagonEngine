@@ -122,24 +122,7 @@ pub(super) fn index(s: &str) -> Option<usize> {
     s.parse().ok()
 }
 
-/// Splits a dot-separated path into segments without heap allocation for paths up to 16 segments.
-pub(super) fn with_parts<R>(path: &str, f: impl FnOnce(&[&str]) -> R) -> R {
-    let mut buf = [""; 16];
-    let mut len = 0;
-    let mut iter = path.split('.');
-    for part in iter.by_ref() {
-        if len == buf.len() {
-            let mut rest = Vec::with_capacity(len + 4);
-            rest.extend_from_slice(&buf);
-            rest.push(part);
-            rest.extend(iter);
-            return f(&rest);
-        }
-        buf[len] = part;
-        len += 1;
-    }
-    f(&buf[..len])
-}
+pub(super) use crate::gui::tree::with_parts;
 
 /// Strips `prefix` from `s` ASCII-case-insensitively, returning the remainder.
 pub(super) fn strip_prefix_no_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {

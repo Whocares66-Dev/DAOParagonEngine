@@ -44,7 +44,7 @@ fn version_string() -> String {
 }
 
 /// Walk ordinary token paths on the stack, retaining every segment of deeper paths.
-fn with_parts<R>(path: &str, f: impl FnOnce(&[&str]) -> R) -> R {
+pub(super) fn with_parts<R>(path: &str, f: impl FnOnce(&[&str]) -> R) -> R {
     let mut buf = [""; 16];
     let mut len = 0;
     let mut iter = path.split('.');

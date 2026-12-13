@@ -10,7 +10,7 @@
 //! the view is built again (`FilteredGroupedItemView::Refresh` 0x007FB570), which tells its observers.
 
 use super::item_list::item_entry;
-use super::openers::{flag, index};
+use super::openers::flag;
 use crate::gui::tree::Tree;
 
 /// The switch that shows the container's page (+0x22C), which the movie writes 0 as it closes (Container.as:88).
@@ -26,23 +26,10 @@ impl Tree {
             ["CanAddItemsToContainer"] => Some(flag(container.is_some_and(|c| c.can_add))),
             ["ContainerView"] => container.map(|_| String::new()),
             ["PartyBackpackView" | "PartyPlotItemsView"] => Some(String::new()),
-            ["PartyBackpackView", n, tail @ ..] => {
-                let at = index(n)?;
-                let item = self.backpack_items.get(at)?;
-                // Only the backpack's view has the creature (GUIInventory +0x1FC, `SetCreatureId` 0x007FBBF0 from the
-                // scene's `SelectedGUICharacterChangedMessage` 0x007319E0).
-                let instance = self.backpack_instances.get(at).and_then(Option::as_ref);
-                item_entry(item, instance, tail)
-            }
-            // The plot items' and the container's views have none: their entries hold a null instance (0x007FBA35).
-            [view @ ("PartyPlotItemsView" | "ContainerView"), n, tail @ ..] => {
-                let items = if *view == "ContainerView" {
-                    &container?.items
-                } else {
-                    &self.plot_items
-                };
-                item_entry(items.get(index(n)?)?, None, tail)
-            }
+            // Only the backpack has a creature (GUIInventory +0x1FC, SetCreatureId 0x007FBBF0 from 0x007319E0).
+            ["PartyBackpackView", n, tail @ ..] => item_entry(&self.backpack_items, &self.backpack_instances, n, tail),
+            ["PartyPlotItemsView", n, tail @ ..] => item_entry(&self.plot_items, &[], n, tail),
+            ["ContainerView", n, tail @ ..] => item_entry(&container?.items, &[], n, tail),
             _ => None,
         }
     }

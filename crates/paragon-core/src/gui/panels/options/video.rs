@@ -80,24 +80,11 @@ const LEAST_LISTED_SIZE: (u32, u32) = (800, 600);
 /// taken.
 const CLOSEST_RESOLUTION_LIMIT: u64 = 100_000;
 
-/// The adapter's mode list as `CD3DEnumeration::EnumerateAdapters` (0x0086DC80) keeps it from the display's: the modes
-/// of the format ([`FULL_SCREEN_BITS`]) at least [`LEAST_LISTED_SIZE`], sorted (`std::sort` with `DisplayModeLess`, its
-/// median at `std::_Med3` 0x0086BF10) wider first, then taller, then the higher format, then the higher refresh rate.
-/// The searches below take the first of equals, so this order, not the display's, settles a tie.
-fn adapter_modes(listed: &[ListedMode]) -> Vec<ListedMode> {
-    let (least_width, least_height) = LEAST_LISTED_SIZE;
-    let mut modes: Vec<ListedMode> = listed
-        .iter()
-        .copied()
-        .filter(|m| m.bits == FULL_SCREEN_BITS && m.width >= least_width && m.height >= least_height)
-        .collect();
-    modes.sort_by_key(|m| std::cmp::Reverse((m.width, m.height, m.refresh_millihertz)));
-    modes
-}
-
 /// The full-screen mode the device is made or changed at (`AcquireGraphicsDriver` 0x00865860 at the start,
 /// `D3DGraphicsDriver::SetDisplayMode` 0x0086ADF0 after, both through `FitCreationParametersToMode` 0x00866E00), from
-/// the adapter's list ([`adapter_modes`]):
+/// the modes of [`FULL_SCREEN_BITS`] at least [`LEAST_LISTED_SIZE`]. Ties follow the adapter order of
+/// `CD3DEnumeration::EnumerateAdapters` (0x0086DC80, `DisplayModeLess` at 0x0086BF10), wider first, then taller,
+/// then higher refresh.
 ///
 /// - The size: `D3DGraphicsDriverManager::FindClosestDisplayResolution` (0x00866250): of the adapter's modes, the first
 ///   with the least |dw| + |dh| from the wanted size (a later one only where strictly nearer, under
@@ -113,34 +100,28 @@ fn adapter_modes(listed: &[ListedMode]) -> Vec<ListedMode> {
 ///   no desktop rate known (winit's `None`; the exe's 0 skips the search, 0x00867544), the size's first in the
 ///   adapter's list.
 pub fn full_screen_mode(listed: &[ListedMode], want: (u32, u32), desktop_refresh: Option<u32>) -> Option<ListedMode> {
-    let modes = adapter_modes(listed);
-    let distance = |m: &ListedMode| u64::from(m.width.abs_diff(want.0)) + u64::from(m.height.abs_diff(want.1));
-    let mut best: Option<(&ListedMode, u64)> = None;
-    for mode in &modes {
-        let d = distance(mode);
-        if d < best.map_or(CLOSEST_RESOLUTION_LIMIT, |b| b.1) {
-            best = Some((mode, d));
-            if d == 0 {
-                break;
-            }
-        }
-    }
-    let (first, _) = best?;
-    let Some(desktop) = desktop_refresh.filter(|r| *r != 0) else {
-        return Some(*first);
-    };
-    let at_size = |m: &&ListedMode| m.width == first.width && m.height == first.height;
-    let mut nearest: Option<(&ListedMode, u32)> = None;
-    for mode in modes.iter().filter(at_size) {
-        let d = mode.refresh_millihertz.abs_diff(desktop);
-        if nearest.is_none_or(|n| d < n.1) {
-            nearest = Some((mode, d));
-            if d == 0 {
-                break;
-            }
-        }
-    }
-    Some(*nearest.map_or(first, |n| n.0))
+    use std::cmp::Reverse;
+
+    let (min_width, min_height) = LEAST_LISTED_SIZE;
+    let desktop = desktop_refresh.filter(|&r| r != 0);
+    listed
+        .iter()
+        .copied()
+        .filter(|m| m.bits == FULL_SCREEN_BITS && m.width >= min_width && m.height >= min_height)
+        .filter_map(|m| {
+            let distance = u64::from(m.width.abs_diff(want.0)) + u64::from(m.height.abs_diff(want.1));
+            (distance < CLOSEST_RESOLUTION_LIMIT).then_some((distance, m))
+        })
+        .min_by_key(|(distance, m)| {
+            (
+                *distance,
+                Reverse(m.width),
+                Reverse(m.height),
+                desktop.map_or(0, |r| m.refresh_millihertz.abs_diff(r)),
+                Reverse(m.refresh_millihertz),
+            )
+        })
+        .map(|(_, m)| m)
 }
 
 impl Options {

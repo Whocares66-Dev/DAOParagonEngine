@@ -86,56 +86,44 @@ fn missing_module_name(module: &str, add_ins: Option<&[(String, String)]>) -> St
         .map_or_else(|| module.to_owned(), |(_, name)| name.clone())
 }
 
+pub(super) fn one_button_popup(message: i32, label: i32, callback: &str, argument: Option<String>) -> Popup {
+    Popup {
+        message,
+        kind: 0,
+        owner: crate::scripting::value::OBJECT_INVALID,
+        input: false,
+        default_input: 0,
+        notice: Some(Notice {
+            label,
+            callback: callback.to_owned(),
+        }),
+        argument,
+    }
+}
+
 /// The box of a module that cannot be opened (`LoadModule` 0x005D95C0, 0x005DA37E to 0x005DA448, `ShowPopup`
 /// 0x00606BD0): its text [`MODULE_MISSING_TEXT`] formatted with `name`, one button labelled [`MODULE_MISSING_BUTTON`]
 /// that sends [`GUI_DIALOG_RESULT`]. Like the unreadable save's box it has no popups.gda row, no owner and no input
 /// field.
 pub fn module_missing_popup(name: String) -> Popup {
-    Popup {
-        message: MODULE_MISSING_TEXT,
-        kind: 0,
-        owner: crate::scripting::value::OBJECT_INVALID,
-        input: false,
-        default_input: 0,
-        notice: Some(Notice {
-            label: MODULE_MISSING_BUTTON,
-            callback: GUI_DIALOG_RESULT.to_owned(),
-        }),
-        argument: Some(name),
-    }
+    one_button_popup(
+        MODULE_MISSING_TEXT,
+        MODULE_MISSING_BUTTON,
+        GUI_DIALOG_RESULT,
+        Some(name),
+    )
 }
 
 /// The box of a save that cannot be read: its text, and one button, labelled 0x4F76B, that sends `GUI.DialogBoxClosed`
 /// (the callback string `FailLoad` gives its box too). It has no popups.gda row, no owner and no input field.
 pub fn failed_popup() -> Popup {
-    Popup {
-        message: LOAD_FAILED_TEXT,
-        kind: 0,
-        owner: crate::scripting::value::OBJECT_INVALID,
-        input: false,
-        default_input: 0,
-        notice: Some(Notice {
-            label: FAIL_POPUP_BUTTON as i32,
-            callback: FAIL_POPUP_EVENT.to_owned(),
-        }),
-        argument: None,
-    }
+    one_button_popup(LOAD_FAILED_TEXT, FAIL_POPUP_BUTTON as i32, FAIL_POPUP_EVENT, None)
 }
 
 /// A modal error box when saving to disk fails, naming the affected slot and failure reason.
 pub fn save_failed_popup(slot: &str, error: &str) -> Popup {
-    Popup {
-        message: 0,
-        kind: 0,
-        owner: crate::scripting::value::OBJECT_INVALID,
-        input: false,
-        default_input: 0,
-        notice: Some(Notice {
-            label: FAIL_POPUP_BUTTON as i32,
-            callback: FAIL_POPUP_EVENT.to_owned(),
-        }),
-        argument: Some(format!("Failed to save game ({slot}): {error}")),
-    }
+    let argument = format!("Failed to save game ({slot}): {error}");
+    one_button_popup(0, FAIL_POPUP_BUTTON as i32, FAIL_POPUP_EVENT, Some(argument))
 }
 
 impl Interface {
@@ -171,6 +159,17 @@ impl Interface {
 mod tests {
     use super::*;
     use crate::world::World;
+
+    #[test]
+    fn save_failure_keeps_the_formatted_argument_with_message_zero() {
+        let popup = save_failed_popup("Slot 2", "disk full");
+        assert_eq!(popup.message, 0);
+        assert_eq!(
+            popup.argument.as_deref(),
+            Some("Failed to save game (Slot 2): disk full")
+        );
+        assert_eq!(popup.notice, failed_popup().notice);
+    }
 
     /// A talk table that has every string.
     #[expect(

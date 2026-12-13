@@ -7,7 +7,7 @@ use crate::gui::views::{ContainerView, ItemView, Slot, StoreView};
 /// hold an instance (`Refresh` 0x007FB9CB); the store's and the plot items' views have none (0x007FBA35).
 #[test]
 fn only_the_inventorys_backpack_view_shows_the_entrys_instance() {
-    let mut tree = backpack(vec![stacked(5, 0)]);
+    let mut tree = backpack(vec![stacked(5, 0), stacked(8, 0)]);
     tree.plot_items = vec![stacked(6, 0)];
     tree.backpack_instances = vec![Some(Slot {
         ability: 7,
@@ -22,6 +22,14 @@ fn only_the_inventorys_backpack_view_shows_the_entrys_instance() {
         tree.get("GUIInventory.PartyBackpackView.0.AbilityInstance.Status")
             .as_deref(),
         Some("1")
+    );
+    assert_eq!(
+        tree.get("GUIInventory.PartyBackpackView.1.AbilityInstance").as_deref(),
+        Some("0")
+    );
+    assert_eq!(
+        tree.get("GUIInventory.PartyBackpackView.1.AbilityInstance.Status"),
+        None
     );
     assert_eq!(
         tree.get("GUIInventory.PartyPlotItemsView.0.AbilityInstance").as_deref(),

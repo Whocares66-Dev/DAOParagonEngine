@@ -786,6 +786,18 @@ fn find_closest_display_resolution_0x00866250_takes_the_exact_then_the_nearest_s
     );
 }
 
+#[test]
+fn display_size_ties_prefer_height_before_refresh_and_exclude_the_distance_limit() {
+    let modes = [adapter_mode(1920, 1080, 32, 60), adapter_mode(1920, 1200, 32, 75)];
+    assert_eq!(full_screen_mode(&modes, (1920, 1140), Some(60_000)), Some(modes[1]));
+    let mode = adapter_mode(800, 600, 32, 60);
+    assert_eq!(full_screen_mode(&[mode], (100_800, 600), None), None);
+    assert_eq!(full_screen_mode(&[mode], (100_799, 600), None), Some(mode));
+    let huge = adapter_mode(u32::MAX, 601, 32, 60);
+    assert_eq!(full_screen_mode(&[huge], (0, 600), None), None);
+    assert_eq!(full_screen_mode(&[huge], (u32::MAX, 600), None), Some(huge));
+}
+
 /// EnumerateAdapters 0x0086DC80 shall keep no mode narrower than 800 or shorter than 600 (CD3DEnumeration's
 /// minWidth and minHeight, 0x0086D630), so a smaller size asked is given the nearest mode of at least that size.
 #[test]
@@ -816,6 +828,7 @@ fn fit_creation_parameters_to_mode_0x00866e00_takes_the_refresh_nearest_the_desk
         ("nearest of the size", Some(75_000), 0),
         ("a tie: the higher, first in the adapter's order", Some(90_000), 1),
         ("none known", None, 2),
+        ("zero means unknown", Some(0), 2),
     ];
     for (name, desktop, expected) in cases {
         assert_eq!(

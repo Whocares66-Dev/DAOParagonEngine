@@ -6,7 +6,6 @@
 //! (`crate::game::store::trade`).
 
 use super::item_list::item_entry;
-use super::openers::index;
 use crate::gui::tree::Tree;
 use crate::gui::views::{Invoke, ItemView, StoreView};
 use crate::world::World;
@@ -38,8 +37,8 @@ pub fn scene_path(store: Option<&StoreView>, backpack: &[ItemView], rest: &[&str
     let stock = store.map_or(&[][..], |s| &s.items[..]);
     match rest {
         ["StoreView" | "PartyBackpackView"] => Some(String::new()),
-        ["StoreView", n, tail @ ..] => entry(stock, n, tail),
-        ["PartyBackpackView", n, tail @ ..] => entry(backpack, n, tail),
+        ["StoreView", n, tail @ ..] => item_entry(stock, &[], n, tail),
+        ["PartyBackpackView", n, tail @ ..] => item_entry(backpack, &[], n, tail),
         _ => None,
     }
 }
@@ -51,11 +50,6 @@ pub fn count(store: Option<&StoreView>, backpack: &[ItemView], path: &str) -> Op
         BACKPACK_VIEW => Some(backpack.len()),
         _ => None,
     }
-}
-
-/// One entry of a view, by its index.
-fn entry(items: &[ItemView], n: &str, tail: &[&str]) -> Option<String> {
-    item_entry(items.get(index(n)?)?, None, tail)
 }
 
 /// The callback `Store::BuyItem` (0x007ECF00 at 0x007ED14C) sends when the backpack refuses: `Store.FlashFullOverlay`

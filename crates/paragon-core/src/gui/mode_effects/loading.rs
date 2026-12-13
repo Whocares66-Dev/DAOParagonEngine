@@ -144,17 +144,13 @@ impl LoadFailure {
     /// (the `JZ` at 0x006C5B4F): the data's box is then null. Like the unreadable save's box it has no popups.gda row
     /// and no owner.
     pub fn popup(&self) -> Option<crate::gui::Popup> {
-        (self.string != 0).then(|| crate::gui::Popup {
-            message: self.string as i32,
-            kind: 0,
-            owner: crate::scripting::value::OBJECT_INVALID,
-            input: false,
-            default_input: 0,
-            notice: Some(crate::gui::Notice {
-                label: FAIL_POPUP_BUTTON as i32,
-                callback: FAIL_POPUP_EVENT.to_owned(),
-            }),
-            argument: None,
+        (self.string != 0).then(|| {
+            crate::gui::load_slot::one_button_popup(
+                self.string as i32,
+                FAIL_POPUP_BUTTON as i32,
+                FAIL_POPUP_EVENT,
+                None,
+            )
         })
     }
 }

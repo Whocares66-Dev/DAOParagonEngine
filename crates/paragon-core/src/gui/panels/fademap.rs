@@ -2,7 +2,7 @@
 //! answers in the data tree. The scene's reading is at the head of the app's ui/fademap.rs, which opens it.
 
 use super::openers::{index, join_comma, with_parts};
-use crate::gui::panels::world_map::{pin_field, pin_view, take_pin_writes};
+use crate::gui::panels::world_map::{pin_field, pin_view, take_indexed_pin_writes};
 use crate::gui::tree::{PinView, Tree};
 use crate::world::worldmap::{PinStatus, WorldMap};
 use std::fmt::Write;
@@ -23,9 +23,13 @@ impl FadeMapView {
         let Some((id, map)) = wm.fade_map() else {
             return Self::default();
         };
+        let (pins, last_states) = wm
+            .pins_of(id)
+            .map(|(_, p)| (pin_view(p, text), p.last_state().0))
+            .unzip();
         Self {
-            pins: wm.pins_of(id).map(|(_, p)| pin_view(p, text)).collect(),
-            last_states: wm.pins_of(id).map(|(_, p)| p.last_state().0).collect(),
+            pins,
+            last_states,
             player_area: wm.player_area(map).to_owned(),
         }
     }
@@ -36,9 +40,12 @@ impl FadeMapView {
 /// `WorldMap.FadeMap.Locations.<n>.LastState` is the Fade map's n-th pin; each write is taken out of the tree, and one
 /// that is no number is dropped. True where a pin took one.
 pub fn take_last_states(tree: &mut Tree, wm: &mut WorldMap) -> bool {
-    let pins: Vec<u32> = wm.fade_map().map_or_default(|(_, m)| m.pins().to_vec());
-    take_pin_writes(tree, &pins, "WorldMap.FadeMap", "LastState", |pin, v| {
+    let Some((map, fade)) = wm.fade_map() else {
+        return false;
+    };
+    take_indexed_pin_writes(tree, fade.pins().len(), "WorldMap.FadeMap", "LastState", |n, v| {
         let Ok(v) = v.parse::<i32>() else { return false };
+        let pin = wm.map(map).expect("the Fade map is still present").pins()[n];
         wm.set_pin_last_state(pin, PinStatus(v));
         true
     })
@@ -136,5 +143,24 @@ mod tests {
         assert!(take_last_states(&mut tree, w.world_map_mut()));
         assert_eq!(last(w.world_map()), [before[0], 2]);
         assert!(tree.written.is_empty());
+
+        for (index, value) in [("1", "3"), ("0", "2"), ("01", "4"), ("2", "5")] {
+            tree.written
+                .insert(format!("WorldMap.FadeMap.Locations.{index}.LastState"), value.into());
+        }
+        assert!(take_last_states(&mut tree, w.world_map_mut()));
+        assert_eq!(FadeMapView::of(w.world_map(), &|_| String::new()).last_states, [2, 3]);
+        assert_eq!(tree.written.len(), 2);
+        assert!(tree.written.contains_key("WorldMap.FadeMap.Locations.01.LastState"));
+        assert!(tree.written.contains_key("WorldMap.FadeMap.Locations.2.LastState"));
+    }
+
+    #[test]
+    fn no_fade_map_leaves_pending_writes_alone() {
+        let mut tree = Tree::default();
+        let key = "WorldMap.FadeMap.Locations.0.LastState";
+        tree.written.insert(key.into(), "3".into());
+        assert!(!take_last_states(&mut tree, &mut WorldMap::default()));
+        assert_eq!(tree.written[key], "3");
     }
 }

@@ -277,20 +277,8 @@ pub fn take_recently_activated(tree: &mut Tree, wm: &mut WorldMap) -> bool {
     )
 }
 
-/// The movie's writes of one field of a map's pins, each taken out of the tree: `<map>.Locations.<n>.<field>` is the
-/// map's n-th pin's, and `apply` is given the pin and the text, answering whether it took it. True where a pin took
-/// one.
-pub(crate) fn take_pin_writes(
-    tree: &mut Tree,
-    pins: &[u32],
-    map: &str,
-    field: &str,
-    mut apply: impl FnMut(u32, &str) -> bool,
-) -> bool {
-    take_indexed_pin_writes(tree, pins.len(), map, field, |n, v| apply(pins[n], v))
-}
-
-fn take_indexed_pin_writes(
+/// Take each write to `<map>.Locations.<n>.<field>` in pin order. True if any index and value were accepted.
+pub(super) fn take_indexed_pin_writes(
     tree: &mut Tree,
     count: usize,
     map: &str,
