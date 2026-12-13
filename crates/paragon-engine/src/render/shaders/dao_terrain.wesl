@@ -42,7 +42,7 @@
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of
 // field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, apply_scene_fog, SceneFog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, dao_terrain_detail, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief, lamp_falloff, blinn_phong_light};
+import paragon_engine::render::shaders::dao_common::{game_axes, apply_scene_fog, SceneFog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, dao_terrain_detail, dao_bicubic_lightmap_taps, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief, lamp_falloff, blinn_phong_light};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
 import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_to_light, point_light_shadow};
@@ -178,6 +178,19 @@ fn colour_sample(v: f32, uv: vec2<f32>, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) ->
     return vec4<f32>(iec_to_working_linear(c.rgb), c.a);
 }
 
+// 4-tap cubic B-spline lightmap fetch clamped inside `offset_scale` with continuous UV derivatives.
+fn sample_terrain_lightmap(uv: vec2<f32>, offset_scale: vec4<f32>) -> vec4<f32> {
+    let ddx_lm = dpdx(uv);
+    let ddy_lm = dpdy(uv);
+    let tex_size = vec2<f32>(textureDimensions(lightmap_texture));
+    let taps = dao_bicubic_lightmap_taps(uv, tex_size, offset_scale);
+    let s00 = textureSampleGrad(lightmap_texture, lightmap_sampler, vec2<f32>(taps.uv0.x, taps.uv0.y), ddx_lm, ddy_lm);
+    let s10 = textureSampleGrad(lightmap_texture, lightmap_sampler, vec2<f32>(taps.uv1.x, taps.uv0.y), ddx_lm, ddy_lm);
+    let s01 = textureSampleGrad(lightmap_texture, lightmap_sampler, vec2<f32>(taps.uv0.x, taps.uv1.y), ddx_lm, ddy_lm);
+    let s11 = textureSampleGrad(lightmap_texture, lightmap_sampler, vec2<f32>(taps.uv1.x, taps.uv1.y), ddx_lm, ddy_lm);
+    return mix(mix(s11, s01, taps.weight0.x), mix(s10, s00, taps.weight0.x), taps.weight0.y);
+}
+
 // Terrain3.psh (model 1) and SM2_Terrain3.psh (model 2): the three layers, the lightmap, and the sun's diffuse the
 // vertex shader works out (Terrain3.vsh o3: sat(N.-sun) c3; SM2_Terrain3.vsh oT1: the half-lambert squared,
 // min((0.5 N.-sun + 0.5)^2, 1) c3), per pixel here on the interpolated normal. Terrain3 shadows the sun's light by the
@@ -216,7 +229,7 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
         }
     }
     let lightmap_uv = uv * material.lightmap_offset_scale.zw + material.lightmap_offset_scale.xy;
-    let lightmap_raw = textureSample(lightmap_texture, lightmap_sampler, clamped(lightmap_uv, textureDimensions(lightmap_texture)));
+    let lightmap_raw = sample_terrain_lightmap(lightmap_uv, material.lightmap_offset_scale);
     let lm_srgb = iec_linear_to_srgb(lightmap_raw.rgb);
     var dynamic_diffuse = vec3<f32>(0.0);
     let dyn_count = min(dynamic_lights.count.x, arrayLength(&dynamic_lights.lights));
@@ -295,7 +308,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         lit += max(dot(n, -material.sun_direction.xyz), 0.0) * sun_authored;
     }
     let lightmap_uv = uv * material.lightmap_offset_scale.zw + material.lightmap_offset_scale.xy;
-    let lightmap_raw = textureSample(lightmap_texture, lightmap_sampler, clamped(lightmap_uv, textureDimensions(lightmap_texture)));
+    let lightmap_raw = sample_terrain_lightmap(lightmap_uv, material.lightmap_offset_scale);
     let lm_srgb = iec_linear_to_srgb(lightmap_raw.rgb); // r3
     // Terrain1.psh's Sh: the maps' shadow, none on what faces away from the sun; it lowers the sun's light
     // and the bake by 15 percent of itself (0.15 + 0.35 sat(g_vCameraPosition.w), whose w is 0).

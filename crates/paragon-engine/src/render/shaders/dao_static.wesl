@@ -45,7 +45,7 @@
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, apply_scene_fog, mix_hdr_fog, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief};
+import paragon_engine::render::shaders::dao_common::{game_axes, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, dao_bicubic_lightmap_taps, apply_scene_fog, mix_hdr_fog, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -256,13 +256,29 @@ fn sample_decal_bias(slot: u32, uv: vec2<f32>, bias: f32) -> vec4<f32> {
     }
 }
 
-fn sample_lightmap(slot: u32, uv: vec2<f32>) -> vec4<f32> {
+// 4-tap cubic B-spline lightmap fetch clamped inside `offset_scale` with continuous UV derivatives
+// so baked lightmaps lose bilinear staircase artifacts without atlas seam bleeding or mip-grid lines.
+fn sample_lightmap(slot: u32, uv: vec2<f32>, offset_scale: vec4<f32>) -> vec4<f32> {
+    let ddx_lm = dpdx(uv);
+    let ddy_lm = dpdy(uv);
     @if(BINDLESS) {
         let b = material_indices[slot];
-        return textureSample(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], uv);
+        let tex_size = vec2<f32>(textureDimensions(bindless_textures_2d[b.lightmap_texture]));
+        let taps = dao_bicubic_lightmap_taps(uv, tex_size, offset_scale);
+        let s00 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv0.x, taps.uv0.y), ddx_lm, ddy_lm);
+        let s10 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv1.x, taps.uv0.y), ddx_lm, ddy_lm);
+        let s01 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv0.x, taps.uv1.y), ddx_lm, ddy_lm);
+        let s11 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv1.x, taps.uv1.y), ddx_lm, ddy_lm);
+        return mix(mix(s11, s01, taps.weight0.x), mix(s10, s00, taps.weight0.x), taps.weight0.y);
     }
     @else {
-        return textureSample(lightmap_texture, lightmap_sampler, uv);
+        let tex_size = vec2<f32>(textureDimensions(lightmap_texture));
+        let taps = dao_bicubic_lightmap_taps(uv, tex_size, offset_scale);
+        let s00 = textureSampleGrad(lightmap_texture, lightmap_sampler, vec2<f32>(taps.uv0.x, taps.uv0.y), ddx_lm, ddy_lm);
+        let s10 = textureSampleGrad(lightmap_texture, lightmap_sampler, vec2<f32>(taps.uv1.x, taps.uv0.y), ddx_lm, ddy_lm);
+        let s01 = textureSampleGrad(lightmap_texture, lightmap_sampler, vec2<f32>(taps.uv0.x, taps.uv1.y), ddx_lm, ddy_lm);
+        let s11 = textureSampleGrad(lightmap_texture, lightmap_sampler, vec2<f32>(taps.uv1.x, taps.uv1.y), ddx_lm, ddy_lm);
+        return mix(mix(s11, s01, taps.weight0.x), mix(s10, s00, taps.weight0.x), taps.weight0.y);
     }
 }
 
@@ -688,7 +704,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Static3.psh: lightmap, ambient, and the lamps' and sun's diffuse (Static3.vsh's COLOR0) by
         // the lightmap's alpha, times the diffuse texture; the tint is a lerp towards its colour. Static3_Alpha.psh
         // writes the texture's alpha times the opacity, not the opacity.
-        let lm_raw = sample_lightmap(slot, in.uv_b * inst_lm_scale.zw + inst_lm_scale.xy);
+        let lm_raw = sample_lightmap(slot, in.uv_b * inst_lm_scale.zw + inst_lm_scale.xy, inst_lm_scale);
         let lm_srgb = iec_linear_to_srgb(lm_raw.rgb);
         let sun_dot = dot(geometric, -material.sun_direction.xyz);
         let sun_diffuse = select(saturate(sun_dot), half_lambert_squared(sun_dot), sm2);
@@ -750,7 +766,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             lit_linear = lamp_sum.linear + dyn_sum.linear;
             emissive = iec_to_working_linear(sample_emissive(slot, in.uv).rgb);
         } else {
-            let lm_raw = sample_lightmap(slot, in.uv_b * inst_lm_scale.zw + inst_lm_scale.xy);
+            let lm_raw = sample_lightmap(slot, in.uv_b * inst_lm_scale.zw + inst_lm_scale.xy, inst_lm_scale);
             let lm_srgb = iec_linear_to_srgb(lm_raw.rgb);
             lit_authored = lights * lm_raw.a + lm_srgb + ambient_authored + dyn_sum.authored;
             lit_linear = lamp_sum.linear * lm_raw.a + dyn_sum.linear;
@@ -862,7 +878,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let lightmap_uv = in.uv_b * inst_lm_scale.zw + inst_lm_scale.xy;
     // A prop has no lightmap: its lamps and sun count whole, as under a lightmap of alpha 1 and no
     // colour (Prop1.psh adds them to the ambient straight, and its highlight is not lowered).
-    let lm_raw = select(sample_lightmap(slot, lightmap_uv), vec4<f32>(0.0, 0.0, 0.0, 1.0), prop);
+    let lm_raw = select(sample_lightmap(slot, lightmap_uv, inst_lm_scale), vec4<f32>(0.0, 0.0, 0.0, 1.0), prop);
     let lm_srgb = select(iec_linear_to_srgb(lm_raw.rgb), vec3<f32>(0.0), prop);
     let darken = saturate(material.misc.w) * 0.35 + 0.15;
     var diffuse_shadow = shadow * lm_raw.a;

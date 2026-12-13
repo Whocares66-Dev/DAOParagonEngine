@@ -457,3 +457,46 @@ fn dao_terrain_detail(world_xz: vec2<f32>, dist: f32) -> vec4<f32> {
 fn dao_terrain_detail(world_xz: vec2<f32>, dist: f32) -> vec4<f32> {
     return vec4<f32>(0.0, 0.0, 1.0, 1.0);
 }
+
+// 4-tap cubic B-spline lightmap tap coordinates and axis blend weights (Sigg & Hadwiger 2005).
+// Strictly non-negative weights (zero ringing / zero overshoot), clamped half a texel inside
+// `[offset, offset + scale]` so lightmap atlas sub-charts never bleed across chart borders.
+struct DaoBicubicTaps {
+    uv0: vec2<f32>,
+    uv1: vec2<f32>,
+    weight0: vec2<f32>,
+};
+
+fn dao_bicubic_lightmap_taps(
+    uv: vec2<f32>,
+    tex_size: vec2<f32>,
+    offset_scale: vec4<f32>,
+) -> DaoBicubicTaps {
+    let inv_size = vec2<f32>(1.0) / max(tex_size, vec2<f32>(1.0));
+    let texel = uv * tex_size - vec2<f32>(0.5);
+    let f = fract(texel);
+    let base = floor(texel) + vec2<f32>(0.5);
+    let f2 = f * f;
+    let f3 = f2 * f;
+
+    let w0 = (1.0 / 6.0) * (vec2<f32>(1.0) - 3.0 * f + 3.0 * f2 - f3);
+    let w1 = (1.0 / 6.0) * (vec2<f32>(4.0) - 6.0 * f2 + 3.0 * f3);
+    let w2 = (1.0 / 6.0) * (vec2<f32>(1.0) + 3.0 * f + 3.0 * f2 - 3.0 * f3);
+    let w3 = (1.0 / 6.0) * f3;
+
+    let g0 = w0 + w1;
+    let g1 = w2 + w3;
+    let h0 = (w1 / max(g0, vec2<f32>(1e-5))) - vec2<f32>(1.0);
+    let h1 = (w3 / max(g1, vec2<f32>(1e-5))) + vec2<f32>(1.0);
+
+    let rect_min = min(offset_scale.xy, offset_scale.xy + offset_scale.zw);
+    let rect_max = max(offset_scale.xy, offset_scale.xy + offset_scale.zw);
+    let center = 0.5 * (rect_min + rect_max);
+    let half_span = max(0.5 * (rect_max - rect_min) - 0.5 * inv_size, vec2<f32>(0.0));
+    let clamp_min = center - half_span;
+    let clamp_max = center + half_span;
+
+    let uv0 = clamp((base + h0) * inv_size, clamp_min, clamp_max);
+    let uv1 = clamp((base + h1) * inv_size, clamp_min, clamp_max);
+    return DaoBicubicTaps(uv0, uv1, g0);
+}
