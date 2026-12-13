@@ -60,3 +60,99 @@ pub(super) fn hands(app: &mut App, id: u32, drawn: bool) {
         .combat
         .set_weapons_drawn(drawn, paragon_core::game::combat::combat_data::DrawnHand::Both);
 }
+
+pub(super) fn event_track(id: u32, times: &[f64]) -> Vec<u8> {
+    use paragon_formats::gff4::{LIST, Type};
+    use paragon_formats::gff4_writer::{FieldSpec, Writer};
+
+    let mut track = Writer::new("EVT", "V1.0");
+    let event = track.add_template(
+        "EVNT",
+        &[FieldSpec::scalar(4016, Type::F64), FieldSpec::scalar(4017, Type::U32)],
+    );
+    let root = track.root("EVT", &[FieldSpec::of_struct(4020, event, LIST)]);
+    let marks = track.structs(root, 4020, times.len());
+    for &mark in &marks {
+        track.u32(mark, 4017, id);
+    }
+    // Writer has no f64 setter. Time is the first field in each mark.
+    let mut bytes = track.save();
+    let data = u32::from_le_bytes(bytes[24..28].try_into().unwrap()) as usize;
+    for (mark, time) in marks.iter().zip(times) {
+        let start = data + mark.at;
+        bytes[start..start + 8].copy_from_slice(&time.to_le_bytes());
+    }
+    bytes
+}
+
+/// Row 148 exits through 152, whose event 32 adds the killer's row if it occurs in the chain.
+fn pose_install() -> paragon_assets::Index {
+    use crate::scripting::install_data::test_table;
+    use paragon_formats::gda::Cell::{Int, Text};
+    use paragon_formats::gff4::{LIST, Type};
+    use paragon_formats::gff4_writer::{FieldSpec, Writer};
+    let index = paragon_assets::Index::build(&std::env::temp_dir().join("paragon-pose-rows"), None, None).unwrap();
+    index.add_virtual_file(
+        "test",
+        "m2da_base.gda",
+        test_table(&["ID", "Worksheet"], &[&[Int(0), Text("anim_base".into())]]),
+    );
+    index.add_virtual_file(
+        "test",
+        "anim_base.gda",
+        test_table(
+            &["ID", "AnimName", "TransitionTo"],
+            &[
+                &[Int(148), Text("fall".into()), Int(152)],
+                &[Int(152), Text("rise".into()), Int(364)],
+            ],
+        ),
+    );
+    let mut tree = Writer::new("ANBT", "V1.0");
+    let node = tree.add_template(
+        "NODE",
+        &[
+            FieldSpec::scalar(4024, Type::String),
+            FieldSpec::scalar(4025, Type::String),
+            FieldSpec::scalar(4027, Type::U32),
+        ],
+    );
+    let root = tree.root("TREE", &[FieldSpec::of_struct(4021, node, LIST)]);
+    let rise = tree.structs(root, 4021, 1)[0];
+    tree.string(rise, 4024, "rise");
+    tree.string(rise, 4025, "rise.ani");
+    tree.u32(rise, 4027, 1);
+    index.add_virtual_file("test", "pose.anb", tree.save());
+    let mut clip = Writer::new("ANI", "V1.0");
+    let root = clip.root("ANI", &[FieldSpec::scalar(4009, Type::F32)]);
+    clip.f32(root, 4009, 1.0);
+    index.add_virtual_file("test", "rise.ani", clip.save());
+    index.add_virtual_file("test", "rise.evt", event_track(32, &[0.5]));
+    index
+}
+
+pub(super) fn pose_app() -> (App, Entity, u32) {
+    use crate::world::level::{ClipRest, ClipTree, Install};
+    let mut app = App::new();
+    rules::rules_into(app.world_mut(), default());
+    app.insert_resource(Install(std::sync::Arc::new(pose_install())))
+        .init_resource::<Assets<AnimationGraph>>()
+        .init_resource::<Assets<AnimationClip>>()
+        .init_resource::<crate::audio::creature_sound::ClipNames>()
+        .init_resource::<crate::creature::anim::ClipCache>();
+    let (drawing, creature) = creature(&mut app);
+    let graph = app
+        .world_mut()
+        .resource_mut::<Assets<AnimationGraph>>()
+        .add(AnimationGraph::new());
+    app.world_mut().entity_mut(drawing).insert((
+        AnimationGraphHandle(graph),
+        ClipRest(default(), Vec3::ONE, default()),
+        ClipTree {
+            appearance: 0,
+            gender: 0,
+        },
+    ));
+    app.world_mut().get_mut::<Performer>(drawing).unwrap().borrowed = Some("pose.anb".into());
+    (app, drawing, creature)
+}

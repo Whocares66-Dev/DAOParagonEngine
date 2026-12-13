@@ -156,14 +156,11 @@ pub(super) fn script_requests(
             }
             // `ForScript_PlaySound(path, 0, 0, 0)` (0x005BC7F0): no place, so 2-D at the listener.
             SoundRequest::Engine(path) => {
-                crate::audio::creature_sound::start_event(
+                crate::audio::creature_sound::play_event(
                     &mut output.mixer,
                     &r.listener,
                     path,
                     r.listener.at,
-                    false,
-                    false,
-                    crate::audio::mixer::EventOwner::Manager,
                     false,
                     &[],
                     "engine",

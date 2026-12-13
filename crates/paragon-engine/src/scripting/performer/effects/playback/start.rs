@@ -7,22 +7,17 @@ use super::super::{
     sync::SyncPose,
 };
 use crate::scripting::install_data::InstallData;
-use crate::scripting::performer::{
-    BLEND, TRANSITION_BLEND,
-    clips::{TABLE_APPEARANCE_ROWS, load_row},
-};
+use crate::scripting::performer::{BLEND, TRANSITION_BLEND, clips::TABLE_APPEARANCE_ROWS};
 use crate::scripting::rules;
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::animation::sync_align::SyncRequest;
 use paragon_core::animation::trees::NO_TREES;
-use paragon_core::game::combat::CreatureData;
 use paragon_core::game::effects::animation::{EFFECT_KNOCKDOWN, PoseClip, TYPE_PARALYZE, pose_start_row};
 use paragon_core::world::game::Data;
 use paragon_core::world::state::effects_holder::Effects;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::{Object, ObjectType};
-use paragon_core::world::state::object_table::Objects;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -37,26 +32,6 @@ fn effects_flags_of(object: Option<&Object>, model: Option<&ModelState>, effects
         .flatten()
         .unwrap_or(0);
     effects.valid().fold(default_flags, |flags, e| flags | e.flags)
-}
-
-fn killer_rows_of(access: &mut PoseAccess, holder: Entity) -> Option<(i32, i32)> {
-    const TYPE_DEATH: i32 = 7;
-    let world = access.p0();
-    let own = world.get::<CreatureData>(holder)?;
-    let effects = world.get::<Effects>(holder)?;
-    let objects = world.resource::<Objects>();
-    let killer = effects
-        .with_invalid()
-        .iter()
-        .find(|e| e.kind == TYPE_DEATH)
-        .and_then(|e| objects.entity(e.creator))
-        .and_then(|entity| world.get::<CreatureData>(entity));
-    Some((
-        paragon_core::animation::get_deathblow_attack_animation_id(own.combat.weapon_set()),
-        killer.map_or(0, |k| {
-            paragon_core::animation::get_killer_death_animation(k.combat.weapon_set())
-        }),
-    ))
 }
 
 /// The fade into an effect's pose as it begins: a knockdown's fall at 3.0 (seen in play, Eluvian's animation.played:
@@ -160,7 +135,7 @@ pub(super) fn start_pose(
     }
     // The killer's rows the one-shot's step adds (`AnimationStepLength` 0x006957A0), as the world has them
     // now.
-    let killer = killer_rows_of(access, holder);
+    let killer = paragon_core::game::effects::death::killer_rows(rules::rules(access.p0()), object);
     // The commands wait and go on after the pose; the clip of the effect and its step.
     let shown_clip = {
         let mut p = access.p1();
@@ -178,31 +153,17 @@ pub(super) fn start_pose(
             None
         } else {
             // No clip of the row: nothing is shown.
-            let Some((node, length)) = load_row(
-                install,
-                &mut p.graphs,
-                &mut p.clip_assets,
-                graph,
-                rest,
-                *tree,
-                &mut performer,
-                animation,
-            ) else {
+            let Some((node, length)) = p
+                .assets
+                .load_row(install, graph, rest, *tree, &mut performer, animation)
+            else {
                 return Some(());
             };
             load_chain_lengths(lengths, data, animation, |r| {
                 // 0x007A4D5F
-                load_row(
-                    install,
-                    &mut p.graphs,
-                    &mut p.clip_assets,
-                    graph,
-                    rest,
-                    *tree,
-                    &mut performer,
-                    r,
-                )
-                .map(|c| c.1)
+                p.assets
+                    .load_row(install, graph, rest, *tree, &mut performer, r)
+                    .map(|c| c.1)
             });
             let step_seconds = clip_step_seconds(
                 // 0x007A72E8

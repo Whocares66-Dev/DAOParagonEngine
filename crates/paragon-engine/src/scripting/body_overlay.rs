@@ -28,7 +28,7 @@
 
 use super::install_data::InstallData;
 use super::objects::Draws;
-use super::performer::{Performer, clips::load_row};
+use super::performer::{Performer, clips::RowAssets};
 use crate::creature::clipset::ClipSet;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -78,8 +78,7 @@ pub(super) fn attach(mut commands: Commands, creatures: Query<Entity, (With<Perf
 /// What the overlay's making reads and writes of the app ([`overlay`]).
 #[derive(SystemParam)]
 pub(super) struct OverlayBodies<'w, 's> {
-    graphs: ResMut<'w, Assets<AnimationGraph>>,
-    clip_assets: crate::audio::creature_sound::NamedClips<'w>,
+    assets: RowAssets<'w>,
     creatures: Query<
         'w,
         's,
@@ -150,16 +149,7 @@ pub(super) fn overlay(
         let (slot0, slot1) = weights(appearance, gender, chest, combat, global_13, global_14);
         let step = overlay.asks.ask(slot0, slot1, combat, wield);
         if let Step::Make { blend, .. } = step {
-            let made = load_row(
-                install,
-                &mut bodies.graphs,
-                &mut bodies.clip_assets,
-                graph,
-                rest,
-                *tree,
-                &mut performer,
-                ROW,
-            );
+            let made = bodies.assets.load_row(install, graph, rest, *tree, &mut performer, ROW);
             overlay.clip_made(made.map(|(node, _)| node), blend);
             if let Some((node, _)) = made {
                 player.play(node).repeat().set_weight(0.0);

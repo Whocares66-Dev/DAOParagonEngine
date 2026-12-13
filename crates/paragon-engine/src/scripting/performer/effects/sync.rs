@@ -2,7 +2,6 @@
 
 use super::PoseAccess;
 use crate::scripting::install_data::InstallData;
-use crate::scripting::performer::clips::load_row;
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::animation::sync_align::SyncAlign;
@@ -72,16 +71,7 @@ pub(super) fn release_pose<'a>(
                 let Ok((_, _, mut performer, _, _, _, graph, rest, tree, _)) = p.creatures.get_mut(entity) else {
                     return None;
                 };
-                load_row(
-                    install,
-                    &mut p.graphs,
-                    &mut p.clip_assets,
-                    graph,
-                    rest,
-                    *tree,
-                    &mut performer,
-                    row,
-                )
+                p.assets.load_row(install, graph, rest, *tree, &mut performer, row)
             };
             let Some((node, length)) = loaded else {
                 continue;

@@ -12,12 +12,7 @@ use paragon_core::world::World;
 /// Projectile Fire) and an area cast lands (7 Ability Cast Impact), seconds into the clip.
 pub fn cast_events(install: &paragon_assets::Index, file: &str) -> [Option<f32>; 3] {
     let _phase = paragon_assets::profile::phase("cast_events");
-    let stem = file.strip_suffix(".ani").unwrap_or(file);
-    let events = install
-        .read(&format!("{stem}.evt"))
-        .ok()
-        .and_then(|b| paragon_assets::clip_events(&b).ok())
-        .unwrap_or_default();
+    let events = crate::scripting::performer::clips::clip_events(install, file).unwrap_or_default();
     let first = |id: u32| events.iter().find(|e| e.id == id).map(|e| e.time as f32);
     [first(7), first(9), first(10)]
 }

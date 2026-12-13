@@ -5,7 +5,7 @@ mod startup;
 use super::{DeathBodies, DeathRestarted, DeathScratch};
 use crate::creature::clipset::PAUSE_ROW;
 use crate::scripting::install_data::InstallData;
-use crate::scripting::performer::{BLEND, clips::load_row};
+use crate::scripting::performer::BLEND;
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::effects::death;
@@ -104,8 +104,7 @@ pub(in crate::scripting) fn die(
                     continue;
                 }
                 let DeathBodies {
-                    mut graphs,
-                    mut clip_assets,
+                    mut assets,
                     mut creatures,
                     mut rows,
                     ..
@@ -115,16 +114,7 @@ pub(in crate::scripting) fn die(
                     continue;
                 };
                 let clip = match figure {
-                    Some((graph, rest, tree)) => load_row(
-                        &install.0,
-                        &mut graphs,
-                        &mut clip_assets,
-                        graph,
-                        rest,
-                        *tree,
-                        &mut performer,
-                        DEAD,
-                    ),
+                    Some((graph, rest, tree)) => assets.load_row(&install.0, graph, rest, *tree, &mut performer, DEAD),
                     None => performer.clips.get(&DEAD).copied(),
                 };
                 if let Some((dead, length)) = clip

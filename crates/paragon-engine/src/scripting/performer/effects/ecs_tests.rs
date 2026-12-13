@@ -290,3 +290,61 @@ fn effect_poses_gates_on_world_runs_while_still_handling_releases() {
         "unpaused world pops queued ExecuteEffect on unbodied placeable"
     );
 }
+
+#[test]
+fn exit_pose_uses_the_first_death_even_if_invalid_or_its_creator_is_missing() {
+    use paragon_core::game::combat::combat_data::WeaponSet;
+    use paragon_core::game::effects::EffectData;
+
+    for (missing, seconds) in [(false, 3.0), (true, 1.0)] {
+        let (mut app, drawing, id) = crate::scripting::performer::tests_support::pose_app();
+        let world = rules::rules_mut(app.world_mut());
+        let hero = world.hero();
+        world
+            .creature_mut(hero)
+            .unwrap()
+            .combat
+            .set_weapon_set(WeaponSet::OneWeapon);
+        world.store_property(
+            id,
+            paragon_core::game::combat::HEALTH,
+            paragon_core::world::properties::PropertyValue::Current,
+            5.0,
+        );
+        for (creator, invalid) in [
+            (if missing { u32::MAX } else { hero }, true),
+            (if missing { hero } else { id }, false),
+        ] {
+            world.effects_mut(id).unwrap().with_invalid_mut().push(EffectData {
+                kind: 7,
+                creator,
+                invalid,
+                ..default()
+            });
+        }
+        world.add_command(
+            id,
+            CommandData {
+                kind: EXECUTE_EFFECT,
+                ..default()
+            },
+        );
+        assert!(paragon_core::game::effects::animation::begin_execute_effect(world, id));
+        let now = world.clock().now as f32;
+        app.add_message::<Released>().add_systems(Update, effect_poses);
+        {
+            let mut performer = app.world_mut().get_mut::<Performer>(drawing).unwrap();
+            performer.clips.insert(364, (AnimationNodeIndex::new(2), 2.0));
+            performer.pose = Some(Pose {
+                kind: EFFECT_KNOCKDOWN,
+                row: 148,
+                step_end: None,
+                ending: None,
+                clip: default(),
+            });
+        }
+        app.update();
+        let pose = app.world().get::<Performer>(drawing).unwrap().pose.as_ref().unwrap();
+        assert_eq!((pose.row, pose.ending), (152, Some(now + seconds)));
+    }
+}

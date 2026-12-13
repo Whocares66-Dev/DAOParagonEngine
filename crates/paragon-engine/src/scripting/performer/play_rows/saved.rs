@@ -4,7 +4,7 @@ use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
-use crate::scripting::performer::clips::load_row;
+use crate::scripting::performer::clips::RowAssets;
 use bevy::prelude::*;
 use paragon_core::animation::body_animation_loops;
 use paragon_core::world::state::object_table::ObjectId;
@@ -129,8 +129,7 @@ fn keep_rows(
 pub(in crate::scripting) fn saved_animations(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut clip_assets: crate::audio::creature_sound::NamedClips,
+    mut assets: RowAssets,
     mut placed: Query<(
         Entity,
         &SavedAnimation,
@@ -150,17 +149,9 @@ pub(in crate::scripting) fn saved_animations(
         let node = if row == crate::creature::clipset::PAUSE_ROW {
             Some(performer.pause)
         } else {
-            load_row(
-                &install.0,
-                &mut graphs,
-                &mut clip_assets,
-                graph,
-                rest,
-                *tree,
-                &mut performer,
-                row,
-            )
-            .map(|(node, _)| node)
+            assets
+                .load_row(&install.0, graph, rest, *tree, &mut performer, row)
+                .map(|(node, _)| node)
         };
         let Some(node) = node else {
             continue;

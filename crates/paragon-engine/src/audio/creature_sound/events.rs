@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::scripting::performer::clips::clip_events;
 use bevy::prelude::*;
 use paragon_assets::Index;
 use paragon_core::audio::clip_sounds::clip_name;
@@ -53,16 +54,6 @@ pub struct NamedClips<'w> {
     pub cache: ResMut<'w, crate::creature::anim::ClipCache>,
 }
 
-/// A clip's events (`<stem>.evt`), in the file's order; none where it has no such file.
-fn clip_events(install: &Index, file: &str) -> Vec<paragon_assets::ClipEvent> {
-    let stem = file.strip_suffix(".ani").unwrap_or(file);
-    install
-        .read(&format!("{stem}.evt"))
-        .ok()
-        .and_then(|b| paragon_assets::clip_events(&b).ok())
-        .unwrap_or_default()
-}
-
 /// A clip's sound events, for a player that sets the clip's time itself: a cutscene's, which drives its clips by
 /// `set_seek_time` with no speed, so that Bevy's events, which fire only as the player advances a clip, never come.
 /// `EC::Cutscene::Actor::SetAnimationTime` (0x007CE1B0) seeks the node with its events fired (the player's +0x11B), and
@@ -78,7 +69,7 @@ pub struct ClipSounds {
 impl ClipSounds {
     /// The sound events of `file`'s `.evt`.
     pub fn read(install: &Index, file: &str) -> Self {
-        Self::new(clip_name(file), clip_events(install, file))
+        Self::new(clip_name(file), clip_events(install, file).unwrap_or_default())
     }
 
     /// The sound events among `events`, in the order of their times.
@@ -123,7 +114,7 @@ pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
 
 fn add_sound_events(install: &Index, file: &str, clip: &mut AnimationClip, all_marks: bool, keep: fn(u32) -> bool) {
     let clip_name = clip_name(file);
-    let events = clip_events(install, file);
+    let events = clip_events(install, file).unwrap_or_default();
     if all_marks {
         crate::creature::clip_events::add_events(file, &events, clip);
     }

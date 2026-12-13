@@ -26,6 +26,7 @@ pub(crate) use playback::Dying;
 pub(super) use playback::{die, die_needed};
 
 use crate::creature::clipset::ClipSet;
+use crate::scripting::performer::clips::RowAssets;
 use crate::scripting::{Draws, performer::Performer};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -46,8 +47,7 @@ pub(super) struct DeathRestarted;
 #[derive(SystemParam)]
 pub(super) struct DeathBodies<'w, 's> {
     restarted: Query<'w, 's, (Entity, &'static Draws), With<DeathRestarted>>,
-    graphs: ResMut<'w, Assets<AnimationGraph>>,
-    clip_assets: crate::audio::creature_sound::NamedClips<'w>,
+    assets: RowAssets<'w>,
     deaths: Option<ResMut<'w, Deaths>>,
     effects: Query<'w, 's, &'static mut Effects>,
     alignment: Query<'w, 's, &'static mut SyncAlign>,

@@ -128,8 +128,7 @@ fn interaction_rows(data: &InstallData, table: i32, first: bool, id: i32) -> imp
 /// What [`fetch_clips`] loads the clips with and on: the graphs, the clips, the figures and the index of their objects.
 #[derive(SystemParam)]
 pub(in crate::scripting) struct FetchFigures<'w, 's> {
-    graphs: ResMut<'w, Assets<AnimationGraph>>,
-    clip_assets: crate::audio::creature_sound::NamedClips<'w>,
+    assets: RowAssets<'w>,
     creatures: Query<
         'w,
         's,
@@ -160,21 +159,19 @@ impl FetchFigures<'_, '_> {
                 if row <= 0 || performer.clips.contains_key(&row) {
                     break;
                 }
-                load_row(
-                    install,
-                    &mut self.graphs,
-                    &mut self.clip_assets,
-                    graph,
-                    rest,
-                    *tree,
-                    &mut performer,
-                    row,
-                );
+                self.assets.load_row(install, graph, rest, *tree, &mut performer, row);
                 let Some(data) = transitions else { break };
                 row = row_transition(data, row);
             }
         }
     }
+}
+
+/// A clip's events in file order, if its event track exists and parses.
+pub(crate) fn clip_events(install: &paragon_assets::Index, file: &str) -> Option<Vec<paragon_assets::ClipEvent>> {
+    let stem = file.strip_suffix(".ani").unwrap_or(file);
+    let bytes = install.read(&format!("{stem}.evt")).ok()?;
+    paragon_assets::clip_events(&bytes).ok()
 }
 
 /// The file a row's clip is read from, and whether it is the effect creator's override tree's: the creator's tree is
@@ -186,11 +183,7 @@ impl FetchFigures<'_, '_> {
 /// of this id in whole milliseconds, none where the clip has none or no events file
 /// (`paragon_core::animation::event_time_ms`).
 pub(crate) fn clip_event_ms(install: &paragon_assets::Index, file: &str, id: u32) -> Option<i32> {
-    let stem = file.strip_suffix(".ani").unwrap_or(file);
-    let events = install
-        .read(&format!("{stem}.evt"))
-        .ok()
-        .and_then(|b| paragon_assets::clip_events(&b).ok())?;
+    let events = clip_events(install, file)?;
     paragon_core::animation::event_time_ms(events.iter().map(|e| (e.id, e.time)), id)
 }
 
@@ -232,31 +225,38 @@ pub(crate) fn tree_clip(
     trees.find_node_by_animation_id(row, |name, row| install.anim_clip_in_tree(&format!("{name}.anb"), row))
 }
 
-pub(crate) fn load_row(
-    install: &paragon_assets::Index,
-    graphs: &mut Assets<AnimationGraph>,
-    clip_assets: &mut crate::audio::creature_sound::NamedClips,
-    graph: &AnimationGraphHandle,
-    rest: &crate::world::level::ClipRest,
-    tree: crate::world::level::ClipTree,
-    performer: &mut Performer,
-    row: i32,
-) -> Option<(AnimationNodeIndex, f32)> {
-    let mut make = |file: &str, clip: &paragon_assets::Clip| {
-        crate::creature::anim::figure_clip(
-            clip_assets,
-            install,
-            file,
-            clip,
-            &rest.0,
-            rest.1,
-            crate::creature::anim::Marks::Raised,
-        )
-    };
-    load_row_with(install, graphs, &mut make, graph, tree, performer, row)
+#[derive(SystemParam)]
+pub(crate) struct RowAssets<'w> {
+    graphs: ResMut<'w, Assets<AnimationGraph>>,
+    clip_assets: crate::audio::creature_sound::NamedClips<'w>,
 }
 
-/// [`load_row`] with the clip of a file made by `make` (the clip another creature of the same rest and scale made, else
+impl RowAssets<'_> {
+    pub(crate) fn load_row(
+        &mut self,
+        install: &paragon_assets::Index,
+        graph: &AnimationGraphHandle,
+        rest: &crate::world::level::ClipRest,
+        tree: crate::world::level::ClipTree,
+        performer: &mut Performer,
+        row: i32,
+    ) -> Option<(AnimationNodeIndex, f32)> {
+        let mut make = |file: &str, clip: &paragon_assets::Clip| {
+            crate::creature::anim::figure_clip(
+                &mut self.clip_assets,
+                install,
+                file,
+                clip,
+                &rest.0,
+                rest.1,
+                crate::creature::anim::Marks::Raised,
+            )
+        };
+        load_row_with(install, &mut self.graphs, &mut make, graph, tree, performer, row)
+    }
+}
+
+/// [`RowAssets::load_row`] with the clip of a file made by `make` (the clip another creature of the same rest and scale made, else
 /// made now for the area's cache: `crate::creature::anim::figure_clip` over the app's clips, or over clips held apart
 /// from the app's world across a rule, scripting/commands.rs).
 pub(crate) fn load_row_with(
@@ -304,4 +304,18 @@ pub(crate) fn load_row_with(
         }
     }
     Some((node, clip.length))
+}
+
+#[test]
+fn event_tracks_preserve_suffix_order_and_double_precision_until_truncation() {
+    let install = paragon_assets::Index::build(&std::env::temp_dir().join("paragon-event-track"), None, None).unwrap();
+    install.add_virtual_file("test", "bad.evt", vec![0]);
+    assert!(clip_events(&install, "bad.ani").is_none());
+    assert!(clip_events(&install, "absent.ani").is_none());
+    let times = [0.999_999_999, 0.1];
+    install.add_virtual_file("test", "rise.evt", super::tests_support::event_track(7, &times));
+    assert!(clip_events(&install, "rise.ANI").is_none());
+    assert_eq!(clip_event_ms(&install, "rise.ani", 7), Some(999));
+    assert_eq!(cast_events(&install, "rise.ani"), [Some(1.0), None, None]);
+    assert_eq!(clip_events(&install, "rise").unwrap()[1].time, times[1]);
 }

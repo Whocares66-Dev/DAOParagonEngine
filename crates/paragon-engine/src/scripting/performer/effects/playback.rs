@@ -11,7 +11,7 @@ use super::{
     sync::release_pose,
 };
 use crate::scripting::install_data::InstallData;
-use crate::scripting::performer::{TRANSITION_BLEND, clips::load_row};
+use crate::scripting::performer::TRANSITION_BLEND;
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
 use paragon_core::game::effects::animation::{TYPE_PARALYZE, effect_command_running, top_pose};
@@ -181,16 +181,7 @@ pub(in crate::scripting) fn effect_poses(
                 let made = if next == 0 {
                     None
                 } else {
-                    load_row(
-                        install,
-                        &mut p.graphs,
-                        &mut p.clip_assets,
-                        graph,
-                        rest,
-                        *tree,
-                        &mut performer,
-                        next,
-                    )
+                    p.assets.load_row(install, graph, rest, *tree, &mut performer, next)
                 };
                 if let Some((node, length)) = made {
                     let repeat = paragon_core::animation::body_animation_loops(&data, Some(recorded.trees()), next);

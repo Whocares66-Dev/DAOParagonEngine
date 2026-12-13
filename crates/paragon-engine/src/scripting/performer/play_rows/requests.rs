@@ -4,7 +4,7 @@ use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
-use crate::scripting::performer::clips::load_row;
+use crate::scripting::performer::clips::RowAssets;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::body_animation_loops;
@@ -53,16 +53,7 @@ pub(in crate::scripting) fn animation_requests(
         for step in steps {
             match step {
                 paragon_core::animation::play::RequestStep::Start { row, speed } => {
-                    let Some((node, _)) = load_row(
-                        install,
-                        &mut b.graphs,
-                        &mut b.clip_assets,
-                        graph,
-                        rest,
-                        *tree,
-                        &mut performer,
-                        row,
-                    ) else {
+                    let Some((node, _)) = b.assets.load_row(install, graph, rest, *tree, &mut performer, row) else {
                         continue;
                     };
                     let playing = player.play(node);
@@ -85,8 +76,7 @@ pub(in crate::scripting) fn animation_requests(
 /// What [`animation_requests`] plays the requests on: the graphs, the clips and the bodies.
 #[derive(SystemParam)]
 pub(in crate::scripting) struct RequestBodies<'w, 's> {
-    graphs: ResMut<'w, Assets<AnimationGraph>>,
-    clip_assets: crate::audio::creature_sound::NamedClips<'w>,
+    assets: RowAssets<'w>,
     creatures: Query<
         'w,
         's,

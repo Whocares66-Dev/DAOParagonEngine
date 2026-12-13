@@ -4,7 +4,7 @@ use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
-use crate::scripting::performer::clips::{clip_event_ms, load_row, row_file};
+use crate::scripting::performer::clips::{RowAssets, clip_event_ms, clip_events, row_file};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::body_animation_loops;
@@ -21,12 +21,7 @@ use super::{PlayRow, PlayRowNow, ReplayRow};
 /// The clip events `AnimationStepLength` (0x006957A0) asks of a row's clip: 0x1F (the killer's deathblow attack row's
 /// length added) and 0x20 (the killer's death row's), read once from the clip's `.evt` file when needed.
 fn step_event_times(install: &paragon_assets::Index, file: &str) -> (Option<i32>, Option<i32>) {
-    let stem = file.strip_suffix(".ani").unwrap_or(file);
-    let Some(events) = install
-        .read(&format!("{stem}.evt"))
-        .ok()
-        .and_then(|b| paragon_assets::clip_events(&b).ok())
-    else {
+    let Some(events) = clip_events(install, file) else {
         return (None, None);
     };
     (
@@ -100,16 +95,7 @@ pub(in crate::scripting) fn play_rows(
                 if r == 1 {
                     Some((pause_node, pause_length()))
                 } else {
-                    load_row(
-                        install,
-                        &mut b.graphs,
-                        &mut b.clip_assets,
-                        graph,
-                        rest,
-                        *tree,
-                        performer,
-                        r,
-                    )
+                    b.assets.load_row(install, graph, rest, *tree, performer, r)
                 }
             };
             let own = load(&mut performer, row);
@@ -213,17 +199,9 @@ pub(in crate::scripting) fn play_rows(
                 |r| row_transition(&data, r),
                 |r| body_animation_loops(&data, Some(recorded.trees()), r),
                 |r| {
-                    load_row(
-                        install,
-                        &mut b.graphs,
-                        &mut b.clip_assets,
-                        graph,
-                        rest,
-                        *tree,
-                        &mut performer,
-                        r,
-                    )
-                    .map(|c| c.0)
+                    b.assets
+                        .load_row(install, graph, rest, *tree, &mut performer, r)
+                        .map(|c| c.0)
                 },
             );
         } else {
@@ -342,8 +320,7 @@ pub(in crate::scripting) struct PlayBodies<'w, 's> {
     effect_replays: MessageReader<'w, 's, paragon_core::game::effects::suspend::EffectAnimationReplay>,
     clip_plays: MessageReader<'w, 's, paragon_core::animation::clip_events::ClipEventPlay>,
     replayed: MessageReader<'w, 's, ReplayRow>,
-    graphs: ResMut<'w, Assets<AnimationGraph>>,
-    clip_assets: crate::audio::creature_sound::NamedClips<'w>,
+    assets: RowAssets<'w>,
     creatures: Query<
         'w,
         's,

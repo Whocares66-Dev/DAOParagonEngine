@@ -3,6 +3,7 @@
 use crate::conversation::cutscene::{Acting, Released};
 use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
+use crate::scripting::performer::clips::RowAssets;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::conversation::scene_objects::{ReleasePlay, ReleaseShown};
@@ -22,8 +23,7 @@ pub(crate) fn settle(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
     mut told: ResMut<Messages<ReleasePlay>>,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut clip_assets: crate::audio::creature_sound::NamedClips,
+    mut assets: RowAssets,
     mut released: Query<
         (
             Entity,
@@ -89,17 +89,9 @@ pub(crate) fn settle(
             });
             for row in rows.into_iter().flatten() {
                 let node = match figure {
-                    Some((graph, rest, tree)) => crate::scripting::performer::clips::load_row(
-                        &install.0,
-                        &mut graphs,
-                        &mut clip_assets,
-                        graph,
-                        rest,
-                        *tree,
-                        &mut performer,
-                        row,
-                    )
-                    .map(|c| c.0),
+                    Some((graph, rest, tree)) => assets
+                        .load_row(&install.0, graph, rest, *tree, &mut performer, row)
+                        .map(|c| c.0),
                     None => performer.clips.get(&row).map(|c| c.0),
                 }
                 .or((row == PAUSE_ROW).then_some(performer.pause));

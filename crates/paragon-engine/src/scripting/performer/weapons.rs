@@ -15,11 +15,7 @@ use paragon_core::world::state::timer::WorldClock;
 /// in seconds and id, by time; and its BlendStart (11), which fades an override layer out (`additive_animations`).
 pub fn weapon_events(install: &paragon_assets::Index, file: &str) -> Vec<(f32, i32)> {
     let _phase = paragon_assets::profile::phase("weapon_events");
-    let stem = file.strip_suffix(".ani").unwrap_or(file);
-    let mut events: Vec<(f32, i32)> = install
-        .read(&format!("{stem}.evt"))
-        .ok()
-        .and_then(|b| paragon_assets::clip_events(&b).ok())
+    let mut events: Vec<(f32, i32)> = crate::scripting::performer::clips::clip_events(install, file)
         .unwrap_or_default()
         .into_iter()
         .filter(|e| (3..=6).contains(&e.id) || e.id == paragon_core::animation::clip_end::EVENT_BLEND_START as u32)

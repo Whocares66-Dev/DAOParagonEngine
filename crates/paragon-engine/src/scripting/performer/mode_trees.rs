@@ -4,7 +4,7 @@ use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
-use crate::scripting::performer::clips::{load_row, tree_file};
+use crate::scripting::performer::clips::{RowAssets, tree_file};
 use crate::scripting::performer::play_rows::PlayRow;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -267,8 +267,7 @@ fn apply_tree(
 pub(in crate::scripting) fn appear_clips(
     install: Res<crate::world::level::Install>,
     mut told: MessageReader<paragon_core::animation::play::AppearClip>,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut clip_assets: crate::audio::creature_sound::NamedClips,
+    mut assets: RowAssets,
     mut creatures: Query<(
         Entity,
         &Draws,
@@ -295,16 +294,8 @@ pub(in crate::scripting) fn appear_clips(
         let Some(&row) = asked.get(&object) else {
             continue;
         };
-        if let Some((node, length)) = load_row(
-            &install.0,
-            &mut graphs,
-            &mut clip_assets,
-            graph,
-            rest,
-            *tree,
-            &mut performer,
-            row,
-        ) && let Some(mut recorded) = bodies.of_mut(entity)
+        if let Some((node, length)) = assets.load_row(&install.0, graph, rest, *tree, &mut performer, row)
+            && let Some(mut recorded) = bodies.of_mut(entity)
         {
             transitions.play(&mut recorded, &mut player, row, node, Duration::ZERO);
             debug!("object {object} appears: row {row} ({length:.2} s)");
@@ -317,6 +308,46 @@ mod tests {
     use super::*;
     use paragon_core::math::Vec3 as CoreVec3;
     use paragon_core::world::state::object::ObjectType;
+
+    #[test]
+    fn row_assets_only_dirty_clip_stores_when_making_a_clip() {
+        use crate::audio::creature_sound::ClipNames;
+        use crate::creature::anim::ClipCache;
+        use paragon_core::animation::play::AppearClip;
+        let (mut app, _, creature) = crate::scripting::performer::tests_support::pose_app();
+        app.add_message::<AppearClip>().add_systems(Update, appear_clips);
+        let ticks = |app: &App| {
+            let world = app.world();
+            (
+                world
+                    .get_resource_ref::<Assets<AnimationGraph>>()
+                    .unwrap()
+                    .last_changed(),
+                [
+                    world
+                        .get_resource_ref::<Assets<AnimationClip>>()
+                        .unwrap()
+                        .last_changed(),
+                    world.get_resource_ref::<ClipNames>().unwrap().last_changed(),
+                    world.get_resource_ref::<ClipCache>().unwrap().last_changed(),
+                ],
+            )
+        };
+        let mut before = ticks(&app);
+        app.update();
+        assert_eq!(ticks(&app), before);
+        for (row, created) in [(999, false), (152, true), (152, false)] {
+            app.world_mut().write_message(AppearClip { creature, row });
+            app.update();
+            let after = ticks(&app);
+            assert_ne!(after.0, before.0);
+            for (old, new) in before.1.into_iter().zip(after.1) {
+                assert_eq!(old != new, created);
+            }
+            before = after;
+        }
+        assert_eq!(app.world().resource::<Assets<AnimationClip>>().len(), 1);
+    }
 
     #[test]
     fn undrawn_creature_holding_lone_weapon_trees_does_not_trigger_change_detection() {

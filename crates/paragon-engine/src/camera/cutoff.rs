@@ -193,36 +193,28 @@ pub(super) fn fade_roofs(
     } else {
         Visibility::Inherited
     };
+    let mut apply = |(entity, mut materials, mut visibility): (Entity, Mut<PathMaterials>, Mut<Visibility>)| {
+        match cut {
+            CutoffToMesh::Faded(alpha) => {
+                assets.set(&mut commands, entity, &mut materials, alpha, FadeMode::Cutoff);
+            }
+            CutoffToMesh::Kept => {
+                assets.restore_cutoff(&mut commands, entity, &mut materials);
+            }
+            CutoffToMesh::Hidden => {}
+        }
+        if *visibility != wanted {
+            *visibility = wanted;
+        }
+    };
     if shown_changed {
-        for (entity, mut materials, mut visibility) in &mut meshes {
-            match cut {
-                CutoffToMesh::Faded(alpha) => {
-                    assets.set(&mut commands, entity, &mut materials, alpha, FadeMode::Cutoff);
-                }
-                CutoffToMesh::Kept => {
-                    assets.restore_cutoff(&mut commands, entity, &mut materials);
-                }
-                CutoffToMesh::Hidden => {}
-            }
-            if *visibility != wanted {
-                *visibility = wanted;
-            }
+        for mesh in &mut meshes {
+            apply(mesh);
         }
     } else {
         for entity in &added {
-            if let Ok((entity, mut materials, mut visibility)) = meshes.get_mut(entity) {
-                match cut {
-                    CutoffToMesh::Faded(alpha) => {
-                        assets.set(&mut commands, entity, &mut materials, alpha, FadeMode::Cutoff);
-                    }
-                    CutoffToMesh::Kept => {
-                        assets.restore_cutoff(&mut commands, entity, &mut materials);
-                    }
-                    CutoffToMesh::Hidden => {}
-                }
-                if *visibility != wanted {
-                    *visibility = wanted;
-                }
+            if let Ok(mesh) = meshes.get_mut(entity) {
+                apply(mesh);
             }
         }
     }
@@ -568,6 +560,29 @@ mod tests {
         world.run_system(system).unwrap();
         assert_eq!(world.resource::<RoofFade>().shown, 0.0);
         assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Inherited));
+    }
+
+    #[test]
+    fn an_unchanged_cutoff_only_hides_the_new_roof() {
+        let mut world = world();
+        let (existing, _) = roof(&mut world);
+        let system = world.register_system(fade_roofs);
+        world.run_system(system).unwrap();
+        let ticks = |world: &World, entity: Entity| {
+            let mesh = world.entity(entity);
+            (
+                mesh.get_ref::<PathMaterials>().unwrap().last_changed(),
+                mesh.get_ref::<Visibility>().unwrap().last_changed(),
+            )
+        };
+        let before = ticks(&world, existing);
+        let (added, _) = roof(&mut world);
+        let material = ticks(&world, added).0;
+        view(&mut world, OVER, false);
+        world.run_system(system).unwrap();
+        assert_eq!(world.get::<Visibility>(added), Some(&Visibility::Hidden));
+        assert_eq!(ticks(&world, added).0, material);
+        assert_eq!(ticks(&world, existing), before);
     }
 
     /// 0x004670FE-0x0046715D: a changed value is held and every cut-away mesh is given it.

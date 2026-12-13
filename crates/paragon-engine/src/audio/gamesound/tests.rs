@@ -39,15 +39,7 @@ fn play_sound_0x00522bf0_hands_on_only_the_path_as_given() {
     assert_eq!(queued(&sounds), vec![InterfaceSound::Event(" 43 Click ".to_owned())]);
 }
 
-/// While the game is paused (`Time<Virtual>` paused: no fixed step runs, so Bevy keeps every message written until
-/// the pause ends), a sound a rule asked for in a frame (the party's selection's click, `PlayGUISound(0x2B,
-/// "Click")` of `CCParty::SetSelection` 0x006368F0) shall be played in that frame, and not again in the frames the
-/// pause goes on.
-#[test]
-fn a_sound_asked_while_paused_is_played_once_in_the_frame_asked() {
-    let Some(install) = crate::test_support::install() else {
-        return;
-    };
+fn sound_app(install: Arc<paragon_assets::Index>) -> App {
     let mut app = App::new();
     rules::rules_into(app.world_mut(), paragon_core::world::World::default());
     app.add_plugins(bevy::time::TimePlugin)
@@ -64,6 +56,61 @@ fn a_sound_asked_while_paused_is_played_once_in_the_frame_asked() {
         .add_message::<ProjectStep>()
         .add_message::<SoundRequest>()
         .add_systems(Update, script_requests);
+    app
+}
+
+#[test]
+fn interface_and_engine_requests_start_separate_manager_events() {
+    use crate::audio::mixer::{Mixer, tests::event_named};
+    use crate::conversation::cutscene::{CutsceneSound, Cutscenes};
+    use crate::scripting::install_data::test_table;
+    use paragon_formats::gda::Cell::{Int, Text};
+    let install =
+        paragon_assets::Index::build(&std::env::temp_dir().join("paragon-interface-events"), None, None).unwrap();
+    install.add_virtual_file(
+        "test",
+        "sound_gui.gda",
+        test_table(&["ID", "Click"], &[&[Int(1), Text("gui/click".into())]]),
+    );
+    let mut app = sound_app(Arc::new(install));
+    app.init_resource::<Cutscenes>()
+        .init_resource::<super::cutscene::CutsceneVoices>()
+        .add_message::<CutsceneSound>()
+        .add_systems(
+            Update,
+            (super::interface::interface_sounds, super::cutscene::cutscene_sounds)
+                .chain()
+                .after(script_requests),
+        );
+    let world = app.world_mut();
+    for name in ["script", "gui", "cut", "direct"] {
+        let event = event_named(&format!("{name}/click"), &["#duck:music,1,0,1,-6"]);
+        world.resource::<Mixer>().bank.cache_test_project(name, event.fev);
+    }
+    let sounds = world.resource::<InterfaceSounds>();
+    sounds.event("direct/click");
+    sounds.push(1, "Click");
+    world.write_message(SoundRequest::Engine("script/click"));
+    world.write_message(CutsceneSound::Engine { path: "cut/click" });
+    world.write_message(CutsceneSound::StopAll);
+    for _ in 0..2 {
+        app.update();
+        let mut mixer = app.world_mut().resource_mut::<Mixer>();
+        let paths: Vec<_> = mixer.ducking_events().iter().map(|(_, event)| event.path()).collect();
+        assert_eq!(paths, ["script/click", "direct/click", "gui/click", "cut/click"]);
+    }
+}
+
+/// While the game is paused (`Time<Virtual>` paused: no fixed step runs, so Bevy keeps every message written until
+/// the pause ends), a sound a rule asked for in a frame (the party's selection's click, `PlayGUISound(0x2B,
+/// "Click")` of `CCParty::SetSelection` 0x006368F0) shall be played in that frame, and not again in the frames the
+/// pause goes on.
+#[test]
+fn a_sound_asked_while_paused_is_played_once_in_the_frame_asked() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let mut app = sound_app(install);
     app.world_mut().resource_mut::<Time<Virtual>>().pause();
     let click = SoundRequest::Gui {
         row: 0x2B,

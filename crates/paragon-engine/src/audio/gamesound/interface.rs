@@ -68,22 +68,9 @@ pub(super) fn interface_sounds(
         std::mem::swap(&mut *taken, &mut *queue);
     }
     for sound in taken.drain(..) {
-        match sound {
+        let path = match sound {
             #[cfg(any(feature = "gui", test))]
-            InterfaceSound::Event(path) => {
-                crate::audio::creature_sound::start_event(
-                    &mut mixer,
-                    &listener,
-                    &path,
-                    listener.at,
-                    false,
-                    true,
-                    crate::audio::mixer::EventOwner::Manager,
-                    false,
-                    &[],
-                    "interface",
-                );
-            }
+            InterfaceSound::Event(path) => path,
             #[cfg(feature = "gui")]
             InterfaceSound::Stop(row, column) => {
                 if row < 0 {
@@ -107,6 +94,7 @@ pub(super) fn interface_sounds(
                     continue;
                 };
                 mixer.stop_sound(&path);
+                continue;
             }
             InterfaceSound::Play(row, column) => {
                 // `GUIManager::PlayGUISound` (0x00522C30): core's `play_gui_sound` finds the path.
@@ -118,19 +106,20 @@ pub(super) fn interface_sounds(
                     debug!("interface sound {row} {column}: none");
                     continue;
                 };
-                crate::audio::creature_sound::start_event(
-                    &mut mixer,
-                    &listener,
-                    &path,
-                    listener.at,
-                    false,
-                    true,
-                    crate::audio::mixer::EventOwner::Manager,
-                    false,
-                    &[],
-                    "interface",
-                );
+                path
             }
-        }
+        };
+        crate::audio::creature_sound::start_event(
+            &mut mixer,
+            &listener,
+            &path,
+            listener.at,
+            false,
+            true,
+            crate::audio::mixer::EventOwner::Manager,
+            false,
+            &[],
+            "interface",
+        );
     }
 }

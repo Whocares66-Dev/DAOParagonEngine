@@ -16,6 +16,7 @@ use super::{Performer, play_rows::RowRules};
 use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
+use crate::scripting::performer::clips::RowAssets;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
@@ -62,8 +63,7 @@ pub(in crate::scripting) struct PoseDrawings {
 /// The bodies and clip assets used by the effect pose pass.
 #[derive(SystemParam)]
 pub(in crate::scripting) struct Poses<'w, 's> {
-    graphs: ResMut<'w, Assets<AnimationGraph>>,
-    clip_assets: crate::audio::creature_sound::NamedClips<'w>,
+    assets: RowAssets<'w>,
     creatures: Query<
         'w,
         's,

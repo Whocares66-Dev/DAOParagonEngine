@@ -1,7 +1,10 @@
 //! Clip timing, root motion, and animation events for effect poses.
 
 use crate::scripting::install_data::InstallData;
-use crate::scripting::performer::{Performer, clips::row_file};
+use crate::scripting::performer::{
+    Performer,
+    clips::{clip_events, row_file},
+};
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use paragon_core::game::effects::animation::PoseClip;
@@ -133,12 +136,6 @@ pub(in crate::scripting) fn ability_impacts_of(install: &paragon_assets::Index, 
         .collect();
     impacts.sort_by(|a, b| a.0.total_cmp(&b.0));
     impacts
-}
-
-fn clip_events(install: &paragon_assets::Index, file: &str) -> Option<Vec<paragon_assets::ClipEvent>> {
-    let stem = file.strip_suffix(".ani").unwrap_or(file);
-    let bytes = install.read(&format!("{stem}.evt")).ok()?;
-    paragon_assets::clip_events(&bytes).ok()
 }
 
 /// Resolve and parse one clip's events on the first timing lookup.

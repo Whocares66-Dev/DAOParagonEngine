@@ -4,11 +4,7 @@ use super::super::{ControllerOffAt, DeathBodies, controller::CONTROLLER_OFF_EVEN
 use super::Dying;
 use crate::creature::clipset::Next;
 use crate::scripting::install_data::InstallData;
-use crate::scripting::performer::{
-    BLEND, Performer, TRANSITION_BLEND,
-    clips::{load_row, row_file},
-    effects::clip_event_times,
-};
+use crate::scripting::performer::{BLEND, Performer, TRANSITION_BLEND, clips::row_file, effects::clip_event_times};
 use bevy::prelude::*;
 use paragon_core::animation::sync_align::SyncAlign;
 use paragon_core::animation::{StateRows, StepRows, animation_step_length, body_animation_loops};
@@ -81,8 +77,7 @@ pub(super) fn start_death(
     // The death's step time the rules are given (`play_death`), once the body's plays are made.
     let told = {
         let DeathBodies {
-            mut graphs,
-            mut clip_assets,
+            mut assets,
             mut creatures,
             mut rows,
             ..
@@ -99,16 +94,7 @@ pub(super) fn start_death(
         // Whether a row loops is the body's (`CCObject::IsAnimationLooping` 0x00695390: its trees before
         // the table), as `AnimationStepLength` (0x006957A0) and Done (0x00696C50) ask it.
         let mut clip_of = |performer: &mut Performer, row: i32| match figure {
-            Some((graph, rest, tree)) => load_row(
-                install,
-                &mut graphs,
-                &mut clip_assets,
-                graph,
-                rest,
-                *tree,
-                performer,
-                row,
-            ),
+            Some((graph, rest, tree)) => assets.load_row(install, graph, rest, *tree, performer, row),
             None => performer.clips.get(&row).copied(),
         };
         let (shown, clip) = match clip_of(&mut performer, row) {

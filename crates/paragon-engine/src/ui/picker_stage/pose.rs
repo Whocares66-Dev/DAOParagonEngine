@@ -496,11 +496,7 @@ const CRUST_EVENT: u32 = 8;
 
 /// The seconds of a clip's events that set the flag: id 8 with a string whose integer is not 0 (`<stem>.evt`).
 fn crust_event_times(install: &paragon_assets::Index, file: &str) -> Vec<f32> {
-    let stem = file.strip_suffix(".ani").unwrap_or(file);
-    install
-        .read(&format!("{stem}.evt"))
-        .ok()
-        .and_then(|b| paragon_assets::clip_events(&b).ok())
+    crate::scripting::performer::clips::clip_events(install, file)
         .unwrap_or_default()
         .into_iter()
         // The text read as `_wcstol(str, &end, 0)` reads it (0x004C0975).
