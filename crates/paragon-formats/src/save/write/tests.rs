@@ -606,7 +606,10 @@ fn full_save_round_trips() {
                     creator: 100,
                     target: 201,
                     script: "my_script".to_owned(),
-                    data: sample_data,
+                    data: crate::save::events::ScriptEventData {
+                        arrays: sample_data,
+                        resources: vec!["probe.utc".into(), String::new(), "last.uti".into()],
+                    },
                 }),
             },
         ],

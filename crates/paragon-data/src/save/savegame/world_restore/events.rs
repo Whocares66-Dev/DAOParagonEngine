@@ -36,7 +36,8 @@ pub fn saved_events(save: &Save) -> Vec<paragon_core::world::state::ai_master::R
                 // The event's own target, apart from the object it is delivered to (a perception event names another).
                 event.target = s.target;
                 // Every list of the event's base, as `CScriptEvent::ReadFromSave` (0x0069CDC0) reads them.
-                event.data = crate::saved_effects::core_arrays(&s.data);
+                event.data = crate::saved_effects::core_arrays(&s.data.arrays);
+                event.resources.clone_from(&s.data.resources);
                 paragon_core::world::state::ai_master::ReadScriptEvent {
                     event,
                     script: (!s.script.is_empty()).then(|| s.script.clone()),

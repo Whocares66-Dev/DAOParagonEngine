@@ -420,6 +420,7 @@ pub const SE_CREATOR: u32 = 16671;
 pub const SE_TARGET: u32 = 16672;
 pub const SE_DATA: u32 = 16673;
 pub const SE_SCRIPT_NAME: u32 = 16674;
+pub const SE_RESOURCE_LIST: u32 = 16675;
 pub const WORLD_TIMER: u32 = 16700;
 pub const WORLD_DAY: u32 = 16701;
 pub const WORLD_TIME: u32 = 16702;

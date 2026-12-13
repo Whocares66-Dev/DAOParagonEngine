@@ -89,7 +89,10 @@ fn script_event(kind: i32, script: &str, data: DataArrays) -> SavedScriptEvent {
         creator: 7,
         target: 9,
         script: script.into(),
-        data,
+        data: paragon_formats::save::events::ScriptEventData {
+            arrays: data,
+            ..Default::default()
+        },
     }
 }
 
@@ -155,7 +158,7 @@ fn an_engine_event_24_is_written_back_in_queue_order_with_its_data() {
     assert_eq!((e.day, e.time), (SAVED_DAY, 2_002_000));
     assert_eq!((s.kind, s.creator, s.target), (1001, 7, 9));
     assert_eq!(
-        (s.data.floats.as_slice(), s.data.objects.as_slice()),
+        (s.data.arrays.floats.as_slice(), s.data.arrays.objects.as_slice()),
         (&[1.0, 2.0, 3.0][..], &[42][..])
     );
 }
@@ -182,7 +185,7 @@ fn a_saved_events_lists_are_written_back_as_read() {
     )]);
     let written = events_of(&world);
     assert_eq!(written.len(), 1);
-    assert_eq!(written[0].script.as_ref().expect("its data").data, lists);
+    assert_eq!(written[0].script.as_ref().expect("its data").data.arrays, lists);
 }
 
 /// A cheat used stays used (SetCheatUsedFlag 0x00643570, VERS 16007): the flag a save carries comes back on a load

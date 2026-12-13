@@ -33,7 +33,8 @@ fn write_script_event(b: &mut Builder, n: Node, se: &SavedScriptEvent) {
     b.put_u32(n, l::SE_CREATOR, se.creator);
     b.put_u32(n, l::SE_TARGET, se.target);
     if let Some(d) = b.inline_child(n, l::SE_DATA) {
-        write_data_arrays(b, d, &se.data);
+        write_data_arrays(b, d, &se.data.arrays);
     }
     b.put_str(n, l::SE_SCRIPT_NAME, &se.script);
+    b.put_str_list(n, l::SE_RESOURCE_LIST, &se.data.resources);
 }

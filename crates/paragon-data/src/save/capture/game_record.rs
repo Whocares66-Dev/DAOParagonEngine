@@ -103,7 +103,6 @@ pub fn capture_of_kind(
     save.story = Some(crate::savegame::story_for_file(&interface.story_so_far));
     save.events = events_of(world);
     if let Some(base) = base {
-        events::keep_events(&mut save, base);
         retained::keep_game_records(&mut save, base);
     }
     Ok(save)

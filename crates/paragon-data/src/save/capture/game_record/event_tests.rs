@@ -353,10 +353,10 @@ fn write_to_save_0x0079bf10_a_script_event_is_written_with_its_data() {
         (s.kind, s.creator, s.target, s.script.as_str()),
         (81, 7, 9, "gen00pt_test")
     );
-    assert_eq!(s.data.ints, vec![3]);
-    assert_eq!(s.data.floats, vec![1.0, 2.0, 3.0]);
-    assert_eq!(s.data.objects, vec![42]);
-    assert_eq!(s.data.strings, vec!["s".to_owned()]);
+    assert_eq!(s.data.arrays.ints, vec![3]);
+    assert_eq!(s.data.arrays.floats, vec![1.0, 2.0, 3.0]);
+    assert_eq!(s.data.arrays.objects, vec![42]);
+    assert_eq!(s.data.arrays.strings, vec!["s".to_owned()]);
 }
 
 /// An engine event 24 (0x18) takes the same case as 10 (0x0079BF22 -> 0x0079BF2E): written with its data, its
@@ -370,8 +370,8 @@ fn write_to_save_0x0079bf10_event_24_is_written_with_its_data() {
     assert_eq!(written.len(), 1);
     let s = written[0].script.as_ref().expect("written with its data");
     assert_eq!((s.kind, s.creator, s.target), (1001, 7, 9));
-    assert_eq!(s.data.floats, vec![1.0, 2.0, 3.0]);
-    assert_eq!(s.data.objects, vec![42]);
+    assert_eq!(s.data.arrays.floats, vec![1.0, 2.0, 3.0]);
+    assert_eq!(s.data.arrays.objects, vec![42]);
 }
 
 /// Every other type takes the default case (0x0079BF19 / 0x0079BF29, `WriteBaseToSave` 0x0079BE40): its base fields
@@ -497,4 +497,109 @@ fn plain_events_of_every_type_survive_a_save() {
     }
     assert_eq!(script_events, 1);
     assert!(captured(&again).events.is_empty());
+}
+
+#[test]
+fn delayed_event_resources_survive_das_round_trip() {
+    use paragon_core::scripting::commands::names::{
+        GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_RESOURCE, SET_LOCAL_INT, SET_LOCAL_RESOURCE,
+    };
+    use paragon_core::scripting::events::{Scripts, dispatch};
+    use paragon_core::scripting::machine::{Op, Script};
+    use paragon_core::scripting::value::Value;
+    use std::sync::Arc;
+
+    struct Probe;
+    impl Scripts for Probe {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            if name != "probe" {
+                return None;
+            }
+            let mut ops = Vec::new();
+            for (index, getter, setter, local) in [
+                (0, GET_EVENT_INTEGER, SET_LOCAL_INT, "number"),
+                (0, GET_EVENT_RESOURCE, SET_LOCAL_RESOURCE, "first"),
+                (2, GET_EVENT_RESOURCE, SET_LOCAL_RESOURCE, "last"),
+            ] {
+                ops.extend([
+                    Op::Const(Value::Int(index)),
+                    Op::Action {
+                        command: GET_CURRENT_EVENT,
+                        args: 0,
+                    },
+                    Op::Action {
+                        command: getter,
+                        args: 2,
+                    },
+                    Op::Const(Value::String(local.into())),
+                    Op::SelfObject,
+                    Op::Action {
+                        command: setter,
+                        args: 3,
+                    },
+                ]);
+            }
+            ops.push(Op::Retn);
+            Some(Arc::new(Script::assemble(name, ops)))
+        }
+    }
+
+    let mut world = timer_world(1, 0, 0.0);
+    let hero = world.hero();
+    let mut event = EventData::new(1001);
+    event.creator = hero;
+    event.data.set_ints(vec![12345]);
+    event.resources = vec!["probe.utc".into(), String::new(), "last.uti".into()];
+    assert!(world.add_event_delta_time_by(hero, hero, 0, 60_000, event, Some("probe".into())));
+    let read = through_das(&captured(&world));
+    let mut loaded = timer_world(1, 0, 0.0);
+    let locals = &mut loaded.script_state_mut(hero).unwrap().locals;
+    locals.ints.declare("number".into(), 0);
+    for name in ["first", "last"] {
+        locals.resources.declare(name.into(), String::new());
+    }
+    savegame::world_restore::restore_events(&mut loaded, &read);
+    loaded.clock_mut().now += 60.0;
+    let handled = dispatch(&mut loaded, &mut Probe, &paragon_core::game::NO_TABLES);
+    assert!(
+        handled
+            .ran
+            .iter()
+            .any(|(_, id, kind, result)| *id == hero && *kind == 1001 && result.is_ok()),
+        "{:?}",
+        handled.ran
+    );
+    let locals = &loaded.script_state(hero).unwrap().locals;
+    assert_eq!(locals.ints.get("number"), Some(&12345));
+    assert_eq!(locals.resources.get("first").map(String::as_str), Some("probe.utc"));
+    assert_eq!(locals.resources.get("last").map(String::as_str), Some("last.uti"));
+}
+
+#[test]
+fn resave_preserves_close_duplicate_event_deadlines() {
+    let mut world = timer_world(1, 0, 0.0);
+    let hero = world.hero();
+    for ms in [60_000, 60_004] {
+        assert!(world.add_event_delta_time_by(hero, hero, 0, ms, EventData::new(1001), Some("probe".into())));
+    }
+    let first = through_das(&captured(&world));
+    let mut loaded = timer_world(1, 0, 0.0);
+    savegame::world_restore::restore_events(&mut loaded, &first);
+    let second = super::capture(
+        &loaded,
+        Some(&first),
+        &Default::default(),
+        &Default::default(),
+        &|_, _| None,
+    )
+    .unwrap();
+    let read = through_das(&second);
+    assert_eq!(read.events.iter().map(|e| e.time).collect::<Vec<_>>(), [60_000, 60_004]);
+    let mut again = timer_world(1, 0, 0.0);
+    savegame::world_restore::restore_events(&mut again, &read);
+    for ms in [60_000, 60_004] {
+        again.set_clocks(1, ms, 0.0);
+        assert_eq!(again.next_due().unwrap().event.kind, 1001);
+        assert!(again.next_due().is_none());
+    }
 }

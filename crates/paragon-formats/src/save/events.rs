@@ -20,8 +20,16 @@ pub struct SavedScriptEvent {
     pub target: u32,
     /// SavegameScriptEventScriptName (16674).
     pub script: String,
-    /// SavegameScriptEventData (16673), raw.
-    pub data: DataArrays,
+    pub data: ScriptEventData,
+}
+
+/// A script event's indexed arguments. SCE1 stores resources beside the seven DTA1 arrays.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct ScriptEventData {
+    #[cfg_attr(feature = "serde", serde(flatten))]
+    pub arrays: DataArrays,
+    pub resources: Vec<String>,
 }
 
 /// An event waiting in the AI master's queue (`EBAS`, or `ESCR` for a script's), due at a day and milliseconds of the
@@ -60,7 +68,10 @@ impl SavedEvent {
                 creator: object(&e, l::SE_CREATOR),
                 target: object(&e, l::SE_TARGET),
                 script: fields::text(&e, l::SE_SCRIPT_NAME).unwrap_or_default(),
-                data: DataArrays::of(&e, l::SE_DATA),
+                data: ScriptEventData {
+                    arrays: DataArrays::of(&e, l::SE_DATA),
+                    resources: e.strings(l::SE_RESOURCE_LIST),
+                },
             }),
         }
     }
