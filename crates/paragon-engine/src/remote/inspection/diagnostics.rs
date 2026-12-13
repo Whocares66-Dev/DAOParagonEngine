@@ -174,6 +174,19 @@ pub(in crate::remote) fn watchdog(
         if w.is_dead(id) {
             let loot = area::corpse(w, data, o);
             if loot.items || loot.sparkle {
+                // Exploding creatures (creature_core) hide until DestroyObject fires.
+                // Their inventory never becomes a pickup. A refused destroy leaves
+                // the pending flag set, so require a real event and an eligible target.
+                if !active
+                    && position.is_some()
+                    && !loot.sparkle
+                    && loot.bag.is_none()
+                    && !w.is_hero(id)
+                    && w.destroyable(id)
+                    && paragon_core::world::destroy::due_at(w, id).is_some()
+                {
+                    continue;
+                }
                 // Picking skips hidden drawings. Both room visibility and distance
                 // culling can hide a lootable body (see active_wanted).
                 let shown = paragon_core::world::objects::scene::in_scene(w, id)

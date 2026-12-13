@@ -326,6 +326,34 @@ fn watchdog_requires_corpse_shapes_in_visible_rooms_within_draw_distance() {
 }
 
 #[test]
+fn only_ignore_hidden_inventory_during_scripted_corpse_removal() {
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::{game::combat::HEALTH, math::Vec3 as Position, world::properties::PropertyValue};
+    let mut world = World::new();
+    let w = RulesWorld::install(&mut world);
+    let area = w.add(ObjectType::Area, "tower", "", w.module(), Position::ZERO);
+    w.put_in_area(w.hero(), area);
+    let corpse = w.add(ObjectType::Creature, "abomination", "", area, Position::ZERO);
+    w.store_property(corpse, HEALTH, PropertyValue::Current, 0.);
+    w.set_money(corpse, 5);
+    w.activity_mut(corpse).unwrap().active = false;
+    let invalid = |world: &mut World| {
+        let report = world.run_system_once_with(super::watchdog, None).unwrap().unwrap();
+        report["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["kind"] == "invalid_loot" && i["id"] == corpse)
+    };
+    assert!(invalid(&mut world));
+    paragon_core::world::destroy::queue(RulesWorld::from_ecs_mut(&mut world), corpse, 1500);
+    assert!(!invalid(&mut world));
+    let w = RulesWorld::from_ecs_mut(&mut world);
+    w.standing_mut(corpse).unwrap().removal.destroyable = false;
+    assert!(invalid(&mut world));
+}
+
+#[test]
 fn watchdog_catches_nonfinite_creatures() {
     use bevy::ecs::system::RunSystemOnce;
     let mut world = World::new();
