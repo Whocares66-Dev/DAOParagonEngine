@@ -262,13 +262,14 @@ impl Casting {
         let impacts = if cast_anim == 0 && self.row.flags & 1 != 0 && !self.aim_fire {
             Impacts::at(std::iter::empty())
         } else {
-            cast_impacts(
-                own.as_ref().map(|own| own.impacts.as_slice()),
-                self.flight.is_some(),
-                events,
-                now,
-                seconds,
-            )
+            let marks = own.filter(|_| self.flight.is_none() && load_event.is_none());
+            let (times, texts): (Vec<_>, Vec<_>) = marks.into_iter().flat_map(|clip| clip.impacts).unzip();
+            if !texts.is_empty()
+                && let Some(orders) = game.world.orders_mut(object)
+            {
+                orders.cast_impact_texts = texts.into_iter();
+            }
+            cast_impacts(Some(&times), self.flight.is_some(), events, now, seconds)
         };
         // The command lasts sub-action 37's time, four fifths of the cast's step length over the creature's own trees,
         // a missing node counting -1 s (`cast_command_seconds`); the arcane horror's Cast Area has no Cast Area end, so

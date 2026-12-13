@@ -317,13 +317,13 @@ fn a_hurlocks_talents_are_timed_by_its_weapon_sets_clips() {
         own_cast_timing(&install, None, &world, 1, 147, Some(hurlock), Some(&with_ws)).expect("WS.anb's talent_charge");
     assert!((bash.command - 1.253).abs() < 0.01, "{}", bash.command);
     assert_eq!(bash.impacts.len(), 1);
-    assert!((bash.impacts[0] - 0.967).abs() < 0.01, "{:?}", bash.impacts);
+    assert!((bash.impacts[0].0 - 0.967).abs() < 0.01, "{:?}", bash.impacts);
     let assault = own_cast_timing(&install, None, &world, 1, 2001, Some(hurlock), Some(&with_ws))
         .expect("WS.anb's talent_flurry");
     assert!((assault.command - 2.746).abs() < 0.01, "{}", assault.command);
     let expected = [0.60, 1.23, 1.80, 2.43];
     assert_eq!(assault.impacts.len(), expected.len(), "{:?}", assault.impacts);
-    for (got, want) in assault.impacts.iter().zip(expected) {
+    for ((got, _), want) in assault.impacts.iter().zip(expected) {
         assert!((got - want).abs() < 0.02, "{:?}", assault.impacts);
     }
     // Without its weapon set (the trees apr_base gives alone) the row is missing: the -1 s node, no clip.
@@ -353,4 +353,68 @@ fn a_use_nothing_clears_ends_in_success_at_its_next_step() {
     // Its COMMAND_COMPLETE ran inside the end (`RunEventScript` at 0x00743EFA), and none waits on the queue.
     assert_eq!(kept_event_ints(&world, caster), (Some(USE_ABILITY), Some(SUCCESSFUL)));
     assert!(due(&mut world).iter().all(|(kind, _)| *kind != COMMAND_COMPLETE));
+}
+
+#[test]
+fn own_cast_event7_preserves_per_hit_not_left() {
+    use paragon_formats::gff4::{LIST, Type};
+    use paragon_formats::gff4_writer::{FieldSpec, Writer};
+
+    let Some(game) = crate::test_support::game() else {
+        return;
+    };
+    // A private index so the virtual event track never affects other tests.
+    let install = paragon_assets::Index::build_for_campaign(&game, None, None, "Single Player").unwrap();
+    let tree = crate::world::level::ClipTree {
+        appearance: 12,
+        gender: 1,
+    };
+    let trees = crate::creature::trees::appearance_set(&install, tree.appearance, tree.gender);
+    // Use a row outside CASTS so the command reads the creature's own clip.
+    let row = 1;
+    let file = crate::scripting::performer::clips::tree_clip(&install, &trees, row).unwrap();
+    let stem = file.strip_suffix(".ani").unwrap_or(&file);
+    // With no time field all marks fall due at clip start, in file order.
+    let run = |marks: &[(u32, &str)]| {
+        let mut track = Writer::new("EVT", "V1.0");
+        let mark = track.add_template(
+            "EVNT",
+            &[
+                FieldSpec::scalar(4017, Type::U32),
+                FieldSpec::scalar(4019, Type::String),
+            ],
+        );
+        let root = track.root("EVT", &[FieldSpec::of_struct(4020, mark, LIST)]);
+        for (event, &(kind, text)) in track.structs(root, 4020, marks.len()).into_iter().zip(marks) {
+            track.u32(event, 4017, kind);
+            track.string(event, 4019, text);
+        }
+        install.add_virtual_file("test", &format!("{stem}.evt"), track.save());
+        let mut world = World::default();
+        let (caster, target, mut state) = casting(&mut world);
+        state.phase = CastPhase::Stance { until: 0.0 };
+        state.row.cast_anim = row;
+        let record = &mut world.creature_mut(caster).unwrap().cast;
+        record.ability = state.ability;
+        record.target = target;
+        let timing = own_cast_timing(&install, None, &world, caster, row, Some(tree), None).unwrap();
+        assert_eq!(timing.impacts.len(), marks.iter().filter(|m| m.0 == 7).count());
+        hosted(&mut world, &install, |f, host| {
+            host.body.tree = Some(tree);
+            state.cast_run(&mut f.game, host, caster);
+        });
+        let hits: Vec<_> = due(&mut world)
+            .into_iter()
+            .filter(|(kind, _)| *kind == paragon_core::game::combat::ability::ABILITY_CAST_IMPACT)
+            .map(|(_, ints)| (ints[2], ints.get(3).copied()))
+            .collect();
+        hits
+    };
+    assert_eq!(run(&[(7, "Left"), (7, "|PlayHit")]), [(1, Some(0)), (2, Some(1))]);
+    assert_eq!(
+        run(&[(7, ""), (7, "LeftHand"), (7, "|Left")]),
+        [(1, None), (2, Some(0)), (3, Some(1))]
+    );
+    // The projectile-load mark wins even for a cast without a projectile.
+    assert_eq!(run(&[(7, "Left"), (9, "load")]), [(1, None)]);
 }

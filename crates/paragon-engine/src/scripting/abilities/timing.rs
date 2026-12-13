@@ -65,14 +65,10 @@ pub(super) fn own_cast_timing(
     let trees = &*trees_or_appearance(install, trees, tree);
     let file = own_cast_clip(install, tree, trees, row)?;
     let command = cast_command_seconds_of(install, talks, world, object, row, None, Some(tree), Some(trees));
-    let impacts = ability_impacts_of(install, &file)
-        .into_iter()
-        .map(|(at, _)| at)
-        .collect();
     Some(OwnCast {
         command,
         events: cast_events(install, &file),
-        impacts,
+        impacts: ability_impacts_of(install, &file),
     })
 }
 

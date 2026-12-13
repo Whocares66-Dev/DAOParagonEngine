@@ -42,12 +42,12 @@ pub use impact::{Launched, LoadedShot};
 const PROPERTY_MANA_STAMINA: i32 = 8;
 
 /// A cast row a creature has no clip loaded for, timed from its own trees' clip: the command's seconds, the clip's
-/// events 7, 9 and 10, and each of its ability impacts' seconds.
+/// events 7, 9 and 10, and each event 7's time and text in clip order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OwnCast {
     pub command: f32,
     pub events: [Option<f32>; 3],
-    pub impacts: Vec<f32>,
+    pub impacts: Vec<(f32, String)>,
 }
 
 /// What a use asks of its host beside what every carrier asks ([`CarrierHost`]): the caster's body as the sub-action

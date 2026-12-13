@@ -138,13 +138,14 @@ impl Casting {
         }
         let health = current_of(game.world, target, PROPERTY_HEALTH);
         if self.row.cast_anim > 0 {
-            // A cast clip's impact is its animation's (its event 7, or event 9 with no projectile: 0x006B6F60 goes to
-            // 0x006AF430(0)), raised from the cast record SetAbilityResult filled, `nHit` from 1; none when the record
-            // is empty (ABILITIES.md, ANIMATION.md "Impact timing"). The impact has no int 3 here: int 3 is set only
-            // when the record's event string is not empty (0x006AF53D), which only an event 7 assigns
-            // (`OnAnimationEvent` 0x006C0C63) and `CastRecord::Reset` (0x00695420) empties; no event 7 has run on this
-            // path, as 0x006AF430(0)'s.
-            let raised = crate::game::combat::ability::animation_impact(game.world, game.tables, object, "");
+            // Consume one mark per impact, including empty strings and simultaneous hits.
+            // Event 9 and synthetic impacts have no event 7 text.
+            let text = game
+                .world
+                .orders_mut(object)
+                .and_then(|orders| orders.cast_impact_texts.next())
+                .unwrap_or_default();
+            let raised = crate::game::combat::ability::animation_impact(game.world, game.tables, object, &text);
             host.say(format!(
                 "{now:.2} s: object {object}: ABILITY_CAST_IMPACT {ability} of its cast clip (raised {raised}) at {target} (health {health:?})"
             ));

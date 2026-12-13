@@ -994,7 +994,6 @@ fn forward_impact(delayed: bool) {
 }
 
 #[test]
-#[ignore = "VM #3: command completion still reads raw object storage for JumpToLocation"]
 fn jump_completion_reports_its_area_to_scripts_and_mods() {
     use crate::game::NO_TABLES;
     use crate::game::carry_out::tests::{Bare, step_with_tables};

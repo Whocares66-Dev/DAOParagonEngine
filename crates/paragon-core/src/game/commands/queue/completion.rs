@@ -62,6 +62,7 @@ impl World {
         // 0x0073C78E, and in `EndShared` 0x00746900 for the step's own ends).
         if let Some(o) = self.orders_mut(object) {
             o.sub_actions.release();
+            o.cast_impact_texts = Default::default();
         }
         let kind = done.kind;
         let first_object = done.objects.first().copied();
@@ -73,7 +74,7 @@ impl World {
                 kind,
                 status,
                 ability,
-                target: first_object.unwrap_or(OBJECT_INVALID),
+                target: done.object(0),
                 player_issued,
             });
         // The deactivation pending (+0x421) is carried out by the end of a move (MoveToLocationEnd) or of a
@@ -218,7 +219,7 @@ impl World {
         // placement's snap, the safe place.
         let kind = done.kind;
         let silent = done.silent;
-        let first_object = done.objects.first().copied().unwrap_or(OBJECT_INVALID);
+        let first_object = done.object(0);
         let third_int = if kind == USE_ABILITY { done.int(0) } else { 0 };
         let creature_animation = matches!(kind, PLAY_ANIMATION | EXECUTE_EFFECT)
             && self.get(object).is_some_and(|o| o.kind == ObjectType::Creature);

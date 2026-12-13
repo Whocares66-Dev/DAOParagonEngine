@@ -237,6 +237,7 @@ impl World {
         }
         let Some(o) = self.orders_mut(object) else { return false };
         o.current = current;
+        o.cast_impact_texts = Default::default();
         // The list read as the command's steps ([`crate::game::carry_out::sub_actions::loaded`]); a command saved with
         // no sub-action left (its own finished one, or one whose last answered 1 before the save) has an empty list and
         // is ended by the object's first step, as StepCommands' head ends it (0x0073D360).
