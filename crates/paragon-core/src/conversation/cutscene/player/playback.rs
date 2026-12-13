@@ -67,10 +67,6 @@ pub fn starts(
     play_all: bool,
     started: &mut HashSet<(usize, usize)>,
 ) -> Vec<Started> {
-    const ANIMATE_FACE: u8 = ActionKind::AnimateFace as u8;
-    const PLAY_MOVIE: u8 = ActionKind::PlayMovie as u8;
-    const SPEAK_LINE: u8 = ActionKind::SpeakLine as u8;
-    const SOUND: u8 = ActionKind::Sound as u8;
     let mut out = Vec::new();
     if !play_all {
         return out;
@@ -88,8 +84,11 @@ pub fn starts(
                 if !crate::conversation::cutscene::actor::live(x.start, x.stop, s) {
                     continue;
                 }
-                match x.kind_type {
-                    ANIMATE_FACE
+                let Some(kind) = ActionKind::from_number(x.kind_type) else {
+                    continue;
+                };
+                match kind {
+                    ActionKind::AnimateFace
                         if x.text != u32::MAX
                             && !started.contains(&(a, n))
                             && actions::first_run_starts(s - x.start, dt)
@@ -97,7 +96,7 @@ pub fn starts(
                     {
                         out.push(Started::Face(a, n));
                     }
-                    PLAY_MOVIE => {
+                    ActionKind::PlayMovie => {
                         let begun = started.contains(&(a, n));
                         match actions::movie_step(begun, s - x.start, dt, x.stop - x.start) {
                             MovieStep::StartAndAdvance => {
@@ -112,7 +111,7 @@ pub fn starts(
                         }
                     }
                     // Not playing and not begun (0x007D3230..0x007D324D), at any run while live: started (0x007D32CB).
-                    SOUND => {
+                    ActionKind::Sound => {
                         if started.insert((a, n)) {
                             out.push(Started::Sound(a, n));
                         }
@@ -120,7 +119,9 @@ pub fn starts(
                             out.push(Started::SoundCurves(a, n, s));
                         }
                     }
-                    SPEAK_LINE if !started.contains(&(a, n)) && actions::first_run_starts(s - x.start, dt) => {
+                    ActionKind::SpeakLine
+                        if !started.contains(&(a, n)) && actions::first_run_starts(s - x.start, dt) =>
+                    {
                         started.insert((a, n));
                         out.push(Started::Line(a, n));
                     }

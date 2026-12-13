@@ -24,11 +24,32 @@ mod euler_tests;
 #[cfg(test)]
 mod tests;
 
-/// The kinds of action an actor's list holds (`Actor::CreateAction` 0x007DDAA0 switches on the field 5300 byte; any
-/// other value makes no action). The number is the file's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum ActionKind {
+macro_rules! action_kinds {
+    ($($kind:ident = $number:literal),+ $(,)?) => {
+        /// The kinds of action an actor's list holds (`Actor::CreateAction` 0x007DDAA0 switches on the field 5300 byte;
+        /// any other value makes no action). The number is the file's.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[repr(u8)]
+        pub enum ActionKind {
+            $($kind = $number),+
+        }
+
+        impl ActionKind {
+            /// Every kind, in the file's number order.
+            pub const ALL: [Self; 27] = [$(Self::$kind),+];
+
+            /// The kind a number names, none for one `CreateAction` makes no action of.
+            pub fn from_number(n: u8) -> Option<Self> {
+                match n {
+                    $($number => Some(Self::$kind),)+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+action_kinds! {
     PlayAnimation = 4,
     MakeActiveCamera = 11,
     CameraFov = 13,
@@ -56,44 +77,6 @@ pub enum ActionKind {
     SetGore = 45,
     SetFog = 46,
     SkipMarker = 47,
-}
-
-impl ActionKind {
-    /// Every kind, in the file's number order.
-    pub const ALL: [Self; 27] = [
-        Self::PlayAnimation,
-        Self::MakeActiveCamera,
-        Self::CameraFov,
-        Self::MoveSpline,
-        Self::Rotate,
-        Self::FrameBufferEffect,
-        Self::Shake,
-        Self::SpeakLine,
-        Self::JumpToCamera,
-        Self::JumpToPlace,
-        Self::LinkToActor,
-        Self::Headtracking,
-        Self::Sound,
-        Self::ChangeVisibility,
-        Self::LightRadius,
-        Self::LightIntensity,
-        Self::LightColor,
-        Self::TogglePhysics,
-        Self::SnapToWalkmesh,
-        Self::OrientationFollowsCurve,
-        Self::DrawWeapon,
-        Self::PlayMovie,
-        Self::AutoAdjustHeight,
-        Self::AnimateFace,
-        Self::SetGore,
-        Self::SetFog,
-        Self::SkipMarker,
-    ];
-
-    /// The kind a number names, none for one `CreateAction` makes no action of.
-    pub fn from_number(n: u8) -> Option<Self> {
-        Self::ALL.into_iter().find(|k| *k as u8 == n)
-    }
 }
 
 /// The stop a spoken line's and a face's constructor give it: the float 1e10 at 0x00B1FD44 (FLD at 0x007DC3DF and at

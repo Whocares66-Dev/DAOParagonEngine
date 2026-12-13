@@ -6,6 +6,7 @@ use crate::math::Vec3;
 
 use super::super::{
     OFFSET_FADE,
+    actions::ActionKind,
     actor::{
         AFTER_LAST, BEFORE_FIRST, camera_target_turn, crossings, get_stage_local_orientation, get_stage_local_position,
         live, skips_when_seeking,
@@ -14,7 +15,6 @@ use super::super::{
     euler, faded_offset,
     follower_ani_hack::follower_realign,
 };
-use super::action_update::HEADTRACKING;
 use super::placement::{get_position, mul_stage_turn, standing, standing_from, step_update_room};
 use super::{ActorState, Ctx, PlayerState, StepPositions, cross_twenty, remove_animations_not_covering, update_action};
 
@@ -174,7 +174,7 @@ pub fn update_between_categories(
         let t64 = f64::from(t);
         let (mut has_headtracking, mut realign_cont_at) = (false, false);
         for x in &actor.actions {
-            if x.kind_type == HEADTRACKING {
+            if x.kind_type == ActionKind::Headtracking as u8 {
                 has_headtracking = true;
                 realign_cont_at |= is_realign_cont_at(x.realign_continue, x.start, x.stop, t64);
             }

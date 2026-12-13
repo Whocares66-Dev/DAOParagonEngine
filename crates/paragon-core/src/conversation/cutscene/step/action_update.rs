@@ -7,33 +7,11 @@ use super::super::{
     actor::{get_stage_local_orientation, get_stage_local_position, set_stage_place},
     euler, shake as shake_noise,
 };
-use super::placement::{JUMP_TO_PLACE, add_stage_delta, mul_stage_turn, set_place, standing};
+use super::placement::{add_stage_delta, mul_stage_turn, set_place, standing};
 use super::{
     Action, ActorState, Ctx, JumpPose, Link, PlayerState, action_jump_to_place_update, animation_update, heading_turn,
     snap_to_walkmesh, track_orientation, track_position, track_velocity,
 };
-
-const ANIMATION: u8 = ActionKind::PlayAnimation as u8;
-const ACTIVE_CAMERA: u8 = ActionKind::MakeActiveCamera as u8;
-const CAMERA_FOV: u8 = ActionKind::CameraFov as u8;
-const POSITION: u8 = ActionKind::MoveSpline as u8;
-const ORIENTATION: u8 = ActionKind::Rotate as u8;
-
-const JUMP_TO_CAMERA: u8 = ActionKind::JumpToCamera as u8;
-pub(super) const HEADTRACKING: u8 = ActionKind::Headtracking as u8;
-const AUTO_ADJUST_HEIGHT: u8 = ActionKind::AutoAdjustHeight as u8;
-const CHANGE_VISIBILITY: u8 = ActionKind::ChangeVisibility as u8;
-const DRAW_WEAPON: u8 = ActionKind::DrawWeapon as u8;
-const LINK_TO_ACTOR: u8 = ActionKind::LinkToActor as u8;
-const SHAKE: u8 = ActionKind::Shake as u8;
-const LIGHT_RADIUS: u8 = ActionKind::LightRadius as u8;
-const LIGHT_INTENSITY: u8 = ActionKind::LightIntensity as u8;
-const LIGHT_COLOUR: u8 = ActionKind::LightColor as u8;
-const SNAP_TO_WALKMESH: u8 = ActionKind::SnapToWalkmesh as u8;
-const SET_GORE: u8 = ActionKind::SetGore as u8;
-const TOGGLE_PHYSICS: u8 = ActionKind::TogglePhysics as u8;
-const SET_FOG: u8 = ActionKind::SetFog as u8;
-const ORIENTATION_FOLLOWS_CURVE: u8 = ActionKind::OrientationFollowsCurve as u8;
 
 /// A shake that turns its actor (`ActionShake::Update` 0x007D0ED0's type 1).
 pub(super) const SHAKE_TURNS: u8 = 1;
@@ -98,30 +76,33 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
     let x = &actor.actions[n];
     let (s, q) = ctx.stage;
     let three = |ctx: &Ctx| Vec3::new(ctx.sample(a, n, 0, t), ctx.sample(a, n, 1, t), ctx.sample(a, n, 2, t));
-    match x.kind_type {
+    let Some(kind) = ActionKind::from_number(x.kind_type) else {
+        return;
+    };
+    match kind {
         // MoveSpline (0x007D32F0): the place absolutely, and the curves' slopes stored as the actor's velocity.
-        POSITION => {
+        ActionKind::MoveSpline => {
             let place = track_position(actor, three(ctx), ctx.stage);
             set_place(ctx, a, state, place, true); // MoveSpline's SetStagePlace CALL 0x007D3388, storeBase 1
             state.velocity = track_velocity(x, t);
         }
         // ActionRotate::Update (0x007D3460): yaw, pitch and roll from curves 0 to 2, turned by the actor's base.
-        ORIENTATION => state.orientation = Some(track_orientation(actor, three(ctx), ctx.stage)),
+        ActionKind::Rotate => state.orientation = Some(track_orientation(actor, three(ctx), ctx.stage)),
         // ActionCameraFOV::Update (0x007D3500): the camera's field of view is curve 0.
-        CAMERA_FOV => state.fov = Some(ctx.sample(a, n, 0, t)),
+        ActionKind::CameraFov => state.fov = Some(ctx.sample(a, n, 0, t)),
         // The heading of the velocity a track stored, kept as the actor's turn (storeBase 1; 0x007CFD60).
-        ORIENTATION_FOLLOWS_CURVE => state.orientation = Some(heading_turn(state.velocity, ctx.stage)),
+        ActionKind::OrientationFollowsCurve => state.orientation = Some(heading_turn(state.velocity, ctx.stage)),
         // AutoAdjustHeight (0x007D1280): each live update the place goes up by the lift, from wherever the actor stands
         // (the place read by the CALL at 0x007D1294 and set back by the one at 0x007D12B2): one no track or place has
         // set yet is lifted from its own place, a bound creature's where it was bound, a figure's where its origin drew
         // it. The lift is added to the stage-local place (`ADDPS` at 0x007D12AA), so it goes up the stage's z.
-        AUTO_ADJUST_HEIGHT => add_stage_delta(ctx, a, state, Vec3::Z * ctx.auto_lift),
-        JUMP_TO_PLACE => action_jump_to_place_update(ctx, a, n, state),
+        ActionKind::AutoAdjustHeight => add_stage_delta(ctx, a, state, Vec3::Z * ctx.auto_lift),
+        ActionKind::JumpToPlace => action_jump_to_place_update(ctx, a, n, state),
         // A stage camera (`ActionJumpToCamera::Update` 0x007DF2F0): the .stg's camera the action names, placed by the
         // host (`PlaceStageCamera`, the CALL at 0x007DF458), its field of view the camera's. Where none is found the
         // engine's pose stays its constructor's: the world's origin, unturned, a field of view of 60, outside the
         // stage. Found by the first update (+0x46), applied again by each.
-        JUMP_TO_CAMERA => {
+        ActionKind::JumpToCamera => {
             let pose = *state.jumps.entry(n).or_insert_with(|| {
                 ctx.host.stage_camera(a, n).unwrap_or(JumpPose {
                     position: Vec3::ZERO,
@@ -133,18 +114,18 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
             state.orientation = Some(pose.orientation);
             state.fov = pose.fov;
         }
-        ACTIVE_CAMERA if x.actor != -1 => {
+        ActionKind::MakeActiveCamera if x.actor != -1 => {
             // -1 keeps the active camera; another id takes that actor's, or none (0x007D11E8).
             let id = x.actor.cast_unsigned();
             player.camera_id = ctx.actors.iter().any(|a| a.id == id).then_some(id);
         }
         // ActionChangeVisibility (0x007D44C0): every live update, nothing restoring it until the release.
-        CHANGE_VISIBILITY => {
+        ActionKind::ChangeVisibility => {
             state.hidden = !x.visible;
             state.set_visible_calls.push(x.visible);
         }
-        ANIMATION => animation_update(ctx, a, n, t, state),
-        SHAKE => shake(ctx, a, n, t, state, player),
+        ActionKind::PlayAnimation => animation_update(ctx, a, n, t, state),
+        ActionKind::Shake => shake(ctx, a, n, t, state, player),
         // ActionSnapToWalkmesh::Update (0x007DCD50): each live update, the place on the ground (where the area has
         // one). The trace's ranges 2.0 then 100000.0 and the place moved by the snapped delta, from the `JZ` at
         // 0x007DCD78 on. The world delta is added to the stage-local place (`ADDPS` at 0x007DCDE7) and `SetStagePlace`
@@ -154,7 +135,7 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
         // stage-local one and is put first, with storeBase (`PUSH 0x1` at 0x007DCDC6), so the model passes through it,
         // its light subset with it; the stage-local place moved by the delta is put after, without (`PUSH 0x0` at
         // 0x007DCDEF), and is where it stays.
-        SNAP_TO_WALKMESH => {
+        ActionKind::SnapToWalkmesh => {
             let (p, _) = standing(ctx, a, state);
             let snapped = snap_to_walkmesh(p, |at, range| ctx.host.trace_ground_height(at, range));
             let local = get_stage_local_position(p, s, q);
@@ -163,16 +144,16 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
                 set_place(ctx, a, state, set_stage_place(local, s, q), false); // SnapToWalkmesh CALL 0x007DCDFB
             }
         }
-        SET_GORE => state.gore = Some(x.gore),
-        TOGGLE_PHYSICS => action_toggle_physics_update(x, state),
+        ActionKind::SetGore => state.gore = Some(x.gore),
+        ActionKind::TogglePhysics => action_toggle_physics_update(x, state),
         // The light actions, each `Actor::SetLight*` on the point lights of the actor's model every live update: the
         // radius (update 0x007D3520), the intensity (0x007D3550), the colour (0x007D3580).
-        LIGHT_RADIUS => state.light.radius = Some(ctx.sample(a, n, 0, t)),
-        LIGHT_INTENSITY => state.light.intensity = Some(ctx.sample(a, n, 0, t)),
-        LIGHT_COLOUR => state.light.colour = Some(three(ctx).to_array()),
-        SET_FOG => player.fog = x.fog.then_some((a, n)),
+        ActionKind::LightRadius => state.light.radius = Some(ctx.sample(a, n, 0, t)),
+        ActionKind::LightIntensity => state.light.intensity = Some(ctx.sample(a, n, 0, t)),
+        ActionKind::LightColor => state.light.colour = Some(three(ctx).to_array()),
+        ActionKind::SetFog => player.fog = x.fog.then_some((a, n)),
         // ActionLinkToActor::Update (0x007D3CF0): the model on the target's node, every live update until its length.
-        LINK_TO_ACTOR => {
+        ActionKind::LinkToActor => {
             if link_attached(x.start, x.stop, t - x.start) {
                 // The actor's place and turn as `GetStageLocalPosition` (0x007CF640) and `GetStageLocalOrientation`
                 // (0x007CF6F0) read them off its model: where it stands. Left: the engine reads the model itself
@@ -195,13 +176,13 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
             }
         }
         // ActionDrawWeapon (0x007D1210): each hand's weapon on its drawn or sheathed node, every live update.
-        DRAW_WEAPON => state.weapons = Some((x.draw_main, x.draw_off)),
+        ActionKind::DrawWeapon => state.weapons = Some((x.draw_main, x.draw_off)),
         // `ActionHeadtracking::Update` (0x007D0D00), for what the actor's look-at flags take of it: with a look-at, its
         // first update with RealignStart sets the flags and realigns at once (0x007D0D7B to 0x007D0DB4); the look then
         // takes its own steps of a frame's length up to the action's time, each setting the applied flag (the store at
         // 0x007D0DF2) and handing `LookAt::Apply` its length (0x007D0E9A), which the host's look-at applies
         // ([`ActorState::head_steps`]).
-        HEADTRACKING if ctx.has_look_at[a] => {
+        ActionKind::Headtracking if ctx.has_look_at[a] => {
             if !state.updated.contains(&n) && x.realign_start {
                 state.realign.update();
                 state.realign_due = true;

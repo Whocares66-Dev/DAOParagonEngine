@@ -375,6 +375,7 @@ fn create_action_0x007ddaa0_makes_each_kind_of_its_number() {
         (46, ActionKind::SetFog),
         (47, ActionKind::SkipMarker),
     ];
+    assert_eq!(ActionKind::ALL.map(|kind| kind as u8), cases.map(|(n, _)| n));
     for (n, kind) in cases {
         assert_eq!(ActionKind::from_number(n), Some(kind), "{n}");
     }

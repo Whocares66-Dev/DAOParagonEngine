@@ -12,8 +12,6 @@ use super::super::{
 };
 use super::{Action, Actor, ActorState, Ctx, JumpPose};
 
-pub(super) const JUMP_TO_PLACE: u8 = ActionKind::JumpToPlace as u8;
-
 /// The range `SnapToWalkmesh` (0x007DA4F0) casts its ray down from first: 2.0 above the place (the float at 0x00AE1998,
 /// `FLD` at 0x007DA4F0), then from [`SNAP_FAR_RANGE`] if that met nothing.
 pub const SNAP_NEAR_RANGE: f32 = 2.0;
@@ -250,7 +248,7 @@ pub fn action_jump_to_place_update(ctx: &Ctx, a: usize, n: usize, state: &mut Ac
 /// class's +0x20), and nothing is done for it here.
 pub fn action_jump_to_place_on_bind(ctx: &Ctx, a: usize, n: usize, state: &mut ActorState) {
     let x = &ctx.actors[a].actions[n];
-    if x.kind_type == JUMP_TO_PLACE && jump_applies_at_bind(x.start) {
+    if x.kind_type == ActionKind::JumpToPlace as u8 && jump_applies_at_bind(x.start) {
         action_jump_to_place_update(ctx, a, n, state);
     }
 }

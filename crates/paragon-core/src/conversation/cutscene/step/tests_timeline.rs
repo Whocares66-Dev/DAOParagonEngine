@@ -581,7 +581,7 @@ fn actor_advance_0x007da1e0_crosses_between_the_actions_in_file_order() {
         assert_eq!(state.position, Some(expected), "category {category}");
     }
     // A list that runs back below 20 crosses again: 30, 10, 30 crosses at the first and the third.
-    let actors = [actor(
+    let mut actors = [actor(
         7,
         vec![
             action(ActionKind::CameraFov, 30, 0.0, 5.0),
@@ -592,6 +592,13 @@ fn actor_advance_0x007da1e0_crosses_between_the_actions_in_file_order() {
     let mut state = with_direct_entry();
     advance_at(&actors, &host, 1.0, true, &mut state);
     assert_eq!(state.position, Some(Vec3::new(2.0, 0.0, 0.0)), "two crossings of 20");
+    // An unknown live action still crosses categories and consumes its first update.
+    actors[0].actions[1].kind_type = u8::MAX;
+    let mut unknown = with_direct_entry();
+    advance_at(&actors, &host, 1.0, true, &mut unknown);
+    assert_eq!(unknown.position, state.position);
+    assert!(unknown.updated.contains(&1));
+
     let mut idle = with_direct_entry();
     advance_at(&[actor(7, vec![])], &host, 1.0, true, &mut idle);
     assert_eq!(
