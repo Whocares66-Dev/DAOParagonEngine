@@ -18,8 +18,8 @@
 //! [`CameraDriver::Free`] holds it.
 //!
 //! A conversation saves the rig's pose as it begins and puts it back as it ends (`GameModeDialog::Enter` 0x0068FE40,
-//! `Leave` 0x006910D0); the explore controller, back in its mode, then places the rig again. A cut's camera and the
-//! picker's taken from the free camera are given back to it when they end (`GameModeCutscene::Leave` 0x00692450).
+//! `Leave` 0x006910D0); the explore controller, back in its mode, then places the rig again. Cuts, dialogue shots and
+//! the picker give the free camera back when they end (`GameModeCutscene::Leave` 0x00692450).
 
 use super::GameCamera;
 use crate::vector::ToGlam;
@@ -46,7 +46,7 @@ pub enum CameraDriver {
 impl CameraDriver {
     /// A driver that takes the camera from the free one and gives it back, which the transform found is kept for.
     fn borrows(self) -> bool {
-        matches!(self, Self::Cut | Self::Picker)
+        matches!(self, Self::Cut | Self::Line | Self::Picker)
     }
 }
 
@@ -258,6 +258,42 @@ mod tests {
         app.update();
         assert_eq!(camera(&mut app).0.translation, Vec3::new(1.0, 2.0, 3.0));
         assert_eq!(camera(&mut app).1, 1.0);
+    }
+
+    #[test]
+    fn line_driver_restores_free_camera() {
+        check_line_driver(false);
+    }
+
+    #[test]
+    fn line_driver_restores_free_camera_after_cut() {
+        check_line_driver(true);
+    }
+
+    fn check_line_driver(through_cut: bool) {
+        let mut app = app();
+        app.world_mut().resource_mut::<GameCamera>().set_on(false);
+        let mut query = app.world_mut().query::<(&mut Transform, &mut Projection)>();
+        let (mut at, mut lens) = query.single_mut(app.world_mut()).unwrap();
+        at.rotation = Quat::from_rotation_y(0.4);
+        let Projection::Perspective(p) = &mut *lens else {
+            panic!()
+        };
+        p.fov = 60f32.to_radians();
+        app.update();
+        let original = camera(&mut app);
+        if through_cut {
+            app.insert_resource(CameraDriver::Cut);
+            show(&mut app, Vec3::splat(7.0), 35.0);
+            app.update();
+        }
+        app.insert_resource(CameraDriver::Line);
+        show(&mut app, Vec3::splat(9.0), 22.5);
+        app.update();
+        assert_eq!(camera(&mut app).1, 22.5f32.to_radians());
+        app.insert_resource(CameraDriver::Free);
+        app.update();
+        assert_eq!(camera(&mut app), original);
     }
 
     /// The pose saved as the mode begins comes back once, as the conversation is gone (Leave 0x006910D0 with +0x2BE set

@@ -1,4 +1,4 @@
-use super::{settle, skip, timeline::update_player, update};
+use super::{settle, skip, update};
 use crate::conversation::cutscene::playing::step_times;
 use crate::conversation::cutscene::tests_support::{
     ACTION_START, ACTION_STOP, CUT_RUN_TIME, POSE_LENGTH, POSE_START, STEP_END, acting, blank_actor, blank_kind,
@@ -98,10 +98,7 @@ fn cutscene_fog_override_uses_frame_space_once() {
     );
     let mut playing = play(cut_of(10.0, vec![acting(vec![action])]));
     let mut rules = paragon_core::world::World::default();
-    assert!(matches!(
-        update_player(&mut playing, 0.5, &mut rules),
-        PlayerUpdate::Step { .. }
-    ));
+    assert!(matches!(playing.update(0.5, &mut rules), PlayerUpdate::Step { .. }));
     let expected = srgb_to_linear_rgb(authored);
 
     let mut app = App::new();
@@ -134,7 +131,7 @@ fn cutscene_fog_override_uses_frame_space_once() {
     assert_eq!((intensity, cap, zenith), (0.5, 0.75, 30.0));
 
     let mut cuts = app.world_mut().resource_mut::<Cutscenes>();
-    update_player(cuts.playing.as_mut().unwrap(), 0.5, &mut rules);
+    cuts.playing.as_mut().unwrap().update(0.5, &mut rules);
     app.update();
     assert!(sent(&mut app).is_empty());
     app.world_mut().resource_mut::<Cutscenes>().playing = None;

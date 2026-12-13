@@ -8,7 +8,6 @@ use crate::conversation::cutscene::binding::set_visible;
 use crate::conversation::cutscene::loading::finish;
 use crate::conversation::cutscene::{CutsceneSound, Cutscenes, Playing};
 use crate::conversation::dialogue::open_conversation::Dialogue;
-use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::scripting::{ScriptCache, rules as seam};
 use bevy::ecs::world::CommandQueue;
 use bevy::prelude::*;
@@ -16,7 +15,6 @@ use paragon_core::conversation::cutscene::cutscene_player::{PlayerState, PlayerU
 use paragon_core::game::party::PartyData;
 use paragon_core::gui::sound::SoundRequest;
 use paragon_core::world::state::object_table::Objects;
-use paragon_formats::cutscene::Kind;
 
 /// The clock moved on, the actors placed and their clips weighted; a script's cutscene finished at its end. This is
 /// `GameModeCutscene::Update` (0x00692C60): the player's update by the frame clock's seconds (the mode's,
@@ -88,27 +86,6 @@ fn step_cut(world: &mut World, mut later: Local<CommandQueue>) {
     later.apply(world);
 }
 
-pub(super) fn update_player(playing: &mut Playing, dt: f32, world: &mut paragon_core::world::World) -> PlayerUpdate {
-    let first_step = playing.stepped == f32::NEG_INFINITY;
-    let update = playing.update(dt, world);
-    if first_step && matches!(update, PlayerUpdate::Step { .. }) {
-        // The step reads only the enabled flag. Prepare the playback copy's RGB once, before the picture system
-        // publishes an override. Include henchman actions that may still be waiting for an actor to bind.
-        for action in playing
-            .cut
-            .actors
-            .iter_mut()
-            .flat_map(|actor| &mut actor.actions)
-            .chain(&mut playing.cut.henchman_actions)
-        {
-            if let Kind::SetFog(fog) = &mut action.kind {
-                fog.color = srgb_to_linear_rgb(Vec3::from_array(fog.color)).to_array();
-            }
-        }
-    }
-    update
-}
-
 /// Step the player and report whether its script cut should finish. Drawing commands go to `later`.
 fn update_with(world: &mut World, playing: &mut Playing, later: &mut CommandQueue, dt: f32) -> bool {
     // A cut with a movie of its own plays the movie in its place with no step (state 2, 0x007E421A-0x007E427E); from
@@ -116,7 +93,7 @@ fn update_with(world: &mut World, playing: &mut Playing, later: &mut CommandQueu
     // (`MarkFinished` 0x00691F40) and which the dialogue mode ignores (0x0068DF79). A skip to the end makes the next
     // update answer false, with no step.
     let was_ended = playing.player.clock().has_ended();
-    let (sought, over) = match update_player(playing, dt, seam::rules_mut(world)) {
+    let (sought, over) = match playing.update(dt, seam::rules_mut(world)) {
         PlayerUpdate::Step { step, over } => (step.jumped, over),
         PlayerUpdate::Movie => {
             info!("cutscene {}: plays its movie {}", playing.name, playing.cut.movie);
