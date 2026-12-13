@@ -6,7 +6,9 @@ use crate::game::commands::script_commands::{LISTENABLE_TYPES_END, resource_name
 use crate::game::commands::{Location, put};
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::event_delivery::{event_data, pop_event_handle};
 use crate::scripting::commands::names::{GET_EVENT_LOCATION, SET_EVENT_LOCATION, UNREGISTER_EVENT_LISTENER};
+use crate::scripting::events::EventData;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
@@ -95,7 +97,9 @@ impl Functions<'_> {
     // Events' locations and resources.
     /// The handler of `GET_EVENT_LOCATION | GET_EVENT_RESOURCE`.
     pub(crate) fn get_event_location(&self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let e = Self::pop_event(m)?;
+        let event = pop_event_handle(m)?;
+        let empty = EventData::new(0);
+        let e = event_data(&event).unwrap_or(&empty);
         // A negative index passes the exe's signed `count > index` test (JLE at 0x00658500) and reads outside the
         // vector; that read is undefined, so it answers the past-the-end (0, 0, 0) here.
         let i = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
@@ -119,8 +123,8 @@ impl Functions<'_> {
             // resource's name (1 to 32
             // characters of letters, digits, `_-() .`, with an extension of up to 3 after
             // a `.` not first) reads back empty.
-            let r = e.resources.get(i).filter(|r| resource_name(r)).cloned();
-            m.push(Value::Resource(r.unwrap_or_default().into()));
+            let name = e.resources.get(i).filter(|r| resource_name(r));
+            m.push(Value::Resource(name.map_or("", String::as_str).into()));
         }
         Ok(())
     }

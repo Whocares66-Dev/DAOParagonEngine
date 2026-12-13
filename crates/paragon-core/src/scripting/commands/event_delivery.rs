@@ -21,6 +21,24 @@ pub(crate) const EVENT_OBJECT_FILL: u32 = 0;
 /// engineevents.gda (m2da_base 114), the first source of a script name for an object event.
 const ENGINE_EVENTS: i32 = 114;
 
+/// Pop the handle without copying its payload. An event cell with no event payload is a null event.
+pub(super) fn pop_event_handle(m: &mut Machine) -> Result<Engine, String> {
+    match m.pop()? {
+        Value::Engine(Engine { kind: EVENT, data }) => Ok(Engine {
+            kind: EVENT,
+            data: data.filter(|data| matches!(data.as_ref(), EngineData::Event(_))),
+        }),
+        v => Err(format!("an event wanted, {v:?} found")),
+    }
+}
+
+pub(super) fn event_data(event: &Engine) -> Option<&EventData> {
+    match event.data() {
+        Some(EngineData::Event(data)) => Some(data),
+        _ => None,
+    }
+}
+
 impl Functions<'_> {
     /// Runs a script on an event at once, for `caller` (HandleEvent, HandleEvent_String): the script by its name as
     /// given, the loader (0x00A2DC10) appending ".ncs" and `Resources::Find` (0x004D5BA0) lower-casing it in ASCII and
@@ -203,17 +221,11 @@ impl Functions<'_> {
     /// As [`Self::pop_event`], with `None` for the null event, the handle that stands for nothing (the exe's null
     /// pointer).
     pub(crate) fn pop_event_or_null(m: &mut Machine) -> Result<Option<EventData>, String> {
-        match m.pop()? {
-            Value::Engine(Engine { kind: EVENT, data }) => Ok(match data.map(Arc::try_unwrap) {
-                Some(Ok(EngineData::Event(e))) => Some(e),
-                Some(Err(shared)) => match shared.as_ref() {
-                    EngineData::Event(e) => Some(e.clone()),
-                    _ => None,
-                },
-                _ => None,
-            }),
-            v => Err(format!("an event wanted, {v:?} found")),
-        }
+        let handle = pop_event_handle(m)?;
+        Ok(match handle.data.map(Arc::unwrap_or_clone) {
+            Some(EngineData::Event(event)) => Some(event),
+            _ => None,
+        })
     }
 }
 
@@ -226,6 +238,40 @@ mod tests {
     use crate::scripting::contract_tests::{Book, action, i, s};
     use crate::scripting::machine::Op;
     use crate::test_support::{TableRows, creature, world};
+
+    #[test]
+    fn an_event_tag_with_another_payload_is_null_even_when_shared() {
+        use super::{EVENT, Engine, EngineData, Machine, Value};
+        use crate::game::commands::{Location, script_commands::location_value};
+        use crate::scripting::commands::names::{GET_EVENT_INTEGER, GET_EVENT_LOCATION, GET_EVENT_RESOURCE};
+        use crate::scripting::machine::Host;
+
+        let (mut world, _) = world();
+        let mut functions = crate::scripting::delivery::functions(&mut world);
+        let mut m = Machine::default();
+        let malformed = Value::Engine(Engine::new(EVENT, EngineData::Player(1)));
+        for (command, expected) in [
+            (GET_EVENT_INTEGER, Value::Int(-1)),
+            (GET_EVENT_RESOURCE, Value::Resource("".into())),
+            (
+                GET_EVENT_LOCATION,
+                location_value(Location {
+                    area: 0,
+                    ..Location::empty()
+                }),
+            ),
+        ] {
+            m.push(Value::Int(0));
+            m.push(malformed.clone());
+            functions.call(&mut m, command, 2).unwrap();
+            assert_eq!(m.pop().unwrap(), expected);
+        }
+
+        m.push(malformed.clone());
+        m.push(malformed);
+        assert_eq!(Functions::pop_event_or_null(&mut m).unwrap(), None, "shared");
+        assert_eq!(Functions::pop_event_or_null(&mut m).unwrap(), None, "unique");
+    }
 
     #[test]
     fn immediate_object_event_uses_the_table_then_the_event_then_the_receiver() {

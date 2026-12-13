@@ -1,6 +1,7 @@
 //! The event script commands' handlers (Event, SignalEvent, DelayEvent, HandleEvent, the event's getters and setters),
 //! each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::scripting::commands::event_delivery::{event_data, pop_event_handle};
 use crate::scripting::commands::machine::helpers::opt_bool;
 use crate::scripting::commands::names::{
     GET_EVENT_CREATOR, GET_EVENT_FLOAT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TYPE, SET_EVENT_CREATOR,
@@ -15,24 +16,6 @@ use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::ObjectType;
 use crate::world::state::timer;
 use std::sync::{Arc, LazyLock};
-
-/// Pop the handle without copying its payload. An event cell with no event payload is a null event.
-fn pop_event_handle(m: &mut Machine) -> Result<Engine, String> {
-    match m.pop()? {
-        Value::Engine(Engine { kind: EVENT, data }) => Ok(Engine {
-            kind: EVENT,
-            data: data.filter(|data| matches!(data.as_ref(), EngineData::Event(_))),
-        }),
-        v => Err(format!("an event wanted, {v:?} found")),
-    }
-}
-
-fn event_data(event: &Engine) -> Option<&EventData> {
-    match event.data() {
-        Some(EngineData::Event(data)) => Some(data),
-        _ => None,
-    }
-}
 
 /// An owned handle can edit its payload in place until another cell shares it.
 fn event_data_mut(event: &mut Engine) -> &mut EventData {
