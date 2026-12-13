@@ -84,9 +84,7 @@ impl Plugin for VfxPlugin {
             .add_systems(
                 Update,
                 (
-                    start::take_move_markers
-                        .pipe(start::update_move_markers)
-                        .pipe(start::keep_move_markers),
+                    start::update_move_markers,
                     take_effect_orders.pipe(plan_effects).pipe(start_effects),
                     start_paperdoll_effects,
                     ring_creatures

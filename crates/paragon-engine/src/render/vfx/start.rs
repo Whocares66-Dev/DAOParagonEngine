@@ -11,7 +11,7 @@ mod scene;
 mod spawn;
 
 pub(crate) use bindings::{BoundShape, FOLLOWED_ACTOR_ATTACHMENT, OwnerParts, bind_emitters_to_followed_actor_shapes};
-pub(crate) use markers::{MoveMarkers, keep_move_markers, take_move_markers, update_move_markers};
+pub(crate) use markers::{MoveMarkers, update_move_markers};
 pub use paperdoll::PaperEffects;
 pub(crate) use paperdoll::{PaperEffectsStarted, start_paperdoll_effects};
 pub(crate) use plan::{EffectOrders, EffectPlan, PictureEvents, PictureStart, plan_effects, take_effect_orders};

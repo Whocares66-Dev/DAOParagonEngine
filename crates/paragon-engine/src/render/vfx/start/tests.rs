@@ -38,14 +38,10 @@ fn a_scenes_switch_lets_the_partys_area_slots_go_in_its_frame() {
     rules::rules_into(app.world_mut(), world);
     app.init_resource::<MoveMarkers>()
         .add_plugins(crate::modes::ModesPlugin)
-        .add_systems(
-            Update,
-            take_move_markers.pipe(update_move_markers).pipe(keep_move_markers),
-        );
+        .add_systems(Update, update_move_markers);
     let serial = |app: &App| {
         let markers = app.world().resource::<MoveMarkers>();
-        let mut held = markers.0.held();
-        held.find_map(|(id, slot)| (id == hero).then_some(slot.serial))
+        markers.held().next().map(|(_, slot)| slot.serial)
     };
     app.update();
     for (case, switch, released) in [
@@ -62,6 +58,88 @@ fn a_scenes_switch_lets_the_partys_area_slots_go_in_its_frame() {
         app.update();
         let after = serial(&app).expect("reserved anew");
         assert_eq!(after != before, released, "{case}");
+    }
+}
+
+#[test]
+fn move_slots_follow_entities_and_allocate_in_object_order() {
+    use paragon_core::game::commands::{CommandData, FLAG_PLAYER, Location, MOVE_TO_LOCATION};
+    use paragon_core::game::party::{membership, selection};
+    use paragon_core::math::Vec3 as Position;
+    use paragon_core::world::{properties::PropertyValue, state::object::ObjectType};
+    let order = |w: &mut paragon_core::world::World, id, position| {
+        let mut order = CommandData {
+            kind: MOVE_TO_LOCATION,
+            location: Some(Location { position, ..default() }),
+            ..default()
+        };
+        order.set_flag(FLAG_PLAYER, true);
+        w.orders_mut(id).unwrap().commands.push_back(order);
+    };
+    let mut w = paragon_core::world::World::default();
+    let hero = w.hero();
+    let area = w.place(hero).unwrap().area;
+    let follower = |w: &mut paragon_core::world::World, reuse: Option<u32>| {
+        let id = w.add(ObjectType::Creature, "member", "", area, Position::ZERO);
+        if let Some(new) = reuse {
+            w.rekey(id, new);
+        }
+        let id = reuse.unwrap_or(id);
+        w.store_property(id, paragon_core::game::combat::HEALTH, PropertyValue::Current, 5.0);
+        membership::set_follower_state(w, id, membership::ACTIVE);
+        order(w, id, Position::ZERO);
+        id
+    };
+    let a = follower(&mut w, None);
+    let b = follower(&mut w, None);
+    assert!(a < b);
+    assert!(selection::set_selection_list(&mut w, &[b, a], true));
+    let mut app = App::new();
+    rules::rules_into(app.world_mut(), w);
+    app.init_resource::<MoveMarkers>()
+        .add_message::<StateTransitionEvent<paragon_core::gui::GameMode>>()
+        .add_systems(Update, update_move_markers);
+    let slots = |app: &App| {
+        app.world()
+            .resource::<MoveMarkers>()
+            .held()
+            .map(|(entity, slot)| {
+                (
+                    app.world()
+                        .get::<paragon_core::world::state::object_table::ObjectId>(entity)
+                        .unwrap()
+                        .0,
+                    slot.serial,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    app.update();
+    assert_eq!(slots(&app), [(a, 1), (b, 2)]);
+    let w = rules::rules_mut(app.world_mut());
+    order(w, b, Position::ZERO);
+    let new = b + 100;
+    w.rekey(a, new);
+    app.update();
+    assert_eq!(slots(&app), [(b, 2), (new, 1)]);
+    let w = rules::rules_mut(app.world_mut());
+    w.destroy(new);
+    order(w, b, Position::new(0.0, 0.0, 0.01));
+    app.update();
+    assert_eq!(slots(&app), [(b, 3)]);
+    let w = rules::rules_mut(app.world_mut());
+    w.destroy(b);
+    follower(w, Some(b));
+    assert!(selection::set_selection_list(w, &[b], true));
+    app.update();
+    assert_eq!(slots(&app), [(b, 4)]);
+    for replace in [rules::rules_into, rules::unload_module] {
+        let mut w = paragon_core::world::World::default();
+        order(&mut w, hero, Position::ZERO);
+        let last = slots(&app)[0].1;
+        replace(app.world_mut(), w);
+        app.update();
+        assert_eq!(slots(&app), [(hero, last + 1)]);
     }
 }
 
@@ -212,9 +290,10 @@ fn a_missing_marker_is_planned_again_with_an_unchanged_reservation() {
     order.set_flag(FLAG_PLAYER, true);
     world.orders_mut(hero).unwrap().commands.push_back(order);
 
-    let mut markers = MoveMarkers::default();
-    let slot = markers.0.update(world, hero).unwrap();
-    app.insert_resource(markers);
+    use bevy::ecs::system::RunSystemOnce;
+    app.add_message::<StateTransitionEvent<paragon_core::gui::GameMode>>();
+    app.world_mut().run_system_once(update_move_markers).unwrap();
+    let (_, slot) = app.world().resource::<MoveMarkers>().held().next().unwrap();
     app.insert_resource(crate::world::level::ShownArea(Some(area)));
     let key = (area, Some(-(slot.serial as i32)));
     // The planner's recorder doesn't spawn the first picture, so the next frame should try it again.
@@ -347,6 +426,32 @@ fn a_stop_of_a_picture_made_in_its_frame_waits_a_frame_for_it() {
             (vec![(made, Ending::Stop)], Vec::new())
         ]
     );
+}
+
+#[test]
+fn a_pending_stop_cannot_reach_the_same_key_after_rules_replacement() {
+    use paragon_core::game::effects::visuals::Order;
+    let (mut app, c, drawing) = planned_frames();
+    tell(
+        &mut app,
+        [
+            VisualOrder::Visual(Order::Show {
+                holder: c,
+                id: PICTURE_ID,
+                row: PICTURE_ROW,
+            }),
+            VisualOrder::Visual(Order::Stop {
+                holder: c,
+                id: PICTURE_ID,
+                immediate: false,
+            }),
+        ],
+    );
+    app.update();
+    rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+    spawn_picture(&mut app, c, drawing);
+    app.update();
+    assert!(app.world().resource::<Planned>().0[1].0.is_empty());
 }
 
 /// When an object is made inactive and active again in one frame, the host shall take its pictures off at once and

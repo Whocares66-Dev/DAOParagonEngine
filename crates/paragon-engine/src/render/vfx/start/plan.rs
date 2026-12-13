@@ -28,6 +28,7 @@ pub(crate) struct PictureEvents<'w, 's> {
     rebuilt: Query<'w, 's, (Entity, &'static Draws), Changed<crate::creature::figure::HasFigure>>,
     rewielded: Query<'w, 's, Entity, Changed<crate::world::level::creature_spawn::Weapons>>,
     shown: Res<'w, crate::world::level::ShownArea>,
+    replaced: Res<'w, RulesReplaced>,
     shown_area: Local<'s, Option<u32>>,
     carried: Local<'s, Vec<((u32, i32), bool)>>,
     rebuilt_owners: Local<'s, Vec<Entity>>,
@@ -385,6 +386,11 @@ pub(crate) fn plan_effects(
     playing: Query<(Entity, &VisualEffect)>,
     mut seen: super::PictureEvents,
 ) -> Option<EffectPlan> {
+    // Pending picture actions belong to the old rules IDs, even if no level is currently drawn.
+    if seen.replaced.is_changed() {
+        seen.carried.clear();
+        seen.resume_duration.clear();
+    }
     let EffectOrders {
         visuals,
         actives,
@@ -416,7 +422,6 @@ pub(crate) fn plan_effects(
     let held_markers = || {
         physics
             .markers
-            .0
             .held()
             .map(|(_, slot)| (-i32::try_from(slot.serial).unwrap_or(i32::MAX), slot.at))
     };

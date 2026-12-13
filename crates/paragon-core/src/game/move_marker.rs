@@ -15,7 +15,6 @@
 use crate::game::commands::{FLAG_PLAYER, MOVE_TO_LOCATION};
 use crate::math::Vec3;
 use crate::world::World;
-use std::collections::HashMap;
 
 /// `vfx_base` row 30000, "Movement Indicator" (`CCArea::PlacePooledVfx`'s row).
 pub const MOVEMENT_INDICATOR: i32 = 30000;
@@ -37,65 +36,12 @@ fn get_move_to_location_target(world: &World, creature: u32) -> Option<Vec3> {
         .flatten()
 }
 
-/// The area slots the creatures hold (`CCCreature` +0xA14, with the place kept at +0xA20).
-#[derive(Default, Debug)]
-pub struct AreaSlots {
-    held: HashMap<u32, Slot>,
-    next: u32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Slot {
-    /// Which reservation: a new one each time the target changes.
-    pub serial: u32,
-    pub at: Vec3,
-}
-
-impl AreaSlots {
-    /// `UpdatePartyAreaSlot` for one creature: its slot after the update, none where it holds none.
-    pub fn update(&mut self, world: &World, creature: u32) -> Option<Slot> {
-        let wanted = (crate::game::party::membership::in_party(world, creature)
-            && crate::game::party::selection::selected_creatures(world).any(|id| id == creature)
-            && !world.creature_dead(creature))
-        .then(|| get_move_to_location_target(world, creature))
-        .flatten();
-        let Some(at) = wanted else {
-            self.held.remove(&creature);
-            return None;
-        };
-        if self.held.get(&creature).is_some_and(|s| s.at != at) {
-            self.held.remove(&creature);
-        }
-        let next = &mut self.next;
-        Some(*self.held.entry(creature).or_insert_with(|| {
-            *next += 1;
-            Slot { serial: *next, at }
-        }))
-    }
-
-    /// `CCCreature::ReleaseAreaSlot` (0x006A0D40): the creature's slot let go.
-    fn release_area_slot(&mut self, creature: u32) {
-        self.held.remove(&creature);
-    }
-
-    /// `CCParty::RemoveMembersAreaEntries` (0x006300B0): the slot of each member of the active party let go.
-    pub fn remove_members_area_entries(&mut self, world: &World) {
-        let ecs = world.ecs();
-        let Some(mut query) = ecs.try_query::<&crate::world::state::object_table::ObjectId>() else {
-            return;
-        };
-        // Releasing independent reservations has no order-dependent effects.
-        for id in query.iter(ecs) {
-            if crate::game::party::membership::in_party(world, id.0) {
-                self.release_area_slot(id.0);
-            }
-        }
-    }
-
-    /// The slots held now, by creature.
-    pub fn held(&self) -> impl Iterator<Item = (u32, Slot)> + '_ {
-        self.held.iter().map(|(&c, &s)| (c, s))
-    }
+/// Selected, living party members with a player move target (UpdatePartyAreaSlot, 0x006AE780).
+/// The host orders these by object ID before allocating presentation serials.
+pub fn destinations(world: &World) -> impl Iterator<Item = (u32, Vec3)> + '_ {
+    crate::game::party::selection::selected_creatures(world)
+        .filter(|&id| crate::game::party::membership::in_party(world, id) && !world.creature_dead(id))
+        .filter_map(|id| Some((id, get_move_to_location_target(world, id)?)))
 }
 
 #[cfg(test)]
@@ -128,42 +74,36 @@ mod tests {
         use crate::game::party::selection::set_selection_list;
         let (mut w, hero, a, b) = crate::game::party::tests_support::hero_a_b();
         assert!(set_selection_list(&mut w, &[hero, a], true));
-        let mut slots = AreaSlots::default();
+
         for (member, x) in [(hero, 1.0), (a, 2.0), (b, 3.0)] {
             order(&mut w, member, Vec3::new(x, 0.0, 0.0), true);
         }
-        let first = slots.update(&w, hero).expect("the first selected");
-        let second = slots.update(&w, a).expect("a selected member that is not the first");
-        assert_eq!((first.at.x, second.at.x), (1.0, 2.0), "each at its own place");
-        assert_eq!(slots.update(&w, b), None, "a member not selected");
-        assert!(set_selection_list(&mut w, &[hero], true));
         assert_eq!(
-            slots.update(&w, a),
-            None,
-            "its marker goes when it is no longer selected"
+            destinations(&w).map(|(id, at)| (id, at.x)).collect::<Vec<_>>(),
+            [(hero, 1.0), (a, 2.0)]
         );
+        w.set_dead_for_test(a, true);
+        assert_eq!(destinations(&w).count(), 1);
+        w.set_dead_for_test(a, false);
+        assert!(set_selection_list(&mut w, &[hero], true));
+        assert_eq!(destinations(&w).map(|(id, _)| id).collect::<Vec<_>>(), [hero]);
     }
 
-    /// The marker follows the player's own move order of a selected member: kept while the place stays, replaced when
-    /// it changes, gone when the order is (0x006AE780); a move a script gave (not the player's) shows none.
     #[test]
-    fn the_marker_follows_the_controlled_creatures_player_order() {
+    fn newest_move_takes_precedence_over_current_even_when_not_player_issued() {
         let mut w = World::default();
         let hero = w.hero();
-        let mut slots = AreaSlots::default();
-        order(&mut w, hero, Vec3::new(1.0, 2.0, 0.0), false);
-        assert_eq!(slots.update(&w, hero), None);
-        order(&mut w, hero, Vec3::new(1.0, 2.0, 0.0), true);
-        let first = slots.update(&w, hero).expect("a marker");
-        assert_eq!(slots.update(&w, hero), Some(first), "the same place keeps its slot");
-        order(&mut w, hero, Vec3::new(5.0, 2.0, 0.0), true);
-        let moved = slots.update(&w, hero).unwrap();
-        assert_ne!(moved.serial, first.serial);
-        // Dialogue mode's enter lets a member's slot go (`RemoveMembersAreaEntries` 0x006300B0); its next update
-        // reserves anew.
-        slots.remove_members_area_entries(&w);
-        assert_ne!(slots.update(&w, hero).unwrap().serial, moved.serial);
+        let at = Vec3::new(1.0, 2.0, 0.0);
+        order(&mut w, hero, at, true);
+        let orders = w.orders_mut(hero).unwrap();
+        orders.current = orders.commands.pop_front();
+        assert_eq!(destinations(&w).next(), Some((hero, at)));
+        order(&mut w, hero, Vec3::ZERO, false);
+        let orders = w.orders_mut(hero).unwrap();
+        orders.commands.push_front(orders.current.clone().unwrap());
+        orders.commands.push_back(CommandData::default());
+        assert_eq!(destinations(&w).next(), None);
         w.orders_mut(hero).unwrap().commands.clear();
-        assert_eq!(slots.update(&w, hero), None);
+        assert_eq!(destinations(&w).next(), Some((hero, at)));
     }
 }
