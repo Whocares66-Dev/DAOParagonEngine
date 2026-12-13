@@ -3,22 +3,18 @@
 //! change from one state to another, the walk-grid patches of its model (`<model>_<appearance>.pwk`, one a state), and
 //! its base type (1 a door).
 
+use crate::install_data::{RowSlots, row_slot};
 use crate::tables::Tables;
 use paragon_assets::Index;
 use paragon_core::ai::pathfinding::placeable_patch::WalkPatch;
 use paragon_core::math::Vec2;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
-
-type CachedPatches = OnceLock<Option<Arc<Vec<WalkPatch>>>>;
+use std::sync::Arc;
 
 #[derive(Default)]
-struct PatchesCache(Mutex<HashMap<i32, Arc<CachedPatches>>>);
-
-type CachedGroupsMask = OnceLock<Option<u32>>;
+struct PatchesCache(RowSlots<Option<Arc<Vec<WalkPatch>>>>);
 
 #[derive(Default)]
-struct GroupsMaskCache(Mutex<HashMap<i32, Arc<CachedGroupsMask>>>);
+struct GroupsMaskCache(RowSlots<Option<u32>>);
 
 /// A cell of a type's placeable_types row as text, lowercased; none where it is empty.
 fn type_text(install: &Index, appearance: i32, column: &str) -> Option<String> {
@@ -60,19 +56,9 @@ pub fn animation_of(install: &Index, controller: &str, from: i32, to: i32) -> Op
 /// A placeable's patches by its appearance (placeable_types' row), read once and kept on the install.
 pub fn patches_of(install: &Index, appearance: i32) -> Option<Arc<Vec<WalkPatch>>> {
     let cache = install.kept(PatchesCache::default);
-    let slot = {
-        let mut entries = cache.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        entries.entry(appearance).or_default().clone()
-    };
+    let slot = row_slot(&cache.0, appearance);
     slot.get_or_init(|| {
-        let model = install
-            .table_cell("placeable_types.gda", appearance, "ModelName")
-            .ok()?
-            .text()?
-            .to_ascii_lowercase();
-        if model.is_empty() {
-            return None;
-        }
+        let model = type_text(install, appearance, "ModelName")?;
         let bytes = install.read(&format!("{model}_{appearance}.pwk")).ok()?;
         patches(&bytes).ok().map(Arc::new)
     })
@@ -110,22 +96,12 @@ pub fn base_type(install: &Index, appearance: i32) -> Option<i32> {
 /// lookup's answer tested at 0x0074F7D5).
 pub fn groups_mask(install: &Index, appearance: i32) -> Option<u32> {
     let cache = install.kept(GroupsMaskCache::default);
-    let slot = {
-        let mut masks = cache.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        masks.entry(appearance).or_default().clone()
-    };
+    let slot = row_slot(&cache.0, appearance);
     *slot.get_or_init(|| {
         install
             .table_cell("placeable_types.gda", appearance, "EnableCollisionEvent")
             .ok()?;
-        let model = install
-            .table_cell("placeable_types.gda", appearance, "ModelName")
-            .ok()?
-            .text()?
-            .to_ascii_lowercase();
-        if model.is_empty() {
-            return None;
-        }
+        let model = type_text(install, appearance, "ModelName")?;
         let Ok(phy) = install.read(&format!("{model}.phy")) else {
             return Some(0);
         };

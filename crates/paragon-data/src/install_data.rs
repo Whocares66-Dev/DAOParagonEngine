@@ -28,10 +28,20 @@ pub struct ProjectileModel {
     pub length_and_width: Option<(f32, f32)>,
 }
 
-type CachedProjectileModel = OnceLock<Option<ProjectileModel>>;
+pub(crate) type RowSlots<T> = Mutex<HashMap<i32, Arc<OnceLock<T>>>>;
+
+/// Share one slot per row, releasing the map lock before the caller loads the row.
+pub(crate) fn row_slot<T>(slots: &RowSlots<T>, id: i32) -> Arc<OnceLock<T>> {
+    slots
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry(id)
+        .or_default()
+        .clone()
+}
 
 #[derive(Default)]
-struct ProjectileModelCache(Mutex<HashMap<i32, Arc<CachedProjectileModel>>>);
+struct ProjectileModelCache(RowSlots<Option<ProjectileModel>>);
 
 /// The data tables as `GetM2DA*` read them: core's merged tables by their m2da_base number, or for the table -1 the
 /// table file named; and the talk tables.
@@ -372,10 +382,7 @@ fn projectile_model_in(
     projectile: i32,
 ) -> Option<ProjectileModel> {
     let cache = install.kept(ProjectileModelCache::default);
-    let slot = {
-        let mut models = cache.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        models.entry(projectile).or_default().clone()
-    };
+    let slot = row_slot(&cache.0, projectile);
     *slot.get_or_init(|| {
         let name = tables::worksheet_cell_in(
             tables,
@@ -472,7 +479,52 @@ pub fn is_combat_humanoid(install: &paragon_assets::Index, appearance: i32) -> b
 
 #[cfg(test)]
 mod tests {
-    use super::model_length_and_width;
+    use super::{RowSlots, model_length_and_width, row_slot};
+
+    #[test]
+    fn concurrent_lookups_initialize_each_row_once_even_when_missing() {
+        use std::sync::{
+            Barrier,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let slots = RowSlots::default();
+        let loads = AtomicUsize::new(0);
+        let start = Barrier::new(4);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    start.wait();
+                    let slot = row_slot(&slots, 1);
+                    let result = slot.get_or_init(|| {
+                        loads.fetch_add(1, Ordering::Relaxed);
+                        None
+                    });
+                    assert_eq!(*result, None);
+                });
+            }
+        });
+        assert_eq!(loads.load(Ordering::Relaxed), 1);
+        assert_eq!(*row_slot(&slots, 2).get_or_init(|| Some(0)), Some(0));
+        assert_eq!(*row_slot(&slots, 1).get_or_init(|| Some(1)), None);
+    }
+
+    #[test]
+    fn overlay_changes_discard_cached_projectile_misses() {
+        use super::{ProjectileModelCache, projectile_model};
+
+        let game = std::env::temp_dir().join(format!("paragon-projectiles-{}", std::process::id()));
+        let index = paragon_assets::Index::build(&game, None, None).unwrap();
+        let slot = || row_slot(&index.kept(ProjectileModelCache::default).0, 7);
+        assert_eq!(projectile_model(&index, 7), None);
+        assert_eq!(slot().get(), Some(&None));
+        index.add_virtual_file("mod", "prj_base.gda", Vec::new());
+        assert!(slot().get().is_none());
+        assert_eq!(projectile_model(&index, 7), None);
+        assert_eq!(slot().get(), Some(&None));
+        assert!(index.remove_virtual_file("mod", "prj_base.gda"));
+        assert!(slot().get().is_none());
+    }
 
     fn node(parent: Option<usize>, at: [f32; 3], chunk: Option<&str>) -> paragon_assets::Node {
         paragon_assets::Node {

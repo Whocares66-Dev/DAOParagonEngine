@@ -1,21 +1,17 @@
 //! Placeable state controllers and use points.
 
+use super::{RowSlots, row_slot};
 use crate::tables::{self, File, Tables};
 use paragon_assets::{GdaTables, Index};
 use paragon_core::math::Vec3;
 use paragon_formats::gda;
-use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex, OnceLock};
-
-type CachedController = OnceLock<Option<Arc<File>>>;
+use std::sync::{Arc, LazyLock};
 
 #[derive(Default)]
-struct StateControllers(Mutex<HashMap<i32, Arc<CachedController>>>);
-
-type CachedUsePoints = OnceLock<Vec<Vec3>>;
+struct StateControllers(RowSlots<Option<Arc<File>>>);
 
 #[derive(Default)]
-struct UsePointsCache(Mutex<HashMap<i32, Arc<CachedUsePoints>>>);
+struct UsePointsCache(RowSlots<Vec<Vec3>>);
 
 /// A placeable state controller's row (`PlaceableStateTable::GetBlockVis` 0x00A3BAC0 is its BlockVis; the table by
 /// name is `PlaceableStateTableCache::Acquire` 0x00A3BE40): placeable_types' StateController names the table
@@ -38,10 +34,7 @@ pub(super) fn placeable_state(install: &Index, tables: &GdaTables, appearance: i
         .map(gda::hash)
     });
     let controllers = install.kept(StateControllers::default);
-    let slot = {
-        let mut controllers = controllers.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        controllers.entry(appearance).or_default().clone()
-    };
+    let slot = row_slot(&controllers.0, appearance);
     let file = slot.get_or_init(|| {
         let mut name = tables::worksheet_cell_in(tables, install, 93, appearance, *CONTROLLER)?.into_text()?;
         name.make_ascii_lowercase();
@@ -97,10 +90,7 @@ pub(super) fn placeable_transition(
 /// order, placed by core's rule.
 pub(super) fn use_points(install: &paragon_assets::Index, appearance: i32) -> Vec<Vec3> {
     let cache = install.kept(UsePointsCache::default);
-    let slot = {
-        let mut points = cache.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        points.entry(appearance).or_default().clone()
-    };
+    let slot = row_slot(&cache.0, appearance);
     slot.get_or_init(|| {
         let Some(name) = install
             .table_cell("placeable_types.gda", appearance, "ModelName")
