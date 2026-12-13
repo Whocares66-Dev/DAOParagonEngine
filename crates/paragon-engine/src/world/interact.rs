@@ -59,6 +59,22 @@ pub(crate) fn register(app: &mut App) {
 /// the destination so they cannot sweep a chord across unrelated traps or placeables.
 const MAX_CONTINUOUS_SWEEP_SQ: f32 = 5.0 * 5.0;
 
+/// Consecutive controller samples in one collision scene, rules world and controlled area.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct SweepObservation {
+    generation: u64,
+    sequence: u64,
+}
+
+/// Keep the last endpoint even on a fractional frame. A missed observation invalidates it
+/// without removing the component or scanning inactive controllers.
+#[derive(Component)]
+#[component(storage = "SparseSet")]
+struct ControllerSweepOrigin {
+    position: [f32; 3],
+    observed: SweepObservation,
+}
+
 /// What `trigger_report` keeps between frames.
 #[derive(Default)]
 struct ReportState {
@@ -68,10 +84,7 @@ struct ReportState {
     swept: HashSet<ShapePair>,
     /// Non-zero linear velocities of moving placeables seen during the current substep.
     velocities: HashMap<ShapePair, CoreVec3>,
-    /// Each creature's foot position at the end of the previous physics step, for substep interpolation/sweeps.
-    last_positions: HashMap<u32, [f32; 3]>,
-    /// Rebuilt from live controllers so an inactive creature cannot retain an old sweep origin.
-    next_positions: HashMap<u32, [f32; 3]>,
+    observation: SweepObservation,
     /// Controlled creature's area at the previous physics step; changing areas resets cached positions and overlaps.
     last_area: Option<u32>,
     /// Active collision scene; replacing the scene (e.g. same-area save reload) resets cached positions and overlaps.
@@ -176,7 +189,7 @@ fn trigger_report(
     objects: Option<Res<Objects>>,
     scene_creatures: Option<Res<SceneCreatures>>,
     rules_replaced: Option<Res<RulesReplaced>>,
-    shapes: ReportShapes,
+    mut shapes: ReportShapes,
     mut state: Local<ReportState>,
     mut at_end: Local<Vec<PlaceableContact>>,
     mut swept_hits: Local<Vec<PlaceableContact>>,
@@ -194,7 +207,7 @@ fn trigger_report(
     let rules_changed = rules_replaced.is_some_and(|r| r.is_changed());
     if area != state.last_area || scene_replaced || rules_changed {
         state.previous.clear();
-        state.last_positions.clear();
+        state.observation.generation = state.observation.generation.wrapping_add(1);
         state.last_area = area;
     }
     let (substeps, paused) = step.map_or((0, true), |s| (s.substeps, s.paused));
@@ -224,20 +237,29 @@ fn trigger_report(
         .is_some_and(|e| shapes.objects.contains(e));
     let data = InstallData::new(&install.0, None);
 
-    let ReportState {
-        last_positions,
-        next_positions,
-        active_creatures,
-        ..
-    } = &mut *state;
-    next_positions.clear();
+    let previous = state.observation;
+    let observed = SweepObservation {
+        sequence: previous.sequence.wrapping_add(1),
+        ..previous
+    };
+    let active_creatures = &mut state.active_creatures;
     active_creatures.clear();
     for &creature in scene_creatures.of(area) {
         let Some(entity) = objects.entity(creature) else {
             continue;
         };
-        let Ok((object, place, model, creature_data, properties, activity, effects, script_state, movement_off)) =
-            shapes.creatures.get(entity)
+        let Ok((
+            object,
+            place,
+            model,
+            creature_data,
+            properties,
+            activity,
+            effects,
+            script_state,
+            movement_off,
+            origin,
+        )) = shapes.creatures.get_mut(entity)
         else {
             continue;
         };
@@ -262,22 +284,28 @@ fn trigger_report(
             continue;
         }
         let curr = place.position.to_array();
-        let prev = match last_positions.get(&creature).copied() {
-            Some(last) => {
+        let prev = origin
+            .as_deref()
+            .filter(|last| last.observed == previous)
+            .map(|last| last.position)
+            .filter(|last| {
                 let dx = curr[0] - last[0];
                 let dy = curr[1] - last[1];
                 let dz = curr[2] - last[2];
-                if dx * dx + dy * dy + dz * dz <= MAX_CONTINUOUS_SWEEP_SQ {
-                    last
-                } else {
-                    curr
-                }
-            }
-            None => curr,
-        };
+                dx * dx + dy * dy + dz * dz <= MAX_CONTINUOUS_SWEEP_SQ
+            })
+            .unwrap_or(curr);
         // Running fractional frames keep the last step's endpoint until it can be swept.
         // New controllers and teleports already have prev == curr. A pause rebases all controllers.
-        next_positions.insert(creature, if substeps == 0 && !paused { prev } else { curr });
+        let next = ControllerSweepOrigin {
+            position: if substeps == 0 && !paused { prev } else { curr },
+            observed,
+        };
+        if let Some(mut origin) = origin {
+            *origin = next;
+        } else {
+            shapes.commands.entity(entity).try_insert(next);
+        }
         if substeps == 0 {
             continue;
         }
@@ -290,7 +318,7 @@ fn trigger_report(
         active_creatures.push((creature, report, prev, curr));
     }
 
-    std::mem::swap(last_positions, next_positions);
+    state.observation = observed;
 
     let placeable = |owner| {
         objects
@@ -372,10 +400,12 @@ type CreatureReportRow<'a> = (
     Option<&'a Effects>,
     Option<&'a ScriptState>,
     Has<MovementOff>,
+    Option<&'a mut ControllerSweepOrigin>,
 );
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct ReportShapes<'w, 's> {
+    commands: Commands<'w, 's>,
     objects: Query<'w, 's, &'static Object>,
     places: Query<'w, 's, &'static Place>,
     models: Query<'w, 's, &'static ModelState>,
@@ -487,7 +517,11 @@ mod tests {
     use paragon_core::game::traps::{PLACEABLE_MASK, PlaceableShape, TRAP_TRIGGERED};
 
     fn test_app(ground: Ground) -> (App, u32, u32, u32) {
-        let dir = std::env::temp_dir().join(format!("paragon_interact_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "paragon_interact_test_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let install = std::sync::Arc::new(paragon_assets::Index::build(&dir, None, None).expect("empty index"));
@@ -731,6 +765,91 @@ mod tests {
         time.advance_by(std::time::Duration::from_secs_f32(frame));
         app.insert_resource(time);
         (app, hero, trap)
+    }
+
+    fn observed_outside_trap() -> (App, u32, u32) {
+        let (mut app, hero, trap) = clocked_trap(paragon_core::physics::physics_scene::MAX_TIMESTEP);
+        set_pos(&mut app, hero, CoreVec3::X * -2.0);
+        app.update();
+        let entity = rules::rules(app.world()).entity_of(hero).unwrap();
+        assert!(app.world().get::<ControllerSweepOrigin>(entity).is_some());
+        (app, hero, trap)
+    }
+
+    fn assert_rebased(mut app: App, hero: u32, trap: u32) {
+        set_pos(&mut app, hero, CoreVec3::X * 2.0);
+        app.update();
+        assert!(trap_events(&app, trap).is_empty());
+        // Exactly five metres still counts as a continuous sweep.
+        set_pos(&mut app, hero, CoreVec3::X * -3.0);
+        app.update();
+        assert_eq!(trap_events(&app, trap).len(), 1);
+    }
+
+    #[test]
+    fn reacquiring_a_controller_does_not_sweep_across_its_absence() {
+        let (mut app, hero, trap) = observed_outside_trap();
+        rules::rules_mut(app.world_mut()).set_movement_enabled(hero, false);
+        app.update();
+        rules::rules_mut(app.world_mut()).set_movement_enabled(hero, true);
+        assert_rebased(app, hero, trap);
+    }
+
+    #[test]
+    fn missing_one_scene_observation_breaks_continuity() {
+        let (mut app, hero, trap) = observed_outside_trap();
+        let scene = app.world_mut().remove_resource::<SceneCreatures>().unwrap();
+        app.init_resource::<SceneCreatures>();
+        app.update();
+        app.insert_resource(scene);
+        assert_rebased(app, hero, trap);
+    }
+
+    #[test]
+    fn recreated_controller_with_the_same_id_starts_at_its_own_feet() {
+        let (mut app, hero, trap) = observed_outside_trap();
+        let w = rules::rules_mut(app.world_mut());
+        let area = w.place(hero).unwrap().area;
+        w.destroy(hero).unwrap();
+        assert_eq!(
+            w.add_as(Some(hero), ObjectType::Creature, "hero", "hero", area, CoreVec3::ZERO),
+            hero
+        );
+        paragon_core::game::party::selection::set_selection(w, hero, false);
+        assert_rebased(app, hero, trap);
+    }
+
+    #[test]
+    fn rules_replacement_breaks_continuity_even_if_the_scene_survives() {
+        let (mut app, hero, trap) = observed_outside_trap();
+        app.insert_resource(RulesReplaced(1));
+        assert_rebased(app, hero, trap);
+    }
+
+    #[test]
+    fn changing_controlled_areas_invalidates_origins_even_without_an_intervening_sample() {
+        let (mut app, hero, trap) = observed_outside_trap();
+        let w = rules::rules_mut(app.world_mut());
+        let area = w.place(hero).unwrap().area;
+        let other = w.add(ObjectType::Area, "other", "other", w.module(), CoreVec3::ZERO);
+        w.place_mut(hero).unwrap().area = other;
+        let scene = app.world_mut().remove_resource::<SceneCreatures>().unwrap();
+        app.update();
+        app.insert_resource(scene);
+        rules::rules_mut(app.world_mut()).place_mut(hero).unwrap().area = area;
+        assert_rebased(app, hero, trap);
+    }
+
+    #[test]
+    fn rekey_keeps_the_continuous_sweep_on_the_same_entity() {
+        let (mut app, hero, trap) = observed_outside_trap();
+        let new_id = 12345;
+        rules::rules_mut(app.world_mut()).rekey(hero, new_id);
+        set_pos(&mut app, new_id, CoreVec3::X * 2.0);
+        app.update();
+        let events = trap_events(&app, trap);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].0, [new_id]);
     }
 
     #[test]
