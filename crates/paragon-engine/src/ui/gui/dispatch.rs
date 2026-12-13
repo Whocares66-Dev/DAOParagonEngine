@@ -32,50 +32,56 @@ pub(crate) fn drag_message(message: &str, tree: &SharedTree) -> bool {
     tree.lock().drag_message(message)
 }
 
+/// Movie arguments skip non-numeric words, including integers outside i64.
+pub(crate) fn numeric_args(args: &str) -> impl Iterator<Item = i64> {
+    args.split_whitespace().filter_map(|s| s.parse().ok())
+}
+
 /// A message a movie sent (`<path>.<name> <arguments>`) answered by the handler that has it, True where one did. Run as
 /// the movie sends it (a hook, [`Lend`]) or, for one sent where nothing was lent, with the frame's messages
 /// (`actions`). What needs the Bevy side (the paperdoll's stage, the aim, the dialogue's input) is not here and is
 /// queued.
 pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
+    // The paperdoll's, which `actions` takes with the stage.
+    if message.starts_with("Paperdoll.") {
+        return false;
+    }
+    let options_file = crate::settings::Settings::in_world(cx.world.ecs()).options_file.clone();
+    let game_dir = cx
+        .world
+        .ecs()
+        .get_resource::<crate::world::level::GameDir>()
+        .map(|g| g.0.clone());
+    if crate::ui::options_menu::message_with_options(message, cx.tree, Some(cx.world), options_file.as_deref())
+        || crate::ui::content::message(message, cx.tree, game_dir.as_deref())
+        || crate::ui::map::message(message, cx.tree, cx.world, cx.install, cx.cache, cx.talks)
+        || crate::ui::popup::message(cx, message)
+        || crate::ui::store::message(cx, message)
+        || crate::ui::party::message(message, cx.tree, cx.world)
+        || crate::ui::party::fade_message(message, cx.tree)
+        || crate::ui::credits::message(message, cx.tree, cx.install, cx.talks) // the text message built and sent, 0x004D20C0
+        || crate::ui::chanters::message(cx, message)
+        || crate::ui::tactics::message(cx, message)
+        || crate::ui::crafting::message(cx, message)
+        || crate::ui::upgrade::message(cx, message)
+        || crate::ui::army::message(message, cx.world, cx.install, cx.cache, cx.talks)
+        || crate::ui::death::message(message, cx.world)
+        || book_message(message, cx.tree, cx.world)
+        || crate::ui::journal::message(message, &mut cx.world.plots_mut().journal)
+        || crate::ui::saves::message(message, cx.tree, cx.world, cx.install, cx.talks, cx.job)
+        || screen_message(message, cx.tree, cx.world, cx.install, cx.cache, cx.talks)
+    {
+        return true;
+    }
     let Cx {
         tree,
         world,
         install,
         cache,
         talks,
-        job,
         chargen,
+        ..
     } = cx;
-    // The paperdoll's, which `actions` takes with the stage.
-    if message.starts_with("Paperdoll.") {
-        return false;
-    }
-    let options_file = crate::settings::Settings::in_world(world.ecs()).options_file.clone();
-    let game_dir = world
-        .ecs()
-        .get_resource::<crate::world::level::GameDir>()
-        .map(|g| g.0.clone());
-    if crate::ui::options_menu::message_with_options(message, tree, Some(world), options_file.as_deref())
-        || crate::ui::content::message(message, tree, game_dir.as_deref())
-        || crate::ui::map::message(message, tree, world, install, cache, talks)
-        || crate::ui::popup::message(message, tree, world, install, cache, talks)
-        || crate::ui::store::message(message, tree, world, install, cache, talks)
-        || crate::ui::party::message(message, tree, world)
-        || crate::ui::party::fade_message(message, tree)
-        || crate::ui::credits::message(message, tree, install, talks) // the text message built and sent, 0x004D20C0
-        || crate::ui::chanters::message(message, tree, world, install, cache, talks)
-        || crate::ui::tactics::message(message, tree, world, install, cache, talks)
-        || crate::ui::crafting::message(message, tree, world, install, cache, talks)
-        || crate::ui::upgrade::message(message, tree, world, install, cache, talks)
-        || crate::ui::army::message(message, world, install, cache, talks)
-        || crate::ui::death::message(message, world)
-        || book_message(message, tree, world)
-        || crate::ui::journal::message(message, &mut world.plots_mut().journal)
-        || crate::ui::saves::message(message, tree, world, install, talks, job)
-        || screen_message(message, tree, world, install, cache, talks)
-    {
-        return true;
-    }
     // `GUI.UpdateFloatyLayerStageSize <width> <height>`, the floaty movie's own message (0x00606840).
     if message.starts_with("GUI.UpdateFloatyLayerStageSize ") {
         paragon_core::gui::floaty::stage_size(&mut tree.lock(), message);
@@ -190,7 +196,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
 pub(crate) fn with_cx<T>(world: &mut World, tree: &SharedTree, call: impl FnOnce(&mut Cx) -> T) -> Option<T> {
     use crate::ui::saves::SaveJob;
 
-    if !super::scripts_ready(world) || !world.contains_resource::<CharGenState>() {
+    if !rules::ScriptResources::available(world) || !world.contains_resource::<CharGenState>() {
         return None;
     }
     let mut job = std::mem::take(world.get_resource_mut::<SaveJob>()?.bypass_change_detection());
@@ -212,16 +218,8 @@ pub(crate) fn with_cx<T>(world: &mut World, tree: &SharedTree, call: impl FnOnce
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct ScriptResources<'w> {
-    _module: Res<'w, paragon_core::world::ActiveModule>,
-    _install: Res<'w, crate::world::level::Install>,
-    _cache: Res<'w, crate::scripting::ScriptCache>,
-    _talks: Res<'w, Talks>,
-}
-
-#[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct HookResources<'w> {
-    _scripts: ScriptResources<'w>,
+    _scripts: rules::ScriptResources<'w>,
     _job: Res<'w, crate::ui::saves::SaveJob>,
     _chargen: Res<'w, CharGenState>,
 }

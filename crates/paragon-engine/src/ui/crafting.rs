@@ -20,7 +20,7 @@
 //! - Eluvian's `craft` tool (DAOEluvianMCP src/core/Craft.cpp) drives the same tree in the running game: what was seen
 //!   there (each recipe's Name with "?" before it, the Create's message) agrees.
 
-use crate::ui::gui::SharedTree;
+use crate::ui::gui::dispatch::{Cx, numeric_args};
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::crafting::{
@@ -100,7 +100,7 @@ fn recipes(
 
 /// The crafting screen's show (`GUICrafting::OnShow` 0x007276E0): its recipes made for the scene's Skill, which
 /// ShowCraftingGUI set (core's panels/openers.rs).
-pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
+pub(crate) fn on_show(cx: &mut Cx) {
     let (made, types) = crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
         let made = recipes(f, cx.install, cx.talks);
         let types = recipe_types(Some(f.game.tables), &made);
@@ -117,38 +117,31 @@ pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
 }
 
 /// The crafting screen's close (`GUICrafting::Close` 0x00727BF0): its recipes emptied, its Skill kept.
-pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
+pub(crate) fn close(cx: &mut Cx) {
     cx.tree.lock().close_panel(Screen::Crafting);
     info!("gui: crafting closed");
 }
 
 /// The screen's CraftItem: the world's craft (crafting.rs), then the screen's recipes counted again. True where it was
 /// one.
-pub(crate) fn message(
-    message: &str,
-    tree: &SharedTree,
-    world: &mut paragon_core::world::World,
-    install: &paragon_assets::Index,
-    cache: &crate::scripting::ScriptCache,
-    talks: &crate::conversation::dialogue::talks::Talks,
-) -> bool {
+pub(crate) fn message(cx: &mut Cx, message: &str) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     if name != "GUICrafting.CraftItem" {
         return false;
     }
-    let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
-    let (Some(&recipe), Some(&character)) = (n.first(), n.get(1)) else {
+    let mut numbers = numeric_args(args);
+    let (Some(recipe), Some(character)) = (numbers.next(), numbers.next()) else {
         return true;
     };
-    let (made, listed) = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
+    let (made, listed) = crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
         let made = paragon_core::game::crafting::craft_item(&mut f.game, recipe as i32, character as u32);
-        (made, recipes(f, install, talks))
+        (made, recipes(f, cx.install, cx.talks))
     });
     info!(
         "gui: craft {recipe} by {character}: {}",
         if made { "made" } else { "refused" }
     );
-    let mut t = tree.lock();
+    let mut t = cx.tree.lock();
     if t.up(Screen::Crafting) {
         t.crafting.recipes = listed;
     }

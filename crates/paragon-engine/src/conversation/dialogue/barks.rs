@@ -64,10 +64,7 @@ struct BarkOut {
 /// Entries can advance into script conditions and actions, so run the core tick before drawing its events.
 #[derive(SystemParam)]
 pub(super) struct BarkFrame<'w> {
-    _module: Res<'w, paragon_core::world::ActiveModule>,
-    _install: Res<'w, crate::world::level::Install>,
-    _scripts: Res<'w, crate::scripting::ScriptCache>,
-    _talks: Res<'w, Talks>,
+    _scripts: crate::scripting::rules::ScriptResources<'w>,
     _voices: Res<'w, Voices>,
     barks: Res<'w, Barks>,
     time: Res<'w, Time<crate::frame::Frame>>,

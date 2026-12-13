@@ -26,13 +26,12 @@
 //! `GameModeController::TakeRequest` (0x00640C60) holds a request while a conversation or cutscene runs: core's
 //! panels/openers.rs files the message and the full-screen stack keeps the scene for the conversation's end.
 
-use crate::conversation::dialogue::talks::Talks;
-use crate::ui::gui::SharedTree;
+use crate::ui::gui::dispatch::{Cx, numeric_args};
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::Screen;
 
 /// The store screen's close (`GUIStore::Close` 0x00729820): core's end of the visit, the store let go.
-pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
+pub(crate) fn close(cx: &mut Cx) {
     crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
         paragon_core::game::store::visit::close(&mut f.game);
     });
@@ -40,36 +39,29 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
 }
 
 /// The store screen's show (`GUIStore::OnShow` 0x007296B0): its views made anew (core's `Tree::show_panel`).
-pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
+pub(crate) fn on_show(cx: &mut Cx) {
     cx.tree.lock().show_panel(cx.world, Screen::Store);
     info!("gui: store {:?} opened", cx.world.interface().store);
 }
 
 /// The store screen's messages: a purchase, a sale (`Store::HandleMessage_SellItemMessage` 0x007EC740, the handler of
 /// the screen's SellItemMessage), a tab, the item split's box. True where it was one.
-pub(crate) fn message(
-    message: &str,
-    tree: &SharedTree,
-    world: &mut paragon_core::world::World,
-    install: &paragon_assets::Index,
-    cache: &crate::scripting::ScriptCache,
-    talks: &Talks,
-) -> bool {
+pub(crate) fn message(cx: &mut Cx, message: &str) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
-    let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
     match name {
         "Store.BuyItem" | "Store.SellItem" => {
-            let Some(store) = world.interface().store else {
+            let Some(store) = cx.world.interface().store else {
                 return true;
             };
-            let (Some(&who), Some(&item)) = (n.first(), n.get(1)) else {
+            let mut numbers = numeric_args(args);
+            let (Some(who), Some(item)) = (numbers.next(), numbers.next()) else {
                 return true;
             };
             // The message's count is 0 where the movie sends none (`BuyItemMessage` and `SellItemMessage` construct it
             // 0, include/BuyItemMessage.h:10): the handlers (0x007ED340, 0x007EC740) pass it on as it is.
-            let count = n.get(2).copied().unwrap_or(0) as i32;
+            let count = numbers.next().unwrap_or(0) as i32;
             let (who, item) = (who as u32, item as u32);
-            let done = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
+            let done = crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
                 if name == "Store.BuyItem" {
                     paragon_core::game::store::trade::buy(&mut f.game, store, who, item, count)
                 } else {
@@ -77,8 +69,8 @@ pub(crate) fn message(
                 }
             });
             // The purse as the movie reads it, before the send returns.
-            let party = world.party();
-            tree.lock().money = world.money(party);
+            let party = cx.world.party();
+            cx.tree.lock().money = cx.world.money(party);
             if let Some(why) = done.refused {
                 if done.count > 0 {
                     info!(
@@ -90,7 +82,8 @@ pub(crate) fn message(
                 }
                 // A purchase the backpack refused flashes the store's full overlay (`Store::BuyItem` 0x007ECF00).
                 if why == paragon_core::game::store::Refused::NoRoom && name == "Store.BuyItem" {
-                    tree.lock()
+                    cx.tree
+                        .lock()
                         .invokes
                         .push(paragon_core::gui::panels::store::flash_full_overlay());
                 }
@@ -102,19 +95,19 @@ pub(crate) fn message(
         // take the tab's key as their filter (`FilteredGroupedItemView::SetFilterByKey`); the tree's one category
         // stands for both.
         "GUIStore.SetItemListFilter" => {
-            let key = n.first().copied().unwrap_or(0) as i32;
-            return tree.lock().handle_message_set_item_list_filter_message(key);
+            let key = numeric_args(args).next().unwrap_or(0) as i32;
+            return cx.tree.lock().handle_message_set_item_list_filter_message(key);
         }
         // GUIStore's `SetBackpackSortMessage` handler (0x00729A70): the party's sort (`CCParty::SetBackpackSort`
         // 0x00630380).
         "GUIStore.SetBackpackSort" | "GUIStore.SetSort" => {
-            let sort = n.first().copied().unwrap_or(0) as i32;
-            return tree.lock().handle_message_set_backpack_sort_message(world, sort);
+            let sort = numeric_args(args).next().unwrap_or(0) as i32;
+            return cx.tree.lock().handle_message_set_backpack_sort_message(cx.world, sort);
         }
         // The item split's box (the store's how-many, a stack's split): written under GUIPopupLayer by the movie that
         // asked.
         "GUI.ShowItemSplitDialog" => {
-            return tree.lock().handle_message_show_item_split_dialog_message();
+            return cx.tree.lock().handle_message_show_item_split_dialog_message();
         }
         _ => return false,
     }

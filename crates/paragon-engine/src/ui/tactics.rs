@@ -8,6 +8,7 @@
 //! again after a change so the movie reads back what it wrote. Also here, what needs the install: an item template's
 //! name and icon.
 
+use crate::ui::gui::dispatch::Cx;
 use paragon_core::ai::tactics::party_tactics::PartyTactics;
 use paragon_core::ai::tactics::screen::{self, TOKEN};
 use paragon_core::gui::panels::crafting::ItemDisplay;
@@ -31,26 +32,19 @@ fn refresh_view(tree: &mut Tree, world: &paragon_core::world::World, creature: u
 
 /// The screen's messages (`<TOKEN>.<name> <args>`), handled on the selected creature's tactics in the world. True where
 /// it was one of the six.
-pub(crate) fn message(
-    message: &str,
-    tree: &crate::ui::gui::SharedTree,
-    world: &mut paragon_core::world::World,
-    install: &paragon_assets::Index,
-    cache: &crate::scripting::ScriptCache,
-    talks: &crate::conversation::dialogue::talks::Talks,
-) -> bool {
+pub(crate) fn message(cx: &mut Cx, message: &str) -> bool {
     if !message.starts_with(TOKEN) {
         return false;
     }
-    let Some(creature) = tree.lock().screens_creature() else {
+    let Some(creature) = cx.tree.lock().screens_creature() else {
         return false;
     };
-    let mut display = item_display(install, talks);
-    let handled = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
+    let mut display = item_display(cx.install, cx.talks);
+    let handled = crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
         screen::message(&mut f.game, creature, message, &mut display)
     });
     if handled {
-        refresh_view(&mut tree.lock(), world, creature);
+        refresh_view(&mut cx.tree.lock(), cx.world, creature);
     }
     handled
 }

@@ -2,8 +2,8 @@
 
 use super::QuickSaveKey;
 use crate::scripting::rules;
+use crate::ui::gui::SharedTree;
 use crate::ui::gui::movies::MovieNode;
-use crate::ui::gui::{SharedTree, dispatch::ScriptResources};
 use bevy::prelude::*;
 use paragon_core::gui::{Interface, full_screen::Screen};
 
@@ -42,7 +42,7 @@ pub(in crate::ui::gui) fn screens(tree: Res<SharedTree>, mut nodes: Query<(&Movi
 pub(in crate::ui::gui) fn scene_events(
     tree: Option<Res<SharedTree>>,
     interface: Option<ResMut<Interface>>,
-    ready: Option<ScriptResources>,
+    ready: Option<rules::ScriptResources>,
     mut commands: Commands,
 ) {
     let (Some(tree), Some(mut interface), Some(_)) = (tree, interface, ready) else {

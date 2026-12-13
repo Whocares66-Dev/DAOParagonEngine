@@ -87,19 +87,9 @@ impl rules::Files for InstallFiles<'_> {
     }
 }
 
-/// Whether the app holds every part a conversation's rule runs with: the install, the script cache, the rules' world
-/// and the talk tables. An app without them (a test's) plays no conversation, and the systems that run the rules pass
-/// over.
-pub(crate) fn talk_parts(world: &World) -> bool {
-    crate::scripting::rules::has_rules(world)
-        && world.contains_resource::<crate::world::level::Install>()
-        && world.contains_resource::<ScriptCache>()
-        && world.contains_resource::<Talks>()
-}
-
 /// `rule` run with a [`rules::walk::Talk`] over the app's rules' world, with the install's scripts and files and the
 /// talk tables (the seam's [`crate::scripting::rules::with_scripts`]: an exclusive system's, the rules holding the
-/// whole world while they run). None where a part is missing ([`talk_parts`]).
+/// whole world while they run). None where a part is missing ([`crate::scripting::rules::ScriptResources::available`]).
 pub(crate) fn talk<R>(world: &mut World, rule: impl FnOnce(&mut rules::walk::Talk<'_>) -> R) -> Option<R> {
     crate::scripting::rules::with_scripts(world, |world, install, cache, talks| {
         let talks = talks?;

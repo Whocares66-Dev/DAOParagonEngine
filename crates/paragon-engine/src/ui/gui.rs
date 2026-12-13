@@ -56,6 +56,54 @@ mod scene_host;
 pub(crate) mod screen_messages;
 mod tree_refresh;
 
+/// A chain already knows its GUI type. A quickbar reads it through the movie's float column.
+fn ability_columns(
+    install: &paragon_assets::Index,
+    ability: i32,
+    chain_gui_type: Option<i32>,
+) -> std::collections::HashMap<&'static str, f32> {
+    use paragon_data::tables::Tables;
+    let cell = |column: &str| {
+        install
+            .worksheet_cell(1, ability, column)
+            .ok()
+            .and_then(|c| c.number())
+            .map(|n| n as f32)
+    };
+    let mut columns = std::collections::HashMap::new();
+    for (name, column) in [
+        ("AbilityType", "AbilityType"),
+        ("Conditions", "Conditions"),
+        ("ConditionMode", "Condition_Mode"),
+        ("Cooldown", "Cooldown"),
+        ("Cost", "Cost"),
+        ("CostUpkeep", "CostUpkeep"),
+        ("PrereqLevel", "PrereqLevel"),
+        ("PrereqAttributeID", "PrereqAttribute"),
+        ("PrereqAttributeValue", "PrereqAttValue"),
+        ("Speed", "Speed"),
+        ("NameStrRef", "NameStrRef"),
+        ("DescStrRef", "DescStrRef"),
+        ("TooltipStrRef", "ToolTipStrRef"),
+    ] {
+        if let Some(v) = cell(column) {
+            columns.insert(name, v);
+        }
+    }
+    let requires_combat_training = columns.get("AbilityType").is_some_and(|&t| t as i32 == 1)
+        && chain_gui_type
+            .or_else(|| cell("GUIType").map(|n| n as i32))
+            .and_then(|gui_type| {
+                install
+                    .worksheet_cell(111, gui_type, "CombatTraining")
+                    .ok()
+                    .and_then(|c| c.number())
+            })
+            .is_some_and(|n| n as i32 != 0);
+    columns.insert("RequiresCombatTraining", f32::from(u8::from(requires_combat_training)));
+    columns
+}
+
 /// What the render world and the main world share.
 #[derive(Resource, Clone, Default)]
 pub(crate) struct Shared(Arc<SharedInner>);
@@ -96,15 +144,6 @@ pub struct GuiPlugin(pub Vec<String>);
 /// an input or an output is no set of its own.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 struct TreeRefreshSet;
-
-/// Whether the app has what a script call needs: the rules' world, the install, the scripts read so far and the talk
-/// tables (the interface's systems that make one ran only with all four).
-fn scripts_ready(world: &World) -> bool {
-    crate::scripting::rules::has_rules(world)
-        && world.contains_resource::<crate::world::level::Install>()
-        && world.contains_resource::<crate::scripting::ScriptCache>()
-        && world.contains_resource::<crate::conversation::dialogue::talks::Talks>()
-}
 
 /// The interface's hooks on the game mode's enters and leaves (crate::modes), run at the switch in its frame.
 pub(crate) fn add_mode_hooks(app: &mut App) {
@@ -407,5 +446,91 @@ impl Plugin for GuiPlugin {
                         .before(upscaling),
                 );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conversation::dialogue::talks::Talks;
+    use crate::scripting::{ScriptCache, rules};
+    use crate::world::level::Install;
+    use paragon_core::gui::{Interface, full_screen::Screen, panels::openers::ScreenAsk};
+
+    fn script_app() -> (App, SharedTree, u32) {
+        let mut app = App::new();
+        let world = paragon_core::world::World::default();
+        let hero = world.hero();
+        rules::rules_into(app.world_mut(), world);
+        let tree = SharedTree::default();
+        tree.lock().front_end = 2;
+        let index =
+            paragon_assets::Index::build(&std::env::temp_dir().join("paragon-screen-asks"), None, None).unwrap();
+        app.insert_resource(tree.clone())
+            .insert_resource(Install(Arc::new(index)))
+            .init_resource::<ScriptCache>()
+            .init_resource::<Talks>();
+        (app, tree, hero)
+    }
+
+    #[test]
+    fn pending_screen_and_selection_requests_wait_for_script_resources() {
+        let (mut app, tree, hero) = script_app();
+        app.add_systems(Update, (script_screen_asks, quickbars_update).chain());
+        let asks = [
+            ScreenAsk::FullScreen(Screen::Inventory),
+            ScreenAsk::FullScreen(Screen::Store),
+        ];
+        app.world_mut().resource_mut::<Interface>().screen_asks.extend(asks);
+        tree.lock().set_selected_char(Some(hero));
+        let pending = |app: &mut App| {
+            assert!(!rules::ScriptResources::available(app.world()));
+            app.update();
+            assert_eq!(app.world().resource::<Interface>().screen_asks, asks);
+            assert_eq!(tree.lock().selected_asks, [hero]);
+        };
+        let talks = app.world_mut().remove_resource::<Talks>().unwrap();
+        pending(&mut app);
+        app.insert_resource(talks);
+        let cache = app.world_mut().remove_resource::<ScriptCache>().unwrap();
+        pending(&mut app);
+        app.insert_resource(cache);
+        let install = app.world_mut().remove_resource::<Install>().unwrap();
+        pending(&mut app);
+        app.insert_resource(install);
+        let module = app
+            .world_mut()
+            .remove_resource::<paragon_core::world::ActiveModule>()
+            .unwrap();
+        pending(&mut app);
+        app.insert_resource(module);
+        assert!(rules::ScriptResources::available(app.world()));
+        app.update();
+        let interface = app.world().resource::<Interface>();
+        assert!(interface.screen_asks.is_empty() && tree.lock().selected_asks.is_empty());
+        assert_eq!(tree.lock().top(), Screen::Store);
+        assert_eq!(interface.selected_char, Some(hero));
+    }
+
+    #[test]
+    fn levelup_reopened_without_scripts_rebuilds_when_the_install_returns() {
+        let (mut app, tree, hero) = script_app();
+        app.add_systems(Update, levelup_chains);
+        tree.lock().levelup = hero;
+        tree.lock().full_screens.show_only(Screen::LevelUp);
+        app.update();
+        assert_eq!(tree.lock().chains.len(), 3);
+        tree.lock().chains.clear();
+        app.update();
+        assert!(tree.lock().chains.is_empty());
+        let install = app.world_mut().remove_resource::<Install>().unwrap();
+        tree.lock().full_screens.pop_all();
+        app.update();
+        tree.lock().full_screens.show_only(Screen::LevelUp);
+        app.update();
+        assert!(tree.lock().chains.is_empty());
+        app.insert_resource(install);
+        app.update();
+        assert_eq!(tree.lock().chains.len(), 3);
     }
 }

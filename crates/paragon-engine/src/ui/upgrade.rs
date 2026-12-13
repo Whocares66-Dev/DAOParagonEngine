@@ -29,23 +29,15 @@
 //! and the screen's copy is changed with it ([`view_changed`]) for the movie's lists right after, and rebuilt from the
 //! world once a frame.
 
-use crate::ui::gui::SharedTree;
+use crate::ui::gui::dispatch::{Cx, numeric_args};
 use bevy::prelude::*;
 
 use paragon_core::gui::panels::upgrade::item_at;
 use paragon_core::gui::panels::upgrade::view_changed;
 
 /// The screen's messages: a rune put in or taken out. True where it was one.
-pub(crate) fn message(
-    message: &str,
-    tree: &SharedTree,
-    world: &mut paragon_core::world::World,
-    install: &paragon_assets::Index,
-    cache: &crate::scripting::ScriptCache,
-    talks: &crate::conversation::dialogue::talks::Talks,
-) -> bool {
+pub(crate) fn message(cx: &mut Cx, message: &str) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
-    let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
     let (token, attach) = if let Some(t) = name.strip_suffix(".AttachRuneToItem") {
         (t, true)
     } else if let Some(t) = name.strip_suffix(".DetachRuneFromItem") {
@@ -55,7 +47,7 @@ pub(crate) fn message(
     };
     // The item the token names, from the copy the movie read it in (its id there is the world's).
     let item = {
-        let t = tree.lock();
+        let t = cx.tree.lock();
         let parts: Vec<&str> = token.split('.').collect();
         item_at(&t, &parts)
             .filter(|(_, used)| *used == parts.len())
@@ -65,27 +57,29 @@ pub(crate) fn message(
         info!("gui: {name}: no item at {token}");
         return true;
     };
-    let done =
-        crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| match (attach, n.as_slice()) {
-            (true, [rune, slot, ..]) => paragon_core::game::items::runes::attach_rune(
+    let mut numbers = numeric_args(args);
+    let done = crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
+        match (attach, numbers.next(), numbers.next()) {
+            (true, Some(rune), Some(slot)) => paragon_core::game::items::runes::attach_rune(
                 &mut f.game,
                 item,
-                *rune as u32,
-                usize::try_from(*slot).unwrap_or(usize::MAX),
+                rune as u32,
+                usize::try_from(slot).unwrap_or(usize::MAX),
             ),
-            (false, [slot, ..]) => paragon_core::game::items::runes::detach_rune(
+            (false, Some(slot), _) => paragon_core::game::items::runes::detach_rune(
                 &mut f.game,
                 item,
-                usize::try_from(*slot).unwrap_or(usize::MAX),
+                usize::try_from(slot).unwrap_or(usize::MAX),
             ),
             _ => false,
-        });
+        }
+    });
     info!(
         "gui: {name} {args} on {item}: {}",
         if done { "done" } else { "refused" }
     );
     if done {
-        view_changed(&mut tree.lock(), message);
+        view_changed(&mut cx.tree.lock(), message);
     }
     true
 }

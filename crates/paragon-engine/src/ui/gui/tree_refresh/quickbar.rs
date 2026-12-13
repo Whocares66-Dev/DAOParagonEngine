@@ -18,7 +18,7 @@ pub(in crate::ui::gui) fn quickbars_update(
     party: Option<Res<paragon_core::game::party::PartyData>>,
     interface: Option<ResMut<paragon_core::gui::Interface>>,
     mode: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
-    scripts: crate::ui::gui::screen_messages::ScriptsReady,
+    scripts: Option<rules::ScriptResources>,
     mut commands: Commands,
 ) {
     use paragon_core::gui::GameMode;
@@ -26,7 +26,7 @@ pub(in crate::ui::gui) fn quickbars_update(
     let (Some(tree), Some(party), Some(interface), Some(mode)) = (tree, party, interface, mode) else {
         return;
     };
-    if !scripts.is_ready() {
+    if scripts.is_none() {
         return;
     }
     let (asks, selected) = {
@@ -184,44 +184,14 @@ fn refresh_slot(slot: &mut Slot, base: &Slot, source: Option<ItemView>, template
 
 /// A quickbar slot of an ability: its abi_base row's name, icon and the columns the movie reads.
 fn ability_slot(install: &paragon_assets::Index, talks: &Talks, ability: i32) -> Slot {
-    let number = |column: &str| {
-        install
-            .worksheet_cell(1, ability, column)
-            .ok()
-            .and_then(|c| c.number())
-            .map(|n| n as f32)
-    };
-    let mut columns = std::collections::HashMap::new();
-    for (name, column) in [
-        ("UseType", "UseType"),
-        ("AbilityType", "AbilityType"),
-        ("Conditions", "Conditions"),
-        ("ConditionMode", "Condition_Mode"),
-        ("Speed", "Speed"),
-        ("PrereqLevel", "PrereqLevel"),
-        ("PrereqAttributeID", "PrereqAttribute"),
-        ("PrereqAttributeValue", "PrereqAttValue"),
-        ("NameStrRef", "NameStrRef"),
-        ("DescStrRef", "DescStrRef"),
-        ("TooltipStrRef", "ToolTipStrRef"),
-        ("Cost", "Cost"),
-        ("CostUpkeep", "CostUpkeep"),
-        ("Cooldown", "Cooldown"),
-    ] {
-        if let Some(n) = number(column) {
-            columns.insert(name, n);
-        }
+    let raw_use_type = install
+        .worksheet_cell(1, ability, "UseType")
+        .ok()
+        .and_then(|c| c.number());
+    let mut columns = crate::ui::gui::ability_columns(install, ability, None);
+    if let Some(raw) = raw_use_type {
+        columns.insert("UseType", raw as f32);
     }
-    let requires_combat_training = columns.get("AbilityType").is_some_and(|&t| t as i32 == 1)
-        && number("GUIType")
-            .and_then(|gui_type| {
-                install
-                    .worksheet_cell(111, gui_type as i32, "CombatTraining")
-                    .ok()
-                    .and_then(|c| c.number())
-            })
-            .is_some_and(|n| n as i32 != 0);
-    columns.insert("RequiresCombatTraining", f32::from(u8::from(requires_combat_training)));
     // `AbilityTemplate` is the slot's GUI record (`GuiAbilityRecords::Find` 0x0062C730), whose UseType is held to 1
     // to 4.
     let data = crate::scripting::install_data::InstallData::new(install, None);
@@ -282,5 +252,73 @@ mod tests {
         assert_eq!(slot.icon, ability.icon);
         assert!(slot.ref_template.is_empty());
         assert!(slot.source.is_none());
+    }
+
+    #[test]
+    fn worksheet_columns_keep_aliases_precision_and_slot_use_type() {
+        use crate::scripting::install_data::test_table;
+        use paragon_formats::gda::Cell::{Float, Int, Text};
+        let install =
+            paragon_assets::Index::build(&std::env::temp_dir().join("paragon-ability-columns"), None, None).unwrap();
+        install.add_virtual_file(
+            "test",
+            "m2da_base.gda",
+            test_table(
+                &["ID", "Worksheet"],
+                &[&[Int(1), Text("abi_base".into())], &[Int(111), Text("guitypes".into())]],
+            ),
+        );
+        install.add_virtual_file(
+            "test",
+            "abi_base.gda",
+            test_table(
+                &[
+                    "ID",
+                    "AbilityType",
+                    "GUIType",
+                    "UseType",
+                    "Condition_Mode",
+                    "PrereqAttribute",
+                    "PrereqAttValue",
+                    "ToolTipStrRef",
+                ],
+                &[&[
+                    Int(42),
+                    Float(1.75),
+                    Int(16_777_217),
+                    Float(8.5),
+                    Int(2),
+                    Int(3),
+                    Float(4.5),
+                    Int(5),
+                ]],
+            ),
+        );
+        install.add_virtual_file(
+            "test",
+            "guitypes.gda",
+            test_table(
+                &["ID", "CombatTraining"],
+                &[&[Int(16_777_216), Float(1.5)], &[Int(7), Float(0.75)]],
+            ),
+        );
+        let chain = crate::ui::gui::ability_columns(&install, 42, Some(7));
+        assert_eq!(
+            chain,
+            HashMap::from([
+                ("AbilityType", 1.75),
+                ("ConditionMode", 2.0),
+                ("PrereqAttributeID", 3.0),
+                ("PrereqAttributeValue", 4.5),
+                ("TooltipStrRef", 5.0),
+                ("RequiresCombatTraining", 0.0)
+            ])
+        );
+        let slot = ability_slot(&install, &Talks::from_tables(default()), 42);
+        // GUIType rounds through f32 for training. Record validation uses the absent original ID.
+        let mut expected = chain;
+        expected.insert("RequiresCombatTraining", 1.0);
+        expected.insert("UseType", 8.5);
+        assert_eq!(slot.columns, expected);
     }
 }

@@ -13,6 +13,25 @@ pub(crate) fn has_rules(world: &World) -> bool {
     world.contains_resource::<ActiveModule>()
 }
 
+/// The resources required by GUI and dialogue scripts, including the talk tables.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct ScriptResources<'w> {
+    _module: Res<'w, ActiveModule>,
+    _install: Res<'w, crate::world::level::Install>,
+    _cache: Res<'w, ScriptCache>,
+    #[cfg_attr(not(feature = "gui"), expect(dead_code))] // Only GUI navigation reads the field.
+    pub(crate) talks: Res<'w, Talks>,
+}
+
+impl ScriptResources<'_> {
+    pub(crate) fn available(world: &World) -> bool {
+        has_rules(world)
+            && world.contains_resource::<crate::world::level::Install>()
+            && world.contains_resource::<ScriptCache>()
+            && world.contains_resource::<Talks>()
+    }
+}
+
 /// Core's world, read: for a system that takes `&World` and calls core's rules over it.
 pub(crate) fn rules(world: &World) -> &paragon_core::world::World {
     paragon_core::world::World::from_ecs(world)

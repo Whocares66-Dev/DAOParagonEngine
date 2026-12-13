@@ -5,7 +5,7 @@ use crate::audio::{Hush, Speak, VoiceSlot, Voices};
 use crate::conversation::dialogue::DialogueInput;
 use crate::conversation::dialogue::barks::Barks;
 use crate::conversation::dialogue::open_conversation::{Dialogue, RepliesHeld};
-use crate::conversation::dialogue::rules_host::{talk, talk_parts};
+use crate::conversation::dialogue::rules_host::talk;
 use crate::conversation::dialogue::talks::Talks;
 use crate::conversation::mode_host::with_dialogue_mode;
 use crate::input::KeyMessage;
@@ -34,10 +34,7 @@ pub(super) fn voice_began(
 
 #[derive(SystemParam)]
 pub(super) struct Choice<'w> {
-    _module: Res<'w, paragon_core::world::ActiveModule>,
-    _install: Res<'w, crate::world::level::Install>,
-    _cache: Res<'w, ScriptCache>,
-    _talks: Res<'w, Talks>,
+    _scripts: crate::scripting::rules::ScriptResources<'w>,
     _barks: Res<'w, Barks>,
     dialogue: Res<'w, Dialogue>,
     input: ResMut<'w, DialogueInput>,
@@ -196,7 +193,7 @@ pub(super) fn voice_line(mut commands: Commands, scene: Option<VoiceScene>, dial
     // A line's new timer can offer replies immediately, running their conditions before the audio messages.
     if let Some(v) = voiced {
         commands.queue(move |world: &mut World| {
-            if !talk_parts(world) {
+            if !crate::scripting::rules::ScriptResources::available(world) {
                 return;
             }
             with_dialogue_mode(world, |mode, world| {

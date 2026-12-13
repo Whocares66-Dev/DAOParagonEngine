@@ -357,3 +357,54 @@ fn camp_outsider_tactics_count_write_and_messages_share_the_selected_creature() 
     app.update();
     assert_eq!(hook.tree.lock().get(path).as_deref(), Some("1"));
 }
+
+#[test]
+fn numeric_movie_messages_skip_bad_words_and_defer_paperdoll_in_order() {
+    use paragon_core::gui::tree::ItemView;
+    use paragon_core::world::state::object::ObjectType;
+    let (mut app, hook, hero, _) = party_movie();
+    let world = rules::rules_mut(app.world_mut());
+    let store = world.add(ObjectType::Store, "shop", "", world.module(), default());
+    let item = world.add(ObjectType::Item, "stack", "", store, default());
+    let rune = world.add(ObjectType::Item, "rune", "", world.party(), default());
+    let mut data = paragon_core::game::items::ItemData::of(&default());
+    data.owner = store;
+    data.stack = 3;
+    data.runes = vec![rune];
+    world.insert_part(item, data);
+    world.insert_part(rune, paragon_core::game::items::ItemData::of(&default()));
+    world.holdings_mut(store).unwrap().inventory.push(item);
+    world.set_max_slots(world.party(), 10);
+    world.interface_mut().store = Some(store);
+    hook.tree
+        .lock()
+        .upgrade
+        .get_or_insert_default()
+        .backpack
+        .push(ItemView {
+            id: item,
+            runes: vec![Some(ItemView { id: rune, ..default() })],
+            ..default()
+        });
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&hook.lend, app.world_mut(), &mut spare);
+        hook.send_message("Paperdoll.Rotate 1");
+        hook.send_message("GUIStore.SetSort bad 9223372036854775808 2");
+        assert_eq!(hook.tree.lock().sort, 2);
+        hook.send_message("GUICrafting.CraftItem missing 5");
+        hook.send_message("Party.Backpack.0.DetachRuneFromItem -1");
+        hook.send_message("Party.Backpack.0.DetachRuneFromItem missing");
+        hook.send_message(&format!("Store.BuyItem {hero} bad {item}"));
+        hook.send_message("Paperdoll.Rotate -1");
+    }
+    assert_eq!(
+        *hook.messages.lock().unwrap(),
+        ["Paperdoll.Rotate 1", "Paperdoll.Rotate -1"]
+    );
+    let world = rules::rules(app.world());
+    // A missing count is zero, so the whole stack moves.
+    assert!(world.backpack(hero).contains(&item));
+    assert_eq!(world.item(item).unwrap().stack, 3);
+    assert_eq!(world.item(item).unwrap().runes, [rune]);
+}

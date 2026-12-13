@@ -45,6 +45,7 @@
 
 use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::SharedTree;
+use crate::ui::gui::dispatch::Cx;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::gui::panels::popup::{
@@ -126,18 +127,11 @@ pub(crate) fn show(
 
 /// A script box's button: the box is down and the module told at once (EVENT_TYPE_POPUP_RESULT, run on the module as
 /// the engine's handler does).
-pub(crate) fn message(
-    message: &str,
-    tree: &SharedTree,
-    world: &mut paragon_core::world::World,
-    install: &paragon_assets::Index,
-    cache: &crate::scripting::ScriptCache,
-    talks: &Talks,
-) -> bool {
+pub(crate) fn message(cx: &mut Cx, message: &str) -> bool {
     if let Some(answer) = gui_dialog_result(message) {
         // `HandleMessage_GUIDialogResultMessage` (0x005DAA30): an add-in prompt's answer is one Paragon raises no box
         // for.
-        if handle_message_gui_dialog_result_message(&mut tree.lock(), world, answer) {
+        if handle_message_gui_dialog_result_message(&mut cx.tree.lock(), cx.world, answer) {
             warn!("gui: the add-in prompt's answer {answer}: Paragon raises no add-in prompt");
         }
         return true;
@@ -147,17 +141,19 @@ pub(crate) fn message(
     };
     let (Some(&kind), Some(&button)) = (n.first(), n.get(1)) else {
         warn!("gui: popup result without its row and button: {message}");
-        tree.lock().handle_message_dialog_box_closed_message(world);
+        cx.tree.lock().handle_message_dialog_box_closed_message(cx.world);
         return true;
     };
     handle_message_script_dialog_result_message(
-        tree,
-        world,
+        cx.tree,
+        cx.world,
         kind,
         button,
         n.get(OWNER_ARG).copied(),
         |world, module, e| {
-            if let Err(err) = crate::scripting::event_now_with(world, install, cache, Some(talks), module, e, None) {
+            if let Err(err) =
+                crate::scripting::event_now_with(world, cx.install, cx.cache, Some(cx.talks), module, e, None)
+            {
                 warn!("gui: popup result: {err}");
             }
         },

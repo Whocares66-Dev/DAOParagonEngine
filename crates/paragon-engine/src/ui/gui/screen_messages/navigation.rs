@@ -1,4 +1,3 @@
-use super::ScriptsReady;
 use super::chains::abilities_chains;
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::rules;
@@ -19,7 +18,7 @@ pub(in crate::ui::gui) fn script_screen_asks(
     world_map: Option<Res<paragon_core::world::worldmap::WorldMap>>,
     controller: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
     plots: Option<Res<paragon_core::world::plots::Plots>>,
-    scripts: ScriptsReady,
+    scripts: Option<rules::ScriptResources>,
     mut asks: Local<Vec<ScreenAsk>>,
     mut commands: Commands,
 ) {
@@ -28,10 +27,11 @@ pub(in crate::ui::gui) fn script_screen_asks(
     else {
         return;
     };
-    if !scripts.is_ready() || interface.screen_asks.is_empty() || tree.lock().front_end != 2 {
+    let Some(scripts) = scripts else { return };
+    if interface.screen_asks.is_empty() || tree.lock().front_end != 2 {
         return;
     }
-    let talks = scripts.talks.as_deref().expect("checked by scripts.is_ready()");
+    let talks = &*scripts.talks;
     std::mem::swap(&mut *asks, &mut interface.screen_asks);
     let status = world_map.gui_status();
     let mode = controller.mode();

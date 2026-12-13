@@ -1,4 +1,3 @@
-use super::ScriptsReady;
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
@@ -30,40 +29,7 @@ pub(in crate::ui::gui) fn make_chains(
     let views = entries
         .into_iter()
         .map(|entry| {
-            let cell = |column: &str| {
-                install
-                    .worksheet_cell(1, entry.id, column)
-                    .ok()
-                    .and_then(|c| c.number())
-                    .map(|n| n as f32)
-            };
-            let mut columns = std::collections::HashMap::new();
-            for (name, column) in [
-                ("AbilityType", "AbilityType"),
-                ("Conditions", "Conditions"),
-                ("ConditionMode", "Condition_Mode"),
-                ("Cooldown", "Cooldown"),
-                ("Cost", "Cost"),
-                ("CostUpkeep", "CostUpkeep"),
-                ("PrereqLevel", "PrereqLevel"),
-                ("PrereqAttributeID", "PrereqAttribute"),
-                ("PrereqAttributeValue", "PrereqAttValue"),
-                ("Speed", "Speed"),
-                ("NameStrRef", "NameStrRef"),
-                ("DescStrRef", "DescStrRef"),
-                ("TooltipStrRef", "ToolTipStrRef"),
-            ] {
-                if let Some(v) = cell(column) {
-                    columns.insert(name, v);
-                }
-            }
-            let requires_combat_training = columns.get("AbilityType").is_some_and(|&t| t as i32 == 1)
-                && install
-                    .worksheet_cell(111, entry.gui_type, "CombatTraining")
-                    .ok()
-                    .and_then(|c| c.number())
-                    .is_some_and(|n| n as i32 != 0);
-            columns.insert("RequiresCombatTraining", f32::from(u8::from(requires_combat_training)));
+            let columns = crate::ui::gui::ability_columns(install, entry.id, Some(entry.gui_type));
             let name = install
                 .worksheet_cell(1, entry.id, "Label")
                 .ok()
@@ -133,7 +99,7 @@ pub(in crate::ui::gui) fn levelup_chains(
     abilities: Query<Option<Ref<paragon_core::game::abilities::held::Abilities>>>,
     properties: Query<Option<Ref<paragon_core::world::properties::set::CreatureProperties>>>,
     replaced: Option<Res<rules::RulesReplaced>>,
-    scripts: ScriptsReady,
+    scripts: Option<rules::ScriptResources>,
     mut was_open: Local<bool>,
     mut last: Local<Option<ChainVersion>>,
     mut commands: Commands,
@@ -155,7 +121,7 @@ pub(in crate::ui::gui) fn levelup_chains(
     if reopened {
         *last = None;
     }
-    if !scripts.is_ready() {
+    if scripts.is_none() {
         return;
     }
     let entity = objects.as_deref().and_then(|o| o.entity(creature));
