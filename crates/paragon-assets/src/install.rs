@@ -302,30 +302,8 @@ impl InstallIndex {
         self.file_of(self.first_loose(name)?)
     }
 
-    /// Every file of a type (`extension` with its dot, any case) the game has a copy of, in the order the game lists
-    /// them (core's `Index::Listed`): by source, then by name in lower case.
-    pub(crate) fn listed(&self, extension: &str) -> Vec<String> {
-        self.files_where(|name| {
-            name.len()
-                .checked_sub(extension.len())
-                .and_then(|start| name.get(start..))
-                .is_some_and(|suffix| suffix.eq_ignore_ascii_case(extension))
-        })
-    }
-
-    /// Every `.gda` the game has a copy of whose name starts with `prefix` (any case), in the order the game lists
-    /// them (the shim's `dl_prefix_files` over core's `SortFiles`).
-    pub(crate) fn prefixed(&self, prefix: &str) -> Vec<String> {
-        self.files_where(|name| {
-            name.ends_with(".gda")
-                && name
-                    .get(..prefix.len())
-                    .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
-        })
-    }
-
     /// The names whose first copy is the game's own, sorted as core's `SortFiles` sorts them (`GameOrder` with names).
-    fn files_where(&self, wanted: impl Fn(&str) -> bool) -> Vec<String> {
+    pub(super) fn files_where(&self, wanted: impl Fn(&str) -> bool) -> Vec<&str> {
         let mut files: Vec<_> = self
             .resources
             .iter()
@@ -336,7 +314,7 @@ impl InstallIndex {
             })
             .collect();
         files.sort_unstable_by(|(a_name, a), (b_name, b)| compare_copies(self, a, b).then_with(|| a_name.cmp(b_name)));
-        files.into_iter().map(|(name, _)| name.clone()).collect()
+        files.into_iter().map(|(name, _)| name.as_str()).collect()
     }
 
     fn base_folder(&self, base: Base) -> &Path {

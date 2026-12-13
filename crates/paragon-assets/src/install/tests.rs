@@ -158,9 +158,13 @@ fn mixed_case_lookups_preserve_resource_and_copy_order() {
         assert_eq!(index.read(&long).unwrap(), b"loose");
         assert_eq!(index.file(&long), Some(loose.clone()));
         assert!(!index.has(&long.to_uppercase()), "only ASCII case is folded");
-        assert_eq!(index.listed(".GdA"), [&lower, "pick.gda", "z.gda", "a.gda"]);
-        assert_eq!(index.prefixed("λX"), [lower.as_str()]);
-        assert!(index.prefixed("x").is_empty());
+        let index = crate::Index::from_install(index);
+        assert_eq!(
+            index.listed_files(".GdA").unwrap(),
+            [&lower, "pick.gda", "z.gda", "a.gda"]
+        );
+        assert_eq!(index.prefix_files("λX").unwrap(), [lower.as_str()]);
+        assert!(index.prefix_files("x").unwrap().is_empty());
     }
 
     let _ = fs::remove_dir_all(root);
