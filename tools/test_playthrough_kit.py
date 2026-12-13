@@ -87,6 +87,23 @@ class KitTests(unittest.TestCase):
                                                         player=True, clear=True))
 
     @patch.object(kit.time, "sleep")
+    def test_walk_through_follower_autosave(self, _):
+        game = self.game
+        ready = dict(paused=False, loading=False, mode="explore", conversation=False)
+        game.status = Mock(side_effect=[ready, dict(ready, paused=True, mode="loading")])
+        game.wait_settle = Mock(return_value=ready)
+        game.party = Mock(return_value={"controlled": 3})
+        game.command = Mock()
+        game.tutorials = Mock()
+        game.area_objects = Mock(side_effect=[
+            dict(area="forest", hero=dict(id=3, position=pos)) for pos in ([122, 76], [130, 83])
+        ])
+        self.assertEqual(game.walk_to(130, 83)["position"], [130, 83])
+        game.wait_settle.assert_called_once_with()
+        game.tutorials.assert_not_called()
+        game.command.assert_called_once()
+
+    @patch.object(kit.time, "sleep")
     def test_playback_progress_before_skip_and_load_failure(self, _):
         game = self.game
         ready = dict(loading=False, conversation=False, mode="explore")

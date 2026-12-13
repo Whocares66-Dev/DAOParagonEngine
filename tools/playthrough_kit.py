@@ -136,6 +136,12 @@ class ParagonClient:
             print(json.dumps(record, ensure_ascii=False), file=dest)
         LOG.info("%s %s", event, fields)
 
+    @staticmethod
+    def _loading(status):
+        # An autosave enters loading mode and pauses the world without loading an area.
+        return (status.get("loading") or status.get("mode") == "loading"
+                or (status.get("load") or {}).get("status") in ("queued", "in_progress"))
+
     def wait_settle(self, timeout=180, *, skip=False, request_id=None):
         """Require consecutive ready polls. Return at interactive dialogue or creation."""
         deadline = time.monotonic() + timeout
@@ -151,7 +157,7 @@ class ParagonClient:
             if load.get("status") in ("failed", "interrupted"):
                 raise PlaythroughError(f"load did not complete {load}")
             mode = status.get("mode")
-            if status["loading"] or mode == "loading" or load.get("status") in ("queued", "in_progress"):
+            if self._loading(status):
                 ready = media = None
             elif status["conversation"] and not (status.get("cutscene") or {}).get("holdingReplies"):
                 return status
@@ -330,18 +336,27 @@ class ParagonClient:
         raise PlaythroughError("game paused, see events.jsonl")
 
     def walk_to(self, x, y, timeout=25.0):
+        status = self.status()
+        if self._loading(status):
+            status = self.wait_settle()
+            if status.get("conversation"):
+                return status
         area = self.area_objects(kind="creatures")
         hero = area["hero"]
         if self.party()["controlled"] != hero["id"]:
             self.party(control=hero["id"])
-        if not self._check_pause(self.status(), destination=[x, y]):
+        if not self._check_pause(status, destination=[x, y]):
             self.command(tag=f"#{hero['id']}", kind="move", to=[x, y], player=True, clear=True)
         start = progress = time.monotonic()
         best = math.inf
         while time.monotonic() - start < timeout:
             time.sleep(0.5)
             status = self.status()
-            if status.get("loading") or status.get("conversation") or status.get("cutscene"):
+            if status.get("loading"):
+                return self.wait_settle()
+            if self._loading(status):
+                status = self.wait_settle()
+            if status.get("conversation") or status.get("cutscene"):
                 return self.wait_settle()
             self._check_pause(status)
             current = self.area_objects(kind="creatures")
@@ -477,6 +492,8 @@ class ParagonClient:
         reported = set()
         while time.monotonic() < deadline:
             status = self.status()
+            if not status["loading"] and self._loading(status):
+                status = self.wait_settle()
             if status["mode"] == "dead":
                 return False
             if status["loading"] or status["conversation"] or status.get("cutscene"):
