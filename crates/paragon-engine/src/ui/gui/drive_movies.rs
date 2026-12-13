@@ -54,6 +54,21 @@ fn is_loading_cover_movie(name: &str) -> bool {
     matches!(name, "load_town" | "load_light")
 }
 
+/// Whether `movie` may composite on screen while a loading task or world-hiding loading cover is active.
+///
+/// While `loading_task` (`GameMode::Loading`) runs, non-`FLAG_LOADING` movies are frozen (`runs_in_load == false`:
+/// neither ticked nor delivered token updates). For `worldmap` travel (`loading_cover == false`), `bookback` and
+/// `bookfront` keep framing the map, whereas `tooltips` must not composite a frozen pre-travel hover tooltip over it.
+fn drawn_in_loading(movie: &str, loading_task: bool, loading_cover: bool) -> bool {
+    if pointer::scene_flags(movie) & pointer::FLAG_LOADING != 0 {
+        return true;
+    }
+    if loading_cover {
+        return false;
+    }
+    !(loading_task && movie == "tooltips")
+}
+
 fn movie_step_dt(name: &str, outro_played: bool, dt: f32, time_scale: f32) -> f32 {
     let scale = if name == "load_town" && outro_played {
         time_scale * LOAD_OUTRO_TIME_SCALE
@@ -776,7 +791,7 @@ fn drive_movies(
             for line in gui.take_traces() {
                 debug!("gui {} trace: {line}", movie.name);
             }
-            if !loading_cover || pointer::scene_flags(&movie.name) & pointer::FLAG_LOADING != 0 {
+            if drawn_in_loading(&movie.name, loading_task, loading_cover) {
                 movie.draw(&shared, i, view_updated);
             } else {
                 shared.0.frames.lock().unwrap()[i] = None;
@@ -787,7 +802,7 @@ fn drive_movies(
     drop(lending);
     ime_messages.clear();
     world.resource_mut::<GuiTaken>().set_if_neq(taken);
-    sync_movie_textures(world, movies, &shared, view, loading_cover);
+    sync_movie_textures(world, movies, &shared, view, loading_task, loading_cover);
     if stepped {
         updates::publish(
             world,
@@ -807,7 +822,14 @@ fn drive_movies(
 /// Lazily allocates a full-window copy-target `Image` only for movies that are actively rendered via UI nodes
 /// (`!frame.on && gui.is_some() && !hid`), resizing when `view` changes, and releases every other movie's `Image`
 /// back to the shared 1×1 transparent placeholder (freeing VRAM).
-fn sync_movie_textures(world: &mut World, movies: &mut Movies, shared: &Shared, view: (u32, u32), loading_cover: bool) {
+fn sync_movie_textures(
+    world: &mut World,
+    movies: &mut Movies,
+    shared: &Shared,
+    view: (u32, u32),
+    loading_task: bool,
+    loading_cover: bool,
+) {
     let over = shared.0.layers.is_on();
     let placeholder = {
         let mut images = world.resource_mut::<Assets<Image>>();
@@ -837,7 +859,7 @@ fn sync_movie_textures(world: &mut World, movies: &mut Movies, shared: &Shared, 
                 }
                 movie.image = Some(new_handle);
             }
-            let visible_in_frame = !loading_cover || pointer::scene_flags(&movie.name) & pointer::FLAG_LOADING != 0;
+            let visible_in_frame = drawn_in_loading(&movie.name, loading_task, loading_cover);
             if visible_in_frame
                 && let Some(handle) = &movie.image
                 && let Some(gui) = movie.gui.as_mut()
@@ -972,8 +994,8 @@ fn update_movie_layouts(movie_name: &str, gui: &mut paragon_gui::player::Gui, tr
 #[cfg(test)]
 mod tests {
     use super::{
-        LOAD_OUTRO_TIME_SCALE, is_loading_cover_movie, movie_step_dt, should_clear_conversation_line_outro,
-        update_hud_kept_across_transition,
+        LOAD_OUTRO_TIME_SCALE, drawn_in_loading, is_loading_cover_movie, movie_step_dt,
+        should_clear_conversation_line_outro, update_hud_kept_across_transition,
     };
     use paragon_core::gui::GameMode;
     use paragon_core::gui::mode_effects::LoadKind;
@@ -1001,6 +1023,27 @@ mod tests {
         assert!(is_loading_cover_movie("load_town"));
         assert!(is_loading_cover_movie("load_light"));
         assert!(!is_loading_cover_movie("worldmap"));
+    }
+
+    #[test]
+    fn tooltips_are_suppressed_during_worldmap_loading_while_book_frame_stays_visible() {
+        // Normal gameplay / worldmap browsing: everything draws.
+        assert!(drawn_in_loading("tooltips", false, false));
+        assert!(drawn_in_loading("worldmap", false, false));
+        assert!(drawn_in_loading("bookback", false, false));
+        assert!(drawn_in_loading("bookfront", false, false));
+
+        // WorldMap travel load (`loading_task = true`, `loading_cover = false`): map + book frame stay,
+        // frozen tooltips do not composite over the traveling map.
+        assert!(!drawn_in_loading("tooltips", true, false));
+        assert!(drawn_in_loading("worldmap", true, false));
+        assert!(drawn_in_loading("bookback", true, false));
+        assert!(drawn_in_loading("bookfront", true, false));
+
+        // Full loading cover (`load_town` / `load_light`): only FLAG_LOADING movies draw.
+        assert!(!drawn_in_loading("tooltips", true, true));
+        assert!(!drawn_in_loading("bookback", true, true));
+        assert!(drawn_in_loading("load_town", true, true));
     }
 
     #[test]

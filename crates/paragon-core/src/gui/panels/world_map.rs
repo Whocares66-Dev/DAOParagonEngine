@@ -117,6 +117,19 @@ pub struct TravelPoll {
 /// The area load's events, `AREALOAD_PRELOADEXIT` 38 to `AREALOADSAVE_POSTLOADEXIT` 43: one queued is a load under way.
 const AREA_LOAD_EVENTS: std::ops::RangeInclusive<i32> = 38..=43;
 
+/// Clear any hover tooltip currently displayed by `tooltips.gfx` when world-map travel begins: `WorldMap.as` sets
+/// `Behaviour.DisplayTooltip.Enabled = false` in `AnimatePathStart` without calling `HideTooltip()`, so a hovered pin
+/// tooltip would otherwise remain stuck if the cursor stays on the pin or while `tooltips` is frozen during loading.
+fn clear_active_tooltips(t: &mut Tree) {
+    for key in ["GUITooltips.TooltipText", "GUI.TooltipText"] {
+        if let Some(value) = t.written.get_mut(key)
+            && !value.is_empty()
+        {
+            value.clear();
+        }
+    }
+}
+
 /// The world map's messages. True where it was one; what the host's log is told goes to `log`.
 pub fn message_with(message: &str, t: &mut Tree, game: &mut Game<'_>, log: &mut Vec<String>) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
@@ -127,6 +140,7 @@ pub fn message_with(message: &str, t: &mut Tree, game: &mut Game<'_>, log: &mut 
             let from = a.next().unwrap_or("");
             match a.next().and_then(index) {
                 Some(index) if world_map_travel(game, from, index) => {
+                    clear_active_tooltips(t);
                     let tag = t.worldmap.pins.get(index).map(|p| p.tag.as_str());
                     log.push(format!("world map: travel to {tag:?} from {from}"));
                 }
@@ -138,6 +152,7 @@ pub fn message_with(message: &str, t: &mut Tree, game: &mut Game<'_>, log: &mut 
         "WorldMap.WorldMapClosed" => world_map_closed(game, i32::from(args.trim() == "1")),
         // The movie has begun to animate the route: the leg's transition, the load waiting on the movie.
         "WorldMap.WorldMapPreTransition" => {
+            clear_active_tooltips(t);
             world_map_pre_transition(game);
             game.world.set_world_map_movie_travelling(true);
             t.map_leg = Leg::Sent;
@@ -413,5 +428,26 @@ mod tests {
         assert!(take_recently_activated(&mut tree, w.world_map_mut()));
         assert!(!flashed(w.world_map()));
         assert_eq!(tree.written, [(other, "1".into())].into());
+    }
+
+    #[test]
+    fn world_map_travel_clears_active_hover_tooltip_text() {
+        let (mut w, _) = campaign();
+        let mut tree = Tree::default();
+        tree.written
+            .insert("GUITooltips.TooltipText".into(), "Bann Loren's Lands".into());
+        tree.written.insert("GUI.TooltipText".into(), "Fixed tip".into());
+        tree.written.insert("GUI.Other".into(), "keep".into());
+
+        let mut log = Vec::new();
+        assert!(message_with(
+            "WorldMap.WorldMapPreTransition",
+            &mut tree,
+            &mut crate::game::Game::bare(&mut w),
+            &mut log,
+        ));
+        assert_eq!(tree.get("GUITooltips.TooltipText").as_deref(), Some(""));
+        assert_eq!(tree.get("GUI.TooltipText").as_deref(), Some(""));
+        assert_eq!(tree.get("GUI.Other").as_deref(), Some("keep"));
     }
 }

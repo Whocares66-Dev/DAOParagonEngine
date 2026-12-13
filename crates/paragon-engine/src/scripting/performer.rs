@@ -224,6 +224,10 @@ impl Performer {
         self.kinds = figure.kinds;
         self.flinch = None;
         self.upper = None;
+        // `keep_through_redress` replaces `AnimationPlayer` with a fresh `PAUSE_ROW` player;
+        // clearing `pose` lets `effect_poses` cleanly replay any still-active effect on the new
+        // graph instead of leaving a stale pose that blocks `step_commands`.
+        self.pose = None;
         // The new figure's weapons hang sheathed: `hang_weapons` hangs them by the creature's hands again.
         self.hung = (false, false);
         changed
