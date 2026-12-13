@@ -2,13 +2,13 @@
 
 use super::{Blend, FadeMasks, Family, FramePipelines, FrameTargets, PassValues, SEMANTICS};
 use crate::render::frame::FramePlan;
+use crate::render::pre_render::{AttachmentLoad, CachedBindGroup, draw_fullscreen};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::{Handle, Image, Res, With, default};
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
-    BindGroup, BindGroupEntries, BufferId, ComputePassDescriptor, LoadOp, Operations, PipelineCache,
-    RenderPassColorAttachment, RenderPassDescriptor, StoreOp, TextureAspect, TextureFormat, TextureId, TextureUsages,
-    TextureView, TextureViewDescriptor, TextureViewId,
+    BindGroup, BindGroupEntries, BufferId, ComputePassDescriptor, PipelineCache, TextureAspect, TextureFormat,
+    TextureId, TextureUsages, TextureView, TextureViewDescriptor, TextureViewId,
 };
 use bevy::render::renderer::{RenderContext, ViewQuery};
 use bevy::render::texture::GpuImage;
@@ -102,8 +102,7 @@ pub(super) struct DispatchCache {
     depth: Option<(TextureId, Option<TextureView>)>,
     groups: Vec<Option<(GroupKey, BindGroup)>>,
     compute_groups: Vec<Option<(GroupKey, BindGroup)>>,
-    shoulder_groups: [Option<(TextureViewId, BindGroup)>; 2],
-    shoulder_next: usize,
+    shoulder: CachedBindGroup<TextureViewId>,
     written: WrittenTargets,
     pub(super) last_values: Vec<Option<PassValues>>,
     pub(super) packed_values: Vec<Option<PassValues>>,
@@ -157,19 +156,13 @@ pub(crate) fn frame_effects(view: GameView, effects: Effects, mut ctx: RenderCon
 
 fn apply_shoulder(effects: &Effects, target: &ViewTarget, ctx: &mut RenderContext) {
     let mut dispatch = effects.pipelines.dispatch.lock().expect("frame dispatch cache");
-    let DispatchCache {
-        shoulder_groups,
-        shoulder_next,
-        ..
-    } = &mut *dispatch;
-    apply_shoulder_cached(effects, target, shoulder_groups, shoulder_next, ctx);
+    apply_shoulder_cached(effects, target, &mut dispatch.shoulder, ctx);
 }
 
 fn apply_shoulder_cached(
     effects: &Effects,
     target: &ViewTarget,
-    shoulder_groups: &mut [Option<(TextureViewId, BindGroup)>; 2],
-    shoulder_next: &mut usize,
+    shoulder: &mut CachedBindGroup<TextureViewId>,
     ctx: &mut RenderContext,
 ) {
     let Some(pipeline) = effects
@@ -180,39 +173,22 @@ fn apply_shoulder_cached(
         return;
     };
     let output = target.post_process_write();
-    let source_id = output.source.id();
-    let slot = if shoulder_groups[0].as_ref().is_some_and(|(id, _)| *id == source_id) {
-        0
-    } else if shoulder_groups[1].as_ref().is_some_and(|(id, _)| *id == source_id) {
-        1
-    } else {
-        let slot = *shoulder_next;
-        *shoulder_next = 1 - slot;
-        let group = ctx.render_device().create_bind_group(
+    let group = shoulder.get_or_create(output.source.id(), || {
+        ctx.render_device().create_bind_group(
             "dao_highlight_shoulder",
             &effects.cache.get_bind_group_layout(&effects.pipelines.shoulder_layout),
             &BindGroupEntries::single(output.source),
-        );
-        shoulder_groups[slot] = Some((source_id, group));
-        slot
-    };
-    let group = &shoulder_groups[slot].as_ref().expect("shoulder group was prepared").1;
-    let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
-        label: Some("dao_highlight_shoulder"),
-        color_attachments: &[Some(RenderPassColorAttachment {
-            view: output.destination,
-            depth_slice: None,
-            resolve_target: None,
-            ops: Operations {
-                load: LoadOp::Clear(default()),
-                store: StoreOp::Store,
-            },
-        })],
-        ..default()
+        )
     });
-    pass.set_pipeline(pipeline);
-    pass.set_bind_group(0, group, &[]);
-    pass.draw(0..3, 0..1);
+    draw_fullscreen(
+        ctx.command_encoder(),
+        "dao_highlight_shoulder",
+        output.destination,
+        AttachmentLoad::Clear,
+        pipeline,
+        group,
+        &[],
+    );
 }
 
 fn draw_effects(
@@ -260,8 +236,7 @@ fn draw_effects(
         depth,
         groups,
         compute_groups,
-        shoulder_groups,
-        shoulder_next,
+        shoulder,
         written,
         ..
     } = &mut *dispatch;
@@ -318,7 +293,7 @@ fn draw_effects(
                 && !*graded
                 && format == TextureFormat::Rgba16Float
             {
-                apply_shoulder_cached(effects, frame, shoulder_groups, shoulder_next, ctx);
+                apply_shoulder_cached(effects, frame, shoulder, ctx);
                 *graded = true;
             }
             let (into, output) = match &draw.into {
@@ -438,25 +413,15 @@ fn draw_effects(
                 *cached = Some((key, group));
             }
             let group = &cached.as_ref().expect("group was prepared").1;
-            let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
-                label: Some("dao_frame_pass"),
-                color_attachments: &[Some(RenderPassColorAttachment {
-                    view: into,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: Operations {
-                        load: LoadOp::Load,
-                        store: StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, group, &[pipelines.offsets[at]]);
-            pass.draw(0..3, 0..1);
+            draw_fullscreen(
+                ctx.command_encoder(),
+                "dao_frame_pass",
+                into,
+                AttachmentLoad::Load,
+                pipeline,
+                group,
+                &[pipelines.offsets[at]],
+            );
             true
         }
     })
@@ -611,5 +576,29 @@ mod tests {
                 assert!(dispatched.1 == 0 || (dispatched.1 - 1) * group.1 < size.1);
             }
         }
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter for bind group creation"]
+    fn shoulder_cache_rotates_on_misses_only() {
+        use bevy::render::{renderer::initialize_renderer, settings::Backends};
+        let device = bevy::tasks::block_on(initialize_renderer(Backends::all(), None, &Default::default())).0;
+        let layout = device.create_bind_group_layout("empty", &[]);
+        let mut dispatch = super::DispatchCache::default();
+        let [a, b, c] = std::array::from_fn(|_| super::TextureViewId::new());
+        let mut created = Vec::new();
+        let ids = [a, b, a, b, c, b, a].map(|key| {
+            dispatch.clear_step_resources();
+            dispatch
+                .shoulder
+                .get_or_create(key, || {
+                    let group = device.create_bind_group("shoulder", &layout, &[]);
+                    created.push(group.id());
+                    group
+                })
+                .id()
+        });
+        assert_eq!(created.len(), 4);
+        assert_eq!(ids, [0, 1, 0, 1, 2, 1, 3].map(|i| created[i]));
     }
 }

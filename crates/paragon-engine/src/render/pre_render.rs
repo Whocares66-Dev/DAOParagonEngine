@@ -6,15 +6,81 @@
 //!   in post-processing and occlusion passes while supporting ping-pong [`ViewTarget`] textures.
 
 use bevy::prelude::*;
-use bevy::render::render_resource::{BindGroup, CommandEncoder, CommandEncoderDescriptor};
+use bevy::render::render_resource::{
+    BindGroup, BindGroupLayoutDescriptor, ColorTargetState, CommandEncoder, CommandEncoderDescriptor, FragmentState,
+    LoadOp, Operations, RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor,
+    StoreOp, TextureView, VertexState,
+};
 use bevy::render::renderer::{PendingCommandBuffers, RenderDevice};
 use bevy::render::{GpuResourceAppExt, Render, RenderApp, RenderSystems};
+use bevy::shader::{Shader, ShaderDefVal};
+use std::borrow::Cow;
 
 /// Camera origin and size in normalized coordinates of a full-target post-process texture.
 pub(super) fn viewport_uv(viewport: UVec4, target: bevy::render::render_resource::Extent3d) -> Vec4 {
     let width = target.width.max(1) as f32;
     let height = target.height.max(1) as f32;
     viewport.as_vec4() / Vec4::new(width, height, width, height)
+}
+
+pub(super) fn fullscreen_pipeline(
+    label: Cow<'static, str>,
+    layout: &BindGroupLayoutDescriptor,
+    vertex: &VertexState,
+    shader: &Handle<Shader>,
+    entry: &'static str,
+    shader_defs: Vec<ShaderDefVal>,
+    target: ColorTargetState,
+) -> RenderPipelineDescriptor {
+    RenderPipelineDescriptor {
+        label: Some(label),
+        layout: vec![layout.clone()],
+        vertex: vertex.clone(),
+        fragment: Some(FragmentState {
+            shader: shader.clone(),
+            shader_defs,
+            entry_point: Some(entry.into()),
+            targets: vec![Some(target)],
+            ..default()
+        }),
+        ..default()
+    }
+}
+
+pub(super) enum AttachmentLoad {
+    Clear,
+    Load,
+}
+
+/// Record a fullscreen triangle with one stored color attachment and no depth or resolve target.
+pub(super) fn draw_fullscreen(
+    encoder: &mut CommandEncoder,
+    label: &str,
+    destination: &TextureView,
+    load: AttachmentLoad,
+    pipeline: &RenderPipeline,
+    group: &BindGroup,
+    offsets: &[u32],
+) {
+    let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &[Some(RenderPassColorAttachment {
+            view: destination,
+            depth_slice: None,
+            resolve_target: None,
+            ops: Operations {
+                load: match load {
+                    AttachmentLoad::Clear => LoadOp::Clear(default()),
+                    AttachmentLoad::Load => LoadOp::Load,
+                },
+                store: StoreOp::Store,
+            },
+        })],
+        ..default()
+    });
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, group, offsets);
+    pass.draw(0..3, 0..1);
 }
 
 /// Per-frame shared command encoder for pre-render GPU compute dispatches and texture/buffer copies.
@@ -93,5 +159,68 @@ impl<K: PartialEq, const N: usize> CachedBindGroup<K, N> {
             *slot = None;
         }
         self.next = 0;
+    }
+}
+
+#[test]
+fn fullscreen_descriptors_preserve_color_and_msaa_state() {
+    use bevy::render::render_resource::{
+        BlendComponent, BlendFactor, BlendOperation, BlendState, ColorWrites, TextureFormat,
+    };
+    let additive = BlendState {
+        color: BlendComponent {
+            src_factor: BlendFactor::One,
+            dst_factor: BlendFactor::One,
+            operation: BlendOperation::Add,
+        },
+        alpha: BlendComponent {
+            src_factor: BlendFactor::Zero,
+            dst_factor: BlendFactor::One,
+            operation: BlendOperation::Add,
+        },
+    };
+    let hdr = TextureFormat::Rgba16Float;
+    let composite = ColorTargetState {
+        format: hdr,
+        blend: Some(additive),
+        write_mask: ColorWrites::COLOR,
+    };
+    let fade = ColorTargetState {
+        format: hdr,
+        blend: Some(BlendState::ALPHA_BLENDING),
+        write_mask: ColorWrites::ALL,
+    };
+    for (entry, flag, target) in [
+        ("gtao_trace", "GTAO_MSAA", hdr.into()),
+        ("sun_shafts_march", "SUN_SHAFTS_MSAA", TextureFormat::R16Float.into()),
+        ("sun_shafts_composite", "SUN_SHAFTS_MSAA", composite),
+        ("color_fade", "DAO_DOF_MSAA", fade),
+    ] {
+        for msaa in [false, true] {
+            let defs = vec![ShaderDefVal::Bool(flag.into(), msaa)];
+            let descriptor = fullscreen_pipeline(
+                "pass".into(),
+                &default(),
+                &default(),
+                &default(),
+                entry,
+                defs.clone(),
+                target.clone(),
+            );
+            let fragment = descriptor.fragment.unwrap();
+            assert_eq!(fragment.entry_point.as_deref(), Some(entry));
+            assert_eq!(fragment.shader_defs, defs);
+            assert_eq!(fragment.targets, [Some(target.clone())]);
+        }
+    }
+    for format in [hdr, TextureFormat::R16Float] {
+        assert_eq!(
+            ColorTargetState::from(format),
+            ColorTargetState {
+                format,
+                blend: None,
+                write_mask: ColorWrites::ALL
+            }
+        );
     }
 }

@@ -13,7 +13,7 @@
 use crate::render::enhancements::{GraphicsEnhancements, SunShaftsMode};
 use crate::render::frame::GameFrameEffects;
 use crate::render::material::sky::SKY_SCALE;
-use crate::render::pre_render::CachedBindGroup;
+use crate::render::pre_render::{AttachmentLoad, CachedBindGroup, draw_fullscreen, fullscreen_pipeline};
 use crate::render::render_path::AreaLook;
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::FullscreenShader;
@@ -25,10 +25,9 @@ use bevy::render::render_resource::binding_types::{
 use bevy::render::render_resource::{
     BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendComponent, BlendFactor, BlendOperation,
     BlendState, Buffer, BufferId, CachedRenderPipelineId, ColorTargetState, ColorWrites, Extent3d, FilterMode,
-    FragmentState, LoadOp, Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor,
-    RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages, ShaderType, StoreOp,
-    Texture, TextureAspect, TextureDescriptor, TextureDimension, TextureFormat, TextureId, TextureSampleType,
-    TextureUsages, TextureView, TextureViewDescriptor, TextureViewId, UniformBuffer,
+    PipelineCache, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages, ShaderType, Texture, TextureAspect,
+    TextureDescriptor, TextureDimension, TextureFormat, TextureId, TextureSampleType, TextureUsages, TextureView,
+    TextureViewDescriptor, TextureViewId, UniformBuffer,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget};
@@ -347,40 +346,28 @@ fn prepare_sun_shafts_pipelines(
         }
         let layouts = pipelines.layouts(multisampled);
         let shader_defs = vec![ShaderDefVal::Bool("SUN_SHAFTS_MSAA".into(), multisampled)];
-        let march = cache.queue_render_pipeline(RenderPipelineDescriptor {
-            label: Some("dao_sun_shafts_march".into()),
-            layout: vec![layouts.march.clone()],
-            vertex: pipelines.vertex.clone(),
-            fragment: Some(FragmentState {
-                shader: pipelines.shader.clone(),
-                shader_defs: shader_defs.clone(),
-                entry_point: Some("sun_shafts_march".into()),
-                targets: vec![Some(ColorTargetState {
-                    format: SHAFTS_FORMAT,
-                    blend: None,
-                    write_mask: ColorWrites::ALL,
-                })],
-                ..default()
-            }),
-            ..default()
-        });
-        let composite = cache.queue_render_pipeline(RenderPipelineDescriptor {
-            label: Some("dao_sun_shafts_composite".into()),
-            layout: vec![layouts.composite.clone()],
-            vertex: pipelines.vertex.clone(),
-            fragment: Some(FragmentState {
-                shader: pipelines.shader.clone(),
-                shader_defs,
-                entry_point: Some("sun_shafts_composite".into()),
-                targets: vec![Some(ColorTargetState {
-                    format,
-                    blend: Some(additive_rgb),
-                    write_mask: ColorWrites::COLOR,
-                })],
-                ..default()
-            }),
-            ..default()
-        });
+        let march = cache.queue_render_pipeline(fullscreen_pipeline(
+            "dao_sun_shafts_march".into(),
+            &layouts.march,
+            &pipelines.vertex,
+            &pipelines.shader,
+            "sun_shafts_march",
+            shader_defs.clone(),
+            SHAFTS_FORMAT.into(),
+        ));
+        let composite = cache.queue_render_pipeline(fullscreen_pipeline(
+            "dao_sun_shafts_composite".into(),
+            &layouts.composite,
+            &pipelines.vertex,
+            &pipelines.shader,
+            "sun_shafts_composite",
+            shader_defs,
+            ColorTargetState {
+                format,
+                blend: Some(additive_rgb),
+                write_mask: ColorWrites::COLOR,
+            },
+        ));
         pipelines
             .variants
             .insert(key, SunShaftsPipelineIds { march, composite });
@@ -542,43 +529,25 @@ pub(crate) fn sun_shafts_pass(
 
     let encoder = ctx.command_encoder();
 
-    {
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("dao_sun_shafts_march"),
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: &shaft_tex.view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: Operations {
-                    load: LoadOp::Clear(default()),
-                    store: StoreOp::Store,
-                },
-            })],
-            ..default()
-        });
-        pass.set_pipeline(march_pipe);
-        pass.set_bind_group(0, march_bg, &[]);
-        pass.draw(0..3, 0..1);
-    }
+    draw_fullscreen(
+        encoder,
+        "dao_sun_shafts_march",
+        &shaft_tex.view,
+        AttachmentLoad::Clear,
+        march_pipe,
+        march_bg,
+        &[],
+    );
 
-    {
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("dao_sun_shafts_composite"),
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: target.main_texture_view(),
-                depth_slice: None,
-                resolve_target: None,
-                ops: Operations {
-                    load: LoadOp::Load,
-                    store: StoreOp::Store,
-                },
-            })],
-            ..default()
-        });
-        pass.set_pipeline(composite_pipe);
-        pass.set_bind_group(0, composite_bg, &[]);
-        pass.draw(0..3, 0..1);
-    }
+    draw_fullscreen(
+        encoder,
+        "dao_sun_shafts_composite",
+        target.main_texture_view(),
+        AttachmentLoad::Load,
+        composite_pipe,
+        composite_bg,
+        &[],
+    );
 }
 
 #[cfg(test)]

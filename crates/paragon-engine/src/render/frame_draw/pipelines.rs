@@ -1,6 +1,7 @@
 //! Layouts and cached pipeline variants for the frame's raster and compute passes.
 
 use super::{Blend, Family, PassValues, SEMANTICS, dispatch};
+use crate::render::pre_render::fullscreen_pipeline;
 use bevy::core_pipeline::FullscreenShader;
 use bevy::prelude::*;
 use bevy::render::render_resource::binding_types::{
@@ -9,9 +10,9 @@ use bevy::render::render_resource::binding_types::{
 use bevy::render::render_resource::{
     BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendComponent, BlendFactor, BlendOperation, BlendState,
     CachedComputePipelineId, CachedRenderPipelineId, ColorTargetState, ColorWrites, ComputePipelineDescriptor,
-    DynamicUniformBuffer, Extent3d, FilterMode, FragmentState, PipelineCache, RenderPipelineDescriptor, Sampler,
-    SamplerBindingType, SamplerDescriptor, ShaderStages, StorageTextureAccess, TextureDescriptor, TextureDimension,
-    TextureFormat, TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor,
+    DynamicUniformBuffer, Extent3d, FilterMode, PipelineCache, Sampler, SamplerBindingType, SamplerDescriptor,
+    ShaderStages, StorageTextureAccess, TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType,
+    TextureUsages, TextureView, TextureViewDescriptor,
 };
 use bevy::render::renderer::RenderDevice;
 use bevy::render::view::{Msaa, ViewTarget};
@@ -220,22 +221,15 @@ fn blend_of(blend: Blend) -> Option<BlendState> {
 
 fn prepare_shoulder(pipelines: &mut FramePipelines, cache: &PipelineCache) {
     pipelines.shoulder.get_or_insert_with(|| {
-        cache.queue_render_pipeline(RenderPipelineDescriptor {
-            label: Some("dao_highlight_shoulder".into()),
-            layout: vec![pipelines.shoulder_layout.clone()],
-            vertex: pipelines.vertex.clone(),
-            fragment: Some(FragmentState {
-                shader: pipelines.frame_shader.clone(),
-                entry_point: Some("highlight_shoulder".into()),
-                targets: vec![Some(ColorTargetState {
-                    format: TextureFormat::Rgba16Float,
-                    blend: None,
-                    write_mask: ColorWrites::ALL,
-                })],
-                ..default()
-            }),
-            ..default()
-        })
+        cache.queue_render_pipeline(fullscreen_pipeline(
+            "dao_highlight_shoulder".into(),
+            &pipelines.shoulder_layout,
+            &pipelines.vertex,
+            &pipelines.frame_shader,
+            "highlight_shoulder",
+            vec![],
+            TextureFormat::Rgba16Float.into(),
+        ))
     });
 }
 
@@ -278,29 +272,23 @@ pub(super) fn prepare_pipelines(
             if pipelines.ids.contains_key(&key) {
                 continue;
             }
-            let layout = pipelines.layouts.get(semantic.family, multisampled_depth).clone();
             let shader = match semantic.family {
-                Family::Frame => pipelines.frame_shader.clone(),
-                Family::Dof => pipelines.dof_shader.clone(),
+                Family::Frame => &pipelines.frame_shader,
+                Family::Dof => &pipelines.dof_shader,
             };
-            let shader_defs = vec![ShaderDefVal::Bool("DAO_DOF_MSAA".into(), multisampled_depth)];
-            let descriptor = RenderPipelineDescriptor {
-                label: Some(format!("dao_frame_{}", semantic.entry).into()),
-                layout: vec![layout],
-                vertex: pipelines.vertex.clone(),
-                fragment: Some(FragmentState {
-                    shader,
-                    shader_defs,
-                    entry_point: Some(semantic.entry.into()),
-                    targets: vec![Some(ColorTargetState {
-                        format,
-                        blend: blend_of(semantic.blend),
-                        write_mask: ColorWrites::ALL,
-                    })],
-                    ..default()
-                }),
-                ..default()
-            };
+            let descriptor = fullscreen_pipeline(
+                format!("dao_frame_{}", semantic.entry).into(),
+                pipelines.layouts.get(semantic.family, multisampled_depth),
+                &pipelines.vertex,
+                shader,
+                semantic.entry,
+                vec![ShaderDefVal::Bool("DAO_DOF_MSAA".into(), multisampled_depth)],
+                ColorTargetState {
+                    format,
+                    blend: blend_of(semantic.blend),
+                    write_mask: ColorWrites::ALL,
+                },
+            );
             let id = cache.queue_render_pipeline(descriptor);
             pipelines.ids.insert(key, id);
         }

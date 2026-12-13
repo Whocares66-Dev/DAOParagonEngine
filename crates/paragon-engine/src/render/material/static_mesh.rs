@@ -13,6 +13,7 @@ use bevy::render::render_resource::{
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
 use bevy::shader::ShaderRef;
+use std::ops::Range;
 
 /// A point light given to an object (g_vLightParams).
 #[derive(Clone, Copy, Debug, Default)]
@@ -219,29 +220,93 @@ impl<const STRIDE: usize> StorageRows<STRIDE> {
         }
         self.dirty = false;
     }
-}
 
-#[derive(Resource)]
-pub struct SceneLights {
-    rows: StorageRows<{ SceneLight::BYTES }>,
-    dirty_range: Option<std::ops::Range<usize>>,
-    last_upload: Option<std::ops::Range<usize>>,
-    revision: u64,
-}
+    fn upload_changed(
+        &mut self,
+        updates: &mut RowUpdates,
+        buffers: &mut Assets<ShaderBuffer>,
+        handle: &Handle<ShaderBuffer>,
+    ) {
+        // Bevy clones tracked assets on extraction. Keep same-size recovery data current in place
+        // and write directly to the prepared GPU buffer during ExtractSchedule.
+        if let Some(existing) = buffers.get_mut_untracked(handle.id())
+            && existing.buffer_size() == self.bytes.len() as u64
+        {
+            let range = updates.dirty_range.take().unwrap_or(0..self.bytes.len());
+            if let Some(dst) = existing.cast_slice_mut::<u8>()
+                && dst.len() == self.bytes.len()
+            {
+                dst[range.clone()].copy_from_slice(&self.bytes[range.clone()]);
+            } else {
+                existing.clear();
+                existing.extend_from_slice(&self.bytes);
+            }
+            updates.last_upload = Some(range);
+            self.dirty = false;
+        } else {
+            self.upload(buffers, handle);
+            if self.dirty {
+                return;
+            }
+            updates.dirty_range = None;
+            updates.last_upload = None;
+        }
+        updates.revision = updates.revision.wrapping_add(1);
+    }
 
-impl Default for SceneLights {
-    fn default() -> Self {
-        Self {
-            rows: StorageRows::new(1),
-            dirty_range: Some(0..SceneLight::BYTES),
-            last_upload: None,
-            revision: 0,
+    fn upload_range(
+        &self,
+        updates: &RowUpdates,
+        id: BufferId,
+        size: u64,
+        last: Option<(BufferId, u64)>,
+    ) -> Option<Range<usize>> {
+        if last == Some((id, updates.revision)) || size != self.bytes.len() as u64 {
+            return None;
+        }
+        if let Some((last_id, revision)) = last
+            && last_id == id
+            && revision.wrapping_add(1) == updates.revision
+            && let Some(range) = &updates.last_upload
+        {
+            return Some(range.clone());
+        }
+        Some(0..self.len as usize * STRIDE)
+    }
+
+    fn write_changed(
+        &self,
+        updates: &RowUpdates,
+        gpu: &GpuShaderBuffer,
+        queue: &RenderQueue,
+        last: &mut Option<(BufferId, u64)>,
+    ) {
+        let id = gpu.buffer.id();
+        if let Some(range) = self.upload_range(updates, id, gpu.buffer.size(), *last) {
+            if !range.is_empty() {
+                queue.write_buffer(&gpu.buffer, range.start as u64, &self.bytes[range]);
+            }
+            *last = Some((id, updates.revision));
         }
     }
 }
 
-impl SceneLights {
-    fn mark_dirty(&mut self, range: std::ops::Range<usize>) {
+struct RowUpdates {
+    dirty_range: Option<Range<usize>>,
+    last_upload: Option<Range<usize>>,
+    revision: u64,
+}
+
+impl RowUpdates {
+    fn new(row_bytes: usize) -> Self {
+        Self {
+            dirty_range: Some(0..row_bytes),
+            last_upload: None,
+            revision: 0,
+        }
+    }
+
+    fn mark_dirty(&mut self, range: Range<usize>) {
         if range.is_empty() {
             return;
         }
@@ -250,12 +315,30 @@ impl SceneLights {
             None => range,
         });
     }
+}
 
+#[derive(Resource)]
+pub struct SceneLights {
+    rows: StorageRows<{ SceneLight::BYTES }>,
+    updates: RowUpdates,
+}
+
+impl Default for SceneLights {
+    fn default() -> Self {
+        Self {
+            rows: StorageRows::new(1),
+            updates: RowUpdates::new(SceneLight::BYTES),
+        }
+    }
+}
+
+impl SceneLights {
     /// Appends a scene's lamps in their source order and returns the first GPU index.
     pub fn append(&mut self, lights: impl ExactSizeIterator<Item = PointLight>) -> u32 {
         let start = self.rows.append(lights.map(|light| SceneLight::from(light).to_bytes()));
         if self.rows.len > start {
-            self.mark_dirty(start as usize * SceneLight::BYTES..self.rows.len as usize * SceneLight::BYTES);
+            self.updates
+                .mark_dirty(start as usize * SceneLight::BYTES..self.rows.len as usize * SceneLight::BYTES);
         }
         start
     }
@@ -268,41 +351,13 @@ impl SceneLights {
         if dst != bytes {
             dst.copy_from_slice(&bytes);
             self.rows.dirty = true;
-            self.mark_dirty(offset..offset + 16);
+            self.updates.mark_dirty(offset..offset + 16);
         }
     }
 
     pub fn reset(&mut self) {
         self.rows.reset(1);
-        self.dirty_range = Some(0..self.rows.bytes.len());
-    }
-
-    fn upload(&mut self, buffers: &mut Assets<ShaderBuffer>) {
-        // Bevy clones a tracked buffer asset when it extracts it. Keep the asset's recovery data current
-        // in place and send same-size updates straight to the prepared GPU buffer.
-        if let Some(existing) = buffers.get_mut_untracked(SCENE_LIGHTS.id())
-            && existing.buffer_size() == self.rows.bytes.len() as u64
-        {
-            let range = self.dirty_range.take().unwrap_or(0..self.rows.bytes.len());
-            if let Some(dst) = existing.cast_slice_mut::<u8>()
-                && dst.len() == self.rows.bytes.len()
-            {
-                dst[range.clone()].copy_from_slice(&self.rows.bytes[range.clone()]);
-            } else {
-                existing.clear();
-                existing.extend_from_slice(&self.rows.bytes);
-            }
-            self.last_upload = Some(range);
-            self.rows.dirty = false;
-            self.revision = self.revision.wrapping_add(1);
-        } else {
-            self.rows.upload(buffers, &SCENE_LIGHTS);
-            if !self.rows.dirty {
-                self.dirty_range = None;
-                self.last_upload = None;
-                self.revision = self.revision.wrapping_add(1);
-            }
-        }
+        self.updates.dirty_range = Some(0..self.rows.bytes.len());
     }
 }
 
@@ -316,9 +371,7 @@ pub struct StaticInstances {
     rebound_indices: HashMap<Vec<u32>, u32>,
     free_slots: Vec<u32>,
     live_entities: HashMap<Entity, u32>,
-    dirty_range: Option<std::ops::Range<usize>>,
-    last_upload: Option<std::ops::Range<usize>>,
-    revision: u64,
+    updates: RowUpdates,
 }
 
 impl Default for StaticInstances {
@@ -329,9 +382,7 @@ impl Default for StaticInstances {
             rebound_indices: default(),
             free_slots: Vec::new(),
             live_entities: HashMap::default(),
-            dirty_range: Some(0..StaticInstance::BYTES),
-            last_upload: None,
-            revision: 0,
+            updates: RowUpdates::new(StaticInstance::BYTES),
         };
         instances.add_indexed(StaticInstance::default(), std::iter::empty());
         instances
@@ -339,16 +390,6 @@ impl Default for StaticInstances {
 }
 
 impl StaticInstances {
-    fn mark_dirty(&mut self, range: std::ops::Range<usize>) {
-        if range.is_empty() {
-            return;
-        }
-        self.dirty_range = Some(match self.dirty_range.take() {
-            Some(existing) => existing.start.min(range.start)..existing.end.max(range.end),
-            None => range,
-        });
-    }
-
     /// Gives a mesh a draw row referencing existing scene lights, returning its mesh tag.
     pub fn add_indexed(
         &mut self,
@@ -369,7 +410,7 @@ impl StaticInstances {
             self.rows.append(std::iter::once(bytes))
         };
         let start = tag as usize * StaticInstance::BYTES;
-        self.mark_dirty(start..start + StaticInstance::BYTES);
+        self.updates.mark_dirty(start..start + StaticInstance::BYTES);
         tag
     }
 
@@ -421,7 +462,7 @@ impl StaticInstances {
         self.rows.bytes[start..start + 4].copy_from_slice(&offset.to_ne_bytes());
         self.rows.bytes[start + 4..range.end].copy_from_slice(&count.to_ne_bytes());
         self.rows.dirty = true;
-        self.mark_dirty(range);
+        self.updates.mark_dirty(range);
     }
 
     /// Give this draw the lamps and probe selected for its moving Object, preserving lightmap and per-instance tint.
@@ -444,7 +485,7 @@ impl StaticInstances {
         if bytes != &payload[16..StaticInstance::TINT_OFFSET] {
             bytes.copy_from_slice(&payload[16..StaticInstance::TINT_OFFSET]);
             self.rows.dirty = true;
-            self.mark_dirty(range);
+            self.updates.mark_dirty(range);
         }
     }
 
@@ -464,7 +505,7 @@ impl StaticInstances {
         if self.rows.bytes[range.clone()] != bytes {
             self.rows.bytes[range.clone()].copy_from_slice(&bytes);
             self.rows.dirty = true;
-            self.mark_dirty(range);
+            self.updates.mark_dirty(range);
         }
     }
 
@@ -481,7 +522,7 @@ impl StaticInstances {
         if self.rows.bytes[range.clone()] != bytes {
             self.rows.bytes[range.clone()].copy_from_slice(&bytes);
             self.rows.dirty = true;
-            self.mark_dirty(range);
+            self.updates.mark_dirty(range);
         }
     }
 
@@ -498,36 +539,8 @@ impl StaticInstances {
         self.rebound_indices.clear();
         self.free_slots.clear();
         self.live_entities.clear();
-        self.dirty_range = Some(0..self.rows.bytes.len());
+        self.updates.dirty_range = Some(0..self.rows.bytes.len());
         self.add_indexed(StaticInstance::default(), std::iter::empty());
-    }
-
-    fn upload_rows(&mut self, buffers: &mut Assets<ShaderBuffer>) {
-        // Keep same-size per-instance updates in place and push them straight to the prepared GPU buffer during
-        // ExtractSchedule so they land on the very same frame without asset-event churn.
-        if let Some(existing) = buffers.get_mut_untracked(STATIC_INSTANCES.id())
-            && existing.buffer_size() == self.rows.bytes.len() as u64
-        {
-            let range = self.dirty_range.take().unwrap_or(0..self.rows.bytes.len());
-            if let Some(dst) = existing.cast_slice_mut::<u8>()
-                && dst.len() == self.rows.bytes.len()
-            {
-                dst[range.clone()].copy_from_slice(&self.rows.bytes[range.clone()]);
-            } else {
-                existing.clear();
-                existing.extend_from_slice(&self.rows.bytes);
-            }
-            self.last_upload = Some(range);
-            self.rows.dirty = false;
-            self.revision = self.revision.wrapping_add(1);
-        } else {
-            self.rows.upload(buffers, &STATIC_INSTANCES);
-            if !self.rows.dirty {
-                self.dirty_range = None;
-                self.last_upload = None;
-                self.revision = self.revision.wrapping_add(1);
-            }
-        }
     }
 }
 
@@ -657,13 +670,15 @@ pub(super) fn upload_static_lighting(
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
     if instances.rows.dirty {
-        instances.upload_rows(&mut buffers);
+        let StaticInstances { rows, updates, .. } = &mut *instances;
+        rows.upload_changed(updates, &mut buffers, &STATIC_INSTANCES);
     }
     if instances.indices.dirty {
         instances.indices.upload(&mut buffers, &STATIC_LIGHT_INDICES);
     }
     if scene_lights.rows.dirty {
-        scene_lights.upload(&mut buffers);
+        let SceneLights { rows, updates } = &mut *scene_lights;
+        rows.upload_changed(updates, &mut buffers, &SCENE_LIGHTS);
     }
     if dynamic_lights.dirty {
         dynamic_lights.upload(&mut buffers);
@@ -681,53 +696,15 @@ pub(super) fn flush_static_lighting_after_lights(
     upload_static_lighting(instances, scene_lights, dynamic_lights, buffers);
 }
 
-fn static_instance_upload_range(
-    instances: &StaticInstances,
-    gpu_id: BufferId,
-    last: Option<(BufferId, u64)>,
-) -> std::ops::Range<usize> {
-    if let Some((last_id, last_revision)) = last
-        && last_id == gpu_id
-        && last_revision.wrapping_add(1) == instances.revision
-        && let Some(range) = instances.last_upload.as_ref()
-    {
-        return range.clone();
-    }
-    0..(instances.rows.len as usize * StaticInstance::BYTES)
-}
-
 pub(super) fn write_static_instances(
     instances: Extract<Res<StaticInstances>>,
     buffers: Res<RenderAssets<GpuShaderBuffer>>,
     queue: Res<RenderQueue>,
     mut last: Local<Option<(BufferId, u64)>>,
 ) {
-    let Some(gpu) = buffers.get(STATIC_INSTANCES.id()) else {
-        return;
-    };
-    let current = (gpu.buffer.id(), instances.revision);
-    if *last != Some(current) && gpu.buffer.size() == instances.rows.bytes.len() as u64 {
-        let range = static_instance_upload_range(&instances, gpu.buffer.id(), *last);
-        if !range.is_empty() {
-            queue.write_buffer(&gpu.buffer, range.start as u64, &instances.rows.bytes[range]);
-        }
-        *last = Some(current);
+    if let Some(gpu) = buffers.get(STATIC_INSTANCES.id()) {
+        instances.rows.write_changed(&instances.updates, gpu, &queue, &mut last);
     }
-}
-
-fn scene_light_upload_range(
-    lights: &SceneLights,
-    gpu_id: BufferId,
-    last: Option<(BufferId, u64)>,
-) -> std::ops::Range<usize> {
-    if let Some((last_id, last_revision)) = last
-        && last_id == gpu_id
-        && last_revision.wrapping_add(1) == lights.revision
-        && let Some(range) = lights.last_upload.as_ref()
-    {
-        return range.clone();
-    }
-    0..(lights.rows.len as usize * SceneLight::BYTES)
 }
 
 pub(super) fn write_scene_lights(
@@ -736,16 +713,8 @@ pub(super) fn write_scene_lights(
     queue: Res<RenderQueue>,
     mut last: Local<Option<(BufferId, u64)>>,
 ) {
-    let Some(gpu) = buffers.get(SCENE_LIGHTS.id()) else {
-        return;
-    };
-    let current = (gpu.buffer.id(), lights.revision);
-    if *last != Some(current) && gpu.buffer.size() == lights.rows.bytes.len() as u64 {
-        let range = scene_light_upload_range(&lights, gpu.buffer.id(), *last);
-        if !range.is_empty() {
-            queue.write_buffer(&gpu.buffer, range.start as u64, &lights.rows.bytes[range]);
-        }
-        *last = Some(current);
+    if let Some(gpu) = buffers.get(SCENE_LIGHTS.id()) {
+        lights.rows.write_changed(&lights.updates, gpu, &queue, &mut last);
     }
 }
 
@@ -926,6 +895,53 @@ mod static_instance_tests {
     }
 
     #[test]
+    fn only_the_next_revision_of_the_same_allocation_is_incremental() {
+        let mut rows = StorageRows::<4>::new(8);
+        let id = BufferId::new();
+        let mut updates = RowUpdates::new(4);
+        assert_eq!(rows.upload_range(&updates, id, 32, None), Some(0..0));
+        rows.append([[1; 4]; 3].into_iter());
+        updates.revision = 7;
+        updates.last_upload = Some(4..8);
+        assert_eq!(rows.upload_range(&updates, id, 32, Some((id, 6))), Some(4..8));
+        assert_eq!(rows.upload_range(&updates, id, 32, Some((id, 7))), None);
+        assert_eq!(rows.upload_range(&updates, id, 12, Some((id, 6))), None);
+        assert_eq!(rows.upload_range(&updates, id, 32, Some((id, 5))), Some(0..12));
+        assert_eq!(
+            rows.upload_range(&updates, BufferId::new(), 32, Some((id, 6))),
+            Some(0..12)
+        );
+        updates.revision = 0;
+        assert_eq!(rows.upload_range(&updates, id, 32, Some((id, u64::MAX))), Some(4..8));
+    }
+
+    #[test]
+    fn reset_marks_the_entire_allocation_without_restarting_revisions() {
+        let mut instances = StaticInstances::default();
+        let mut lights = SceneLights::default();
+        assert_eq!(instances.updates.dirty_range, Some(0..StaticInstance::BYTES));
+        assert_eq!(lights.updates.dirty_range, Some(0..SceneLight::BYTES));
+        let mut buffers = Assets::default();
+        lights.append([PointLight::default(); 3].into_iter());
+        lights
+            .rows
+            .upload_changed(&mut lights.updates, &mut buffers, &SCENE_LIGHTS);
+        instances
+            .rows
+            .upload_changed(&mut instances.updates, &mut buffers, &STATIC_INSTANCES);
+        lights.reset();
+        instances.reset();
+        assert_eq!(lights.rows.len, 0);
+        assert_eq!(lights.updates.dirty_range, Some(0..SceneLight::BYTES));
+        assert_eq!(instances.rows.len, 1);
+        assert_eq!(
+            instances.updates.dirty_range,
+            Some(0..MIN_INSTANCE_ROWS * StaticInstance::BYTES)
+        );
+        assert_eq!((lights.updates.revision, instances.updates.revision), (1, 1));
+    }
+
+    #[test]
     fn rust_and_wgsl_storage_layouts_match() {
         use std::mem::{offset_of, size_of};
 
@@ -1079,13 +1095,13 @@ mod static_instance_tests {
         assert_eq!(before(&app, STATIC_LIGHT_INDICES), indices_before);
         assert_eq!(before(&app, SCENE_LIGHTS), scene_before);
         let lights_res = app.world().resource::<SceneLights>();
-        assert_eq!(lights_res.last_upload, Some(bytes..bytes + 16));
-        let revision = lights_res.revision;
+        assert_eq!(lights_res.updates.last_upload, Some(bytes..bytes + 16));
+        let revision = lights_res.updates.revision;
         app.world_mut()
             .resource_mut::<SceneLights>()
             .set_color(first + 1, color);
         app.update();
-        assert_eq!(app.world().resource::<SceneLights>().revision, revision);
+        assert_eq!(app.world().resource::<SceneLights>().updates.revision, revision);
     }
 
     #[test]

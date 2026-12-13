@@ -306,108 +306,72 @@ impl FrameEffects {
         self.engine.application_time
     }
 
-    /// The source's value in an effect, now.
-    fn value_of(&self, effect: &Effect, source: &Source, out: &mut Vec<PlannedValue>) {
-        let literal = match source {
-            Source::Literal(v) => *v,
-            Source::Float(at) => effect.float_value(*at),
-            Source::Vector(at) => {
-                out.extend(effect.vector_value(*at).map(PlannedValue::Literal));
-                return;
-            }
-            Source::TargetSize(name, height) => {
-                out.push(if *height {
-                    PlannedValue::TargetHeight(name.clone())
-                } else {
-                    PlannedValue::TargetWidth(name.clone())
-                });
-                return;
-            }
-            Source::Runtime(Runtime::BackBufferWidth) => {
-                out.push(PlannedValue::Width);
-                return;
-            }
-            Source::Runtime(Runtime::BackBufferHeight) => {
-                out.push(PlannedValue::Height);
-                return;
-            }
-            Source::Runtime(Runtime::EffectTime) => effect.time(),
-            Source::Runtime(Runtime::FocalPlane) => self.engine.focal_plane,
-            Source::Runtime(Runtime::ApplicationTime) => self.engine.application_time as f32,
-            Source::Runtime(Runtime::FrameTime) => self.engine.frame_time,
-            Source::Runtime(Runtime::CameraNear) => self.engine.near,
-        };
-        out.push(PlannedValue::Literal(literal));
+    fn runtime_value(&self, effect: &Effect, runtime: Runtime) -> PlannedValue {
+        match runtime {
+            Runtime::BackBufferWidth => PlannedValue::Width,
+            Runtime::BackBufferHeight => PlannedValue::Height,
+            Runtime::EffectTime => PlannedValue::Literal(effect.time()),
+            Runtime::FocalPlane => PlannedValue::Literal(self.engine.focal_plane),
+            Runtime::ApplicationTime => PlannedValue::Literal(self.engine.application_time as f32),
+            Runtime::FrameTime => PlannedValue::Literal(self.engine.frame_time),
+            Runtime::CameraNear => PlannedValue::Literal(self.engine.near),
+        }
     }
 
-    /// Evaluates the last running draw step whose semantic matches `semantic_matches` into up to `N`
-    /// scalar literal values without allocating a [`FramePlan`]. Returns `None` if no matching step
-    /// runs or if any of the first `N` expanded values is not a scalar literal.
+    fn value_of(&self, effect: &Effect, source: &Source, out: &mut Vec<PlannedValue>) {
+        match source {
+            Source::Literal(v) => out.push(PlannedValue::Literal(*v)),
+            Source::Float(at) => out.push(PlannedValue::Literal(effect.float_value(*at))),
+            Source::Vector(at) => out.extend(effect.vector_value(*at).map(PlannedValue::Literal)),
+            Source::TargetSize(name, true) => out.push(PlannedValue::TargetHeight(name.clone())),
+            Source::TargetSize(name, false) => out.push(PlannedValue::TargetWidth(name.clone())),
+            Source::Runtime(runtime) => out.push(self.runtime_value(effect, *runtime)),
+        }
+    }
+
+    fn literal_prefix<const N: usize>(&self, effect: &Effect, sources: &[Source]) -> Option<[f32; N]> {
+        let mut values = [0.0; N];
+        let mut filled = 0;
+        for source in sources {
+            if filled == N {
+                break;
+            }
+            values[filled] = match source {
+                Source::Literal(v) => *v,
+                Source::Float(at) => effect.float_value(*at),
+                Source::Vector(at) => {
+                    let count = (N - filled).min(4);
+                    values[filled..filled + count].copy_from_slice(&effect.vector_value(*at)[..count]);
+                    filled += count;
+                    continue;
+                }
+                Source::TargetSize(..) => return None,
+                Source::Runtime(runtime) => {
+                    let PlannedValue::Literal(value) = self.runtime_value(effect, *runtime) else {
+                        return None;
+                    };
+                    value
+                }
+            };
+            filled += 1;
+        }
+        (filled == N).then_some(values)
+    }
+
+    /// The first `N` literals of the last matching running draw that supplies them, without allocating a plan.
+    /// A shorter draw or a deferred dimension in its prefix leaves an earlier match intact.
     pub fn active_semantic_literals<const N: usize>(
         &self,
         semantic_matches: impl Fn(usize) -> bool,
     ) -> Option<[f32; N]> {
         let mut found = None;
         for effect in self.running() {
-            let program = effect.program();
-            for step in &program.steps {
-                let Step::Draw(draw) = step else { continue };
-                if !semantic_matches(draw.semantic) {
-                    continue;
-                }
-                let mut out = [0.0f32; N];
-                let mut idx = 0usize;
-                let mut ok = true;
-                for source in &draw.values {
-                    if idx >= N {
-                        break;
-                    }
-                    match source {
-                        Source::Literal(v) => {
-                            out[idx] = *v;
-                            idx += 1;
-                        }
-                        Source::Float(at) => {
-                            out[idx] = effect.float_value(*at);
-                            idx += 1;
-                        }
-                        Source::Vector(at) => {
-                            for v in effect.vector_value(*at) {
-                                if idx < N {
-                                    out[idx] = v;
-                                    idx += 1;
-                                }
-                            }
-                        }
-                        Source::Runtime(Runtime::EffectTime) => {
-                            out[idx] = effect.time();
-                            idx += 1;
-                        }
-                        Source::Runtime(Runtime::FocalPlane) => {
-                            out[idx] = self.engine.focal_plane;
-                            idx += 1;
-                        }
-                        Source::Runtime(Runtime::ApplicationTime) => {
-                            out[idx] = self.engine.application_time as f32;
-                            idx += 1;
-                        }
-                        Source::Runtime(Runtime::FrameTime) => {
-                            out[idx] = self.engine.frame_time;
-                            idx += 1;
-                        }
-                        Source::Runtime(Runtime::CameraNear) => {
-                            out[idx] = self.engine.near;
-                            idx += 1;
-                        }
-                        Source::TargetSize(..)
-                        | Source::Runtime(Runtime::BackBufferWidth | Runtime::BackBufferHeight) => {
-                            ok = false;
-                            break;
-                        }
-                    }
-                }
-                if ok && idx == N {
-                    found = Some(out);
+            for step in &effect.program().steps {
+                if let Step::Draw(draw) = step
+                    && semantic_matches(draw.semantic)
+                    && let Some(values) = self.literal_prefix(effect, &draw.values)
+                {
+                    found = Some(values);
                 }
             }
         }
@@ -477,6 +441,35 @@ mod tests {
     impl EffectFiles for Files {
         fn load_effect_file(&mut self, name: &str, _: &mut frame_target::SharedTargets) -> Option<Arc<Program>> {
             let mut file = Program::clone(&program(name, &[]));
+            if name == "prefix" {
+                file.vectors.push(("rgba".into(), [2.0, 3.0, 4.0, 5.0]));
+                let draw = |semantic, values| {
+                    Step::Draw(effect_file::Draw {
+                        semantic,
+                        into: Surface::BackBuffer,
+                        inputs: [Texture::None, Texture::None],
+                        values,
+                    })
+                };
+                file.steps = vec![
+                    draw(0, vec![Source::Vector(0)]),
+                    draw(0, vec![Source::Literal(1.0), Source::Vector(0)]),
+                    draw(
+                        1,
+                        [false, true]
+                            .map(|height| Source::TargetSize("half".into(), height))
+                            .to_vec(),
+                    ),
+                    draw(
+                        2,
+                        [Runtime::BackBufferWidth, Runtime::BackBufferHeight]
+                            .map(Source::Runtime)
+                            .to_vec(),
+                    ),
+                    draw(3, vec![Source::Literal(9.0)]),
+                ];
+                return Some(Arc::new(file));
+            }
             if name == "draw" {
                 file.steps = vec![Step::Draw(effect_file::Draw {
                     semantic: 0,
@@ -548,5 +541,46 @@ mod tests {
         assert_eq!(values(&e), [literal(0.75), literal(300.0), literal(0.5)]);
         assert_eq!(e.active_semantic_literals::<3>(|s| s == 0), Some([0.75, 300.0, 0.5]));
         assert_eq!(e.active_semantic_literals::<3>(|s| s == 1), None);
+    }
+
+    #[test]
+    fn literal_prefix_keeps_the_last_complete_match_and_defers_dimensions() {
+        use PlannedValue::{Height, TargetHeight, TargetWidth, Width};
+        let mut e = FrameEffects::default();
+        e.load_named_by_material("prefix", &mut Files);
+        assert_eq!(e.active_semantic_literals::<0>(|s| s == 1), Some([]));
+        assert_eq!(e.active_semantic_literals::<0>(|s| s == 4), None);
+        assert_eq!(e.active_semantic_literals::<3>(|_| true), Some([1.0, 2.0, 3.0]));
+        assert_eq!(e.active_semantic_literals::<1>(|_| true), Some([9.0]));
+        assert_eq!(e.active_semantic_literals::<1>(|s| s == 1 || s == 2), None);
+        assert_eq!(e.active_semantic_literals::<2>(|s| s == 3), None);
+        let effect = e.running().next().unwrap();
+        let inputs = [Source::Vector(0), Source::Float(usize::MAX)];
+        assert_eq!(e.literal_prefix::<2>(effect, &inputs), Some([2.0, 3.0]));
+        let plan = e.plan();
+        let [PlannedStep::Draw(target), PlannedStep::Draw(back)] = &plan.steps[2..4] else {
+            panic!("expected dimension draws");
+        };
+        assert_eq!(target.values, [TargetWidth("half".into()), TargetHeight("half".into())]);
+        assert_eq!(back.values, [Width, Height]);
+    }
+
+    #[test]
+    fn application_time_is_narrowed_only_after_accumulation() {
+        let mut e = FrameEffects::default();
+        e.load_named_by_material("draw", &mut Files);
+        for dt in [16_777_216.0, 1.0, 1.0, 1.0] {
+            e.begin_frame(dt, false);
+        }
+        assert_eq!(e.application_time(), 16_777_219.0);
+        let expected = 16_777_220.0_f32;
+        let PlannedStep::Draw(draw) = &e.plan().steps[0] else {
+            panic!()
+        };
+        assert_eq!(draw.values[2], PlannedValue::Literal(expected));
+        assert_eq!(
+            e.active_semantic_literals::<3>(|_| true).unwrap()[2].to_bits(),
+            expected.to_bits()
+        );
     }
 }

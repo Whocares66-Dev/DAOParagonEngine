@@ -15,7 +15,7 @@
 use crate::render::enhancements::{AoMode, GraphicsEnhancements};
 use crate::render::frame::GameFrameEffects;
 use crate::render::material::scene_fog::{FogScene, SceneFogRow, SceneFogs};
-use crate::render::pre_render::CachedBindGroup;
+use crate::render::pre_render::{AttachmentLoad, CachedBindGroup, draw_fullscreen, fullscreen_pipeline};
 use crate::render::render_path::AreaLook;
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::FullscreenShader;
@@ -26,11 +26,9 @@ use bevy::render::render_resource::binding_types::{
 };
 use bevy::render::render_resource::{
     BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer, BufferId, CachedRenderPipelineId,
-    ColorTargetState, ColorWrites, Extent3d, FilterMode, FragmentState, LoadOp, Operations, PipelineCache,
-    RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor, Sampler, SamplerBindingType,
-    SamplerDescriptor, ShaderStages, ShaderType, StoreOp, Texture, TextureAspect, TextureDescriptor, TextureDimension,
-    TextureFormat, TextureId, TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, TextureViewId,
-    UniformBuffer,
+    Extent3d, FilterMode, PipelineCache, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages, ShaderType,
+    Texture, TextureAspect, TextureDescriptor, TextureDimension, TextureFormat, TextureId, TextureSampleType,
+    TextureUsages, TextureView, TextureViewDescriptor, TextureViewId, UniformBuffer,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget};
@@ -450,34 +448,23 @@ fn prepare_gtao_pipelines(
         }
         let layouts = pipelines.layouts(multisampled);
         let shader_defs = vec![ShaderDefVal::Bool("GTAO_MSAA".into(), multisampled)];
-        let queue_pass = |label: &'static str,
-                          layout: BindGroupLayoutDescriptor,
-                          entry: &'static str,
-                          target_format: TextureFormat| {
-            cache.queue_render_pipeline(RenderPipelineDescriptor {
-                label: Some(label.into()),
-                layout: vec![layout],
-                vertex: pipelines.vertex.clone(),
-                fragment: Some(FragmentState {
-                    shader: pipelines.shader.clone(),
-                    shader_defs: shader_defs.clone(),
-                    entry_point: Some(entry.into()),
-                    targets: vec![Some(ColorTargetState {
-                        format: target_format,
-                        blend: None,
-                        write_mask: ColorWrites::ALL,
-                    })],
-                    ..default()
-                }),
-                ..default()
-            })
+        let queue_pass = |label: &'static str, layout: &BindGroupLayoutDescriptor, entry, target: TextureFormat| {
+            cache.queue_render_pipeline(fullscreen_pipeline(
+                label.into(),
+                layout,
+                &pipelines.vertex,
+                &pipelines.shader,
+                entry,
+                shader_defs.clone(),
+                target.into(),
+            ))
         };
         let ids = GtaoPipelineIds {
-            trace: queue_pass("dao_gtao_trace", layouts.trace.clone(), "gtao_trace", GTAO_FORMAT),
-            blur_h: queue_pass("dao_gtao_blur_h", layouts.blur_h.clone(), "gtao_blur_h", GTAO_FORMAT),
+            trace: queue_pass("dao_gtao_trace", &layouts.trace, "gtao_trace", GTAO_FORMAT),
+            blur_h: queue_pass("dao_gtao_blur_h", &layouts.blur_h, "gtao_blur_h", GTAO_FORMAT),
             composite: queue_pass(
                 "dao_gtao_composite",
-                layouts.composite.clone(),
+                &layouts.composite,
                 "gtao_blur_v_composite",
                 format,
             ),
@@ -661,62 +648,35 @@ pub(crate) fn gtao_pass(
 
     let encoder = ctx.command_encoder();
 
-    {
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("dao_gtao_trace"),
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: &ao_a.view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: Operations {
-                    load: LoadOp::Clear(default()),
-                    store: StoreOp::Store,
-                },
-            })],
-            ..default()
-        });
-        pass.set_pipeline(trace_pipe);
-        pass.set_bind_group(0, trace_bg, &[]);
-        pass.draw(0..3, 0..1);
-    }
+    draw_fullscreen(
+        encoder,
+        "dao_gtao_trace",
+        &ao_a.view,
+        AttachmentLoad::Clear,
+        trace_pipe,
+        trace_bg,
+        &[],
+    );
 
-    {
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("dao_gtao_blur_h"),
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: &ao_b.view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: Operations {
-                    load: LoadOp::Clear(default()),
-                    store: StoreOp::Store,
-                },
-            })],
-            ..default()
-        });
-        pass.set_pipeline(blur_h_pipe);
-        pass.set_bind_group(0, blur_h_bg, &[]);
-        pass.draw(0..3, 0..1);
-    }
+    draw_fullscreen(
+        encoder,
+        "dao_gtao_blur_h",
+        &ao_b.view,
+        AttachmentLoad::Clear,
+        blur_h_pipe,
+        blur_h_bg,
+        &[],
+    );
 
-    {
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("dao_gtao_composite"),
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: post.destination,
-                depth_slice: None,
-                resolve_target: None,
-                ops: Operations {
-                    load: LoadOp::Clear(default()),
-                    store: StoreOp::Store,
-                },
-            })],
-            ..default()
-        });
-        pass.set_pipeline(composite_pipe);
-        pass.set_bind_group(0, composite_bg, &[]);
-        pass.draw(0..3, 0..1);
-    }
+    draw_fullscreen(
+        encoder,
+        "dao_gtao_composite",
+        post.destination,
+        AttachmentLoad::Clear,
+        composite_pipe,
+        composite_bg,
+        &[],
+    );
 }
 
 #[cfg(test)]
