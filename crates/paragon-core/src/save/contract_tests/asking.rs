@@ -6,9 +6,8 @@ use crate::gui::mode_effects::{LoadKind, LoadRequest, accepts_load_request};
 use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
 use crate::gui::views::{HeroEntry, PartyHero, SaveEntry, SaveView};
 use crate::save::ask::{
-    LoadGameAsk, LoadGameMessage, MANUAL_SAVE_CLICK, MANUAL_SAVE_SLOT_MAX, MODULE_PRESAVE, QUICK_SAVE_CLICK,
-    SINGLE_SAVE_SLOT, ask_for_save, find_resume_path, load_game_message, module_presave_event, raise_module_presave,
-    resume_game, saving_enabled,
+    LoadGameAsk, LoadGameMessage, MANUAL_SAVE_CLICK, MODULE_PRESAVE, QUICK_SAVE_CLICK, SINGLE_SAVE_SLOT, ask_for_save,
+    find_resume_path, load_game_message, module_presave_event, raise_module_presave, resume_game, saving_enabled,
 };
 use crate::scripting::machine::Script;
 use std::sync::Arc;
@@ -42,7 +41,6 @@ struct Save {
 fn a_save_is_begun_at_its_slot_or_refused_with_its_click_first() {
     use GameMode::{Combat, Cutscene, Dead, Dialog, Movie};
     use Setting::*;
-    const MAX: i32 = MANUAL_SAVE_SLOT_MAX as i32;
     const M: &[i32] = &[MANUAL_SAVE_CLICK];
     const Q: &[i32] = &[QUICK_SAVE_CLICK];
     const S: Option<i32> = Some(SINGLE_SAVE_SLOT);
@@ -51,8 +49,8 @@ fn a_save_is_begun_at_its_slot_or_refused_with_its_click_first() {
         Save { case: "a manual save takes the message's slot", setting: Explore, kind: 0, slot: 7, proxy: 3, begun: Some(7), clicks: M },
         Save { case: "a manual save of slot 0 is taken", setting: Explore, kind: 0, slot: 0, proxy: 3, begun: Some(0), clicks: M },
         Save { case: "a manual save of no slot takes the proxy's next", setting: Explore, kind: 0, slot: -1, proxy: 3, begun: Some(3), clicks: M },
-        Save { case: "a manual save goes up to slot 500", setting: Explore, kind: 0, slot: MAX, proxy: 1, begun: Some(MAX), clicks: M },
-        Save { case: "a manual save past slot 500 is refused, heard", setting: Explore, kind: 0, slot: MAX + 1, proxy: 1, begun: None, clicks: M },
+        Save { case: "a manual save past vanilla 500 is accepted", setting: Explore, kind: 0, slot: 501, proxy: 1, begun: Some(501), clicks: M },
+        Save { case: "a manual save at a high slot is accepted", setting: Explore, kind: 0, slot: 10_000, proxy: 1, begun: Some(10_000), clicks: M },
         Save { case: "a manual save with no free slot is refused, heard", setting: Explore, kind: 0, slot: -1, proxy: -1, begun: None, clicks: M },
         Save { case: "an autosave takes the proxy's autosave slot", setting: Explore, kind: 1, slot: -1, proxy: 2, begun: Some(2), clicks: &[] },
         Save { case: "an autosave's slot 4 is the last", setting: Explore, kind: 1, slot: -1, proxy: 4, begun: Some(4), clicks: &[] },
@@ -300,12 +298,11 @@ struct Load {
 #[test]
 fn a_load_is_asked_inside_its_kinds_slots() {
     use LoadGameAsk::{Nothing, Resume, Slot};
-    const MAX: i32 = MANUAL_SAVE_SLOT_MAX as i32;
     #[rustfmt::skip]
     let cases = [
         Load { case: "a manual load of slot 0", slot: 0, kind: 0, asked: Slot { slot: 0, kind: SaveKind::Manual } },
-        Load { case: "a manual load of slot 500", slot: MAX, kind: 0, asked: Slot { slot: MAX, kind: SaveKind::Manual } },
-        Load { case: "a manual load past 500", slot: MAX + 1, kind: 0, asked: Nothing },
+        Load { case: "a manual load past vanilla 500", slot: 501, kind: 0, asked: Slot { slot: 501, kind: SaveKind::Manual } },
+        Load { case: "a manual load at a high slot", slot: 10_000, kind: 0, asked: Slot { slot: 10_000, kind: SaveKind::Manual } },
         Load { case: "a manual load of no slot", slot: -1, kind: 0, asked: Nothing },
         Load { case: "an autoload of slot 4", slot: 4, kind: 1, asked: Slot { slot: 4, kind: SaveKind::Auto } },
         Load { case: "an autoload of slot 5", slot: 5, kind: 1, asked: Nothing },

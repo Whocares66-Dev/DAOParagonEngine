@@ -279,17 +279,15 @@ fn gather_saves_0x006d0a50_a_manual_save_takes_the_lowest_free_slot() {
     }
 }
 
-/// 0x006D0A50: the search stops before [`MANUAL_SLOT_END`] (0x006D0AB3): slot 500 is the last it gives, and with
-/// all 500 taken the caller's 0 stays (0x006D120F).
+/// Paragon lifts vanilla's 500-slot manual save cap: slots 501+ are allocated continuously and still skip occupied
+/// high-numbered folders.
 #[test]
-fn gather_saves_0x006d0a50_searches_manual_slots_1_to_500() {
-    let last = MANUAL_SLOT_END - 1;
-    let below: Vec<String> = (1..last).map(|n| format!("Slot_{n}")).collect();
-    assert_eq!(next_slot(below.clone()), format!("Slot_{last}"));
-    let mut all = below;
-    all.push(format!("Slot_{last}"));
-    all.push(format!("Slot_{}", MANUAL_SLOT_END + 1));
-    assert_eq!(next_slot(all), "Slot_0");
+fn next_slot_allocates_past_vanilla_500_cap() {
+    let mut occupied: Vec<String> = (1..=500).map(|n| format!("Slot_{n}")).collect();
+    assert_eq!(next_slot(occupied.clone()), "Slot_501");
+    occupied.push("Slot_501".into());
+    occupied.push("Slot_503".into());
+    assert_eq!(next_slot(occupied), "Slot_502");
 }
 
 /// `SaveGame::CreateCharacterFolder` 0x00645FC0: an unnamed folder takes the unused name `MakeNewHeroFolderName`

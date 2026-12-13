@@ -44,9 +44,6 @@ pub const MANUAL_SAVE_CLICK: i32 = 0x46;
 pub const QUICK_SAVE_CLICK: i32 = 0x47;
 /// The `sound_gui` row of a load's click (`PlayGUISound(0x45, "Click")` in `HandleMessage_LoadGameMessage` 0x006D1E60).
 pub const LOAD_CLICK: i32 = 0x45;
-/// The last slot a manual save may go to (`CMP EBP, 0x1F4; JA` at 0x006D1D02, compared unsigned): 0 is taken, a
-/// negative slot is not. A manual load's slots are 0 to it as well (0x006D1E60).
-pub const MANUAL_SAVE_SLOT_MAX: u32 = 0x1F4;
 /// The one slot of the quick save and of the post-campaign save: the proxy's next slot of the kind must be it
 /// (`LEA EDX, [EBP - 1]` at 0x006D1D9D, and 0x006D1DBB).
 pub const SINGLE_SAVE_SLOT: i32 = 1;
@@ -104,16 +101,17 @@ impl SaveKind {
         }
     }
 
-    /// The slot a save of the kind goes to: a manual save the message's slot, or the proxy's next one (`proxy_slot`,
-    /// its +0x6C, [`crate::gui::views::SaveView::open_slot`]) for a negative one (`JGE` at 0x006D1CF6), up to
-    /// [`MANUAL_SAVE_SLOT_MAX`] compared unsigned; an autosave the proxy's next autosave slot (+0x7C), 1 to
-    /// [`crate::gui::panels::saves::AUTOSAVE_SLOTS`] (0x006D1D38, 0x006D1D41); a quick and a post-campaign save the one
-    /// slot, where the proxy's next of the kind (+0x8C, +0x9C) is it. None where the slot is not one of the kind's.
+    /// The slot a save of the kind goes to: a manual save takes the message's slot, or the proxy's next one
+    /// (`proxy_slot`, its +0x6C, [`crate::gui::views::SaveView::open_slot`]) for a negative one (`JGE` at 0x006D1CF6),
+    /// accepting any slot in [`Self::load_slots`] (no artificial 500-slot cap); an autosave takes the proxy's next
+    /// autosave slot (+0x7C), 1 to [`crate::gui::panels::saves::AUTOSAVE_SLOTS`] (0x006D1D38, 0x006D1D41); a quick and
+    /// a post-campaign save take the single slot where the proxy's next of the kind (+0x8C, +0x9C) is it. None where
+    /// the slot is not valid for the kind.
     pub fn slot(self, asked: i32, proxy_slot: i32) -> Option<i32> {
         match self {
             Self::Manual => {
                 let slot = if asked < 0 { proxy_slot } else { asked };
-                (slot as u32 <= MANUAL_SAVE_SLOT_MAX).then_some(slot)
+                self.load_slots().contains(&slot).then_some(slot)
             }
             Self::Auto => (1..=crate::gui::panels::saves::AUTOSAVE_SLOTS as i32)
                 .contains(&proxy_slot)
@@ -122,11 +120,11 @@ impl SaveKind {
         }
     }
 
-    /// The slots a load of the kind may name (0x006D1E60): manual 0 to 500, auto 0 to 4, quick and post-campaign 0
-    /// and 1.
+    /// The slots a load of the kind may name: manual any non-negative `i32` (no artificial 500-slot cap), auto 0 to 4,
+    /// quick and post-campaign 0 and 1.
     fn load_slots(self) -> std::ops::RangeInclusive<i32> {
         match self {
-            Self::Manual => 0..=MANUAL_SAVE_SLOT_MAX as i32,
+            Self::Manual => 0..=i32::MAX,
             Self::Auto => 0..=crate::gui::panels::saves::AUTOSAVE_SLOTS as i32,
             Self::Quick | Self::PostCampaign => 0..=SINGLE_SAVE_SLOT,
         }

@@ -21,8 +21,8 @@ pub use modules::{
     save_quickbars_module_lists,
 };
 pub use slots::{
-    AUTOSAVE_SLOTS, FOLDER_KINDS, MANUAL_SLOT_END, autosave_name, autosave_slot_of, free_manual_slot, next_slot,
-    original_folder, post_campaign_name, quicksave_name, slot_folder_of, slot_prefix, stem,
+    AUTOSAVE_SLOTS, FOLDER_KINDS, autosave_name, autosave_slot_of, free_manual_slot, next_slot, original_folder,
+    post_campaign_name, quicksave_name, slot_folder_of, slot_prefix, stem,
 };
 
 #[cfg(test)]

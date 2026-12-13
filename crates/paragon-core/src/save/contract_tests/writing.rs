@@ -213,12 +213,12 @@ fn an_autosave_goes_to_the_lowest_unused_slot_else_over_the_oldest() {
     }
 }
 
-/// When a manual save names no slot, the save screen shall choose the lowest unused of 1 to 500, none where every one
-/// is taken. [GatherSaves 0x006D0A50; MANUAL_SAVE_SLOT_MAX 0x1F4]
+/// When a manual save names no slot, the save screen chooses the lowest unused positive slot with no 500-slot cap.
 #[test]
 fn a_manual_save_of_no_slot_goes_to_the_lowest_unused() {
     assert_eq!(free_manual_slot([1, 2, 4]), 3);
-    assert_eq!(free_manual_slot((1..=500).collect::<Vec<_>>()), 0, "every one taken");
+    assert_eq!(free_manual_slot(1..=500), 501, "no artificial 500-slot cap");
+    assert_eq!(free_manual_slot((1..=500).chain([501, 503])), 502);
 }
 
 /// A case of a kind's folder: its prefix, whether a picture is taken.

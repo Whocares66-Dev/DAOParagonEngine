@@ -124,17 +124,15 @@ fn refresh_saves_0x006d1160_open_slot_is_the_free_manual_slot_in_every_mode() {
     }
 }
 
-/// 0x006D120F: the 0 stored before kind 0's gather stays where every slot short of `MANUAL_SLOT_END` (0x1F5,
-/// 0x006D0AB3) is taken, and OpenSlot takes it; with slot 500 alone free, that.
+/// `OpenSlot` continues cleanly past vanilla's 500-slot cap when slots 1..=500 are occupied.
 #[test]
-fn refresh_saves_0x006d1160_open_slot_is_0_with_every_manual_slot_taken() {
-    let end = crate::gui::panels::saves::MANUAL_SLOT_END as i32;
+fn refresh_saves_open_slot_continues_past_500() {
     let mut v = refreshing(crate::gui::panels::saves::MODE_SAVE, "Surana");
-    v.refresh_saves(|_, _| (1..end - 1).map(|n| listed_save(n, 0)).collect(), new_save);
-    assert_eq!(v.open_slot, end - 1);
+    v.refresh_saves(|_, _| (1..=500).map(|n| listed_save(n, 0)).collect(), new_save);
+    assert_eq!(v.open_slot, 501);
     let mut v = refreshing(crate::gui::panels::saves::MODE_SAVE, "Surana");
-    v.refresh_saves(|_, _| (1..end).map(|n| listed_save(n, 0)).collect(), new_save);
-    assert_eq!(v.open_slot, 0);
+    v.refresh_saves(|_, _| (1..=502).map(|n| listed_save(n, 0)).collect(), new_save);
+    assert_eq!(v.open_slot, 503);
 }
 
 /// 0x006D123A: the save mode gathers the manual saves alone (kind 0), any other mode the kinds 1 to 3 too.

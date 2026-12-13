@@ -64,11 +64,6 @@ pub fn slot_folder_of(file: &str) -> Option<String> {
     Some(format!("{}{n}", slot_prefix(kind)))
 }
 
-/// The end, past the last, of the manual slots `SaveLoadProxy::GatherSaves` (0x006D0A50) looks for a free one in (501,
-/// stored at 0x006D0AB3 for kind 0): the search starts at 1 and stops before it (`CMP ESI, [ESP + 0x18]; JL` at
-/// 0x006D0FC5), so slots 1 to 500.
-pub const MANUAL_SLOT_END: u32 = 0x1F5;
-
 /// Whether a directory name carries a legacy save-transaction staging suffix (`.new` or `.old`)
 /// that must never be listed as a save slot or counted as an occupied slot.
 pub fn is_staging_suffix(name: &str) -> bool {
@@ -78,13 +73,11 @@ pub fn is_staging_suffix(name: &str) -> bool {
 
 /// The next free manual slot of a character's saves folder, `names` its folders' (`SaveLoadProxy::GatherSaves`
 /// 0x006D0A50 for kind 0, into the proxy's +0x6C, which a new save's slot -1 takes, `HandleMessage_SaveGameMessage`
-/// 0x006D1C60): `Slot_<n>` for the lowest n from 1 that no `Slot_<n>` folder has (the set's `count` at 0x006D0FB9),
-/// short of [`MANUAL_SLOT_END`]; with every one taken, `Slot_0`, the 0 the caller sets before the call (0x006D120F),
-/// which the handler takes as a slot (`CMP EBP, 0x1F4; JA` at 0x006D1D02 is unsigned). A folder's n is what follows the
-/// prefix as `wcstol` base 0 reads it (`ForScript_StringToInt` at 0x006D0D53): `Slot_3 - Copy` holds 3, `Slot_010` 8,
-/// and a name with no number 0, which is in the set from the start (0x006D0B13). The prefix is matched without regard
-/// to case (matching [`original_folder`]), so `slot_1` reserves slot 1 on case-insensitive and case-sensitive volumes
-/// alike, and staging suffixes (`.new`, `.old`) are ignored.
+/// 0x006D1C60): `Slot_<n>` for the lowest `n >= 1` that no `Slot_<n>` folder has, with no artificial 500-slot cap
+/// (unlike vanilla's `0x1F5` limit). A folder's n is what follows the prefix as `wcstol` base 0 reads it
+/// (`ForScript_StringToInt` at 0x006D0D53): `Slot_3 - Copy` holds 3, `Slot_010` 8, and a name with no number 0.
+/// The prefix is matched without regard to case (matching [`original_folder`]), so `slot_1` reserves slot 1 on
+/// case-insensitive and case-sensitive volumes alike, and staging suffixes (`.new`, `.old`) are ignored.
 ///
 /// Left: the exe counts a folder only where the first `*.das` in it is a file that is not empty (0x006D0D1B,
 /// 0x006D0D25). Every folder here counts: the engine leaves no slot folder without its `.das`, and the app's
@@ -97,18 +90,13 @@ pub fn next_slot(names: impl IntoIterator<Item = String>) -> String {
     format!("{}{free}", slot_prefix(0))
 }
 
-/// The free manual slot `SaveLoadProxy::GatherSaves` (0x006D0A50) answers for kind 0, `taken` the slots of the manual
-/// saves it listed (each put in the set as its save is listed, 0x006D0D67): the lowest from 1 that none has (the set's
-/// `count` at 0x006D0FB9), short of [`MANUAL_SLOT_END`]; with every one taken the 0 `RefreshSaves` sets before the call
-/// (0x006D120F) is left, and kind 0 has no oldest save to fall back on (the kinds 1 to 3 alone do, 0x006D0FD9).
+/// The lowest unused positive manual slot (`>= 1`) not present in `taken`.
+///
+/// Intentionally lifts vanilla's 500-slot cap (`SaveLoadProxy::GatherSaves` 0x006D0AB3) so characters can hold an
+/// unbounded number of manual saves (`1..=i32::MAX`).
 pub fn free_manual_slot(taken: impl IntoIterator<Item = i32>) -> i32 {
-    let mut occupied = [false; MANUAL_SLOT_END as usize];
-    for slot in taken {
-        if let Some(entry) = occupied.get_mut(slot as usize) {
-            *entry = true;
-        }
-    }
-    (1..MANUAL_SLOT_END).find(|&n| !occupied[n as usize]).unwrap_or(0) as i32
+    let occupied: std::collections::HashSet<i32> = taken.into_iter().filter(|&slot| slot > 0).collect();
+    (1..=i32::MAX).find(|n| !occupied.contains(n)).unwrap_or(0)
 }
 
 /// `SaveGame::SlotPrefix` (0x00642C70): the start of a save kind's slot folder name, as `SaveGame::SlotFolder`
