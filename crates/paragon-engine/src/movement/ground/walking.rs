@@ -38,6 +38,21 @@ thread_local! {
 }
 
 impl Ground {
+    /// An interior floor missed from below by the short ground ray. Only recover
+    /// a buried spawn when both the walk and static geometry masks agree and
+    /// there is no lower support. A bridge above a valid position must stay above it.
+    pub(crate) fn buried_spawn_floor(&self, at: [f32; 3]) -> Option<f32> {
+        let hit = self.ground_height(at)?;
+        let [x, y, z] = at;
+        let floor = hit.point[2];
+        if floor <= z + LIFT || hit.bits0 & WALKABLE == 0 || hit.bits0 & 0x20 == 0 {
+            return None;
+        }
+        self.first_hit([x, y, z + LIFT], [x, y, z - REACH], SIGHT_MASK)
+            .is_none()
+            .then_some(floor)
+    }
+
     /// The ground under a point: GroundHeight, the input z where nothing is met.
     pub fn height(&self, at: [f32; 3]) -> f32 {
         self.ground_height(at).map_or(at[2], |h| h.point[2])

@@ -326,10 +326,45 @@ fn load_area(
         .run_system_cached_with(take_arrival_grid, pending_load)
         .expect("take the area's grid");
     install_level_grid(world, &mut grid, install, Some(area_object));
+    recover_buried_enemies(world, area_object, &InstallData::new(install, None));
     world
         .ecs_mut()
         .run_system_cached_with(register_area_effects, (area.tag.as_str(), install.as_ref()))
         .expect("register area effects");
+}
+
+/// Loading normally preserves the placed z until the first controller step.
+/// An idle guard under the entire level (the Wyrmling Lair archer, for
+/// example) cannot see a target to take that step. Check once when the
+/// shown area's collision and walk grid are both available, including on reload.
+fn recover_buried_enemies(world: &mut RulesWorld, area: u32, data: &InstallData<'_>) {
+    use paragon_core::world::placement;
+
+    let Some(ground) = crate::movement::ground::Ground::walk_of(world.ecs()) else {
+        return;
+    };
+    let Some(grid) = world.walk_grid(area) else { return };
+    let mut buried = Vec::new();
+    for (id, _) in world.ecs().resource::<Objects>().iter() {
+        let Some(place) = world.place(id).filter(|p| p.area == area && !p.placement.manual) else {
+            continue;
+        };
+        let mut at = place.position;
+        let (row, col) = grid.cell_of(at.xy());
+        if grid.walkable(row, col)
+            && paragon_core::game::combat::hostile_to(world, world.hero(), id)
+            && !world.is_dead(id)
+            && placement::has_controller(world, data, id)
+            && let Some(z) = ground.buried_spawn_floor(at.to_array())
+        {
+            at.z = z;
+            buried.push((id, at));
+        }
+    }
+    for (id, at) in buried {
+        let landed = placement::put_with_snap(world, data, id, at);
+        info!("area {area}: recovered buried enemy {id} at {landed:?}");
+    }
 }
 
 /// Shared arrival for travel, startup and restored games. SPECIAL runs synchronously

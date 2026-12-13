@@ -1,5 +1,22 @@
 use super::*;
 
+#[test]
+fn buried_spawn_needs_a_walkable_floor_and_no_lower_support() {
+    let floor = WALKABLE | 0x20;
+    let at = [0.0, 0.0, 6.0];
+    let cave = floors(false, &[(26.52, floor)]);
+    assert!(near(cave.buried_spawn_floor(at), 26.52));
+    assert_eq!(cave.buried_spawn_floor([0.0, 0.0, 26.5]), None);
+    assert_eq!(cave.buried_spawn_floor([0.0, 0.0, 30.0]), None);
+    for lower in [floor, 0x20, PLACEABLES_GROUP] {
+        let bridge = floors(false, &[(26.52, floor), (6.0, lower)]);
+        assert_eq!(bridge.buried_spawn_floor(at), None);
+    }
+    for ceiling in [0x20, floor | NONWALKABLE, WALKABLE | PLACEABLES_GROUP] {
+        assert_eq!(floors(false, &[(26.52, ceiling)]).buried_spawn_floor(at), None);
+    }
+}
+
 /// A .phy capsule is posed as the engine hands it to PhysX: the file's pose with the capsule's own frame inside it
 /// (a turn of -pi/2 about x, radius + height / 2 up the file's z: 0x005AF440, 0x005AF750, 0x005AF7E0, 0x0081B420;
 /// native/daolib_shim.cpp's `ShapeLocalPose`). The Fade's pedestal (`plc_fade_pedestal_0`: one capsule, r 0.468,
