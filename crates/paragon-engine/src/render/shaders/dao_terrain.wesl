@@ -42,7 +42,7 @@
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of
 // field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, apply_scene_fog, SceneFog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief, lamp_falloff, blinn_phong_light};
+import paragon_engine::render::shaders::dao_common::{game_axes, apply_scene_fog, SceneFog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, dao_terrain_detail, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief, lamp_falloff, blinn_phong_light};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
 import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_to_light, point_light_shadow};
@@ -203,6 +203,7 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
     let albedo = first.rgb * w.x + second.rgb * w.y + third.rgb * w.z;
 
     let p = in.world_position.xyz;
+    let detail = dao_terrain_detail(p.xz, distance(view.world_position, p));
     let n = normalize(in.world_normal);
     var sun = vec3<f32>(0.0);
     if (material.sun_direction.w > 0.0) {
@@ -240,7 +241,7 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
         let extra_darken = max(lightmap_raw.a - combined_shadow, 0.0);
         lit_authored = lm_srgb * (1.0 - 0.15 * extra_darken) + sun * combined_shadow + dynamic_diffuse;
     }
-    var colour = srgb_to_linear_extended(lit_authored) * albedo;
+    var colour = srgb_to_linear_extended(lit_authored) * (albedo * detail.z);
     colour = apply_scene_fog(colour, view.world_position - p, scene_fog[material.fog_scene.x]);
     return vec4<f32>(colour, 1.0);
 }
@@ -272,9 +273,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // The normal in the tile's frame, then the world's: the tile's own tangent (v5, x) and binormal (v4, y), each
     // normalised, as Terrain1.psh takes them (the binormal kept as the tangent's w, the side it lies on: level.rs).
-    let nm = (a.normal * w.x + b.normal * w.y + c.normal * w.z) * 2.0 - 1.0;
     let geometric = normalize(in.world_normal);        // v3
     let p = in.world_position.xyz;
+    let eye_dist = distance(view.world_position, p);
+    let detail = dao_terrain_detail(p.xz, eye_dist);
+    var nm = (a.normal * w.x + b.normal * w.y + c.normal * w.z) * 2.0 - 1.0 + detail.xy;
+    let nm_len2 = dot(nm, nm);
+    if (nm_len2 > 0.96) {
+        nm *= sqrt(0.96 / nm_len2);
+    }
     let tangent = normalize(in.world_tangent.xyz);
     let binormal = normalize(cross(geometric, tangent)) * in.world_tangent.w;
     let nz = sqrt(max(1.0 - dot(nm, nm), 0.0));
@@ -334,7 +341,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             + linear_to_authored_signed(material.ambient.rgb)
             + dynamic_diffuse,
     );
-    var colour = irradiance * albedo.rgb;
+    var colour = irradiance * (albedo.rgb * detail.z);
 
     let half_vector = normalize(to_eye_unit - material.sun_direction.xyz);
     let n_dot_l = dot(n, -material.sun_direction.xyz);
@@ -344,9 +351,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let reflected = 2.0 * dot(n, to_eye_unit) * n - to_eye_unit;
     let cube_lod = 9.0 * (1.0 - power / 255.0);
     let cube_authored = iec_linear_to_srgb(textureSampleLevel(reflection_texture, reflection_sampler, game_axes(reflected), cube_lod).rgb);
-    let fade = 1.0 - saturate((distance(view.world_position, p) - 32.0) * 0.03125); // Terrain2.vsh's o8.w
+    let fade = 1.0 - saturate((eye_dist - 32.0) * 0.03125); // Terrain2.vsh's o8.w
     let specular_in = srgb_to_linear_extended((lobe * 3.0 * sun_authored + cube_authored) * (lit_shadow * 0.75 + 0.25) + dynamic_specular * 3.0);
-    let specular = specular_in * (s.rgb * albedo.a) * fade;
+    let specular = specular_in * (s.rgb * albedo.a * detail.w) * fade;
     colour += specular;
 
     colour = apply_scene_fog(colour, view.world_position - p, scene_fog[material.fog_scene.x]);

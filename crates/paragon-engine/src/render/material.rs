@@ -60,6 +60,61 @@ macro_rules! state_pipeline {
             Ok(())
         }
     };
+    (specialize_cutout) => {
+        fn specialize(
+            _pipeline: &bevy::pbr::MaterialPipeline,
+            descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+            _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+            key: bevy::pbr::MaterialPipelineKey<Self>,
+        ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+            crate::render::state::apply(descriptor, &key.bind_group_data);
+            crate::render::material::apply_opaque_no_discard(descriptor, key.mesh_key);
+            crate::render::material::apply_alpha_to_coverage(descriptor, key.mesh_key, &key.bind_group_data);
+            Ok(())
+        }
+    };
+}
+
+/// Enables hardware Alpha-to-Coverage (A2C) on multisampled, unblended, color-writing cutout passes
+/// (`AlphaMode::Mask` -> `MAY_DISCARD`) so foliage, punch-through props, and cutout hair/armor get
+/// smooth MSAA sub-pixel silhouettes instead of binary aliased cutouts. On the corresponding
+/// multisampled depth prepass (`PREPASS_PIPELINE`), marks `A2C_PREPASS_CORE` so only 100%-covered
+/// interior pixels write depth while the 1-px silhouette fringe stays free for A2C sub-pixel blending.
+pub(super) fn apply_alpha_to_coverage(
+    descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+    mesh_key: bevy::pbr::MeshPipelineKey,
+    draw: &crate::render::state::Draw,
+) {
+    if descriptor.multisample.count <= 1
+        || !mesh_key.contains(bevy::pbr::MeshPipelineKey::MAY_DISCARD)
+        || (mesh_key & bevy::pbr::MeshPipelineKey::BLEND_RESERVED_BITS) != bevy::pbr::MeshPipelineKey::BLEND_OPAQUE
+        || draw.blend.is_some()
+        || draw.color_write_mask == 0
+        || !draw.depth_write
+    {
+        return;
+    }
+    let is_prepass = descriptor
+        .vertex
+        .shader_defs
+        .iter()
+        .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"));
+    if is_prepass {
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            fragment
+                .shader_defs
+                .push(ShaderDefVal::Bool("A2C_PREPASS_CORE".into(), true));
+        }
+        return;
+    }
+    if let Some(fragment) = descriptor.fragment.as_mut()
+        && fragment.targets.first().is_some_and(Option::is_some)
+    {
+        descriptor.multisample.alpha_to_coverage_enabled = true;
+        fragment
+            .shader_defs
+            .push(ShaderDefVal::Bool("ALPHA_TO_COVERAGE".into(), true));
+    }
 }
 
 /// Elides unreachable `discard` instructions from main-pass opaque shaders so GPU drivers (especially Apple Silicon
@@ -1441,5 +1496,99 @@ mod parameter_tests {
         let mut prepass = make_desc(true);
         apply_opaque_no_discard(&mut prepass, MeshPipelineKey::BLEND_OPAQUE);
         assert!(!has_no_discard(&prepass));
+    }
+
+    #[test]
+    fn apply_alpha_to_coverage_guards_msaa_cutouts_and_excludes_prepass_shadow_and_blends() {
+        use super::apply_alpha_to_coverage;
+        use crate::render::state::Draw;
+        use bevy::pbr::MeshPipelineKey;
+        use bevy::prelude::*;
+        use bevy::render::render_resource::{
+            BlendState, ColorTargetState, ColorWrites, FragmentState, MultisampleState, PrimitiveState,
+            RenderPipelineDescriptor, TextureFormat, VertexState,
+        };
+        use bevy::shader::{Shader, ShaderDefVal};
+
+        let make_desc = |prepass: bool, samples: u32, with_target: bool| {
+            let mut vertex_defs = Vec::new();
+            if prepass {
+                vertex_defs.push(ShaderDefVal::Bool("PREPASS_PIPELINE".into(), true));
+            }
+            let targets = if with_target {
+                vec![Some(ColorTargetState {
+                    format: TextureFormat::Rgba16Float,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                })]
+            } else {
+                Vec::new()
+            };
+            RenderPipelineDescriptor {
+                label: None,
+                layout: Vec::new(),
+                immediate_size: 0,
+                vertex: VertexState {
+                    shader: Handle::<Shader>::default(),
+                    shader_defs: vertex_defs,
+                    entry_point: None,
+                    buffers: Vec::new(),
+                    constants: default(),
+                },
+                primitive: PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: MultisampleState {
+                    count: samples,
+                    ..default()
+                },
+                fragment: Some(FragmentState {
+                    shader: Handle::<Shader>::default(),
+                    shader_defs: Vec::new(),
+                    entry_point: None,
+                    targets,
+                    constants: default(),
+                }),
+                zero_initialize_workgroup_memory: false,
+            }
+        };
+        let has_def = |d: &RenderPipelineDescriptor, key: &str| {
+            d.fragment
+                .as_ref()
+                .unwrap()
+                .shader_defs
+                .iter()
+                .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == key))
+        };
+
+        // MSAA cutout main pass enables A2C + ALPHA_TO_COVERAGE.
+        let mut msaa_cutout = make_desc(false, 4, true);
+        apply_alpha_to_coverage(&mut msaa_cutout, MeshPipelineKey::MAY_DISCARD, &Draw::opaque());
+        assert!(msaa_cutout.multisample.alpha_to_coverage_enabled);
+        assert!(has_def(&msaa_cutout, "ALPHA_TO_COVERAGE"));
+
+        // Single-sampled cutout (MSAA off or shadow map) never enables A2C.
+        let mut single = make_desc(false, 1, true);
+        apply_alpha_to_coverage(&mut single, MeshPipelineKey::MAY_DISCARD, &Draw::opaque());
+        assert!(!single.multisample.alpha_to_coverage_enabled);
+        assert!(!has_def(&single, "ALPHA_TO_COVERAGE"));
+
+        // MSAA depth prepass sets A2C_PREPASS_CORE but never enables hardware A2C without colour target.
+        let mut msaa_prepass = make_desc(true, 4, false);
+        apply_alpha_to_coverage(&mut msaa_prepass, MeshPipelineKey::MAY_DISCARD, &Draw::opaque());
+        assert!(!msaa_prepass.multisample.alpha_to_coverage_enabled);
+        assert!(has_def(&msaa_prepass, "A2C_PREPASS_CORE"));
+
+        // HairAlpha pass 1 (color_write_mask == 0) and blended passes never enable A2C.
+        let mut depth_only = Draw::opaque();
+        depth_only.color_write_mask = 0;
+        let mut hair_pass1 = make_desc(false, 4, true);
+        apply_alpha_to_coverage(&mut hair_pass1, MeshPipelineKey::MAY_DISCARD, &depth_only);
+        assert!(!hair_pass1.multisample.alpha_to_coverage_enabled);
+
+        let mut blended_draw = Draw::opaque();
+        blended_draw.blend = Some(BlendState::ALPHA_BLENDING);
+        let mut blended = make_desc(false, 4, true);
+        apply_alpha_to_coverage(&mut blended, MeshPipelineKey::MAY_DISCARD, &blended_draw);
+        assert!(!blended.multisample.alpha_to_coverage_enabled);
     }
 }

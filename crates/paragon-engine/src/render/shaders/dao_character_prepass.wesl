@@ -4,7 +4,7 @@
 // strands and alpha-cutout armor never write solid quad depth into DepthPrepass or shadow maps.
 
 import bevy_pbr::prepass::io as prepass_io;
-import paragon_engine::render::shaders::dao_common::alpha_test_discard;
+import paragon_engine::render::shaders::dao_common::{alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw};
 @if(BINDLESS)
 import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d};
 @if(BINDLESS)
@@ -102,8 +102,20 @@ fn character_prepass_discard(in: prepass_io::VertexOutput) {
         // Variant 7 (Eyelash0.psh): diffuse sampled at -2.5 mip bias, alpha scaled by opacity.
         if (variant.x > 6.5 && variant.x < 7.5) {
             let alpha = textureSampleBias(tex, samp, uv, -2.5).a * misc_x;
-            if (alpha_test_discard(alpha, alpha_test)) {
-                discard;
+            @if(A2C_PREPASS_CORE) {
+                let fw = fwidth(alpha);
+                if (alpha_test_is_greater(alpha_test)) {
+                    if (sharpen_cutout_alpha_fw(alpha, alpha_test.y, fw) < 0.99) {
+                        discard;
+                    }
+                } else if (alpha_test_discard(alpha, alpha_test)) {
+                    discard;
+                }
+            }
+            @else {
+                if (alpha_test_discard(alpha, alpha_test)) {
+                    discard;
+                }
             }
             return;
         }
@@ -116,13 +128,32 @@ fn character_prepass_discard(in: prepass_io::VertexOutput) {
             return;
         }
         let decal = textureSample(tex, samp, uv);
-        if (variant.y > 0.5 && decal.a < 0.5) {
-            discard;
-        }
-        if (variant.z > 0.5) {
-            let alpha = decal.a * misc_x;
-            if (alpha_test_discard(alpha, alpha_test)) {
+        @if(A2C_PREPASS_CORE) {
+            let decal_fw = fwidth(decal.a);
+            if (variant.y > 0.5 && sharpen_cutout_alpha_fw(decal.a, 0.5, decal_fw) < 0.99) {
                 discard;
+            }
+            let alpha = decal.a * misc_x;
+            let alpha_fw = fwidth(alpha);
+            if (variant.z > 0.5) {
+                if (alpha_test_is_greater(alpha_test)) {
+                    if (sharpen_cutout_alpha_fw(alpha, alpha_test.y, alpha_fw) < 0.99) {
+                        discard;
+                    }
+                } else if (alpha_test_discard(alpha, alpha_test)) {
+                    discard;
+                }
+            }
+        }
+        @else {
+            if (variant.y > 0.5 && decal.a < 0.5) {
+                discard;
+            }
+            if (variant.z > 0.5) {
+                let alpha = decal.a * misc_x;
+                if (alpha_test_discard(alpha, alpha_test)) {
+                    discard;
+                }
             }
         }
     }
@@ -139,8 +170,20 @@ fn character_prepass_discard(in: prepass_io::VertexOutput) {
         // Variant 7 (Eyelash0.psh): diffuse sampled at -2.5 mip bias, alpha scaled by opacity.
         if (material_uniform.variant.x > 6.5 && material_uniform.variant.x < 7.5) {
             let alpha = textureSampleBias(decal_texture, decal_sampler, uv, -2.5).a * material_uniform.misc.x;
-            if (alpha_test_discard(alpha, material_uniform.alpha_test)) {
-                discard;
+            @if(A2C_PREPASS_CORE) {
+                let fw = fwidth(alpha);
+                if (alpha_test_is_greater(material_uniform.alpha_test)) {
+                    if (sharpen_cutout_alpha_fw(alpha, material_uniform.alpha_test.y, fw) < 0.99) {
+                        discard;
+                    }
+                } else if (alpha_test_discard(alpha, material_uniform.alpha_test)) {
+                    discard;
+                }
+            }
+            @else {
+                if (alpha_test_discard(alpha, material_uniform.alpha_test)) {
+                    discard;
+                }
             }
             return;
         }
@@ -153,13 +196,32 @@ fn character_prepass_discard(in: prepass_io::VertexOutput) {
             return;
         }
         let decal = textureSample(decal_texture, decal_sampler, uv);
-        if (material_uniform.variant.y > 0.5 && decal.a < 0.5) {
-            discard;
-        }
-        if (material_uniform.variant.z > 0.5) {
-            let alpha = decal.a * material_uniform.misc.x;
-            if (alpha_test_discard(alpha, material_uniform.alpha_test)) {
+        @if(A2C_PREPASS_CORE) {
+            let decal_fw = fwidth(decal.a);
+            if (material_uniform.variant.y > 0.5 && sharpen_cutout_alpha_fw(decal.a, 0.5, decal_fw) < 0.99) {
                 discard;
+            }
+            let alpha = decal.a * material_uniform.misc.x;
+            let alpha_fw = fwidth(alpha);
+            if (material_uniform.variant.z > 0.5) {
+                if (alpha_test_is_greater(material_uniform.alpha_test)) {
+                    if (sharpen_cutout_alpha_fw(alpha, material_uniform.alpha_test.y, alpha_fw) < 0.99) {
+                        discard;
+                    }
+                } else if (alpha_test_discard(alpha, material_uniform.alpha_test)) {
+                    discard;
+                }
+            }
+        }
+        @else {
+            if (material_uniform.variant.y > 0.5 && decal.a < 0.5) {
+                discard;
+            }
+            if (material_uniform.variant.z > 0.5) {
+                let alpha = decal.a * material_uniform.misc.x;
+                if (alpha_test_discard(alpha, material_uniform.alpha_test)) {
+                    discard;
+                }
             }
         }
     }

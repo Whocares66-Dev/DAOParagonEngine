@@ -85,7 +85,7 @@ pub fn start_event(
     let mode = event.event().mode;
     let attenuated = attenuated && mode & MODE_3D != 0;
     let custom_rolloff = mode & MODE_CUSTOM_ROLLOFF != 0;
-    let max = sound_event::max_distance(mode, event.event().max_distance);
+    let max = sound_event::max_distance(mode, event.effective_max_distance());
     // The start's cutscene block (0x005BAD48..0x005BADF9), on the category as the event names it.
     let block = paragon_core::audio::sound_manager::cutscene_start(
         cutscene_scale,
@@ -139,7 +139,7 @@ fn play_parts(
     // The fade-out property is in ms (`LoadEvent` 0x005C3390 raises it to at least 34).
     let fade_out = sound_event::fade_out_seconds(e.fade_out_ms);
     let min = e.min_distance.max(1.0);
-    let max = sound_event::max_distance(e.mode, e.max_distance);
+    let max = sound_event::max_distance(e.mode, event.effective_max_distance());
     let custom_rolloff = e.mode & MODE_CUSTOM_ROLLOFF != 0;
     let relative = e.mode & MODE_HEAD_RELATIVE != 0;
     let keep = keep

@@ -9,16 +9,18 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::time::Duration;
 
-/// A pose's clip, with its ability impacts read from the creature's clip file of the row.
+/// A pose's clip, with its ability impacts read from the creature's clip file of the row
+/// (honoring borrowed sync trees and combat trees via `row_file`).
 pub(super) fn pose_clip(
     install: &paragon_assets::Index,
     tree: crate::world::level::ClipTree,
+    performer: &Performer,
     row: i32,
     length: f32,
     repeat: bool,
     now: f32,
 ) -> PoseClip {
-    PoseClip::new(ability_impacts(install, tree, row), length, repeat, now)
+    PoseClip::new(ability_impacts(install, tree, performer, row), length, repeat, now)
 }
 
 /// A pose's clip with a gob track moves its holder (`RootMotion::Update` 0x00A65ED0 runs for a clip holding one, field
@@ -115,11 +117,10 @@ pub(in crate::scripting) fn clip_step_seconds(
 fn ability_impacts(
     install: &paragon_assets::Index,
     tree: crate::world::level::ClipTree,
+    performer: &Performer,
     row: i32,
 ) -> Vec<(f32, String)> {
-    install
-        .anim_clip(tree.appearance, tree.gender, row)
-        .map_or_else(Vec::new, |file| ability_impacts_of(install, &file))
+    row_file(install, tree, performer, row).map_or_else(Vec::new, |(file, _)| ability_impacts_of(install, &file))
 }
 
 /// A clip file's ability impacts (event 7), each its seconds and its string, in time order.

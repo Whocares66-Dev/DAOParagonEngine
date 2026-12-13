@@ -242,9 +242,22 @@ struct ParsedModel {
 }
 
 impl ParsedModel {
-    fn parse(phy: Vec<u8>, mmh: Vec<u8>) -> Self {
+    fn parse(phy: Vec<u8>, mmh: Vec<u8>, is_corpse_bag: bool) -> Self {
         let has_model = !mmh.is_empty();
-        let (shapes, node_names, groups_mask) = parse_phy_and_mmh(&phy, &mmh);
+        let (mut shapes, node_names, groups_mask) = parse_phy_and_mmh(&phy, &mmh);
+        if is_corpse_bag {
+            // Shipped decayed bone-pile colliders (`plc_spiderbones_0`, `plc_dogbones_0`,
+            // `plc_bearbones_0`) are 3..7 mm thin flat boxes that sink beneath sloped terrain.
+            // Give them a minimum pickable vertical thickness above the floor plane.
+            for shape in &mut shapes {
+                if let PropShapeKind::Box { half_extents, .. } = &mut shape.kind
+                    && half_extents[2] < 0.15
+                {
+                    half_extents[2] = 0.20;
+                    shape.local.translation[2] = shape.local.translation[2].max(0.18);
+                }
+            }
+        }
         Self {
             phy,
             mmh,
@@ -845,7 +858,7 @@ pub(crate) fn placeable_shapes(
                 (!model_name.is_empty())
                     .then(|| super::model_shapes(&install.0, &model_name))
                     .flatten()
-                    .map(|(phy, mmh)| ParsedModel::parse(phy, mmh))
+                    .map(|(phy, mmh)| ParsedModel::parse(phy, mmh, corpse.is_some()))
             });
         let Some(parsed) = parsed else {
             // No shapes: it never blocks (dev/COLLISION.md section 2). Not asked again unless a body bag decays.

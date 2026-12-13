@@ -395,15 +395,15 @@ fn near_grass_casters_toggle_by_camera_distance_with_hysteresis() {
     assert!(app.world().get::<NotShadowCaster>(near_tuft).is_none());
     assert!(app.world().get::<NotShadowCaster>(far_tuft).is_some());
 
-    // Move camera so near_tuft is at 52 m (inside 48..58 m hysteresis band): stays enabled.
+    // Move camera so near_tuft is at 62 m (inside 58..70 m hysteresis band): stays enabled.
     *app.world_mut().get_mut::<GlobalTransform>(cam).unwrap() =
-        GlobalTransform::from_translation(Vec3::new(-22.0, 0.0, 0.0));
+        GlobalTransform::from_translation(Vec3::new(-32.0, 0.0, 0.0));
     app.update();
     assert!(app.world().get::<NotShadowCaster>(near_tuft).is_none());
 
-    // Move camera so near_tuft is at 62 m (> 58 m disable threshold): disabled.
+    // Move camera so near_tuft is at 74 m (> 70 m disable threshold): disabled.
     *app.world_mut().get_mut::<GlobalTransform>(cam).unwrap() =
-        GlobalTransform::from_translation(Vec3::new(-32.0, 0.0, 0.0));
+        GlobalTransform::from_translation(Vec3::new(-44.0, 0.0, 0.0));
     app.update();
     assert!(app.world().get::<NotShadowCaster>(near_tuft).is_some());
 }
@@ -414,7 +414,7 @@ fn near_grass_casters_expand_when_tactical_camera_shifts_cascades() {
     app.insert_resource(Quality(ShadowMaps::default()))
         .add_systems(Update, sync_near_grass_casters);
 
-    // Tactical camera elevated 24 m above a wheat tuft 48 m downrange (53.6 m 3D distance).
+    // Tactical camera elevated 24 m above a wheat tuft 58 m downrange (62.8 m 3D distance).
     app.world_mut()
         .spawn((PathCamera, GlobalTransform::from_translation(Vec3::new(0.0, 24.0, 0.0))));
     let sun = app.world_mut().spawn(vanilla_sun(Vec3::NEG_Z)).id();
@@ -423,16 +423,17 @@ fn near_grass_casters_expand_when_tactical_camera_shifts_cascades() {
         .spawn((
             NearGrassShadowCaster,
             NotShadowCaster,
-            GlobalTransform::from_translation(Vec3::new(48.0, 0.0, 0.0)),
+            GlobalTransform::from_translation(Vec3::new(58.0, 0.0, 0.0)),
         ))
         .id();
 
-    // Default over-the-shoulder mid-cascade (42 m -> enable 48 m): 53.6 m tuft is outside.
+    // Default over-the-shoulder mid-cascade (42 m -> enable 58 m): 62.8 m tuft is outside.
     app.update();
     assert!(app.world().get::<NotShadowCaster>(tuft).is_some());
 
-    // Tactical cascade shift (+10 m -> mid-cascade 52 m -> enable 58 m): 53.6 m tuft enables immediately.
-    app.world_mut().get_mut::<CascadeShadowConfig>(sun).unwrap().bounds = cascade_bounds_for(1.0, 0.0).to_vec();
+    // Tactical cascade shift (+10 m -> mid-cascade 52 m -> enable 68 m): 62.8 m tuft enables immediately.
+    app.world_mut().get_mut::<CascadeShadowConfig>(sun).unwrap().bounds =
+        cascade_bounds_for(CASCADE_BOUNDS, 1.0, 0.0).to_vec();
     app.update();
     assert!(app.world().get::<NotShadowCaster>(tuft).is_none());
 }
@@ -609,21 +610,37 @@ fn practical_shadow_selection_respects_limit_separation_and_hysteresis() {
         reach: 10.0,
         color: Vec3::new(0.9, 0.5, 0.2),
     };
+    let d = PracticalLight {
+        position: Vec3::new(0.0, 1.5, -7.0),
+        reach: 10.0,
+        color: Vec3::new(0.85, 0.45, 0.2),
+    };
+    let e = PracticalLight {
+        position: Vec3::new(8.0, 1.5, 0.0),
+        reach: 10.0,
+        color: Vec3::new(0.8, 0.4, 0.18),
+    };
 
-    let chosen = super::select_practical_shadow_lights(&[a, a_twin, b, c], focus, &[]);
-    assert_eq!(chosen.len(), 2);
+    let chosen = super::select_practical_shadow_lights(&[a, a_twin, b, c, d, e], focus, &[]);
+    assert_eq!(chosen.len(), 4);
     assert_eq!(chosen[0].position, a.position);
     assert_eq!(chosen[1].position, b.position);
+    assert_eq!(chosen[2].position, c.position);
+    assert_eq!(chosen[3].position, d.position);
 
-    // Hysteresis keeps `c` over slightly stronger `b` when `c` already holds a slot.
-    let b_close = PracticalLight {
-        position: Vec3::new(-5.8, 1.5, 0.0),
+    // Hysteresis keeps `e` over slightly stronger `d` when `e` already holds a slot.
+    let d_close = PracticalLight {
+        position: Vec3::new(0.0, 1.5, -7.8),
         reach: 10.0,
-        color: Vec3::new(0.95, 0.55, 0.2),
+        color: Vec3::new(0.82, 0.42, 0.19),
     };
-    let sticky = super::select_practical_shadow_lights(&[a, b_close, c], focus, &[a.position, c.position]);
-    assert_eq!(sticky.len(), 2);
-    assert!(sticky.iter().any(|l| l.position == c.position));
+    let sticky = super::select_practical_shadow_lights(
+        &[a, b, c, d_close, e],
+        focus,
+        &[a.position, b.position, c.position, e.position],
+    );
+    assert_eq!(sticky.len(), 4);
+    assert!(sticky.iter().any(|l| l.position == e.position));
 }
 
 #[test]
@@ -686,7 +703,7 @@ fn enhanced_casters_distance_cull_by_tier_and_aabb_with_hysteresis() {
         .spawn((
             EnhancedShadowCaster::BUSH,
             NotShadowCaster,
-            GlobalTransform::from_translation(Vec3::new(35.0, 0.0, 0.0)),
+            GlobalTransform::from_translation(Vec3::new(95.0, 0.0, 0.0)),
         ))
         .id();
     let far_bush = app
@@ -694,7 +711,7 @@ fn enhanced_casters_distance_cull_by_tier_and_aabb_with_hysteresis() {
         .spawn((
             EnhancedShadowCaster::BUSH,
             NotShadowCaster,
-            GlobalTransform::from_translation(Vec3::new(75.0, 0.0, 0.0)),
+            GlobalTransform::from_translation(Vec3::new(190.0, 0.0, 0.0)),
         ))
         .id();
 
@@ -705,19 +722,19 @@ fn enhanced_casters_distance_cull_by_tier_and_aabb_with_hysteresis() {
     assert!(app.world().get::<NotShadowCaster>(near_bush).is_none());
     assert!(app.world().get::<NotShadowCaster>(far_bush).is_some());
 
-    // Move camera so near_bush is at 52 m (inside 48..58 m hysteresis band): stays enabled.
+    // Move camera so near_bush is at 123 m (inside 117..129 m hysteresis band): stays enabled.
     *app.world_mut().get_mut::<GlobalTransform>(cam).unwrap() =
-        GlobalTransform::from_translation(Vec3::new(-17.0, 0.0, 0.0));
+        GlobalTransform::from_translation(Vec3::new(-28.0, 0.0, 0.0));
     app.update();
     assert!(app.world().get::<NotShadowCaster>(near_bush).is_none());
 
-    // Move camera so near_bush is at 65 m (> 58 m disable threshold): disabled.
+    // Move camera so near_bush is at 135 m (> 129 m disable threshold): disabled.
     *app.world_mut().get_mut::<GlobalTransform>(cam).unwrap() =
-        GlobalTransform::from_translation(Vec3::new(-30.0, 0.0, 0.0));
+        GlobalTransform::from_translation(Vec3::new(-40.0, 0.0, 0.0));
     app.update();
     assert!(app.world().get::<NotShadowCaster>(near_bush).is_some());
 
-    // Cutscene expands outer cascade reach to 250 m: far_tree (at 230 m) immediately re-enables.
+    // Cutscene expands outer cascade reach to 250 m: far_tree (at 240 m) immediately re-enables.
     app.world_mut().get_mut::<CascadeShadowConfig>(sun).unwrap().bounds[2] = 250.0;
     app.update();
     assert!(app.world().get::<NotShadowCaster>(far_tree).is_none());

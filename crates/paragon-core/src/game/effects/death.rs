@@ -87,6 +87,11 @@ pub(crate) fn on_death(world: &mut World, creature: u32) {
     if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return;
     }
+    if let Some(c) = world.creature_mut(creature)
+        && c.concealment.stealth_mode != 0
+    {
+        c.concealment.stealth_mode = 0;
+    }
     world.tell_on(creature, |entity| DeathNotice { entity });
     // `refresh_trigger_membership` itself returns for a creature with no area (slot 0xA0).
     crate::game::combat::aoe::refresh_trigger_membership(world, creature); // CALL 0x006B367D

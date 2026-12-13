@@ -238,6 +238,12 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, '_, N>, goal: Vec2, flag:
                 cx.walker.path = path;
                 cx.walker.next = PathSearch::first_waypoint(cx.walker.search.as_ref());
             }
+            // A 1-point completed path means `start` and the snapped goal are within 1 cm
+            // (`request_path.rs:147-149`); clear `approach.goal` so the next tick re-checks
+            // `in_melee_reach` instead of failing with `-4` (`COMMAND_FAILED_INVALID_PATH`).
+            Answer::Path { points, done: true } if points.len() <= 1 => {
+                approach.goal = None;
+            }
             // A search found before (a walk walked out, asked again with no new goal): the 1 at RequestPath's head, the
             // path it gave standing (0x0073EAFD).
             Answer::Found => {}

@@ -214,7 +214,7 @@ pub(in crate::scripting) fn effect_poses(
                         row: next,
                         step_end: (!repeat).then_some(now + length),
                         ending: None,
-                        clip: pose_clip(install, *tree, next, length, repeat, now),
+                        clip: pose_clip(install, *tree, &performer, next, length, repeat, now),
                     });
                 } else if let Some(p) = performer.pose.as_mut() {
                     p.step_end = None;

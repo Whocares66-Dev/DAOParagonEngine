@@ -490,7 +490,13 @@ fn apply_tree_depth_and_blend(descriptor: &mut RenderPipelineDescriptor, mesh_ke
         .shader_defs
         .iter()
         .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"));
+    let is_a2c_cutout = !faded && descriptor.multisample.count > 1 && mesh_key.contains(MeshPipelineKey::MAY_DISCARD);
     if is_prepass {
+        if is_a2c_cutout && let Some(fragment) = descriptor.fragment.as_mut() {
+            fragment
+                .shader_defs
+                .push(ShaderDefVal::Bool("A2C_PREPASS_CORE".into(), true));
+        }
         return;
     }
     if faded {
@@ -503,6 +509,17 @@ fn apply_tree_depth_and_blend(descriptor: &mut RenderPipelineDescriptor, mesh_ke
                 target.blend = Some(crate::render::state::FadeMode::blend());
             }
         }
+    } else if is_a2c_cutout
+        && let Some(fragment) = descriptor.fragment.as_mut()
+        && fragment.targets.first().is_some_and(Option::is_some)
+    {
+        // Hardware Alpha-to-Coverage for MSAA foliage cutouts: keep `GreaterEqual` + depth write
+        // so the 1-px anti-aliased fringe writes sub-pixel MSAA depth and colour cleanly while
+        // the solid leaf interior still benefits from depth-prepass occlusion (`A2C_PREPASS_CORE`).
+        descriptor.multisample.alpha_to_coverage_enabled = true;
+        fragment
+            .shader_defs
+            .push(ShaderDefVal::Bool("ALPHA_TO_COVERAGE".into(), true));
     } else {
         apply_prepass_early_z(descriptor, mesh_key);
     }
@@ -823,5 +840,52 @@ mod tests {
             faded_shadow.depth_stencil.as_ref().unwrap().depth_write_enabled,
             Some(true)
         );
+
+        // Multisampled non-faded cutout main pass enables Alpha-to-Coverage and keeps GreaterEqual + depth write;
+        // its multisampled depth prepass sets A2C_PREPASS_CORE (while single-sampled shadow maps do neither).
+        let has_def = |d: &RenderPipelineDescriptor, key: &str| {
+            d.fragment
+                .as_ref()
+                .unwrap()
+                .shader_defs
+                .iter()
+                .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == key))
+        };
+        let mut msaa_cutout_main = make_desc(false);
+        msaa_cutout_main.multisample.count = 4;
+        msaa_cutout_main.fragment.as_mut().unwrap().targets.push(Some(
+            bevy::render::render_resource::ColorTargetState {
+                format: TextureFormat::Rgba16Float,
+                blend: None,
+                write_mask: bevy::render::render_resource::ColorWrites::ALL,
+            },
+        ));
+        super::apply_tree_depth_and_blend(
+            &mut msaa_cutout_main,
+            MeshPipelineKey::DEPTH_PREPASS | MeshPipelineKey::MAY_DISCARD,
+            false,
+        );
+        assert!(msaa_cutout_main.multisample.alpha_to_coverage_enabled);
+        assert!(has_def(&msaa_cutout_main, "ALPHA_TO_COVERAGE"));
+        assert!(!has_def(&msaa_cutout_main, "PREPASS_ALPHA_TESTED"));
+        let ds = msaa_cutout_main.depth_stencil.as_ref().unwrap();
+        assert_eq!(ds.depth_compare, Some(CompareFunction::GreaterEqual));
+        assert_eq!(ds.depth_write_enabled, Some(true));
+
+        let mut msaa_cutout_prepass = make_desc(true);
+        msaa_cutout_prepass.multisample.count = 4;
+        super::apply_tree_depth_and_blend(
+            &mut msaa_cutout_prepass,
+            MeshPipelineKey::DEPTH_PREPASS | MeshPipelineKey::MAY_DISCARD,
+            false,
+        );
+        assert!(!msaa_cutout_prepass.multisample.alpha_to_coverage_enabled);
+        assert!(has_def(&msaa_cutout_prepass, "A2C_PREPASS_CORE"));
+
+        let mut shadow_cutout = make_desc(true);
+        shadow_cutout.multisample.count = 1;
+        super::apply_tree_depth_and_blend(&mut shadow_cutout, MeshPipelineKey::MAY_DISCARD, false);
+        assert!(!shadow_cutout.multisample.alpha_to_coverage_enabled);
+        assert!(!has_def(&shadow_cutout, "A2C_PREPASS_CORE"));
     }
 }

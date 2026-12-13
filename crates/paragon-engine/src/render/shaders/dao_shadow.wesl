@@ -18,7 +18,7 @@ import bevy_pbr::render::mesh_view_bindings::{
 
 const VOGEL_TAPS: i32 = 16;
 const VOGEL_TAPS_FOLIAGE: i32 = 4;
-const POINT_VOGEL_TAPS: i32 = 8;
+const POINT_VOGEL_TAPS: i32 = 12;
 const GOLDEN_ANGLE: f32 = 2.39996323;
 const SHADOW_TAU: f32 = 6.2831853;
 
@@ -149,12 +149,12 @@ fn sun_shadow_foliage(p: vec3<f32>) -> f32 {
     return sun_shadow_csm_taps(p, VOGEL_TAPS_FOLIAGE);
 }
 
-// Samples Bevy's shadow cubemap with 8-tap Jimenez-rotated Vogel-disk hardware 2x2 PCF if an
+// Samples Bevy's shadow cubemap with 12-tap Jimenez-rotated Vogel-disk hardware 2x2 PCF if an
 // active shadow-casting indoor/night PointLight matches `light_pos` (within 0.25 m).
 // Returns 1.0 immediately outdoors (0 active PointLights) or on non-shadowed lamps.
 fn point_light_shadow(world_pos: vec3<f32>, geometric: vec3<f32>, light_pos: vec3<f32>) -> f32 {
     @if(!NO_CUBE_ARRAY_TEXTURES_SUPPORT && AVAILABLE_STORAGE_BUFFER_BINDINGS__GE_3) {
-        let count = min(arrayLength(&clustered_lights.data), 2u);
+        let count = min(arrayLength(&clustered_lights.data), 4u);
         for (var i = 0u; i < count; i += 1u) {
             let cl = &clustered_lights.data[i];
             if (((*cl).flags & 1u) == 0u || ((*cl).flags & 32u) != 0u) {
@@ -184,7 +184,7 @@ fn point_light_shadow(world_pos: vec3<f32>, geometric: vec3<f32>, light_pos: vec
             let t = normalize(cross(up, dir_n));
             let b = cross(dir_n, t);
             let rot = interleaved_gradient_noise(floor(screen_pixel_of(world_pos))) * SHADOW_TAU;
-            let spread = 0.011;
+            let spread = mix(0.006, 0.016, saturate(dist / max((*cl).range, 1.0)));
             var sum = 0.0;
             for (var k = 0; k < POINT_VOGEL_TAPS; k += 1) {
                 let r = sqrt((f32(k) + 0.5) / f32(POINT_VOGEL_TAPS));

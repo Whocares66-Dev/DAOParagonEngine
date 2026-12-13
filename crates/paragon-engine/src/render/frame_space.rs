@@ -321,6 +321,7 @@ mod tests {
                             ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
                             ShaderDefVal::Bool("ENHANCED_RELIEF".into(), flag),
                             ShaderDefVal::Bool("LEAF_MESH".into(), flag),
+                            ShaderDefVal::Bool("ALPHA_TO_COVERAGE".into(), flag),
                         ],
                     )
                     .unwrap();

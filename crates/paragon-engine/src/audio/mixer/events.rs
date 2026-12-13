@@ -70,7 +70,7 @@ impl Mixer {
                     first.limit = Some(PlaybackLimit {
                         path: event.asked.clone(),
                         max_playbacks: e.max_playbacks as i32,
-                        max_distance: e.max_distance,
+                        max_distance: event.effective_max_distance(),
                     });
                 }
                 // `SoundEventInstance::Start` raises its category's ducking count once the event plays (0x005BAE7E).

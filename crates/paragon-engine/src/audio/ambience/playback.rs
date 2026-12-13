@@ -345,7 +345,7 @@ fn play(
                 fade_in_ms: event.event().fade_in_ms as i32,
                 fade_out_ms: event.event().fade_out_ms as i32,
                 min_distance: event.event().min_distance,
-                max_distance: event.event().max_distance,
+                max_distance: event.effective_max_distance(),
                 cone_inside: event.event().cone_inside,
                 cone_outside: event.event().cone_outside,
                 cone_outside_volume: event.event().cone_outside_volume,

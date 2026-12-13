@@ -82,6 +82,15 @@ fn authored_to_linear_signed(c: vec3<f32>) -> vec3<f32> {
 }
 
 @if(ENHANCED_RELIEF)
+fn dao_enhanced_relief() -> bool {
+    return true;
+}
+@else
+fn dao_enhanced_relief() -> bool {
+    return false;
+}
+
+@if(ENHANCED_RELIEF)
 fn authored_relief(relief: f32) -> f32 {
     return pow(max(relief, 0.0), INV_WORKING_GAMMA);
 }
@@ -302,4 +311,149 @@ fn dao_gore_wet_sheen(
     irradiance: vec3<f32>,
 ) -> vec3<f32> {
     return vec3<f32>(0.0);
+}
+
+// Derivative-sharpened cutout coverage for hardware Alpha-to-Coverage (A2C).
+// Rescales the alpha ramp to 1 screen pixel around `threshold` while clamping the slope
+// so alpha == 0.0 never bleeds dark border texels and alpha == 1.0 stays 100% solid.
+fn sharpen_cutout_alpha_fw(alpha: f32, threshold: f32, fw: f32) -> f32 {
+    let t = clamp(threshold, 0.004, 0.996);
+    let max_slope = max(min(t, 1.0 - t) * 1.95, 1e-4);
+    let slope = clamp(fw, 1e-4, max_slope);
+    return saturate((alpha - t) / slope + 0.5);
+}
+
+fn sharpen_cutout_alpha(alpha: f32, threshold: f32) -> f32 {
+    return sharpen_cutout_alpha_fw(alpha, threshold, fwidth(alpha));
+}
+
+// Returns true when `alpha_test` is an active D3DCMP_GREATER (30) or D3DCMP_GREATEREQUAL (32) test
+// suitable for Alpha-to-Coverage sharpening.
+fn alpha_test_is_greater(params: vec4<f32>) -> bool {
+    if (params.z == 0.0) {
+        return false;
+    }
+    let function = u32(params.x);
+    return function == 30u || function == 32u;
+}
+
+// Energy-conserving GGX + height-correlated Smith masking-shadowing + Schlick Fresnel specular
+// calibrated to DAO's Blinn-Phong exponent (`a^2 = 2 / (2.2 * exp + 2)`), preserving authored
+// specular-mask brightness while replacing plastic Blinn-Phong blobs with crisp metallic glints
+// and realistic grazing-angle sheen on armor, weapons, leather, and stone.
+@if(ENHANCED_RELIEF)
+fn dao_ggx_lobe(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, n_dot_l: f32, exponent: f32) -> f32 {
+    let h = normalize(v + l);
+    let a2 = clamp(2.0 / (exponent * WORKING_GAMMA + 2.0), 0.004, 0.85);
+    let n_dot_v = max(dot(n, v), 1e-3);
+    let n_dot_h = saturate(dot(n, h));
+    let v_dot_h = saturate(dot(v, h));
+    let denom_d = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
+    let d_norm = (a2 * a2) / max(denom_d * denom_d, 1e-6);
+    let g_v = n_dot_l * sqrt(n_dot_v * n_dot_v * (1.0 - a2) + a2);
+    let g_l = n_dot_v * sqrt(n_dot_l * n_dot_l * (1.0 - a2) + a2);
+    let g_term = (2.0 * n_dot_l * n_dot_v) / max(g_v + g_l, 1e-4);
+    let fresnel = mix(0.65, 1.45, pow(1.0 - v_dot_h, 5.0));
+    let peak_gain = mix(0.55, 1.85, saturate(exponent / 128.0));
+    return min(d_norm * g_term * fresnel * peak_gain, 3.2);
+}
+
+@if(ENHANCED_RELIEF)
+fn dao_specular_light_authored(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, colour: vec3<f32>, exponent: f32) -> Lit {
+    var out: Lit;
+    let n_dot_l = dot(n, l);
+    if (n_dot_l > 0.0) {
+        out.diffuse = n_dot_l * colour;
+        out.specular = pow(max(dao_ggx_lobe(n, v, l, n_dot_l, exponent), 0.0), INV_WORKING_GAMMA) * colour;
+    } else {
+        out.diffuse = vec3<f32>(0.0);
+        out.specular = vec3<f32>(0.0);
+    }
+    return out;
+}
+@else
+fn dao_specular_light_authored(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, colour: vec3<f32>, exponent: f32) -> Lit {
+    return blinn_phong_light(n, v, l, colour, exponent);
+}
+
+@if(ENHANCED_RELIEF)
+fn dao_specular_light_linear(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, colour: vec3<f32>, exponent: f32) -> Lit {
+    var out: Lit;
+    let n_dot_l = dot(n, l);
+    if (n_dot_l > 0.0) {
+        out.diffuse = n_dot_l * colour;
+        out.specular = dao_ggx_lobe(n, v, l, n_dot_l, exponent) * colour;
+    } else {
+        out.diffuse = vec3<f32>(0.0);
+        out.specular = vec3<f32>(0.0);
+    }
+    return out;
+}
+@else
+fn dao_specular_light_linear(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, colour: vec3<f32>, exponent: f32) -> Lit {
+    return blinn_phong_light(n, v, l, colour, exponent);
+}
+
+// Schlick Fresnel grazing boost for environment cubemap reflections on smooth armor, weapons, and props.
+@if(ENHANCED_RELIEF)
+fn dao_env_fresnel_boost(n: vec3<f32>, v: vec3<f32>, exponent: f32) -> f32 {
+    let smooth_w = saturate((exponent - 8.0) / 120.0);
+    let fresnel = pow(1.0 - saturate(dot(n, v)), 4.0);
+    return 1.0 + fresnel * mix(0.18, 0.75, smooth_w);
+}
+@else
+fn dao_env_fresnel_boost(n: vec3<f32>, v: vec3<f32>, exponent: f32) -> f32 {
+    return 1.0;
+}
+
+// Precision-safe, sin-free 2D value noise (Dave Hoskins hash12) for terrain micro-detail & anti-tiling.
+@if(ENHANCED_RELIEF)
+fn dao_hash12(p: vec2<f32>) -> f32 {
+    var p3 = fract(vec3<f32>(p.x, p.y, p.x) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+@if(ENHANCED_RELIEF)
+fn dao_value_noise2(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = dao_hash12(i);
+    let b = dao_hash12(i + vec2<f32>(1.0, 0.0));
+    let c = dao_hash12(i + vec2<f32>(0.0, 1.0));
+    let d = dao_hash12(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// Procedural close-up terrain micro-detail and subtle hillside anti-tiling.
+// Returns (micro_normal_x, micro_normal_y, albedo_multiplier, specular_multiplier).
+@if(ENHANCED_RELIEF)
+fn dao_terrain_detail(world_xz: vec2<f32>, dist: f32) -> vec4<f32> {
+    // Low-frequency organic macro variation (~13 m & ~5 m wavelengths) to break up hillside tiling.
+    let macro_fade = smoothstep(3.0, 12.0, dist);
+    let m0 = dao_value_noise2(world_xz * 0.075);
+    let m1 = dao_value_noise2(world_xz * 0.19 + vec2<f32>(17.3, -9.1));
+    let macro_var = (m0 * 0.65 + m1 * 0.35 - 0.5) * 0.13 * macro_fade;
+
+    // Close-up micro-grain & subtle normal perturbation (fades smoothly over 2..20 m).
+    let near_fade = 1.0 - smoothstep(2.0, 20.0, dist);
+    var micro_n = vec2<f32>(0.0);
+    var micro_alb = 0.0;
+    var micro_spec = 1.0;
+    if (near_fade > 0.001) {
+        let p_fine = world_xz * 2.1;
+        let eps = 0.08;
+        let h_c = dao_value_noise2(p_fine) * 0.65 + dao_value_noise2(world_xz * 5.7 + vec2<f32>(4.1, 7.9)) * 0.35;
+        let h_x = dao_value_noise2(p_fine + vec2<f32>(eps, 0.0));
+        let h_y = dao_value_noise2(p_fine + vec2<f32>(0.0, eps));
+        micro_n = clamp(vec2<f32>(h_c - h_x, h_c - h_y) * (1.8 * near_fade), vec2<f32>(-0.16), vec2<f32>(0.16));
+        micro_alb = (h_c - 0.5) * 0.11 * near_fade;
+        micro_spec = 1.0 + (h_c - 0.5) * 0.28 * near_fade;
+    }
+    return vec4<f32>(micro_n.x, micro_n.y, 1.0 + macro_var + micro_alb, micro_spec);
+}
+@else
+fn dao_terrain_detail(world_xz: vec2<f32>, dist: f32) -> vec4<f32> {
+    return vec4<f32>(0.0, 0.0, 1.0, 1.0);
 }

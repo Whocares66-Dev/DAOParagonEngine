@@ -73,6 +73,9 @@ pub(crate) fn body_shapes(
         }
         own.clear();
         for shape in shapes {
+            if shape.mask & BODY_MASK == 0 || shape.kind == ShapeKind::Other {
+                continue;
+            }
             let key = lowercase_ascii(&shape.node);
             let Some(&node) = nodes.get(key.as_ref()) else { continue };
             let list = if let Some(existing) = own.get_mut(key.as_ref()) {
@@ -80,14 +83,12 @@ pub(crate) fn body_shapes(
             } else {
                 own.entry(key.into_owned()).or_default()
             };
-            if shape.mask & BODY_MASK != 0 && shape.kind != ShapeKind::Other {
-                let q = shape.rotation;
-                let local = Affine3A::from_rotation_translation(
-                    Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize(),
-                    Vec3::from_array(shape.position),
-                );
-                list.push((node, local, shape.clone()));
-            }
+            let q = shape.rotation;
+            let local = Affine3A::from_rotation_translation(
+                Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize(),
+                Vec3::from_array(shape.position),
+            );
+            list.push((node, local, shape.clone()));
         }
         by_node.extend(own.drain());
     }

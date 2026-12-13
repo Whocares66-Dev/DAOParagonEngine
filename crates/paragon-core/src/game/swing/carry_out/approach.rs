@@ -132,9 +132,15 @@ pub fn approach_run(f: &mut Game<'_>, host: &mut dyn AttackHost, object: u32, st
         // InMeleeReach is only the early way out (0x007AA749 on the first run, 0x007AA8CF before each re-path): a
         // wolf's place (0.6 of its `MeleeRingOffset` 0.4 in the stand radius) lies outside InMeleeReach by design, and
         // the swing's InStrikingReach, a metre wider, lets the blow land from there (DAOLib dev/TURN_BASED.md).
-        let in_reach = !step.approach.begun
-            && crate::game::combat::melee_ring::in_melee_reach(f.world, f.tables, object, target, place);
         let goal = step.approach.melee_goal(here.xy(), place, stop_left);
+        // Check `InMeleeReach` on the first run (`0x007AA749`), before a re-path when the ring goal
+        // moves (`0x007AA8CF`), or when blocked/stalled while already within striking reach so a
+        // crowded ally cannot livelock a melee attacker right beside its target.
+        let check_reach = !step.approach.begun
+            || step.approach.goal.is_none_or(|prev| prev != goal)
+            || step.approach.stall.is_stalling();
+        let in_reach =
+            check_reach && crate::game::combat::melee_ring::in_melee_reach(f.world, f.tables, object, target, place);
         let arrived = in_reach || crate::game::combat::melee_ring::on_place(here.xy(), goal);
         (arrived, place, first_run && !in_reach)
     };

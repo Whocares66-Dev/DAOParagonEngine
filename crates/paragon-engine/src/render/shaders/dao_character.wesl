@@ -69,7 +69,7 @@
 // light in [9]/[11] (g_bShaderControlBooleans[0]),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, apply_scene_fog, SceneFog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_to_linear_signed, authored_relief, dao_relief_factor, dao_calmed_exponent, dao_skin_subsurface, dao_gore_wet_sheen};
+import paragon_engine::render::shaders::dao_common::{game_axes, Lit, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, apply_scene_fog, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_to_linear_signed, authored_relief, dao_relief_factor, dao_calmed_exponent, dao_skin_subsurface, dao_gore_wet_sheen};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
@@ -757,14 +757,31 @@ fn eye(in: VertexOutput) -> vec4<f32> {
 fn eyelash(in: VertexOutput) -> vec4<f32> {
     let decal = sample_decal_bias(in.uv, -2.5);
     let alpha = decal.a * mat_misc().x;
-    @if(!NO_DISCARD) {
-        if (alpha_test_discard(alpha, mat_alpha_test())) {
+    var out_alpha = saturate(alpha);
+    @if(ALPHA_TO_COVERAGE) {
+        let fw = fwidth(alpha);
+        let at = mat_alpha_test();
+        if (alpha_test_is_greater(at)) {
+            out_alpha = sharpen_cutout_alpha_fw(alpha, at.y, fw);
+            if (out_alpha <= 0.0) {
+                discard;
+            }
+        } else if (alpha_test_discard(alpha, at)) {
             discard;
+        } else {
+            out_alpha = 1.0;
+        }
+    }
+    @else {
+        @if(!NO_DISCARD) {
+            if (alpha_test_discard(alpha, mat_alpha_test())) {
+                discard;
+            }
         }
     }
     let geometric = normalize(in.world_normal);
     let v = normalize(view.world_position - in.world_position.xyz);
-    return vec4<f32>(remote(iec_to_working_linear(decal.rgb) * probe_ambient(geometric), geometric, v, in.uv), saturate(alpha));
+    return vec4<f32>(remote(iec_to_working_linear(decal.rgb) * probe_ambient(geometric), geometric, v, in.uv), out_alpha);
 }
 
 // HairAlpha.mat's LOD2 and LOD3 semantics (variant 8): Hair2.vsh with Hair2.psh (hair2.vsh.asm, hair2.psh.asm, read
@@ -904,11 +921,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, light.pos_reach.w) * point_light_shadow(p, geometric, light.pos_reach.xyz);
         if (light.color.w >= 0.5) {
-            let lit = blinn_phong_light(n, v, to_light / d, light.color.rgb, exponent);
+            let lit = dao_specular_light_linear(n, v, to_light / d, light.color.rgb, exponent);
             diffuse_linear += fall * lit.diffuse;
             specular_linear += fall * lit.specular;
         } else {
-            let lit = blinn_phong_light(n, v, to_light / d, linear_to_authored_signed(light.color.rgb), exponent);
+            let lit = dao_specular_light_authored(n, v, to_light / d, linear_to_authored_signed(light.color.rgb), exponent);
             diffuse_authored += fall * lit.diffuse;
             specular_authored += fall * lit.specular;
         }
@@ -919,14 +936,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let to_light = dyn0.xyz - p;
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, dyn0.w);
-        let lit = blinn_phong_light(n, v, to_light / d, linear_to_authored_signed(mat_dynamic_light(1u).rgb), exponent);
+        let lit = dao_specular_light_authored(n, v, to_light / d, linear_to_authored_signed(mat_dynamic_light(1u).rgb), exponent);
         diffuse_authored += fall * lit.diffuse;
         specular_authored += fall * lit.specular;
     }
     let sun_dir = mat_sun_direction();
     if (sun_dir.w > 0.0) {
         let l = -sun_dir.xyz;
-        let lit = blinn_phong_light(n, v, l, linear_to_authored_signed(mat_sun_color().rgb), exponent);
+        let lit = dao_specular_light_authored(n, v, l, linear_to_authored_signed(mat_sun_color().rgb), exponent);
         var sun_sh = 1.0;
         if (dot(n, l) > 0.0) {
             sun_sh = character_sun_shadow(p, geometric, sun_shadow_to_light());
@@ -949,9 +966,21 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let decal = sample_decal(in.uv);
     // A baked colour (a face's, a hair card's) cut out where its alpha is under a half.
-    @if(!NO_DISCARD) {
-        if (variant.y > 0.5 && decal.a < 0.5) {
-            discard;
+    var a2c_cov = 1.0;
+    @if(ALPHA_TO_COVERAGE) {
+        let decal_fw = fwidth(decal.a);
+        if (variant.y > 0.5) {
+            a2c_cov = sharpen_cutout_alpha_fw(decal.a, 0.5, decal_fw);
+            if (a2c_cov <= 0.0) {
+                discard;
+            }
+        }
+    }
+    @else {
+        @if(!NO_DISCARD) {
+            if (variant.y > 0.5 && decal.a < 0.5) {
+                discard;
+            }
         }
     }
     var colour_of = iec_to_working_linear(decal.rgb);
@@ -1031,7 +1060,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let v_game = game_axes(v);
     let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
     let lod = (1.0 - exponent / 255.0) * 9.0;
-    let reflection_authored = iec_linear_to_srgb(sample_reflection_level(r_game, lod).rgb) * misc.y;
+    let reflection_authored = iec_linear_to_srgb(sample_reflection_level(r_game, lod).rgb) * misc.y * dao_env_fresnel_boost(n, v, exponent);
     let total_specular = max(srgb_to_linear_extended(specular_authored * 3.0 + reflection_authored) + specular_linear * 1.5, vec3<f32>(0.0));
     let irradiance = max(srgb_to_linear_extended(ambient_authored + diffuse_authored) + diffuse_linear, vec3<f32>(0.0));
     var colour = irradiance * colour_of + total_specular * highlight_of * falloff;
@@ -1070,12 +1099,31 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     colour = tint_divide(colour, mat_tint());
     colour = apply_scene_fog(colour, to_eye, load_scene_fog(mat_fog_scene().x));
     // Ch1Alph's alpha: the decal's times the opacity; the state (Character_alpha.sta) blends it and tests it, GREATEREQUAL 8.
-    if (variant.z > 0.5) {
+    @if(ALPHA_TO_COVERAGE) {
         let alpha = decal.a * misc.x;
-        @if(!NO_DISCARD) {
-            if (alpha_test_discard(alpha, mat_alpha_test())) { discard; }
+        let alpha_fw = fwidth(alpha);
+        var cov = a2c_cov;
+        if (variant.z > 0.5) {
+            let at = mat_alpha_test();
+            if (alpha_test_is_greater(at)) {
+                cov = min(cov, sharpen_cutout_alpha_fw(alpha, at.y, alpha_fw));
+            } else if (alpha_test_discard(alpha, at)) {
+                discard;
+            }
         }
-        return vec4<f32>(colour, saturate(alpha));
+        if (cov <= 0.0) {
+            discard;
+        }
+        return vec4<f32>(colour, saturate(cov));
     }
-    return vec4<f32>(colour, saturate(misc.x));
+    @else {
+        if (variant.z > 0.5) {
+            let alpha = decal.a * misc.x;
+            @if(!NO_DISCARD) {
+                if (alpha_test_discard(alpha, mat_alpha_test())) { discard; }
+            }
+            return vec4<f32>(colour, saturate(alpha));
+        }
+        return vec4<f32>(colour, saturate(misc.x));
+    }
 }

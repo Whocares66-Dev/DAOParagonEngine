@@ -4,7 +4,7 @@
 // depth into the prepass and occlude geometry behind them.
 
 import bevy_pbr::prepass::io as prepass_io;
-import paragon_engine::render::shaders::dao_common::alpha_test_discard;
+import paragon_engine::render::shaders::dao_common::{alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw};
 @if(BINDLESS)
 import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d};
 @if(BINDLESS)
@@ -74,12 +74,28 @@ fn static_prepass_discard(in: prepass_io::VertexOutput) {
             ).a;
         }
         let alpha = decal_alpha * material.misc.x;
-        if ((variant == 2u || variant == 6u) && alpha < 0.3) {
-            discard;
-        }
         let out_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u || variant == 8u);
-        if (alpha_test_discard(out_alpha, material.alpha_test)) {
-            discard;
+        @if(A2C_PREPASS_CORE) {
+            let alpha_fw = fwidth(alpha);
+            let out_fw = fwidth(out_alpha);
+            if ((variant == 2u || variant == 6u) && sharpen_cutout_alpha_fw(alpha, 0.3, alpha_fw) < 0.99) {
+                discard;
+            }
+            if (alpha_test_is_greater(material.alpha_test)) {
+                if (sharpen_cutout_alpha_fw(out_alpha, material.alpha_test.y, out_fw) < 0.99) {
+                    discard;
+                }
+            } else if (alpha_test_discard(out_alpha, material.alpha_test)) {
+                discard;
+            }
+        }
+        @else {
+            if ((variant == 2u || variant == 6u) && alpha < 0.3) {
+                discard;
+            }
+            if (alpha_test_discard(out_alpha, material.alpha_test)) {
+                discard;
+            }
         }
     }
     @else {
@@ -92,12 +108,28 @@ fn static_prepass_discard(in: prepass_io::VertexOutput) {
             decal_alpha = textureSampleBias(decal_texture, decal_sampler, in.uv, -0.5).a;
         }
         let alpha = decal_alpha * material_uniform.misc.x;
-        if ((variant == 2u || variant == 6u) && alpha < 0.3) {
-            discard;
-        }
         let out_alpha = select(alpha, material_uniform.misc.x, variant == 0u || variant == 4u || variant == 7u || variant == 8u);
-        if (alpha_test_discard(out_alpha, material_uniform.alpha_test)) {
-            discard;
+        @if(A2C_PREPASS_CORE) {
+            let alpha_fw = fwidth(alpha);
+            let out_fw = fwidth(out_alpha);
+            if ((variant == 2u || variant == 6u) && sharpen_cutout_alpha_fw(alpha, 0.3, alpha_fw) < 0.99) {
+                discard;
+            }
+            if (alpha_test_is_greater(material_uniform.alpha_test)) {
+                if (sharpen_cutout_alpha_fw(out_alpha, material_uniform.alpha_test.y, out_fw) < 0.99) {
+                    discard;
+                }
+            } else if (alpha_test_discard(out_alpha, material_uniform.alpha_test)) {
+                discard;
+            }
+        }
+        @else {
+            if ((variant == 2u || variant == 6u) && alpha < 0.3) {
+                discard;
+            }
+            if (alpha_test_discard(out_alpha, material_uniform.alpha_test)) {
+                discard;
+            }
         }
     }
 }

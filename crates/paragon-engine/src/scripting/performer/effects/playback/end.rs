@@ -158,7 +158,7 @@ pub(super) fn end_pose(
             row: end,
             step_end: None,
             ending: Some(now + step_seconds),
-            clip: pose_clip(install, *tree, end, length, false, now),
+            clip: pose_clip(install, *tree, &performer, end, length, false, now),
         });
         debug!("{now:.2} s: object {object} gets up: row {end} ({length:.2} s)");
     } else {

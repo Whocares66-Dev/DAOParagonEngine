@@ -127,6 +127,19 @@ impl LodDistanceMode {
             Self::Max => None,
         }
     }
+
+    /// 3-cascade directional sun shadow far bounds (metres) paired with this draw-distance tier.
+    /// Keeps Cascade 0 tight for sharp near-character shadows while pushing Cascades 1 & 2 out so
+    /// hillside foliage and architecture shadows fade smoothly in the distance instead of popping.
+    pub fn shadow_cascade_bounds(self) -> [f32; 3] {
+        match self {
+            Self::X1 => [14.0, 42.0, 105.0],
+            Self::X2 => [16.0, 52.0, 140.0],
+            Self::X4 => [18.0, 65.0, 185.0],
+            Self::X8 => [20.0, 78.0, 230.0],
+            Self::Max => [22.0, 90.0, 270.0],
+        }
+    }
 }
 
 /// Screen-space ambient occlusion (XeGTAO) strength and radius preset.

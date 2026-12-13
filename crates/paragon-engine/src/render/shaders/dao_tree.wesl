@@ -34,7 +34,7 @@
 // Not yet: the branches' fade near the eye (oC0.w), the depth for depth of field
 // (oC1), the billboards' own normals per image (g_amBBNormals), leaf meshes (spt_leafmeshes).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, apply_scene_fog, SceneFog, alpha_test_discard, frame_colour, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, lamp_falloff, dao_foliage_translucency};
+import paragon_engine::render::shaders::dao_common::{game_axes, apply_scene_fog, SceneFog, alpha_test_discard, frame_colour, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, lamp_falloff, dao_foliage_translucency, sharpen_cutout_alpha};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 @if(PREPASS_PIPELINE)
 import bevy_render::{view::View, globals::Globals};
@@ -405,15 +405,31 @@ fn tree_prepass_discard(in: VertexOutput) {
         let uv1 = billboard_uv(in.images.y, in.uv);
         let decal0 = textureSample(diffuse_texture, diffuse_sampler, uv0);
         let decal1 = textureSample(diffuse_texture, diffuse_sampler, uv1);
-        let pass0 = alpha_passes(decal0.a * in.alpha.x, material.variant.z);
-        let pass1 = alpha_passes(decal1.a * in.alpha.y, material.variant.z);
-        if (!pass0 && !pass1) {
-            discard;
+        @if(A2C_PREPASS_CORE) {
+            let cov0 = sharpen_cutout_alpha(decal0.a * in.alpha.x, material.variant.z);
+            let cov1 = sharpen_cutout_alpha(decal1.a * in.alpha.y, material.variant.z);
+            if (max(cov0, cov1) < 0.99) {
+                discard;
+            }
+        }
+        @else {
+            let pass0 = alpha_passes(decal0.a * in.alpha.x, material.variant.z);
+            let pass1 = alpha_passes(decal1.a * in.alpha.y, material.variant.z);
+            if (!pass0 && !pass1) {
+                discard;
+            }
         }
     } else if (material.variant.y > 0.0) {
         let decal = textureSample(diffuse_texture, diffuse_sampler, in.uv);
-        if (!alpha_passes(decal.a, in.alpha.x)) {
-            discard;
+        @if(A2C_PREPASS_CORE) {
+            if (sharpen_cutout_alpha(decal.a, in.alpha.x) < 0.99) {
+                discard;
+            }
+        }
+        @else {
+            if (!alpha_passes(decal.a, in.alpha.x)) {
+                discard;
+            }
         }
     }
 }
@@ -450,6 +466,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let part = u32(material.variant.x);
     var uv = in.uv;
     var decal: vec4<f32>;
+    @if(ALPHA_TO_COVERAGE)
+    var a2c_alpha = 1.0;
     if (part == 3u) {
         // Both images, each alpha tested as its own draw, alpha = texture alpha x fade term
         // (spt_billboards0.psh's oC0.w) above 84 (SPT_Billboards.sta). Where both pass, the later
@@ -458,23 +476,48 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let uv1 = billboard_uv(in.images.y, in.uv);
         let decal0 = textureSample(diffuse_texture, diffuse_sampler, uv0);
         let decal1 = textureSample(diffuse_texture, diffuse_sampler, uv1);
-        let pass0 = alpha_passes(decal0.a * in.alpha.x, material.variant.z);
-        let pass1 = alpha_passes(decal1.a * in.alpha.y, material.variant.z);
-        @if(!PREPASS_ALPHA_TESTED) {
-            if (!pass0 && !pass1) {
+        @if(ALPHA_TO_COVERAGE) {
+            let cov0 = sharpen_cutout_alpha(decal0.a * in.alpha.x, material.variant.z);
+            let cov1 = sharpen_cutout_alpha(decal1.a * in.alpha.y, material.variant.z);
+            let cov = max(cov0, cov1);
+            if (cov <= 0.0) {
                 discard;
             }
+            let pick1 = cov1 >= cov0;
+            uv = select(uv0, uv1, pick1);
+            decal = select(decal0, decal1, pick1);
+            a2c_alpha = cov;
         }
-        uv = select(uv0, uv1, pass1);
-        decal = select(decal0, decal1, pass1);
+        @else {
+            let pass0 = alpha_passes(decal0.a * in.alpha.x, material.variant.z);
+            let pass1 = alpha_passes(decal1.a * in.alpha.y, material.variant.z);
+            @if(!PREPASS_ALPHA_TESTED) {
+                if (!pass0 && !pass1) {
+                    discard;
+                }
+            }
+            uv = select(uv0, uv1, pass1);
+            decal = select(decal0, decal1, pass1);
+        }
     } else {
         decal = textureSample(diffuse_texture, diffuse_sampler, uv);
         // The fronds and leaves by the instance's alpha reference; the branch writes 1 and is not cut.
         // When `PREPASS_ALPHA_TESTED` is set, the depth prepass already alpha-tested this pixel and the
         // main pass runs with `depth_compare = Equal`, restoring hardware Early-Z / TBDR HSR.
-        @if(!PREPASS_ALPHA_TESTED) {
-            if (material.variant.y > 0.0 && !alpha_passes(decal.a, in.alpha.x)) {
-                discard;
+        @if(ALPHA_TO_COVERAGE) {
+            if (material.variant.y > 0.0) {
+                let cov = sharpen_cutout_alpha(decal.a, in.alpha.x);
+                if (cov <= 0.0) {
+                    discard;
+                }
+                a2c_alpha = cov;
+            }
+        }
+        @else {
+            @if(!PREPASS_ALPHA_TESTED) {
+                if (material.variant.y > 0.0 && !alpha_passes(decal.a, in.alpha.x)) {
+                    discard;
+                }
             }
         }
     }
@@ -521,18 +564,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let biased = in.world_position + geometric * (approx_texel * (0.85 + 1.5 * slope));
             shadow = sun_shadow_taps(biased, false);
         }
-        // Keep shadow factor in [0, 1] (fade to unshadowed on back-faces without going negative on
-        // sun-facing bark) and add wrapped sky/canopy bounce proportional to sunlight so dark-barked
-        // trunks stay legible on their shadow side instead of crushing to pitch black, while staying
-        // naturally dark at night (sun == 0).
+        // Keep directional sun contrast and canopy shadows crisp on tree trunks: shade the
+        // shadow/back side naturally down to ~0.70x ambient (matching leaves and props) with a
+        // subtle sky-wrap fill so bark detail stays legible without flattening the trunk.
         let wrap = saturate(dot(n, l) * 0.5 + 0.5);
-        let sh = mix(shadow, 1.0, saturate(-n_dot_l));
-        let sky_bounce = sun * (0.45 + 0.20 * wrap) * mix(0.75, 1.0, sh);
-        let direct = max(dot(n, l), 0.0) * sun * sh;
-        lit = ambient * mix(1.15, 1.35, sh) + sky_bounce + direct;
+        let sky_fill = sun * (0.08 * wrap) * mix(0.35, 1.0, shadow);
+        let direct = max(dot(n, l), 0.0) * sun * shadow;
+        lit = ambient * mix(0.70, 1.0, shadow) + sky_fill + direct;
         let d = darkening(in.height, 1.0, w);
-        let up_trunk = mix(0.85, 1.0, saturate((in.height - 0.5) * 0.25));
-        kept = max(saturate(w * (d * up_trunk - d) + d), 0.80);
+        let up_trunk = mix(0.55, 1.0, saturate((in.height - 0.5) * 0.22));
+        kept = max(saturate(w * (d * up_trunk - d) + d), 0.45);
     } else {
         // spt_fronds.vsh lights per vertex (o2: max(N.L, 0) by g_vLightDiffuse) and
         // spt_leafcards.psh per pixel, both on the geometric normal; the darkening alone.
@@ -567,14 +608,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let irradiance = srgb_to_linear_extended(lit * kept + dynamic_diffuse);
     var colour = frame_colour(albedo * irradiance);
     colour = apply_scene_fog(colour, view.world_position - in.world_position, scene_fog[material.fog_scene.x]);
-    // The branch writes g_fAlphaMultiplier as its alpha (1 but in the faded draw); fronds and cards the texture's by it.
-    // In linear HDR blending, vanilla DX9's 0.12 tactical cutoff floor leaves cut-away trees nearly invisible
-    // over bright terrain; remap faded alpha [0.12, 1.0] -> [0.38, 1.0] so tactical trees stay clearly translucent.
-    let fade_mult = select(
-        material.variant.w,
-        mix(0.38, 1.0, saturate((material.variant.w - 0.12) / 0.88)),
-        material.variant.w < 0.999,
-    );
-    let alpha = select(decal.a * fade_mult, fade_mult, part == 0u);
-    return vec4<f32>(colour, alpha);
+    @if(ALPHA_TO_COVERAGE) {
+        return vec4<f32>(colour, a2c_alpha);
+    }
+    @else {
+        // The branch writes g_fAlphaMultiplier as its alpha (1 but in the faded draw); fronds and cards the texture's by it.
+        // In linear HDR blending, vanilla DX9's 0.12 tactical cutoff floor leaves cut-away trees nearly invisible
+        // over bright terrain; remap faded alpha [0.12, 1.0] -> [0.38, 1.0] so tactical trees stay clearly translucent.
+        let fade_mult = select(
+            material.variant.w,
+            mix(0.38, 1.0, saturate((material.variant.w - 0.12) / 0.88)),
+            material.variant.w < 0.999,
+        );
+        let alpha = select(decal.a * fade_mult, fade_mult, part == 0u);
+        return vec4<f32>(colour, alpha);
+    }
 }

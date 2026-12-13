@@ -35,7 +35,9 @@ struct SunShaftsUniform {
 
 const SHAFTS_SKY_DEPTH: f32 = 10000.0;
 const SHAFTS_HG_G: f32 = 0.72;
-const SHAFTS_BILATERAL_SHARPNESS: f32 = 4.0;
+const SHAFTS_BILATERAL_SHARPNESS: f32 = 1.25;
+// Effective angular radius of the solar disc (in UV height units) for soft crepuscular penumbrae.
+const SHAFTS_SUN_DISC_RADIUS: f32 = 0.022;
 
 fn raw_depth_at(px: vec2<i32>) -> f32 {
     let size = vec2<i32>(textureDimensions(depth_tex));
@@ -86,15 +88,25 @@ fn sun_shafts_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         uv_dist > 1e-5,
     );
 
-    // Jimenez interleaved gradient noise jitter removes radial step banding completely.
+    // Jimenez interleaved gradient noise jitter removes radial step banding, while a finite
+    // solar-disc tangential offset per tap creates physical penumbrae so light wraps softly
+    // around thin ridges, branches, and distant silhouettes instead of cutting razor-sharp gaps.
     let pixel = in.position.xy;
     let jitter = fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
+    let jitter_t = fract(52.9829189 * fract(dot(pixel + vec2<f32>(17.0, 31.0), vec2<f32>(0.06711056, 0.00583715))));
+    let dir_uv = select(vec2<f32>(1.0, 0.0), delta / uv_dist, uv_dist > 1e-5);
+    let perp_uv = vec2<f32>(-dir_uv.y / max(aspect, 0.5), dir_uv.x);
+    let inv_steps = 1.0 / f32(steps);
 
     var accum = 0.0;
     var weight_sum = 0.0;
     var weight = 1.0;
     for (var i = 0; i < steps; i += 1) {
-        let sample_uv = uv + step_vec * (f32(i) + jitter);
+        let step_f = f32(i) + jitter;
+        let frac = step_f * inv_steps;
+        let angle = (f32(i) * 0.61803399 + jitter_t) * 6.2831853;
+        let disc_spread = sin(angle) * (SHAFTS_SUN_DISC_RADIUS * frac);
+        let sample_uv = clamp(uv + step_vec * step_f + perp_uv * disc_spread, vec2<f32>(0.0), vec2<f32>(1.0));
         let raw = raw_depth_uv(sample_uv);
         let sky = select(0.0, 1.0, raw <= sky_threshold);
         accum += sky * weight;
@@ -111,18 +123,29 @@ fn sun_shafts_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let uv = in.uv;
     let half_texel = u.texel_steps.xy;
     let center_depth = linear_depth_uv(uv);
+    let aspect = u.sun_screen.z;
+
+    // Anisotropic atmospheric blur: wider perpendicular to the sun ray so crepuscular edges
+    // dissolve smoothly and envelop foreground silhouettes naturally, while staying compact
+    // along the ray direction and softly depth-weighted.
+    let delta = u.sun_screen.xy - uv;
+    let uv_dist = length(delta);
+    let ray_dir = select(vec2<f32>(1.0, 0.0), delta / uv_dist, uv_dist > 1e-5);
+    let perp_dir = vec2<f32>(-ray_dir.y / max(aspect, 0.5), ray_dir.x);
+    let step_unit = max(half_texel.x, half_texel.y);
+    let perp_step = perp_dir * (step_unit * mix(2.2, 4.5, saturate(uv_dist * 1.4)));
+    let ray_step = ray_dir * (step_unit * 1.75);
 
     var sum = 0.0;
     var weight_sum = 0.0;
-    for (var dy = -1; dy <= 1; dy += 1) {
-        for (var dx = -1; dx <= 1; dx += 1) {
-            let offset = vec2<f32>(f32(dx), f32(dy));
-            let tap_uv = clamp(uv + offset * half_texel, vec2<f32>(0.0), vec2<f32>(1.0));
+    for (var dt = -2; dt <= 2; dt += 1) {
+        for (var dr = -1; dr <= 1; dr += 1) {
+            let tap_uv = clamp(uv + perp_step * f32(dt) + ray_step * f32(dr), vec2<f32>(0.0), vec2<f32>(1.0));
             let tap_depth = linear_depth_uv(tap_uv);
             let depth_denom = max(min(center_depth, tap_depth), 0.25);
             let rel_diff = abs(tap_depth - center_depth) / depth_denom;
-            let spatial_w = exp(-0.5 * dot(offset, offset));
-            let depth_w = exp(-SHAFTS_BILATERAL_SHARPNESS * rel_diff);
+            let spatial_w = exp(-0.28 * f32(dt * dt) - 0.5 * f32(dr * dr));
+            let depth_w = mix(0.35, 1.0, exp(-SHAFTS_BILATERAL_SHARPNESS * rel_diff));
             let w = spatial_w * depth_w;
             sum += textureSampleLevel(shaft_tex, shaft_sampler, tap_uv, 0.0).r * w;
             weight_sum += w;

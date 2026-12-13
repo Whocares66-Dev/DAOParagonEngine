@@ -218,6 +218,14 @@ pub(super) fn clip_sounds(
             }
             continue;
         }
+        if ev.id == super::events::PLAY_SOUND && creature.is_none() {
+            let path = ev.text.trim();
+            if !path.is_empty() {
+                let at = centre.map_or_else(|| game_at(g), |c| to_game(g.transform_point(c.0)));
+                play_event(&mut mixer, &listener, path, at, true, &[], "placeable");
+            }
+            continue;
+        }
         let (Some(model), Some(creature)) = (model, creature) else {
             continue;
         };

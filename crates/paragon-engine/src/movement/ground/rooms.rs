@@ -105,9 +105,16 @@ impl Ground {
                     let gender = paragon_core::world::creature::appearance::gender(creature);
                     paragon_core::world::area::apr_base_height(&data, model.appearance, gender)
                 }),
-                ObjectType::Placeable if crate::world::area::placeable_model(install, &object.resref).is_some() => {
-                    let table = paragon_core::tables::placeable_types::height(&data, model.appearance);
-                    paragon_core::world::objects::placeables::model_top_height(table, None, place.position.z)
+                ObjectType::Placeable => {
+                    let h = if crate::world::area::placeable_model(install, &object.resref).is_some() {
+                        let table = paragon_core::tables::placeable_types::height(&data, model.appearance);
+                        paragon_core::world::objects::placeables::model_top_height(table, None, place.position.z)
+                    } else {
+                        0.0
+                    };
+                    // Keep the room probe safely above the floor plane so floor-snapped decayed body
+                    // bags (`gen_ip_bodybag`, empty `ModelName`) never miss the floor triangle by epsilon.
+                    h.max(0.25)
                 }
                 _ => 0.0,
             }

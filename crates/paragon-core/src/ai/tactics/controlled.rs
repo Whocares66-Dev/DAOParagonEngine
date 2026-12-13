@@ -86,16 +86,16 @@ impl World {
 /// Records party members deselected during combat so regular companion tactics kick back in if they are
 /// (or become) idle after losing player control.
 pub(crate) fn on_selection_changed(world: &mut World, previous: &[u32], current: &[u32]) {
-    let in_combat = world.game_mode_controller().mode() == GameMode::Combat;
-    let deselected: Vec<u32> = if in_combat {
-        previous
-            .iter()
-            .copied()
-            .filter(|id| !current.contains(id) && membership::is_active_party_member(world, *id))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let combat_mode = world.game_mode_controller().mode() == GameMode::Combat;
+    let deselected: Vec<u32> = previous
+        .iter()
+        .copied()
+        .filter(|id| {
+            !current.contains(id)
+                && membership::is_active_party_member(world, *id)
+                && (combat_mode || world.creature(*id).is_some_and(|c| c.combat.is_in_combat()))
+        })
+        .collect();
     let mut state = world.ecs_mut().resource_mut::<ControlledTactics>();
     for &id in current {
         state.resume_uncontrolled.remove(&id);
@@ -104,6 +104,23 @@ pub(crate) fn on_selection_changed(world: &mut World, previous: &[u32], current:
         state.resume_uncontrolled.insert(id);
         state.last_poke_ms.remove(&id);
     }
+}
+
+/// Marks an uncontrolled active party member whose silent command (such as a weapon-draw `SHEATHING`
+/// queued on entering combat) finished with an empty queue so `poke_if_idle` resumes its combat tactics.
+pub(crate) fn on_silent_command_finished(world: &mut World, object: u32) {
+    if !membership::is_active_party_member(world, object)
+        || selection::selection(world).contains(&object)
+        || !world.creature(object).is_some_and(|c| c.combat.is_in_combat())
+        || world
+            .orders(object)
+            .is_some_and(|orders| orders.current.is_some() || !orders.commands.is_empty())
+    {
+        return;
+    }
+    let mut state = world.ecs_mut().resource_mut::<ControlledTactics>();
+    state.resume_uncontrolled.insert(object);
+    state.last_poke_ms.remove(&object);
 }
 
 /// Whether `creature` is currently eligible for automatic controlled-character combat tactics.

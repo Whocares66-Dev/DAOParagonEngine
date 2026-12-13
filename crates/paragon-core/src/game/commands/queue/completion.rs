@@ -314,6 +314,7 @@ impl World {
         self.reset_twitch(object);
         // `EndShared` sends COMMAND_COMPLETE only for a command whose +8 is set (0x007469EA).
         if silent {
+            crate::ai::tactics::controlled::on_silent_command_finished(self, object);
             return;
         }
         let third_object = if status == PATH_ACTION_REQUIRED {

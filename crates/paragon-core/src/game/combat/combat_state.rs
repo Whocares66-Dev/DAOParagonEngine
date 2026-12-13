@@ -155,7 +155,8 @@ impl Readiness {
             humanoid: deathblow_start::combat_humanoid(world, tables, o),
             weapons_drawn: x.is_some_and(|x| x.combat.weapons_drawn()),
             keeps_weapons_drawn: x.is_some_and(|x| x.combat.keeps_weapons_drawn()),
-            busy: commands::current_command_type(world, o) != 0,
+            busy: commands::current_command_type(world, o) != 0
+                || world.orders(o).is_some_and(|q| !q.commands.is_empty()),
             moving: x.is_some_and(CreatureData::is_moving),
         }
     }

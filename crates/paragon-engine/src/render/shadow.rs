@@ -26,9 +26,9 @@ use fitting::fit;
 /// Unified shadow map side length in texels per cascade.
 pub const SHADOW_MAP_SIZE: usize = 2048;
 /// Cube shadow map side length per face for indoor/night dynamic practical point lights.
-pub const POINT_SHADOW_MAP_SIZE: usize = 512;
+pub const POINT_SHADOW_MAP_SIZE: usize = 1024;
 /// Maximum number of concurrent shadow-casting indoor/night practical point lights.
-const MAX_PRACTICAL_SHADOW_LIGHTS: usize = 2;
+const MAX_PRACTICAL_SHADOW_LIGHTS: usize = 4;
 /// Minimum separation (metres) between selected shadow-casting practical lights so paired flame
 /// nodes on one brazier or campfire do not consume both shadow slots.
 const PRACTICAL_SHADOW_MIN_SEPARATION_SQ: f32 = 1.5 * 1.5;
@@ -45,15 +45,13 @@ const TACTICAL_SHIFT_MAX: f32 = 10.0;
 /// Hysteresis margins (metres) beyond the active mid-cascade reach (`cascade_bounds[1]`,
 /// 42 m over-the-shoulder -> 52 m tactical) for grass shadow casting, ensuring continuous grass
 /// shadows across the entire visible field in both over-the-shoulder and tactical views.
-const GRASS_ENABLE_MARGIN: f32 = 6.0;
-const GRASS_DISABLE_MARGIN: f32 = 16.0;
-/// Hysteresis margins (metres) beyond the furthest cascade reach for full-tier enhanced shadow casters
-/// (trees and opaque outdoor architecture), preventing both shadow popping and distant-map shadow overhead.
+const GRASS_ENABLE_MARGIN: f32 = 16.0;
+const GRASS_DISABLE_MARGIN: f32 = 28.0;
+/// Hysteresis margins (metres) beyond the furthest cascade reach for enhanced shadow casters
+/// (trees, bushes, and opaque outdoor architecture), preventing both mid-field shadow pop-in and
+/// distant-map shadow overhead.
 const ENHANCED_ENABLE_MARGIN: f32 = 12.0;
 const ENHANCED_DISABLE_MARGIN: f32 = 24.0;
-/// Hysteresis distances (metres) for SpeedTree bush/shrub shadow casters (covers cascades 0 and 1).
-const BUSH_ENABLE_DIST: f32 = 48.0;
-const BUSH_DISABLE_DIST: f32 = 58.0;
 /// Minimum camera movement before re-evaluating near-grass shadow casters.
 const CAMERA_MOVE_THRESHOLD_SQ: f32 = 1.5 * 1.5;
 /// Minimum camera movement before re-evaluating full/bush enhanced shadow casters.
@@ -192,11 +190,10 @@ impl EnhancedShadowCaster {
 
 /// Hysteresis distances `(enable, disable)` in metres for an [`EnhancedShadowCaster`] tier,
 /// given the active furthest cascade reach `max_reach`.
-pub(crate) fn enhanced_cull_distances(tier: ShadowCullTier, max_reach: f32) -> (f32, f32) {
-    match tier {
-        ShadowCullTier::Full => (max_reach + ENHANCED_ENABLE_MARGIN, max_reach + ENHANCED_DISABLE_MARGIN),
-        ShadowCullTier::Bush => (BUSH_ENABLE_DIST.min(max_reach), BUSH_DISABLE_DIST.min(max_reach + 10.0)),
-    }
+/// Both trees/architecture and bushes stay active past `max_reach` so shadows fade smoothly across
+/// the outer cascade's 85..100% distance fade instead of popping in abruptly mid-hillside.
+pub(crate) fn enhanced_cull_distances(_tier: ShadowCullTier, max_reach: f32) -> (f32, f32) {
+    (max_reach + ENHANCED_ENABLE_MARGIN, max_reach + ENHANCED_DISABLE_MARGIN)
 }
 
 /// Distance in metres from `eye` to the nearest point on a mesh's world-space bounding sphere
@@ -666,25 +663,27 @@ fn sync_fadeout_casters(
 #[derive(Resource, Default)]
 pub struct Reach(pub ShadowReach);
 
-/// Computes the 3 cascade far bounds in metres, expanding smoothly when zoomed out into tactical
-/// view (`blend > SPLIT_BLEND_FROM`) and honoring any larger cutscene range override `override_far`.
-pub(crate) fn cascade_bounds_for(blend: f32, override_far: f32) -> [f32; 3] {
+/// Computes the 3 cascade far bounds in metres from `base_bounds` (driven by `LodDistanceMode`),
+/// expanding smoothly when zoomed out into tactical view (`blend > SPLIT_BLEND_FROM`) and honoring
+/// any larger cutscene range override `override_far`.
+pub(crate) fn cascade_bounds_for(base_bounds: [f32; 3], blend: f32, override_far: f32) -> [f32; 3] {
     let from = SPLIT_BLEND_FROM as f32;
     let shift = if blend > from {
         ((blend - from) / (1.0 - from)).clamp(0.0, 1.0) * TACTICAL_SHIFT_MAX
     } else {
         0.0
     };
-    let mut bounds = CASCADE_BOUNDS.map(|b| b + shift);
+    let mut bounds = base_bounds.map(|b| b + shift);
     let last = bounds.len() - 1;
     bounds[last] = bounds[last].max(override_far);
     bounds
 }
 
-/// Updates the 3 cascade bounds each frame for tactical camera zoom (`SplitBlend`) and cutscene
-/// range overrides (`Reach`).
+/// Updates the 3 cascade bounds each frame for LOD draw distance (`GraphicsEnhancements::lod`),
+/// tactical camera zoom (`SplitBlend`), and cutscene range overrides (`Reach`).
 fn far_reach(
     quality: Res<Quality>,
+    enhancements: Option<Res<crate::render::enhancements::GraphicsEnhancements>>,
     blend: Res<SplitBlend>,
     mut reach: ResMut<Reach>,
     mut far_writes_taken: Local<u32>,
@@ -699,7 +698,10 @@ fn far_reach(
     let Some(override_far) = reach.0.update_frame(level_near, quality.0.enabled()) else {
         return;
     };
-    let bounds = cascade_bounds_for(blend.0, override_far);
+    let base_bounds = enhancements
+        .as_deref()
+        .map_or(CASCADE_BOUNDS, |e| e.lod_distance.shadow_cascade_bounds());
+    let bounds = cascade_bounds_for(base_bounds, blend.0, override_far);
     for (sun, mut cascades) in &mut suns {
         if sun.shadow_maps_enabled && level_near > 0.0 {
             if cascades.bounds[..] != bounds[..] {
@@ -716,20 +718,24 @@ fn far_reach(
 /// Applies shadow enablement, 2048×2048 map size, and 3-cascade configuration to the sun.
 fn apply(
     quality: Res<Quality>,
+    enhancements: Option<Res<crate::render::enhancements::GraphicsEnhancements>>,
     mut map: ResMut<DirectionalLightShadowMap>,
     mut suns: Query<(&mut DirectionalLight, &mut CascadeShadowConfig, Ref<VanillaSun>)>,
 ) {
     let enabled = quality.0.maps().is_some();
-    let settings_changed = quality.is_changed();
+    let settings_changed = quality.is_changed() || enhancements.as_ref().is_some_and(DetectChanges::is_changed);
+    let base_bounds = enhancements
+        .as_deref()
+        .map_or(CASCADE_BOUNDS, |e| e.lod_distance.shadow_cascade_bounds());
     for (mut sun, mut cascades, vanilla) in &mut suns {
         if vanilla.is_added() || settings_changed {
             if sun.shadow_maps_enabled != enabled {
                 sun.shadow_maps_enabled = enabled;
             }
             if enabled {
-                if cascades.bounds.len() != CASCADE_BOUNDS.len() {
+                if cascades.bounds[..] != base_bounds[..] {
                     cascades.bounds.clear();
-                    cascades.bounds.extend(CASCADE_BOUNDS);
+                    cascades.bounds.extend(base_bounds);
                 }
                 if cascades.overlap_proportion != CASCADE_OVERLAP {
                     cascades.overlap_proportion = CASCADE_OVERLAP;
@@ -879,8 +885,8 @@ fn sync_practical_shadow_lights(
                 radius: 0.0,
                 shadow_maps_enabled: true,
                 contact_shadows_enabled: false,
-                shadow_depth_bias: 0.02,
-                shadow_normal_bias: 0.02,
+                shadow_depth_bias: 0.014,
+                shadow_normal_bias: 0.015,
                 shadow_map_near_z: 0.12,
                 ..default()
             },

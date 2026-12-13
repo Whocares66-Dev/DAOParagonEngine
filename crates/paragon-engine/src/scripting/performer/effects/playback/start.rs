@@ -310,7 +310,7 @@ pub(super) fn start_pose(
                 row: animation,
                 step_end: (!repeat).then_some(now + length),
                 ending: None,
-                clip: pose_clip(install, *tree, animation, length, repeat, now),
+                clip: pose_clip(install, *tree, &performer, animation, length, repeat, now),
             });
             debug!("{now:.2} s: object {object} shows effect {kind}: row {animation} ({length:.2} s)");
         }

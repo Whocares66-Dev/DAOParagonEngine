@@ -57,6 +57,11 @@ pub struct Stall {
 }
 
 impl Stall {
+    /// Whether the walker has already accumulated stationary stall time on the current approach.
+    pub fn is_stalling(&self) -> bool {
+        self.ms > 0.0
+    }
+
     /// The update's search block ran with its goal chosen and not as a re-path: the count starts again, armed
     /// (`int 1 = 0` and `flag 8 = 1`, 0x007A9250).
     pub fn restart(&mut self) {

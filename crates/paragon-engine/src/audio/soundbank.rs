@@ -168,6 +168,29 @@ impl Part {
     }
 }
 
+impl EventRef {
+    /// Effective 3-D maximum rolloff distance (metres) for this event.
+    ///
+    /// In FMOD Designer, 34 shipped events across `glo_fly_plc.fev` and `vfx_spells.fev` (including
+    /// bear traps, tripwires, pressure plates, and pendulum blades) use `MODE_CUSTOM_ROLLOFF` with a
+    /// parameter named `"Distance"` (`max = 20..75 m`) while leaving the event header's `max_distance`
+    /// at its default `1.0`. Reading `max_distance` alone caused every such event to be dropped as
+    /// out-of-earshot whenever the listener stood > 1 m away (which is always true for ground traps).
+    pub fn effective_max_distance(&self) -> f32 {
+        let e = self.event();
+        if e.mode & paragon_core::audio::event::MODE_CUSTOM_ROLLOFF != 0 {
+            if let Some(p) = e.parameters.iter().find(|p| distance_parameter(&p.name)) {
+                if p.max > 0.0 {
+                    return e.max_distance.max(p.max);
+                }
+            } else if e.max_distance <= 1.0 {
+                return f32::MAX;
+            }
+        }
+        e.max_distance
+    }
+}
+
 /// The first word after the points selects the input parameter. On tent_mv_quick
 /// the volume and pitch reference time (2) even on the walk/run (1) layer.
 pub(super) fn curve_parameter(env: &fev::Envelope) -> usize {
@@ -192,7 +215,9 @@ pub fn parts(event: &EventRef, values: &[(&str, f32)]) -> Vec<Part> {
         };
         let value = values
             .iter()
-            .find(|(name, _)| p.name.eq_ignore_ascii_case(name))
+            .find(|(name, _)| {
+                p.name.eq_ignore_ascii_case(name) || (distance_parameter(name) && distance_parameter(&p.name))
+            })
             .map_or(p.min, |v| v.1);
         instance_plays(p.min, p.max, inst.start, inst.length, value)
     })
@@ -625,6 +650,28 @@ mod tests {
                     "{path} carries a 0x204 Reverb Level envelope"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn custom_rolloff_distance_parameter_max_overrides_default_one_meter_header() {
+        let Some(game) = game() else { return };
+        let bank = SoundBank::new(&game);
+        for path in [
+            "glo_fly_plc/placeables/trap_steel_claw/trap_steel_claw_use",
+            "glo_fly_plc/placeables/trap_wood_claw/trap_wood_claw_use",
+            "glo_fly_plc/placeables/trap_wood_claw/trap_hinge",
+        ] {
+            let ev = bank.event(path).unwrap_or_else(|| panic!("missing {path}"));
+            assert!(
+                ev.effective_max_distance() >= 20.0,
+                "{path}: expected Distance parameter max (>= 20 m), got {}",
+                ev.effective_max_distance()
+            );
+            assert!(
+                !parts(&ev, &[("(distance)", 3.0)]).is_empty(),
+                "{path} must resolve audible parts at 3 m listener distance"
+            );
         }
     }
 }

@@ -138,7 +138,7 @@ impl Object {
         } else {
             1.0
         };
-        event.event().max_distance * mult
+        event.effective_max_distance() * mult
     }
 }
 

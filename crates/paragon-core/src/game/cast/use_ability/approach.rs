@@ -243,8 +243,12 @@ impl Casting {
             let Some(place) = melee_ring::melee_place(game.world, game.tables, object, target) else {
                 return self.end(host, object, NO_SPACE);
             };
-            let arrived = melee_ring::on_place(here.xy(), place)
-                || (!self.approach.begun && melee_ring::in_melee_reach(game.world, game.tables, object, target, place));
+            let goal = self.approach.melee_goal(here.xy(), place, stop_left);
+            let check_reach = !self.approach.begun
+                || self.approach.goal.is_none_or(|prev| prev != goal)
+                || self.approach.stall.is_stalling();
+            let arrived = melee_ring::on_place(here.xy(), goal)
+                || (check_reach && melee_ring::in_melee_reach(game.world, game.tables, object, target, place));
             if arrived {
                 host.stand();
                 return Answer::Done;

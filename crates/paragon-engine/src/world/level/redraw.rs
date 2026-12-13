@@ -59,7 +59,13 @@ pub struct Redress(pub(super) paragon_assets::Look);
 pub fn redraw_worn(
     mut commands: Commands,
     install: Res<Install>,
-    objects: Query<(&Object, &ModelState, Ref<Holdings>, Option<Ref<CreatureData>>)>,
+    objects: Query<(
+        &Object,
+        &ModelState,
+        Ref<Holdings>,
+        Option<Ref<CreatureData>>,
+        Option<&paragon_core::world::properties::set::CreatureProperties>,
+    )>,
     table: Res<Objects>,
     items: Query<(&Object, &ItemData)>,
     changed: Query<(), Or<(Changed<CreatureData>, Changed<Holdings>)>>,
@@ -72,7 +78,7 @@ pub fn redraw_worn(
         return;
     }
     for (entity, object, drawn, prev_equipped) in &creatures {
-        let Ok((o, model, worn, creature)) = objects.get(object.0) else {
+        let Ok((o, model, worn, creature, properties)) = objects.get(object.0) else {
             continue;
         };
         let needs_snapshot = prev_equipped.is_none();
@@ -98,6 +104,12 @@ pub fn redraw_worn(
             false
         };
         if now == was && !equipment_changed {
+            continue;
+        }
+        // Looting a corpse (`fill_body_bag`) moves its equipped droppable items into its body bag.
+        // Do not strip or rebuild a dead creature's figure on equipment changes (which flashes the
+        // corpse into standing A-pose/PAUSE_ROW for a frame and strips its armor).
+        if now == was && paragon_core::world::properties::is_dead_creature(o, properties) {
             continue;
         }
         commands.entity(entity).insert(DrawnWorn(now));

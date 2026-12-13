@@ -38,8 +38,7 @@ fn compute_needed_nodes(nodes: &[paragon_assets::Node], assembly: &Assembly, ske
             node.mesh.is_some() || node.kind == NodeKind::Cloth || node.bone.is_some()
         } else if skeleton {
             let k = super::node_key(&node.name, &mut key);
-            !(node.kind == NodeKind::Crust && !has_hook)
-                && !matches!(k, "eye_leftlookat" | "eye_rightlookat" | "eyelookbackat")
+            !(node.kind == NodeKind::Crust && !has_hook) && !matches!(k, "eye_leftlookat" | "eye_rightlookat")
         } else {
             let k = super::node_key(&node.name, &mut key);
             node.mesh.is_some()
@@ -48,7 +47,16 @@ fn compute_needed_nodes(nodes: &[paragon_assets::Node], assembly: &Assembly, ske
                 || node.trail.is_some()
                 || has_hook
                 || is_stump(&node.name)
-                || k == "prop01"
+                || matches!(
+                    k,
+                    "prop01"
+                        | "root"
+                        | "eyelookbackat"
+                        | "headcanopyctrl"
+                        | "tail01"
+                        | "rightfootcontrol"
+                        | "spinecontroller"
+                )
                 || (assembly.head_part && k == "eyelookat")
                 || assembly.offsets.contains_key(k)
         };

@@ -77,8 +77,8 @@ struct HeldCreature {
 }
 
 /// Conservative bounding-sphere radius (m) around a creature's torso (`feet + Vec3::Y`) used to reject rays that pass
-/// nowhere near the creature before iterating individual bone capsules.
-const CREATURE_PICK_BOUND: f32 = 6.0;
+/// nowhere near the creature before iterating individual bone shapes (large enough for dragon death poses).
+const CREATURE_PICK_BOUND: f32 = 12.0;
 
 impl HeldShapes {
     /// The creatures whose shapes the segment from `from` to `to` (the game's coordinates) meets under `mask`, each
@@ -266,8 +266,49 @@ pub(super) fn creature_bodies<'a, B: IntoIterator<Item = PosedBodyShape>>(
                 .ecs()
                 .get::<paragon_core::world::state::object::model_state::ModelState>(drawn.0)?;
             let id = c.id;
+            let dead = w.creature_dead(id);
             let met = |shape: PosedBodyShape| shape.ray_hit(ray.origin, *ray.direction, f32::MAX);
-            let selection = (!w.creature_dead(id))
+            // Dead creatures lie flat on floors/slopes where thin .phy body capsules (r = 8..17 cm,
+            // some sunk below z = 0 in shipped die loops like Genlocks/dogs/bears) lose to the
+            // walkable floor hit. Pad narrow shapes to at least 22 cm and lift only shapes whose
+            // upper surface sits below `feet_y + 0.30 m` so sunken corpses clear the floor while
+            // shapes already above the ground keep their exact depth.
+            let min_top = at.translation().y + 0.30;
+            let pad_dead = |shape: PosedBodyShape| -> PosedBodyShape {
+                if !dead {
+                    return shape;
+                }
+                match shape {
+                    PosedBodyShape::Capsule { a, b, radius } => {
+                        let radius = radius.max(0.22);
+                        let top = a.y.max(b.y) + radius;
+                        let lift = Vec3::new(0.0, (min_top - top).max(0.0), 0.0);
+                        PosedBodyShape::Capsule {
+                            a: a + lift,
+                            b: b + lift,
+                            radius,
+                        }
+                    }
+                    PosedBodyShape::Box {
+                        center,
+                        rotation,
+                        half_extents,
+                    } => {
+                        let half_extents = half_extents.max(Vec3::splat(0.22));
+                        let hy = (rotation * Vec3::X).y.abs() * half_extents.x
+                            + (rotation * Vec3::Y).y.abs() * half_extents.y
+                            + (rotation * Vec3::Z).y.abs() * half_extents.z;
+                        let top = center.y + hy;
+                        let lift = Vec3::new(0.0, (min_top - top).max(0.0), 0.0);
+                        PosedBodyShape::Box {
+                            center: center + lift,
+                            rotation,
+                            half_extents,
+                        }
+                    }
+                }
+            };
+            let selection = (!dead)
                 .then(|| {
                     let (ps, height) = size(c, model);
                     let (a, b, radius) = selection_capsule(at.translation(), ps, height);
@@ -277,6 +318,7 @@ pub(super) fn creature_bodies<'a, B: IntoIterator<Item = PosedBodyShape>>(
                 .map(|t| (id, t, true));
             let bodies = body(entity)
                 .into_iter()
+                .map(pad_dead)
                 .filter_map(met)
                 .min_by(f32::total_cmp)
                 .map(|t| (id, t, false));
@@ -537,6 +579,47 @@ mod tests {
         assert!(
             (met[0].1 - 4.2).abs() < 1e-4,
             "top face of torso box at y=0.8: {}",
+            met[0].1
+        );
+    }
+
+    /// A dead creature whose posed body capsule lies flat/sunk below the floor plane (`y = -0.1, r = 0.10`) is
+    /// lifted so its upper surface clears `feet_y + 0.30` and beats a floor hit at `y = 0.0`.
+    #[test]
+    fn sunk_dead_capsule_is_lifted_above_floor_for_picking() {
+        let (mut w, _, area) = with_hero();
+        let genlock = w.add(ObjectType::Creature, "genlock", "genlock", area, Vec3::ZERO.core());
+        paragon_core::world::objects::script_commands::set_health(
+            &mut paragon_core::scripting::delivery::functions(&mut w).game,
+            genlock,
+            0,
+        );
+        let (object, place, visible) = (
+            drawing(&w, genlock),
+            GlobalTransform::from(Transform::IDENTITY),
+            Visibility::Inherited,
+        );
+        let sunk_capsule = PosedBodyShape::Capsule {
+            a: Vec3::new(-0.3, -0.1, 0.0),
+            b: Vec3::new(0.3, -0.1, 0.0),
+            radius: 0.10,
+        };
+        let ray = Ray3d::new(Vec3::new(0.0, 5.0, 0.0), Dir3::NEG_Y);
+        let met: Vec<_> = creature_bodies(
+            &w,
+            |_, _| (0.4, 1.4),
+            |_| std::iter::once(sunk_capsule),
+            |_| false,
+            ray,
+            std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
+        )
+        .collect();
+        assert_eq!(met.len(), 1);
+        assert_eq!((met[0].0, met[0].2), (genlock, false));
+        // Floor at y = 0.0 is at t = 5.0; lifted top at y = 0.30 hits at t = 4.70.
+        assert!(
+            (met[0].1 - 4.7).abs() < 1e-4,
+            "sunk capsule should be lifted to y=0.30 (t=4.70), got {}",
             met[0].1
         );
     }

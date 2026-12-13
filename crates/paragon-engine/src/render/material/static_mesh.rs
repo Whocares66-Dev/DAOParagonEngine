@@ -914,7 +914,7 @@ impl Material for DaoStatic {
         self.order
     }
 
-    state_pipeline!(specialize);
+    state_pipeline!(specialize_cutout);
 }
 
 #[cfg(test)]

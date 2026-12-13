@@ -45,7 +45,7 @@
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, blinn_phong_light, apply_scene_fog, mix_hdr_fog, SceneFog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief};
+import paragon_engine::render::shaders::dao_common::{game_axes, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, apply_scene_fog, mix_hdr_fog, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -348,26 +348,113 @@ fn finish(
     out_alpha: f32,
     alpha_blended: bool,
     inst_tint: vec4<f32>,
+    a2c_cov: f32,
+    out_fw: f32,
 ) -> vec4<f32> {
     var colour = tint_divide(tint_divide(colour_in, material.tint), inst_tint);
     colour = apply_scene_fog(colour, to_eye, load_scene_fog(slot, material.fog_scene.x));
-    @if(!NO_DISCARD) {
-        if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
+    @if(ALPHA_TO_COVERAGE) {
+        var cov = a2c_cov;
+        if (alpha_test_is_greater(material.alpha_test)) {
+            cov = min(cov, sharpen_cutout_alpha_fw(out_alpha, material.alpha_test.y, out_fw));
+        } else if (alpha_test_discard(out_alpha, material.alpha_test)) {
             discard;
         }
+        if (cov <= 0.0) {
+            discard;
+        }
+        return vec4<f32>(colour, saturate(cov));
     }
-    return vec4<f32>(colour, saturate(out_alpha));
+    @else {
+        @if(!NO_DISCARD) {
+            if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
+                discard;
+            }
+        }
+        return vec4<f32>(colour, saturate(out_alpha));
+    }
 }
 
-// Static1_Relief.psh's walk (lines 83-118 of its listing): where the surface is seen through the
-// height map. `eye` is Static1_Relief.vsh's TEXCOORD6, the vector to the eye in the tangent frame
-// and in w one less the cosine to the normal; `depth` is the distance along the view axis (TEXCOORD5.w).
-fn relief_uv(slot: u32, relief_aspect: f32, uv: vec2<f32>, eye: vec4<f32>, depth: f32) -> vec2<f32> {
-    // The depth of the relief fades out from 2 to 9 m: 0.05 near, smoothstep to nothing.
+struct ReliefHit {
+    uv: vec2<f32>,
+    height: f32,
+    fade: f32,
+};
+
+// Static1_Relief.psh's parallax height walk (`mml_tReliefMap`, `mml_fReliefAspect`).
+// Under `ENHANCED_RELIEF`, upgrades DAO's coarse 6-step walk (2..9 m) to adaptive 8..16-layer
+// Parallax Occlusion Mapping (POM) with secant interpolation and binary refinement out to 16 m.
+fn relief_uv(slot: u32, relief_aspect: f32, uv: vec2<f32>, eye: vec4<f32>, depth: f32) -> ReliefHit {
+    if (dao_enhanced_relief()) {
+        let fade = 1.0 - smoothstep(5.0, 16.0, depth);
+        let scale = fade * 0.055;
+        if (scale <= 0.0001) {
+            return ReliefHit(uv, 1.0, 0.0);
+        }
+        let e = eye.xyz / max(length(eye), 1e-4);
+        let ez = max(e.z, 0.28);
+        let slope = e.xy * (scale / ez);
+        let raw_shift = vec2<f32>(slope.x, slope.y * relief_aspect);
+        let shift_len = length(raw_shift);
+        let shift = raw_shift * min(1.0, 0.14 / max(shift_len, 1e-4));
+
+        // Adaptive layer count: 16 at oblique angles, 8 when viewed straight on.
+        let n_dot_v = saturate(1.0 - eye.w);
+        let layers = i32(round(mix(16.0, 8.0, n_dot_v)));
+        let inv_layers = 1.0 / f32(layers);
+        let step_uv = -shift * inv_layers;
+        let step_h = -inv_layers;
+
+        var curr_uv = uv + shift * 0.5;
+        var curr_level = 1.0;
+        var curr_h = sample_relief_level(slot, curr_uv, 0.0).x;
+        var prev_uv = curr_uv;
+        var prev_level = curr_level;
+        var prev_h = curr_h;
+
+        for (var i = 0; i < layers; i++) {
+            if (curr_h >= curr_level) {
+                break;
+            }
+            prev_uv = curr_uv;
+            prev_level = curr_level;
+            prev_h = curr_h;
+            curr_uv += step_uv;
+            curr_level += step_h;
+            curr_h = sample_relief_level(slot, curr_uv, 0.0).x;
+        }
+
+        // Secant interpolation followed by 2 binary refinement steps to eliminate stair-stepping.
+        let after_d = curr_h - curr_level;
+        let before_d = prev_level - prev_h;
+        let denom = after_d + before_d;
+        let weight = select(0.5, saturate(before_d / denom), denom > 1e-4);
+        var best_uv = mix(prev_uv, curr_uv, weight);
+        var best_level = mix(prev_level, curr_level, weight);
+        var lo_uv = prev_uv;
+        var hi_uv = curr_uv;
+        var lo_level = prev_level;
+        var hi_level = curr_level;
+        for (var b = 0; b < 2; b++) {
+            let h = sample_relief_level(slot, best_uv, 0.0).x;
+            if (h > best_level) {
+                hi_uv = best_uv;
+                hi_level = best_level;
+            } else {
+                lo_uv = best_uv;
+                lo_level = best_level;
+            }
+            best_uv = 0.5 * (lo_uv + hi_uv);
+            best_level = 0.5 * (lo_level + hi_level);
+        }
+        return ReliefHit(best_uv, saturate(best_level), fade);
+    }
+
+    // Vanilla Static1_Relief.psh's walk (lines 83-118 of its listing): 2..9 m, 0.05 scale, 6 steps.
     let fade = saturate((depth - 2.0) / 7.0);
     let scale = (1.0 - fade * fade * (3.0 - 2.0 * fade)) * 0.05;
     if (scale <= 0.0) {
-        return uv;
+        return ReliefHit(uv, 1.0, 0.0);
     }
     let e = eye.xyz / length(eye); // dp4 v6, v6: the w counts in the length, as the game's does
     let slope = e.xy * (scale / e.z);
@@ -386,7 +473,29 @@ fn relief_uv(slot: u32, relief_aspect: f32, uv: vec2<f32>, eye: vec4<f32>, depth
             march = march * 0.5;
         }
     }
-    return found;
+    return ReliefHit(found, saturate(level), 0.0);
+}
+
+// 4-step parallax micro self-shadowing along the dominant light direction in tangent space,
+// giving recessed brick/cobblestone mortar crisp contact occlusion without darkening tops.
+fn relief_self_shadow(slot: u32, relief_aspect: f32, hit: ReliefHit, light_ts: vec3<f32>) -> f32 {
+    if (hit.fade <= 0.001 || hit.height >= 0.96 || light_ts.z <= 0.05) {
+        return 1.0;
+    }
+    let lz = max(light_ts.z, 0.25);
+    let raw_dir = vec2<f32>(light_ts.x, light_ts.y * relief_aspect) * (0.045 * hit.fade / lz);
+    let dir_len = length(raw_dir);
+    let light_shift = raw_dir * min(1.0, 0.09 / max(dir_len, 1e-4));
+    let head = 1.0 - hit.height;
+    var max_occ = 0.0;
+    for (var i = 1; i <= 4; i++) {
+        let t = f32(i) * 0.25;
+        let sample_h = sample_relief_level(slot, hit.uv + light_shift * t, 0.0).x;
+        let ray_h = hit.height + head * t;
+        let occ = (sample_h - ray_h) * (1.0 - t * 0.5);
+        max_occ = max(max_occ, occ);
+    }
+    return mix(1.0, clamp(1.0 - max_occ * 1.4, 0.55, 1.0), hit.fade);
 }
 
 // Evaluate the room probe's 3x(4x4) irradiance directly from read-only storage without copying 192 bytes into private registers.
@@ -530,13 +639,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Static1_Relief: the uv every texture but the lightmap is read at.
     var uv = in.uv;
+    var relief_hit = ReliefHit(in.uv, 1.0, 0.0);
     if (variant == 7u) {
         let view_z = dot(
             vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z),
             vec4<f32>(p, 1.0),
         );
         let eye = vec4<f32>(dot(t, to_eye), dot(b, to_eye), dot(geometric, to_eye), 1.0 - dot(geometric, v));
-        uv = relief_uv(slot, material.variant.y, in.uv, eye, abs(view_z));
+        relief_hit = relief_uv(slot, material.variant.y, in.uv, eye, abs(view_z));
+        uv = relief_hit.uv;
     }
 
     // The diffuse half a mip sharper than the rest: the game sets smpDecal's MIPMAPLODBIAS to -0.5 (the normal map's 0;
@@ -546,9 +657,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Static1_Punch's and Prop1_Punch's texkill: gone where the texture's alpha times the opacity
     // is under 0.3.
     let alpha = decal.a * material.misc.x;
-    @if(!NO_DISCARD) {
-        if ((variant == 2u || variant == 6u) && alpha < 0.3) {
-            discard;
+    var a2c_cov = 1.0;
+    var out_fw = 0.0;
+    @if(ALPHA_TO_COVERAGE) {
+        let alpha_fw = fwidth(alpha);
+        out_fw = select(alpha_fw, 0.0, variant == 0u || variant == 4u || variant == 7u || variant == 8u);
+        if (variant == 2u || variant == 6u) {
+            a2c_cov = sharpen_cutout_alpha_fw(alpha, 0.3, alpha_fw);
+            if (a2c_cov <= 0.0) {
+                discard;
+            }
+        }
+    }
+    @else {
+        @if(!NO_DISCARD) {
+            if ((variant == 2u || variant == 6u) && alpha < 0.3) {
+                discard;
+            }
         }
     }
 
@@ -581,12 +706,26 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         lit = mix_hdr_fog(lit, srgb_to_linear_extended(material.tint.rgb), 1.0 - material.tint.a);
         lit = tint_divide(lit, inst_tint);
         let out_alpha = select(material.misc.x, alpha, variant == 9u);
-        @if(!NO_DISCARD) {
-            if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
+        @if(ALPHA_TO_COVERAGE) {
+            var cov = a2c_cov;
+            if (alpha_test_is_greater(material.alpha_test)) {
+                cov = min(cov, sharpen_cutout_alpha_fw(out_alpha, material.alpha_test.y, out_fw));
+            } else if (alpha_test_discard(out_alpha, material.alpha_test)) {
                 discard;
             }
+            if (cov <= 0.0) {
+                discard;
+            }
+            return vec4<f32>(apply_scene_fog(lit, to_eye, load_scene_fog(slot, material.fog_scene.x)), saturate(cov));
         }
-        return vec4<f32>(apply_scene_fog(lit, to_eye, load_scene_fog(slot, material.fog_scene.x)), saturate(out_alpha));
+        @else {
+            @if(!NO_DISCARD) {
+                if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
+                    discard;
+                }
+            }
+            return vec4<f32>(apply_scene_fog(lit, to_eye, load_scene_fog(slot, material.fog_scene.x)), saturate(out_alpha));
+        }
     }
 
     if (sm2) {
@@ -628,7 +767,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let cube = srgb_to_linear_extended(cube_authored);
         let colour_sm2 = lit * decal.rgb + emissive + mask.rgb * cube * rim_sm2;
         let sm2_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u);
-        return finish(slot, material, colour_sm2, to_eye, sm2_alpha, alpha_blended, inst_tint);
+        return finish(slot, material, colour_sm2, to_eye, sm2_alpha, alpha_blended, inst_tint, a2c_cov, out_fw);
     }
 
     // The normal map keeps x in alpha and y in green (r1.xy = r1.wy * 2 - 1), z made up to length 1;
@@ -641,7 +780,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let mask = vec4<f32>(iec_to_working_linear(mask_raw.rgb), mask_raw.a);
     let exponent = dao_calmed_exponent(mask.a * 255.0 + 1.0, n); // r1.w
 
-    // The point lights: cos^2 of a quarter turn over the reach, by N.L, and a Blinn highlight.
+    // The point lights: cos^2 of a quarter turn over the reach, by N.L, and GGX/Blinn highlight.
     var diffuse = vec3<f32>(0.0);
     var specular = vec3<f32>(0.0);
     var diffuse_linear = vec3<f32>(0.0);
@@ -653,13 +792,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, pos_reach.w) * point_light_shadow(p, geometric, pos_reach.xyz);
         if (moving && light.color.w >= 0.5) {
-            let lit = blinn_phong_light(n, v, to_light / d, light.color.rgb, exponent);
+            let lit = dao_specular_light_linear(n, v, to_light / d, light.color.rgb, exponent);
             diffuse_linear += fall * lit.diffuse;
             if (!fast) {
                 specular_linear += fall * lit.specular;
             }
         } else {
-            let lit = blinn_phong_light(n, v, to_light / d, linear_to_authored_signed(light.color.rgb), exponent);
+            let lit = dao_specular_light_authored(n, v, to_light / d, linear_to_authored_signed(light.color.rgb), exponent);
             diffuse += fall * lit.diffuse;
             // Static1_Fast.psh works out no highlight for the lamps.
             if (!fast) {
@@ -668,7 +807,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
     if (material.sun_direction.w > 0.0) {
-        let lit = blinn_phong_light(n, v, -material.sun_direction.xyz, sun_authored, exponent);
+        let lit = dao_specular_light_authored(n, v, -material.sun_direction.xyz, sun_authored, exponent);
         diffuse += lit.diffuse;
         specular += lit.specular;
     }
@@ -688,13 +827,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, reach) * point_light_shadow(p, geometric, light.pos_reach.xyz);
         if (moving && light.color.w >= 0.5) {
-            let lit = blinn_phong_light(n, v, to_light / d, light.color.rgb, exponent);
+            let lit = dao_specular_light_linear(n, v, to_light / d, light.color.rgb, exponent);
             dynamic_diffuse_linear += fall * lit.diffuse;
             if (!fast) {
                 dynamic_specular_linear += fall * lit.specular;
             }
         } else {
-            let lit = blinn_phong_light(n, v, to_light / d, linear_to_authored_signed(light.color.rgb), exponent);
+            let lit = dao_specular_light_authored(n, v, to_light / d, linear_to_authored_signed(light.color.rgb), exponent);
             dynamic_diffuse += fall * lit.diffuse;
             if (!fast) {
                 dynamic_specular += fall * lit.specular;
@@ -711,6 +850,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var shadow = 1.0;
     if (back_face < 1.0) {
         shadow = max(static_sun_shadow(p, geometric, to_shadow_light, fast), back_face);
+    }
+    var pom_shadow = 1.0;
+    if (variant == 7u && relief_hit.fade > 0.001) {
+        let pom_dir = select(to_shadow_light, -material.sun_direction.xyz, material.sun_direction.w > 0.0);
+        if (dot(pom_dir, pom_dir) > 0.01) {
+            let light_ts = vec3<f32>(dot(t, pom_dir), dot(b, pom_dir), dot(geometric, pom_dir));
+            pom_shadow = relief_self_shadow(slot, material.variant.y, relief_hit, light_ts);
+        }
     }
     let lightmap_uv = in.uv_b * inst_lm_scale.zw + inst_lm_scale.xy;
     // A prop has no lightmap: its lamps and sun count whole, as under a lightmap of alpha 1 and no
@@ -730,6 +877,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         lightmap_kept = 1.0 - darken * extra_darken;
         spec_shadow = select(min(shadow, max(lm_raw.a, 0.2)), shadow, prop);
     }
+    diffuse_shadow *= pom_shadow;
+    spec_shadow *= pom_shadow;
+    lightmap_kept *= mix(1.0, pom_shadow, 0.45);
 
     // The lamps and sun count where the lightmap's alpha says the sun reached; the lightmap itself,
     // and the ambient colour, everywhere.
@@ -761,7 +911,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let v_game = game_axes(v);
     let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
     let lod = (1.0 - exponent / 255.0) * 9.0;
-    let reflection_authored = iec_linear_to_srgb(sample_reflection_level(slot, r_game, lod).rgb) * material.misc.y;
+    let reflection_authored = iec_linear_to_srgb(sample_reflection_level(slot, r_game, lod).rgb) * material.misc.y * dao_env_fresnel_boost(n, v, exponent);
     let total_specular = max(
         srgb_to_linear_extended((specular * spec_shadow + dynamic_specular) * 3.0 + reflection_authored)
             + (specular_linear * spec_shadow + dynamic_specular_linear) * 1.5,
@@ -774,5 +924,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     let out_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u);
-    return finish(slot, material, colour, to_eye, out_alpha, alpha_blended, inst_tint);
+    return finish(slot, material, colour, to_eye, out_alpha, alpha_blended, inst_tint, a2c_cov, out_fw);
 }
