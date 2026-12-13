@@ -208,6 +208,14 @@ impl Entry {
         Self::new(action, false)
     }
 
+    pub(crate) fn wait(ms: i32) -> Self {
+        Self::giving_way(SubAction::Wait { ms })
+    }
+
+    pub(crate) fn draw_or_sheathe(on: DrawOn) -> Self {
+        Self::new(SubAction::DrawOrSheathe { begun: false, on }, true)
+    }
+
     /// What is left of a timed step, milliseconds (`SubAction::RemainingMs` 0x007A1AE0: 0 for a length not above 0).
     pub fn remaining_ms(&self) -> i32 {
         if self.length_ms > 0 {

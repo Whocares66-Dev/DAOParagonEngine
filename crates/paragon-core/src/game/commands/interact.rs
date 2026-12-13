@@ -396,18 +396,6 @@ impl Interacting {
     pub(crate) fn write(&self, record: &mut Subaction) {
         record.data.set_objects(vec![self.partner]);
     }
-
-    /// The sync animation a save's record holds, from its first phase.
-    pub(crate) fn read(record: &Subaction) -> Self {
-        Self::new(
-            record
-                .data
-                .objects()
-                .first()
-                .copied()
-                .unwrap_or(crate::scripting::value::OBJECT_INVALID),
-        )
-    }
 }
 
 /// The start (`Commands::InteractStart` 0x00743690): the partner and the walk it queues with the turn after it

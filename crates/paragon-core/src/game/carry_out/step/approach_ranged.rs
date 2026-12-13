@@ -35,6 +35,7 @@ use crate::game::combat::attack::TARGET_DESTROYED;
 use crate::game::combat::attack::reach;
 use crate::game::commands::CommandData;
 use crate::game::commands::Subaction;
+use crate::game::data_arrays::Object;
 use crate::game::performing::run_flag;
 use crate::game::performing::runs;
 use crate::math::Vec2;
@@ -123,12 +124,7 @@ impl ApproachRanged {
             away: float(AWAY_FLOAT),
             timeout: Some(float(TIMEOUT_FLOAT)).filter(|t| *t > 0.0),
             ..Self::new(
-                record
-                    .data
-                    .objects()
-                    .first()
-                    .copied()
-                    .unwrap_or(crate::scripting::value::OBJECT_INVALID),
+                record.data.get(Object::at(0)),
                 (float(0), float(1)),
                 record.data.is_flag_set(FLAG_ALLOW_DEAD),
             )
@@ -145,11 +141,7 @@ pub(in crate::game::carry_out) fn move_to_object_start(
     object: u32,
     command: &CommandData,
 ) -> Vec<Entry> {
-    let target = command
-        .objects
-        .first()
-        .copied()
-        .unwrap_or(crate::scripting::value::OBJECT_INVALID);
+    let target = command.object(0);
     let placeable = world.get(target).is_some_and(|t| t.kind == ObjectType::Placeable);
     let mode = drive::creature_movement_mode(world, object);
     if placeable {

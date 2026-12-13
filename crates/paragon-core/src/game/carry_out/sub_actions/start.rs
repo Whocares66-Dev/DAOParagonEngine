@@ -52,9 +52,7 @@ pub fn started(world: &World, tables: &dyn Data, object: u32, command: &CommandD
         return Vec::new();
     }
     match command.kind {
-        WAIT => vec![Entry::giving_way(SubAction::Wait {
-            ms: command.get_integer(0),
-        })],
+        WAIT => vec![Entry::wait(command.get_integer(0))],
         SHEATHING => sheathing_steps(command),
         MOVE_TO_LOCATION => move_to_location_start(world, object, command),
         TURN => turn_start(command),
@@ -107,16 +105,7 @@ fn switch_weapon_sets_start(world: &World, object: u32, command: &CommandData) -
     let drawn = world.creature(object).is_some_and(|o| o.combat.weapons_drawn());
     let switch = Entry::new(SubAction::SwitchWeaponSet { set }, true);
     if drawn {
-        vec![
-            switch,
-            Entry::new(
-                SubAction::DrawOrSheathe {
-                    begun: false,
-                    on: DrawOn::Draw,
-                },
-                true,
-            ),
-        ]
+        vec![switch, Entry::draw_or_sheathe(DrawOn::Draw)]
     } else {
         vec![switch]
     }
@@ -158,9 +147,7 @@ pub fn loaded(command: &CommandData, saved: Vec<Subaction>) -> Vec<Entry> {
     }
     match command.kind {
         SHEATHING => sheathing_steps(command),
-        WAIT => vec![Entry::giving_way(SubAction::Wait {
-            ms: command.get_integer(0),
-        })],
+        WAIT => vec![Entry::wait(command.get_integer(0))],
         _ => Vec::new(),
     }
 }
@@ -169,18 +156,7 @@ pub fn loaded(command: &CommandData, saved: Vec<Subaction>) -> Vec<Entry> {
 /// int 1 milliseconds (36, byte 0, `PUSH 0` at 0x00742A5C), then the draw or sheathe on its data (48, byte 1, `PUSH
 /// 0x1` at 0x00742A99).
 fn sheathing_steps(command: &CommandData) -> Vec<Entry> {
-    vec![
-        Entry::giving_way(SubAction::Wait {
-            ms: command.ints.get(1).copied().unwrap_or(0),
-        }),
-        Entry::new(
-            SubAction::DrawOrSheathe {
-                begun: false,
-                on: DrawOn::Command,
-            },
-            true,
-        ),
-    ]
+    vec![Entry::wait(command.int(1)), Entry::draw_or_sheathe(DrawOn::Command)]
 }
 
 /// What a draw or sheathe (`CSSubActionHandler::DrawOrSheathe` 0x007A26E0) adds behind it once it has chosen its `step`

@@ -37,6 +37,7 @@ use crate::game::commands::CommandData;
 use crate::game::commands::SUCCESSFUL;
 use crate::game::commands::Subaction;
 use crate::game::commands::USE_OBJECT;
+use crate::game::data_arrays::Object;
 use crate::game::items::loot;
 use crate::math::Vec2;
 use crate::math::Vec3;
@@ -113,12 +114,7 @@ impl ApproachMelee {
     /// The walk a save's record holds, to be set up again from where its creature stands.
     pub(in crate::game::carry_out) fn read(record: &Subaction) -> Self {
         Self::new(
-            record
-                .data
-                .objects()
-                .first()
-                .copied()
-                .unwrap_or(crate::scripting::value::OBJECT_INVALID),
+            record.data.get(Object::at(0)),
             record.data.floats().get(TIMEOUT_FLOAT).copied().filter(|t| *t > 0.0),
             record.data.ints().get(MODE_INT).copied().unwrap_or(0),
         )
@@ -131,11 +127,7 @@ impl ApproachMelee {
 /// use (sub-action 21, 0x00745A6C); for a user whose creature cast (slot 0x10, 0x00745960) is null, the use alone (`JZ
 /// 0x00745a30`), from where it stands.
 pub(in crate::game::carry_out) fn use_object_start(world: &World, object: u32, command: &CommandData) -> Vec<Entry> {
-    let target = command
-        .objects
-        .first()
-        .copied()
-        .unwrap_or(crate::scripting::value::OBJECT_INVALID);
+    let target = command.object(0);
     let use_it = Entry::giving_way(SubAction::UseObject { target });
     if !world.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
         return vec![use_it];

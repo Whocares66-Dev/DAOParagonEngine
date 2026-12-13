@@ -514,6 +514,23 @@ fn the_stance_runs_before_the_cast_clip_and_holds_it() {
     assert!(host.played.is_empty(), "the cast clip waits: {:?}", host.played);
 }
 
+#[test]
+fn an_aims_events_shift_only_once_for_time_away() {
+    let mut world = World::default();
+    let phase = aimed((Some(1.0), Some(2.0), Some(3.0)));
+    let (caster, _, mut state) = casting(&mut world, phase);
+    state.away = -0.5;
+    let mut host = aim_host(0.0);
+    for now in [0.0, 0.25] {
+        host.now = now;
+        state = step_use(&mut world, None, state, &mut host, caster).0.unwrap();
+        let (steps, rest) = aim_steps(&state.phase);
+        assert_eq!(steps, (Some(1.5), Some(2.5), Some(3.5)));
+        assert_eq!(rest, (AIM_IMPACT_AT + 0.5, false, AIM_UNTIL));
+        assert!(matches!(state.phase, CastPhase::Aimed { wait: (0.0, 0.0), .. }));
+    }
+}
+
 /// While an aimed use waits, the use-ability command shall run each step once when due, in this order: loop, Fire,
 /// Withdraw, letting each go once run; the others keep their times. [LinkSubAction 0x0073CF20: push_back at
 /// 0x0073CF42; SubActionPool::Release 0x0073C810: 0x0073C871..0x0073C8F9; RemoveSubAction 0x00745240]

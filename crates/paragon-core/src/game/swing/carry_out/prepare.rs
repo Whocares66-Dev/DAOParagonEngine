@@ -25,13 +25,7 @@ pub(crate) fn prepare_run(f: &mut Game<'_>, host: &mut dyn AttackHost, object: u
     } else {
         let now = host.now();
         host.say(format!("{now:.2} s: object {object} draws before its swing"));
-        Some(Entry::new(
-            SubAction::DrawOrSheathe {
-                begun: false,
-                on: DrawOn::Draw,
-            },
-            true,
-        ))
+        Some(Entry::draw_or_sheathe(DrawOn::Draw))
     };
     let kind = if order.ranged.is_some() {
         StrikeKind::Shot

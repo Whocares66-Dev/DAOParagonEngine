@@ -45,11 +45,7 @@ pub(in crate::game::carry_out) fn start_conversation_start(
     object: u32,
     command: &CommandData,
 ) -> Vec<Entry> {
-    let target = command
-        .objects
-        .first()
-        .copied()
-        .unwrap_or(crate::scripting::value::OBJECT_INVALID);
+    let target = command.object(0);
     let talk = Entry::giving_way(SubAction::Talk { target, waited: false });
     let (Some(listener), Some(speaker), Some(speaker_place)) =
         (world.place(target), world.model_state(object), world.place(object))

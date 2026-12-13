@@ -33,6 +33,7 @@ use crate::game::combat::attack::turn_toward::{turn_to_object_way, turn_to_point
 use crate::game::commands::CommandData;
 use crate::game::commands::Subaction;
 use crate::game::commands::{SUBACTION_TURN_OBJECT, SUBACTION_TURN_POINT};
+use crate::game::data_arrays::Object;
 use crate::math::Vec3;
 use crate::world::objects::scene;
 
@@ -96,14 +97,7 @@ impl Turning {
         let toward = match kind {
             SUBACTION_TURN_FACING => Toward::Facing(vector),
             SUBACTION_TURN_POINT => Toward::Point(vector),
-            SUBACTION_TURN_OBJECT => Toward::Object(
-                record
-                    .data
-                    .objects()
-                    .first()
-                    .copied()
-                    .unwrap_or(crate::scripting::value::OBJECT_INVALID),
-            ),
+            SUBACTION_TURN_OBJECT => Toward::Object(record.data.get(Object::at(0))),
             _ => return None,
         };
         Some(Self {

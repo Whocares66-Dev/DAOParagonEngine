@@ -106,16 +106,11 @@ pub struct Abilities {
 /// the set has where it is, so the order counts only among the trees a new set lacks. An empty name asks nothing
 /// (0x006B5B3E).
 pub fn reapply_animation_trees(world: &World, creature: u32) -> Vec<crate::world::properties::TreeOrder> {
-    world.abilities(creature).map_or_else(Vec::new, |o| {
-        o.trees
-            .keys()
-            .filter(|name| !name.is_empty())
-            .map(|name| crate::world::properties::TreeOrder::Apply {
-                kind: crate::animation::trees::APPLY,
-                name: name.clone(),
-            })
-            .collect()
-    })
+    world
+        .abilities(creature)
+        .into_iter()
+        .flat_map(Abilities::reapply_tree_orders)
+        .collect()
 }
 
 impl Abilities {

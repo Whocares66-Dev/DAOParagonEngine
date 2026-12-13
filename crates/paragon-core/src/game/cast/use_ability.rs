@@ -304,45 +304,32 @@ pub fn current_of(world: &World, object: u32, property: i32) -> Option<f32> {
 }
 
 impl CastPhase {
-    /// The phase with its animation's event times `lost` seconds later (the aim's wait and the phases' ends are
-    /// sub-actions').
-    fn postponed(self, lost: f32) -> Self {
+    /// Delay animation events while keeping the aim's wait and the command deadlines fixed.
+    fn postpone(&mut self, lost: f32) {
         match self {
-            Self::Conjure { from, until, loop_from } => Self::Conjure {
-                from,
-                until,
-                loop_from: loop_from.map(|(at, row)| (at + lost, row)),
-            },
-            Self::Cast {
-                mut impacts,
-                until,
-                then,
-            } => {
+            Self::Conjure {
+                loop_from: Some((at, _)),
+                ..
+            } => *at += lost,
+            Self::Cast { impacts, then, .. } => {
                 impacts.postpone(lost);
-                Self::Cast {
-                    impacts,
-                    until,
-                    then: then.map(|(at, row, length, begun)| (at + lost, row, length, begun)),
+                if let Some((at, ..)) = then {
+                    *at += lost;
                 }
             }
             Self::Aimed {
-                wait,
                 loop_at,
                 fire_at,
                 withdraw_at,
                 impact_at,
-                impacted,
-                until,
-            } => Self::Aimed {
-                wait,
-                loop_at: loop_at.map(|t| t + lost),
-                fire_at: fire_at.map(|t| t + lost),
-                withdraw_at: withdraw_at.map(|t| t + lost),
-                impact_at: impact_at + lost,
-                impacted,
-                until,
-            },
-            other => other,
+                ..
+            } => {
+                for at in [loop_at, fire_at, withdraw_at].into_iter().flatten() {
+                    *at += lost;
+                }
+                *impact_at += lost;
+            }
+            _ => {}
         }
     }
 }
@@ -355,7 +342,7 @@ impl Casting {
         let lost = (away - self.away) as f32;
         self.away = away;
         if lost > 0.0 {
-            self.phase = self.phase.postponed(lost);
+            self.phase.postpone(lost);
             self.load = self.load.map(|t| t + lost);
         }
     }

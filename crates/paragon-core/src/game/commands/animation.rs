@@ -249,13 +249,7 @@ impl PlayingAnimation {
         self.lead
     }
 
-    /// The play as its sub-action's data holds it, which a save writes (`SubAction::Write` 0x00743C70): the animation
-    /// now playing (int 0), nLoops (int 2), the phase (int 3), the explicit next and the lead (ints 4 and 5), the first
-    /// clip's blend (int 7: 1 the 3.0 fade, 2 at once); the placement's share and yaw (floats 1 and 2) and place
-    /// (vector 1); flag 0 the set-up done, flags 1 and 2 the placement's place and yaw given, flag 4 play next, flag 5
-    /// the controller counted out. These are the indices `CSSubActionHandler::PlayAnimation` (0x007A4390) reads them
-    /// from and `Commands::PlayAnimationStart` (0x00744870) copies a command's into.
-    pub fn write(&self, record: &mut crate::game::commands::Subaction) {
+    pub(super) fn saved_ints(&self, tree_kind: i32) -> [i32; 8] {
         let blend = if !self.blend_in {
             BLEND_CODE_INSTANT
         } else if self.follow_on {
@@ -263,16 +257,26 @@ impl PlayingAnimation {
         } else {
             0
         };
-        record.data.set_ints(vec![
+        [
             self.animation,
-            0,
+            tree_kind,
             self.loops,
             i32::from(self.phase.unwrap_or(0)),
             self.explicit,
             self.lead,
             0,
             blend,
-        ]);
+        ]
+    }
+
+    /// The play as its sub-action's data holds it, which a save writes (`SubAction::Write` 0x00743C70): the animation
+    /// now playing (int 0), nLoops (int 2), the phase (int 3), the explicit next and the lead (ints 4 and 5), the first
+    /// clip's blend (int 7: 1 the 3.0 fade, 2 at once); the placement's share and yaw (floats 1 and 2) and place
+    /// (vector 1); flag 0 the set-up done, flags 1 and 2 the placement's place and yaw given, flag 4 play next, flag 5
+    /// the controller counted out. These are the indices `CSSubActionHandler::PlayAnimation` (0x007A4390) reads them
+    /// from and `Commands::PlayAnimationStart` (0x00744870) copies a command's into.
+    pub fn write(&self, record: &mut crate::game::commands::Subaction) {
+        record.data.set_ints(self.saved_ints(0).to_vec());
         let placement = self.placement.unwrap_or(crate::game::sync::Placement {
             position: None,
             facing: None,

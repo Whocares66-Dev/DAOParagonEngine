@@ -111,11 +111,7 @@ pub(in crate::game::carry_out) fn move_to_location_start(
     object: u32,
     command: &CommandData,
 ) -> Vec<Entry> {
-    let delay = command
-        .ints
-        .get(crate::game::party::follow::MOVE_DELAY)
-        .copied()
-        .unwrap_or(0);
+    let delay = command.int(crate::game::party::follow::MOVE_DELAY);
     let range = (
         command.floats.first().copied().unwrap_or(0.0),
         command.floats.get(1).copied().unwrap_or(0.0),
@@ -123,7 +119,7 @@ pub(in crate::game::carry_out) fn move_to_location_start(
     let mode = drive::creature_movement_mode(world, object);
     let facing = command.location.map_or(Vec3::ZERO, |l| l.vector());
     vec![
-        Entry::giving_way(SubAction::Wait { ms: delay }),
+        Entry::wait(delay),
         Entry::giving_way(SubAction::MoveToLocation(MoveToLocation::new(None, range, mode))),
         Entry::giving_way(SubAction::Turn(Turning::facing(facing))),
     ]

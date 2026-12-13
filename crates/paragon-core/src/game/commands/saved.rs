@@ -10,7 +10,7 @@
 //! (0x00744DF0, 0x00747100) puts the queue back in order and the command under way as the current one with its
 //! sub-actions raw, its start handler not called: it resumes (SAVES.md :92), and is never in the queue (:98).
 
-use super::animation::BLEND_CODE_INSTANT;
+use super::animation::{BLEND_CODE_INSTANT, PlayingAnimation};
 use super::{
     ATTACK, CommandData, FLY, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_POINTS, PLAY_ANIMATION, Subaction,
     TURN, USE_ABILITY, WAIT,
@@ -140,27 +140,7 @@ impl CommandData {
                 let seconds = self.floats.first().copied().unwrap_or(0.0);
                 read(&[(seconds * crate::ai::ai_slice::MS_PER_SECOND).round() as i32])
             }
-            // Ints 4 and 5 hold the explicit next animation and the lead. Int 7 holds a queued block's blend.
-            PLAY_ANIMATION => {
-                use super::animation::{BLOCK_BLEND_FOLLOW_ON, BLOCK_BLEND_INT};
-                let blend = if self.ints.get(3) == Some(&0) {
-                    BLEND_CODE_INSTANT
-                } else if self.int(BLOCK_BLEND_INT) == BLOCK_BLEND_FOLLOW_ON {
-                    BLOCK_BLEND_FOLLOW_ON
-                } else {
-                    0
-                };
-                read(&[
-                    self.int(0),
-                    self.int(TREE_KIND_INT),
-                    self.int(1),
-                    0,
-                    self.int(4),
-                    self.int(5),
-                    0,
-                    blend,
-                ])
-            }
+            PLAY_ANIMATION => read(&PlayingAnimation::new(self).saved_ints(self.int(TREE_KIND_INT))),
             ATTACK => read(&[0, 0, self.int(0)]),
             USE_ABILITY if self.ints.is_empty() => read(&[0]),
             MOVE_TO_LOCATION | FLY | JUMP_TO_LOCATION => read(&[]),

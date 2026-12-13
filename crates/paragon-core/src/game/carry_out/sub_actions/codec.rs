@@ -16,6 +16,7 @@ use crate::game::commands::{
     CommandData, SUBACTION_ANIMATION, SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT,
     SUBACTION_EXECUTE_EFFECT, SUBACTION_WAIT, Subaction,
 };
+use crate::game::data_arrays::Object;
 use crate::game::swing::AttackOrder;
 use crate::game::swing::carry_out::{AttackApproach, Strike, StrikeKind};
 use crate::world::properties::TreeOrder;
@@ -121,12 +122,7 @@ impl SubAction {
     /// cleared, 0x00743C9F).
     fn read_attack(command: &CommandData, record: &Subaction) -> Option<Self> {
         use crate::game::commands::{SUBACTION_PENDING, SUBACTION_TURN_OBJECT};
-        let target = record
-            .data
-            .objects()
-            .first()
-            .copied()
-            .unwrap_or(crate::scripting::value::OBJECT_INVALID);
+        let target = record.data.get(Object::at(0));
         let float = |i: usize| record.data.floats().get(i).copied().unwrap_or(0.0);
         let flag = record.data.is_flag_set(0);
         let order = |ranged: Option<f32>, spaces: f32| AttackOrder { target, ranged, spaces };
@@ -180,12 +176,7 @@ impl SubAction {
         if command.kind == crate::game::commands::ATTACK {
             return Self::read_attack(command, record);
         }
-        let object = record
-            .data
-            .objects()
-            .first()
-            .copied()
-            .unwrap_or(crate::scripting::value::OBJECT_INVALID);
+        let object = record.data.get(Object::at(0));
         let flag = record.data.is_flag_set(0);
         let int = |i: usize| record.data.ints().get(i).copied().unwrap_or(0);
         Some(match record.kind {
@@ -209,7 +200,7 @@ impl SubAction {
                 target: object,
                 waited: flag,
             },
-            SUBACTION_INTERACT => Self::InteractWithObject(Interacting::read(record)),
+            SUBACTION_INTERACT => Self::InteractWithObject(Interacting::new(object)),
             SUBACTION_ANIMATION => Self::PlayAnimation(Box::new(PlayAnimationStep::read(record, added_by(command)))),
             SUBACTION_APPLY_TREE if flag => Self::RemoveTemporaryTrees,
             SUBACTION_APPLY_TREE => Self::ApplyTree(TreeOrder::Apply {

@@ -71,12 +71,7 @@ pub(in crate::game::carry_out) fn interact_start(
         Ok(start) => start,
         Err(SUCCESSFUL) => return Vec::new(),
         Err(_) => {
-            let partner = command
-                .objects
-                .first()
-                .copied()
-                .unwrap_or(crate::scripting::value::OBJECT_INVALID);
-            return vec![animation(partner)];
+            return vec![animation(command.object(0))];
         }
     };
     let range = (interact::REPOSITION_RANGE, 0.0);

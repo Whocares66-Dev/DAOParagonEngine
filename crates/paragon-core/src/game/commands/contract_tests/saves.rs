@@ -280,11 +280,20 @@ fn a_new_plays_record_holds_the_commands_loops_next_lead_and_blend() {
         written(&block).data.ints(),
         [181, 0, 0, 0, 0, 0, 0, BLOCK_BLEND_FOLLOW_ON]
     );
+    let mut instant = block.clone();
+    instant.set_int(3, 0);
+    assert_eq!(instant.to_saved().data.ints(), [181, 1, 0, 0, 0, 0, 0, 2]);
+    assert_eq!(written(&instant).data.ints(), [181, 0, 0, 0, 0, 0, 0, 2]);
+
     let script = |blend_in: i32| CommandData {
         kind: PLAY_ANIMATION,
         ints: vec![5, 3, 0, blend_in],
         ..CommandData::default()
     };
+    let mut default_blend = script(0);
+    default_blend.ints.truncate(3);
+    assert_eq!(default_blend.to_saved().data.ints(), [5, 0, 3, 0, 0, 0, 0, 0]);
+    assert_eq!(written(&default_blend).data.ints(), [5, 0, 3, 0, 0, 0, 0, 0]);
     // (case, the script's blend in, the record's ints)
     let cases = [
         ("a blend in", 1, [5, 0, 3, 0, 0, 0, 0, 0]),
