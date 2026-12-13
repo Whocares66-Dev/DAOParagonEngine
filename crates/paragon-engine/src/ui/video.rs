@@ -57,7 +57,7 @@ impl Plugin for VideoPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Movies>()
             .add_device_audio::<MovieSound>()
-            .add_systems(PreUpdate, playback::keys.after(bevy::input::InputSystems))
+            .add_systems(PreUpdate, playback::keys.after(crate::input::InputSet::Read))
             // The movie mode's update (`GameModeMovie::Update` 0x006DC200) plays what was queued.
             .add_systems(
                 Update,
@@ -236,4 +236,11 @@ pub fn quad(window: (f32, f32), movie: (u32, u32)) -> (f32, f32) {
     let aspect = movie.0 as f32 / movie.1.max(1) as f32;
     let ratio = (w / h.max(1.0)) / aspect;
     if ratio > 1.0 { (h * aspect, h) } else { (w, w / aspect) }
+}
+
+#[cfg(test)]
+impl VideoPlugin {
+    pub(crate) fn keys_system() -> std::any::TypeId {
+        IntoSystem::into_system(playback::keys).system_type()
+    }
 }

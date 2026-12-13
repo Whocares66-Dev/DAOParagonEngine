@@ -482,3 +482,58 @@ fn movie_reaching_eof_before_first_picture_ends_immediately() {
         "EOF before first picture must terminate the movie"
     );
 }
+
+#[test]
+fn space_skips_active_script_movie_in_one_preupdate() {
+    use bevy::input::{
+        ButtonState,
+        keyboard::{Key, KeyboardInput},
+    };
+    use bevy::window::WindowEvent;
+    use paragon_core::input::{InputState, modes::Slot, tables::Group};
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default(), VideoPlugin));
+    crate::input::bindings::test_bindings(&mut app);
+    let world = app.world_mut();
+    world
+        .resource_mut::<InputState>()
+        .modes
+        .activate(Slot::GameMode, Group::GameModeMovie);
+    let mut active = Active::for_test(
+        paragon_assets::VideoInfo {
+            width: 1,
+            height: 1,
+            fps: 10.0,
+            duration: 1.0,
+            audio_rate: 44100,
+            audio_channels: 2,
+        },
+        std::sync::mpsc::channel().1,
+        None,
+        default(),
+        Entity::PLACEHOLDER,
+        Entity::PLACEHOLDER,
+    );
+    active.request.origin = Origin::Script;
+    world.insert_resource(Movies {
+        active: Some(active),
+        first_run: Some(false),
+        ..default()
+    });
+    world.write_message(WindowEvent::KeyboardInput(KeyboardInput {
+        key_code: KeyCode::Space,
+        logical_key: Key::Space,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    }));
+    world.run_schedule(PreUpdate);
+    assert!(
+        world
+            .resource::<Messages<crate::input::KeyMessage>>()
+            .iter_current_update_messages()
+            .any(|m| *m == crate::input::KeyMessage::SkipMovie)
+    );
+    assert!(world.resource::<Movies>().skip);
+}

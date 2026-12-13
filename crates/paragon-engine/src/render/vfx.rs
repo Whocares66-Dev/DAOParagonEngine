@@ -94,7 +94,7 @@ impl Plugin for VfxPlugin {
                         .after(crate::scripting::world_pass::world_frame),
                     aim_ring.after(crate::input::aim::AimSystems),
                     land_projectiles,
-                    advance_effects,
+                    advance_effects.after(crate::frame::FrameStepSet),
                     remote_choices.pipe(remote_materials),
                 )
                     .chain()

@@ -64,8 +64,11 @@ pub(crate) enum Source {
 pub struct Ducking(pub(crate) paragon_core::audio::ducking::Ducking<Source>);
 
 pub(crate) fn register(app: &mut App) {
-    app.init_resource::<Ducking>()
-        .add_systems(Update, duck.before(crate::audio::music::area_theme));
+    app.init_resource::<Ducking>().add_systems(
+        Update,
+        duck.in_set(crate::frame::ModeUpdateSet)
+            .before(crate::audio::music::area_theme),
+    );
 }
 
 /// Collects each category's effective authored linear volume down the tree (`parent × child`), keyed in lower case.
@@ -157,4 +160,11 @@ fn duck(
     }
     let on: Vec<Source> = on.into_iter().map(|(s, _)| s).collect();
     mixer.ducks = ducking.0.step(&on, dt);
+}
+
+#[cfg(test)]
+impl Ducking {
+    pub(crate) fn duck_system() -> std::any::TypeId {
+        IntoSystem::into_system(duck).system_type()
+    }
 }

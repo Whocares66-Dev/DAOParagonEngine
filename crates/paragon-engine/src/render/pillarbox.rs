@@ -27,8 +27,12 @@ use bevy::window::PrimaryWindow;
 use paragon_core::gui::GameMode;
 
 pub(crate) fn register(app: &mut App) {
-    app.init_resource::<Pillarbox>()
-        .add_systems(Update, follow_modes.before(crate::frame::InterfaceUpdateSet));
+    app.init_resource::<Pillarbox>().add_systems(
+        Update,
+        follow_modes
+            .after(crate::frame::WorldPassSet)
+            .before(crate::frame::InterfaceUpdateSet),
+    );
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.add_systems(
             Core3d,
@@ -143,5 +147,51 @@ fn black_sides(
                 depth_or_array_layers: 1,
             },
         );
+    }
+}
+
+#[test]
+fn ultrawide_camera_tracks_dialog_entry_and_exit_at_presentation() {
+    use crate::frame::{FrameOrderPlugin, InterfacePhase, WorldPassSet};
+    let mut app = App::new();
+    paragon_core::world::World::install(app.world_mut());
+    app.add_plugins((FrameOrderPlugin, crate::modes::ModesPlugin));
+    register(&mut app);
+    app.world_mut().spawn((
+        PrimaryWindow,
+        Window {
+            resolution: (2560, 1080).into(),
+            ..default()
+        },
+    ));
+    app.world_mut().spawn((Camera::default(), PathCamera));
+    app.add_systems(
+        Update,
+        (|world: &mut World| {
+            let mode = match world.resource::<State<GameMode>>().get() {
+                GameMode::Dialog => GameMode::Explore,
+                _ => GameMode::Dialog,
+            };
+            crate::modes::enter_for_test(world, mode);
+        })
+        .in_set(WorldPassSet),
+    );
+    app.add_systems(
+        Update,
+        (|state: Res<State<GameMode>>, cameras: Query<&Camera, With<PathCamera>>| {
+            let viewport = cameras.single().unwrap().viewport.as_ref();
+            let rect = viewport.map(|v| (v.physical_position.x, v.physical_size.x));
+            assert_eq!(rect, (*state.get() == GameMode::Dialog).then_some((320, 1920)));
+        })
+        .in_set(InterfacePhase::Present),
+    );
+    app.world_mut().run_schedule(Update);
+    app.world_mut().run_schedule(Update);
+}
+
+#[cfg(test)]
+impl Pillarbox {
+    pub(crate) fn follow_modes_system() -> std::any::TypeId {
+        IntoSystem::into_system(follow_modes).system_type()
     }
 }

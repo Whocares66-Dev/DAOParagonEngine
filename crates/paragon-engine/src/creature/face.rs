@@ -534,7 +534,7 @@ fn handed(bone: &paragon_assets::FaceBone) -> HandedBone {
 /// (`begin`) while its fade eases out; with no face playing, the fade alone.
 #[allow(clippy::too_many_arguments)]
 fn clock(
-    time: Res<Time>,
+    time: Res<Time<Virtual>>,
     #[cfg(feature = "gui")] real_time: Option<Res<Time<Real>>>,
     #[cfg(feature = "gui")] clones: Query<(), With<crate::ui::picker_stage::PickerClone>>,
     voices: Query<(Entity, &Speaking, Option<&crate::audio::MixerVoice>)>,
@@ -742,7 +742,7 @@ mod tests {
         let actor = actor(&install, "humanmale.fxa").expect("actor");
         let bone_count = actor.bone_names().len();
         let mut app = App::new();
-        app.init_resource::<Time>()
+        app.init_resource::<Time<Virtual>>()
             .add_message::<StartVoice>()
             .add_message::<RestartVoice>()
             .add_systems(Update, (clock, restore, apply).chain());
@@ -792,7 +792,7 @@ mod tests {
         let anim = set.find("36454_m").expect("animation");
         let bone_count = actor.bone_names().len();
         let mut app = App::new();
-        app.init_resource::<Time>()
+        app.init_resource::<Time<Virtual>>()
             .init_resource::<Time<Real>>()
             .add_message::<StartVoice>()
             .add_message::<RestartVoice>()
@@ -835,5 +835,56 @@ mod tests {
             .map(|m| m.slot)
             .collect();
         assert_eq!(starts, vec![slot]);
+    }
+
+    #[test]
+    fn face_clock_ignores_temporary_animation_time() {
+        use crate::creature::clipset;
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let actor = actor(&install, "humanmale.fxa").unwrap();
+        let set = set_of(&install, "36454_m").unwrap();
+        let anim = set.find("36454_m").unwrap();
+        let count = actor.bone_names().len();
+        let mut app = App::new();
+        app.add_plugins(crate::frame::FrameOrderPlugin)
+            .add_message::<StartVoice>()
+            .add_message::<RestartVoice>()
+            // These sets bracket the clip systems' temporary generic clock in FrameOrderPlugin.
+            .add_systems(PostUpdate, clock.after(clipset::advance).before(clipset::expire));
+        app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        let creature = app
+            .world_mut()
+            .spawn(FacePlay {
+                instance: Instance::play(0.0, set.anim_end(anim)),
+                end: set.anim_end(anim),
+                voice_pending: false,
+                set,
+                anim,
+                slot: None,
+                looping: false,
+            })
+            .id();
+        app.world_mut().spawn((
+            FigureOf(creature),
+            FaceRig {
+                actor,
+                bones: vec![None; count],
+                pose: FacePose::new(vec![Some(0); count]),
+                head_base: vec![false; count],
+                applied: Vec::new(),
+            },
+        ));
+        for ms in [10, 90] {
+            app.world_mut()
+                .resource_mut::<Time<crate::frame::Animation>>()
+                .advance_by(std::time::Duration::from_millis(ms));
+            app.world_mut().run_schedule(PostUpdate);
+            assert_eq!(
+                app.world().get::<FacePlay>(creature).unwrap().instance.local_time(),
+                0.0
+            );
+        }
     }
 }

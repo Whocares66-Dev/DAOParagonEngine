@@ -242,6 +242,8 @@ impl Plugin for ScriptPlugin {
                         .before(crate::frame::FrameStepSet),
                     lod_bands
                         .in_set(crate::frame::ModeUpdateSet)
+                        // The cut's deferred timeline step supplies this frame's camera origin.
+                        .after(crate::conversation::cutscene::CutsceneStepSet)
                         .after(crate::camera::CameraUpdateSet),
                     scene_model::scene_states
                         .pipe(scene_model::scene_model)
@@ -289,5 +291,15 @@ impl Plugin for ScriptPlugin {
         if crate::settings::Settings::in_world(app.world()).diagnostics.anim_trace {
             app.add_systems(Update, trace_clips);
         }
+    }
+}
+
+#[cfg(test)]
+impl ScriptPlugin {
+    pub(crate) fn step_animation_system() -> std::any::TypeId {
+        IntoSystem::into_system(step_animation).system_type()
+    }
+    pub(crate) fn lod_bands_system() -> std::any::TypeId {
+        IntoSystem::into_system(lod_bands).system_type()
     }
 }

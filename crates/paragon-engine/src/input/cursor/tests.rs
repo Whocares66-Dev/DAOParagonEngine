@@ -330,3 +330,56 @@ fn load_cursors_0x004158c0_maps_its_mixed_case_names_lower_cased() {
     assert_eq!(set(&mut cursors, "target_creatureLock_pressed"), Some((1, 0)));
     assert_eq!(set(&mut cursors, "TARGET_CREATURELOCK"), Some((1, 0)));
 }
+
+#[test]
+fn paused_cut_hides_cursor_on_switch_and_after_motion() {
+    use bevy::window::{CursorIcon, CustomCursor, PrimaryWindow};
+    use paragon_core::gui::GameMode;
+    let mut app = App::new();
+    paragon_core::world::World::install(app.world_mut());
+    app.add_plugins(crate::modes::ModesPlugin);
+    crate::input::bindings::test_bindings(&mut app);
+    // The production pick orders shape selection after the current pointer sample.
+    crate::input::controls::register(&mut app);
+    register(&mut app);
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
+    let install = paragon_assets::Index::build(&path, None, None).unwrap();
+    let mut cursors = two_cursors();
+    cursors.by_name.insert(
+        "hidden_cursor".into(),
+        CustomCursorImage {
+            hotspot: (3, 3),
+            ..default()
+        },
+    );
+    app.insert_resource(crate::world::level::Install(std::sync::Arc::new(install)))
+        .insert_resource(cursors)
+        .init_resource::<crate::ui::hud::PointerOverGui>()
+        .init_resource::<Time>()
+        .init_resource::<Time<Virtual>>()
+        .init_resource::<Time<crate::frame::Frame>>()
+        .init_schedule(Update);
+    let world = app.world_mut();
+    world.resource_mut::<Time<Virtual>>().pause();
+    let window = world.spawn((PrimaryWindow, Window::default())).id();
+    crate::modes::enter_for_test(world, GameMode::Cutscene);
+    let mut step = |x, ms| {
+        world
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::new(x, 50.0)));
+        world
+            .resource_mut::<Time<crate::frame::Frame>>()
+            .advance_by(std::time::Duration::from_millis(ms));
+        world.run_schedule(PreUpdate);
+        world.run_schedule(Update);
+        match world.get::<CursorIcon>(window) {
+            Some(CursorIcon::Custom(CustomCursor::Image(image))) => Some(image.hotspot.0),
+            _ => None,
+        }
+    };
+    assert_eq!(
+        [step(50.0, 20), step(55.0, 20), step(55.0, 3000), step(55.0, 20)],
+        [Some(3), Some(1), Some(1), Some(3)]
+    );
+}

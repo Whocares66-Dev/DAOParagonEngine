@@ -181,6 +181,27 @@ impl Inputs {
     }
 }
 
+pub(super) fn add_systems(app: &mut App) {
+    app.init_resource::<Registered>()
+        .init_resource::<Inputs>()
+        .init_resource::<KeyRemap>()
+        .add_message::<KeyMessage>()
+        .configure_sets(PreUpdate, super::InputSet::Read.after(bevy::input::InputSystems))
+        .add_systems(PreUpdate, (register, read).chain().in_set(super::InputSet::Read));
+}
+
+#[cfg(test)]
+pub(crate) fn test_bindings(app: &mut App) {
+    app.add_message::<WindowEvent>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<AccumulatedMouseMotion>()
+        .init_resource::<Time<Real>>()
+        .init_resource::<paragon_core::input::InputState>()
+        .init_resource::<ActionKeys>();
+    add_systems(app);
+}
+
 /// The mapper and the bindings, rebuilt when the actions' keys change, and the devices' state between frames.
 #[derive(Resource, Debug, Default)]
 pub struct Registered {

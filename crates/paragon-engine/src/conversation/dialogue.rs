@@ -127,6 +127,7 @@ impl Plugin for DialoguePlugin {
                     .chain()
                     .in_set(DialogueSystems)
                     .in_set(DialogueUpdate)
+                    .before(crate::frame::FrameStepSet)
                     .after(DialogueEntry)
                     .after(crate::scripting::world_pass::world_frame),
             )
@@ -137,5 +138,12 @@ impl Plugin for DialoguePlugin {
                     .pipe(crate::conversation::line_camera::dialogue_view)
                     .in_set(crate::camera::CameraSystems::Write),
             );
+    }
+}
+
+#[cfg(test)]
+impl DialoguePlugin {
+    pub(crate) fn bark_on_system() -> std::any::TypeId {
+        IntoSystem::into_system(bark_on).system_type()
     }
 }

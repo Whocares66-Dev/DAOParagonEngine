@@ -57,12 +57,9 @@ pub struct InputPlugin;
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
         contexts::add_mode_hooks(app);
+        bindings::add_systems(app);
         app.init_resource::<contexts::ModeContext>()
             .init_resource::<contexts::ContextCommands>()
-            .init_resource::<bindings::Registered>()
-            .init_resource::<bindings::KeyRemap>()
-            .init_resource::<Inputs>()
-            .add_message::<KeyMessage>()
             .add_systems(
                 Update,
                 (
@@ -79,7 +76,6 @@ impl Plugin for InputPlugin {
             // The order above: Read, then the mode's update (controls.rs runs it after Read), then Contexts. Read
             // itself can't come after the mode's update, which reads it: that cycle stopped the app at start
             // (bf81490e).
-            .configure_sets(PreUpdate, InputSet::Read.after(bevy::input::InputSystems))
             .configure_sets(PreUpdate, clicks::ClickMessages.after(InputSet::Read))
             .configure_sets(
                 PreUpdate,
@@ -100,10 +96,6 @@ impl Plugin for InputPlugin {
                 )
                     .chain()
                     .in_set(InputSet::Contexts),
-            )
-            .add_systems(
-                PreUpdate,
-                (bindings::register, bindings::read).chain().in_set(InputSet::Read),
             )
             .add_systems(
                 Update,
@@ -252,5 +244,71 @@ mod tests {
         app.world_mut().write_message(KeyMessage::UserTogglePause);
         app.world_mut().run_schedule(Update);
         app.world_mut().run_schedule(Update);
+    }
+
+    #[test]
+    fn mixer_sees_switch_and_pause_in_same_update() {
+        use crate::audio::{ducking, mixer, music::Music};
+        use crate::scripting::world_pass::{
+            self, ClientPass, ClientProjectiles, CreatureStatue, CreatureStep, CreatureTwitch, FrameSwitched,
+        };
+        use paragon_core::audio::ducking::{ON_CUTSCENE, ON_GAME_PAUSE};
+        use paragon_core::game_modes::game_mode_controller::GameModeController;
+        use paragon_core::gui::GameMode;
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
+        let install = std::sync::Arc::new(paragon_assets::Index::build(&path, None, None).unwrap());
+        let mut observed = Vec::new();
+        for pause in [false, true] {
+            let mut app = App::new();
+            paragon_core::world::World::install(app.world_mut());
+            app.add_plugins((
+                MinimalPlugins,
+                bevy::asset::AssetPlugin::default(),
+                FrameOrderPlugin,
+                crate::modes::ModesPlugin,
+            ))
+            .insert_resource(Install(install.clone()))
+            .init_resource::<crate::scripting::ScriptCache>()
+            .init_resource::<Music>()
+            .insert_resource(mixer::tests::test_mixer())
+            .init_schedule(PreUpdate)
+            .init_schedule(FrameSwitched)
+            .init_schedule(ClientPass)
+            .init_schedule(ClientProjectiles)
+            .init_schedule(CreatureStatue)
+            .init_schedule(CreatureStep)
+            .init_schedule(CreatureTwitch)
+            .add_message::<KeyMessage>()
+            .add_systems(Update, user_pause.in_set(InputDispatchSet))
+            .add_systems(Update, world_pass::world_frame.in_set(WorldPassSet));
+            mixer::register(&mut app);
+            ducking::register(&mut app);
+            let world = app.world_mut();
+            assert_eq!(world.resource::<GameModeController>().mode(), GameMode::Explore);
+            if pause {
+                world.write_message(KeyMessage::UserTogglePause);
+            } else {
+                rules::rules_mut(world).load_cutscene("scene".into(), Vec::new());
+            }
+            world.run_schedule(PreUpdate);
+            world.run_schedule(Update);
+            assert_eq!(world.resource::<WorldClock>().paused(), pause);
+            assert_eq!(
+                world.resource::<GameModeController>().mode(),
+                if pause { GameMode::Explore } else { GameMode::Cutscene }
+            );
+            observed.push((
+                world.resource::<mixer::Mixer>().mode,
+                world.resource::<ducking::Ducking>().0.music.playing(),
+            ));
+        }
+        assert_eq!(
+            observed,
+            [
+                (GameMode::Cutscene, vec![ON_CUTSCENE]),
+                (GameMode::Explore, vec![ON_GAME_PAUSE])
+            ]
+        );
     }
 }

@@ -310,3 +310,100 @@ fn the_camera_fade_orders_its_model_writes() {
         );
     });
 }
+
+/// Check paths in the initialized game's graph, including dependencies inherited through nested sets.
+/// A topological order alone could put two unrelated systems in the desired order by chance.
+fn assert_order(label: impl bevy::ecs::schedule::ScheduleLabel, edges: &[(&str, std::any::TypeId, std::any::TypeId)]) {
+    use bevy::ecs::schedule::{SystemKey, SystemSetKey};
+    let mut app = game_app();
+    app.add_systems(Update, present.in_set(InterfacePhase::Present));
+    app.world_mut().schedule_scope(label, |world, schedule| {
+        schedule.initialize(world).unwrap();
+        let graph = schedule.graph();
+        let sets = graph
+            .hierarchy()
+            .clone()
+            .group_by_key::<SystemSetKey, SystemKey>(0)
+            .unwrap();
+        let mut dependencies = sets.flatten(graph.dependency().clone(), |_, _, _, _| {});
+        let paths = dependencies.analyze().unwrap();
+        let key = |id, edge| {
+            let mut matches = schedule
+                .systems()
+                .unwrap()
+                .filter(|(_, system)| system.system_type() == id);
+            let (key, _) = matches.next().unwrap_or_else(|| panic!("missing system for {edge}"));
+            assert!(matches.next().is_none(), "ambiguous system for {edge}");
+            key
+        };
+        let missing: Vec<_> = edges
+            .iter()
+            .filter_map(|&(edge, before, after)| {
+                let pair = (key(before, edge), key(after, edge));
+                let conflict = graph
+                    .conflicting_systems()
+                    .0
+                    .iter()
+                    .any(|&(a, b, _)| (a, b) == pair || (b, a) == pair);
+                (conflict || !paths.connected().contains(&pair)).then_some(edge)
+            })
+            .collect();
+        assert!(missing.is_empty(), "missing dependencies: {missing:?}");
+    });
+}
+
+#[test]
+fn update_consumers_use_correct_clock_generation() {
+    use crate::render::vfx::playing::advance_effects;
+    use crate::scripting::ScriptPlugin;
+    let timeline = crate::conversation::cutscene::CutscenePlugin::update_system();
+    let step = IntoSystem::into_system(frame_step).system_type();
+    assert_order(
+        Update,
+        &[
+            (
+                "step_animation -> advance_effects",
+                ScriptPlugin::step_animation_system(),
+                IntoSystem::into_system(advance_effects).system_type(),
+            ),
+            ("timeline -> frame_step", timeline, step),
+            (
+                "bark_on -> frame_step",
+                crate::conversation::dialogue::DialoguePlugin::bark_on_system(),
+                step,
+            ),
+            (
+                "duck -> frame_step",
+                crate::audio::ducking::Ducking::duck_system(),
+                step,
+            ),
+            ("timeline -> lod_bands", timeline, ScriptPlugin::lod_bands_system()),
+        ],
+    );
+}
+
+fn present() {}
+
+#[test]
+fn pillarbox_tracks_switch_before_present() {
+    let pass = IntoSystem::into_system(crate::scripting::world_pass::world_frame).system_type();
+    let follow = crate::render::pillarbox::Pillarbox::follow_modes_system();
+    assert_order(
+        Update,
+        &[
+            ("world_frame -> follow_modes", pass, follow),
+            (
+                "follow_modes -> present",
+                follow,
+                IntoSystem::into_system(present).system_type(),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn movie_skip_follows_bindings_in_preupdate() {
+    let read = IntoSystem::into_system(crate::input::bindings::read).system_type();
+    let keys = crate::ui::video::VideoPlugin::keys_system();
+    assert_order(PreUpdate, &[("bindings::read -> playback::keys", read, keys)]);
+}

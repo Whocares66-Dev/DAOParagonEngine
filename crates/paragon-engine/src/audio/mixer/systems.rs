@@ -32,7 +32,13 @@ pub(crate) fn register(app: &mut App) {
         .init_resource::<Listener>()
         .insert_resource(Volumes::from_options(&options))
         .init_resource::<ReverbPresets>()
-        .add_systems(PreUpdate, track_mode)
+        // Sample the accepted pause and published switch before the sound systems following WorldPassSet.
+        .add_systems(
+            Update,
+            track_mode
+                .after(crate::scripting::world_pass::world_frame)
+                .in_set(crate::frame::WorldPassSet),
+        )
         .add_systems(
             PostUpdate,
             (

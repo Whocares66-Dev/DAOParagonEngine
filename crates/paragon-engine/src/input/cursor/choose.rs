@@ -17,7 +17,7 @@ use paragon_core::world::state::object_table::Objects;
 #[derive(SystemParam)]
 pub(super) struct ChooseFrame<'w, 's> {
     window: CursorWindow<'w, 's>,
-    time: Res<'w, Time>,
+    time: Res<'w, Time<crate::frame::Frame>>,
     idle: Local<'s, Idle>,
     under: Res<'w, UnderCursor>,
     over: ResMut<'w, crate::ui::hud::PointerOverGui>,

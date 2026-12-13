@@ -117,3 +117,10 @@ impl Plugin for CutscenePlugin {
             );
     }
 }
+
+#[cfg(test)]
+impl CutscenePlugin {
+    pub(crate) fn update_system() -> std::any::TypeId {
+        IntoSystem::into_system(update).system_type()
+    }
+}
