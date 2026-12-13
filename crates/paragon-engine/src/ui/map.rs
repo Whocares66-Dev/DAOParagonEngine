@@ -685,6 +685,30 @@ fn run_travel(world: &mut World, mut poll: Local<TravelPoll>) {
     }
 }
 
+// A pin can take the party directly back to its last area without a travel animation.
+// The remote click runs BEGIN_TRAVEL outside the movie, so FinishScene still sends
+// WorldMapClosed 0 (cancel). In camp that tells the module to dismiss the chosen party.
+#[cfg(feature = "remote")]
+#[derive(Resource)]
+struct DirectPinTransition;
+
+#[cfg(feature = "remote")]
+pub(crate) fn record_pin_transition(world: &mut paragon_core::world::World) {
+    if world.area_transition_asked().is_some() {
+        world.ecs_mut().insert_resource(DirectPinTransition);
+    }
+}
+
+#[cfg(feature = "remote")]
+fn pin_close_message<'a>(world: &mut paragon_core::world::World, message: &'a str) -> &'a str {
+    if message.split_ascii_whitespace().next() == Some("WorldMap.WorldMapClosed")
+        && world.ecs_mut().remove_resource::<DirectPinTransition>().is_some()
+    {
+        return "WorldMap.WorldMapClosed 1";
+    }
+    message
+}
+
 /// The world map's messages (paragon-core's `panels::map::message_with`). True where it was one. The events a message
 /// raises to the module (BEGIN_TRAVEL, the pre-transition, the close) are delivered at once, with the scripts, inside
 /// the message (`AIMaster::DeliverNow` 0x0064AD80, the CALLs at 0x00700812, 0x007008AE and 0x007006C6).
@@ -696,6 +720,8 @@ pub fn message(
     cache: &crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::talks::Talks,
 ) -> bool {
+    #[cfg(feature = "remote")]
+    let message = pin_close_message(world, message);
     let mut log = Vec::new();
     let taken = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
         paragon_core::gui::panels::map::message_with(message, &mut tree.lock(), &mut f.game, &mut log)
@@ -766,6 +792,25 @@ mod tests {
     use super::*;
     use paragon_core::math::Vec3 as CoreVec3;
     use paragon_core::world::state::object::ObjectType;
+
+    #[cfg(feature = "remote")]
+    #[test]
+    fn remote_direct_pin_closes_as_travel_once_and_leaves_cancels_alone() {
+        let mut world = paragon_core::world::World::default();
+        let cancel = "WorldMap.WorldMapClosed 0";
+        let travel = "WorldMap.WorldMapClosed 1";
+        record_pin_transition(&mut world);
+        assert_eq!(pin_close_message(&mut world, cancel), cancel);
+        world.ask_area_transition("lothering", "north", 1);
+        record_pin_transition(&mut world);
+        let other = "WorldMap.WorldMapPreTransition";
+        assert_eq!(pin_close_message(&mut world, other), other);
+        assert_eq!(pin_close_message(&mut world, cancel), travel);
+        assert_eq!(pin_close_message(&mut world, cancel), cancel);
+        record_pin_transition(&mut world);
+        assert_eq!(pin_close_message(&mut world, travel), travel);
+        assert_eq!(pin_close_message(&mut world, cancel), cancel);
+    }
 
     fn world_with_hero_at(area_tag: &str, x: f32, y: f32) -> paragon_core::world::World {
         let mut w = paragon_core::world::World::default();

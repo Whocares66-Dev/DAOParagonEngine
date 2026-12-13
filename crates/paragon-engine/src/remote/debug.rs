@@ -245,11 +245,17 @@ pub(super) fn pin(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
             .position(|(_, p)| p.tag() == tag && p.status() == PinStatus::ACTIVE)
             .ok_or_else(|| bad(format!("no active pin {tag} on primary map")))?;
         let from = wm.player_area(map).to_owned();
+        #[cfg(feature = "gui")]
+        let already_loading = RulesWorld::from_ecs(world).area_transition_asked().is_some();
         // GameModeController.AreaTransition dispatches this event. The map poll handles subsequent legs.
         if !game(world, |f| {
             paragon_core::world::worldmap::journey::world_map_travel(&mut f.game, &from, index)
         })? {
             return Err(bad("world map refused travel (open the map in GUI mode first)"));
+        }
+        #[cfg(feature = "gui")]
+        if !already_loading {
+            crate::ui::map::record_pin_transition(RulesWorld::from_ecs_mut(world));
         }
         return Ok(json!({"pin": tag, "from": from, "index": index, "requested": true}));
     }
