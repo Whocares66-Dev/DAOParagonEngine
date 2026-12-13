@@ -36,21 +36,29 @@ const TARGET_HERO: i32 = 5;
 enum CommandUse {
     /// 0: nothing; always offered.
     Nothing,
-    /// 4: an ability (or, with `UseItem`, an item) to use.
+    /// 4: an ability to use.
     Ability,
+    /// 4 with UseItem set.
+    Item,
     /// 2: a mode to switch.
     Mode,
-    /// Any other value: never offered.
-    Unknown,
 }
 
 impl CommandUse {
-    fn of(use_type: i32) -> Self {
+    fn of(use_type: i32) -> Option<Self> {
         match use_type {
-            0 => Self::Nothing,
-            4 => Self::Ability,
-            2 => Self::Mode,
-            _ => Self::Unknown,
+            0 => Some(Self::Nothing),
+            4 => Some(Self::Ability),
+            2 => Some(Self::Mode),
+            _ => None,
+        }
+    }
+
+    fn with_item(self, use_item: i32) -> Self {
+        if self == Self::Ability && use_item != 0 {
+            Self::Item
+        } else {
+            self
         }
     }
 }
@@ -176,50 +184,47 @@ impl<'a> Offers<'a> {
     /// use is there to be made ([`CommandUse`]): an ability ([`Self::abilities`] under the base) or, with `UseItem`, an
     /// item ([`Self::items`]); a mode ([`Self::modal_abilities`]).
     pub fn commands(&self, creature: u32, target: i32, base: i32) -> Vec<i32> {
-        self.command_ids(creature, target, base).collect()
+        let Some(bits) = self.target_bits(target).filter(|_| commandtypes::present(self.data)) else {
+            return Vec::new();
+        };
+        let (mut items, mut abilities, mut modes) = (None, None, None);
+        commandtypes::ids(self.data)
+            .into_iter()
+            .flatten()
+            .filter_map(|command| {
+                let usage = self.command_row_use(command, bits)?;
+                let cached = match usage {
+                    CommandUse::Nothing => return Some(command),
+                    CommandUse::Ability => &mut abilities,
+                    CommandUse::Item => &mut items,
+                    CommandUse::Mode => &mut modes,
+                };
+                cached
+                    .get_or_insert_with(|| self.command_available(usage, creature, target, base))
+                    .then_some(command)
+            })
+            .collect()
     }
 
-    fn command_row_use(&self, command: i32, bits: i32) -> Option<(CommandUse, i32)> {
+    fn command_row_use(&self, command: i32, bits: i32) -> Option<CommandUse> {
         if commandtypes::follower_ai(self.data, command) == 0 {
             return None;
         }
         if commandtypes::valid_for_target(self.data, command) & bits == 0 {
             return None;
         }
-        let use_kind = CommandUse::of(commandtypes::use_type(self.data, command)?);
-        if use_kind == CommandUse::Unknown {
-            return None;
-        }
-        let use_item = commandtypes::use_item(self.data, command)?;
-        Some((use_kind, use_item))
+        // A targeted lookup rejects unknown types before reading UseItem.
+        let usage = CommandUse::of(commandtypes::use_type(self.data, command)?)?;
+        Some(usage.with_item(commandtypes::use_item(self.data, command)?))
     }
 
-    fn command_ids(&self, creature: u32, target: i32, base: i32) -> impl Iterator<Item = i32> + '_ {
-        let bits = self.target_bits(target).filter(|_| commandtypes::present(self.data));
-        let (mut items, mut abilities, mut modes) = (None, None, None);
-        bits.into_iter().flat_map(move |bits| {
-            commandtypes::ids(self.data)
-                .into_iter()
-                .flatten()
-                .filter(move |&command| {
-                    let Some((use_kind, use_item)) = self.command_row_use(command, bits) else {
-                        return false;
-                    };
-                    match use_kind {
-                        CommandUse::Nothing => true,
-                        CommandUse::Ability if use_item != 0 => {
-                            *items.get_or_insert_with(|| self.item_ids(target).next().is_some())
-                        }
-                        CommandUse::Ability => {
-                            *abilities.get_or_insert_with(|| self.ability_ids(creature, base).next().is_some())
-                        }
-                        CommandUse::Mode => {
-                            *modes.get_or_insert_with(|| self.modal_ability_ids(creature).next().is_some())
-                        }
-                        CommandUse::Unknown => false,
-                    }
-                })
-        })
+    fn command_available(&self, usage: CommandUse, creature: u32, target: i32, base: i32) -> bool {
+        match usage {
+            CommandUse::Nothing => true,
+            CommandUse::Ability => self.ability_ids(creature, base).next().is_some(),
+            CommandUse::Item => self.item_ids(target).next().is_some(),
+            CommandUse::Mode => self.modal_ability_ids(creature).next().is_some(),
+        }
     }
 
     /// Scans table 141 once to collect target-type bitmasks covered by non-item commands and by item commands.
@@ -242,24 +247,23 @@ impl<'a> Offers<'a> {
             let Some(use_item) = commandtypes::use_item(self.data, command) else {
                 continue;
             };
-            match CommandUse::of(use_type) {
-                CommandUse::Nothing => non_item_bits |= valid_for,
-                CommandUse::Ability if use_item != 0 => item_bits |= valid_for,
+            let Some(usage) = CommandUse::of(use_type) else {
+                continue;
+            };
+            let available = match usage.with_item(use_item) {
+                CommandUse::Item => {
+                    item_bits |= valid_for;
+                    continue;
+                }
+                _ if valid_for & !non_item_bits == 0 => continue,
+                CommandUse::Nothing => true,
                 CommandUse::Ability => {
-                    if valid_for & !non_item_bits != 0
-                        && *has_ability.get_or_insert_with(|| self.ability_ids(creature, 0).next().is_some())
-                    {
-                        non_item_bits |= valid_for;
-                    }
+                    *has_ability.get_or_insert_with(|| self.ability_ids(creature, 0).next().is_some())
                 }
-                CommandUse::Mode => {
-                    if valid_for & !non_item_bits != 0
-                        && *has_mode.get_or_insert_with(|| self.modal_ability_ids(creature).next().is_some())
-                    {
-                        non_item_bits |= valid_for;
-                    }
-                }
-                CommandUse::Unknown => {}
+                CommandUse::Mode => *has_mode.get_or_insert_with(|| self.modal_ability_ids(creature).next().is_some()),
+            };
+            if available {
+                non_item_bits |= valid_for;
             }
         }
         (non_item_bits, item_bits)
@@ -391,63 +395,25 @@ impl<'a> Offers<'a> {
             return Vec::new();
         }
         let has_follower = self.followers().next().is_some();
-        if candidates.len() <= u64::BITS as usize {
-            let mut satisfied: u64 = 0;
-            let all_mask = if candidates.len() == u64::BITS as usize {
-                u64::MAX
-            } else {
-                (1u64 << candidates.len()) - 1
+        let mut remaining: HashSet<i32> = candidates.iter().copied().collect();
+        for condition in tacticsconditions::ids(self.data).into_iter().flatten() {
+            if tacticsconditions::follower_ai(self.data, condition) == 0 {
+                continue;
+            }
+            let Some(its_base) = tacticsconditions::condition_base(self.data, condition) else {
+                continue;
             };
-            for condition in tacticsconditions::ids(self.data).into_iter().flatten() {
-                if tacticsconditions::follower_ai(self.data, condition) == 0 {
-                    continue;
-                }
-                let Some(its_base) = tacticsconditions::condition_base(self.data, condition) else {
-                    continue;
-                };
-                let mut hit_mask: u64 = 0;
-                for (i, &base) in candidates.iter().enumerate() {
-                    if base == its_base {
-                        hit_mask |= 1u64 << i;
-                    }
-                }
-                if hit_mask & !satisfied == 0 {
-                    continue;
-                }
-                if self.condition_matches_target(condition, target, has_follower) {
-                    satisfied |= hit_mask;
-                    if satisfied == all_mask {
-                        break;
-                    }
+            if !remaining.contains(&its_base) {
+                continue;
+            }
+            if self.condition_matches_target(condition, target, has_follower) {
+                remaining.remove(&its_base);
+                if remaining.is_empty() {
+                    break;
                 }
             }
-            let mut idx = 0usize;
-            candidates.retain(|_| {
-                let keep = (satisfied & (1u64 << idx)) != 0;
-                idx += 1;
-                keep
-            });
-        } else {
-            let mut remaining: HashSet<i32> = candidates.iter().copied().collect();
-            for condition in tacticsconditions::ids(self.data).into_iter().flatten() {
-                if tacticsconditions::follower_ai(self.data, condition) == 0 {
-                    continue;
-                }
-                let Some(its_base) = tacticsconditions::condition_base(self.data, condition) else {
-                    continue;
-                };
-                if !remaining.contains(&its_base) {
-                    continue;
-                }
-                if self.condition_matches_target(condition, target, has_follower) {
-                    remaining.remove(&its_base);
-                    if remaining.is_empty() {
-                        break;
-                    }
-                }
-            }
-            candidates.retain(|b| !remaining.contains(b));
         }
+        candidates.retain(|b| !remaining.contains(b));
         candidates
     }
 
@@ -486,22 +452,14 @@ impl<'a> Offers<'a> {
         item: Option<u32>,
     ) -> bool {
         if let Some(bits) = self.target_bits(target).filter(|_| commandtypes::present(self.data))
-            && let Some((use_kind, use_item)) = self.command_row_use(command, bits)
+            && let Some(usage) = self.command_row_use(command, bits)
             && commandtypes::ids(self.data)
                 .into_iter()
                 .flatten()
                 .any(|id| id == command)
+            && self.command_available(usage, creature, target, base)
         {
-            let offered = match use_kind {
-                CommandUse::Nothing => true,
-                CommandUse::Ability if use_item != 0 => self.item_ids(target).next().is_some(),
-                CommandUse::Ability => self.ability_ids(creature, base).next().is_some(),
-                CommandUse::Mode => self.modal_ability_ids(creature).next().is_some(),
-                CommandUse::Unknown => false,
-            };
-            if offered {
-                return true;
-            }
+            return true;
         }
         match command {
             USE_ABILITY => self.is_ability_offered(creature, base, param),
@@ -542,6 +500,25 @@ mod tests {
     use super::Offers;
     use crate::math::Vec3;
     use crate::world::state::object::ObjectType;
+
+    #[test]
+    fn base_conditions_keep_duplicate_rows_in_order_across_the_old_mask_limit() {
+        let (w, _, _, _) = party();
+        for count in [63, 64, 65] {
+            let mut bases = vec![9; count];
+            bases[0] = 4;
+            bases[1] = 1;
+            bases[count - 1] = 4;
+            let mut data = tables().int(139, "FollowerAI", 9, 1).int(139, "ValidForTarget", 9, 1);
+            data.ids.retain(|(table, _)| *table != 139);
+            let data = data.ids(139, &bases);
+            assert_eq!(
+                Offers::new(&w, &data).base_conditions(1),
+                [4, 1, 4],
+                "{count} candidates"
+            );
+        }
+    }
 
     /// `IsCommandValid` (0x007B0040): a command offered is valid whatever its parameter; one not offered is valid only
     /// as Use Ability with an ability offered for its parameter, or as Use Item with an item given and the parameter
@@ -631,6 +608,66 @@ mod tests {
             "the row without the cell has a command to offer"
         );
         assert_eq!(offers.targets(a), [(3, NamedFollower::NoFollower)]);
+    }
+
+    #[test]
+    fn nothing_and_mode_still_require_the_use_item_cell() {
+        let (mut w, _, a, _) = party();
+        w.abilities_mut(a)
+            .unwrap()
+            .give(crate::game::abilities::held::AbilityType::Talent, 51);
+        let mut data = tables();
+        data.ids.retain(|(table, _)| *table != 141);
+        for (command, use_type) in [(8, 0), (9, 2)] {
+            data = data
+                .int(141, "FollowerAI", command, 1)
+                .int(141, "ValidForTarget", command, 4)
+                .int(141, "UseType", command, use_type);
+        }
+        let data = data.ids(141, &[8, 9]);
+        let offers = Offers::new(&w, &data);
+        assert!(offers.commands(a, 3, 0).is_empty());
+        assert!(offers.targets(a).is_empty());
+        for command in [8, 9] {
+            assert!(!offers.command_valid(a, 3, 0, command, 0, None));
+        }
+        let complete = data.int(141, "UseItem", 8, 0).int(141, "UseItem", 9, 0);
+        assert_eq!(Offers::new(&w, &complete).commands(a, 3, 0), [8, 9]);
+    }
+
+    #[test]
+    fn only_target_aggregation_reads_use_item_for_an_unknown_type() {
+        use std::cell::RefCell;
+
+        struct Reads(RefCell<Vec<String>>);
+
+        impl crate::world::game::Data for Reads {
+            fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+                (table == 141).then_some(1)
+            }
+
+            fn m2da_row_id(&self, _: i32, _: i32, _: &str) -> Option<i32> {
+                Some(19)
+            }
+
+            fn m2da_int(&self, table: i32, column: &str, _: i32, _: &str) -> Option<i32> {
+                if table == 141 {
+                    self.0.borrow_mut().push(column.to_owned());
+                }
+                Some(if column == "UseType" { 3 } else { 1 })
+            }
+        }
+
+        let (w, _, a, _) = party();
+        let data = Reads(RefCell::default());
+        let offers = Offers::new(&w, &data);
+        let targeted = ["FollowerAI", "ValidForTarget", "UseType"];
+        assert!(offers.commands(a, 1, 0).is_empty());
+        assert_eq!(data.0.take(), targeted);
+        assert!(!offers.command_valid(a, 1, 0, 19, 0, None));
+        assert_eq!(data.0.take(), targeted);
+        assert!(offers.targets(a).is_empty());
+        assert_eq!(data.0.take(), ["FollowerAI", "ValidForTarget", "UseType", "UseItem"]);
     }
 
     /// When the commands for a target are listed, a command whose four cells do not all read shall be passed over, one
