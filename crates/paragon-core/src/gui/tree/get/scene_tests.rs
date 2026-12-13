@@ -1,5 +1,64 @@
 use crate::gui::tree::{Tree, tests_support::tree};
 
+#[test]
+fn fixed_list_counts_include_empty_bar_slots_and_both_container_aliases() {
+    let mut t = Tree::default();
+    t.worldmap.pins.resize_with(1, Default::default);
+    t.worldmap.before.resize_with(2, Default::default);
+    t.worldmap.after.resize_with(3, Default::default);
+    t.mapview.givers.resize_with(4, Default::default);
+    t.mapview.destinations.resize_with(5, Default::default);
+    t.mapview.notes.resize_with(6, Default::default);
+    let picker = t.picker.get_or_insert_default();
+    picker.locked = vec![7];
+    picker.chosen = vec![7, 8];
+    t.approvals.resize_with(1, Default::default);
+    t.alerts.list.resize_with(2, Default::default);
+    t.alerts.uber.resize_with(3, Default::default);
+    t.pool_members.resize_with(5, Default::default);
+    t.backpack_items.resize_with(1, Default::default);
+    t.plot_items.resize_with(2, Default::default);
+    t.container
+        .get_or_insert_default()
+        .items
+        .resize_with(3, Default::default);
+    t.saves.files.resize_with(1, Default::default);
+    t.saves.heroes.resize_with(2, Default::default);
+    t.conversation
+        .get_or_insert_default()
+        .responses
+        .resize_with(3, Default::default);
+
+    for (path, expected) in [
+        ("WorldMap.PrimaryMap.Locations", 1),
+        ("WorldMap.PrimaryMap.TravelPathBeforeRandomEncounter", 2),
+        ("WorldMap.PrimaryMap.TravelPathAfterRandomEncounter", 3),
+        ("Journal.PlotGivers", 4),
+        ("Journal.PlotDestinations", 5),
+        ("MapNoteList.MapNotes", 6),
+        ("PartyPicker.LockedPartyMembers", 1),
+        ("PartyPicker.SelectedPartyMember", 2),
+        ("Party.Members", 4),
+        ("Party.Summons", 4),
+        ("Party.Approval", 1),
+        ("Party.Alerts", 2),
+        ("Party.UberAlerts", 3),
+        ("Party.PoolMembers", 5),
+        ("GUIInventory.PartyBackpackView", 1),
+        ("GUIInventory.PartyPlotItemsView", 2),
+        ("Container.Inventory", 3),
+        ("GUIInventory.ContainerView", 3),
+        ("SaveLoad.SaveFileList", 1),
+        ("SaveLoad.HeroList", 2),
+        ("Conversation.Responses", 3),
+    ] {
+        assert_eq!(t.count(path), expected, "{path}");
+    }
+    t.container = None;
+    assert_eq!(t.count("Container.Inventory"), 0);
+    assert_eq!(t.count("GUIInventory.ContainerView"), 0);
+}
+
 /// Fixture: the title of a credits entry.
 const FIXTURE_CREDIT_TITLE: &str = "An add-in";
 
@@ -19,6 +78,23 @@ fn the_credit_entry_names_are_the_entries_titles() {
         Some(FIXTURE_CREDIT_TITLE)
     );
     assert_eq!(tree.get("GameModePregame.CreditEntryNames.1"), None);
+}
+
+#[test]
+fn journal_pin_lists_reject_malformed_and_out_of_range_paths() {
+    let mut tree = Tree::default();
+    tree.mapview.givers.push(Default::default());
+    tree.mapview.destinations.push(Default::default());
+    for (list, field) in [("PlotGivers", "Name"), ("PlotDestinations", "Object.Name")] {
+        let path = format!("Journal.{list}");
+        assert_eq!(tree.get(&path).as_deref(), Some(""));
+        assert_eq!(tree.get(&format!("{path}.0.{field}")).as_deref(), Some(""));
+        for index in ["", "x", "-1", "1"] {
+            assert_eq!(tree.get(&format!("{path}.{index}.{field}")), None);
+        }
+        assert_eq!(tree.get(&format!("{path}.0.Unknown")), None);
+    }
+    assert_eq!(tree.get("MapNoteList.Unknown").as_deref(), Some(""));
 }
 
 /// The journal's conversation history page (ConversationEntry.as) counts `Journal.Conversations` and each record's

@@ -375,17 +375,6 @@ impl crate::gui::tree::Tree {
             _ => None,
         }
     }
-
-    /// How many members a list below `WorldMap` holds, none for another path.
-    pub(crate) fn world_map_count(&self, path: &str) -> Option<usize> {
-        let w = &self.worldmap;
-        match path {
-            "WorldMap.PrimaryMap.Locations" => Some(w.pins.len()),
-            "WorldMap.PrimaryMap.TravelPathBeforeRandomEncounter" => Some(w.before.len()),
-            "WorldMap.PrimaryMap.TravelPathAfterRandomEncounter" => Some(w.after.len()),
-            _ => None,
-        }
-    }
 }
 
 #[cfg(test)]

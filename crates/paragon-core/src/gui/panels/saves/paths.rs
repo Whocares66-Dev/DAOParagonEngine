@@ -23,13 +23,4 @@ impl crate::gui::tree::Tree {
             _ => None,
         }
     }
-
-    /// How many saves or heroes a list below `SaveLoad` holds, none for another path.
-    pub(crate) fn save_load_count(&self, path: &str) -> Option<usize> {
-        match path {
-            "SaveLoad.SaveFileList" => Some(self.saves.files.len()),
-            "SaveLoad.HeroList" => Some(self.saves.heroes.len()),
-            _ => None,
-        }
-    }
 }

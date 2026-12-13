@@ -1,17 +1,25 @@
 //! List sizes and shared lookups by index or object id.
 
-use crate::gui::full_screen::Screen;
+use crate::game::party::party_bar::BAR_SLOTS;
 use crate::gui::tree::Tree;
 use crate::gui::views::{ChainView, ItemView};
 
 impl Tree {
     /// How many members a list has (`GetNumMembers`): 0 for a path that is no list.
     pub fn count(&self, path: &str) -> usize {
-        self.world_map_count(path)
-            .or_else(|| self.map_count(path))
-            .or_else(|| (path == "Client.ModuleInfoList").then_some(self.module_infos.len()))
-            .or_else(|| (path == "GameModePregame.CreditEntryNames").then_some(self.credit_entries.len()))
-            .or_else(|| self.content.count(path))
+        match path {
+            "WorldMap.PrimaryMap.Locations" => return self.worldmap.pins.len(),
+            "WorldMap.PrimaryMap.TravelPathBeforeRandomEncounter" => return self.worldmap.before.len(),
+            "WorldMap.PrimaryMap.TravelPathAfterRandomEncounter" => return self.worldmap.after.len(),
+            "Journal.PlotGivers" => return self.mapview.givers.len(),
+            "Journal.PlotDestinations" => return self.mapview.destinations.len(),
+            "MapNoteList.MapNotes" => return self.mapview.notes.len(),
+            "Client.ModuleInfoList" => return self.module_infos.len(),
+            "GameModePregame.CreditEntryNames" => return self.credit_entries.len(),
+            _ => {}
+        }
+        self.content
+            .count(path)
             .or_else(|| crate::gui::panels::tutorials::count(&self.tutorials, path))
             .or_else(|| crate::gui::panels::chanters::count(self.chanters.as_ref(), path))
             .or_else(|| {
@@ -21,12 +29,7 @@ impl Tree {
             .or_else(|| crate::gui::panels::crafting::count(&self.crafting, path))
             .or_else(|| crate::gui::panels::store::count(self.store.as_ref(), &self.backpack_items, path))
             .or_else(|| self.item_list_count(path))
-            .or_else(|| {
-                if self.upgrade.is_some() && self.up(Screen::ItemUpgrade) {
-                    return crate::gui::panels::upgrade::count(self, path);
-                }
-                None
-            })
+            .or_else(|| crate::gui::panels::upgrade::count(self, path))
             .or_else(|| crate::gui::panels::fademap::count(self, path))
             .or_else(|| crate::gui::panels::appearance::count(&self.appearance, path))
             .or_else(|| {
@@ -37,12 +40,30 @@ impl Tree {
                 path.strip_prefix("ClientOptions.")
                     .map(|list| self.options.count(list).unwrap_or(0))
             })
-            .or_else(|| self.picker_count(path))
-            .or_else(|| self.party_count(path))
-            .or_else(|| self.inventory_count(path))
+            .or_else(|| match path {
+                "PartyPicker.LockedPartyMembers" => Some(self.picker.as_ref().map_or(0, |p| p.locked.len())),
+                "PartyPicker.SelectedPartyMember" => Some(self.picker.as_ref().map_or(0, |p| p.chosen.len())),
+                // RebuildBar (0x00635B60) keeps all four slots, including empty members and summons.
+                "Party.Members" => Some(BAR_SLOTS),
+                "Party.Summons" => Some(self.summons.len()),
+                "Party.Approval" => Some(self.approvals.len()),
+                "Party.Alerts" => Some(self.alerts.list.len()),
+                "Party.UberAlerts" => Some(self.alerts.uber.len()),
+                "Party.PoolMembers" => Some(self.pool_members.len()),
+                "GUIInventory.PartyBackpackView" => Some(self.backpack_items.len()),
+                "GUIInventory.PartyPlotItemsView" => Some(self.plot_items.len()),
+                "Container.Inventory" | "GUIInventory.ContainerView" => {
+                    Some(self.container.as_ref().map_or(0, |c| c.items.len()))
+                }
+                _ => None,
+            })
             .or_else(|| self.chains_count(path))
-            .or_else(|| self.save_load_count(path))
-            .or_else(|| self.conversation_count(path))
+            .or_else(|| match path {
+                "SaveLoad.SaveFileList" => Some(self.saves.files.len()),
+                "SaveLoad.HeroList" => Some(self.saves.heroes.len()),
+                "Conversation.Responses" => Some(self.conversation.as_ref().map_or(0, |c| c.responses.len())),
+                _ => None,
+            })
             .or_else(|| self.effect_list_count(path))
             .unwrap_or(0)
     }
@@ -66,16 +87,6 @@ impl Tree {
         let (_, tail) = path.rsplit_once('.')?;
         matches!(tail, "Properties" | "PropertyPowers" | "RuneSlots")
             .then(|| self.get(path).and_then(|v| v.parse().ok()).unwrap_or(0))
-    }
-
-    /// How many entries a list of the party picker holds, none for another path.
-    fn picker_count(&self, path: &str) -> Option<usize> {
-        let picker = self.picker.as_ref();
-        match path {
-            "PartyPicker.LockedPartyMembers" => Some(picker.map_or(0, |p| p.locked.len())),
-            "PartyPicker.SelectedPartyMember" => Some(picker.map_or(0, |p| p.chosen.len())),
-            _ => None,
-        }
     }
 
     /// The level-up's list by its token name ([`crate::gui::tree::lists::chain_kind`]; any other name is `SkillChains`'), a member

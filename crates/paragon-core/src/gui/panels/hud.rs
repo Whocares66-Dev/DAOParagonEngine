@@ -97,22 +97,6 @@ impl Tree {
             .chain(&mut self.outsider)
             .chain(&mut self.chargen_creature)
     }
-
-    /// How many members a list below `Party` holds, none for another path.
-    pub(crate) fn party_count(&self, path: &str) -> Option<usize> {
-        match path {
-            // Both are always the bar's four slots (`resize(4)` at CCParty.cpp:3391 and :3396; `RebuildBar` 0x00635B60
-            // sets four ids, -1 past the members and for a member with no summon), a -1 slot reading nothing
-            // (`FindMember` 0x00631AB0): the bar's members fill the first slots, so slot n past them has no view.
-            "Party.Members" => Some(crate::game::party::party_bar::BAR_SLOTS),
-            "Party.Summons" => Some(self.summons.len()),
-            "Party.Approval" => Some(self.approvals.len()),
-            "Party.Alerts" => Some(self.alerts.list.len()),
-            "Party.UberAlerts" => Some(self.alerts.uber.len()),
-            "Party.PoolMembers" => Some(self.pool_members.len()),
-            _ => None,
-        }
-    }
 }
 
 #[cfg(test)]

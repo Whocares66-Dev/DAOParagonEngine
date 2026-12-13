@@ -48,15 +48,12 @@ impl Tree {
         if let Some(v) = crate::gui::panels::fademap::get(self, path) {
             return v;
         }
-        if let Some(v) = self.level_up_creature_path(path) {
-            return v;
-        }
-        if let Some(v) = self.creation_creature_path(path) {
+        if let Some(v) = self.chargen_creature_path(path) {
             return v;
         }
         let lookup: fn(&Self, &[&str]) -> Option<String> = match root {
             "Area" | "GUIMain" | "Player" | "GameModeExplore" | "MapNoteList" => {
-                return with_tail(tail, |rest| self.map_path(root, rest).flatten());
+                return with_tail(tail, |rest| self.map_path(root, rest));
             }
             "GUI" => Self::gui_path,
             "SelectedChar" => Self::selected_member,
@@ -87,12 +84,10 @@ impl Tree {
     }
 
     fn journal_value(&self, rest: &[&str]) -> Option<String> {
-        if let Some(value) = self.map_path("Journal", rest) {
-            return value;
+        match rest {
+            ["PlotGivers" | "PlotDestinations", ..] => self.map_path("Journal", rest),
+            ["ChanterBoard", tail @ ..] => crate::gui::panels::chanters::get(self.chanters.as_ref()?, tail),
+            _ => self.journal_path(rest),
         }
-        if let ["ChanterBoard", rest @ ..] = rest {
-            return crate::gui::panels::chanters::get(self.chanters.as_ref()?, rest);
-        }
-        self.journal_path(rest)
     }
 }

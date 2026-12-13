@@ -105,10 +105,10 @@ pub struct NoteView {
 /// positions followed by their own observers.
 impl Tree {
     /// A path below one of the maps' roots, none for another root.
-    pub(crate) fn map_path(&self, root: &str, rest: &[&str]) -> Option<Option<String>> {
+    pub(crate) fn map_path(&self, root: &str, rest: &[&str]) -> Option<String> {
         use openers::{flag, index};
         let v = &self.mapview;
-        Some(match (root, rest) {
+        match (root, rest) {
             ("Area", ["Name"]) => Some(self.area.clone()),
             ("Area", ["Minimap"]) => Some(v.map.texture.clone()),
             ("Area", ["MinimapLeft"]) => Some(v.map.left.to_string()),
@@ -119,13 +119,11 @@ impl Tree {
             ("Area", ["MinimapHeight"]) => Some(v.map.height.to_string()),
             ("Area", ["North"]) => Some(v.north.to_string()),
             ("Area", ["ResRef"]) => Some(v.map.resref.clone()),
-            ("Area", _) => None,
             // `GUIMain::GUIMain` 0x00733320: the scene's one attribute, MinimapDistance, a float whose default is 36.0
             // (0x00B1A72C).
             ("GUIMain", ["MinimapDistance"]) => Some("36".into()),
             ("Player", ["MapZoom"]) => Some(self.map_zoom.to_string()),
             ("Player", ["LegendVisible"]) => Some(flag(self.legend_visible)),
-            ("Player", _) => None,
             ("GameModeExplore", ["CameraPivotPositionX"]) => Some(v.pivot.0.to_string()),
             ("GameModeExplore", ["CameraPivotPositionY"]) => Some(v.pivot.1.to_string()),
             ("GameModeExplore", ["PendingTargetID"]) => Some(
@@ -134,39 +132,16 @@ impl Tree {
                     .map_or(crate::scripting::value::OBJECT_INVALID, |t| t.id)
                     .to_string(),
             ),
-            ("GameModeExplore", ["PendingTargetID", "IsCreature"]) => v
-                .pending_target
-                .as_ref()
-                .filter(|t| matches!(t.kind, PendingTargetKind::Creature))
-                .map(|_| "1".into()),
-            ("GameModeExplore", ["PendingTargetID", "IsPlaceable"]) => v
-                .pending_target
-                .as_ref()
-                .filter(|t| matches!(t.kind, PendingTargetKind::Placeable { .. }))
-                .map(|_| "1".into()),
-            (
-                "GameModeExplore",
-                [
-                    "PendingTargetID",
-                    field @ ("PlaceableName" | "PrimaryAction" | "SecondaryAction"),
-                ],
-            ) => {
-                let PendingTargetKind::Placeable {
-                    name,
-                    primary_action,
-                    secondary_action,
-                } = &v.pending_target.as_ref()?.kind
-                else {
-                    return Some(None);
-                };
-                Some(match *field {
-                    "PlaceableName" => name.clone(),
-                    "PrimaryAction" => primary_action.clone(),
-                    "SecondaryAction" => secondary_action.clone(),
-                    _ => unreachable!(),
-                })
+            ("GameModeExplore", ["PendingTargetID", field]) => {
+                use PendingTargetKind::{Creature, Placeable};
+                match (&v.pending_target.as_ref()?.kind, *field) {
+                    (Creature, "IsCreature") | (Placeable { .. }, "IsPlaceable") => Some("1".into()),
+                    (Placeable { name, .. }, "PlaceableName") => Some(name.clone()),
+                    (Placeable { primary_action, .. }, "PrimaryAction") => Some(primary_action.clone()),
+                    (Placeable { secondary_action, .. }, "SecondaryAction") => Some(secondary_action.clone()),
+                    _ => None,
+                }
             }
-            ("GameModeExplore", _) => None,
             ("MapNoteList", ["MapNotes", n, tail @ ..]) => {
                 let note = v.notes.get(index(n)?)?;
                 match tail {
@@ -187,17 +162,6 @@ impl Tree {
                     _ => None,
                 }
             }
-            _ => return None,
-        })
-    }
-
-    /// How many pins a map list holds, none for another path.
-    pub(crate) fn map_count(&self, path: &str) -> Option<usize> {
-        let v = &self.mapview;
-        match path {
-            "Journal.PlotGivers" => Some(v.givers.len()),
-            "Journal.PlotDestinations" => Some(v.destinations.len()),
-            "MapNoteList.MapNotes" => Some(v.notes.len()),
             _ => None,
         }
     }

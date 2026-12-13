@@ -240,6 +240,8 @@ fn register_party_data_attributes_0x0071ab10_files_the_three_chain_lists_by_name
     t.chains.insert(1, vec![chain(10, 1)]);
     t.chains.insert(2, vec![chain(20, 2)]);
     t.chains.insert(3, vec![chain(30, 3)]);
+    assert_eq!(t.chain("Unknown", 0).unwrap().name, "a30");
+    assert_eq!(t.get("GUI.SelectedChar.Stats.Unknown.0.DisplayState"), None);
     let lists = [
         ("TalentChains", "a10", "1"),
         ("SpellChains", "a20", "2"),
@@ -431,6 +433,38 @@ fn party_creature_effect_list_counts_resolve_for_members_summons_and_pool() {
     assert_eq!(t.count("Party.Summons.1.EffectList"), 2);
     assert_eq!(t.count("Party.Summons.0.EffectList"), 0);
     assert_eq!(t.count("Party.PoolMembers.0.EffectList"), 2);
+}
+
+#[test]
+fn level_up_owns_only_chargen_and_creation_keeps_the_hero_id() {
+    let mut t = tree();
+    t.front_end = 1;
+    t.hero = 130;
+    assert_eq!(t.get("CharGenCreature.ID").as_deref(), Some("130"));
+    assert_eq!(t.get("GUI.SelectedChar.Name").as_deref(), Some("Hero"));
+    assert_eq!(t.chargen_creature_path("GUI.SelectedChar.Name"), None);
+
+    t.chargen_creature = Some(Member {
+        id: 7,
+        name: "New".into(),
+        ..Default::default()
+    });
+    assert_eq!(t.get("CharGenCreature.ID").as_deref(), Some("130"));
+    t.full_screens.show_only(Screen::LevelUp);
+    t.levelup = 99;
+    assert_eq!(t.chargen_creature_path("CharGenCreature.ID"), Some(None));
+    assert_eq!(t.get("GUI.SelectedChar.ID").as_deref(), Some("130"));
+    assert_eq!(t.get("GUI.SelectedChar.Name").as_deref(), Some("New"));
+
+    t.levelup = 4;
+    assert_eq!(t.get("CharGenCreature.ID").as_deref(), Some("4"));
+    assert_eq!(t.get("CharGenCreature.Stats.QuickSlots.0").as_deref(), Some("11106"));
+    assert_eq!(t.get("CharGenCreature.Stats.QuickSlots.0.Status").as_deref(), Some("1"));
+    assert_eq!(t.get("GUI.SelectedChar.Stats.QuickSlots.0").as_deref(), Some("0"));
+    assert_eq!(t.get("GUI.SelectedChar.Stats.QuickSlots.0.Status"), None);
+    t.levelup = 7;
+    assert_eq!(t.get("CharGenCreature.Stats.QuickSlots.0").as_deref(), Some("0"));
+    assert_eq!(t.get("CharGenCreature.Stats.QuickSlots.0.Status"), None);
 }
 
 #[test]

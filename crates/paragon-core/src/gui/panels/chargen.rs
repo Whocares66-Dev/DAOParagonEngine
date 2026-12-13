@@ -9,50 +9,41 @@ use super::appearance::{self, slider_value_path};
 use super::openers::{flag, with_parts};
 use crate::gui::full_screen::Screen;
 use crate::gui::tree::Tree;
+use crate::gui::tree::lists::chain_kind;
 
 /// The front end's value while character creation is up (`Tree::front_end`).
 const IN_CREATION: u8 = 1;
 
 impl Tree {
-    /// A path below the creature the level-up works on, while the level-up is up; none otherwise.
-    pub(crate) fn level_up_creature_path(&self, path: &str) -> Option<Option<String>> {
-        if !self.up(Screen::LevelUp) {
+    /// Level-up owns `CharGenCreature` while up. Creation also answers `GUI.SelectedChar`, falling through to the
+    /// ordinary screen selection until its creature is available. Race, class and background come from the creature
+    /// itself (0x00736760 to 0x00736C80 only raise the selection events).
+    pub(crate) fn chargen_creature_path(&self, path: &str) -> Option<Option<String>> {
+        let chargen = path.strip_prefix("CharGenCreature.");
+        let (tail, member, selected) = if let Some(tail) = chargen
+            && self.up(Screen::LevelUp)
+        {
+            let Some(member) = self.creature(self.levelup) else {
+                return Some(None);
+            };
+            (tail, member, self.screens_creature() == Some(member.id))
+        } else if self.front_end == IN_CREATION {
+            let tail = chargen.or_else(|| path.strip_prefix("GUI.SelectedChar."))?;
+            // CharGen.StartScene observes the hero's ID even before the first creature reading.
+            if tail == "ID" {
+                return Some(Some(self.hero.to_string()));
+            }
+            (tail, self.chargen_creature.as_ref()?, false)
+        } else {
             return None;
-        }
-        let tail = path.strip_prefix("CharGenCreature.")?;
-        let Some(member) = self.creature(self.levelup) else {
-            return Some(None);
         };
-        Some(with_parts(tail, |parts| match parts {
-            ["Stats", "SkillChains" | "SpellChains" | "TalentChains", ..] => chain_field(self, &parts[1..]),
-            rest => self.member_fields(member, self.screens_creature() == Some(member.id), rest),
-        }))
-    }
-
-    /// A path below the creature being made, under either of its names (`CharGenCreature`, or the screen's
-    /// `GUI.SelectedChar` while creation is up); none outside creation, or before its creature is read for a path
-    /// beyond its ID. Its race, class (property 27) and background (property 37), which the movie asks for the
-    /// background defaults' row (CreatureUtils.BackgroundDefaultsIndex), are the creature's own as the scripts left
-    /// them: the select handlers keep no choice (0x00736760 to 0x00736C80 only raise the events).
-    pub(crate) fn creation_creature_path(&self, path: &str) -> Option<Option<String>> {
-        if self.front_end != IN_CREATION {
-            return None;
-        }
-        let tail = path
-            .strip_prefix("CharGenCreature.")
-            .or_else(|| path.strip_prefix("GUI.SelectedChar."))?;
-        // The ID every page's message carries (CharGen.as observes `CharGenCreature.ID` for CharGen.CreatureID; the
-        // game answers the hero's, 130 in a new game, read through Eluvian), so FindAbilityChains and the assignments
-        // name the hero. It is there before the hero's first reading (the movie's CharGen.StartScene observes it on its
-        // first frame).
-        if tail == "ID" {
-            return Some(Some(self.hero.to_string()));
-        }
-        let m = self.chargen_creature.as_ref()?;
-        Some(with_parts(tail, |parts| match parts {
-            // The lists FindAbilityChains made for it, as the level-up's.
-            ["Stats", "SkillChains" | "SpellChains" | "TalentChains", ..] => chain_field(self, &parts[1..]),
-            rest => self.member_fields(m, false, rest),
+        Some(with_parts(tail, |parts| {
+            if let ["Stats", list, rest @ ..] = parts
+                && let Some(kind) = chain_kind(list)
+            {
+                return chain_field(self, kind, rest);
+            }
+            self.member_fields(member, selected, parts)
         }))
     }
 
@@ -100,7 +91,7 @@ impl Tree {
     /// while the skills' or the spells' screen is up; none for another path.
     pub(crate) fn chains_count(&self, path: &str) -> Option<usize> {
         let (creature, list) = path.split_once(".Stats.")?;
-        let kind = crate::gui::tree::lists::chain_kind(list)?;
+        let kind = chain_kind(list)?;
         if !(creature == "CharGenCreature" || (creature == "GUI.SelectedChar" && self.abilities_up())) {
             return None;
         }

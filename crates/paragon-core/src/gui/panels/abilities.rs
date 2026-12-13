@@ -71,11 +71,9 @@ pub fn kind_of_selected(tree: &Tree) -> Option<(u32, i32)> {
 }
 
 /// Read `Stats.<list>.<n>.<field>` chain attributes (`SkillChains`, `SpellChains`, `TalentChains`).
-pub(super) fn chain_field(tree: &Tree, parts: &[&str]) -> Option<String> {
-    let [list @ ("SkillChains" | "SpellChains" | "TalentChains"), n, rest @ ..] = parts else {
-        return None;
-    };
-    tree.chain(list, super::openers::index(n)?)?.field(rest)
+pub(super) fn chain_field(tree: &Tree, kind: i32, parts: &[&str]) -> Option<String> {
+    let (n, rest) = parts.split_first()?;
+    tree.chains.get(&kind)?.get(super::openers::index(n)?)?.field(rest)
 }
 
 /// What the screen reads that the rest of the tree does not answer.
@@ -86,8 +84,9 @@ pub fn get(tree: &Tree, path: &str) -> Option<String> {
     if path == "GUI.AbilityScene" {
         return kind(tree).map(|k| k.to_string());
     }
-    let tail = path.strip_prefix("GUI.SelectedChar.Stats.")?;
-    super::openers::with_parts(tail, |parts| chain_field(tree, parts))
+    let (list, tail) = path.strip_prefix("GUI.SelectedChar.Stats.")?.split_once('.')?;
+    let kind = crate::gui::tree::lists::chain_kind(list)?;
+    super::openers::with_parts(tail, |parts| chain_field(tree, kind, parts))
 }
 
 #[cfg(test)]

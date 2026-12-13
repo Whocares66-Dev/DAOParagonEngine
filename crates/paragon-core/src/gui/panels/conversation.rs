@@ -29,9 +29,4 @@ impl Tree {
             _ => None,
         }
     }
-
-    /// How many replies the conversation offers, none for another path.
-    pub(crate) fn conversation_count(&self, path: &str) -> Option<usize> {
-        (path == "Conversation.Responses").then(|| self.conversation.as_ref().map_or(0, |c| c.responses.len()))
-    }
 }

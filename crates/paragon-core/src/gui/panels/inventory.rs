@@ -45,16 +45,4 @@ impl Tree {
             _ => None,
         }
     }
-
-    /// How many entries an inventory view or the container holds, none for another path.
-    pub(crate) fn inventory_count(&self, path: &str) -> Option<usize> {
-        match path {
-            "GUIInventory.PartyBackpackView" => Some(self.backpack_items.len()),
-            "GUIInventory.PartyPlotItemsView" => Some(self.plot_items.len()),
-            "Container.Inventory" | "GUIInventory.ContainerView" => {
-                Some(self.container.as_ref().map_or(0, |c| c.items.len()))
-            }
-            _ => None,
-        }
-    }
 }

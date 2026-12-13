@@ -338,6 +338,9 @@ fn item_property_and_rune_slot_counts_resolve_across_all_item_paths() {
     assert_eq!(t.count("GUI.SelectedChar.Equipment.8.Properties"), 0);
     assert_eq!(t.count("GUIInventory.PartyBackpackView.9.Item.Properties"), 0);
     assert_eq!(t.count("Properties"), 0);
+    let written = "GUIInventory.PartyBackpackView.0.Item.Properties";
+    t.written.insert(written.into(), "7".into());
+    assert_eq!(t.count(written), 7);
 
     // Camp follower selected as outsider: both counts and Tree::item(id) find their equipped items.
     let mut camp = Tree::default();
