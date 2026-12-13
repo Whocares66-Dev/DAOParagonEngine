@@ -87,6 +87,20 @@ class KitTests(unittest.TestCase):
                                                         player=True, clear=True))
 
     @patch.object(kit.time, "sleep")
+    def test_walk_around_forest_detour(self, _):
+        game = self.game
+        game.status = Mock(return_value={"paused": False})
+        game.party = Mock(return_value={"controlled": 3})
+        game.command = Mock()
+        route = [(130, 83), (140, 87), (150, 90), (160, 93), (164, 99), (124, 117)]
+        game.area_objects = Mock(side_effect=[
+            dict(area="forest", hero=dict(id=3, position=pos)) for pos in route
+        ])
+        with patch.object(kit.time, "monotonic", side_effect=range(0, 50, 2)):
+            self.assertEqual(game.walk_to(124, 117)["position"], route[-1])
+        game.command.assert_called_once()
+
+    @patch.object(kit.time, "sleep")
     def test_walk_through_follower_autosave(self, _):
         game = self.game
         ready = dict(paused=False, loading=False, mode="explore", conversation=False)

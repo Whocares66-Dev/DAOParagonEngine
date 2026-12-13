@@ -348,7 +348,7 @@ class ParagonClient:
         if not self._check_pause(status, destination=[x, y]):
             self.command(tag=f"#{hero['id']}", kind="move", to=[x, y], player=True, clear=True)
         start = progress = time.monotonic()
-        best = math.inf
+        last_position = hero["position"][:2]
         while time.monotonic() - start < timeout:
             time.sleep(0.5)
             status = self.status()
@@ -366,8 +366,10 @@ class ParagonClient:
             distance = math.dist(hero["position"][:2], (x, y))
             if distance <= 0.8:
                 return hero
-            if distance < best - 0.15:
-                best, progress = distance, time.monotonic()
+            # A route around an obstacle can lead away from the goal for several seconds.
+            # Keep the overall timeout for paths that loop without reaching it.
+            if math.dist(hero["position"][:2], last_position) > 0.15:
+                last_position, progress = hero["position"][:2], time.monotonic()
             elif time.monotonic() - progress >= 5:
                 break
         try:
