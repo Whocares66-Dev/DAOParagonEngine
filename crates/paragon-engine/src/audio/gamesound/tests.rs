@@ -83,3 +83,133 @@ fn a_sound_asked_while_paused_is_played_once_in_the_frame_asked() {
     );
     assert_eq!(queued(&sounds), played, "not played again");
 }
+
+/// Minimal FEV1 project and FSB4 bank. The marker identifies both the project and the length of line 7.
+fn write_audio(folder: &std::path::Path, name: &str, seconds: u32) {
+    use paragon_formats::{fev, fsb};
+    use std::fs;
+    fs::create_dir_all(folder).unwrap();
+    let mut project = b"FEV1".to_vec();
+    project.extend(fev::VERSION.to_le_bytes());
+    project.extend([0; 8]);
+    let label = format!("source{seconds}\0");
+    project.extend((label.len() as u32).to_le_bytes());
+    project.extend(label.as_bytes());
+    project.extend(0u32.to_le_bytes());
+    project.extend(7u32.to_le_bytes());
+    project.extend(b"master\0");
+    project.extend(1.0f32.to_le_bytes());
+    project.extend([0; 32]);
+    fs::write(folder.join(format!("{name}.FeV")), project).unwrap();
+
+    let mut bank = b"FSB4".to_vec();
+    bank.extend(1u32.to_le_bytes());
+    bank.extend((fsb::SAMPLE_HEADER_SIZE as u32).to_le_bytes());
+    bank.extend(32u32.to_le_bytes());
+    bank.extend(fsb::VERSION.to_le_bytes());
+    bank.extend(fsb::bank_mode::MPEG_PADDED.to_le_bytes());
+    bank.extend([0; 24]);
+    let mut sample = [0u8; fsb::SAMPLE_HEADER_SIZE];
+    sample[..2].copy_from_slice(&(fsb::SAMPLE_HEADER_SIZE as u16).to_le_bytes());
+    sample[2..9].copy_from_slice(b"7_m.wav");
+    sample[32..36].copy_from_slice(&(seconds * 100).to_le_bytes());
+    sample[36..40].copy_from_slice(&32u32.to_le_bytes());
+    sample[48..52].copy_from_slice(&fsb::mode::MPEG.to_le_bytes());
+    sample[52..56].copy_from_slice(&100i32.to_le_bytes());
+    sample[62..64].copy_from_slice(&1u16.to_le_bytes());
+    bank.extend(sample);
+    bank.extend([0; 32]);
+    fs::write(folder.join(format!("{name}.FsB")), bank).unwrap();
+}
+
+#[test]
+fn audio_banks_follow_active_install_sources() {
+    use crate::audio::{Voices, mixer::Mixer, soundbank::SoundBank};
+    use crate::world::level::Install;
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("paragon-bank-order-{}", std::process::id()));
+    let game = root.join("game");
+    let docs = root.join("docs");
+    let overlay = root.join("mod");
+    fs::create_dir_all(docs.join("Settings")).unwrap();
+    fs::write(
+        docs.join("Settings/AddIns.xml"),
+        br#"<AddInsList>
+        <AddInItem UID="active" Enabled="1" Priority="200" ExtendedModuleUID="Single Player"/>
+        <AddInItem UID="disabled" Enabled="0" Priority="100" ExtendedModuleUID="Single Player"/>
+        <AddInItem UID="other" Enabled="1" Priority="100" ExtendedModuleUID="Other"/>
+    </AddInsList>"#,
+    )
+    .unwrap();
+    let names = ["BaSe", "DlC", "MoD", "GaMe", "UsEr"];
+    for (source, first, marker) in [
+        (game.join("packages/core"), 0, 1),
+        (game.join("AddIns/disabled/module"), 0, 8),
+        (game.join("AddIns/other/module"), 0, 9),
+        (game.join("AddIns/active/module"), 0, 7),
+        (docs.join("aDdInS/Active/Module"), 1, 2),
+    ] {
+        for name in &names[first..] {
+            write_audio(&source.join("Audio/Sound"), name, marker);
+            write_audio(
+                &source.join(format!("Audio/VO/{}/vo", paragon_assets::voice())),
+                &format!("vo{name}"),
+                marker,
+            );
+        }
+    }
+    for (path, first, marker) in [
+        (overlay.clone(), 2, 3),
+        (game.join("packages/core/override"), 3, 4),
+        (docs.join("packages/core/override/sub"), 4, 5),
+    ] {
+        for name in &names[first..] {
+            write_audio(&path, name, marker);
+            write_audio(&path, &format!("vo{name}"), marker);
+        }
+    }
+    let campaign = "Single Player";
+    let index = Arc::new(paragon_assets::Index::build_for_campaign(&game, Some(&docs), None, campaign).unwrap());
+    index.add_override_folder("test", &overlay);
+    // Verify the install selected readable fixtures before exercising playback and VO timing.
+    for (name, marker) in names.iter().zip(1..=5) {
+        let project = index.file(&format!("{name}.fev")).unwrap();
+        let parsed = paragon_formats::fev::Project::parse(&fs::read(project).unwrap()).unwrap();
+        assert_eq!(parsed.name, format!("source{marker}"));
+        let path = index.file(&format!("vo{name}.fsb")).unwrap();
+        let sample = paragon_data::sound_files::Bank::open(&path).unwrap();
+        assert_eq!(sample.bank.samples[0].frames, marker * 100);
+    }
+    let bank = SoundBank::for_campaign(&game, campaign, index.packages());
+    let voices = Voices::for_campaign(&game, crate::settings::Voice::Install, campaign, index.packages());
+    let mut app = App::new();
+    app.insert_resource(Install(index.clone()))
+        .insert_resource(Mixer::with_sound_off(Arc::new(bank), false))
+        .insert_resource(voices)
+        .add_systems(First, super::read_sound_settings);
+    app.update();
+    let bank = &app.world().resource::<Mixer>().bank;
+    let voices = &app.world().resource::<Voices>().0;
+    let selected = |name: &str| {
+        let vo = format!("vo{name}");
+        (
+            bank.project(name).map(|p| p.project.name.clone()),
+            bank.bank(name)
+                .map(|b| paragon_data::sound_files::seconds(&b.bank.samples[0])),
+            voices.voice(&vo, 7, false).map(|clip| clip.seconds),
+        )
+    };
+    let expected = |n: u32| (Some(format!("source{n}")), Some(n as f32), Some(n as f32));
+    let actual = names.map(|name| selected(&name.to_ascii_lowercase()));
+    assert_eq!(actual, [1, 2, 3, 4, 5].map(expected));
+    index.remove_mod_overlays("test");
+    assert_eq!(selected("mod"), expected(2));
+    let next = paragon_assets::Index::build_for_campaign(&game, Some(&docs), None, "Other").unwrap();
+    app.insert_resource(Install(Arc::new(next)));
+    app.update();
+    let bank = &app.world().resource::<Mixer>().bank;
+    assert_eq!(bank.project("dlc").unwrap().project.name, "source9");
+    let voices = app.world().resource::<Voices>();
+    assert_eq!(voices.voice("vodlc", 7, false).unwrap().seconds, 9.0);
+    fs::remove_dir_all(root).unwrap();
+}

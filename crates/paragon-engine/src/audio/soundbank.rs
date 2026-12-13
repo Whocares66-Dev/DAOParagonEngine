@@ -2,9 +2,8 @@
 //! they play from, found in the install, read by paragon-formats (`fev` and `fsb`, through
 //! paragon-data's `sound_files`), and an event turned into what to play.
 //!
-//! Where FMOD finds a project or a bank: by its bare name, in the folders of the resource
-//! manager's order, the first holding it (DAOLib dev/AUDIO.md, Q6 section 1): the campaign's
-//! `modules\single player\audio\sound`, then the core's `packages\core\audio\sound`.
+//! FMOD opens loose files by bare name. The active install index selects the same source
+//! for playback and for the sample lengths used to time conversation lines.
 //!
 //! What an event plays, as read from the projects (DAOLib dev/AUDIO.md, section 2, and Paragon's
 //! reading of the instances' words, below): a complex event has layers; a layer lays sound
@@ -22,6 +21,7 @@
 //! between 1 and 1 ms plays once (jowan_mage, mage_end, beraht). Simple events (stingers) play once.
 
 use bevy::audio::{AudioSource, Decodable, Source};
+use paragon_assets::Index;
 use paragon_core::audio::event::Repeat;
 use paragon_core::audio::event::{envelope_at, instance_plays, pick_entry};
 use paragon_core::audio::sound_manager::{ALL_LINES_LIST, TemplateLine, resolve_voice_template};
@@ -29,7 +29,7 @@ use paragon_data::sound_files::{Bank, Project};
 use paragon_formats::{fev, fsb};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Decoded sound: 16-bit samples, channels interleaved.
 #[derive(Debug)]
@@ -281,71 +281,39 @@ pub(super) fn collect_parts(
     out
 }
 
-/// Largest decoded PCM wave kept in [`SoundBank::small`] (512 KiB: short SFX/footsteps/UI clicks stay cached, while
+/// Largest decoded PCM wave kept in [`BankCache::small`] (512 KiB: short SFX/footsteps/UI clicks stay cached, while
 /// multi-second ambient loops are dropped once their playing voices end).
 const MAX_CACHED_WAVE_BYTES: usize = 512 * 1024;
-/// Total decoded PCM bytes kept across [`SoundBank::small`], scaled with system RAM (`ram / 512`, `16 MiB – 128 MiB`).
+/// Total decoded PCM bytes kept across [`BankCache::small`], scaled with system RAM (`ram / 512`, `16 MiB – 128 MiB`).
 const MIN_SMALL_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const DEFAULT_SMALL_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_SMALL_CACHE_BYTES: usize = 128 * 1024 * 1024;
 
-/// The install's sound files and what was read of them.
+/// The runtime uses the world's index. Standalone callers and the plugin before startup
+/// can also open a game directory, indexing it only if a bank is actually requested.
 pub struct SoundBank {
-    folders: Vec<PathBuf>,
+    source: SourceIndex,
+}
+
+enum SourceIndex {
+    Installed(Arc<Index>),
+    Standalone {
+        game: PathBuf,
+        campaign: String,
+        index: OnceLock<Option<Box<Index>>>,
+    },
+}
+
+/// Kept by Index so overlay changes invalidate decoded samples, headers and negative lookups together.
+struct BankCache {
     projects: Mutex<HashMap<String, Option<Arc<Project>>>>,
     banks: Mutex<HashMap<String, Option<Arc<Bank>>>>,
     small: Mutex<paragon_assets::cache::LruCache<Wave, Arc<PcmData>>>,
 }
 
-impl SoundBank {
-    pub fn new(game: &Path) -> Self {
-        Self::for_campaign(game, "Single Player", &[])
-    }
-
-    pub(crate) fn for_campaign(game: &Path, campaign: &str, packages: &[String]) -> Self {
-        let mut folders: Vec<PathBuf> = Vec::new();
-        let mut push_unique = |path: PathBuf| {
-            if path.is_dir() && !folders.contains(&path) {
-                folders.push(path);
-            }
-        };
-        let camp = campaign.trim();
-        let is_base = camp.is_empty() || camp.eq_ignore_ascii_case("single player");
-        if !is_base {
-            let lower = camp.to_ascii_lowercase();
-            for rel in [
-                format!("Addins/{lower}/module/audio/sound"),
-                format!("Addins/{lower}/core/audio/sound"),
-                format!("modules/{lower}/audio/sound"),
-            ] {
-                push_unique(game.join(rel));
-            }
-        }
-        for pkg in packages {
-            push_unique(game.join(format!("packages/{}/audio/sound", pkg.to_ascii_lowercase())));
-        }
-        for rel in ["modules/single player/audio/sound", "packages/core/audio/sound"] {
-            push_unique(game.join(rel));
-        }
-        for root in ["Addins", "Offers"] {
-            let mut entries: Vec<PathBuf> = std::fs::read_dir(game.join(root))
-                .into_iter()
-                .flatten()
-                .flatten()
-                .flat_map(|e| ["module/audio/sound", "core/audio/sound"].map(|f| e.path().join(f)))
-                .filter(|f| f.is_dir())
-                .collect();
-            entries.sort();
-            for path in entries {
-                push_unique(path);
-            }
-        }
-        // The voice projects (a line's own event, or its project's templates), where the lines' banks are.
-        for path in crate::audio::voice_folders_for_campaign(game, campaign, packages) {
-            push_unique(path);
-        }
+impl Default for BankCache {
+    fn default() -> Self {
         Self {
-            folders,
             projects: Mutex::default(),
             banks: Mutex::default(),
             small: Mutex::new(paragon_assets::cache::LruCache::with_budget(
@@ -359,20 +327,56 @@ impl SoundBank {
             )),
         }
     }
+}
 
-    fn find(&self, file: &str) -> Option<PathBuf> {
-        self.folders.iter().map(|f| f.join(file)).find(|p| p.is_file())
+impl SoundBank {
+    pub fn new(game: &Path) -> Self {
+        Self::for_campaign(game, &paragon_assets::campaign(), &[])
+    }
+
+    // The index resolves the campaign's mounted packages from its winning CIF.
+    pub(crate) fn for_campaign(game: &Path, campaign: &str, _packages: &[String]) -> Self {
+        Self {
+            source: SourceIndex::Standalone {
+                game: game.to_owned(),
+                campaign: campaign.to_owned(),
+                index: OnceLock::new(),
+            },
+        }
+    }
+
+    pub(super) fn from_install(index: Arc<Index>) -> Self {
+        Self {
+            source: SourceIndex::Installed(index),
+        }
+    }
+
+    fn index(&self) -> Option<&Index> {
+        match &self.source {
+            SourceIndex::Installed(index) => Some(index),
+            SourceIndex::Standalone { game, campaign, index } => index
+                .get_or_init(|| {
+                    let docs = paragon_assets::profile_folder().filter(|dir| dir.is_dir());
+                    Index::build_for_campaign(game, docs.as_deref(), None, campaign)
+                        .map(Box::new)
+                        .map_err(|e| bevy::log::warn!("audio index: {e}"))
+                        .ok()
+                })
+                .as_deref(),
+        }
     }
 
     /// An event project by its name, read once.
     pub fn project(&self, name: &str) -> Option<Arc<Project>> {
         let _phase = paragon_assets::profile::phase("soundbank project");
         let key = name.to_ascii_lowercase();
-        let mut projects = self.projects.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let index = self.index()?;
+        let cache = index.kept(BankCache::default);
+        let mut projects = cache.projects.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         projects
             .entry(key.clone())
             .or_insert_with(|| {
-                let path = self.find(&format!("{key}.fev"))?;
+                let path = index.file(&format!("{key}.fev"))?;
                 let bytes = std::fs::read(&path).ok()?;
                 Project::parse(&bytes)
                     .map_err(|e| bevy::log::warn!("{}: {e}", path.display()))
@@ -386,11 +390,13 @@ impl SoundBank {
     pub fn bank(&self, name: &str) -> Option<Arc<Bank>> {
         let _phase = paragon_assets::profile::phase("soundbank bank");
         let key = name.to_ascii_lowercase();
-        let mut banks = self.banks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let index = self.index()?;
+        let cache = index.kept(BankCache::default);
+        let mut banks = cache.banks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         banks
             .entry(key.clone())
             .or_insert_with(|| {
-                let path = self.find(&format!("{key}.fsb"))?;
+                let path = index.file(&format!("{key}.fsb"))?;
                 Bank::open(&path)
                     .map_err(|e| bevy::log::warn!("{}: {e}", path.display()))
                     .ok()
@@ -431,7 +437,8 @@ impl SoundBank {
     /// A wave decoded. IMA ADPCM and PCM are kept (they are short); MPEG, the music's, is not.
     pub fn load(&self, wave: &Wave) -> Result<Arc<PcmData>, String> {
         let _phase = paragon_assets::profile::phase("soundbank load (decode)");
-        if let Some(p) = self
+        let cache = self.index().ok_or("no audio index")?.kept(BankCache::default);
+        if let Some(p) = cache
             .small
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -490,12 +497,31 @@ impl SoundBank {
         });
         let wave_bytes = pcm.samples.len() * std::mem::size_of::<i16>();
         if keep && wave_bytes <= MAX_CACHED_WAVE_BYTES {
-            self.small
+            cache
+                .small
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(wave.clone(), pcm.clone(), wave_bytes);
         }
         Ok(pcm)
+    }
+}
+
+impl super::VoiceSource for SoundBank {
+    fn voice(&self, bank: &str, strref: u32, female: bool) -> Option<super::VoiceClip> {
+        if bank.is_empty() || strref == u32::MAX {
+            return None;
+        }
+        let samples = self.bank(bank)?;
+        let chosen = paragon_core::conversation::voice::build_voice_over_name(bank, strref, female, |event| {
+            samples.find(event.rsplit('/').next().unwrap_or(event)).is_some()
+        });
+        let sample = samples.bank.find(&chosen.line)?;
+        Some(super::VoiceClip {
+            name: format!("{bank}/{}.wav", chosen.line),
+            seconds: paragon_data::sound_files::seconds(sample),
+            tone: None,
+        })
     }
 }
 

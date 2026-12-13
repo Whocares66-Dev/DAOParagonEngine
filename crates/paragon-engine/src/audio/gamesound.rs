@@ -23,9 +23,23 @@ use std::sync::Arc;
 
 pub struct GameSoundPlugin(pub PathBuf);
 
-/// The manager's settings (`sound_settings.gda`, `Settings::Load` 0x005B5F20), read once the install is open.
-fn read_sound_settings(install: Res<crate::world::level::Install>, mut mixer: ResMut<Mixer>) {
+/// Bind playback and dialogue timing to the same install, including after a campaign switch.
+fn read_sound_settings(
+    install: Res<crate::world::level::Install>,
+    mut mixer: ResMut<Mixer>,
+    voices: Option<ResMut<crate::audio::Voices>>,
+    settings: Option<Res<crate::settings::Settings>>,
+) {
+    if !install.is_changed() {
+        return;
+    }
     mixer.settings = crate::audio::mixer::read_sound_settings(&install.0);
+    mixer.bank = Arc::new(SoundBank::from_install(install.0.clone()));
+    if let Some(mut voices) = voices
+        && settings.is_none_or(|s| s.voice == crate::settings::Voice::Install)
+    {
+        voices.0 = mixer.bank.clone();
+    }
 }
 
 impl Plugin for GameSoundPlugin {
@@ -37,7 +51,7 @@ impl Plugin for GameSoundPlugin {
         app.insert_resource(mixer)
             .add_message::<crate::audio::creature_sound::ClipSound>()
             .init_resource::<InterfaceSounds>()
-            .add_systems(Startup, read_sound_settings);
+            .add_systems(First, read_sound_settings);
         crate::audio::mixer::register(app);
         if off {
             info!("sound: PARAGON_SOUND=off");
