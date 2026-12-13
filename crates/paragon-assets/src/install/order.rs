@@ -129,7 +129,6 @@ fn sort_key<'a>(index: &'a InstallIndex, copy: &CopyRecord) -> (u8, &'a str) {
 struct Placer<'a> {
     addin_slots: HashMap<String, i32>,
     offer_slots: HashMap<String, i32>,
-    addin_folders: HashMap<&'a str, Base>,
     campaign: &'a str,
 }
 
@@ -137,19 +136,9 @@ impl<'a> Placer<'a> {
     fn new(index: &'a InstallIndex) -> Self {
         let addin_slots = slots(&index.addins, true);
         let offer_slots = slots(&index.offers, false);
-        let mut addin_folders: HashMap<&str, Base> = HashMap::new();
-        for source in &index.sources {
-            if source.kind == SourceKind::AddIn {
-                let uid = source.uid.as_str();
-                if !addin_folders.contains_key(uid) || source.base == Base::Documents {
-                    addin_folders.insert(uid, source.base);
-                }
-            }
-        }
         Self {
             addin_slots,
             offer_slots,
-            addin_folders,
             campaign: &index.options.campaign,
         }
     }
@@ -217,8 +206,13 @@ impl<'a> Placer<'a> {
                 found
             }
             SourceKind::AddIn => {
-                let extends = source.addin.map_or("", |i| index.addins[i].extends.as_str());
-                self.addin_copy(source, extends, parts, options)
+                let Some(item) = source.addin.map(|i| &index.addins[i]) else {
+                    return Place::unused(PRIO_ADDIN_BASE, Unused::Disabled);
+                };
+                if item.source != Some(source_id) {
+                    return Place::unused(PRIO_ADDIN_BASE, Unused::Folder);
+                }
+                self.addin_copy(source, &item.extends, parts, options)
             }
             SourceKind::Override | SourceKind::Plugin | SourceKind::Offer => unreachable!(),
         }
@@ -231,9 +225,6 @@ impl<'a> Placer<'a> {
         };
         let in_game = source.base == Base::Game;
         let base = PRIO_ADDIN_BASE - PRIO_ADDIN_STEP * slot + if in_game { PRIO_IN_GAME_FOLDER } else { 0 };
-        if in_game && self.addin_folders.get(uid).copied() == Some(Base::Documents) {
-            return Place::unused(base, Unused::Folder);
-        }
         if parts.len() < 2 {
             return Place::active(base);
         }

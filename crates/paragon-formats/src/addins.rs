@@ -91,7 +91,7 @@ pub fn read_manifest(bytes: &[u8], locale: &str) -> Option<Vec<AddInItem>> {
 }
 
 /// `atoi` of an attribute's value where it has a non-empty one.
-fn number(e: &Element, name: &str) -> Option<i32> {
+pub fn number(e: &Element, name: &str) -> Option<i32> {
     e.attribute(name).filter(|v| !v.is_empty()).map(atoi)
 }
 
@@ -110,17 +110,21 @@ fn atoi(s: &str) -> i32 {
     value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
+/// The first nonempty module attribute, including the legacy names read by LoadAddIns.
+pub fn extended_module(e: &Element) -> &str {
+    ["ExtendedModuleUID", "ExtendedModuleName", "ModuleName"]
+        .into_iter()
+        .filter_map(|name| e.attribute(name))
+        .find(|v| !v.is_empty())
+        .unwrap_or_default()
+}
+
 /// One `AddInItem` (the loop body of 0x005FA760, after `ResetWorkingEntry` 0x005F1BC0).
 fn item(e: &Element, locale: &str) -> AddInItem {
-    let module = ["ExtendedModuleUID", "ExtendedModuleName", "ModuleName"]
-        .iter()
-        .map(|name| e.attribute(name).unwrap_or_default())
-        .find(|v| !v.is_empty())
-        .unwrap_or_default();
     let format = atoi_base0(e.attribute("Format").unwrap_or_default());
     let mut it = AddInItem {
         uid: e.attribute("UID").unwrap_or_default().to_owned(),
-        module: module.to_owned(),
+        module: extended_module(e).to_owned(),
         priority: number(e, "Priority").unwrap_or(-1),
         enabled: number(e, "Enabled").is_some_and(|v| v != 0),
         state: number(e, "State").unwrap_or(0),

@@ -714,3 +714,133 @@ fn disabled_addin_tlk_does_not_mask_core_en_us_fallback() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn whole_uses_documents_shadowing_addin() {
+    let root = temp_dir("shadow");
+    let game = root.join("game");
+    let docs = root.join("docs");
+    write(
+        &docs.join("Settings/AddIns.xml"),
+        br#"<AddInsList>
+        <AddInItem UID="DLC" ExtendedModuleUID="Single Player" Priority="200" Enabled="1"/>
+    </AddInsList>"#,
+    );
+    let plain = make_erf(erf::Version::V20, 0, &[("probe.ncs", b"plain")]);
+    let encrypted = make_erf(erf::Version::V22, 2 << 4, &[("probe.ncs", b"cipher")]);
+    for readable in [true, false] {
+        let path = "AddIns/dlc/module/data/dlc.erf";
+        write(&game.join(path), if readable { &encrypted } else { &plain });
+        write(&docs.join(path), if readable { &plain } else { &encrypted });
+        let index = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+        assert_eq!(index.has("probe.ncs"), readable);
+        assert_eq!(index.whole("DlC"), readable);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn file_rejects_inactive_only_movies() {
+    let root = temp_dir("movies");
+    let game = root.join("game");
+    let docs = root.join("docs");
+    write(
+        &docs.join("Settings/AddIns.xml"),
+        br#"<AddInsList>
+        <AddInItem UID="disabled" ExtendedModuleUID="Single Player" Priority="200" Enabled="0"/>
+        <AddInItem UID="other" ExtendedModuleUID="Elsewhere" Priority="200" Enabled="1"/>
+    </AddInsList>"#,
+    );
+    for uid in ["disabled", "other"] {
+        write(
+            &game.join(format!("AddIns/{uid}/module/data/movies/{uid}.bik")),
+            b"movie",
+        );
+    }
+    write(&game.join("packages/core/locale/fr-fr/foreign.bik"), b"movie");
+    let index = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+    let names = ["disabled.bik", "other.bik", "foreign.bik"];
+    for name in names {
+        assert!(index.find(name).is_some() && !index.has(name));
+    }
+    assert_eq!(names.map(|name| index.file(name)), [None, None, None]);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn archived_override_does_not_shadow_loose_movie_overlay() {
+    let root = temp_dir("movie_overlay");
+    let game = root.join("game");
+    let docs = root.join("docs");
+    let folder = root.join("mod");
+    let loose = docs.join("packages/core/override/Intro.bik");
+    write(&game.join("packages/core/data/intro.bik"), b"base");
+    write(&folder.join("intro.bik"), b"mod");
+    write(
+        &game.join("packages/core/override/movie.erf"),
+        &make_erf(erf::Version::V20, 0, &[("intro.bik", b"archive")]),
+    );
+    let build = || {
+        let index = crate::Index::build(&game, Some(&docs), None).unwrap();
+        index.add_override_folder("movie", &folder);
+        index
+    };
+    let index = build();
+    assert_eq!(index.read("intro.bik").unwrap(), b"archive");
+    assert_eq!(index.file("INTRO.bik"), Some(folder.join("intro.bik")));
+    write(&loose, b"user");
+    assert_eq!(build().file("intro.bik"), Some(loose));
+    fs::remove_dir_all(root).unwrap();
+}
+
+fn with_addin(attributes: &str, check: impl FnOnce(&InstallIndex)) {
+    let root = temp_dir("xml");
+    let game = root.join("game");
+    let docs = root.join("docs");
+    let xml = format!(
+        r#"<AddInsList><AddInItem UID="dlc" Name="Content" Format="1" {attributes}>
+        <Title DefaultText="Content"><en-us>Content</en-us></Title>
+        <Version>1.0</Version><Type>2</Type></AddInItem></AddInsList>"#
+    );
+    write(&docs.join("Settings/AddIns.xml"), xml.as_bytes());
+    write(&game.join("AddIns/dlc/module/data/probe.gda"), b"dlc");
+    let index = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+    assert_eq!(index.addins().len(), 1);
+    check(&index);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn legacy_module_attributes_mount_matching_addin() {
+    for attrs in [
+        r#"ExtendedModuleUID="" ExtendedModuleName="Single Player" ModuleName="Other""#,
+        r#"ModuleName="Single Player""#,
+    ] {
+        with_addin(&format!(r#"{attrs} Enabled="1" Priority="200""#), |index| {
+            assert!(index.has("probe.gda"), "{attrs}");
+        });
+    }
+}
+
+#[test]
+fn addin_numeric_attributes_follow_atoi() {
+    with_addin(
+        r#"ExtendedModuleUID="Single Player" Enabled=" 1" Priority=" +200 " State=" 2" BioWare=" 1""#,
+        |index| {
+            let item = &index.addins()[0];
+            assert_eq!(
+                (item.enabled, item.priority, item.state, item.bioware),
+                (Some(true), Some(200), Some(2), true)
+            );
+            assert!(index.has("probe.gda"));
+        },
+    );
+}
+
+#[test]
+fn missing_priority_does_not_mount_incomplete_addin() {
+    with_addin(r#"ExtendedModuleUID="Single Player" Enabled="1" State="2""#, |index| {
+        assert!(!index.has("probe.gda"));
+        assert!(!index.whole("dlc"));
+    });
+}

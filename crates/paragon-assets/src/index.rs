@@ -465,7 +465,7 @@ impl Index {
     /// The path of the first copy the game takes that is a file of its own (a Bink movie: the engine finds those among
     /// its folder sources, never in an archive).
     pub fn file(&self, name: &str) -> Option<std::path::PathBuf> {
-        if self.0.has_user_override(name) {
+        if self.0.has_user_loose_override(name) {
             return self.0.file(name);
         }
         {

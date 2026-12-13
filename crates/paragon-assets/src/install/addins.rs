@@ -29,11 +29,20 @@ pub(crate) struct AddInEntry {
     pub state: Option<i32>,
     /// `BioWare` attribute.
     pub bioware: bool,
-    /// Resolved install folder on disk (Documents takes precedence over Game), if installed.
-    pub folder: Option<PathBuf>,
+    /// Source selected at discovery for both placement and authorization.
+    pub source: Option<u32>,
 }
 
 impl AddInEntry {
+    fn priority(&self) -> i32 {
+        self.priority.unwrap_or(-1)
+    }
+
+    /// LoadAddIns rejects the unset priority before mounting an enabled add-in.
+    pub(super) fn active(&self) -> bool {
+        self.enabled == Some(true) && self.priority() != -1
+    }
+
     /// Returns the add-in's title in `locale` matching `AddInRecord::GetLocalizedText` (0x005EDEE0) /
     /// DAOLib's `TitleIn`: ASCII-lowercases `locale`, takes the matching language slot or `"en-us"` for an
     /// unknown locale, never falls back to `DefaultText`, and returns `""` when that slot is empty.
@@ -62,11 +71,11 @@ pub(super) fn slots(items: &[AddInEntry], enabled_only: bool) -> HashMap<String,
 pub(super) fn addin_order(items: &[AddInEntry], enabled_only: bool) -> Vec<usize> {
     let mut order: Vec<usize> = (0..items.len())
         .rev()
-        .filter(|&i| !enabled_only || items[i].enabled.unwrap_or(false))
+        .filter(|&i| !enabled_only || items[i].active())
         .collect();
     let mut sorter = Vc8Sorter {
         a: &mut order,
-        less: |a: usize, b: usize| items[a].priority.unwrap_or(0) > items[b].priority.unwrap_or(0),
+        less: |a: usize, b: usize| items[a].priority() > items[b].priority(),
     };
     sorter.sort();
     order
@@ -275,22 +284,16 @@ fn parse_addin_element(e: &xml::Element) -> Option<AddInEntry> {
         return None;
     }
     let name = e.attribute("Name").unwrap_or_default().to_owned();
-    let extends = e.attribute("ExtendedModuleUID").unwrap_or_default().to_owned();
+    let extends = addins::extended_module(e).to_owned();
     let kind = e
         .first_child_element("Type")
         .and_then(xml::Element::text)
         .and_then(|s| s.trim().parse::<i32>().ok())
         .unwrap_or(0);
-    let priority = e.attribute("Priority").and_then(|s| s.parse::<i32>().ok());
-    let state = e.attribute("State").and_then(|s| s.parse::<i32>().ok());
-    let enabled = e
-        .attribute("Enabled")
-        .and_then(|s| s.parse::<i32>().ok())
-        .map(|v| v != 0);
-    let bioware = e
-        .attribute("BioWare")
-        .and_then(|s| s.parse::<i32>().ok())
-        .is_some_and(|v| v != 0);
+    let priority = addins::number(e, "Priority");
+    let state = addins::number(e, "State");
+    let enabled = addins::number(e, "Enabled").map(|v| v != 0);
+    let bioware = addins::number(e, "BioWare").is_some_and(|v| v != 0);
 
     let mut title = String::new();
     let mut titles: [String; 10] = Default::default();
@@ -316,6 +319,6 @@ fn parse_addin_element(e: &xml::Element) -> Option<AddInEntry> {
         enabled,
         state,
         bioware,
-        folder: None,
+        source: None,
     })
 }

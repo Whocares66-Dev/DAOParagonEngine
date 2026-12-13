@@ -241,17 +241,13 @@ impl InstallIndex {
 
     /// Returns whether an add-in is installed, enabled in `AddIns.xml`, and has every copy readable.
     pub(crate) fn whole(&self, uid: &str) -> bool {
-        self.sources
+        self.addins
             .iter()
-            .find(|source| {
-                source
-                    .id
-                    .strip_prefix("addin:")
-                    .is_some_and(|id| id.eq_ignore_ascii_case(uid))
-            })
-            .is_some_and(|source| {
-                source.addin.and_then(|i| self.addins[i].enabled).unwrap_or(false) && source.unreadable == 0
-            })
+            .rev()
+            .find(|item| item.uid.eq_ignore_ascii_case(uid))
+            .filter(|item| item.active())
+            .and_then(|item| item.source)
+            .is_some_and(|id| self.sources[id as usize].unreadable == 0)
     }
 
     /// Returns all add-ins listed in `AddIns.xml`, in file order.
@@ -304,15 +300,20 @@ impl InstallIndex {
             .any(|copy| matches!(copy.unused, Unused::No | Unused::Level) && self.readable(copy))
     }
 
-    /// Returns the on-disk path of the first copy of `name` that is a loose file (not in an archive).
+    fn first_loose(&self, name: &str) -> Option<&CopyRecord> {
+        self.find(name)?
+            .iter()
+            .find(|copy| copy.archive == LOOSE && matches!(copy.unused, Unused::No | Unused::Level))
+    }
+
+    pub(crate) fn has_user_loose_override(&self, name: &str) -> bool {
+        self.first_loose(name)
+            .is_some_and(|copy| self.sources[copy.source as usize].kind == SourceKind::Override)
+    }
+
+    /// The first eligible loose copy, skipping archives and inactive sources.
     pub(crate) fn file(&self, name: &str) -> Option<PathBuf> {
-        let copies = self.find(name)?;
-        for copy in copies {
-            if let Some(path) = self.file_of(copy) {
-                return Some(path);
-            }
-        }
-        None
+        self.file_of(self.first_loose(name)?)
     }
 
     /// Every file of a type (`extension` with its dot, any case) the game has a copy of, in the order the game lists

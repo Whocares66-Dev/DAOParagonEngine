@@ -82,19 +82,14 @@ impl InstallIndex {
 
         builder.walk();
 
-        // Populate resolved folder paths on AddInEntry (Documents over Game).
-        let mut addin_folders: HashMap<&str, PathBuf> = HashMap::new();
-        for source in &builder.sources {
-            if source.kind == SourceKind::AddIn {
-                let uid = source.uid.as_str();
-                if !addin_folders.contains_key(uid) || source.base == Base::Documents {
-                    let full = builder.base_folder(source.base).join(&source.folder);
-                    addin_folders.insert(uid, full);
+        // Documents replaces the entire Game folder, including its archive readability.
+        for (id, source) in builder.sources.iter().enumerate() {
+            if let Some(i) = source.addin {
+                let selected = &mut builder.addins[i].source;
+                if selected.is_none() || source.base == Base::Documents {
+                    *selected = Some(id as u32);
                 }
             }
-        }
-        for entry in &mut builder.addins {
-            entry.folder = addin_folders.get(entry.uid.to_ascii_lowercase().as_str()).cloned();
         }
 
         let kept = builder.options.cache.as_deref().map_or_default(load_kept);
