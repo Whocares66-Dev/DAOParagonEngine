@@ -119,24 +119,22 @@ impl ModTableProvider for OwnedTableProvider {
     }
 }
 
-/// Ensures [`ModTables`] is installed once `Install` & `Talks` exist.
+/// Rebind the provider when the campaign index or talk-table resource is replaced.
 pub(super) fn sync_providers(
     install: Option<Res<Install>>,
     talks: Option<Res<Talks>>,
     mut mod_tables: ResMut<ModTables>,
-    mut installed: Local<bool>,
 ) {
-    if *installed {
-        return;
-    }
     let (Some(install), Some(talks)) = (install, talks) else {
         return;
     };
+    if !install.is_changed() && !talks.is_changed() && mod_tables.data().is_some() {
+        return;
+    }
     *mod_tables = ModTables::new(Arc::new(OwnedTableProvider {
         install: install.0.clone(),
         talks: talks.clone(),
     }));
-    *installed = true;
 }
 
 /// Bevy message writers for all bridged [`ModCoreEvents`] channels.
@@ -260,4 +258,70 @@ pub(super) fn emit_world_state_events(
             *last_line = None;
         }
     }
+}
+
+#[test]
+fn mod_tables_follow_replaced_campaign_install() {
+    use paragon_formats::gff4::{LIST, Type};
+    use paragon_formats::gff4_writer::{FieldSpec as Field, Writer};
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!("paragon-mod-provider-{}", std::process::id()));
+    let campaign = |name: &str, value| {
+        let game = root.join(name);
+        let tables = game.join("packages/core/data/talktables");
+        fs::create_dir_all(&tables).unwrap();
+        fs::write(
+            tables.join("core_en-us.tlk"),
+            paragon_formats::tlk::encode(&[(42, Some(name))]),
+        )
+        .unwrap();
+        let index = Index::build_for_campaign(&game, None, None, name).unwrap();
+        let mut gda = Writer::new("G2DA", "V0.2");
+        let column = gda.add_template(
+            "colm",
+            &[Field::scalar(10001, Type::U32), Field::scalar(10999, Type::U8)],
+        );
+        let row = gda.add_template(
+            "rows",
+            &[Field::scalar(10005, Type::S32), Field::scalar(10006, Type::S32)],
+        );
+        let top = gda.root(
+            "gtop",
+            &[
+                Field::of_struct(10002, column, LIST),
+                Field::of_struct(10003, row, LIST),
+            ],
+        );
+        for (col, label) in gda.structs(top, 10002, 2).into_iter().zip(["ID", "Value"]) {
+            gda.u32(col, 10001, paragon_formats::gda::hash(label));
+            gda.u8(col, 10999, 1);
+        }
+        let probe = gda.structs(top, 10003, 1)[0];
+        gda.i32(probe, 10005, 0);
+        gda.i32(probe, 10006, value);
+        index.add_virtual_file("fixture", "probe.gda", gda.save());
+        Arc::new(index)
+    };
+
+    let mut app = App::new();
+    let first = campaign("Single Player", 11);
+    let talks = Talks::new(first.clone());
+    app.init_resource::<ModTables>()
+        .insert_resource(Install(first))
+        .insert_resource(talks.clone())
+        .add_systems(Update, sync_providers);
+    let check = |app: &App, name: &str, value| {
+        let tables = app.world().resource::<ModTables>();
+        assert_eq!(tables.talk_string(42).as_deref(), Some(name));
+        assert_eq!(tables.data().unwrap().m2da_int(-1, "Value", 0, "probe"), Some(value));
+    };
+    app.update();
+    check(&app, "Single Player", 11);
+    let next = campaign("DAO_PRC_EP_1", 22);
+    app.insert_resource(Install(next.clone()));
+    talks.reload(next);
+    app.update();
+    fs::remove_dir_all(root).unwrap();
+    check(&app, "DAO_PRC_EP_1", 22);
 }

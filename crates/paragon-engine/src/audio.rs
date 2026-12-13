@@ -35,10 +35,8 @@ use crate::audio::audio_device::AddDeviceAudio;
 use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
 use paragon_core::audio::voice_play::voice_event_path;
-use paragon_data::sound_files::Bank;
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Samples decoded or made, interleaved, from -1 to 1.
@@ -157,132 +155,8 @@ impl VoiceSource for Tone {
     }
 }
 
-/// The folders of the install's voice projects and banks (`<bank>.fev`, `<bank>.fsb`), prioritizing the active
-/// `campaign` and its mounted `packages` (e.g. `core_ep1` for Awakening) ahead of base `single player`,
-/// `packages/core`, and other installed add-ins.
-pub(crate) fn voice_folders_for_campaign(game: &Path, campaign: &str, packages: &[String]) -> Vec<PathBuf> {
-    let voice = paragon_assets::voice();
-    let mut folders: Vec<PathBuf> = Vec::new();
-    let mut push_unique = |path: PathBuf| {
-        if path.is_dir() && !folders.contains(&path) {
-            folders.push(path);
-        }
-    };
-    let camp = campaign.trim();
-    let is_base = camp.is_empty() || camp.eq_ignore_ascii_case("single player");
-    if !is_base {
-        let lower = camp.to_ascii_lowercase();
-        for rel in [
-            format!("Addins/{lower}/module/audio/vo/{voice}/vo"),
-            format!("Addins/{lower}/core/audio/vo/{voice}/vo"),
-            format!("modules/{lower}/audio/vo/{voice}/vo"),
-        ] {
-            push_unique(game.join(rel));
-        }
-    }
-    for pkg in packages {
-        push_unique(game.join(format!("packages/{}/audio/vo/{voice}/vo", pkg.to_ascii_lowercase())));
-    }
-    for rel in [
-        format!("modules/single player/audio/vo/{voice}/vo"),
-        format!("packages/core/audio/vo/{voice}/vo"),
-    ] {
-        push_unique(game.join(rel));
-    }
-    let in_addin = [
-        format!("module/audio/vo/{voice}/vo"),
-        format!("core/audio/vo/{voice}/vo"),
-    ];
-    for root in ["Addins", "Offers"] {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(game.join(root))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .flat_map(|e| in_addin.iter().map(move |f| e.path().join(f)))
-            .filter(|f| f.is_dir())
-            .collect();
-        entries.sort();
-        for path in entries {
-            push_unique(path);
-        }
-    }
-    folders
-}
-
-/// The install's VO banks (paragon-formats' reader) in [`voice_folders_for_campaign`], each opened once: a line's
-/// sample found by its name, for its length.
-pub struct InstallVoices {
-    folders: Vec<PathBuf>,
-    banks: Mutex<HashMap<String, Option<Arc<Bank>>>>,
-}
-
-impl InstallVoices {
-    pub fn new(game: &Path) -> Self {
-        Self::for_campaign(game, &paragon_assets::campaign(), &[])
-    }
-
-    pub(crate) fn for_campaign(game: &Path, campaign: &str, packages: &[String]) -> Self {
-        Self {
-            folders: voice_folders_for_campaign(game, campaign, packages),
-            banks: Mutex::default(),
-        }
-    }
-
-    fn bank(&self, folder: &Path, name: &str) -> Option<Arc<Bank>> {
-        let lower = name.to_ascii_lowercase();
-        let key = format!("{}|{lower}", folder.display());
-        let mut banks = self.banks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        banks
-            .entry(key)
-            .or_insert_with(|| {
-                let lower_path = folder.join(format!("{lower}.fsb"));
-                let path = if lower_path.exists() {
-                    lower_path
-                } else {
-                    let exact = folder.join(format!("{name}.fsb"));
-                    if !exact.exists() {
-                        return None;
-                    }
-                    exact
-                };
-                Bank::open(&path)
-                    .map_err(|e| warn!("{}: {e}", path.display()))
-                    .ok()
-                    .map(Arc::new)
-            })
-            .clone()
-    }
-}
-
-impl VoiceSource for InstallVoices {
-    fn voice(&self, bank: &str, strref: u32, female: bool) -> Option<VoiceClip> {
-        if bank.is_empty() || strref == u32::MAX {
-            return None;
-        }
-        // `BuildVoiceOverName` (core's `build_voice_over_name`): the `_f` line where the leader is female and the bank
-        // has its event, which is its sample here (`<line>.wav`, the event path's last part); else `_m`, not looked
-        // for.
-        let sample_of = |line: &str| format!("{line}.wav");
-        let has = |name: &str| {
-            self.folders
-                .iter()
-                .any(|f| self.bank(f, bank).is_some_and(|b| b.find(name).is_some()))
-        };
-        let chosen = paragon_core::conversation::voice::build_voice_over_name(bank, strref, female, |event| {
-            has(&sample_of(event.rsplit('/').next().unwrap_or(event)))
-        });
-        let name = sample_of(&chosen.line);
-        self.folders.iter().find_map(|folder| {
-            let b = self.bank(folder, bank)?;
-            let sample = &b.bank.samples[b.find(&name)?];
-            Some(VoiceClip {
-                name: format!("{bank}/{name}"),
-                seconds: paragon_data::sound_files::seconds(sample),
-                tone: None,
-            })
-        })
-    }
-}
+/// Standalone dialogue timing uses the same campaign index and bank lookup as playback.
+pub use soundbank::SoundBank as InstallVoices;
 
 /// The voice source in use.
 #[derive(Resource, Clone)]
@@ -995,4 +869,56 @@ mod tests {
         app.update();
         assert_eq!(active_slots(&mut app), [VoiceSlot::Bark(post_reload_bark)]);
     }
+}
+
+#[test]
+fn standalone_voice_follows_campaign_bank_precedence() {
+    use paragon_formats::fsb;
+    use std::fs;
+
+    let game = std::env::temp_dir().join(format!("paragon-standalone-vo-{}", std::process::id()));
+    let voice = paragon_assets::voice();
+    for (folder, seconds) in [
+        (format!("packages/core/audio/vo/{voice}/vo"), 1u32),
+        (format!("AddIns/unrelated/module/audio/vo/{voice}/vo"), 2),
+        ("packages/core/override/voices".into(), 3),
+    ] {
+        let mut bank = b"FSB4".to_vec();
+        for word in [
+            1,
+            fsb::SAMPLE_HEADER_SIZE as u32,
+            32,
+            fsb::VERSION,
+            fsb::bank_mode::MPEG_PADDED,
+        ] {
+            bank.extend(word.to_le_bytes());
+        }
+        bank.extend([0; 24]);
+        let mut sample = [0u8; fsb::SAMPLE_HEADER_SIZE];
+        sample[..2].copy_from_slice(&(fsb::SAMPLE_HEADER_SIZE as u16).to_le_bytes());
+        sample[2..9].copy_from_slice(b"7_m.wav");
+        sample[32..36].copy_from_slice(&(seconds * 100).to_le_bytes());
+        sample[36..40].copy_from_slice(&32u32.to_le_bytes());
+        sample[48..52].copy_from_slice(&fsb::mode::MPEG.to_le_bytes());
+        sample[52..56].copy_from_slice(&100i32.to_le_bytes());
+        sample[62..64].copy_from_slice(&1u16.to_le_bytes());
+        bank.extend(sample);
+        bank.extend([0; 32]);
+        fs::create_dir_all(game.join(&folder)).unwrap();
+        fs::write(
+            game.join(folder)
+                .join(if seconds == 3 { "PrObEvO.FsB" } else { "probevo.fsb" }),
+            bank,
+        )
+        .unwrap();
+    }
+    let campaign = "Single Player";
+    let canonical = soundbank::SoundBank::for_campaign(&game, campaign, &[]);
+    let standalone = InstallVoices::for_campaign(&game, campaign, &[]);
+    let duration = |source: &dyn VoiceSource| source.voice("probevo", 7, false).map(|clip| clip.seconds);
+    let expected = duration(&canonical);
+    let actual = duration(&standalone);
+    fs::remove_dir_all(game).unwrap();
+    assert_eq!(expected, Some(3.0));
+    assert_eq!(actual, expected);
 }
