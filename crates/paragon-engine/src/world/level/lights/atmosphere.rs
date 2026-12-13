@@ -1,4 +1,4 @@
-use crate::render::lights::uniform_rgb;
+use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::render::render_path::AreaLook;
 use bevy::prelude::*;
 use paragon_assets::LevelLayout;
@@ -50,7 +50,7 @@ pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> 
         terrain @ SceneLayout::Terrain(_) => {
             let got = sun_of(&terrain, STRAIGHT_DOWN);
             let direction = Vec3::from_array(got.direction.to_array());
-            let rgb = |c: [f32; 4]| uniform_rgb(Vec4::from_array(c).truncate());
+            let rgb = |c: [f32; 4]| srgb_to_linear_rgb(Vec4::from_array(c).truncate());
             (
                 Some((direction, rgb(got.level_colour))),
                 Some((direction, rgb(got.figure_colour))),
@@ -65,7 +65,7 @@ pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> 
         live("AtmoFogCap"),
     ) {
         (Some([r, g, b, ..]), Some([intensity, ..]), cap) if *intensity > 0.0 => Some((
-            uniform_rgb(Vec3::new(*r, *g, *b)),
+            srgb_to_linear_rgb(Vec3::new(*r, *g, *b)),
             *intensity,
             cap.as_deref().and_then(|c| c.first().copied()).unwrap_or(1.0),
         )),

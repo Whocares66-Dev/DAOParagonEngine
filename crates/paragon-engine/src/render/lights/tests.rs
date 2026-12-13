@@ -1,5 +1,6 @@
 use super::figures::{AMBIENT_W, fill_figures, light_figures};
 use super::*;
+use crate::render::frame_space::WORKING_GAMMA;
 use crate::render::material::character::{DaoCharacter, DaoCharacterParams};
 use crate::render::material::static_mesh::{
     DaoStatic, DaoStaticParams, DynamicLights, SceneLight, StaticInstance, StaticInstances,
@@ -155,7 +156,7 @@ fn frame(app: &mut App, seconds: f32) {
 #[test]
 fn light_uniforms_preserve_signed_headroom() {
     let authored = Vec3::new(-2.0, -0.0, 2.0);
-    let linear = uniform_rgb(authored);
+    let linear = crate::render::frame_space::srgb_to_linear_rgb(authored);
     let two = 2.0_f32.powf(crate::render::frame_space::WORKING_GAMMA);
     assert!(linear.abs_diff_eq(Vec3::new(-two, 0.0, two), 1e-5));
     assert_eq!(linear.y.to_bits(), (-0.0_f32).to_bits());
@@ -580,7 +581,7 @@ fn level_dynamic_lights_collect_only_level_domain_without_mutating_materials() {
         app.world().resource::<DynamicLights>().lights(),
         &[SceneLight {
             pos_reach: Vec4::new(1.0, 0.0, 0.0, 10.0),
-            color: uniform_rgb(Vec3::splat(3.0)).extend(1.0),
+            color: srgb_to_linear_rgb(Vec3::splat(3.0)).extend(1.0),
         }],
     );
 
@@ -705,7 +706,7 @@ fn indoor_and_portrait_rigs_below_knee_remain_bit_for_bit_identical() {
             ..lamp(3.0)
         },
     ];
-    let expected: Vec<_> = fills.iter().map(|l| uniform_rgb(l.colour).extend(0.0)).collect();
+    let expected: Vec<_> = fills.iter().map(|l| srgb_to_linear_rgb(l.colour).extend(0.0)).collect();
     app.insert_resource(LevelLights::of_fills(fills, 3));
     let entity = figure(&mut app, ViewVisibility::VISIBLE);
 
@@ -809,7 +810,7 @@ fn ostagar_campfire_and_flaming_daggers_split_linear_without_blowout_or_pink_shi
 
     // Top-3 playerlights stay base-authored (`w == 0.0`) with exact bit-for-bit unchanged linear colours.
     for (slot, authored) in [moon_key, moon_fill, moon_rim].iter().enumerate() {
-        assert_eq!(params.light_color[slot], uniform_rgb(*authored).extend(0.0));
+        assert_eq!(params.light_color[slot], srgb_to_linear_rgb(*authored).extend(0.0));
     }
 
     // Rank 4+ campfire, extreme bonfire, and both Flaming Daggers are linear-extra (`w == 1.0`).

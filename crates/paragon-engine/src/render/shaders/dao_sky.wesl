@@ -16,7 +16,7 @@
 // disc is drawn only on the side facing the sun (the projection has none of its own; its texture's
 // border colour, 0, is kept by testing the coordinates). The clouds are dao_clouds.wesl.
 
-import paragon_engine::render::shaders::dao_common::{game_axes, frame_colour, mix_hdr_fog, iec_to_working_linear};
+import paragon_engine::render::shaders::dao_common::{game_axes, frame_colour, mix_hdr_fog, iec_to_working_linear, srgb_to_linear_extended};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 
@@ -63,8 +63,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let theta = saturate(cos_sun);
     let hg = pow(max(c0.x - c0.y * theta, 1e-6), 1.5);  // Henyey-Greenstein's denominator
     let scatter = (c3.xyz * (2.0 + 0.5 * theta * theta) + c2.xyz / hg) / max(beta, vec3<f32>(1e-12));
-    let sun = vec3<f32>(c1.w, c2.w, c3.w);              // the sun's colour times its intensity
-    let lin = scatter * sun * (1.0 - extinction);
+    let sun = vec3<f32>(c1.w, c2.w, c3.w);              // the sun's authored colour times its intensity
+    // Rayleigh/Mie scattering and extinction were authored in DX9 gamma space; decode once to working linear HDR.
+    let lin = srgb_to_linear_extended(scatter * sun * (1.0 - extinction));
 
     // The fog, toward the horizon: f = exp(-z^3 / (0.063662 zenith)); none with no zenith.
     var colour = lin;

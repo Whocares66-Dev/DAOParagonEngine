@@ -3,8 +3,8 @@
 //! `FillSplats` 0x00540090).
 
 use crate::render::dynamic_mesh::VertexWrites;
+use crate::render::frame_space::srgb_to_linear_rgba;
 use crate::render::material::effects::ATTRIBUTE_VFX_FRAME;
-use crate::render::vfx::emitter::fill::vertex_colour;
 use bevy::camera::primitives::Aabb;
 use bevy::mesh::{Indices, MeshVertexAttribute, VertexAttributeValues};
 use bevy::prelude::*;
@@ -104,7 +104,7 @@ pub(crate) fn draw_splats(
     colours.reserve(raw_colours.len());
     for c in raw_colours {
         let authored = Vec4::from_array(c.map(|x| f32::from(x) / f32::from(u8::MAX)));
-        colours.push(vertex_colour(authored).to_array());
+        colours.push(srgb_to_linear_rgba(authored).to_array());
     }
     positions.reserve(colours.len());
     frames.reserve(colours.len());
@@ -290,7 +290,7 @@ mod tests {
     fn a_vertex_keeps_its_splats_red_green_and_blue() {
         let emitter = splat_emitter(vec![key(0.0, [0.5, 0.25, 0.75, 1.0])]);
         let (_, colours) = drawn(&emitter, vec![record(0.0, 0.0, [1.0, 0.0, 1.0, 0.0])]);
-        let expected = vertex_colour(Vec4::new(byte(127), byte(63), byte(191), 1.0)).truncate();
+        let expected = srgb_to_linear_rgba(Vec4::new(byte(127), byte(63), byte(191), 1.0)).truncate();
         for c in colours {
             assert!(Vec3::from_slice(&c[..3]).abs_diff_eq(expected, 1e-6));
         }
@@ -316,7 +316,7 @@ mod tests {
         for c in &colours[..4] {
             assert_eq!(*c, [0.0, 0.0, 0.0, 1.0]);
         }
-        let mid = vertex_colour(Vec4::new(byte(127), byte(127), byte(127), 1.0));
+        let mid = srgb_to_linear_rgba(Vec4::new(byte(127), byte(127), byte(127), 1.0));
         for c in &colours[4..] {
             assert!(Vec4::from_array(*c).abs_diff_eq(mid, 1e-6));
         }

@@ -10,7 +10,6 @@ mod textures;
 #[cfg(test)]
 mod tests;
 
-use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::render::material::{
     distortion::DaoDistortion,
     effects::{DaoVfx, DaoVfxMesh},
@@ -53,10 +52,6 @@ pub(crate) fn set_variation_tint(tint: Option<Vec4>, use_variation_tint: bool, o
         Some(tint) if use_variation_tint => Some(tint),
         _ => own,
     }
-}
-
-pub(crate) fn rgba_in_frame_space(colour: Vec4) -> Vec4 {
-    srgb_to_linear_rgb(colour.truncate()).extend(colour.w)
 }
 
 fn ensure_ext(name: &str, ext: &str) -> String {

@@ -585,7 +585,7 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
 
 #[test]
 fn practical_shadow_selection_respects_limit_separation_and_hysteresis() {
-    use crate::render::light_halos::PracticalLight;
+    use crate::render::practical_lights::PracticalLight;
 
     let focus = Vec3::ZERO;
     let a = PracticalLight {

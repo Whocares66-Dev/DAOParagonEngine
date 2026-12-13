@@ -62,7 +62,7 @@ impl Loader<'_> {
             ambient: srgb_to_linear_rgb(tint_add.truncate()).extend(1.0),
             // Terrain2.vsh's v1 is c4 + mml_vTintAddValue, added after the lightmap (c4 is 0, below).
             specular: parameter_vectors(object, "mml_vspecularcolor")
-                .map(|colour| srgb_to_linear_rgb(colour.truncate()).extend(colour.w)),
+                .map(crate::render::frame_space::srgb_to_linear_rgba),
             model: Vec4::new(
                 paragon_core::rendering::material_instance::TerrainModel::of(&object.pixel_shader)
                     .map_or(0.0, |m| m as u32 as f32),

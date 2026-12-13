@@ -18,7 +18,7 @@
 // taken from the world's; the cube is the level's nearest probe's, as Static1's.
 // Not yet: the second render target (oC1, the depth for depth of field).
 
-import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, fog_inscatter_colour, SceneFog, iec_to_working_linear};
+import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, fog_inscatter_colour, SceneFog, iec_to_working_linear, srgb_to_linear_extended};
 import paragon_engine::render::shaders::dao_shadow::sun_shadow_taps;
 import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection, water_refraction_and_shore};
 import bevy_pbr::render::forward_io::VertexOutput;
@@ -92,7 +92,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var vertex_colour = material.vertex_colour;
     @if(VERTEX_COLORS)
     vertex_colour = in.color;
-    let v1 = vec4<f32>(body, 1.0) * vertex_colour;
+    let v1 = vec4<f32>(srgb_to_linear_extended(body * vertex_colour.rgb), vertex_colour.w);
 
     // The normal: the three copies weighted about (0, 0, 3), normalised, and flattened by sqrt(alpha).
     var sum = material.psh[0].x * unpack(uv0) + vec3<f32>(0.0, 0.0, 1.0);

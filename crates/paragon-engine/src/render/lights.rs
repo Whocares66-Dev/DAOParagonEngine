@@ -12,7 +12,7 @@
 //!    buffer evaluated per-pixel across static meshes, terrain, and trees;
 //! 4. [`flicker_statics`]: each flickering lamp updates its shared entry in the scene light buffer.
 
-use crate::render::frame_space::{WORKING_GAMMA, srgb_to_linear_rgb};
+use crate::render::frame_space::{chroma_preserving_linear, srgb_to_linear_rgb};
 use crate::vector::ToCore;
 use crate::world::level::lights::{FigureLightRole, LevelLights};
 use bevy::prelude::*;
@@ -40,21 +40,6 @@ pub struct FigureLit {
     sun_share: f32,
     probe: Option<LightId>,
     probe_fade: Option<f32>,
-}
-
-/// Authored RGB decoded into linear light, preserving signed values for lights and VFX uniforms.
-pub(crate) fn uniform_rgb(rgb: Vec3) -> Vec3 {
-    let linear = srgb_to_linear_rgb(rgb.abs());
-    Vec3::new(
-        linear.x.copysign(rgb.x),
-        linear.y.copysign(rgb.y),
-        linear.z.copysign(rgb.z),
-    )
-}
-
-/// Convert RGB while preserving alpha or any unrelated scalar packed into w.
-pub(crate) fn uniform_rgba(rgba: Vec4) -> Vec4 {
-    uniform_rgb(rgba.truncate()).extend(rgba.w)
 }
 
 /// Safety knee and asymptotic ceiling for vanilla top-3 `FigureStatic` base authored lights.
@@ -85,21 +70,6 @@ pub(crate) fn soft_compress_authored(rgb: Vec3, knee: f32, ceiling: f32) -> Vec3
     clean * (eff_peak / peak)
 }
 
-/// Converts an authored RGB light colour to working linear HDR while preserving exact authored
-/// `R:G:B` chromaticity (`c * peak^(WORKING_GAMMA - 1)`).
-///
-/// For `peak == 1.0`, `chroma_preserving_linear(c) == c`, so warm orange firelight added linearly
-/// to cool blue moonlight stays warm golden-orange without component-wise `^2.2` pink shift.
-pub(crate) fn chroma_preserving_linear(rgb: Vec3) -> Vec3 {
-    let clean = rgb.map(|c| if c.is_finite() { c } else { 0.0 });
-    let peak = clean.abs().max_element();
-    if peak <= 0.0 {
-        Vec3::ZERO
-    } else {
-        clean * peak.powf(WORKING_GAMMA - 1.0)
-    }
-}
-
 /// Encodes a figure-domain point light into `(linear_rgb, mode)` where `w = 0.0` marks a vanilla
 /// top-3 `FigureStatic` base authored light and `w = 1.0` marks a linear-accumulated extra or
 /// dynamic light.
@@ -108,7 +78,7 @@ pub(crate) fn figure_light_colour(rgb: Vec3, factor: f32, role: FigureLightRole)
     match role {
         FigureLightRole::BaseAuthored => {
             let compressed = soft_compress_authored(scaled, FIGURE_BASE_KNEE, FIGURE_BASE_CEILING);
-            uniform_rgb(compressed).extend(0.0)
+            srgb_to_linear_rgb(compressed).extend(0.0)
         }
         FigureLightRole::LinearExtra => {
             let compressed = soft_compress_authored(scaled, FIGURE_EXTRA_KNEE, FIGURE_EXTRA_CEILING);
@@ -120,7 +90,7 @@ pub(crate) fn figure_light_colour(rgb: Vec3, factor: f32, role: FigureLightRole)
 /// Decodes a light register after applying DAO's authored scalars (`flicker * intensity * weight`
 /// or `sun_share`) in authored space (`LightState::Fill` 0x0046B504), preserving sign and alpha.
 fn light_colour(rgba: Vec4, factor: f32) -> Vec4 {
-    uniform_rgb(rgba.truncate() * factor).extend(rgba.w)
+    srgb_to_linear_rgb(rgba.truncate() * factor).extend(rgba.w)
 }
 
 pub struct SceneLightsPlugin;

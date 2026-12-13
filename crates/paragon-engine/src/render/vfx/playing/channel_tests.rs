@@ -111,7 +111,7 @@ fn a_clips_material_colour_colours_its_vfx_mesh() {
         .clone();
     assert_ne!(own, shared, "its own material");
     let materials = ecs.resource::<Assets<DaoVfxMesh>>();
-    let keyed_colour = crate::render::vfx::materials::rgba_in_frame_space(Vec4::new(1.0, 2.0, 3.0, 0.0));
+    let keyed_colour = crate::render::frame_space::srgb_to_linear_rgba(Vec4::new(1.0, 2.0, 3.0, 0.0));
     assert_eq!(materials.get(&own).expect("made").params.external_colour, keyed_colour);
     assert_eq!(
         materials.get(&shared).expect("kept").params.external_colour,
@@ -125,7 +125,7 @@ fn a_clips_material_colour_colours_its_vfx_mesh() {
 #[test]
 fn a_clips_material_colour_decodes_rgb_in_frame_space_and_preserves_alpha() {
     use crate::render::frame_space::WORKING_GAMMA;
-    use crate::render::vfx::materials::rgba_in_frame_space;
+    use crate::render::frame_space::srgb_to_linear_rgba;
 
     let rest = [1.0, 1.0, 1.0, 1.0];
     let mut materials = Assets::<DaoVfxMesh>::default();
@@ -157,7 +157,7 @@ fn a_clips_material_colour_decodes_rgb_in_frame_space_and_preserves_alpha() {
         .unwrap()
         .params
         .external_colour;
-    assert_eq!(initial, rgba_in_frame_space(Vec4::from_array(first)));
+    assert_eq!(initial, srgb_to_linear_rgba(Vec4::from_array(first)));
     assert!((initial.x - 0.75_f32.powf(WORKING_GAMMA)).abs() < 1e-6);
     assert_eq!(initial.w, first[3]);
 
@@ -169,7 +169,7 @@ fn a_clips_material_colour_decodes_rgb_in_frame_space_and_preserves_alpha() {
         .unwrap()
         .params
         .external_colour;
-    assert_eq!(updated, rgba_in_frame_space(Vec4::from_array(second)));
+    assert_eq!(updated, srgb_to_linear_rgba(Vec4::from_array(second)));
     assert!((updated.x - 0.5_f32.powf(WORKING_GAMMA)).abs() < 1e-6);
     assert!((updated.y - 0.25_f32.powf(WORKING_GAMMA)).abs() < 1e-6);
     assert_eq!(updated.z, 1.0);

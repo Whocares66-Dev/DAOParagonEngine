@@ -70,7 +70,10 @@ fn gpu_fill_matches_cpu_sprite_attributes_without_rebuilding_a_mesh_that_fits() 
     let input = &update.inputs[0];
     let cpu = sim.fill(&emitter, &frame, &mut default()).unwrap();
     let quad = &cpu[0];
-    assert_eq!(input.color, vertex_colour(Vec4::from_array(quad.corners[0].colour)));
+    assert_eq!(
+        input.color,
+        srgb_to_linear_rgba(Vec4::from_array(quad.corners[0].colour))
+    );
     assert_eq!(input.position_frame.w, quad.corners[0].texcoord[2]);
     let centre = input.position_frame.truncate();
     let across = input.across.truncate() * input.across.w;

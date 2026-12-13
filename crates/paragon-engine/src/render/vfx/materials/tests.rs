@@ -8,12 +8,12 @@ const OWN: Vec4 = Vec4::new(2.0, 3.0, 4.0, 1.0);
 
 #[test]
 fn material_colour_uses_frame_space_and_preserves_alpha() {
-    use crate::render::frame_space::srgb_to_linear_rgb;
+    use crate::render::frame_space::{srgb_to_linear_rgb, srgb_to_linear_rgba};
 
     let authored = Vec4::new(-0.25, 0.5, 2.0, -0.0);
     let expected = srgb_to_linear_rgb(authored.truncate()).extend(authored.w);
     assert_eq!(
-        rgba_in_frame_space(authored).to_array().map(f32::to_bits),
+        srgb_to_linear_rgba(authored).to_array().map(f32::to_bits),
         expected.to_array().map(f32::to_bits)
     );
 }

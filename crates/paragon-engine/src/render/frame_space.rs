@@ -7,25 +7,53 @@
 //! DAO frame effects (`grade` / `highlight_shoulder`) convert to display IEC sRGB linear before
 //! Bevy dithering, UI, display gamma, and swap-chain output.
 
-use bevy::prelude::Vec3;
+use bevy::prelude::{Vec3, Vec4};
 
 /// Pure power-law exponent used for DAO's working linear HDR space.
 pub(crate) const WORKING_GAMMA: f32 = 2.2;
+
+const MAX_FINITE_CHANNEL: f32 = 1.0e6;
+
+/// Decodes a single authored gamma-encoded channel into pure `γ = 2.2` working linear light,
+/// preserving sign and clamping non-finite or uninitialized toolset values so `0.0 * color`
+/// never produces `NaN` in shaders.
+pub(crate) fn srgb_to_linear_scalar(channel: f32) -> f32 {
+    if !channel.is_finite() {
+        0.0
+    } else if channel == 0.0 {
+        0.0_f32.copysign(channel)
+    } else {
+        let mag = channel.abs().min(MAX_FINITE_CHANNEL);
+        mag.powf(WORKING_GAMMA).copysign(channel)
+    }
+}
 
 /// Decodes authored gamma-encoded RGB channels into pure `γ = 2.2` working linear light.
 /// Values above one retain their headroom while non-finite or uninitialized toolset values
 /// (e.g. `oth000d`'s `mml_vSpecularColor[6].y = 1.95e35`) stay finite so `0.0 * color`
 /// never produces `NaN` in shaders.
 pub(crate) fn srgb_to_linear_rgb(c: Vec3) -> Vec3 {
-    const MAX_FINITE_CHANNEL: f32 = 1.0e6;
-    c.map(|channel| {
-        if !channel.is_finite() || channel == 0.0 {
-            0.0
-        } else {
-            let mag = channel.abs().min(MAX_FINITE_CHANNEL);
-            mag.powf(WORKING_GAMMA).copysign(channel)
-        }
-    })
+    c.map(srgb_to_linear_scalar)
+}
+
+/// Decodes authored RGB into working linear HDR while preserving alpha or any scalar packed in `w`.
+pub(crate) fn srgb_to_linear_rgba(rgba: Vec4) -> Vec4 {
+    srgb_to_linear_rgb(rgba.truncate()).extend(rgba.w)
+}
+
+/// Converts an authored RGB light colour to working linear HDR while preserving exact authored
+/// `R:G:B` chromaticity (`c * peak^(WORKING_GAMMA - 1)`).
+///
+/// For `peak == 1.0`, `chroma_preserving_linear(c) == c`, so warm orange firelight added linearly
+/// to cool blue moonlight stays warm golden-orange without component-wise `^2.2` pink shift.
+pub(crate) fn chroma_preserving_linear(rgb: Vec3) -> Vec3 {
+    let clean = rgb.map(|c| if c.is_finite() { c } else { 0.0 });
+    let peak = clean.abs().max_element();
+    if peak <= 0.0 {
+        Vec3::ZERO
+    } else {
+        clean * peak.powf(WORKING_GAMMA - 1.0)
+    }
 }
 
 #[cfg(test)]

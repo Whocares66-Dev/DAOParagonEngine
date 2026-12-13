@@ -391,10 +391,6 @@ fn probe_authored(n: vec4<f32>) -> vec3<f32> {
     }
 }
 
-fn probe_irradiance(n: vec4<f32>) -> vec3<f32> {
-    return authored_to_linear_signed(probe_authored(n));
-}
-
 // The creature's gore on this mesh (`gore::tag`): x the body's depth, y the face's, 0 for none.
 fn gore_depths(in: VertexOutput) -> vec2<f32> {
     return unpack2x16unorm(get_tag(in.instance_index));
@@ -436,7 +432,7 @@ fn gore_factor(in: VertexOutput, face: bool, weapon: bool) -> vec4<f32> {
     }
     // At level 0 (the map has no mips), which keeps the read out of the uniformity analysis: the tag is per instance.
     let t = sample_gore_level(vec3<f32>(uv, z), 0.0).x;
-    let rgb = vec3<f32>(0.56, 0.09, 0.0) + t * vec3<f32>(0.44, 0.91, 1.0);
+    let rgb = srgb_to_linear_extended(vec3<f32>(0.56, 0.09, 0.0) + t * vec3<f32>(0.44, 0.91, 1.0));
     return vec4<f32>(rgb, saturate(1.0 - t));
 }
 
@@ -750,7 +746,7 @@ fn eye(in: VertexOutput) -> vec4<f32> {
     let sclera = pow(max(dot(n, v), 0.0), e.z) * (1.0 - decal.a) * e.w;
     let shine = pow(max(dot(cornea, v), 0.0), e.x) * decal.a * e.y;
     let irradiance = max(srgb_to_linear_extended(diffuse_authored + probe_ambient_authored(geometric)) + diffuse_linear, vec3<f32>(0.0));
-    let colour = colour_of * irradiance + (sclera + shine) * fade;
+    let colour = colour_of * irradiance + srgb_to_linear_extended(vec3<f32>((sclera + shine) * fade));
     return vec4<f32>(remote(colour, geometric, v, in.uv), saturate(mat_misc().x));
 }
 

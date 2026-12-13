@@ -1,6 +1,6 @@
 //! The SpeedTree materials: [`DaoTree`], its uniform block, its parts and vertex attributes.
 
-use crate::render::frame_space::srgb_to_linear_rgb;
+use crate::render::frame_space::srgb_to_linear_rgba;
 use crate::render::material::scene_fog::{FogScene, SCENE_FOG};
 use crate::render::material::static_mesh::DYNAMIC_LIGHTS;
 use bevy::asset::RenderAssetUsages;
@@ -126,7 +126,7 @@ impl TreeInstances {
             self.bytes.resize(needed, 0);
         }
         let row = TreeInstance {
-            color_multiplier: srgb_to_linear_rgb(authored_tint.truncate()).extend(authored_tint.w),
+            color_multiplier: srgb_to_linear_rgba(authored_tint),
             wind: UVec4::new(wind_layer, wind_offset, leaf_bits[0], leaf_bits[1]),
         };
         let offset = row_idx as usize * TreeInstance::BYTES;
@@ -310,8 +310,7 @@ pub struct DaoTree {
 impl From<&DaoTree> for DaoTreeParams {
     fn from(tree: &DaoTree) -> Self {
         let mut params = tree.params.clone();
-        let tint = params.color_multiplier;
-        params.color_multiplier = srgb_to_linear_rgb(tint.truncate()).extend(tint.w);
+        params.color_multiplier = srgb_to_linear_rgba(params.color_multiplier);
         params
     }
 }
@@ -478,20 +477,34 @@ impl Material for DaoTree {
         }
         // The faded draw (`DrawFadedInstances` 0x00534CF0) turns on the override `SpeedTreeModel::CreateMaterials`
         // (0x0052D870) gave each of the four materials: mode 2's blend over the pass and no depth write.
-        if key.bind_group_data.faded {
-            let mode = crate::render::state::FadeMode::Tree;
-            if let Some(depth) = descriptor.depth_stencil.as_mut() {
-                depth.depth_write_enabled = Some(mode.depth_write(depth.depth_write_enabled.unwrap_or(true)));
-            }
-            if let Some(fragment) = descriptor.fragment.as_mut() {
-                for target in fragment.targets.iter_mut().flatten() {
-                    target.blend = Some(crate::render::state::FadeMode::blend());
-                }
-            }
-        } else {
-            apply_prepass_early_z(descriptor, key.mesh_key);
-        }
+        // Never disable depth writes in prepass / shadow-map pipelines (`PREPASS_PIPELINE`), or faded tactical trees
+        // stop casting shadows onto the ground.
+        apply_tree_depth_and_blend(descriptor, key.mesh_key, key.bind_group_data.faded);
         Ok(())
+    }
+}
+
+fn apply_tree_depth_and_blend(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshPipelineKey, faded: bool) {
+    let is_prepass = descriptor
+        .vertex
+        .shader_defs
+        .iter()
+        .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"));
+    if is_prepass {
+        return;
+    }
+    if faded {
+        let mode = crate::render::state::FadeMode::Tree;
+        if let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_write_enabled = Some(mode.depth_write(depth.depth_write_enabled.unwrap_or(true)));
+        }
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            for target in fragment.targets.iter_mut().flatten() {
+                target.blend = Some(crate::render::state::FadeMode::blend());
+            }
+        }
+    } else {
+        apply_prepass_early_z(descriptor, mesh_key);
     }
 }
 
@@ -794,5 +807,21 @@ mod tests {
         assert_eq!(ds.depth_compare, Some(CompareFunction::GreaterEqual));
         assert_eq!(ds.depth_write_enabled, Some(true));
         assert!(no_prepass.fragment.as_ref().unwrap().shader_defs.is_empty());
+
+        // Faded tactical trees disable depth writes in the main pass, but MUST keep depth writes enabled in the
+        // shadow/prepass pipeline (`PREPASS_PIPELINE`) so trees continue casting shadows while translucent.
+        let mut faded_main = make_desc(false);
+        super::apply_tree_depth_and_blend(&mut faded_main, MeshPipelineKey::DEPTH_PREPASS, true);
+        assert_eq!(
+            faded_main.depth_stencil.as_ref().unwrap().depth_write_enabled,
+            Some(false)
+        );
+
+        let mut faded_shadow = make_desc(true);
+        super::apply_tree_depth_and_blend(&mut faded_shadow, MeshPipelineKey::empty(), true);
+        assert_eq!(
+            faded_shadow.depth_stencil.as_ref().unwrap().depth_write_enabled,
+            Some(true)
+        );
     }
 }

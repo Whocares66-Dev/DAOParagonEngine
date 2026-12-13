@@ -1,5 +1,4 @@
 use super::parameter_vectors;
-use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::render::material::water::water_sun_uniforms;
 use crate::world::level::lights::ObjectLighting;
 use crate::world::level::loader::Loader;
@@ -138,7 +137,9 @@ impl Loader<'_> {
         };
         let tint = Self::vectors(object, "mml_vlavatint", 1)[0];
         let params = crate::render::material::water::DaoLavaParams {
-            tint: srgb_to_linear_rgb(tint.truncate()).extend(tint.w),
+            // Kept authored sRGB: `dao_lava.wesl` runs Lava0's authored contrast/power math before
+            // decoding once into working linear HDR.
+            tint,
             lava: Vec4::new(
                 number("mml_flavabrightness", 1.0),
                 number("mml_flavacontrast", 1.0),

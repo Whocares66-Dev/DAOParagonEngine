@@ -1,7 +1,7 @@
 //! A level drawn as a set beside the area: the party picker's stage.
 
 #[cfg(feature = "gui")]
-use crate::render::lights::uniform_rgb;
+use crate::render::frame_space::srgb_to_linear_rgb;
 #[cfg(feature = "gui")]
 use crate::render::material::DefaultTextures;
 #[cfg(feature = "gui")]
@@ -125,9 +125,9 @@ pub(crate) fn spawn_stage_set(
             StageSet {
                 fills: fills
                     .iter()
-                    .map(|f| (bevy_space(f.at + offset), f.radius, uniform_rgb(f.colour)))
+                    .map(|f| (bevy_space(f.at + offset), f.radius, srgb_to_linear_rgb(f.colour)))
                     .collect(),
-                ambient: uniform_rgb(ambient),
+                ambient: srgb_to_linear_rgb(ambient),
                 effects,
                 fog: look.fog,
             },

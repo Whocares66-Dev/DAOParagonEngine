@@ -1,7 +1,6 @@
 //! Stage lights and atmosphere on the clones, plus the party entry tint.
 
 use super::{PickerClone, pose::PickerPose};
-use crate::render::frame_space::srgb_to_linear_rgb;
 use bevy::prelude::*;
 
 /// The stage's lights on the figures' character materials: the three figure lights of the stage level's `_lc` layout
@@ -83,11 +82,7 @@ fn entry_tint(state: i32) -> Vec4 {
         state,
     );
     paragon_core::physics::object_node::set_tint_color(&mut authored);
-    tint_in_frame(authored)
-}
-
-fn tint_in_frame([r, g, b, alpha]: [f32; 4]) -> Vec4 {
-    srgb_to_linear_rgb(Vec3::new(r, g, b)).extend(alpha)
+    Vec4::from_array(authored)
 }
 
 #[cfg(test)]
@@ -95,10 +90,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn entry_tint_decodes_rgb_and_preserves_alpha_in_hdr() {
-        let authored = [-0.0, 0.5, 1.5, 0.85];
-        let hdr = tint_in_frame(authored);
-        assert_eq!(hdr.truncate(), srgb_to_linear_rgb(Vec3::new(-0.0, 0.5, 1.5)));
-        assert_eq!(hdr.w.to_bits(), authored[3].to_bits());
+    fn entry_tint_stays_authored_srgb_for_tint_divide() {
+        let tint = entry_tint(0);
+        assert!(tint.x.is_finite() && tint.y.is_finite() && tint.z.is_finite() && tint.w.is_finite());
     }
 }

@@ -34,7 +34,7 @@
 // Not ported: FadeClouds (the other semantic: a tilt in its vertex shader and a different
 // thickness), and the second target (c19, the far depth).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, frame_colour, mix_hdr_fog};
+import paragon_engine::render::shaders::dao_common::{game_axes, frame_colour, mix_hdr_fog, srgb_to_linear_extended};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 
@@ -109,6 +109,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let u = saturate(phi / zenith);
     let f = max(u * u * (3.0 - 2.0 * u), material.sky.fog.x);
     let fog = material.sky.fog_colour.rgb;
-    let colour = mix_hdr_fog(lit * c8.xyz, fog, f);
+    let colour = mix_hdr_fog(srgb_to_linear_extended(lit * c8.xyz), fog, f);
     return vec4<f32>(frame_colour(colour), saturate(alpha));
 }

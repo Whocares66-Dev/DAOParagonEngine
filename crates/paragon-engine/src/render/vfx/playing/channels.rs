@@ -2,9 +2,9 @@
 
 use super::lifetime::step_effect;
 use super::{VisualEffect, end, object_delta};
+use crate::render::frame_space::srgb_to_linear_rgba;
 use crate::render::material::effects::DaoVfxMesh;
 use crate::render::vfx::asset::WHITE;
-use crate::render::vfx::materials::rgba_in_frame_space;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::clip_set::Sampling;
@@ -55,7 +55,7 @@ fn drive_material_colour(
     drawn: &Query<&MeshMaterial3d<DaoVfxMesh>>,
     materials: &mut ResMut<Assets<DaoVfxMesh>>,
 ) -> bool {
-    let colour = rgba_in_frame_space(Vec4::from_array(value));
+    let colour = srgb_to_linear_rgba(Vec4::from_array(value));
     let colour_bits = colour.to_array().map(f32::to_bits);
     let mut bound = false;
     for node in nodes.iter_mut().filter(|n| n.item == item) {

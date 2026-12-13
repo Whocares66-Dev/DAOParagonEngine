@@ -506,6 +506,12 @@ fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     });
     let black_cube = images.add(black_cube);
     let gore = images.add(filled(1, TextureDimension::D3, &[255], TextureFormat::R8Unorm));
+    let missing = images.add(filled(
+        1,
+        TextureDimension::D2,
+        &[128, 128, 128, 255],
+        TextureFormat::Rgba8UnormSrgb,
+    ));
     let mut one = |rgba: [u8; 4]| images.add(filled(1, TextureDimension::D2, &rgba, TextureFormat::Rgba8Unorm));
     commands.insert_resource(DefaultTextures {
         gore,
@@ -514,7 +520,7 @@ fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         black_zero: one([0, 0, 0, 0]),
         gray50: one([128, 128, 128, 255]),
         white: one([255, 255, 255, 255]),
-        missing: one([128, 128, 128, 255]),
+        missing,
         // default_flatnm.dds, DXT5 (one block, read 2026-10-24): alpha 127 (x), the colour block's 2/3 point (126, 127,
         // 126) (y in green): the normal straight out.
         flat_normal: one([126, 127, 126, 127]),

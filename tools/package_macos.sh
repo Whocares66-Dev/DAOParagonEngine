@@ -206,6 +206,8 @@ if [[ "$MAKE_DMG" -eq 1 ]]; then
         -ov \
         -format UDZO \
         "$DMG_PATH" >/dev/null
+    # Clear local APFS checksum/quarantine xattrs attached by hdiutil.
+    xattr -c "$DMG_PATH" 2>/dev/null || true
     if ! "$SCRIPT_DIR/check_pii.sh" --artifact "$DMG_PATH"; then
         rm -f "$DMG_PATH"
         exit 1

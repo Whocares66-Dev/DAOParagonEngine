@@ -4,7 +4,7 @@
 //! (`render::dynamic_mesh`), as the game fills its particle pool's one buffer each frame (#400).
 
 use crate::render::dynamic_mesh::VertexWrites;
-use crate::render::frame_space::srgb_to_linear_rgb;
+use crate::render::frame_space::srgb_to_linear_rgba;
 use crate::render::material::{effects::ATTRIBUTE_VFX_BINORMAL, effects::ATTRIBUTE_VFX_FRAME};
 use crate::vector::ToGlam;
 use bevy::camera::primitives::Aabb;
@@ -41,11 +41,6 @@ const UNUSED_COLOUR: [f32; 4] = [0.0; 4];
 const UNUSED_NORMAL: [f32; 3] = [0.0, 0.0, 1.0];
 const UNUSED_TANGENT: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 const UNUSED_BINORMAL: [f32; 3] = [0.0, 1.0, 0.0];
-
-/// Particle age maps supply authored RGB. Alpha controls both blending and distortion strength.
-pub(in crate::render) fn vertex_colour(colour: Vec4) -> Vec4 {
-    srgb_to_linear_rgb(colour.truncate()).extend(colour.w)
-}
 
 /// The triangles of `quads` quads, each over its own four corners.
 fn quad_indices(quads: usize) -> Vec<u32> {
@@ -161,7 +156,7 @@ pub(crate) fn write_quads(
             positions.push(v.at.to_array());
             uvs.push([u, across]);
             frames.push([frame, alternate]);
-            colours.push(vertex_colour(Vec4::from_array(v.colour)).to_array());
+            colours.push(srgb_to_linear_rgba(Vec4::from_array(v.colour)).to_array());
             normals.push(normal.to_array());
             tangents.push(tangent.to_array());
             binormals.push(binormal.to_array());
@@ -204,8 +199,8 @@ mod tests {
     #[test]
     fn particle_vertex_colour_decodes_rgb_and_preserves_alpha() {
         let authored = Vec4::new(0.04045, 0.5, 1.5, 0.35);
-        let linear = vertex_colour(authored);
-        let expected = srgb_to_linear_rgb(authored.truncate()).extend(0.35);
+        let linear = srgb_to_linear_rgba(authored);
+        let expected = crate::render::frame_space::srgb_to_linear_rgb(authored.truncate()).extend(0.35);
         assert!(linear.abs_diff_eq(expected, 5e-7));
         assert_eq!(linear.w, authored.w);
     }

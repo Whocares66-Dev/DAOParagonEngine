@@ -1,6 +1,7 @@
 //! Materials and model chunks for effect meshes and mesh particles.
 
-use super::{VfxAssets, VfxMaterial, ensure_ext, mao::load_mao_pass, rgba_in_frame_space, set_variation_tint};
+use super::{VfxAssets, VfxMaterial, ensure_ext, mao::load_mao_pass, set_variation_tint};
+use crate::render::frame_space::srgb_to_linear_rgba;
 use crate::render::material::effects::{DaoVfxMesh, DaoVfxMeshParams};
 use crate::render::material::scene_fog::FogScene;
 use crate::render::vfx::asset::{EffectLibrary, EffectMesh, WHITE, node_meshes};
@@ -162,11 +163,11 @@ impl EffectLibrary {
             // GeneralGui.mat's pass has no depth test (Reticle.sta), as drawn: the game draws its group (3dGUI) after
             // the world and before the characters, which cover the ring (draw_order.rs).
             let decal = self.load_mao_decal(install, &mut assets.images, &object, &loaded.mao)?;
-            let user_colour = rgba_in_frame_space(loaded.user_colour(tint, use_variation_tint));
+            let user_colour = srgb_to_linear_rgba(loaded.user_colour(tint, use_variation_tint));
             Ok(assets.mesh_materials.add(DaoVfxMesh {
                 params: DaoVfxMeshParams {
                     user_colour,
-                    external_colour: rgba_in_frame_space(external_colour),
+                    external_colour: srgb_to_linear_rgba(external_colour),
                     fog_scene: FogScene::Level.uniform(),
                     misc: Vec4::new(
                         0.0,

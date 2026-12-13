@@ -96,11 +96,20 @@ fn draw_at(mut at: Mut<Transform>, place: &Place, kind: ObjectType) {
     }
     let rotation = if kind == ObjectType::Creature {
         crate::vector::yaw_rotation(place.orientation)
+    } else if place.rotation.y_axis() == place.orientation {
+        // Unrotated since its placement quaternion was loaded: keep the drawing's full 3-D turn
+        // untouched so props pitched near ±90° (where +Y is nearly vertical) cannot suffer a
+        // degenerate `atan2(0, 0)` 180° flip.
+        at.rotation
     } else {
         // The bearing of the drawing's +y now and the one its place asks.
         let ahead = at.rotation * Vec3::Y;
-        let bearing = (-ahead.x).atan2(ahead.y);
-        Quat::from_rotation_z(place.facing().to_radians() - bearing) * at.rotation
+        if ahead.x * ahead.x + ahead.y * ahead.y < 1e-8 {
+            at.rotation
+        } else {
+            let bearing = (-ahead.x).atan2(ahead.y);
+            Quat::from_rotation_z(place.facing().to_radians() - bearing) * at.rotation
+        }
     };
     if at.rotation != rotation {
         at.rotation = rotation;
@@ -851,6 +860,33 @@ mod acting_places {
             app.world().resource::<Counts>().0.last(),
             Some(&(0, 0)),
             "neither CreatureData nor ModelState changed on an idle frame"
+        );
+    }
+
+    #[test]
+    fn draw_places_keeps_vertically_pitched_placeable_without_flipping() {
+        let mut world = RulesWorld::default();
+        let area = world.add(ObjectType::Area, "a", "", 0, paragon_core::math::Vec3::ZERO);
+        let sack = world.add(
+            ObjectType::Placeable,
+            "genip_sack_small",
+            "genip_sack_small",
+            area,
+            Vec3::new(1.0, 2.0, 3.0).core(),
+        );
+        let pitched_90 = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        world.place_mut(sack).unwrap().load_rotation(pitched_90.core());
+        let mut app = drawn_places(world);
+        let drawn = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            sack,
+            Transform::from_translation(Vec3::new(1.0, 2.0, 3.0)).with_rotation(pitched_90),
+        );
+        app.update();
+        let rot = app.world().get::<Transform>(drawn).unwrap().rotation;
+        assert!(
+            rot.dot(pitched_90).abs() > 0.9999,
+            "90-degree pitched placeable should not flip: got {rot:?}, expected {pitched_90:?}"
         );
     }
 }

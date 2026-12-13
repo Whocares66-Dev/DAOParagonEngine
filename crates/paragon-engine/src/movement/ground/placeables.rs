@@ -3,6 +3,7 @@
 use super::{Ground, GroundScene};
 use crate::scripting::install_data::InstallData;
 use crate::scripting::rules::RulesReplaced;
+use crate::vector::ToGlam;
 use bevy::platform::collections::HashMap;
 use bevy::platform::collections::hash_map::Entry;
 use bevy::prelude::*;
@@ -786,8 +787,15 @@ pub(crate) fn placeable_shapes(
         };
         let shapes = shapes_for_placeable(activity, placeable, model, &data, &install.0);
         let position = place.position.to_array();
-        // Its facing about z, as GetFacing has it (0 along +y).
-        let turn = Quat::from_rotation_z(place.facing().to_radians()).to_array();
+        // Full 3-D model orientation (`CCPlaceable::OnModelReady` 0x00751FB0) so tipped props
+        // (such as Redcliffe's overturned barricades) collide in their posed orientation.
+        let q = place.saved_rotation(object, placeable).glam();
+        let turn = if q.length_squared() > 1e-12 {
+            q.normalize()
+        } else {
+            Quat::IDENTITY
+        }
+        .to_array();
         // Where its state's animation puts a kinematic shape (a door's leaf, a secret doorway's sliding wall) is
         // `kinematic_shapes`' to follow.
         let vacant = match entry {

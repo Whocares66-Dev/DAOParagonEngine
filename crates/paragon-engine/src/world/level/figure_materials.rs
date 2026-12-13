@@ -1,7 +1,7 @@
 //! The materials of a figure's parts: the character shader's, the eye's, the tinted bakes and the hair's passes.
 
 use crate::convert;
-use crate::render::lights::{figure_light_colour, uniform_rgba};
+use crate::render::lights::figure_light_colour;
 use crate::render::material::{
     character::{CharacterLightData, DaoCharacter, DaoCharacterParams, FaceMaps},
     vector,
@@ -265,7 +265,8 @@ impl Loader<'_> {
         set_character_lamps(&mut params, &self.lamps, lighting);
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
         if let Some(tint) = parameter("mml_vtintcolor").and_then(vector) {
-            params.tint = uniform_rgba(tint);
+            // Kept authored sRGB to match `render::glow` and `dao_common.wesl::tint_divide`.
+            params.tint = tint;
         }
         if let Some(falloff) = parameter("mml_vfalloffparams").and_then(vector) {
             params.falloff = falloff;

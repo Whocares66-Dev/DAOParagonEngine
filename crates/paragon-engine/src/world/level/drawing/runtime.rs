@@ -159,11 +159,11 @@ pub fn draw_made(
             return;
         }
         tried.insert(name.to_owned());
+        let rotation = made_rotation(creature, o, place, w.placeable(id));
         made.push(MadeObject {
             id,
             template: o.resref.clone(),
-            transform: Transform::from_translation(place.position.glam())
-                .with_rotation(Quat::from_rotation_z(place.facing().to_radians())),
+            transform: Transform::from_translation(place.position.glam()).with_rotation(rotation),
             active: w.activity(id).is_some_and(|a| a.active),
             creature,
             model: model.map(str::to_owned),
@@ -421,5 +421,68 @@ impl DrawLighting {
     fn reclaim(&mut self, loader: &mut Loader<'_>) {
         std::mem::swap(&mut self.lamps, &mut loader.lamps);
         std::mem::swap(&mut self.probes, &mut loader.probes);
+    }
+}
+
+/// Initial model rotation for an object drawn on demand by [`draw_made`]: creatures stand level at
+/// their facing yaw (`CCCreature::OnModelLoaded` 0x006C04C0), while placeables preserve their full
+/// 3-D placement quaternion (`CCPlaceable::OnModelReady` 0x00751FB0 -> `AnimBase::SetOrientation`
+/// at 0x00752015), so tilted props like Redcliffe's overturned barricades stay tipped when re-entering
+/// a kept area or entering an unshown area of the list.
+fn made_rotation(creature: bool, object: &Object, place: &Place, placeable: Option<&Placeable>) -> Quat {
+    if creature {
+        Quat::from_rotation_z(place.facing().to_radians())
+    } else {
+        let q = place.saved_rotation(object, placeable).glam();
+        if q.length_squared() > 1e-12 {
+            q.normalize()
+        } else {
+            Quat::IDENTITY
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::made_rotation;
+    use bevy::prelude::Quat;
+    use paragon_core::math::{Quat as CoreQuat, Vec3 as CoreVec3};
+    use paragon_core::world::{World as RulesWorld, state::object::ObjectType};
+
+    #[test]
+    fn draw_made_preserves_placeable_pitch_and_roll_while_keeping_creatures_level() {
+        let mut world = RulesWorld::default();
+        let area = world.add(ObjectType::Area, "arl100ar_redcliffe_village", "", 0, CoreVec3::ZERO);
+        // Redcliffe barricade armoire quaternion (~88° pitch onto its side).
+        let tipped = CoreQuat::from_xyzw(0.693, 0.040, -0.023, 0.719);
+        let at = CoreVec3::new(268.4, 297.6, 1.6);
+
+        let prop = world.add(ObjectType::Placeable, "genip_armoire", "genip_armoire", area, at);
+        world.place_mut(prop).unwrap().load_rotation(tipped);
+        let prop_rot = made_rotation(
+            false,
+            world.get(prop).unwrap(),
+            world.place(prop).unwrap(),
+            world.placeable(prop),
+        );
+        let expected = Quat::from_xyzw(0.693, 0.040, -0.023, 0.719).normalize();
+        assert!(
+            prop_rot.dot(expected).abs() > 0.9999,
+            "placeable lost pitch/roll: got {prop_rot:?}, expected {expected:?}"
+        );
+
+        let npc = world.add(ObjectType::Creature, "npc", "npc", area, at);
+        world.place_mut(npc).unwrap().load_rotation(tipped);
+        let creature_rot = made_rotation(
+            true,
+            world.get(npc).unwrap(),
+            world.place(npc).unwrap(),
+            world.placeable(npc),
+        );
+        let expected_yaw = Quat::from_rotation_z(world.place(npc).unwrap().facing().to_radians());
+        assert!(
+            creature_rot.dot(expected_yaw).abs() > 0.9999,
+            "creature should stay upright yaw-only: got {creature_rot:?}, expected {expected_yaw:?}"
+        );
     }
 }

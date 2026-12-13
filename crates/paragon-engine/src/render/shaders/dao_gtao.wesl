@@ -12,6 +12,7 @@
 //                                upsample + emissive-safe AO/contact multiply + subtle indirect bounce add)
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
+import paragon_engine::render::shaders::dao_common::{linear_to_srgb_extended, srgb_to_linear_extended};
 
 struct GtaoUniform {
     // x: lens_x = 2 / clip_from_view[0].x
@@ -431,17 +432,6 @@ fn bilateral_blur_v(full_px: vec2<i32>, ao_size: vec2<i32>, depth_size: vec2<i32
     return select(best_sample, sum / max(weights, 1e-5), weights > 1e-5);
 }
 
-const GTAO_WORKING_GAMMA: f32 = 2.2;
-const GTAO_INV_WORKING_GAMMA: f32 = 1.0 / 2.2;
-
-fn gtao_linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
-    return pow(max(c, vec3<f32>(0.0)), vec3<f32>(GTAO_INV_WORKING_GAMMA));
-}
-
-fn gtao_srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
-    return pow(max(c, vec3<f32>(0.0)), vec3<f32>(GTAO_WORKING_GAMMA));
-}
-
 @fragment
 fn gtao_blur_v_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let ao_size = vec2<i32>(textureDimensions(ao_tex));
@@ -470,18 +460,18 @@ fn gtao_blur_v_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         // Invert DAO's sRGB fog mix (`dao_common.wesl::mix_hdr_fog`) so AO, contact shadows, and
         // indirect bounce act only on the un-fogged surface radiance while the foreground fog veil
         // stays untouched (exact identity when `factor == 1.0` and `bounce == 0.0`).
-        let c_srgb = gtao_linear_to_srgb(base_rgb);
-        let veil_srgb = (1.0 - kept) * gtao_linear_to_srgb(u.fog_colour.rgb);
+        let c_srgb = linear_to_srgb_extended(base_rgb);
+        let veil_srgb = (1.0 - kept) * linear_to_srgb_extended(u.fog_colour.rgb);
         let actual_veil = min(c_srgb, veil_srgb);
         let surf_srgb = (c_srgb - actual_veil) / kept;
-        let surf_lin = gtao_srgb_to_linear(surf_srgb);
+        let surf_lin = srgb_to_linear_extended(surf_srgb);
         let luma = dot(surf_lin, vec3<f32>(0.2126, 0.7152, 0.0722));
         let protect = 1.0 / (1.0 + luma * 2.0);
         let factor = mix(1.0, blurred.a, protect);
         let albedo_proxy = surf_lin / (surf_lin + vec3<f32>(0.25));
         let bounce = blurred.rgb * albedo_proxy * (u.lighting.z * protect * kept);
-        let lit_surf_srgb = gtao_linear_to_srgb(surf_lin * factor + bounce);
-        return vec4<f32>(gtao_srgb_to_linear(actual_veil + kept * lit_surf_srgb), color.a);
+        let lit_surf_srgb = linear_to_srgb_extended(surf_lin * factor + bounce);
+        return vec4<f32>(srgb_to_linear_extended(actual_veil + kept * lit_surf_srgb), color.a);
     }
 
     let luma = dot(base_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));

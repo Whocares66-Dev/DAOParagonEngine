@@ -215,14 +215,14 @@ fn grade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 }
 
 // LinearFade.psh (fDeltaT, fTimeToFade, vStartColour, vEndColour; its fxc listing): the start colour to the end, by the
-// time over the fade, decoded into working linear light.
+// time over the fade, decoded into IEC sRGB linear (matching BackBuffer after `grade` or `highlight_shoulder`).
 @fragment
 fn color_fade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let t = saturate(value(0u) / value(1u));
     let from_colour = vec4<f32>(value(2u), value(3u), value(4u), value(5u));
     let to_colour = vec4<f32>(value(6u), value(7u), value(8u), value(9u));
     let colour = from_colour + t * (to_colour - from_colour);
-    return vec4<f32>(srgb_to_linear_extended(colour.rgb), saturate(colour.a));
+    return vec4<f32>(iec_srgb_to_linear(colour.rgb), saturate(colour.a));
 }
 
 // The same linear highlight roll-off for a view with no area grade, converting pure γ=2.2 working

@@ -188,9 +188,14 @@ fn frame_colour(colour: vec3<f32>) -> vec3<f32> {
 }
 
 fn tint_divide(colour: vec3<f32>, tint: vec4<f32>) -> vec3<f32> {
-    let divisor = vec3<f32>(1.0) - tint.rgb;
-    let safe_divisor = select(divisor, vec3<f32>(0.0001), abs(divisor) < vec3<f32>(0.0001));
-    return frame_colour(colour / safe_divisor) * (1.0 - tint.a);
+    // `tint` is authored sRGB (`mml_vTintColor` / `SetGlow` / room darkness). In DX9 gamma space,
+    // `out = colour / (1 - tint.rgb) * (1 - tint.a)`; decode both factors into pure γ=2.2 working
+    // linear so hover glows, authored tints, and room fades match vanilla identically.
+    let divisor_srgb = vec3<f32>(1.0) - tint.rgb;
+    let safe_srgb = select(divisor_srgb, vec3<f32>(0.0001), abs(divisor_srgb) < vec3<f32>(0.0001));
+    let safe_divisor = authored_to_linear_signed(safe_srgb);
+    let kept_alpha = srgb_to_linear_extended(vec3<f32>(1.0 - tint.a)).x;
+    return frame_colour(colour / safe_divisor) * kept_alpha;
 }
 
 // Bevy world axes to the original game's axes.

@@ -73,20 +73,20 @@ impl WrittenTargets {
 fn run_planned_steps(
     steps: &[PlannedStep],
     written: &mut WrittenTargets,
-    mut execute: impl FnMut(usize, &PlannedStep) -> bool,
+    mut execute: impl FnMut(usize, &PlannedStep, &mut bool) -> bool,
 ) -> bool {
     written.clear();
     let mut graded = false;
     for (at, step) in steps.iter().enumerate() {
         match step {
             PlannedStep::Copy { source, destination } => {
-                let copied = written.copy_source_ready(source) && execute(at, step);
+                let copied = written.copy_source_ready(source) && execute(at, step, &mut graded);
                 written.record(destination, copied);
             }
             PlannedStep::Draw(draw) => {
                 let semantic = &SEMANTICS[draw.semantic];
-                let drew =
-                    written.inputs_ready(&draw.inputs, &draw.into, semantic.blend != Blend::None) && execute(at, step);
+                let drew = written.inputs_ready(&draw.inputs, &draw.into, semantic.blend != Blend::None)
+                    && execute(at, step, &mut graded);
                 written.record(&draw.into, drew);
                 graded |= drew && semantic.entry == "grade" && matches!(draw.into, Surface::BackBuffer);
             }
@@ -156,6 +156,22 @@ pub(crate) fn frame_effects(view: GameView, effects: Effects, mut ctx: RenderCon
 }
 
 fn apply_shoulder(effects: &Effects, target: &ViewTarget, ctx: &mut RenderContext) {
+    let mut dispatch = effects.pipelines.dispatch.lock().expect("frame dispatch cache");
+    let DispatchCache {
+        shoulder_groups,
+        shoulder_next,
+        ..
+    } = &mut *dispatch;
+    apply_shoulder_cached(effects, target, shoulder_groups, shoulder_next, ctx);
+}
+
+fn apply_shoulder_cached(
+    effects: &Effects,
+    target: &ViewTarget,
+    shoulder_groups: &mut [Option<(TextureViewId, BindGroup)>; 2],
+    shoulder_next: &mut usize,
+    ctx: &mut RenderContext,
+) {
     let Some(pipeline) = effects
         .pipelines
         .shoulder
@@ -165,32 +181,22 @@ fn apply_shoulder(effects: &Effects, target: &ViewTarget, ctx: &mut RenderContex
     };
     let output = target.post_process_write();
     let source_id = output.source.id();
-    let mut dispatch = effects.pipelines.dispatch.lock().expect("frame dispatch cache");
-    let slot = if dispatch.shoulder_groups[0]
-        .as_ref()
-        .is_some_and(|(id, _)| *id == source_id)
-    {
+    let slot = if shoulder_groups[0].as_ref().is_some_and(|(id, _)| *id == source_id) {
         0
-    } else if dispatch.shoulder_groups[1]
-        .as_ref()
-        .is_some_and(|(id, _)| *id == source_id)
-    {
+    } else if shoulder_groups[1].as_ref().is_some_and(|(id, _)| *id == source_id) {
         1
     } else {
-        let slot = dispatch.shoulder_next;
-        dispatch.shoulder_next = 1 - slot;
+        let slot = *shoulder_next;
+        *shoulder_next = 1 - slot;
         let group = ctx.render_device().create_bind_group(
             "dao_highlight_shoulder",
             &effects.cache.get_bind_group_layout(&effects.pipelines.shoulder_layout),
             &BindGroupEntries::single(output.source),
         );
-        dispatch.shoulder_groups[slot] = Some((source_id, group));
+        shoulder_groups[slot] = Some((source_id, group));
         slot
     };
-    let group = &dispatch.shoulder_groups[slot]
-        .as_ref()
-        .expect("shoulder group was prepared")
-        .1;
+    let group = &shoulder_groups[slot].as_ref().expect("shoulder group was prepared").1;
     let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
         label: Some("dao_highlight_shoulder"),
         color_attachments: &[Some(RenderPassColorAttachment {
@@ -235,8 +241,6 @@ fn draw_effects(
         return false;
     };
     let format = frame.main_texture_format();
-    let texture = frame.main_texture();
-    let main_view = frame.main_texture_view();
     let mut dispatch = pipelines.dispatch.lock().expect("frame dispatch cache");
     let needs_depth = plan
         .steps
@@ -256,6 +260,8 @@ fn draw_effects(
         depth,
         groups,
         compute_groups,
+        shoulder_groups,
+        shoulder_next,
         written,
         ..
     } = &mut *dispatch;
@@ -277,7 +283,7 @@ fn draw_effects(
             Texture::Curve => image(Some(&plan.curve.image)),
         }
     };
-    run_planned_steps(&plan.steps, written, |at, step| match step {
+    run_planned_steps(&plan.steps, written, |at, step, graded| match step {
         PlannedStep::Copy { source, destination } => {
             groups[at] = None;
             compute_groups[at] = None;
@@ -287,6 +293,7 @@ fn draw_effects(
             let Some(into) = targets.0.get(name) else {
                 return false;
             };
+            let texture = frame.main_texture();
             let size = texture.size();
             if (size.width, size.height) != into.size {
                 return false;
@@ -303,8 +310,19 @@ fn draw_effects(
             if semantic.family == Family::Dof && depth.is_none() {
                 return false;
             }
+            // `color_fade` writes IEC sRGB linear on top of the graded/display-ready BackBuffer.
+            // If no `grade` pass ran ahead of it, run `highlight_shoulder` first so the scene
+            // converts from γ=2.2 working linear to IEC sRGB linear without compressing white fades.
+            if semantic.entry == "color_fade"
+                && matches!(draw.into, Surface::BackBuffer)
+                && !*graded
+                && format == TextureFormat::Rgba16Float
+            {
+                apply_shoulder_cached(effects, frame, shoulder_groups, shoulder_next, ctx);
+                *graded = true;
+            }
             let (into, output) = match &draw.into {
-                Surface::BackBuffer => (main_view, None),
+                Surface::BackBuffer => (frame.main_texture_view(), None),
                 Surface::Target(name) => match targets.0.get(name) {
                     Some(t) => (&t.view, Some(t)),
                     None => return false,
@@ -511,7 +529,7 @@ mod tests {
 
         // Frame 1 (bright frame): every pipeline is ready -> full chain runs and grades.
         let mut frame1_ran = Vec::new();
-        let graded1 = run_planned_steps(&steps, &mut written, |at, _| {
+        let graded1 = run_planned_steps(&steps, &mut written, |at, _, _| {
             frame1_ran.push(at);
             true
         });
@@ -522,7 +540,7 @@ mod tests {
         // are ready. Downstream bloom passes (2, 3, 4) must NOT run on Frame 1's stale LightMask,
         // while the fresh BackBufferCopy (5) and grade (6) still execute cleanly.
         let mut frame2_ran = Vec::new();
-        let graded2 = run_planned_steps(&steps, &mut written, |at, _| {
+        let graded2 = run_planned_steps(&steps, &mut written, |at, _, _| {
             if at == 1 {
                 return false;
             }
@@ -542,7 +560,7 @@ mod tests {
         // then `bloom_vblur` (3) is cold and fails to overwrite LightMask.
         // `bloom_comp` (4) must NOT composite the unblurred LightMask from step 1!
         let mut ran = Vec::new();
-        let graded = run_planned_steps(&steps, &mut written, |at, _| {
+        let graded = run_planned_steps(&steps, &mut written, |at, _, _| {
             if at == 3 {
                 return false;
             }
@@ -566,12 +584,12 @@ mod tests {
         let mut written = WrittenTargets::default();
 
         // Frame 1 succeeds.
-        assert!(run_planned_steps(&steps, &mut written, |_, _| true));
+        assert!(run_planned_steps(&steps, &mut written, |_, _, _| true));
 
         // Frame 2 copy fails (e.g. size mismatch) -> grade must be skipped instead of sampling
         // Frame 1's BackBufferCopy, returning `graded = false` so the HDR shoulder fallback runs.
         let mut ran = Vec::new();
-        let graded = run_planned_steps(&steps, &mut written, |at, _| {
+        let graded = run_planned_steps(&steps, &mut written, |at, _, _| {
             if at == 0 {
                 return false;
             }

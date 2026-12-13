@@ -1,4 +1,4 @@
-use crate::render::lights::uniform_rgb;
+use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::vector::ToCore;
 use crate::world::level::quat;
 use bevy::prelude::*;
@@ -62,7 +62,7 @@ impl LevelLamp {
 /// A layout lamp at the GPU boundary. The manager keeps the authored colour for scoring.
 pub(in crate::world::level) fn draw_lamp(lamp: &LevelLamp) -> crate::render::material::static_mesh::PointLight {
     let mut light = crate::world::level::loader::gpu_lamp(lamp);
-    light.colour = uniform_rgb(light.colour);
+    light.colour = srgb_to_linear_rgb(light.colour);
     light
 }
 

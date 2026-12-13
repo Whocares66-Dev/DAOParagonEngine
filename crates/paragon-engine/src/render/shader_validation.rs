@@ -283,43 +283,6 @@ fn sun_shafts_shader_validates_for_single_and_msaa_depth() {
 }
 
 #[test]
-fn light_halos_shader_validates_for_single_and_msaa_depth() {
-    use bevy::asset::Assets;
-    use bevy::shader::{Shader, ShaderCache, ShaderCacheSource, ShaderDefVal};
-
-    let mut cache = ShaderCache::new((), |_, source, _| match source {
-        ShaderCacheSource::Wgsl(wgsl) => Ok(wgsl),
-        _ => panic!("expected WGSL"),
-    });
-    let mut shaders = Assets::<Shader>::default();
-    let fullscreen = Shader::from_wesl(
-        r#"struct FullscreenVertexOutput {
-            @builtin(position) position: vec4<f32>,
-            @location(0) uv: vec2<f32>,
-        };"#,
-        "embedded://bevy_core_pipeline/fullscreen_vertex_shader.wesl",
-    );
-    cache.set_shader(shaders.add(fullscreen.clone()).id(), fullscreen);
-
-    let halos = Shader::from_wesl(
-        include_str!("shaders/dao_light_halos.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_light_halos.wesl",
-    );
-    let halos_id = shaders.add(halos.clone()).id();
-    cache.set_shader(halos_id, halos);
-
-    for msaa in [false, true] {
-        let wgsl = cache
-            .get(0, halos_id, &[ShaderDefVal::Bool("HALOS_MSAA".into(), msaa)])
-            .unwrap();
-        validate_and_lower(&format!("dao_light_halos.wesl (msaa={msaa})"), &wgsl);
-        let module = naga::front::wgsl::parse_str(&wgsl).unwrap();
-        let entries: Vec<_> = module.entry_points.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(entries, vec!["light_halos", "light_halos_upsample"]);
-    }
-}
-
-#[test]
 fn water_and_flowing_water_ssr_shaders_link_and_validate() {
     use bevy::asset::Assets;
     use bevy::shader::{Shader, ShaderCache, ShaderCacheSource, ShaderDefVal};

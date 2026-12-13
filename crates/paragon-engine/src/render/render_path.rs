@@ -60,7 +60,7 @@ impl Plugin for RenderPathPlugin {
                     .before(bevy::asset::AssetEventSystems),
             );
         crate::render::sun_shafts::register(app);
-        crate::render::light_halos::register(app);
+        crate::render::practical_lights::register(app);
         crate::render::ssr::register(app);
     }
 }

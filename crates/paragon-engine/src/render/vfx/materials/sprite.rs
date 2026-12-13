@@ -3,8 +3,9 @@
 use super::{
     VfxAssets, VfxMaterial,
     mao::{LoadedMao, load_mao_pass, load_mao_pass_at},
-    rgba_in_frame_space, set_variation_tint,
+    set_variation_tint,
 };
+use crate::render::frame_space::srgb_to_linear_rgba;
 use crate::render::material::{
     distortion::{DaoDistortion, DaoDistortionParams, DistortionKind},
     effects::{DaoVfx, DaoVfxParams},
@@ -155,7 +156,7 @@ impl EffectLibrary {
         let Some(mut made) = assets.materials.get(base).cloned() else {
             return material.clone();
         };
-        made.params.user_colour = rgba_in_frame_space(value);
+        made.params.user_colour = srgb_to_linear_rgba(value);
         let made = VfxMaterial::Sprite(assets.materials.add(made));
         self.materials.insert(key, Some(made.clone()));
         made
@@ -296,7 +297,7 @@ impl EffectLibrary {
                 ));
             };
             let state = crate::render::material::pass_draw(definitions, &loaded.state);
-            let user_colour = rgba_in_frame_space(loaded.user_colour(tint, use_variation_tint));
+            let user_colour = srgb_to_linear_rgba(loaded.user_colour(tint, use_variation_tint));
             let read = self.load_mao_decal(install, &mut assets.images, &object, &loaded.mao)?;
             let (blank_2d, blank_3d) = self.blanks(&mut assets.images);
             let (decal, volume_decal) = if shader.volume {

@@ -765,17 +765,17 @@ fn practical_point_shadows_eligible(lights: Option<&crate::world::level::lights:
 /// Selects up to [`MAX_PRACTICAL_SHADOW_LIGHTS`] dominant nearby practical lights for cube shadow
 /// casting, enforcing minimum separation between lights and hysteresis stickiness on active slots.
 pub(crate) fn select_practical_shadow_lights(
-    candidates: &[crate::render::light_halos::PracticalLight],
+    candidates: &[crate::render::practical_lights::PracticalLight],
     focus: Vec3,
     previous_positions: &[Vec3],
-) -> Vec<crate::render::light_halos::PracticalLight> {
-    let mut ranked: Vec<(f32, crate::render::light_halos::PracticalLight)> = candidates
+) -> Vec<crate::render::practical_lights::PracticalLight> {
+    let mut ranked: Vec<(f32, crate::render::practical_lights::PracticalLight)> = candidates
         .iter()
         .filter_map(|&light| {
             if light.reach < 2.5 {
                 return None;
             }
-            let luma = crate::render::light_halos::luminance(light.color.max(Vec3::ZERO));
+            let luma = crate::render::practical_lights::luminance(light.color.max(Vec3::ZERO));
             if luma < 0.14 {
                 return None;
             }
@@ -796,7 +796,8 @@ pub(crate) fn select_practical_shadow_lights(
 
     ranked.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
 
-    let mut chosen: Vec<crate::render::light_halos::PracticalLight> = Vec::with_capacity(MAX_PRACTICAL_SHADOW_LIGHTS);
+    let mut chosen: Vec<crate::render::practical_lights::PracticalLight> =
+        Vec::with_capacity(MAX_PRACTICAL_SHADOW_LIGHTS);
     for (_, light) in ranked {
         if chosen.len() >= MAX_PRACTICAL_SHADOW_LIGHTS {
             break;
@@ -826,7 +827,7 @@ fn sync_practical_shadow_lights(
         &mut Transform,
         &mut GlobalTransform,
     )>,
-    mut candidates: Local<Vec<crate::render::light_halos::PracticalLight>>,
+    mut candidates: Local<Vec<crate::render::practical_lights::PracticalLight>>,
 ) {
     let enabled = quality.0.maps().is_some() && practical_point_shadows_eligible(lights.as_deref());
     let selected = if enabled
@@ -835,7 +836,7 @@ fn sync_practical_shadow_lights(
         && let Some(cam) = cameras.iter().next()
     {
         candidates.clear();
-        crate::render::light_halos::collect_practical_lights(&lights.scene.manager, root, &mut candidates);
+        crate::render::practical_lights::collect_practical_lights(&lights.scene.manager, root, &mut candidates);
         let focus = cam.translation() + cam.forward().as_vec3() * 5.0;
         let prev: Vec<Vec3> = existing.iter().map(|(_, _, _, _, g)| g.translation()).collect();
         select_practical_shadow_lights(&candidates, focus, &prev)

@@ -17,7 +17,7 @@
 // Not here: the pass of distortion FlowingWater has beside it (mml_fdistortion_*), and the second
 // render target (oC1, the depth for depth of field).
 
-import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, fog_inscatter_colour, SceneFog, iec_to_working_linear};
+import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, fog_inscatter_colour, SceneFog, iec_to_working_linear, srgb_to_linear_extended};
 import paragon_engine::render::shaders::dao_shadow::sun_shadow_taps;
 import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection, water_refraction_and_shore};
 import bevy_pbr::render::forward_io::VertexOutput;
@@ -75,6 +75,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var vertex_colour = material.vertex_colour;                // v2
     @if(VERTEX_COLORS)
     vertex_colour = in.color;
+    let vertex_rgb = srgb_to_linear_extended(vertex_colour.rgb);
 
     // The normal: the three copies weighted about (0, 0, 3), normalised, flattened by sqrt(alpha).
     var sum = material.psh[0].x * unpack(uv0) + vec3<f32>(0.0, 0.0, 1.0);
@@ -101,7 +102,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let h = normalize(v + sun);
     let n_dot_l = dot(n, sun);
     let highlight = select(0.0, max(dot(n, h), 0.0), n_dot_l >= 0.0);
-    let diffuse = n_dot_l * vertex_colour.rgb * mix(0.45, 1.0, water_sh);
+    let diffuse = n_dot_l * vertex_rgb * mix(0.45, 1.0, water_sh);
 
     // The Fresnel term, from the eye's angle to the normal; none from below.
     let n_dot_v = dot(v, n);
@@ -130,9 +131,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let larger = max(depth_alpha, foam_alpha);
     let mask_alpha = textureSample(mask_texture, mask_sampler, uv_mask).a;
     let weight = saturate((depth_alpha + larger) * 0.5 * mask_alpha);
-    colour *= weight;
+    // Match DX9's gamma-space `colour * weight` and `lrp(c4.w, vertex_colour, colour)` in working linear HDR.
+    colour *= srgb_to_linear_extended(vec3<f32>(weight));
     let alpha = max(material.psh[0].w, weight);
-    colour = material.psh[0].w * (vertex_colour.rgb - colour) + colour;   // lrp(c4.w, v2, r0)
+    colour = mix_hdr_fog(colour, vertex_rgb, 1.0 - material.psh[0].w);   // lrp(c4.w, v2, r0)
 
     let fog = scene_fog[material.fog_scene.x];
     if (fog.params.y > 0.0) {

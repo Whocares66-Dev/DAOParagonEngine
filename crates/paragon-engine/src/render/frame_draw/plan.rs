@@ -3,7 +3,7 @@
 use super::{Blend, Family, FramePlan, SEMANTICS};
 use crate::render::enhancements::{BloomMode, DofMode, GraphicsEnhancements};
 use crate::render::frame::ColourCurves;
-use crate::render::frame_space::srgb_to_linear_rgb;
+use crate::render::frame_space::srgb_to_linear_scalar;
 use bevy::prelude::*;
 use bevy::render::Extract;
 use paragon_core::rendering::frame_effects::effect_file::{Surface, Texture};
@@ -140,9 +140,7 @@ pub(super) fn linearize_bloom_brightness(plan: &mut FramePlan) {
             && let Some(PlannedValue::Literal(brightness)) = draw.values.first_mut()
         {
             // fBrightness is a signed sRGB luma offset. Decode its magnitude as a linear threshold.
-            *brightness = srgb_to_linear_rgb(Vec3::splat(brightness.abs()))
-                .x
-                .copysign(*brightness);
+            *brightness = srgb_to_linear_scalar(*brightness);
         }
     }
 }

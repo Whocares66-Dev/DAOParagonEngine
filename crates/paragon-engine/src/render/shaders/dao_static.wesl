@@ -45,7 +45,7 @@
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, blinn_phong_light, apply_scene_fog, SceneFog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief};
+import paragon_engine::render::shaders::dao_common::{game_axes, blinn_phong_light, apply_scene_fog, mix_hdr_fog, SceneFog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -578,7 +578,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             vec3<f32>(0.0),
         );
         var lit = irradiance * decal.rgb;
-        lit = mix(lit, material.tint.rgb, material.tint.a);
+        lit = mix_hdr_fog(lit, srgb_to_linear_extended(material.tint.rgb), 1.0 - material.tint.a);
         lit = tint_divide(lit, inst_tint);
         let out_alpha = select(material.misc.x, alpha, variant == 9u);
         @if(!NO_DISCARD) {

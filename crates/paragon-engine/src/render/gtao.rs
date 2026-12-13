@@ -122,7 +122,7 @@ pub(crate) fn sun_view_dir(world_from_view: Mat4, to_sun_world: Option<Vec3>) ->
 pub(crate) fn indoor_point_view_pos(
     world_from_view: Mat4,
     to_sun_world: Option<Vec3>,
-    practicals: &[crate::render::light_halos::PracticalLight],
+    practicals: &[crate::render::practical_lights::PracticalLight],
 ) -> Vec4 {
     if to_sun_world.is_some() || practicals.is_empty() {
         return Vec4::ZERO;
@@ -130,7 +130,7 @@ pub(crate) fn indoor_point_view_pos(
     let camera_pos = world_from_view.w_axis.truncate();
     let camera_fwd = -world_from_view.z_axis.truncate().normalize_or(Vec3::NEG_Z);
     let focus = camera_pos + camera_fwd * 4.0;
-    let mut best: Option<(f32, &crate::render::light_halos::PracticalLight)> = None;
+    let mut best: Option<(f32, &crate::render::practical_lights::PracticalLight)> = None;
     for light in practicals {
         if light.reach <= 0.5 {
             continue;
@@ -140,7 +140,7 @@ pub(crate) fn indoor_point_view_pos(
         if dist >= max_dist {
             continue;
         }
-        let luma = crate::render::light_halos::luminance(light.color.max(Vec3::ZERO));
+        let luma = crate::render::practical_lights::luminance(light.color.max(Vec3::ZERO));
         if luma <= 0.08 {
             continue;
         }
@@ -206,7 +206,7 @@ pub(crate) fn gtao_uniform_with_lights(
     clip_from_view: Mat4,
     world_from_view: Mat4,
     to_sun_world: Option<Vec3>,
-    practicals: &[crate::render::light_halos::PracticalLight],
+    practicals: &[crate::render::practical_lights::PracticalLight],
     level_fog: SceneFogRow,
     quality: GtaoQuality,
     size: Extent3d,
@@ -502,7 +502,7 @@ fn create_scratch_target(device: &RenderDevice, size: Extent3d, label: &'static 
 fn prepare_gtao_resources(
     enhancements: Option<Res<GraphicsEnhancements>>,
     sun: Option<Res<ExtractedSunDir>>,
-    practicals: Option<Res<crate::render::light_halos::ExtractedPracticalLights>>,
+    practicals: Option<Res<crate::render::practical_lights::ExtractedPracticalLights>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     mut scratch: ResMut<GtaoScratch>,
@@ -964,6 +964,12 @@ mod tests {
             "embedded://bevy_core_pipeline/fullscreen_vertex_shader.wesl",
         );
         cache.set_shader(shaders.add(fullscreen.clone()).id(), fullscreen);
+
+        let common = Shader::from_wesl(
+            include_str!("shaders/dao_common.wesl"),
+            "embedded://paragon_engine/render/shaders/dao_common.wesl",
+        );
+        cache.set_shader(shaders.add(common.clone()).id(), common);
 
         let gtao = Shader::from_wesl(
             include_str!("shaders/dao_gtao.wesl"),

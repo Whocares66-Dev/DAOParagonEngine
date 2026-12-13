@@ -130,7 +130,8 @@ impl Loader<'_> {
         };
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
         if let Some(tint) = parameter("mml_vtintcolor").and_then(vector) {
-            params.tint = srgb_to_linear_rgb(tint.truncate()).extend(tint.w);
+            // Kept authored sRGB to match `render::glow` and `dao_common.wesl::tint_divide`.
+            params.tint = tint;
         }
         if let Some(falloff) = parameter("mml_vfalloffparams").and_then(vector) {
             params.falloff = falloff;
