@@ -2,7 +2,8 @@
 //! - On Windows, with Visual Studio's x86 compiler (`cl.exe`).
 //! - On macOS / Linux, with `i686-w64-mingw32-g++` (run via Wine against the game's `speedtreert.dll`).
 //!
-//! Paragon runs it from where it was built (`PARAGON_SPT_BAKE`, set here). Without a 32-bit compiler the build
+//! Copies `spt_bake.exe` alongside the Cargo target binaries (`target/<profile>/spt_bake.exe`) without
+//! embedding any absolute build-machine path into compiled binaries. Without a 32-bit compiler the build
 //! succeeds and Paragon still loads any pre-baked trees from `<game>/paragon/speedtree`.
 
 use std::path::PathBuf;
@@ -58,12 +59,16 @@ fn main() {
         });
 
     match built {
-        Ok(()) => println!("cargo:rustc-env=PARAGON_SPT_BAKE={}", exe.display()),
+        Ok(()) => {
+            // Stage next to target/<profile> binaries (`OUT_DIR` is `target/<profile>/build/<pkg>/out`).
+            if let Some(profile_dir) = out.ancestors().nth(3) {
+                let _ = std::fs::copy(&exe, profile_dir.join("spt_bake.exe"));
+            }
+        }
         Err(e) => {
             println!(
                 "cargo:warning=tools/spt_bake not built (pre-baked <game>/paragon/speedtree cache will still load): {e}"
             );
-            println!("cargo:rustc-env=PARAGON_SPT_BAKE=");
         }
     }
 }

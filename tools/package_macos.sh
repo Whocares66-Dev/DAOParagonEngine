@@ -62,8 +62,18 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 if [[ "$DO_BUILD" -eq 1 ]]; then
-    echo "Building release binaries (paragon + paragon-launcher)..."
-    (cd "$REPO_ROOT" && CARGO_INCREMENTAL=0 cargo build --release -p paragon -p paragon-launcher)
+    echo "Building release binaries (paragon + paragon-launcher) with scrubbed paths..."
+    CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
+    REMAP_FLAGS="--remap-path-prefix=${CARGO_HOME_DIR}=/cargo --remap-path-prefix=${REPO_ROOT}=/paragon"
+    if [[ -n "${HOME:-}" ]]; then
+        REMAP_FLAGS="${REMAP_FLAGS} --remap-path-prefix=${HOME}=/build"
+    fi
+    (
+        cd "$REPO_ROOT" && \
+        CARGO_INCREMENTAL=0 \
+        RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }${REMAP_FLAGS}" \
+        cargo build --release -p paragon -p paragon-launcher
+    )
 fi
 
 LAUNCHER_BIN="$REPO_ROOT/target/release/paragon-launcher"
@@ -107,6 +117,7 @@ mkdir -p \
 cp "$LAUNCHER_BIN" "$APP_DIR/Contents/MacOS/paragon-launcher"
 cp "$GAME_BIN" "$APP_DIR/Contents/MacOS/paragon"
 chmod +x "$APP_DIR/Contents/MacOS/paragon-launcher" "$APP_DIR/Contents/MacOS/paragon"
+strip -x "$APP_DIR/Contents/MacOS/paragon-launcher" "$APP_DIR/Contents/MacOS/paragon"
 
 # Generate AppIcon.icns from the launcher art if iconutil & sips are available.
 ICON_SRC="$REPO_ROOT/crates/paragon-launcher/assets/orzammar_concept.png"
@@ -176,6 +187,9 @@ EOF
 echo "Ad-hoc signing $APP_DIR..."
 codesign --force --deep --sign - "$APP_DIR"
 
+# Hardline PII & local-path audit of the signed app bundle before creating the DMG.
+"$SCRIPT_DIR/check_pii.sh" --artifact "$APP_DIR"
+
 echo "Built app bundle: $APP_DIR"
 
 if [[ "$MAKE_DMG" -eq 1 ]]; then
@@ -192,5 +206,9 @@ if [[ "$MAKE_DMG" -eq 1 ]]; then
         -ov \
         -format UDZO \
         "$DMG_PATH" >/dev/null
+    if ! "$SCRIPT_DIR/check_pii.sh" --artifact "$DMG_PATH"; then
+        rm -f "$DMG_PATH"
+        exit 1
+    fi
     echo "Built disk image: $DMG_PATH ($(du -h "$DMG_PATH" | awk '{print $1}'))"
 fi

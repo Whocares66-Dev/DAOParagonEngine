@@ -33,11 +33,10 @@ pub(super) fn publish_file(staged: &Path, dest: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The baker this crate's build made, unless PARAGON_SPT_BAKE names another; empty where the build
-/// had no 32-bit x86 compiler.
+/// The baker next to the running binary, unless `PARAGON_SPT_BAKE` names another.
 pub fn baker() -> Option<PathBuf> {
     let runtime = std::env::var("PARAGON_SPT_BAKE").ok();
-    crate::settings::resolve_tree_baker(runtime.as_deref(), option_env!("PARAGON_SPT_BAKE"))
+    crate::settings::resolve_tree_baker(runtime.as_deref(), crate::settings::sibling_tree_baker().as_deref())
 }
 
 /// Where the baked SpeedTree meshes (`.ptree`) and wind tables (`.pwnd`) are kept between runs:

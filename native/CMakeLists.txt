@@ -23,7 +23,14 @@ if(MSVC)
     target_compile_options(paragon_native PRIVATE /W4 /permissive- /utf-8)
     target_compile_definitions(paragon_native PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 else()
-    target_compile_options(paragon_native PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+    target_compile_options(paragon_native PRIVATE
+        -Wall -Wextra -Wno-missing-field-initializers
+        "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=/paragon-native"
+        "-ffile-prefix-map=${CMAKE_BINARY_DIR}=/paragon-build"
+    )
+    if(DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
+        target_compile_options(paragon_native PRIVATE "-ffile-prefix-map=$ENV{HOME}=/build")
+    endif()
 endif()
 target_link_libraries(paragon_native PRIVATE ${physx_libs})
 target_include_directories(paragon_native SYSTEM PRIVATE "${PHYSX_PREBUILT}/include")

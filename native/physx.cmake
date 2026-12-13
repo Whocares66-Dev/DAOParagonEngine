@@ -30,6 +30,16 @@ if(APPLE)
     endif()
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++14 -fno-rtti -fno-exceptions -ffp-contract=off -Wno-deprecated-declarations -Wno-invalid-offsetof")
 endif()
+if(NOT MSVC)
+    # Use directory-level add_compile_options so PhysX's own CMakeLists cannot overwrite it via set(CMAKE_CXX_FLAGS ...).
+    add_compile_options(
+        "-ffile-prefix-map=${CMAKE_BINARY_DIR}=/physx-build"
+        "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=/paragon-native"
+    )
+    if(DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
+        add_compile_options("-ffile-prefix-map=$ENV{HOME}=/build")
+    endif()
+endif()
 FetchContent_MakeAvailable(paragon_physx)
 
 # The CCT uses an SDK scene/manager; CPU libraries only, with no vehicles or GPU.
