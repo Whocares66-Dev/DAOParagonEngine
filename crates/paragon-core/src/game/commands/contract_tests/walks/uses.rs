@@ -4,6 +4,59 @@ use super::*;
 
 // The use's walk and the move to an object.
 
+#[test]
+fn the_command_step_arms_the_attack_countdown_from_float_five() {
+    for (seconds, timeout, ms) in [(0.7, Some(0.7), 699), (0.0, None, 0), (f32::NAN, None, 0)] {
+        let (mut w, area, attacker) = live();
+        let target = creature(&mut w, area, 0, Vec3::X * 3.0);
+        set_health(&mut w, target, 10.0);
+        let attack = CommandData {
+            kind: crate::game::commands::ATTACK,
+            objects: vec![target],
+            floats: vec![1.0, 0.0, 0.0, 0.0, 0.0, seconds],
+            ..Default::default()
+        };
+        queue(&mut w, attacker, attack);
+        step_with(
+            &mut w,
+            &mut Bare::default(),
+            attacker,
+            0.0,
+            Some(&mut open_ground()),
+            Some(&crate::world::game::HUMAN_SPACES),
+        );
+        let steps = &mut w.orders_mut(attacker).unwrap().sub_actions;
+        let SubAction::AttackApproach(step) = &mut steps.entries_mut()[0].action else {
+            panic!("expected an attack approach");
+        };
+        assert_eq!(step.order.target, target);
+        assert_eq!((step.approach.timeout, step.approach.countdown_ms), (timeout, ms));
+        step.approach.tick_in_update(699.0);
+        assert_eq!(step.approach.timed_out(), timeout.is_some());
+    }
+}
+
+#[test]
+fn both_object_approaches_refuse_missing_placement_dead_targets_and_self() {
+    use crate::world::state::object::place::Place;
+
+    for kind in [MOVE_TO_OBJECT, USE_OBJECT] {
+        let (mut w, area, walker) = live();
+        let missing = creature(&mut w, area, 0, Vec3::X);
+        set_health(&mut w, missing, 10.0);
+        w.remove_part::<Place>(missing).unwrap();
+        let dead = creature(&mut w, area, 0, Vec3::X);
+        set_health(&mut w, dead, 0.0);
+        for target in [missing, dead, walker] {
+            let mut order = use_of(target, 0.0);
+            order.kind = kind;
+            queue(&mut w, walker, order);
+            step(&mut w, &mut Bare::default(), walker, 0.0);
+            assert_eq!(ended(&mut w, walker), [(kind, TARGET_DESTROYED)], "target {target}");
+        }
+    }
+}
+
 /// When a creature's melee attack is at an object that is no creature (an attackable placeable), it shall walk to the
 /// object's spot as a use does, drawing its weapons, and then prepare its blow; it does not fail for want of a ring.
 /// [`CSSubActionHandler::ApproachMelee` 0x007AA560: a ring place only of a creature (`GetCreature`), else the target's

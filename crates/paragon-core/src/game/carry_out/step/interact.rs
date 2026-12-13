@@ -98,15 +98,11 @@ pub(in crate::game::carry_out) fn interact_start(
 /// command. An end as COMMAND_LOOPING leaves the pose playing; any other end goes back to the pause.
 pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, st: &mut Interacting) -> Answer {
     let (object, now) = (cx.object, cx.now);
-    let Some(((id, pose, loops, play_exit), initiator)) = cx
-        .game
-        .world
-        .orders(object)
-        .and_then(|o| o.current.as_ref())
-        .map(|c| (interact::asks(c), c.flag(interact::FLAG_INITIATOR)))
-    else {
+    let Some(command) = cx.current() else {
         return Answer::GoingOn;
     };
+    let (id, pose, loops, play_exit) = interact::asks(command);
+    let initiator = command.flag(interact::FLAG_INITIATOR);
     let partner_is_creature = match interact::interact_with_object_partner(cx.game.world, st.partner) {
         Ok(creature) => creature,
         Err(status) => return Answer::Failed(status),

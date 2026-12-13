@@ -68,6 +68,8 @@ pub(crate) struct Bare {
     /// What an attack's and a use's steps asked of the body (their hosts' questions, recorded), told the step's
     /// clock and standing where the body is drawn.
     pub(crate) carrier: crate::game::carrier::recorded::Recorded,
+    /// Simulate a use callback clearing this caster's command and starting the next one.
+    pub(crate) replace_use: Option<u32>,
     /// The projectiles its uses launched, as the world objects made for them.
     pub(crate) launched: Vec<u32>,
     /// How often `AttackEnd`'s pause was played.
@@ -234,6 +236,10 @@ impl CommandHost<()> for Bare {
         run: &mut dyn FnMut(&mut crate::game::Game<'_>, &mut dyn crate::game::cast::use_ability::UseHost),
     ) {
         run(game, self.carrier_at(now));
+        if let Some(caster) = self.replace_use.take() {
+            assert!(game.world.clear_current_command(game.tables, caster, true, false));
+            game.world.start_next(caster, game.tables);
+        }
     }
     fn launched(&mut self, projectile: u32, _: &crate::game::cast::use_ability::Launched) {
         self.launched.push(projectile);

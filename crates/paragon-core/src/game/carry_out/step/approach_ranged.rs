@@ -171,21 +171,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ste
     answer(cx, host, &mut step.walk, walked)
 }
 
-/// `ApproachTargetValid` (0x007A59C0, the -7 exit of 0x007AA28B): a target gone, dead unless flag 13 allows it, in
-/// another area, or the creature itself with no away distance.
-fn target_gone(world: &World, object: u32, step: &ApproachRanged) -> bool {
-    world.place(step.target).is_none_or(|t| {
-        approach::target_gone(
-            world.is_dead(step.target),
-            step.allow_dead,
-            Some(t.area) != world.place(object).map(|o| o.area),
-            step.target == object,
-            step.away,
-        )
-    })
-}
-
-/// Sub-action 15's first run (flag 0 clear, 0x007AA200): the target tested ([`target_gone`], -7); floats 0 and 1
+/// Sub-action 15's first run (flag 0 clear, 0x007AA200): target check ([`StepCx::approach_position`], -7); floats 0 and 1
 /// clamped (`ClampRangeFloats` 0x007A2270); the countdown armed where float 5 is above 0 (0x007AA312). A creature not
 /// yet in range asks its search for a goal float 1 from the target ([`crate::ai::move_update::plain_goal`], the move
 /// update from this run, [`step_search`]); one in range is done; a walk away (float 4 set) walks straight to the point
@@ -195,12 +181,10 @@ fn target_gone(world: &World, object: u32, step: &ApproachRanged) -> bool {
 fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachRanged) -> Answer {
     let (object, now) = (cx.object, cx.now);
     step.walk.begun = true;
-    if target_gone(cx.game.world, object, step) {
-        return Answer::Failed(TARGET_DESTROYED);
-    }
-    let Some(there) = cx.game.world.place(step.target).map(|t| t.position.xy()) else {
+    let Some(position) = cx.approach_position(step.target, step.allow_dead, step.away) else {
         return Answer::Failed(TARGET_DESTROYED);
     };
+    let there = position.xy();
     let here = host.here();
     let (range, least) = approach::clamp_range(step.range.0, step.range.1);
     step.range = (range, least);
@@ -288,7 +272,7 @@ fn follow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut 
     if !(step.walk.moving || step.walk.searching.is_some()) {
         return None;
     }
-    if target_gone(cx.game.world, object, step) {
+    if cx.approach_position(step.target, step.allow_dead, step.away).is_none() {
         fail_walk(cx, host, "loses its target");
         return Some(Answer::Failed(TARGET_DESTROYED));
     }

@@ -27,7 +27,7 @@ use crate::game::approach::Approach;
 use crate::game::carry_out;
 use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
-use crate::game::carry_out::step::move_to_location::{arrived, fail_walk, move_update};
+use crate::game::carry_out::step::move_to_location::{self, arrived, fail_walk, move_update};
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::carry_out::walk::{Search, Searching, Walk, Walked, Walking, step_search};
 use crate::game::combat::attack::line_of_sight;
@@ -202,14 +202,8 @@ fn answer<N>(
     walked: Walked,
 ) -> Answer {
     match walked {
-        Walked::GoingOn => Answer::GoingOn,
-        Walked::Arrived => Answer::Done,
-        Walked::Failed(status) => Answer::Failed(status),
         Walked::Barred(held) => respot_barred(cx, host, step, held),
-        Walked::NoPath => {
-            step.walk.let_go(cx.game.world, host);
-            Answer::Failed(cx.game.world.no_path_status(cx.object))
-        }
+        other => move_to_location::answer(cx, host, &mut step.walk, other),
     }
 }
 
@@ -223,10 +217,7 @@ fn answer<N>(
 fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee) -> Answer {
     let (object, now) = (cx.object, cx.now);
     step.walk.begun = true;
-    if use_target_gone(cx.game.world, object, step.target) {
-        return Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED);
-    }
-    let Some(there) = cx.game.world.place(step.target).map(|o| o.position) else {
+    let Some(there) = cx.approach_position(step.target, false, 0.0) else {
         return Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED);
     };
     let here = host.here();
@@ -248,20 +239,6 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     step.walk.searching = Some(Searching::new(Search::First, spot.xy().extend(0.0), (0.0, 0.0)));
     let walked = step_search(cx, host, &mut step.walk, Walking::ToUseSpot);
     answer(cx, host, step, walked)
-}
-
-/// `CSSubActionHandler::ApproachTargetValid` (0x007A59C0) as `ApproachMelee` asks it of its target on every run (no
-/// away distance, dead not allowed): false is the target gone ([`approach::target_gone`]).
-fn use_target_gone(world: &World, object: u32, target: u32) -> bool {
-    world.place(target).is_none_or(|t| {
-        approach::target_gone(
-            world.is_dead(target),
-            false,
-            Some(t.area) != world.place(object).map(|o| o.area),
-            target == object,
-            0.0,
-        )
-    })
 }
 
 /// The use spot `ApproachMelee` asks of its target (its slot 0x98, at 0x007AA64E and 0x007AA96C, 5th argument 0) for
@@ -328,7 +305,7 @@ fn use_spot_floor(cx: &StepCx<'_, '_>, target: u32, spot: Vec2) -> f32 {
 fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee) -> Option<Answer> {
     let object = cx.object;
     let target = step.target;
-    if use_target_gone(cx.game.world, object, target) {
+    if cx.approach_position(target, false, 0.0).is_none() {
         fail_walk(cx, host, "loses the target of its walk to a use spot");
         return Some(Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED));
     }

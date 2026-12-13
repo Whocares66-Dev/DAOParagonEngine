@@ -355,6 +355,34 @@ fn the_start_refuses_a_bad_caster_row_item_or_gate_in_order() {
     }
 }
 
+#[test]
+fn a_use_replaced_inside_the_callback_leaves_the_new_commands_steps_alone() {
+    use crate::game::carry_out::SubAction;
+    use crate::game::carry_out::tests::{Bare, step_with_tables};
+
+    let (mut w, area) = world();
+    let caster = living(&mut w, area);
+    queue_use(&mut w, caster, USE_SPELL);
+    queue_wait(&mut w, caster);
+    let mut host = Bare {
+        replace_use: Some(caster),
+        ..Default::default()
+    };
+    step_with_tables(&mut w, &mut host, caster, 0.0, Some(&use_rows()));
+    let spells = w.mod_core_events_mut().take_spell_cast();
+    assert_eq!(spells.len(), 1);
+    assert_eq!(
+        (spells[0].caster, spells[0].ability, spells[0].target),
+        (caster, USE_SPELL, None)
+    );
+    assert_eq!(host.carrier.lines.len(), 1, "the use passed validation");
+    let orders = w.orders(caster).unwrap();
+    assert_eq!(orders.current.as_ref().unwrap().kind, crate::game::commands::WAIT);
+    let steps = orders.sub_actions.entries();
+    assert_eq!(steps.len(), 1);
+    assert!(matches!(steps[0].action, SubAction::Wait { ms: 1000 }));
+}
+
 /// When an item ability's use starts, the use-ability command shall immediately use the item object 1 names, any
 /// creature's, else the backpack's item of the tag, else its first of the ability; never a worn one. [UseAbilityStart
 /// 0x00743F50: GetItemById at 0x0074413A; FindAbilityItem 0x006A6400 with its flag clear at 0x007440A9: 0x006A6487,

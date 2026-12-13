@@ -25,22 +25,13 @@ use crate::math::Vec3;
 /// One run of the flight on its command's data.
 pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Answer {
     let (object, now) = (cx.object, cx.now);
-    let Some(l) = cx
-        .game
-        .world
-        .orders(object)
-        .and_then(|o| o.current.as_ref())
-        .and_then(|c| c.location)
-    else {
+    let Some(command) = cx.current() else {
         return Answer::Done;
     };
-    let skip_walk_test = cx
-        .game
-        .world
-        .orders(object)
-        .and_then(|o| o.current.as_ref())
-        .and_then(|c| c.flags.first().copied())
-        .unwrap_or(false);
+    let Some(l) = command.location else {
+        return Answer::Done;
+    };
+    let skip_walk_test = command.flag(0);
     // `CCCreature::PersonalSpace` (0x006A21A0, slot 0x9C), within which the turn clips by angle are asked.
     let personal_space = reach::per_space(cx.game.world, cx.game.tables, object);
     // The grid `CanWalkStraight` looks up is the from location's area's (+0x20), and Fly gives both of its locations

@@ -34,19 +34,14 @@ struct JumpArgs {
 /// the command (`crate::game::carry_out::no_target_status`).
 pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Answer {
     let (object, now) = (cx.object, cx.now);
-    let Some(args) = cx
-        .game
-        .world
-        .orders(object)
-        .and_then(|o| o.current.as_ref())
-        .map(|c| JumpArgs {
-            kind: c.kind,
-            location: c.location,
-            target_object: c.objects.first().copied(),
-            reachable: carry_out::jump_reachable(c),
-        })
-    else {
+    let Some(command) = cx.current() else {
         return Answer::GoingOn;
+    };
+    let args = JumpArgs {
+        kind: command.kind,
+        location: command.location,
+        target_object: command.objects.first().copied(),
+        reachable: carry_out::jump_reachable(command),
     };
     let target = match args.kind {
         JUMP_TO_LOCATION => args.location.map(|l| l.position),
@@ -56,17 +51,10 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
             .map(|o| o.position),
     };
     let Some(target) = target else {
-        if let Some(objects) = cx
-            .game
-            .world
-            .orders(object)
-            .and_then(|o| o.current.as_ref())
-            .map(|c| &c.objects)
-        {
-            host.log(&format!(
-                "{now:.2} s: object {object} has no target to jump to ({objects:?})"
-            ));
-        }
+        let objects = &command.objects;
+        host.log(&format!(
+            "{now:.2} s: object {object} has no target to jump to ({objects:?})"
+        ));
         return Answer::Failed(carry_out::no_target_status(args.kind));
     };
     jump(cx, host, args, target)
@@ -218,10 +206,8 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
     }
     if let Some(o) = cx.game.world.place_mut(object) {
         o.position = target;
-        match (kind, args.location, face) {
-            (JUMP_TO_LOCATION, Some(l), _) => o.orientation = l.vector(),
-            (_, _, Some(facing)) => o.orientation = facing,
-            _ => {}
+        if let Some(facing) = face {
+            o.orientation = facing;
         }
     }
     if let Some(facing) = face {

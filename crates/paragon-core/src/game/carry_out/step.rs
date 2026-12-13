@@ -35,6 +35,7 @@ use crate::ai::movement::Motion;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::pathfinding::grid::WalkGrid;
 use crate::game::Game;
+use crate::game::approach;
 use crate::game::carry_out::FlyClip;
 use crate::game::carry_out::carrying::Carrying;
 use crate::game::carry_out::step::deathblow::begin_deathblow;
@@ -83,6 +84,26 @@ pub struct StepCx<'a, 'f> {
     pub frame_ms: f32,
     /// The milliseconds since the creature's last update (ObjectTimer +8, 0x006FA1D0: [`World::update_ms`]).
     pub update_ms: f32,
+}
+
+impl StepCx<'_, '_> {
+    pub(super) fn current(&self) -> Option<&CommandData> {
+        self.game.world.orders(self.object)?.current.as_ref()
+    }
+
+    /// `ApproachTargetValid` (0x007A59C0) for a ranged or melee walk.
+    fn approach_position(&self, target: u32, allow_dead: bool, away: f32) -> Option<Vec3> {
+        let world = &*self.game.world;
+        let place = world.place(target)?;
+        let gone = approach::target_gone(
+            world.is_dead(target),
+            allow_dead,
+            Some(place.area) != world.place(self.object).map(|o| o.area),
+            target == self.object,
+            away,
+        );
+        (!gone).then_some(place.position)
+    }
 }
 
 /// What a command's step asks of the creature's body and the level about it: the app's answer with Bevy's players, the
@@ -347,12 +368,7 @@ fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     cx.game.world.start_next(object, cx.game.tables);
     end_on_body(cx, host);
     host.end_commands(cx.game.world, object);
-    let Some(kind) = cx
-        .game
-        .world
-        .orders(object)
-        .and_then(|o| o.current.as_ref().map(|c| c.kind))
-    else {
+    let Some(command) = cx.current() else {
         return;
     };
     // #34, #277: run or walked is decided as each walk's path comes (`runs`); until then it walks.
@@ -360,9 +376,7 @@ fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
         host.controller_mut().running = false;
     }
     // A use announces itself as its checks run ([`crate::game::cast::use_ability::Casting::begin`]).
-    if kind != USE_ABILITY
-        && let Some(command) = cx.game.world.orders(object).and_then(|o| o.current.as_ref())
-    {
+    if command.kind != USE_ABILITY {
         announce(
             host,
             format!(
@@ -371,30 +385,35 @@ fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
             ),
         );
     }
-    if matches!(kind, DEATHBLOW | ATTACK | USE_ABILITY)
-        && let Some(command) = cx.game.world.orders(object).and_then(|o| o.current.clone())
-    {
-        match kind {
-            DEATHBLOW => begin_deathblow(cx, host, &command),
-            ATTACK => attack::attack_start(cx, &command),
-            USE_ABILITY => {
-                cx.game
-                    .world
-                    .mod_core_events_mut()
-                    .push_spell_cast(crate::modding::SpellCastRecord {
-                        caster: object,
-                        ability: command.get_integer(0),
-                        target: command
-                            .objects
-                            .first()
-                            .copied()
-                            .filter(|&id| id != crate::scripting::value::OBJECT_INVALID),
-                        location: command.location.as_ref().map(|loc| loc.position),
-                    });
-                use_ability::use_start(cx, host, &command);
-            }
-            _ => {}
+    match command.kind {
+        DEATHBLOW => {
+            let target = command.object(0);
+            let script_type = command.int(0);
+            begin_deathblow(cx, host, target, script_type);
         }
+        ATTACK => {
+            let target = command.object(0);
+            let timeout = approach::approach_timeout(command);
+            attack::attack_start(cx, target, timeout);
+        }
+        USE_ABILITY => {
+            let command = command.clone();
+            cx.game
+                .world
+                .mod_core_events_mut()
+                .push_spell_cast(crate::modding::SpellCastRecord {
+                    caster: object,
+                    ability: command.get_integer(0),
+                    target: command
+                        .objects
+                        .first()
+                        .copied()
+                        .filter(|&id| id != crate::scripting::value::OBJECT_INVALID),
+                    location: command.location.as_ref().map(|loc| loc.position),
+                });
+            use_ability::use_start(cx, host, &command);
+        }
+        _ => {}
     }
 }
 
@@ -419,12 +438,7 @@ fn end_on_body<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     if stack_len == 0 {
         return;
     }
-    let after = cx
-        .game
-        .world
-        .orders(object)
-        .and_then(|o| o.current.as_ref())
-        .map(|c| c.kind);
+    let after = cx.current().map(|c| c.kind);
     for (kind, status) in stack[..stack_len].iter().copied().chain(overflow) {
         match kind {
             ATTACK => attack::attack_end(cx, host, status, after),

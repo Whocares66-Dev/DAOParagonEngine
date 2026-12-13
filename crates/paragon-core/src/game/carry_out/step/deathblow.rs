@@ -36,10 +36,8 @@ use crate::game::carry_out::sub_actions::{Entry, SubAction};
 use crate::game::combat::deathblow;
 use crate::game::combat::deathblow::DeathblowHost;
 use crate::game::combat::deathblow::DeathblowStarted;
-use crate::game::commands::CommandData;
 use crate::game::commands::START_REFUSED_END;
 use crate::game::commands::animation::PlayingAnimation;
-use crate::scripting::value::OBJECT_INVALID;
 
 /// The piercing type a bare model's main hand is taken to have: a blade's (table 102's PiercingType 1), with the style
 /// its figure was built in ([`DeathblowFigures::built_wield`]).
@@ -63,10 +61,13 @@ pub struct DeathblowFigures {
 
 /// A deathblow command's start (`Commands::DeathblowStart` 0x00745E10): the victim killed and the cast begun, or a
 /// command with nothing to do.
-pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData) {
+pub(super) fn begin_deathblow<N>(
+    cx: &mut StepCx<'_, '_>,
+    host: &mut dyn CommandHost<N>,
+    target: u32,
+    script_type: i32,
+) {
     let (attacker, now) = (cx.object, cx.now);
-    let target = command.objects.first().copied().unwrap_or(OBJECT_INVALID);
-    let script_type = command.ints.first().copied().unwrap_or(0);
     let figures = host.deathblow_figures(cx.game.world, target);
     let bare_model = cx.game.world.holdings(attacker).is_some_and(|o| o.equipped.is_empty());
     let standin = bare_model.then_some((BARE_MODEL_PIERCING, figures.built_wield));

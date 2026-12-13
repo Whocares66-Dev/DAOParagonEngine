@@ -179,10 +179,7 @@ impl Walk {
     fn set_walking<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, points: Vec<Vec3>, goal: Vec3) {
         let object = cx.object;
         let (flag, fighting) = cx
-            .game
-            .world
-            .orders(object)
-            .and_then(|o| o.current.as_ref())
+            .current()
             .map_or((false, false), |c| (run_flag(c), fighting(cx.game.world, object)));
         let w = host.controller_mut();
         w.running = runs(flag, fighting, points[0], goal, &points);
@@ -225,10 +222,7 @@ pub(super) fn step_search<N>(
     // asked for, not its goal: the first run makes that goal safe, and a goal that differs from the command's place by
     // the safe point is no retarget.
     let to = cx
-        .game
-        .world
-        .orders(object)
-        .and_then(|o| o.current.as_ref())
+        .current()
         .filter(|c| c.kind == MOVE_TO_LOCATION)
         .and_then(|c| c.location)
         .map(|l| l.position);

@@ -7,11 +7,9 @@
 //! attack questions ([`run`]); at the command's end, however it ended, the body stands, a ranged weapon's attacker
 //! whose attack did not succeed with its pause ([`attack_end`]).
 
-use crate::game::approach;
 use crate::game::carry_out::step::{CommandHost, StepCx, stand, use_object};
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::combat::attack::reach;
-use crate::game::commands::CommandData;
 use crate::game::swing::carry_out::{approach_run, attack_steps, prepare_run, strike_run, turn_run};
 
 /// The weapon-state mode `Commands::AttackStart` (0x00742FD0) gives its melee approach (`SetInteger(2, 1)` on
@@ -23,17 +21,11 @@ const ATTACK_APPROACH_DRAWS: i32 = 1;
 /// ([`attack_steps`]); none for a target id naming no object, so the command, with no step, ends with success at its
 /// next step. The approach's timeout is the command's float 5. A melee approach at a target that is no creature is the
 /// walk to its spot ([`use_object::melee_approach_at_object`]), not a ring place.
-pub(super) fn attack_start(cx: &mut StepCx<'_, '_>, command: &CommandData) {
+pub(super) fn attack_start(cx: &mut StepCx<'_, '_>, target: u32, timeout: Option<f32>) {
     let object = cx.object;
-    let target = command
-        .objects
-        .first()
-        .copied()
-        .unwrap_or(crate::scripting::value::OBJECT_INVALID);
     let Some(order) = crate::game::swing::attack_start(cx.game.world, cx.game.tables, object, target) else {
         return;
     };
-    let timeout = approach::approach_timeout(command);
     let steps = attack_steps(order, timeout, cx.now);
     if let Some(o) = cx.game.world.orders_mut(object) {
         for step in steps {
