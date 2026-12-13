@@ -294,17 +294,7 @@ impl<'a> File<'a> {
     /// The string whose data offset is held at `slot`: a count of UTF-16 units, then the units, its trailing NULs
     /// dropped. A null offset is the empty string, as the game's files write one.
     fn string_at(&self, slot: usize) -> Option<String> {
-        let offset = self.u32(slot)?;
-        if offset == NULL {
-            return Some(String::new());
-        }
-        let at = self.place(offset)?;
-        let count = self.u32(at)? as usize;
-        let mut text = bytes::utf16_at(self.bytes, at.checked_add(4)?, count, "GFF4 string").ok()?;
-        while text.ends_with('\0') {
-            text.pop();
-        }
-        Some(text)
+        counted_string(self.bytes, self.data, self.u32(slot)?)
     }
 
     /// The bytes one value of a type-and-flags word takes where it is an element or stands by itself:
@@ -324,4 +314,33 @@ impl<'a> File<'a> {
             primitive_size(kind)
         })
     }
+}
+
+pub(crate) fn integer_at(b: &[u8], at: usize, kind: Type) -> Option<i64> {
+    let what = "GFF4 integer";
+    Some(match kind {
+        Type::U8 => i64::from(bytes::u8_at(b, at, what).ok()?),
+        Type::S8 => i64::from(bytes::u8_at(b, at, what).ok()? as i8),
+        Type::U16 => i64::from(bytes::u16_at(b, at, what).ok()?),
+        Type::S16 => i64::from(bytes::i16_at(b, at, what).ok()?),
+        Type::U32 => i64::from(bytes::u32_at(b, at, what).ok()?),
+        Type::S32 => i64::from(bytes::i32_at(b, at, what).ok()?),
+        Type::U64 => bytes::u64_at(b, at, what).ok()? as i64,
+        Type::S64 => bytes::i64_at(b, at, what).ok()?,
+        _ => return None,
+    })
+}
+
+/// A data-relative UTF-16 string. Validate the full payload before trimming trailing zero units.
+pub(crate) fn counted_string(b: &[u8], data: usize, offset: u32) -> Option<String> {
+    if offset == NULL {
+        return Some(String::new());
+    }
+    let at = data.checked_add(offset as usize)?;
+    let count = bytes::u32_at(b, at, "GFF4 string").ok()? as usize;
+    let start = at.checked_add(4)?;
+    let raw = bytes::slice(b, start, count.checked_mul(2)?, "GFF4 string").ok()?;
+    let units = raw.as_chunks::<2>().0;
+    let count = units.iter().rposition(|unit| *unit != [0, 0]).map_or(0, |i| i + 1);
+    bytes::utf16_at(b, start, count, "GFF4 string").ok()
 }

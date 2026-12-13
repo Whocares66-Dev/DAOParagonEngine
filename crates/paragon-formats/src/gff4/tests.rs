@@ -147,6 +147,14 @@ fn a_string_is_a_count_of_utf16_units_at_its_offset_and_a_null_offset_is_empty()
 }
 
 #[test]
+fn counted_strings_replace_unpaired_surrogates_and_reject_oversized_counts() {
+    let data = words(&[0, 4, 0x0000_d800, 0x0000_dc00, u32::MAX]);
+    assert_eq!(counted_string(&data, 4, 0).as_deref(), Some("\u{fffd}\0\u{fffd}"));
+    assert_eq!(counted_string(&data, 4, 12), None);
+    assert_eq!(counted_string(&data, usize::MAX, 1), None);
+}
+
+#[test]
 fn referenced_list_and_generic_strings_use_their_offset_once() {
     let string = Type::String as u16;
     // Both the generic field and the list at +12 name the counted string at +20.

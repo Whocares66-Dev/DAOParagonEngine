@@ -401,34 +401,11 @@ impl Table {
         let b = &self.bytes[..];
         let what = "GDA cell";
         Some(match gff4::Type::of(field.kind)? {
-            gff4::Type::U8 => Cell::Int(bytes::u8_at(b, at, what).ok()?.into()),
-            gff4::Type::S8 => Cell::Int((bytes::u8_at(b, at, what).ok()? as i8).into()),
-            gff4::Type::U16 => Cell::Int(bytes::u16_at(b, at, what).ok()?.into()),
-            gff4::Type::S16 => Cell::Int(bytes::i16_at(b, at, what).ok()?.into()),
-            gff4::Type::U32 => Cell::Int(bytes::u32_at(b, at, what).ok()?.into()),
-            gff4::Type::S32 => Cell::Int(bytes::i32_at(b, at, what).ok()?.into()),
-            gff4::Type::U64 => Cell::Int(bytes::u64_at(b, at, what).ok()? as i64),
-            gff4::Type::S64 => Cell::Int(bytes::i64_at(b, at, what).ok()?),
             gff4::Type::F32 => Cell::Float(bytes::f32_at(b, at, what).ok()?.into()),
             gff4::Type::F64 => Cell::Float(bytes::f64_at(b, at, what).ok()?),
-            gff4::Type::String => Cell::Text(self.counted_text(bytes::u32_at(b, at, what).ok()?)?),
-            _ => return None,
+            gff4::Type::String => Cell::Text(gff4::counted_string(b, self.data, bytes::u32_at(b, at, what).ok()?)?),
+            kind => Cell::Int(gff4::integer_at(b, at, kind)?),
         })
-    }
-
-    /// The text at a data offset by its count: the empty string for [`gff4::NULL`], else the count's units, trailing
-    /// NULs dropped.
-    fn counted_text(&self, offset: u32) -> Option<String> {
-        if offset == gff4::NULL {
-            return Some(String::new());
-        }
-        let at = self.data.checked_add(offset as usize)?;
-        let count = bytes::u32_at(&self.bytes, at, "GDA string").ok()? as usize;
-        let start = at.checked_add(4)?;
-        let raw = bytes::slice(&self.bytes, start, count.checked_mul(2)?, "GDA string").ok()?;
-        let units = raw.as_chunks::<2>().0;
-        let count = units.iter().rposition(|unit| *unit != [0, 0]).map_or(0, |i| i + 1);
-        bytes::utf16_at(&self.bytes, start, count, "GDA string").ok()
     }
 }
 

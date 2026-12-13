@@ -173,19 +173,7 @@ impl<'f> Struct<'f> {
         if flags & (LIST | STRUCT) != 0 {
             return None;
         }
-        let b = self.file.bytes();
-        let what = "GFF4 integer";
-        Some(match Type::of(kind)? {
-            Type::U8 => i64::from(bytes::u8_at(b, at, what).ok()?),
-            Type::S8 => i64::from(bytes::u8_at(b, at, what).ok()? as i8),
-            Type::U16 => i64::from(bytes::u16_at(b, at, what).ok()?),
-            Type::S16 => i64::from(bytes::i16_at(b, at, what).ok()?),
-            Type::U32 => i64::from(bytes::u32_at(b, at, what).ok()?),
-            Type::S32 => i64::from(bytes::i32_at(b, at, what).ok()?),
-            Type::U64 => bytes::u64_at(b, at, what).ok()? as i64,
-            Type::S64 => bytes::i64_at(b, at, what).ok()?,
-            _ => return None,
-        })
+        super::integer_at(self.file.bytes(), at, Type::of(kind)?)
     }
 
     /// The floats of a field made of them (an F32's one, a Vector3's three, a Vector4's, Quaternion's or Color's
