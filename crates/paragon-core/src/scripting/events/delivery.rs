@@ -186,8 +186,11 @@ pub(super) fn run_named_script(
     data: &dyn Data,
     done: &mut Dispatched,
     object: u32,
-    event: EventData,
+    mut event: EventData,
 ) {
+    // Case 0x1D belongs only to this queue entry. GetCurrentEvent and any copies
+    // forwarded by the spell carry the payload, including the name in string 0.
+    event.plain = None;
     let Some(name) = event.data.strings().first().filter(|s| !s.is_empty()) else {
         return;
     };
@@ -243,7 +246,10 @@ fn tell_listeners(
 /// `*next` on: none once the list is passed or the object has switched LISTENER off (0x00698724, asked before each
 /// listener). A listener that is no object is passed over (0x00698712).
 pub(crate) fn next_listener(world: &World, object: u32, kind: i32, next: &mut usize) -> Option<u32> {
+    // A callback can append another registration on every visit. Bound the cursor, not
+    // the list at entry, so additions and removals still affect both delivery paths.
     let listeners = world.listeners_of(object, kind);
+    let listeners = &listeners[..listeners.len().min(super::dispatch::MOST_EVENTS_A_DISPATCH)];
     if *next >= listeners.len() {
         return None;
     }

@@ -34,13 +34,6 @@ fn event_data(event: &Engine) -> Option<&EventData> {
     }
 }
 
-fn into_event_data(event: Engine) -> EventData {
-    match event.data.map(Arc::unwrap_or_clone) {
-        Some(EngineData::Event(data)) => data,
-        _ => EventData::new(0),
-    }
-}
-
 /// An owned handle can edit its payload in place until another cell shares it.
 fn event_data_mut(event: &mut Engine) -> &mut EventData {
     let data = event
@@ -71,11 +64,9 @@ impl Functions<'_> {
         // stepped in; delivery fills a target of -1 with the receiver (0x006985F0, `events::dispatch`). Left: the game
         // pointer's test (`[g_clientExoApp+0x1AC]`, `JZ` at 0x00657EC1): a script runs inside a loaded module alone,
         // and the world always holds one. The null event, handed on unchecked (0x00657ECA, 0x00657EEC) and run by
-        // nothing (`CCObject::RunEventScript` 0x00698960 tests its data): the null handle here is also the one an
-        // undefined event variable holds, read as the empty event (`pop_event`). The freed event's destructor
-        // (0x00657F18): its drop here.
+        // nothing (`CCObject::RunEventScript` 0x00698960 tests its data), is distinct from an allocated Event(0).
         let object = m.pop_object()?;
-        let event = pop_event_handle(m)?;
+        let event = Self::pop_event_or_null(m)?;
         // SIGNALEVENT 0x00657E40 (command 105): bProcessImmediate is popped for more than 2 arguments alone (`00657e84
         // CMP argc,2 / JLE 0x00657e9f`), else it stays 0, queued (zeroed at 0x00657E51).
         let immediate = opt_bool(m, args, 3, false)?;
@@ -84,7 +75,7 @@ impl Functions<'_> {
         if self.game.world.get(object).is_none_or(|o| o.kind == ObjectType::Party) {
             return Ok(());
         }
-        let e = into_event_data(event);
+        let Some(e) = event else { return Ok(()) };
         if immediate {
             self.run_event_script(object, e);
         } else {
@@ -267,13 +258,13 @@ impl Functions<'_> {
         // Left: the null event, which the handler hands on unchecked: 0x006985F0 runs nothing for it (`JZ` at
         // 0x00698621) and the area's 0x0067BFB0 and the module's 0x005FE840 read its type through the null
         // pointer (0x0067BFC5, 0x005FE855), a fault. The null handle here is also the one an undefined event
-        // variable holds, read as the empty event (`pop_event`), as SignalEvent takes it; the shipped scripts
+        // variable holds, read as the empty event (`pop_event`); the shipped scripts
         // hand on the event GetCurrentEvent gave them inside an event's own script, never null.
         // The handler reads no answer from the run: `CCArea::RunEventScript` (the CALL at 0x0065884C),
         // `CCModule::RunEventScript` (0x00658886) and `CCObject::DeliverEventScript` (0x0065880E) return nothing,
         // each dropping `CVirtualMachine::RunScript`'s EAX (0x0067BFDF, 0x005FE86F, 0x006986A0), and HANDLEEVENT
         // answers 0 (`XOR EAX,EAX` at 0x006588BF). A handed script that fails ends alone; this one goes on.
-        let event = pop_event_handle(m)?;
+        let event = Self::pop_event(m)?;
         let raw = m.stack_pop_resource()?;
         let stem = raw.split_once('.').map_or(&*raw, |(stem, _)| stem);
         let own_script;
@@ -287,7 +278,7 @@ impl Functions<'_> {
         } else {
             stem
         };
-        if let Err(error) = self.hand_on(m.caller, into_event_data(event), name) {
+        if let Err(error) = self.hand_on(m.caller, event, name) {
             self.game.note(format!("HandleEvent {name}: {error}"));
         }
         Ok(())
@@ -302,16 +293,14 @@ impl Functions<'_> {
         // rides the queued entry here (`Queued::script`). The game pointer's test (`[g_clientExoApp+0x1AC]`, `JZ` at
         // 0x0065800A): a script runs inside a loaded module alone, and the world always holds one. The null event,
         // given no name (`JZ` at 0x00658019) and queued unchecked (0x00658063) for nothing to run
-        // (`CCObject::RunEventScript` 0x00698960 tests its data): the null handle here is also the one an undefined
-        // event variable holds, read as the empty event (`pop_event`), as SignalEvent takes it. The wide string's and
-        // the freed event's destructors (0x004C0DB0, the virtual call at 0x00658084, the event's deleting destructor):
-        // their drops here.
+        // (`CCObject::RunEventScript` 0x00698960 tests its data), is dropped after consuming all arguments here.
         let seconds = m.pop_float()?;
         let object = m.pop_object()?;
-        let event = pop_event_handle(m)?;
+        let event = Self::pop_event_or_null(m)?;
         // DELAYEVENT 0x00657F30 (command 128): the script name is popped for 4 or more arguments alone (`00657faa CMP
         // argc,4 / JL 0x00657fe8`), else it stays the empty string (constructed at 0x00657FA5): none given.
         let script = if args >= 4 { Some(m.pop_string()?) } else { None };
+        let Some(event) = event else { return Ok(()) };
         // AddEventDeltaTime even at 0 s: delivered by AIMaster::Update alone, held with the world. The object receives
         // it; the event's own target field is left as it was (see SignalEvent). The delay goes in as the timer's whole
         // days and milliseconds of the seconds (`SecondsToDays` 0x00A35D80, `SecondsToDayMilliseconds` 0x00A35CF0, as
@@ -329,7 +318,7 @@ impl Functions<'_> {
             // The entry's caller is the running script's object (`MOV ECX, [EBP+8]` at 0x00658064).
             self.game
                 .world
-                .add_event_delta_time_by(m.caller, object, days, ms, into_event_data(event), script); // CALL 0x0065806F
+                .add_event_delta_time_by(m.caller, object, days, ms, event, script); // CALL 0x0065806F
         }
         Ok(())
     }

@@ -368,3 +368,48 @@ fn destroyed_and_reloaded_objects_do_not_inherit_old_listeners() {
         "reloaded object must start with no stale listeners"
     );
 }
+
+#[test]
+fn a_listener_cannot_extend_one_dispatch_without_bound() {
+    use crate::scripting::events::{SPAWN, dispatch};
+
+    struct Counting {
+        book: Book,
+        loads: usize,
+    }
+    impl Scripts for Counting {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            if name == "repeat" {
+                self.loads += 1;
+                assert!(
+                    self.loads <= 10_000,
+                    "listener extended a single dispatch past 10,000 callbacks"
+                );
+            }
+            self.book.load(name)
+        }
+    }
+
+    let mut w = world();
+    let area = area(&mut w);
+    let source = object_in(&mut w, area, ObjectType::Creature, "source", "source");
+    let listener = object_in(&mut w, area, ObjectType::Creature, "repeat", "repeat");
+    w.listen(source, listener, SPAWN);
+    let repeat = vec![
+        i(SPAWN),
+        Op::SelfObject,
+        Op::Const(O(source)),
+        action(REGISTER_EVENT_LISTENER, 3),
+        Op::Retn,
+    ];
+    let mut scripts = Counting {
+        book: Book::default().with("source", vec![Op::Retn]).with("repeat", repeat),
+        loads: 0,
+    };
+    w.add_event_now(source, EventData::new(SPAWN));
+    let done = dispatch(&mut w, &mut scripts, &crate::game::NO_TABLES);
+    assert!(done.ran.iter().all(|run| run.3.is_ok()));
+    assert!(scripts.loads > 1, "new registrations are visible in the same walk");
+    assert_eq!(w.listeners_of(source, SPAWN).len(), scripts.loads + 1);
+    assert!(queued(&w).is_empty());
+}

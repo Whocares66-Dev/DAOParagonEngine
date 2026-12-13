@@ -522,3 +522,45 @@ fn an_event_signalled_or_delayed_to_no_receiver_runs_nothing() {
         }
     }
 }
+
+#[test]
+fn null_event_handles_never_execute_a_receiver() {
+    use crate::scripting::commands::names::{GET_EVENT_INTEGER, GET_LOCAL_EVENT};
+
+    let mut w = world();
+    let receiver = creature(&mut w, "reporter");
+    let caller = w.hero();
+    let mut book = reporters(&["reporter"]);
+    let null = one(&call(
+        &mut w,
+        caller,
+        GET_LOCAL_EVENT,
+        &[O(OBJECT_INVALID), st("missing")],
+    ))
+    .clone();
+    let zero = one(&call(&mut w, caller, EVENT, &[I(0)])).clone();
+    for (handle, integer, runs) in [(zero, 0, 1), (null, -1, 0)] {
+        assert_eq!(
+            one(&call(&mut w, caller, GET_EVENT_INTEGER, &[handle.clone(), I(0)])),
+            &I(integer)
+        );
+        let deliveries = [
+            (SIGNAL_EVENT, vec![O(receiver), handle.clone(), I(1)]),
+            (SIGNAL_EVENT, vec![O(receiver), handle.clone(), I(0)]),
+            (DELAY_EVENT, vec![F(0.0), O(receiver), handle, st("reporter")]),
+        ]
+        .map(|(command, args)| {
+            let mut ops = calling(command, args.len() as u8, &args);
+            ops.push(Op::Retn);
+            let sent = run_with(&mut w, &mut book, caller, ops);
+            assert!(sent.ok() && sent.stack.is_empty(), "{sent:?}");
+            let done = drain(&mut w, &mut book);
+            sent.printed
+                .iter()
+                .chain(&done.log)
+                .filter(|line| *line == "0reporter")
+                .count()
+        });
+        assert_eq!(deliveries, [runs; 3], "immediate, queued and delayed");
+    }
+}

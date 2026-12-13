@@ -926,3 +926,69 @@ fn nested_effect_rejection_belongs_to_the_callers_current_application() {
     });
     assert_eq!(effects, [(2001, true), (2002, false)]);
 }
+
+#[test]
+fn forwarding_a_named_impact_uses_an_ordinary_script_event() {
+    forward_impact(false);
+}
+
+#[test]
+fn forwarding_a_named_impact_honors_the_delay_event_override() {
+    forward_impact(true);
+}
+
+fn forward_impact(delayed: bool) {
+    use crate::game::commands::{Location, script_commands::location_value};
+    use crate::scripting::commands::names::SET_INDIVIDUAL_IMPACT_AOE_EVENT;
+    use crate::scripting::events::deliver;
+
+    let mut w = world();
+    let area = area(&mut w);
+    let a = object_in(&mut w, area, ObjectType::Creature, "a", "");
+    let b = object_in(&mut w, area, ObjectType::Creature, "b", "receiver");
+    let location = location_value(Location {
+        area,
+        position: Vec3::X,
+        ..Location::empty()
+    });
+    assert!(
+        call(
+            &mut w,
+            a,
+            SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+            &[O(a), O(b), I(42), location]
+        )
+        .ok()
+    );
+    later(&mut w, 200);
+    let (to, impact) = w.next_due_to().unwrap();
+    assert_eq!((to, impact.event.plain), (a, Some(NAMED_SCRIPT_EVENT)));
+    let mut payload = impact.event.clone();
+    payload.plain = None;
+    let forward = if delayed {
+        vec![
+            s("override"),
+            action(GET_CURRENT_EVENT, 0),
+            Op::Const(O(b)),
+            Op::Const(F(0.0)),
+            action(DELAY_EVENT, 4),
+            Op::Retn,
+        ]
+    } else {
+        vec![
+            action(GET_CURRENT_EVENT, 0),
+            Op::Const(O(b)),
+            action(SIGNAL_EVENT, 2),
+            Op::Retn,
+        ]
+    };
+    let mut book = Book::default().with("test", forward);
+    let mut done = Dispatched::default();
+    deliver(&mut w, &mut book, &crate::game::NO_TABLES, &mut done, to, impact);
+    assert_eq!(ran(&done), [("test", a, 1066)]);
+    let forwarded = w.pending_events()[0].1.event.clone();
+    let mut receivers = reporters(&["override", "receiver", "test"]);
+    let done = drain(&mut w, &mut receivers);
+    let expected = if delayed { "override" } else { "receiver" };
+    assert_eq!((forwarded, ran(&done)), (payload, vec![(expected, b, 1066)]));
+}

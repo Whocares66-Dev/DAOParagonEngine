@@ -146,20 +146,12 @@ fn take_script_request(
 /// for the ground) at `point`, run at once on its receiver, and the aim ended.
 fn deliver_target_event(
     world: &mut paragon_core::world::World,
-    install: &paragon_assets::Index,
-    cache: &crate::scripting::ScriptCache,
-    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     request: &paragon_core::gui::explore_targeting::ScriptTarget,
     target: u32,
     point: Vec3,
 ) {
     let event = request.build_target_event(world, target, point.core());
-    let receiver = request.receiver;
-    if let Err(e) =
-        crate::scripting::event_now_with(world, install, cache, talks, receiver, event, request.own_script())
-    {
-        info!("target event {}: {e}", request.event);
-    }
+    world.deliver_now(request.receiver, event, request.own_script().map(str::to_owned));
     world.input_mut().aim.end();
 }
 
@@ -178,7 +170,7 @@ fn pick_for_aim(
         Some(request) => {
             // An object's pick carries the object's position (+0x120); the ground's has none of an object.
             let at = point.or_else(|| world.place(target).map(|o| o.position.glam()));
-            deliver_target_event(world, install, cache, talks, request, target, at.unwrap_or_default());
+            deliver_target_event(world, request, target, at.unwrap_or_default());
         }
         None => use_ability(
             world,
@@ -396,5 +388,105 @@ pub(crate) fn pointed(under: &UnderCursor) -> paragon_core::gui::explore_targeti
         UnderCursor::Nothing => Pointed::Nothing,
         UnderCursor::Object(id) => Pointed::Object(id),
         UnderCursor::Ground { walkable, .. } => Pointed::Ground { walkable },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scripting::ScriptCache;
+    use crate::world::level::Install;
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::game::combat::ability::TARGET_GROUND;
+    use paragon_core::scripting::commands::names::{ENABLEV_EVENT, GET_LOCAL_INT, REQUEST_TARGET, SET_LOCAL_INT};
+    use paragon_core::scripting::machine::{Machine, Op, Pair, Script};
+    use paragon_core::scripting::value::Value::{Float, Int, Object, String as Text};
+    use paragon_core::world::state::object::ObjectType;
+    use std::sync::Arc;
+
+    fn ground_pick(event: i32, enabled: bool) -> [i32; 2] {
+        let mut w = paragon_core::world::World::default();
+        w.game_mode_controller_mut()
+            .set_mode_for_test(paragon_core::gui::GameMode::Explore);
+        let [receiver, listener] = ["receiver", "listener"].map(|name| {
+            let id = w.add(ObjectType::Creature, name, name, w.module(), Default::default());
+            w.script_state_mut(id).unwrap().locals.ints.declare("seen".into(), 0);
+            id
+        });
+        w.script_state_mut(listener).unwrap().script = "report".into();
+        w.listen(receiver, listener, event);
+        // Each handler records one more than the receiver has recorded so far.
+        let seen = || Op::Const(Text("seen".into()));
+        let cache = ScriptCache::holding(Script::assemble(
+            "report",
+            vec![
+                seen(),
+                Op::Const(Object(receiver)),
+                Op::Action {
+                    command: GET_LOCAL_INT,
+                    args: 2,
+                },
+                Op::Const(Int(1)),
+                Op::Add(Pair::IntInt),
+                seen(),
+                Op::SelfObject,
+                Op::Action {
+                    command: SET_LOCAL_INT,
+                    args: 3,
+                },
+                Op::Retn,
+            ],
+        ));
+        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+        let install = Arc::new(paragon_assets::Index::build(&empty, None, None).unwrap());
+        w.ecs_mut().insert_resource(Install(install.clone()));
+        w.ecs_mut().insert_resource(cache.clone());
+        crate::scripting::refresh_script_host_now(w.ecs_mut());
+
+        let request = Arc::new(Script::assemble(
+            "request",
+            vec![
+                Op::Const(Int(event)),
+                Op::Const(Int(enabled.into())),
+                Op::SelfObject,
+                Op::Action {
+                    command: ENABLEV_EVENT,
+                    args: 3,
+                },
+                Op::Const(Text("report".into())),
+                Op::SelfObject,
+                Op::Const(Int(event)),
+                Op::Const(Float(0.0)),
+                Op::Const(Float(1.0)),
+                Op::Const(Int(TARGET_GROUND)),
+                Op::Action {
+                    command: REQUEST_TARGET,
+                    args: 6,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.caller = receiver;
+        crate::scripting::with_world_functions(&mut w, &install, &cache, None, |f| machine.run(&request, f)).unwrap();
+        w.ecs_mut().run_system_once(take_script_request).unwrap();
+        assert!(w.input().aim.aim().is_some());
+        let ground = UnderCursor::Ground {
+            at: Vec3::X,
+            walkable: true,
+        };
+        perform_on_target_under_cursor(&mut w, &install, &cache, None, &ground, None);
+        assert!(w.input().aim.aim().is_none());
+        [receiver, listener].map(|id| *w.script_state(id).unwrap().locals.ints.get("seen").unwrap())
+    }
+
+    #[test]
+    fn request_target_respects_the_receivers_disabled_event() {
+        assert_eq!(ground_pick(1001, false), [0, 0]);
+    }
+
+    #[test]
+    fn request_target_notifies_the_listener_after_the_receiver() {
+        assert_eq!(ground_pick(3, true), [1, 2]);
     }
 }

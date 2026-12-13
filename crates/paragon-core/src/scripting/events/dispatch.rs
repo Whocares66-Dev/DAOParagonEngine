@@ -23,7 +23,7 @@ const BUDGET_US_PER_STEP: i64 = 100;
 const BUDGET_BASE_US: i64 = 1000;
 /// The most events one dispatch delivers: this port's own bound, the exe's loop having none, so that a script which
 /// signals itself on every delivery cannot hold the frame.
-const MOST_EVENTS_A_DISPATCH: usize = 10_000;
+pub(super) const MOST_EVENTS_A_DISPATCH: usize = 10_000;
 
 /// Delivers every queued event due by the world's time, in the order they fall due (and queued),
 /// each to its target's script or the one it names; events queued by those scripts and due are
