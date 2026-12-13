@@ -321,7 +321,7 @@ const PHY_BOX_DIM: u32 = 6071;
 /// A `.phy` shape's type: a sphere, a box (DAOLib `Kind::Sphere`, `Kind::Box`).
 const PHY_SPHERE: u32 = 1;
 
-const PHY_BOX: u32 = 2;
+pub(super) const PHY_BOX: u32 = 2;
 
 /// Fixture: each test box's half-extent.
 const HALF_EXTENT: f32 = 0.5;
@@ -345,6 +345,14 @@ fn phy_of_actors(boxes: &[[f32; 3]]) -> Vec<u8> {
 /// [`phy_of_actors`] with each shape's type and Placeables flag (MMHShapeCollisionMaskPlaceables) given: a shape
 /// without the flag has no mask at all, and one of another type keeps the box's struct, which its type passes over.
 fn phy_of_shapes(shapes: &[(u32, [f32; 3], bool)]) -> Vec<u8> {
+    phy_with_box_dimensions(shapes, PHY_MASK_PLACEABLES, [HALF_EXTENT; 3])
+}
+
+pub(super) fn phy_with_box_dimensions(
+    shapes: &[(u32, [f32; 3], bool)],
+    mask_field: u32,
+    dimensions: [f32; 3],
+) -> Vec<u8> {
     type Field = (u32, u32, u32);
     let templates: [(&[u8; 4], u32, &[Field]); 4] = [
         (b"ROOT", 4, &[(PHY_CHILDREN, 1 | ((GFF_LIST | GFF_STRUCT) << 16), 0)]),
@@ -355,7 +363,7 @@ fn phy_of_shapes(shapes: &[(u32, [f32; 3], bool)]) -> Vec<u8> {
             &[
                 (PHY_SHAPE_TYPE, GFF_U32, 0),
                 (PHY_SHAPE_POSITION, GFF_VECTOR3, 4),
-                (PHY_MASK_PLACEABLES, GFF_U8, 16),
+                (mask_field, GFF_U8, 16),
                 (PHY_TYPE_STRUCT, 3 | (GFF_STRUCT << 16), 20),
             ],
         ),
@@ -376,8 +384,8 @@ fn phy_of_shapes(shapes: &[(u32, [f32; 3], bool)]) -> Vec<u8> {
             data.extend_from_slice(&v.to_le_bytes());
         }
         data.extend_from_slice(&[u8::from(*placeables), 0, 0, 0]);
-        for _ in 0..3 {
-            data.extend_from_slice(&HALF_EXTENT.to_le_bytes());
+        for half in dimensions {
+            data.extend_from_slice(&half.to_le_bytes());
         }
     }
     let mut b = b"GFF V4.0PC  PHY V0.1".to_vec();

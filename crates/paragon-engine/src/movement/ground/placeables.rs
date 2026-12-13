@@ -3,11 +3,11 @@
 use super::{Ground, GroundScene};
 use crate::scripting::install_data::InstallData;
 use crate::scripting::rules::RulesReplaced;
-use crate::vector::ToGlam;
+use crate::vector::{ToCore, ToGlam};
 use bevy::platform::collections::HashMap;
 use bevy::platform::collections::hash_map::Entry;
 use bevy::prelude::*;
-use paragon_assets::Index;
+use paragon_assets::{Collision, Index};
 use paragon_core::world::ActiveHero;
 use paragon_core::world::objects::placeable::Placeable;
 use paragon_core::world::objects::placeables::Shapes;
@@ -17,7 +17,7 @@ use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::{ObjectId, Objects};
 use paragon_data::tables::Tables;
-use paragon_formats::collision::{Kind, Pose, Shape, apply, compose, pose_of, shapes_of, shapes_of_with_model};
+use paragon_formats::collision::{Kind, Pose, Shape, apply, compose, pose_of};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -48,15 +48,6 @@ impl Aabb {
     }
 
     #[inline]
-    pub(super) fn grown(self, margin: f32) -> Self {
-        let m = Vec3::splat(margin);
-        Self {
-            min: self.min - m,
-            max: self.max + m,
-        }
-    }
-
-    #[inline]
     fn expand(&mut self, other: Self) {
         self.min = self.min.min(other.min);
         self.max = self.max.max(other.max);
@@ -76,7 +67,7 @@ pub(super) struct Prop {
     /// Its `.phy`'s shapes (boxes, spheres, capsules, and meshes), each posed under its node; box shapes also carry
     /// their box index for trigger twins (`CreateTriggerShapes` 0x00820120).
     pub(super) shapes: Vec<PropShape>,
-    /// Union world-space AABB of all `Own` shapes in this prop (updated whenever `placed` or a kinematic `node` moves).
+    /// Union of the contact bounds, including box trigger twins.
     pub(super) world_aabb: Aabb,
     /// The mask `SetGroupsMask` (0x0081E5F0) last wrote over every shape, twins included; none while each keeps its own
     /// ([`paragon_core::world::objects::placeables::Shapes::written_mask`]).
@@ -112,7 +103,9 @@ pub(super) enum PropShapeKind {
         height: f32,
     },
     Mesh {
-        mesh: Arc<paragon_formats::collision::TriangleMesh>,
+        // Share the model with native insertion without copying triangle data.
+        shapes: Arc<[Shape]>,
+        index: usize,
     },
 }
 
@@ -127,7 +120,7 @@ pub(super) struct PropShape {
     pub(super) local: Pose,
     /// Cached world-space pose (`placed * node * local`), refreshed on add, root pose updates, and kinematic updates.
     pub(super) world_pose: Pose,
-    /// Cached world-space AABB of the `Own` geometry at `world_pose`.
+    /// World bounds enclosing both the shape and its trigger twin at `world_pose`.
     pub(super) world_aabb: Aabb,
     pub(super) kind: PropShapeKind,
     /// Its own groups mask, the `.phy`'s bits0.
@@ -166,12 +159,21 @@ impl PropShape {
     }
 }
 
+pub(super) fn twin_half_extents(half: Vec3) -> Vec3 {
+    paragon_core::physics::physics_actor::trigger_twin_half_extents(
+        half.core(),
+        paragon_core::game::traps::TRIGGER_MARGIN,
+    )
+    .glam()
+}
+
 fn shape_world_aabb(kind: &PropShapeKind, pose: Pose) -> Aabb {
     let centre = Vec3::from_array(pose.translation);
     let r = pose.rotation;
     match kind {
         PropShapeKind::Box { half_extents, .. } => {
-            let h = *half_extents;
+            // The margin is along the box axes, so rotate the expanded extents.
+            let h = twin_half_extents(*half_extents);
             let ext = Vec3::new(
                 r[0].abs() * h.x + r[1].abs() * h.y + r[2].abs() * h.z,
                 r[3].abs() * h.x + r[4].abs() * h.y + r[5].abs() * h.z,
@@ -199,7 +201,8 @@ fn shape_world_aabb(kind: &PropShapeKind, pose: Pose) -> Aabb {
                 max: centre + ext,
             }
         }
-        PropShapeKind::Mesh { mesh } => {
+        PropShapeKind::Mesh { shapes, index } => {
+            let mesh = &shapes[*index].mesh;
             let mut min = Vec3::splat(f32::INFINITY);
             let mut max = Vec3::splat(f32::NEG_INFINITY);
             for &p in &mesh.points {
@@ -221,138 +224,73 @@ pub(crate) struct KinematicNode {
     pub(crate) key: String,
 }
 
-/// A `.phy` shape pre-parsed once per placeable model, ready to instantiate into [`PropShape`].
-struct ParsedShape {
-    node_name: String,
-    node_frame: Pose,
-    local: Pose,
-    kind: PropShapeKind,
-    own: u32,
-}
-
-/// A placeable model's `.phy`/`.mmh` parsed once and cached per `(appearance, corpse_model)`.
+/// Shared by native queries and the trigger report, cached per `(appearance, corpse_model)`.
 struct ParsedModel {
-    phy: Vec<u8>,
-    mmh: Vec<u8>,
-    has_model: bool,
-    shapes: Vec<ParsedShape>,
-    /// All shape node names from the `.phy` (including shapes skipped as Convex/Unknown), for `kinematic_nodes_of`.
-    node_names: Vec<String>,
+    shapes: Arc<[Shape]>,
+    model_sound: Option<i32>,
+    mesh_key: u64,
     groups_mask: u32,
 }
 
 impl ParsedModel {
-    fn parse(phy: Vec<u8>, mmh: Vec<u8>, is_corpse_bag: bool) -> Self {
-        let has_model = !mmh.is_empty();
-        let (mut shapes, node_names, groups_mask) = parse_phy_and_mmh(&phy, &mmh);
+    fn parse(phy: &[u8], mmh: &[u8], is_corpse_bag: bool) -> Option<Self> {
+        let (mut shapes, model) = Collision::parse_prop(phy, mmh)?;
         if is_corpse_bag {
-            // Shipped decayed bone-pile colliders (`plc_spiderbones_0`, `plc_dogbones_0`,
-            // `plc_bearbones_0`) are 3..7 mm thin flat boxes that sink beneath sloped terrain.
-            // Give them a minimum pickable vertical thickness above the floor plane.
+            // Shipped decayed bone piles have 3..7 mm thin boxes that sink beneath sloped terrain.
+            // Lift and thicken them in node space before either consumer composes the model pose.
             for shape in &mut shapes {
-                if let PropShapeKind::Box { half_extents, .. } = &mut shape.kind
-                    && half_extents[2] < 0.15
-                {
-                    half_extents[2] = 0.20;
-                    shape.local.translation[2] = shape.local.translation[2].max(0.18);
+                if shape.kind == Kind::Box && shape.dimensions[2] < 0.15 {
+                    shape.dimensions[2] = 0.20;
+                    shape.position[2] = shape.position[2].max(0.18);
                 }
             }
         }
-        Self {
-            phy,
-            mmh,
-            has_model,
-            shapes,
-            node_names,
-            groups_mask,
-        }
+        let nodes = model.as_ref().map_or(&[][..], |m| m.nodes.as_slice());
+        Some(Self {
+            groups_mask: groups_mask_of(&shapes, nodes),
+            shapes: shapes.into(),
+            model_sound: model.as_ref().map(|m| i32::from(m.sound_material())),
+            mesh_key: Collision::prop_mesh_key(phy),
+        })
     }
 
     fn instantiate_shapes(&self, placed: Pose, keys: &[String]) -> Vec<PropShape> {
-        self.shapes
-            .iter()
-            .map(|s| {
-                let follows = self
-                    .has_model
-                    .then(|| keys.iter().find(|key| key.eq_ignore_ascii_case(&s.node_name)).cloned())
-                    .flatten();
-                PropShape::new(
-                    placed,
-                    follows,
-                    s.node_frame,
-                    s.local,
-                    s.kind.clone(),
-                    s.own,
-                    Vec3::ZERO,
-                )
-            })
-            .collect()
-    }
-}
-
-/// Parses `.phy` and optional `.mmh` once via `paragon_formats::collision::shapes_of_with_model` (or `shapes_of`),
-/// returning instantiated shape descriptors, all shape node names, and the physics object's groups mask.
-fn parse_phy_and_mmh(phy: &[u8], mmh: &[u8]) -> (Vec<ParsedShape>, Vec<String>, u32) {
-    let Ok(file) = paragon_formats::gff4::File::parse(phy) else {
-        return (Vec::new(), Vec::new(), 0);
-    };
-    let model = if mmh.is_empty() {
-        None
-    } else {
-        paragon_formats::model::read(mmh).ok()
-    };
-    let raw = match &model {
-        Some(m) => shapes_of_with_model(&file, m),
-        None => shapes_of(&file),
-    };
-    let nodes = model.as_ref().map_or(&[][..], |m| m.nodes.as_slice());
-    let groups_mask = groups_mask_of(&raw, nodes);
-    let node_names: Vec<String> = raw.iter().map(|s| s.node.clone()).collect();
-    let mut box_index = 0u32;
-    let mut parsed = Vec::with_capacity(raw.len());
-    for s in raw {
-        let kind = match s.kind {
-            Kind::Box => {
-                let idx = box_index;
-                box_index += 1;
-                PropShapeKind::Box {
-                    half_extents: Vec3::from_array(s.dimensions),
-                    box_index: idx,
+        let mut box_index = 0;
+        let mut shapes = Vec::with_capacity(self.shapes.len());
+        for (index, s) in self.shapes.iter().enumerate() {
+            let kind = match s.kind {
+                Kind::Box => {
+                    let kind = PropShapeKind::Box {
+                        half_extents: Vec3::from_array(s.dimensions),
+                        box_index,
+                    };
+                    box_index += 1;
+                    kind
                 }
-            }
-            Kind::Sphere => PropShapeKind::Sphere { radius: s.radius },
-            Kind::Capsule => PropShapeKind::Capsule {
-                radius: s.radius,
-                height: s.height,
-            },
-            Kind::Mesh => {
-                if s.mesh.triangles.is_empty() {
-                    continue;
-                }
-                PropShapeKind::Mesh { mesh: Arc::new(s.mesh) }
-            }
-            Kind::Convex | Kind::Unknown => continue,
-        };
-        let mut local = pose_of(s.rotation, s.position);
-        if s.kind == Kind::Capsule {
-            const HALF_ROOT_2: f32 = std::f32::consts::FRAC_1_SQRT_2;
-            local = compose(
-                local,
-                pose_of(
-                    [-HALF_ROOT_2, 0.0, 0.0, HALF_ROOT_2],
-                    [0.0, 0.0, s.radius + s.height * 0.5],
-                ),
-            );
+                Kind::Sphere => PropShapeKind::Sphere { radius: s.radius },
+                Kind::Capsule => PropShapeKind::Capsule {
+                    radius: s.radius,
+                    height: s.height,
+                },
+                Kind::Mesh if !s.mesh.triangles.is_empty() => PropShapeKind::Mesh {
+                    shapes: self.shapes.clone(),
+                    index,
+                },
+                Kind::Mesh | Kind::Convex | Kind::Unknown => continue,
+            };
+            let follows = keys.iter().find(|key| key.eq_ignore_ascii_case(&s.node)).cloned();
+            shapes.push(PropShape::new(
+                placed,
+                follows,
+                s.frame,
+                Collision::prop_inner_pose(s),
+                kind,
+                s.mask,
+                Vec3::ZERO,
+            ));
         }
-        parsed.push(ParsedShape {
-            node_name: s.node,
-            node_frame: s.frame,
-            local,
-            kind,
-            own: s.mask,
-        });
+        shapes
     }
-    (parsed, node_names, groups_mask)
 }
 
 fn groups_mask_of(shapes: &[Shape], nodes: &[paragon_formats::model::Node]) -> u32 {
@@ -390,11 +328,12 @@ fn model_mask(nodes: &[paragon_formats::model::Node], actors: &[u32], at: usize)
 /// The kinematic nodes of a placeable's `.phy` for the collision scene's keys `keys` (lower case): each key with the
 /// node name the file gives the shapes under it, the first of the file's order; a key no shape's node gives is its own
 /// name.
-fn kinematic_nodes_of(node_names: &[String], keys: Vec<String>) -> Arc<[KinematicNode]> {
+fn kinematic_nodes_of(shapes: &[Shape], keys: Vec<String>) -> Arc<[KinematicNode]> {
     keys.into_iter()
         .map(|key| KinematicNode {
-            actor: node_names
+            actor: shapes
                 .iter()
+                .map(|s| &s.node)
                 .find(|name| name.eq_ignore_ascii_case(&key))
                 .cloned()
                 .unwrap_or_else(|| key.clone()),
@@ -417,24 +356,8 @@ impl Ground {
         on: bool,
         blocks_sight: bool,
     ) -> Option<u32> {
-        let mut c = self.0.collision.write().ok()?;
-        let prop = c.add_prop(phy, mmh, position, turn)?;
-        c.set_prop_enabled(prop, on);
-        let keys = c.prop_nodes(prop);
-        let (parsed_shapes, node_names, _) = parse_phy_and_mmh(phy, mmh);
-        let placed = pose_of(turn, position);
-        let has_model = !mmh.is_empty();
-        let shapes: Vec<PropShape> = parsed_shapes
-            .into_iter()
-            .map(|s| {
-                let follows = has_model
-                    .then(|| keys.iter().find(|key| key.eq_ignore_ascii_case(&s.node_name)).cloned())
-                    .flatten();
-                PropShape::new(placed, follows, s.node_frame, s.local, s.kind, s.own, Vec3::ZERO)
-            })
-            .collect();
-        self.register_prop(prop, owner, blocks_sight, placed, shapes, on, &node_names, keys);
-        Some(prop)
+        let parsed = ParsedModel::parse(phy, mmh, false)?;
+        self.add_placeable_parsed(owner, &parsed, position, turn, on, blocks_sight)
     }
 
     fn add_placeable_parsed(
@@ -447,27 +370,11 @@ impl Ground {
         blocks_sight: bool,
     ) -> Option<u32> {
         let mut c = self.0.collision.write().ok()?;
-        let prop = c.add_prop(&parsed.phy, &parsed.mmh, position, turn)?;
+        let prop = c.add_prop_parsed(&parsed.shapes, parsed.model_sound, parsed.mesh_key, position, turn)?;
         c.set_prop_enabled(prop, on);
         let keys = c.prop_nodes(prop);
         let placed = pose_of(turn, position);
         let shapes = parsed.instantiate_shapes(placed, &keys);
-        self.register_prop(prop, owner, blocks_sight, placed, shapes, on, &parsed.node_names, keys);
-        Some(prop)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn register_prop(
-        &self,
-        prop: u32,
-        owner: u32,
-        blocks_sight: bool,
-        placed: Pose,
-        shapes: Vec<PropShape>,
-        on: bool,
-        node_names: &[String],
-        keys: Vec<String>,
-    ) {
         let mut entry = Prop {
             owner,
             blocks_sight,
@@ -476,12 +383,13 @@ impl Ground {
             world_aabb: Aabb::EMPTY,
             written: None,
             on,
-            kinematic: (!keys.is_empty()).then(|| kinematic_nodes_of(node_names, keys)),
+            kinematic: (!keys.is_empty()).then(|| kinematic_nodes_of(&parsed.shapes, keys)),
         };
         entry.refresh_bounds();
         if let Ok(mut props) = self.0.props.lock() {
             props.insert(prop, entry);
         }
+        Some(prop)
     }
 
     /// Puts a placeable's shapes in the scene as `shapes` says (`CCPlaceable::SetCollisionBlocking` 0x0074D350 and a
@@ -609,7 +517,14 @@ impl Ground {
                     }
                     TestPropShapeKind::Sphere(radius) => PropShapeKind::Sphere { radius },
                     TestPropShapeKind::Capsule { radius, height } => PropShapeKind::Capsule { radius, height },
-                    TestPropShapeKind::Mesh(mesh) => PropShapeKind::Mesh { mesh: Arc::new(mesh) },
+                    TestPropShapeKind::Mesh(mesh) => PropShapeKind::Mesh {
+                        shapes: Arc::new([Shape {
+                            kind: Kind::Mesh,
+                            mesh,
+                            ..Default::default()
+                        }]),
+                        index: 0,
+                    },
                 };
                 PropShape::new(
                     placed,
@@ -858,7 +773,7 @@ pub(crate) fn placeable_shapes(
                 (!model_name.is_empty())
                     .then(|| super::model_shapes(&install.0, &model_name))
                     .flatten()
-                    .map(|(phy, mmh)| ParsedModel::parse(phy, mmh, corpse.is_some()))
+                    .and_then(|(phy, mmh)| ParsedModel::parse(&phy, &mmh, corpse.is_some()))
             });
         let Some(parsed) = parsed else {
             // No shapes: it never blocks (dev/COLLISION.md section 2). Not asked again unless a body bag decays.

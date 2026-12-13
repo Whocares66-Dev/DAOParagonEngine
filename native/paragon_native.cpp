@@ -1149,6 +1149,39 @@ extern "C"
                 return 0;
             const Point a{centre[0], centre[1], centre[2]};
             const physics::Capsule sphere{a, a, radius};
+            bool inside = false;
+            for (const auto &tree : c->level.entries)
+            {
+                if (tree.mesh && tree.mesh->Overlaps(sphere, tree.pose))
+                {
+                    inside = true;
+                    break;
+                }
+            }
+            if (!inside && c->solidIndex)
+            {
+                c->solidIndex->Overlap(sphere, [&](std::uint32_t at) -> bool {
+                    const auto &s = c->solids[at];
+                    if (physics::Overlaps(sphere, s.kind, s.dimensions, s.radius, s.height, s.pose))
+                    {
+                        inside = true;
+                        return false;
+                    }
+                    return true;
+                });
+            }
+            if (inside)
+            {
+                out->t = 0.0F;
+                std::memcpy(out->point, centre, sizeof(float) * 3);
+                out->normal[0] = 0.0F;
+                out->normal[1] = 0.0F;
+                out->normal[2] = 1.0F;
+                out->bits0 = 0xFFFFFFFFU;
+                out->other = -1;
+                out->starts_inside = 1;
+                return 2;
+            }
             const Point move{motion[0], motion[1], motion[2]};
             const bool moves = move[0] != 0.0F || move[1] != 0.0F || move[2] != 0.0F;
             if (moves)
@@ -1180,38 +1213,7 @@ extern "C"
                     return 1;
                 }
             }
-            bool inside = false;
-            for (const auto &tree : c->level.entries)
-            {
-                if (tree.mesh && tree.mesh->Overlaps(sphere, tree.pose))
-                {
-                    inside = true;
-                    break;
-                }
-            }
-            if (!inside && c->solidIndex)
-            {
-                c->solidIndex->Overlap(sphere, [&](std::uint32_t at) -> bool {
-                    const auto &s = c->solids[at];
-                    if (physics::Overlaps(sphere, s.kind, s.dimensions, s.radius, s.height, s.pose))
-                    {
-                        inside = true;
-                        return false;
-                    }
-                    return true;
-                });
-            }
-            if (!inside)
-                return 0;
-            out->t = 0.0F;
-            std::memcpy(out->point, centre, sizeof(float) * 3);
-            out->normal[0] = 0.0F;
-            out->normal[1] = 0.0F;
-            out->normal[2] = 1.0F;
-            out->bits0 = 0xFFFFFFFFU;
-            out->other = -1;
-            out->starts_inside = 1;
-            return 2;
+            return 0;
         });
     }
 

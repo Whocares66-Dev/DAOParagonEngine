@@ -6,13 +6,6 @@ use paragon_formats::collision as formats;
 use std::ffi::{CStr, CString};
 use std::mem::MaybeUninit;
 
-/// FNV-1a, 64 bits: a model's `.phy` as the key its cooked meshes are shared under.
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, &b| {
-        (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
-}
-
 /// Whether the scene makes an analytic solid of the kind.
 fn primitive(kind: formats::Kind) -> bool {
     matches!(
@@ -32,10 +25,9 @@ fn is_kinematic_shape(has_hierarchy: bool, shape: &formats::Shape) -> bool {
     has_hierarchy && primitive(shape.kind) && shape.object_type == 1 && !shape.node.is_empty()
 }
 
-/// Builds one FFI prop shape descriptor, computing `inner` without cloning `shape` by resetting `shape.frame` in place
-/// after `local_pose_of`.
+/// Builds one FFI prop shape descriptor without modifying the cached model.
 fn build_parsed_prop_shape(
-    shape: &mut formats::Shape,
+    shape: &formats::Shape,
     has_hierarchy: bool,
     node_names: &[u8],
     node_cursor: &mut usize,
@@ -53,8 +45,7 @@ fn build_parsed_prop_shape(
     let local = formats::local_pose_of(shape);
     // Its pose under its node: LocalPoseOf without the node's rest frame.
     let inner = if kinematic {
-        shape.frame = formats::Pose::default();
-        formats::local_pose_of(shape)
+        Collision::prop_inner_pose(shape)
     } else {
         formats::Pose::default()
     };
@@ -160,31 +151,73 @@ impl Collision {
         usize::try_from(n).unwrap_or(0)
     }
 
-    /// Adds a placeable's shapes from its model's `.phy`, at `at` turned by the quaternion `turn`
-    /// (x, y, z, w); its id, none for a model with no shapes. `mmh` is the model's hierarchy (empty for none): each
-    /// shape is taken in the frame of the model node it hangs under.
-    pub fn add_prop(&mut self, phy: &[u8], mmh: &[u8], at: [f32; 3], turn: [f32; 4]) -> Option<u32> {
-        const STACK_SHAPES: usize = 16;
+    /// FNV-1a, 64 bits: a model's `.phy` as the key its cooked meshes are shared under.
+    pub fn prop_mesh_key(bytes: &[u8]) -> u64 {
+        bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, &b| {
+            (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+        })
+    }
+
+    /// The shape's pose relative to its node, including the capsule adjustment from `local_pose_of`.
+    pub fn prop_inner_pose(shape: &formats::Shape) -> formats::Pose {
+        formats::local_pose_of(&formats::Shape {
+            kind: shape.kind,
+            rotation: shape.rotation,
+            position: shape.position,
+            radius: shape.radius,
+            height: shape.height,
+            ..Default::default()
+        })
+    }
+
+    /// Decode the model's shapes in file order, retaining the hierarchy for actor masks and sound.
+    pub fn parse_prop(
+        phy: &[u8],
+        mmh: &[u8],
+    ) -> Option<(Vec<formats::Shape>, Option<paragon_formats::model::Hierarchy>)> {
         let file = paragon_formats::gff4::File::parse(phy).ok()?;
         // Each shape in its .mmh node's frame, a capsule stood up, as the engine poses the actor (ShapesOf with the
         // model and LocalPoseOf; DAOLib dev/COLLISION.md section 2). Without the model, the file's own poses.
         let hierarchy = (!mmh.is_empty())
             .then(|| paragon_formats::model::read(mmh).ok())
             .flatten();
-        let mut shapes = match &hierarchy {
+        let shapes = match &hierarchy {
             Some(model) => formats::shapes_of_with_model(&file, model),
             None => formats::shapes_of(&file),
         };
+        Some((shapes, hierarchy))
+    }
+
+    /// Adds a placeable's shapes from its model's `.phy`, at `at` turned by the quaternion `turn`
+    /// (x, y, z, w); its id, none for a model with no shapes. `mmh` is the model's hierarchy (empty for none): each
+    /// shape is taken in the frame of the model node it hangs under.
+    pub fn add_prop(&mut self, phy: &[u8], mmh: &[u8], at: [f32; 3], turn: [f32; 4]) -> Option<u32> {
+        let (shapes, hierarchy) = Self::parse_prop(phy, mmh)?;
+        let sound = hierarchy.as_ref().map(|h| i32::from(h.sound_material()));
+        self.add_prop_parsed(&shapes, sound, Self::prop_mesh_key(phy), at, turn)
+    }
+
+    /// Insert decoded shapes in file order. A model hierarchy supplies its sound material (even zero)
+    /// and enables kinematic nodes. Use [`Self::prop_mesh_key`] for unchanged meshes or zero to skip sharing.
+    pub fn add_prop_parsed(
+        &mut self,
+        shapes: &[formats::Shape],
+        model_sound: Option<i32>,
+        cache_key: u64,
+        at: [f32; 3],
+        turn: [f32; 4],
+    ) -> Option<u32> {
+        const STACK_SHAPES: usize = 16;
         if shapes.is_empty() {
             return None;
         }
-        let sound_material = hierarchy.as_ref().map_or(0, |h| i32::from(h.sound_material()));
-        let has_hierarchy = hierarchy.is_some();
+        let sound_material = model_sound.unwrap_or_default();
+        let has_hierarchy = model_sound.is_some();
         // A kinematic shape (cobj MMHNodeCollisionObjType 1 under a model node) follows its node; the native layer
         // lower-cases the name. Pack NUL-terminated names into one flat buffer so static props allocate nothing.
         let mut node_names = Vec::new();
         if has_hierarchy {
-            for shape in &shapes {
+            for shape in shapes {
                 if is_kinematic_shape(true, shape) {
                     let name = shape.node.split('\0').next().unwrap_or_default();
                     node_names.extend_from_slice(name.as_bytes());
@@ -193,10 +226,9 @@ impl Collision {
             }
         }
         let mut node_cursor = 0usize;
-        let cache_key = fnv1a64(phy);
         let n = if shapes.len() <= STACK_SHAPES {
             let mut parsed = [MaybeUninit::<sys::DlParsedPropShape>::uninit(); STACK_SHAPES];
-            for (slot, shape) in parsed.iter_mut().zip(&mut shapes) {
+            for (slot, shape) in parsed.iter_mut().zip(shapes) {
                 slot.write(build_parsed_prop_shape(
                     shape,
                     has_hierarchy,
@@ -220,7 +252,7 @@ impl Collision {
             }
         } else {
             let mut parsed = Vec::with_capacity(shapes.len());
-            for shape in &mut shapes {
+            for shape in shapes {
                 parsed.push(build_parsed_prop_shape(
                     shape,
                     has_hierarchy,

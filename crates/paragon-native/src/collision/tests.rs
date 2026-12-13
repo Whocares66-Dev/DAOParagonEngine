@@ -275,11 +275,25 @@ fn gff_string(text: &str) -> Vec<u8> {
 /// A level (`.opf`) of one actor at the origin with one box, 1 m each way, of StaticGeometry: its userProperties
 /// name actor record 0, which is the given one, or there is no record at all.
 fn level(record: Option<[i32; 4]>) -> Collision {
-    let xml = r#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103">
-            <NxSceneDesc><NxActorDesc hasBody="false" userProperties="0">
-            <globalPose>1 0 0 0 1 0 0 0 1 0 0 0</globalPose>
+    box_level(record, &[0])
+}
+
+fn box_level(record: Option<[i32; 4]>, centres: &[i32]) -> Collision {
+    let actors: String = centres
+        .iter()
+        .map(|x| {
+            format!(
+                r#"<NxActorDesc hasBody="false" userProperties="0">
+            <globalPose>1 0 0 0 1 0 0 0 1 {x} 0 0</globalPose>
             <NxBoxShapeDesc dimensions="1 1 1"><NxShapeDesc><NxGroupsMask bits0="32"/></NxShapeDesc></NxBoxShapeDesc>
-            </NxActorDesc></NxSceneDesc></NxuPhysicsCollection></NXUSTREAM2>"#;
+            </NxActorDesc>"#
+            )
+        })
+        .collect();
+    let xml = format!(
+        r#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103">
+            <NxSceneDesc>{actors}</NxSceneDesc></NxuPhysicsCollection></NXUSTREAM2>"#
+    );
     let mut bytes = vec![0; 4];
     bytes.extend_from_slice(&(xml.len() as u32).to_le_bytes());
     bytes.extend_from_slice(xml.as_bytes());
@@ -293,4 +307,18 @@ fn level(record: Option<[i32; 4]>) -> Collision {
     let mut scene = Collision::new();
     assert!(scene.add_level(&bytes).expect("a level") > 0);
     scene
+}
+
+#[test]
+fn static_sweep_initial_overlap_beats_later_hit() {
+    let sweep = |scene: &Collision| scene.sweep_static([0.0; 3], 0.1, [4.0, 0.0, 0.0]).unwrap();
+    let later = sweep(&box_level(None, &[3]));
+    assert!(!later.starts_inside);
+    assert!((later.t - 0.475).abs() < 1e-4);
+    for centres in [&[0][..], &[0, 3], &[3, 0]] {
+        let hit = sweep(&box_level(None, centres));
+        assert!(hit.starts_inside, "boxes at {centres:?}, hit at {}", hit.t);
+        assert_eq!(hit.t, 0.0);
+        assert_eq!(hit.normal, [0.0, 0.0, 1.0]);
+    }
 }

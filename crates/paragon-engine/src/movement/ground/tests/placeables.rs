@@ -603,3 +603,26 @@ fn subsequent_decayed_body_bags_of_same_appearance_register_picking_shapes() {
         assert_eq!(hit, Some(id), "cursor must pick decayed bag {id}");
     }
 }
+
+#[test]
+fn rotated_trigger_twin_bounds_include_expanded_corners() {
+    let g = Ground::empty();
+    let turn = Quat::from_rotation_z(std::f32::consts::FRAC_PI_4).to_array();
+    let centre = [0.0, 0.0, 0.8];
+    let prop = g
+        .add_placeable(OWNER, &phy_of_actors(&[[0.0; 3]]), &[], centre, turn, true, false)
+        .unwrap();
+    let feet = [1.25, 0.0, 0.0];
+    let contacts = || {
+        assert!(own_overlaps(&g, feet, |_| true).is_empty());
+        twin_overlaps(&g, feet, |_| true)
+    };
+    let added = contacts();
+    g.set_prop_pose(prop, centre, Quat::IDENTITY.to_array());
+    assert!(contacts().is_empty());
+    g.set_prop_pose(prop, centre, turn);
+    assert_eq!(
+        [added, contacts()],
+        [HashSet::from([(OWNER, 0)]), HashSet::from([(OWNER, 0)])]
+    );
+}

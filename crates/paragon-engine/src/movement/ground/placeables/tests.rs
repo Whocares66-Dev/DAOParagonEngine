@@ -74,3 +74,27 @@ fn kinematic_bindings_follow_late_props_renamed_nodes_and_replaced_scenes() {
     world.run_system_cached(kinematic_shapes).unwrap();
     assert_eq!(offset(&replacement), Vec3::X);
 }
+
+#[test]
+fn corpse_box_correction_reaches_native_cursor_raycast() {
+    use super::super::tests::{PHY_BOX, phy_with_box_dimensions};
+    const PHY_MASK_ITEMS: u32 = 6065;
+    let phy = phy_with_box_dimensions(&[(PHY_BOX, [0.0; 3], true)], PHY_MASK_ITEMS, [0.5, 0.5, 0.005]);
+    for corpse in [false, true] {
+        let ground = Ground::empty();
+        let parsed = ParsedModel::parse(&phy, &[], corpse).unwrap();
+        ground
+            .add_placeable_parsed(7, &parsed, [0.0; 3], Quat::IDENTITY.to_array(), true, false)
+            .unwrap();
+        let pick = |z| {
+            ground
+                .cursor_hits([-2.0, 0.0, z], Vec3::X.to_array())
+                .first()
+                .and_then(|hit| hit.1)
+        };
+        assert_eq!(pick(0.0), Some(7));
+        assert_eq!(pick(0.2), corpse.then_some(7));
+        assert_eq!(pick(0.35), corpse.then_some(7));
+        assert_eq!(pick(0.4), None);
+    }
+}

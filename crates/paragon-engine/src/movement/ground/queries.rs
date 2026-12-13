@@ -2,7 +2,6 @@
 
 use super::Ground;
 use super::walking::WALK_MASK;
-use crate::vector::ToCore;
 use bevy::prelude::*;
 use paragon_assets::Hit;
 use paragon_core::input::pick::SELECTION;
@@ -60,9 +59,9 @@ impl Ground {
         at_end: &mut Vec<PlaceableContact>,
         swept: &mut Vec<PlaceableContact>,
     ) {
-        use super::placeables::{Aabb, PropShapeKind};
-        use paragon_core::game::traps::{PLACEABLE_MASK, PlaceableShape, TRIGGER_MARGIN};
-        use paragon_core::physics::physics_actor::{shape_groups_mask, trigger_twin_half_extents};
+        use super::placeables::{Aabb, PropShapeKind, twin_half_extents};
+        use paragon_core::game::traps::{PLACEABLE_MASK, PlaceableShape};
+        use paragon_core::physics::physics_actor::shape_groups_mask;
         use paragon_formats::collision::{
             Kind, creature_capsule, overlaps_mesh, overlaps_shape, sweep_mesh, sweep_shape,
         };
@@ -107,7 +106,7 @@ impl Ground {
         };
 
         for prop in props.values().filter(|p| p.on) {
-            if !prop.world_aabb.grown(TRIGGER_MARGIN).intersects(query_aabb) {
+            if !prop.world_aabb.intersects(query_aabb) {
                 continue;
             }
             let check_own = own_wanted(prop.owner);
@@ -115,16 +114,14 @@ impl Ground {
             if !check_own && !check_twin {
                 continue;
             }
-            if !check_twin && !prop.world_aabb.intersects(query_aabb) {
-                continue;
-            }
             for (shape_index, s) in (0u32..).zip(&prop.shapes) {
-                if shape_groups_mask(s.own, prop.written) & PLACEABLE_MASK == 0 {
+                if shape_groups_mask(s.own, prop.written) & PLACEABLE_MASK == 0 || !s.world_aabb.intersects(query_aabb)
+                {
                     continue;
                 }
                 let pose = s.world_pose;
                 let velocity = s.velocity.to_array();
-                if check_own && s.world_aabb.intersects(query_aabb) {
+                if check_own {
                     let overlaps_end = match &s.kind {
                         PropShapeKind::Box { half_extents, .. } => {
                             overlaps_shape(end_capsule, Kind::Box, half_extents.to_array(), 0.0, 0.0, pose)
@@ -135,7 +132,7 @@ impl Ground {
                         PropShapeKind::Capsule { radius, height } => {
                             overlaps_shape(end_capsule, Kind::Capsule, [0.0; 3], *radius, *height, pose)
                         }
-                        PropShapeKind::Mesh { mesh } => overlaps_mesh(end_capsule, mesh, pose),
+                        PropShapeKind::Mesh { shapes, index } => overlaps_mesh(end_capsule, &shapes[*index].mesh, pose),
                     };
                     if overlaps_end {
                         at_end.push(PlaceableContact {
@@ -162,7 +159,9 @@ impl Ground {
                                 sweep_shape(start_capsule, motion, Kind::Capsule, [0.0; 3], *radius, *height, pose)
                                     .is_some()
                             }
-                            PropShapeKind::Mesh { mesh } => sweep_mesh(start_capsule, motion, mesh, pose).is_some(),
+                            PropShapeKind::Mesh { shapes, index } => {
+                                sweep_mesh(start_capsule, motion, &shapes[*index].mesh, pose).is_some()
+                            }
                         };
                         if swept_hit {
                             swept.push(PlaceableContact {
@@ -178,9 +177,8 @@ impl Ground {
                         half_extents,
                         box_index,
                     } = s.kind
-                    && s.world_aabb.grown(TRIGGER_MARGIN).intersects(query_aabb)
                 {
-                    let grown = trigger_twin_half_extents(half_extents.core(), TRIGGER_MARGIN).to_array();
+                    let grown = twin_half_extents(half_extents).to_array();
                     if overlaps_shape(end_capsule, Kind::Box, grown, 0.0, 0.0, pose) {
                         at_end.push(PlaceableContact {
                             owner: prop.owner,
