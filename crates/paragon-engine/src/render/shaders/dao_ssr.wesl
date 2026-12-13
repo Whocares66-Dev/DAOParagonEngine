@@ -214,8 +214,13 @@ fn water_refraction_and_shore(
         vec2<f32>(-WATER_REFRACTION_MAX_UV),
         vec2<f32>(WATER_REFRACTION_MAX_UV),
     );
-    let refr_uv = clamp(base_uv + uv_offset, vec2<f32>(0.0), vec2<f32>(1.0));
-    let refr_px = clamp(refr_uv * dims_f, vec2<f32>(0.0), dims_f - vec2<f32>(1.0));
+    // A bilinear tap on the viewport boundary would include the adjoining bar.
+    let inset = vec2<f32>(0.5);
+    let refr_px = view.viewport.xy + clamp(
+        frag_pos.xy - view.viewport.xy + uv_offset * view.viewport.zw,
+        inset, view.viewport.zw - inset,
+    );
+    let refr_uv = refr_px / dims_f;
     let refr_raw = prepass_utils::prepass_depth(vec4<f32>(refr_px, 0.0, 0.0), 0u);
 
     var sample_uv = refr_uv;

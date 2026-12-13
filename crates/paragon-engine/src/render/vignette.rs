@@ -30,6 +30,7 @@ use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::tonemapping::tonemapping;
 use bevy::mesh::VertexBufferLayout;
 use bevy::prelude::*;
+use bevy::render::camera::ExtractedCamera;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::binding_types::{sampler, texture_2d};
@@ -195,7 +196,7 @@ fn prepare_pipelines(
 }
 
 fn vignette(
-    view: ViewQuery<&ViewTarget, With<GameFrameEffects>>,
+    view: ViewQuery<(&ViewTarget, &ExtractedCamera), With<GameFrameEffects>>,
     pipeline: Res<VignettePipeline>,
     cache: Res<PipelineCache>,
     images: Res<RenderAssets<GpuImage>>,
@@ -203,7 +204,7 @@ fn vignette(
     mut bind_group: Local<CachedBindGroup<TextureViewId, 1>>,
     mut ctx: RenderContext,
 ) {
-    let target = view.into_inner();
+    let (target, camera) = view.into_inner();
     let (Some(render), Some(image)) = (
         pipeline
             .ids
@@ -240,10 +241,95 @@ fn vignette(
         occlusion_query_set: None,
         multiview_mask: None,
     });
+    if let Some(viewport) = camera.viewport.as_ref() {
+        pass.set_camera_viewport(viewport);
+    }
     pass.set_render_pipeline(render);
     pass.set_bind_group(0, group, &[]);
     pass.set_vertex_buffer(0, pipeline.vertices.slice(..));
     pass.set_index_buffer(pipeline.indices.slice(..), IndexFormat::Uint16);
     // The two quads, two triangles each.
     pass.draw_indexed(0..INDEX_COUNT as u32, 0, 0..1);
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires a graphics adapter for offscreen readback"]
+fn vignette_quads_use_camera_viewport() {
+    use bevy::camera::{RenderTarget, Viewport};
+    use bevy::render::{
+        RenderPlugin,
+        extract_component::ExtractComponentPlugin,
+        gpu_readback::{Readback, ReadbackComplete},
+        pipelined_rendering::PipelinedRenderingPlugin,
+        render_resource::TextureUsages,
+        view::{Msaa, Tonemapping},
+    };
+    use bevy::window::ExitCondition;
+
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin {
+                primary_window: None,
+                exit_condition: ExitCondition::DontExit,
+                ..default()
+            })
+            .set(RenderPlugin {
+                synchronous_pipeline_compilation: true,
+                ..default()
+            })
+            .disable::<bevy::winit::WinitPlugin>()
+            .disable::<PipelinedRenderingPlugin>()
+            .disable::<bevy::audio::AudioPlugin>()
+            .disable::<bevy::gilrs::GilrsPlugin>(),
+    )
+    .add_plugins(ExtractComponentPlugin::<GameFrameEffects>::default());
+    register(&mut app);
+    app.finish();
+    app.cleanup();
+    let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+    let white = images.add(Image::default());
+    let mut target = Image::new_target_texture(2560, 1080, TextureFormat::Rgba8UnormSrgb, None);
+    target.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+    let target = images.add(target);
+    app.insert_resource(VignetteTexture(white));
+    app.world_mut().spawn((
+        Camera3d::default(),
+        GameFrameEffects,
+        Msaa::Off,
+        Tonemapping::None,
+        bevy::render::view::DebandDither::Disabled,
+        Camera {
+            viewport: Some(Viewport {
+                physical_position: UVec2::new(320, 0),
+                physical_size: UVec2::new(1920, 1080),
+                ..default()
+            }),
+            clear_color: ClearColorConfig::Custom(Color::BLACK),
+            ..default()
+        },
+        RenderTarget::Image(target.clone().into()),
+    ));
+    for _ in 0..10 {
+        app.update();
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.world_mut()
+        .spawn(Readback::texture(target))
+        .observe(move |event: On<ReadbackComplete>| {
+            let row = &event.data[540 * 2560 * 4..541 * 2560 * 4];
+            let edges = (1..2560)
+                .filter(|&x| (row[4 * x] > 128) != (row[4 * (x - 1)] > 128))
+                .collect::<Vec<_>>();
+            tx.send(edges).unwrap();
+        });
+    for _ in 0..60 {
+        app.update();
+        if let Ok(edges) = rx.try_recv() {
+            assert_eq!(edges, [320, 800, 1760, 2240]);
+            return;
+        }
+    }
+    panic!("no vignette readback");
 }

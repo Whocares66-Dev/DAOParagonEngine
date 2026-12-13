@@ -14,6 +14,8 @@ struct SunShaftsUniform {
     // z: proj_c22 = clip_from_view[2].z
     // w: proj_c32 = clip_from_view[3].z
     lens_proj: vec4<f32>,
+    // xy: camera origin, zw: camera size in target UV.
+    viewport: vec4<f32>,
     // x: sun_uv.x, y: sun_uv.y, z: aspect_ratio (width / height), w: sky_depth_threshold
     sun_screen: vec4<f32>,
     // xyz: unit vector toward sun in +Z-forward view space, w: per-step exponential decay
@@ -39,16 +41,16 @@ const SHAFTS_BILATERAL_SHARPNESS: f32 = 1.25;
 // Effective angular radius of the solar disc (in UV height units) for soft crepuscular penumbrae.
 const SHAFTS_SUN_DISC_RADIUS: f32 = 0.022;
 
-fn raw_depth_at(px: vec2<i32>) -> f32 {
-    let size = vec2<i32>(textureDimensions(depth_tex));
-    let p = clamp(px, vec2<i32>(0), size - vec2<i32>(1));
-    return textureLoad(depth_tex, p, 0);
+// March and blur in camera UV. Convert only texture taps to the full target.
+fn sample_target_uv(uv: vec2<f32>, texel: vec2<f32>) -> vec2<f32> {
+    let inset = min(0.5 * texel, 0.5 * u.viewport.zw);
+    return u.viewport.xy + clamp(uv * u.viewport.zw, inset, u.viewport.zw - inset);
 }
 
 fn raw_depth_uv(uv: vec2<f32>) -> f32 {
     let size = vec2<f32>(textureDimensions(depth_tex));
-    let px = vec2<i32>(floor(uv * size));
-    return raw_depth_at(px);
+    let target_uv = sample_target_uv(uv, vec2<f32>(1.0) / size);
+    return textureLoad(depth_tex, vec2<i32>(target_uv * size), 0);
 }
 
 fn linear_depth_from_raw(raw: f32) -> f32 {
@@ -64,7 +66,7 @@ fn linear_depth_uv(uv: vec2<f32>) -> f32 {
 
 @fragment
 fn sun_shafts_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let uv = in.uv;
+    let uv = (in.uv - u.viewport.xy) / u.viewport.zw;
     let sun_uv = u.sun_screen.xy;
     let aspect = u.sun_screen.z;
     let sky_threshold = u.sun_screen.w;
@@ -75,7 +77,7 @@ fn sun_shafts_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let delta = sun_uv - uv;
     let sun_dist = length(vec2<f32>(delta.x * aspect, delta.y));
     let outer_fade = 1.0 - smoothstep(0.95, 1.85, sun_dist);
-    if (outer_fade <= 1e-4 || steps <= 0) {
+    if (any(uv < vec2<f32>(0.0)) || any(uv >= vec2<f32>(1.0)) || outer_fade <= 1e-4 || steps <= 0) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
     let radial = outer_fade / (1.0 + sun_dist * sun_dist * 2.2);
@@ -106,7 +108,7 @@ fn sun_shafts_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let frac = step_f * inv_steps;
         let angle = (f32(i) * 0.61803399 + jitter_t) * 6.2831853;
         let disc_spread = sin(angle) * (SHAFTS_SUN_DISC_RADIUS * frac);
-        let sample_uv = clamp(uv + step_vec * step_f + perp_uv * disc_spread, vec2<f32>(0.0), vec2<f32>(1.0));
+        let sample_uv = uv + step_vec * step_f + perp_uv * disc_spread;
         let raw = raw_depth_uv(sample_uv);
         let sky = select(0.0, 1.0, raw <= sky_threshold);
         accum += sky * weight;
@@ -120,8 +122,11 @@ fn sun_shafts_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn sun_shafts_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let uv = in.uv;
-    let half_texel = u.texel_steps.xy;
+    let uv = (in.uv - u.viewport.xy) / u.viewport.zw;
+    let half_texel = u.texel_steps.xy / u.viewport.zw;
+    if (any(uv < vec2<f32>(0.0)) || any(uv >= vec2<f32>(1.0))) {
+        return vec4<f32>(0.0);
+    }
     let center_depth = linear_depth_uv(uv);
     let aspect = u.sun_screen.z;
 
@@ -140,14 +145,14 @@ fn sun_shafts_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     var weight_sum = 0.0;
     for (var dt = -2; dt <= 2; dt += 1) {
         for (var dr = -1; dr <= 1; dr += 1) {
-            let tap_uv = clamp(uv + perp_step * f32(dt) + ray_step * f32(dr), vec2<f32>(0.0), vec2<f32>(1.0));
+            let tap_uv = uv + perp_step * f32(dt) + ray_step * f32(dr);
             let tap_depth = linear_depth_uv(tap_uv);
             let depth_denom = max(min(center_depth, tap_depth), 0.25);
             let rel_diff = abs(tap_depth - center_depth) / depth_denom;
             let spatial_w = exp(-0.28 * f32(dt * dt) - 0.5 * f32(dr * dr));
             let depth_w = mix(0.35, 1.0, exp(-SHAFTS_BILATERAL_SHARPNESS * rel_diff));
             let w = spatial_w * depth_w;
-            sum += textureSampleLevel(shaft_tex, shaft_sampler, tap_uv, 0.0).r * w;
+            sum += textureSampleLevel(shaft_tex, shaft_sampler, sample_target_uv(tap_uv, u.texel_steps.xy), 0.0).r * w;
             weight_sum += w;
         }
     }

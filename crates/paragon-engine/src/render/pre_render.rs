@@ -10,6 +10,13 @@ use bevy::render::render_resource::{BindGroup, CommandEncoder, CommandEncoderDes
 use bevy::render::renderer::{PendingCommandBuffers, RenderDevice};
 use bevy::render::{GpuResourceAppExt, Render, RenderApp, RenderSystems};
 
+/// Camera origin and size in normalized coordinates of a full-target post-process texture.
+pub(super) fn viewport_uv(viewport: UVec4, target: bevy::render::render_resource::Extent3d) -> Vec4 {
+    let width = target.width.max(1) as f32;
+    let height = target.height.max(1) as f32;
+    viewport.as_vec4() / Vec4::new(width, height, width, height)
+}
+
 /// Per-frame shared command encoder for pre-render GPU compute dispatches and texture/buffer copies.
 ///
 /// Systems in `RenderSystems::Queue` and `RenderSystems::PrepareResources` record into [`Self::encoder`];

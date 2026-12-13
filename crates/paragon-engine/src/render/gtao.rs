@@ -162,6 +162,8 @@ pub(crate) fn indoor_point_view_pos(
 pub(crate) struct GtaoUniform {
     /// `(lens_x, lens_y, proj_c22, proj_c32)` extracted from `clip_from_view`.
     pub(crate) lens_proj: Vec4,
+    /// Camera origin and size in target UV.
+    pub(crate) viewport: Vec4,
     /// `(strength, radius_meters, 1.0 / width, 1.0 / height)`.
     pub(crate) params: Vec4,
     /// Unit direction pointing *toward* the outdoor sun in GTAO view space (`+X` right, `+Y` up,
@@ -199,6 +201,7 @@ pub(crate) fn gtao_uniform(
         level_fog,
         quality,
         size,
+        UVec4::new(0, 0, size.width, size.height),
     )
 }
 
@@ -210,6 +213,7 @@ pub(crate) fn gtao_uniform_with_lights(
     level_fog: SceneFogRow,
     quality: GtaoQuality,
     size: Extent3d,
+    viewport: UVec4,
 ) -> GtaoUniform {
     let m00 = clip_from_view.x_axis.x.abs().max(1e-5);
     let m11 = clip_from_view.y_axis.y.abs().max(1e-5);
@@ -222,6 +226,7 @@ pub(crate) fn gtao_uniform_with_lights(
     let inv_h = 1.0 / (scratch_size.height.max(1) as f32);
     GtaoUniform {
         lens_proj: Vec4::new(lens_x, lens_y, proj_c22, proj_c32),
+        viewport: crate::render::pre_render::viewport_uv(viewport, size),
         params: Vec4::new(quality.ao_strength, quality.ao_radius, inv_w, inv_h),
         sun_view_dir: sun_view_dir(world_from_view, to_sun_world),
         point_view_pos: indoor_point_view_pos(world_from_view, to_sun_world, practicals),
@@ -532,6 +537,7 @@ fn prepare_gtao_resources(
         level_fog,
         quality,
         size,
+        view.viewport,
     ));
     scratch.uniform.write_buffer(&device, &queue);
 }

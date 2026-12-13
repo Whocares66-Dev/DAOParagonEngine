@@ -720,3 +720,158 @@ fn dao_terrain_samples_all_atlas_layers_with_explicit_gradients() {
         "terrain normal atlas gradient must pass (gx, gy), not (gx, gx)"
     );
 }
+
+// Let Naga evaluate the actual projection and sampling expressions with constant fixture inputs.
+// This keeps the viewport regressions runnable on builders without a graphics adapter.
+fn shader_section<'a>(shader: &'a str, start: &str, end: &str) -> &'a str {
+    let from = shader.find(start).unwrap();
+    shader[from..].split_once(end).unwrap().0
+}
+
+fn check_coordinates(source: &str) {
+    let wgsl = source.replace("let ", "const ");
+    naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
+}
+
+fn pillarboxed_view() -> (
+    bevy::render::render_resource::Extent3d,
+    bevy::math::UVec4,
+    bevy::math::Mat4,
+) {
+    use bevy::camera::CameraProjection;
+    use bevy::prelude::*;
+    let size = bevy::render::render_resource::Extent3d {
+        width: 2560,
+        height: 1080,
+        ..default()
+    };
+    let viewport = UVec4::new(320, 0, 1920, 1080);
+    let clip = PerspectiveProjection {
+        fov: std::f32::consts::FRAC_PI_2,
+        aspect_ratio: 16.0 / 9.0,
+        ..default()
+    }
+    .get_clip_from_view();
+    (size, viewport, clip)
+}
+
+fn wgsl_vec4(v: bevy::math::Vec4) -> String {
+    format!("vec4f({:?}, {:?}, {:?}, {:?})", v.x, v.y, v.z, v.w)
+}
+
+#[test]
+fn gtao_reconstructs_viewport_local_positions() {
+    use super::gtao::{gtao_quality, gtao_uniform_with_lights};
+    use bevy::prelude::*;
+    let (size, viewport, clip) = pillarboxed_view();
+    let u = gtao_uniform_with_lights(
+        clip,
+        Mat4::IDENTITY,
+        None,
+        &[],
+        default(),
+        gtao_quality(super::enhancements::AoMode::Medium).unwrap(),
+        size,
+        viewport,
+    );
+    let shader = include_str!("shaders/dao_gtao.wesl");
+    let reconstruct =
+        shader_section(shader, "let target_uv = (vec2<f32>(px)", "\n}").replace("return ", "let point = ");
+    let contact = shader_section(shader, "let sample_uv =", "if (sample_uv");
+    let lookup =
+        shader_section(shader, "let scene_z = linear_depth_uv(", "let depth_diff").replace("linear_depth_uv(", "(");
+    check_coordinates(
+        &format!(
+            "
+        const viewport = {};
+        const lens_proj = {};
+        const lens_x = lens_proj.x;
+        const lens_y = lens_proj.y;
+        const depth_size = vec2i(2560,1080);
+        const px = vec2i(1760,540);
+        const depth = 1.0f;
+        {reconstruct}
+        const_assert abs(point.x - (480.5 / 1920.0) * lens_x) < 0.00001;
+        const sample_pos = vec3f(0.25 * lens_x, 0, 1);
+        {contact}
+        {lookup}
+        const_assert abs(scene_z.x * 2560.0 - 1760.0) < 0.001;
+    ",
+            wgsl_vec4(u.viewport),
+            wgsl_vec4(u.lens_proj)
+        )
+        .replace("u.", ""),
+    );
+}
+
+#[test]
+fn sun_shafts_project_into_pillarboxed_viewport() {
+    use super::sun_shafts::sun_shafts_uniform;
+    use bevy::prelude::*;
+    let (size, viewport, clip) = pillarboxed_view();
+    let to_sun = Vec3::new(0.5 / clip.x_axis.x, 0.0, -1.0);
+    let u = sun_shafts_uniform(
+        GlobalTransform::IDENTITY,
+        clip,
+        None,
+        Some((crate::coords::to_game(-to_sun), Vec3::ONE)),
+        super::enhancements::SunShaftsMode::Subtle,
+        size,
+        viewport,
+    )
+    .unwrap();
+    let shader = include_str!("shaders/dao_sun_shafts.wesl");
+    let march = shader_section(shader, "let uv =", "let aspect");
+    let delta = shader_section(shader, "let delta =", "let sun_dist");
+    let composite = shader.split_once("fn sun_shafts_composite").unwrap().1;
+    let uv = shader_section(composite, "let uv =", "let half_texel");
+    let ray = shader_section(composite, "let view_dir =", "let cos_theta").replace("normalize(", "(");
+    let inputs = format!(
+        "
+        const target_uv = vec2f(1760.0/2560.0,0.5);
+        const viewport = {};
+        const lens_proj = {};
+        const sun_screen = {};
+    ",
+        wgsl_vec4(u.viewport),
+        wgsl_vec4(u.lens_proj),
+        wgsl_vec4(u.sun_screen)
+    );
+    for check in [
+        format!("{march} {delta} const_assert abs(delta.x) < 0.00001;"),
+        format!("{uv} {ray} const_assert abs(view_dir.x - {:?}) < 0.00001;", to_sun.x),
+    ] {
+        check_coordinates(
+            &format!("{inputs} {check}")
+                .replace("in.uv", "target_uv")
+                .replace("u.", ""),
+        );
+    }
+    assert!((u.sun_screen.z - 16.0 / 9.0).abs() < 1e-5);
+}
+
+#[test]
+fn water_refraction_stays_inside_viewport() {
+    let shader = include_str!("shaders/dao_ssr.wesl");
+    // Cleared prepass depth leaves sample_uv at refr_uv, even for an outward ripple.
+    let ripple = shader_section(shader, "let uv_offset = clamp(", "let refr_raw =");
+    for (edge, direction) in [(320.5, -1.0), (2239.5, 1.0)] {
+        check_coordinates(
+            &format!(
+                "
+            const WATER_REFRACTION_MAX_UV = 0.018f;
+            const viewport = vec4f(320, 0, 1920, 1080);
+            const dims_f = vec2f(2560,1080);
+            const frag_pos = vec4f({edge:?}, 540, 0, 1);
+            const ripple_vs = vec2f({direction:?},0);
+            const depth_scale = 1.0f;
+            const dist_scale = 1.0f;
+            {ripple}
+            const_assert abs(refr_uv.x * dims_f.x - {edge:?}) < 0.001;
+            const_assert abs(refr_px.x - {edge:?}) < 0.001;
+        "
+            )
+            .replace("view.viewport", "viewport"),
+        );
+    }
+}

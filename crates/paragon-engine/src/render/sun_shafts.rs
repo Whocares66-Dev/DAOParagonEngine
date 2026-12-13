@@ -52,6 +52,8 @@ const OFFSCREEN_FADE_END: f32 = 1.15;
 pub(crate) struct SunShaftsUniform {
     /// `(lens_x, lens_y, proj_c22, proj_c32)` extracted from `clip_from_view`.
     pub(crate) lens_proj: Vec4,
+    /// Camera origin and size in target UV.
+    pub(crate) viewport: Vec4,
     /// `(sun_uv.x, sun_uv.y, aspect_ratio, sky_depth_threshold)`.
     pub(crate) sun_screen: Vec4,
     /// `(sun_view_dir.x, sun_view_dir.y, sun_view_dir.z, decay)` in `+Z`-forward view space.
@@ -123,6 +125,7 @@ pub(crate) fn sun_shafts_uniform(
     sun: Option<(Vec3, Vec3)>,
     mode: SunShaftsMode,
     size: Extent3d,
+    viewport: UVec4,
 ) -> Option<SunShaftsUniform> {
     let (intensity, decay, max_march_uv, steps) = mode.params()?;
     let (sun_dir_game, sun_color_linear) = sun?;
@@ -174,11 +177,12 @@ pub(crate) fn sun_shafts_uniform(
     let proj_c32 = clip_from_view.w_axis.z;
 
     let march = march_extent(size);
-    let aspect = (size.width.max(1) as f32) / (size.height.max(1) as f32);
+    let aspect = (viewport.z.max(1) as f32) / (viewport.w.max(1) as f32);
     let scaled_color = tint * (intensity * visibility);
 
     Some(SunShaftsUniform {
         lens_proj: Vec4::new(lens_x, lens_y, proj_c22, proj_c32),
+        viewport: crate::render::pre_render::viewport_uv(viewport, size),
         sun_screen: Vec4::new(sun_uv.x, sun_uv.y, aspect, sky_depth_threshold(clip_from_view)),
         sun_view_decay: sun_view_dir.extend(decay),
         color_reach: scaled_color.extend(max_march_uv),
@@ -430,6 +434,7 @@ fn prepare_sun_shafts_resources(
         sun,
         mode,
         size,
+        view.viewport,
     ) else {
         return;
     };
@@ -593,6 +598,8 @@ mod tests {
         (proj, clip)
     }
 
+    const VIEWPORT_720P: UVec4 = UVec4::new(0, 0, 1280, 720);
+
     fn size_720p() -> Extent3d {
         Extent3d {
             width: 1280,
@@ -616,6 +623,7 @@ mod tests {
             Some((center_dir_game, sun_color)),
             SunShaftsMode::Subtle,
             size_720p(),
+            VIEWPORT_720P,
         )
         .expect("center sun active");
         assert!((u.sun_screen.x - 0.5).abs() < 1e-5, "u={}", u.sun_screen.x);
@@ -634,6 +642,7 @@ mod tests {
             Some((corner_dir_game, sun_color)),
             SunShaftsMode::Dramatic,
             size_720p(),
+            VIEWPORT_720P,
         )
         .expect("top-right corner sun active");
         assert!((corner.sun_screen.x - 1.0).abs() < 1e-4, "u={}", corner.sun_screen.x);
@@ -665,6 +674,7 @@ mod tests {
                 Some((behind_game, sun_color)),
                 SunShaftsMode::Subtle,
                 size_720p(),
+                VIEWPORT_720P,
             )
             .is_none()
         );
@@ -678,6 +688,7 @@ mod tests {
                 Some((Vec3::NEG_Z, sun_color)),
                 SunShaftsMode::Subtle,
                 size_720p(),
+                VIEWPORT_720P,
             )
             .is_none()
         );
@@ -691,6 +702,7 @@ mod tests {
             Some((Vec3::NEG_Z, sun_color)),
             SunShaftsMode::Subtle,
             size_720p(),
+            VIEWPORT_720P,
         )
         .expect("looking up at overhead sun should activate");
         assert!((overhead.sun_screen.x - 0.5).abs() < 1e-5);
@@ -716,6 +728,7 @@ mod tests {
                 Some((dir_game, sun_color)),
                 SunShaftsMode::Subtle,
                 size_720p(),
+                VIEWPORT_720P,
             )
         };
 
@@ -737,7 +750,18 @@ mod tests {
         let center_dir_game = crate::coords::to_game(Vec3::Z);
 
         // Indoor / room area: AreaLook::sun is None.
-        assert!(sun_shafts_uniform(cam, clip_from_view, None, None, SunShaftsMode::Subtle, size_720p(),).is_none());
+        assert!(
+            sun_shafts_uniform(
+                cam,
+                clip_from_view,
+                None,
+                None,
+                SunShaftsMode::Subtle,
+                size_720p(),
+                VIEWPORT_720P,
+            )
+            .is_none()
+        );
 
         // Mode Off.
         assert!(
@@ -748,6 +772,7 @@ mod tests {
                 Some((center_dir_game, Vec3::ONE)),
                 SunShaftsMode::Off,
                 size_720p(),
+                VIEWPORT_720P,
             )
             .is_none()
         );
@@ -761,6 +786,7 @@ mod tests {
                 Some((center_dir_game, Vec3::ZERO)),
                 SunShaftsMode::Dramatic,
                 size_720p(),
+                VIEWPORT_720P,
             )
             .is_none()
         );
@@ -814,6 +840,7 @@ mod tests {
             Some((center_dir_game, Vec3::new(0.9, 0.75, 0.5))),
             SunShaftsMode::Subtle,
             hd,
+            UVec4::new(0, 0, hd.width, hd.height),
         )
         .expect("subtle 1080p uniform");
         assert!((subtle_hd.texel_steps.x - 1.0 / 1920.0).abs() < 1e-7);
@@ -832,6 +859,7 @@ mod tests {
             Some((center_dir_game, Vec3::new(0.9, 0.75, 0.5))),
             SunShaftsMode::Subtle,
             odd_hi,
+            UVec4::new(0, 0, odd_hi.width, odd_hi.height),
         )
         .expect("subtle uniform");
         let dramatic = sun_shafts_uniform(
@@ -841,6 +869,7 @@ mod tests {
             Some((center_dir_game, Vec3::new(0.9, 0.75, 0.5))),
             SunShaftsMode::Dramatic,
             odd_hi,
+            UVec4::new(0, 0, odd_hi.width, odd_hi.height),
         )
         .expect("dramatic uniform");
 

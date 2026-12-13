@@ -20,6 +20,8 @@ struct GtaoUniform {
     // z: proj_c22 = clip_from_view[2].z
     // w: proj_c32 = clip_from_view[3].z
     lens_proj: vec4<f32>,
+    // xy: camera origin, zw: camera size in target UV.
+    viewport: vec4<f32>,
     // x: strength exponent
     // y: world-space search radius in meters
     // z: 1.0 / ao_scratch_width
@@ -77,8 +79,12 @@ const BOUNCE_COS_MIN: f32 = 0.08;
 
 fn raw_depth_at(px: vec2<i32>) -> f32 {
     let size = vec2<i32>(textureDimensions(depth_tex));
-    let p = clamp(px, vec2<i32>(0), size - vec2<i32>(1));
-    return textureLoad(depth_tex, p, 0);
+    let origin = vec2<i32>(round(u.viewport.xy * vec2<f32>(size)));
+    let extent = vec2<i32>(round(u.viewport.zw * vec2<f32>(size)));
+    if (any(px < origin) || any(px >= origin + extent)) {
+        return 0.0;
+    }
+    return textureLoad(depth_tex, px, 0);
 }
 
 fn linear_depth_from_raw(raw: f32) -> f32 {
@@ -109,15 +115,15 @@ fn depth_px_for_ao(ao_px: vec2<i32>, ao_size: vec2<i32>, depth_size: vec2<i32>) 
 
 // View-space point at exact depth pixel center: x right, y up, z into the screen, in meters.
 fn view_point_px(px: vec2<i32>, depth_size: vec2<i32>) -> vec3<f32> {
-    let p = clamp(px, vec2<i32>(0), depth_size - vec2<i32>(1));
-    let depth = linear_depth_from_raw(textureLoad(depth_tex, p, 0));
-    let uv = (vec2<f32>(p) + vec2<f32>(0.5)) / vec2<f32>(depth_size);
+    let depth = linear_depth_px(px);
+    let target_uv = (vec2<f32>(px) + vec2<f32>(0.5)) / vec2<f32>(depth_size);
+    let uv = (target_uv - u.viewport.xy) / u.viewport.zw;
     return vec3<f32>((uv.x - 0.5) * u.lens_proj.x, (0.5 - uv.y) * u.lens_proj.y, 1.0) * depth;
 }
 
 // View-space point: x right, y up, z into the screen, in meters.
 fn view_point(uv: vec2<f32>) -> vec3<f32> {
-    let depth = linear_depth_uv(uv);
+    let depth = linear_depth_uv(u.viewport.xy + uv * u.viewport.zw);
     return vec3<f32>((uv.x - 0.5) * u.lens_proj.x, (0.5 - uv.y) * u.lens_proj.y, 1.0) * depth;
 }
 
@@ -173,7 +179,9 @@ fn bounce_sample(
     }
     let dist_w = 1.0 - dist / bounce_radius;
     let prox = dist_w * dist_w;
-    let raw = max(textureSampleLevel(scene_tex, ao_sampler, sample_uv, 0.0).rgb, vec3<f32>(0.0));
+    let half_texel = vec2<f32>(0.5) / vec2<f32>(textureDimensions(scene_tex));
+    let target_uv = u.viewport.xy + clamp(sample_uv * u.viewport.zw, half_texel, u.viewport.zw - half_texel);
+    let raw = max(textureSampleLevel(scene_tex, ao_sampler, target_uv, 0.0).rgb, vec3<f32>(0.0));
     let peak = max(raw.r, max(raw.g, raw.b));
     let clamped = raw * (BOUNCE_RADIANCE_CAP / max(peak, BOUNCE_RADIANCE_CAP));
     return clamped * (cos_receiver * prox);
@@ -238,7 +246,7 @@ fn contact_shadow(here: vec3<f32>, normal: vec3<f32>, jitter: f32) -> f32 {
         if (sample_uv.x <= 0.0 || sample_uv.x >= 1.0 || sample_uv.y <= 0.0 || sample_uv.y >= 1.0) {
             break;
         }
-        let scene_z = linear_depth_uv(sample_uv);
+        let scene_z = linear_depth_uv(u.viewport.xy + sample_uv * u.viewport.zw);
         let depth_diff = sample_pos.z - scene_z;
         if (depth_diff > depth_bias && depth_diff < max_thickness) {
             let near_soft = smoothstep(depth_bias, bias_soft_end, depth_diff);
@@ -260,8 +268,9 @@ fn gtao_trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let ao_size = max(vec2<i32>(round(vec2<f32>(1.0) / max(u.params.zw, vec2<f32>(1e-6)))), vec2<i32>(1));
     let ao_px = vec2<i32>(in.position.xy);
     let depth_px = depth_px_for_ao(ao_px, ao_size, depth_size);
-    let uv = (vec2<f32>(depth_px) + vec2<f32>(0.5)) / vec2<f32>(depth_size);
-    let depth_texel = vec2<f32>(1.0) / vec2<f32>(depth_size);
+    let target_uv = (vec2<f32>(depth_px) + vec2<f32>(0.5)) / vec2<f32>(depth_size);
+    let uv = (target_uv - u.viewport.xy) / u.viewport.zw;
+    let depth_texel = vec2<f32>(1.0) / (vec2<f32>(depth_size) * u.viewport.zw);
     let here = view_point_px(depth_px, depth_size);
     if (here.z >= GTAO_FAR) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
