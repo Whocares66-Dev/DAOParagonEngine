@@ -46,19 +46,44 @@ pub fn spawn_mod_visual_effect(
         }
     }
     e.script.set(VFX_ROW, vfx_row);
-    if let Some(pos) = location {
-        e.engine.set(crate::game::data_arrays::Vector::at(0), pos);
-    }
     let id = e.id;
-    super::life::apply_effect_on_object(game, target, e);
+    if let Some(pos) = location {
+        // ApplyEffectAtLocation stores the position and orientation on the area's effect.
+        // The original target remains its creator, including when the target moves away.
+        let owner = game.world.item(target).map_or(target, |item| item.owner);
+        if let Some(area) = game.world.area(owner) {
+            e.script.set_vectors(vec![pos, crate::math::Vec3::ZERO]);
+            super::life::hold_effect(game, area, e);
+        }
+    } else {
+        super::life::apply_effect_on_object(game, target, e);
+    }
     id
 }
 
 /// Removes a previously spawned visual effect on `target` by `vfx_row` and optional `tag` (`ability` slot).
 pub fn remove_mod_visual_effect(game: &mut Game<'_>, target: u32, vfx_row: i32, tag: Option<i32>) {
-    super::life::remove_effects_where(game, target, |e| {
+    let matches = |e: &super::EffectData| {
         e.kind == TYPE_VISUAL_EFFECT && e.script.get(VFX_ROW) == vfx_row && tag.is_none_or(|wanted| e.ability == wanted)
-    });
+    };
+    super::life::remove_effects_where(game, target, matches);
+    // Fixed effects stay in their original area even after the creator changes areas.
+    let located = |e: &super::EffectData| e.creator == target && matches(e);
+    let areas: Vec<_> = game
+        .world
+        .area_objects()
+        .0
+        .keys()
+        .copied()
+        .filter(|&area| {
+            game.world
+                .effects(area)
+                .is_some_and(|effects| effects.valid().any(located))
+        })
+        .collect();
+    for area in areas {
+        super::life::remove_effects_where(game, area, located);
+    }
 }
 
 /// A visual effect the engine applies itself to an object, its own creator: a type-4 effect (`CGameEffect(4)`
@@ -196,4 +221,31 @@ pub(crate) fn remove_visual_effects(game: &mut Game<'_>, target: u32, row: i32, 
     super::life::remove_effects_where(game, target, |e| {
         e.kind == TYPE_VISUAL_EFFECT && e.ability == ability && e.engine.get(super::visuals::VISUAL_ROW) == row
     });
+}
+
+#[cfg(test)]
+#[test]
+fn mod_location_removal_matches_original_target_and_optional_tag_across_areas() {
+    use crate::math::Vec3;
+    use crate::world::state::object::ObjectType;
+    let mut world = World::default();
+    let hero = world.hero();
+    let area = world.add(ObjectType::Area, "first", "", world.module(), Vec3::ZERO);
+    let next = world.add(ObjectType::Area, "next", "", world.module(), Vec3::ZERO);
+    let other = world.add(ObjectType::Creature, "other", "", area, Vec3::ZERO);
+    world.put_in_area(hero, area);
+    let mut game = Game::bare(&mut world);
+    let mut spawn = |target, tag| spawn_mod_visual_effect(&mut game, target, 1018, Some(0.0), Some(Vec3::ZERO), tag);
+    let first = spawn(hero, 1);
+    let second = spawn(hero, 2);
+    let separate = spawn(other, 1);
+    let held = |world: &World, id| world.effects(area).unwrap().valid_of(id).is_some();
+    assert!(held(game.world, first) && held(game.world, second) && held(game.world, separate));
+    game.world.put_in_area(hero, next);
+    remove_mod_visual_effect(&mut game, hero, 1018, Some(1));
+    assert!(!held(game.world, first));
+    assert!(held(game.world, second) && held(game.world, separate));
+    remove_mod_visual_effect(&mut game, hero, 1018, None);
+    assert!(!held(game.world, second));
+    assert!(held(game.world, separate));
 }

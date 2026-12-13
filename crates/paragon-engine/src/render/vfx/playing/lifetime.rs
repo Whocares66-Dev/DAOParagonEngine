@@ -79,6 +79,7 @@ impl VisualEffect {
             });
         }
         self.time = 0.0;
+        self.phase_start_pending = true;
         self.weight = 0.0;
     }
 }
@@ -181,9 +182,10 @@ pub(super) fn step_effect(commands: &mut Commands, entity: Entity, effect: &mut 
     };
     let mut armed = false;
     if step > 0.0 {
-        // The events the step passes; one at the phase's start with its first step.
+        // A wrap has already fired its time-zero events, even when it left the clock exactly at zero.
+        let entering = std::mem::take(&mut state.phase_start_pending) && before == 0.0;
         for (at, name) in &clip.events {
-            if (*at > before && *at <= time) || (before == 0.0 && *at == 0.0) {
+            if (*at > before && *at <= time) || (entering && *at == 0.0) {
                 armed |= arm_bursts(&mut state.emitters, asset, name);
             }
         }
@@ -202,8 +204,8 @@ pub(super) fn step_effect(commands: &mut Commands, entity: Entity, effect: &mut 
                 }
             }
             // The clips a phase leaves behind stop outright (0x007EAC30); its own starts at the blend rate.
-            ClipEnd::Entered(_) => {
-                state.time = 0.0;
+            ClipEnd::Entered(change) => {
+                state.enter(change);
                 state.weight = blend.min(1.0);
             }
             ClipEnd::Destroyed => {

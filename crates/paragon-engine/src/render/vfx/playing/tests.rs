@@ -735,3 +735,50 @@ fn fade_out_phase_animation_0x007e99d0_falls_to_no_weight_and_leaves_the_blend()
     );
     assert_eq!(effect_of(&world, entity).life.phase(), CESSATION);
 }
+
+#[test]
+fn duration_zero_burst_fires_once_at_exact_wrap() {
+    use paragon_core::rendering::emitter::{
+        blueprint::Emitter,
+        sim::{Frame, Lcg},
+    };
+    const STEP: f32 = 1.0 / 16.0;
+    let (mut ecs, entity) = placed([None, None, Some(bursting(1.0)), None], false);
+    let emitter = Emitter {
+        kind: 1,
+        birth_rate: 3.0,
+        life: 10.0,
+        ..default()
+    };
+    effect(&mut ecs, entity).emitters[0] = EmitterSim::bare(0, &emitter);
+    let frame = Frame {
+        step: STEP,
+        real_seconds: STEP,
+        physics_seconds: STEP,
+        node: default(),
+        carrier: default(),
+        orientation: paragon_core::math::Quat::IDENTITY,
+        target: None,
+        emit: true,
+        seen: true,
+        opacity: 1.0,
+        teleported: false,
+        presimulate: 0.0,
+        eye: default(),
+        scale: 1.0,
+    };
+    let mut random = Lcg::default();
+    let mut births = || {
+        run(&mut ecs, STEP, 1);
+        let mut picture = effect(&mut ecs, entity);
+        let sim = &mut picture.emitters[0];
+        let before = sim.particles().len();
+        sim.update(&emitter, &frame, None, &mut random);
+        sim.particles().len() - before
+    };
+    assert_eq!(births(), 3, "initial phase entry");
+    for _ in 1..15 {
+        assert_eq!(births(), 0);
+    }
+    assert_eq!([births(), births()], [3, 0], "wrap and next step");
+}

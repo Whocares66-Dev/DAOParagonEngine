@@ -121,6 +121,7 @@ fn hidden_cutscene_effect_hides_emitter_meshes_and_skips_emission() {
     use crate::render::vfx::emitter::fill::QuadBudget;
     use bevy::ecs::system::RunSystemOnce;
 
+    bevy::tasks::ComputeTaskPool::get_or_init(Default::default);
     let mut world = World::new();
     world.init_resource::<QuadBudget>();
     world.init_resource::<VertexWrites>();

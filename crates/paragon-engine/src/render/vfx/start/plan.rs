@@ -37,38 +37,41 @@ pub(crate) struct PictureEvents<'w, 's> {
     resume_duration: Local<'s, HashSet<(u32, i32)>>,
 }
 
-/// Folded `Order::Show` / `Order::Stop` sequence for a single `(holder, id)` within a frame,
+/// Folded `Show`, `PlayOnce` and `Stop` sequence for a single `(holder, id)` within a frame,
 /// preserving intra-frame arrival order instead of splitting shows and stops into separate lists.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub(super) enum VisualLifecycle {
     /// Only `Stop` arrived this frame: end any existing visual for this key.
     Stop { immediate: bool },
-    /// Ended in `Show`: end any existing visual if `stop_existing` is set, then start `row` and keep it.
-    Show { row: i32, stop_existing: Option<bool> },
+    /// Ended in `Show`: end any existing visual if `stop_existing` is set, then start `picture` and keep it.
+    Show {
+        picture: Picture,
+        stop_existing: Option<bool>,
+    },
     /// Ended in `Show` followed by `Stop`: end any existing visual (with `stop_existing` if stopped before `Show`,
-    /// or `stop_after` if already playing), start `row` if no prior visual absorbed the stop, and carry `stop_after`
+    /// or `stop_after` if already playing), start `picture` if no prior visual absorbed the stop, and carry `stop_after`
     /// into the next frame to end the newly spawned visual.
     ShowThenStop {
-        row: i32,
+        picture: Picture,
         stop_existing: Option<bool>,
         stop_after: bool,
     },
 }
 
 impl VisualLifecycle {
-    fn on_show(self, row: i32) -> Self {
+    fn on_show(self, picture: Picture) -> Self {
         match self {
             Self::Stop { immediate } => Self::Show {
-                row,
+                picture,
                 stop_existing: Some(immediate),
             },
-            Self::Show { stop_existing, .. } => Self::Show { row, stop_existing },
+            Self::Show { stop_existing, .. } => Self::Show { picture, stop_existing },
             Self::ShowThenStop {
                 stop_existing,
                 stop_after,
                 ..
             } => Self::Show {
-                row,
+                picture,
                 stop_existing: Some(stop_existing.map_or(stop_after, |prev| prev || stop_after)),
             },
         }
@@ -79,17 +82,17 @@ impl VisualLifecycle {
             Self::Stop { immediate: prev } => Self::Stop {
                 immediate: prev || immediate,
             },
-            Self::Show { row, stop_existing } => Self::ShowThenStop {
-                row,
+            Self::Show { picture, stop_existing } => Self::ShowThenStop {
+                picture,
                 stop_existing,
                 stop_after: immediate,
             },
             Self::ShowThenStop {
-                row,
+                picture,
                 stop_existing,
                 stop_after,
             } => Self::ShowThenStop {
-                row,
+                picture,
                 stop_existing,
                 stop_after: stop_after || immediate,
             },
@@ -99,7 +102,7 @@ impl VisualLifecycle {
     pub(super) fn show_row(self) -> Option<i32> {
         match self {
             Self::Stop { .. } => None,
-            Self::Show { row, .. } | Self::ShowThenStop { row, .. } => Some(row),
+            Self::Show { picture, .. } | Self::ShowThenStop { picture, .. } => Some(picture.row),
         }
     }
 
@@ -124,27 +127,26 @@ impl VisualLifecycle {
 }
 
 /// What core told the effects' pictures since the last frame ([`VisualOrder`]), read by [`take_effect_orders`]:
-/// per-`(holder, id)` `Show`/`Stop` lifecycles folded in arrival order, instant effects to play once, objects made
+/// per-`(holder, id)` lifecycles folded in arrival order, objects made
 /// active or inactive and objects removed as `(object, active)` and `(object, gracefully)`, and engine placements.
 #[derive(Default)]
 pub(crate) struct EffectOrders {
     pub(super) visuals: Vec<((u32, i32), VisualLifecycle)>,
-    asked: Vec<InstantPicture>,
     actives: Vec<(u32, bool)>,
     removals: Vec<(u32, bool)>,
     engine_placed: Vec<paragon_core::game::effects::engine_adds::VfxPlace>,
 }
 
 impl EffectOrders {
-    fn push_show(&mut self, holder: u32, id: i32, row: i32) {
+    fn push_show(&mut self, holder: u32, id: i32, picture: Picture) {
         let key = (holder, id);
         if let Some((_, lifecycle)) = self.visuals.iter_mut().find(|(k, _)| *k == key) {
-            *lifecycle = lifecycle.on_show(row);
+            *lifecycle = lifecycle.on_show(picture);
         } else {
             self.visuals.push((
                 key,
                 VisualLifecycle::Show {
-                    row,
+                    picture,
                     stop_existing: None,
                 },
             ));
@@ -177,17 +179,21 @@ pub(crate) fn take_effect_orders(
     }
     for order in told.read() {
         match order {
-            &VisualOrder::Visual(Order::Show { holder, id, row }) => waiting.push_show(holder, id, row),
+            &VisualOrder::Visual(Order::Show { holder, id, row }) => waiting.push_show(holder, id, Picture::held(row)),
             &VisualOrder::Visual(Order::Stop { holder, id, immediate }) => waiting.push_stop(holder, id, immediate),
             VisualOrder::Visual(Order::PlayOnce { holder, effect }) => {
                 if let Some(&row) = effect.script.ints().first() {
-                    waiting.asked.push(InstantPicture {
-                        target: *holder,
-                        row: i64::from(row),
-                        duration_type: effect.duration_type,
-                        place: script_place(effect),
-                        look: VisualLook::of(effect),
-                    });
+                    waiting.push_show(
+                        *holder,
+                        effect.id,
+                        Picture {
+                            row,
+                            instant: Some(InstantPicture {
+                                place: script_place(effect),
+                                look: VisualLook::of(effect),
+                            }),
+                        },
+                    );
                 }
             }
             VisualOrder::Activity(a) => waiting.actives.push((a.object, a.active)),
@@ -198,22 +204,34 @@ pub(crate) fn take_effect_orders(
     roots.single().ok().map(|_| std::mem::take(&mut *waiting))
 }
 
+/// A one-shot retains the placement and look sent at apply, even if its holder has already dropped it.
+#[derive(Clone, Copy)]
+pub(super) struct Picture {
+    row: i32,
+    instant: Option<InstantPicture>,
+}
+
+impl Picture {
+    fn held(row: i32) -> Self {
+        Self { row, instant: None }
+    }
+}
+
+#[derive(Clone, Copy)]
 struct InstantPicture {
-    target: u32,
-    row: i64,
-    duration_type: i32,
     place: Option<(paragon_core::math::Vec3, f32)>,
     look: VisualLook,
 }
 
 /// A picture to start, as [`plan_effects`] found it: its object (the area, for one at a location), its effect's id on
-/// the object (none for an instant one or the engine's own placement), its row, its place where it is at a location,
+/// the object (none for the engine's own placement), its row, its place where it is at a location,
 /// what its effect gives its visual, the entity the object is drawn by, the creature's appearance (0 for every other
 /// kind), the wearer of an equipped item, and whether the item's model is a separate weapon holder rather than the
 /// wearer's body drawing.
 pub(crate) struct PictureStart {
     pub(super) object: u32,
     pub(super) id: Option<i32>,
+    pub(super) play_once: bool,
     pub(super) row: i64,
     pub(super) place: Option<(paragon_core::math::Vec3, f32)>,
     pub(super) look: VisualLook,
@@ -369,7 +387,6 @@ pub(crate) fn plan_effects(
 ) -> Option<EffectPlan> {
     let EffectOrders {
         visuals,
-        asked,
         actives,
         removals,
         engine_placed,
@@ -416,7 +433,7 @@ pub(crate) fn plan_effects(
         || area_entered;
     let place_markers = marker_pass || area_entered;
     let has_markers = place_markers && held_markers().next().is_some();
-    let needs_drawings = show_held || !removals.is_empty() || !asked.is_empty() || !engine_placed.is_empty();
+    let needs_drawings = show_held || !removals.is_empty() || !engine_placed.is_empty();
     if !needs_drawings && visuals.is_empty() && actives.is_empty() && seen.carried.is_empty() && !markers_moved {
         let released = playing.iter().any(|(_, e)| e.key.is_some_and(marker_released));
         let missing =
@@ -516,7 +533,8 @@ pub(crate) fn plan_effects(
     // active, or a weapon of it is wielded; the located effects of an area entered; a marker held.
     let mut starts = Vec::new();
     let resume_duration = &mut *seen.resume_duration;
-    let mut make_start = |object, id, row, place, look| PictureStart {
+    let mut make_start = |object, id, row, place, look, play_once| PictureStart {
+        play_once,
         object,
         id,
         row,
@@ -544,7 +562,21 @@ pub(crate) fn plan_effects(
             .and_then(|o| o.valid_of(id))
             .map_or_else(VisualLook::default, VisualLook::of)
     };
-    let mut want = |starts: &mut Vec<_>, have: &mut HashSet<(u32, i32)>, object: u32, id: i32, row: i64| {
+    let mut want = |starts: &mut Vec<_>, have: &mut HashSet<(u32, i32)>, object: u32, id: i32, picture: Picture| {
+        let row = i64::from(picture.row);
+        if let Some(instant) = picture.instant {
+            // ShouldStartEffectVisual (0x007C4A60) refuses instant visuals above model LOD 2.
+            let band = holders
+                .table
+                .entity(object)
+                .and_then(|entity| holders.creatures.get(entity).ok())
+                .and_then(|c| c.model_levels.level);
+            let level = paragon_core::rendering::model_node::lod_of_band(band) as i32;
+            if paragon_core::game::effects::near_enough_to_show(DURATION_INSTANT, level) && have.insert((object, id)) {
+                starts.push(make_start(object, Some(id), row, instant.place, instant.look, true));
+            }
+            return;
+        }
         let Some(entity) = holders.table.entity(object) else {
             return;
         };
@@ -572,7 +604,7 @@ pub(crate) fn plan_effects(
             .then(|| holders.effects(object)?.valid_of(id))
             .flatten()
             .and_then(script_place);
-        starts.push(make_start(object, Some(id), row, place, held_look(object, id)));
+        starts.push(make_start(object, Some(id), row, place, held_look(object, id), false));
     };
     let ended_key = |key: (u32, i32)| {
         ends.iter()
@@ -581,12 +613,14 @@ pub(crate) fn plan_effects(
     for &((object, id), lifecycle) in &visuals {
         match lifecycle {
             VisualLifecycle::Stop { .. } => {}
-            VisualLifecycle::Show { row, .. } => want(&mut starts, have, object, id, i64::from(row)),
+            VisualLifecycle::Show { picture, .. } => want(&mut starts, have, object, id, picture),
             // If `Show -> Stop` arrived with no prior `Stop` and an already-playing visual absorbed the stop this
             // frame, don't spawn a duplicate just to stop it next frame.
-            VisualLifecycle::ShowThenStop { row, stop_existing, .. } => {
+            VisualLifecycle::ShowThenStop {
+                picture, stop_existing, ..
+            } => {
                 if stop_existing.is_some() || !ended_key((object, id)) {
-                    want(&mut starts, have, object, id, i64::from(row));
+                    want(&mut starts, have, object, id, picture);
                 }
             }
         }
@@ -607,7 +641,7 @@ pub(crate) fn plan_effects(
             .filter(|effect| effect.duration_type != DURATION_INSTANT)
         {
             if let Some(row) = effect.shown_row() {
-                want(&mut starts, have, object, effect.id, i64::from(row));
+                want(&mut starts, have, object, effect.id, Picture::held(row));
             }
         }
     }
@@ -623,6 +657,7 @@ pub(crate) fn plan_effects(
                     i64::from(paragon_core::game::move_marker::MOVEMENT_INDICATOR),
                     Some((at, 0.0)),
                     held_look(area, id),
+                    false,
                 ));
             }
         }
@@ -640,26 +675,11 @@ pub(crate) fn plan_effects(
             carried_before.contains(&key) && !visuals.iter().any(|&(k, _)| k == key) && started(key)
         }),
     );
-    let instants = asked.into_iter().filter_map(|e| {
-        // `ShouldStartEffectVisual` (0x007C4A60, CALL 0x007A00DA): an instant effect's visual is refused for a
-        // holder whose model level of detail (`GetModelLodLevel`, as `lod_of_band` draws it) is above 2.
-        let band = holders
-            .table
-            .entity(e.target)
-            .and_then(|entity| holders.creatures.get(entity).ok())
-            .and_then(|c| c.model_levels.level);
-        let level = paragon_core::rendering::model_node::lod_of_band(band) as i32; // 0x007A00DA
-        if !paragon_core::game::effects::near_enough_to_show(e.duration_type, level) {
-            return None;
-        }
-        Some(make_start(e.target, None, e.row, e.place, e.look))
-    });
-    starts.extend(instants);
     // `VfxManager::Place` on the object gives the row alone, with neither a look nor a `ShouldStartEffectVisual` test.
     starts.extend(
         engine_placed
             .into_iter()
-            .map(|p| make_start(p.object, None, i64::from(p.row), None, VisualLook::default())),
+            .map(|p| make_start(p.object, None, i64::from(p.row), None, VisualLook::default(), true)),
     );
     Some(EffectPlan {
         area,

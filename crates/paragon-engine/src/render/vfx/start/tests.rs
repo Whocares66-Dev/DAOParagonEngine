@@ -1539,3 +1539,46 @@ fn figure_rebuild_replays_despawned_crust_vfx_while_keeping_surviving_owner_vfx(
     assert_eq!(starts, &[(c, Some(CRUST_ID))]);
     assert!(!ends.iter().any(|&(e, _)| e == surviving_entity));
 }
+
+#[path = "live_tests.rs"]
+mod live_tests;
+
+#[test]
+fn play_once_shares_its_key_with_same_frame_replay_and_stop() {
+    use paragon_core::game::effects::{DURATION_INSTANT, DURATION_TEMPORARY, visuals::Order};
+    for stop in [false, true] {
+        let (mut app, holder, drawing) = planned_frames();
+        let mut instant = make_visual_effect(PICTURE_ID, PICTURE_ROW);
+        instant.duration_type = DURATION_INSTANT;
+        tell(
+            &mut app,
+            [VisualOrder::Visual(Order::PlayOnce {
+                holder,
+                effect: Box::new(instant),
+            })],
+        );
+        if stop {
+            tell(
+                &mut app,
+                [VisualOrder::Visual(Order::Stop {
+                    holder,
+                    id: PICTURE_ID,
+                    immediate: false,
+                })],
+            );
+        } else {
+            let mut fitted = make_visual_effect(PICTURE_ID, PICTURE_ROW);
+            fitted.duration_type = DURATION_TEMPORARY;
+            *rules::rules_mut(app.world_mut()).effects_mut(holder).unwrap() = vec![fitted].into();
+            app.world_mut().spawn(crate::creature::figure::FigureOf(drawing));
+        }
+        app.update();
+        let made = spawn_picture(&mut app, holder, drawing);
+        app.update();
+        let ends = if stop { vec![(made, Ending::Stop)] } else { Vec::new() };
+        assert_eq!(
+            app.world().resource::<Planned>().0,
+            [(Vec::new(), vec![(holder, Some(PICTURE_ID))]), (ends, Vec::new())]
+        );
+    }
+}

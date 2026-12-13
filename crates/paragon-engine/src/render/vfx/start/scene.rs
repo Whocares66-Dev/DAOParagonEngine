@@ -125,6 +125,7 @@ fn apply_effect_plan(
     for PictureStart {
         object,
         id,
+        play_once,
         row,
         place,
         look: look_of,
@@ -228,9 +229,8 @@ fn apply_effect_plan(
             effect.life.resume_duration();
             effect.weight = 1.0;
         }
-        // FitDurationToVisual (0x0079FA70): a visual played once is the host's alone, played for the length the fit
-        // gives an instant effect.
-        if id.is_none() {
+        // FitDurationToVisual (0x0079FA70): a one-shot has its own timer even if it also has a keyed stop.
+        if play_once {
             effect.stop_after = fitted_duration(&effect.asset, 1, 0.0).map(|(_, seconds)| seconds);
         }
         debug!("vfx {row} started on {object} (at a location: {at_location})");

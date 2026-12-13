@@ -47,6 +47,8 @@ pub struct VisualEffect {
     /// figure (`CopyEquipmentToPaperCreature` 0x007B8CCF calls each emitter's Update(1, 2.0)).
     pub(crate) presimulate: f32,
     pub(crate) time: f32,
+    /// The first positive step of a new phase still owns its time-zero events.
+    pub(crate) phase_start_pending: bool,
     /// Its phase's clip's weight, from 0 at the blend rate (0x007E9950).
     pub(crate) weight: f32,
     /// The duration's clip fading out under the cessation's (0x007E99D0).
@@ -65,7 +67,7 @@ pub struct VisualEffect {
     /// Whether `remote_materials` has seen it attached, and removed.
     pub(crate) remote_attached: bool,
     pub(crate) remote_removed: bool,
-    /// The holder and the effect's id on it in the script world; None for an instant effect.
+    /// The holder and the effect's id on it in the script world; None for a placement without a rules effect.
     pub(crate) key: Option<(u32, i32)>,
     /// Whether it follows its owner each update (`SyncEffectToOwner` 0x0079D580: an effect on an object that is not
     /// crust-bound), and if so whether its row is `FixedOrientation`; none for one crust-bound, at a location, or a
@@ -136,6 +138,7 @@ impl VisualEffect {
             life,
             presimulate,
             time: 0.0,
+            phase_start_pending: true,
             weight: 0.0,
             leaving: None,
             bound: Vec::new(),
