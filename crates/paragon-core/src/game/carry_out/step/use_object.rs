@@ -151,28 +151,36 @@ pub(in crate::game::carry_out) fn use_object_start(world: &World, object: u32, c
 /// creature is still there is filled (0x006B9620, [`crate::game::items::loot::fill_body_bag`]); then the command's
 /// action must be one the placeable's state offers (-1 else), is kept as its +0x68C, and EVENT_TYPE_USE (14) or the
 /// trap follows ([`crate::game::carry_out::use_object`]).
-pub(super) fn use_placeable<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, target: u32) -> Answer {
-    let user = cx.object;
-    let ray = line_of_sight::attack_sight_ray(cx.game, user, target);
-    let sees = host.sees(ray, target);
-    let answer = match carry_out::use_check(cx.game.world, target, user, sees) {
+pub(super) fn use_placeable<N>(
+    game: &mut crate::game::Game<'_>,
+    user: u32,
+    target: u32,
+    host: Option<&mut dyn CommandHost<N>>,
+) -> Answer {
+    let ray = line_of_sight::attack_sight_ray(game, user, target);
+    let sees = match &host {
+        Some(body) => body.sees(ray, target),
+        None => ray.is_some_and(|r| r.is_clear(game.tables, target)),
+    };
+    let answer = match carry_out::use_check(game.world, target, user, sees) {
         Err(failure) => failure,
         Ok(false) => SUCCESSFUL,
         Ok(true) => {
-            loot::fill_body_bag(cx.game, target);
-            let action = cx
-                .game
+            loot::fill_body_bag(game, target);
+            let action = game
                 .world
                 .orders(user)
                 .and_then(|o| o.current.as_ref())
                 .filter(|c| c.kind == USE_OBJECT)
                 .and_then(|c| c.ints.first().copied())
                 .unwrap_or(0);
-            carry_out::use_object(cx.game.world, cx.game.tables, target, user, action)
+            carry_out::use_object(game.world, game.tables, target, user, action)
         }
     };
-    let tag = cx.game.world.get(target).map_or("?", |o| o.tag.as_str());
-    host.info(&format!("use {tag}: {answer}"));
+    if let Some(body) = host {
+        let tag = game.world.get(target).map_or("?", |o| o.tag.as_str());
+        body.info(&format!("use {tag}: {answer}"));
+    }
     if answer == SUCCESSFUL {
         Answer::Done
     } else {

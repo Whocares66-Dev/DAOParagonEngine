@@ -651,3 +651,79 @@ fn a_barred_retry_repeating_same_spot_on_both_sides_keeps_renew_timer_and_finish
     );
     assert_eq!(host.controller.next, 1, "FinishDirectPath sets next = 1");
 }
+
+#[test]
+fn placeable_use_object_advances_queue() {
+    use crate::scripting::commands::names::COMMAND_USE_OBJECT;
+    for (missing, status) in [(false, SUCCESSFUL), (true, INVALID_DATA)] {
+        let mut s = Stage::new();
+        let p = s.w.add(ObjectType::Placeable, "user", "", s.area, Vec3::ZERO);
+        let t = s.w.add(ObjectType::Placeable, "target", "", s.area, Vec3::X);
+        for id in [p, t] {
+            s.w.activity_mut(id).unwrap().active = true;
+            s.w.placeable_mut(id).unwrap().durability.health = 1;
+        }
+        let use_it = s
+            .cmd(p, COMMAND_USE_OBJECT, &[O(if missing { GONE } else { t }), I(0)])
+            .remove(0);
+        let wait = s.wait(p, 1.0);
+        s.add(p, &use_it, 0, 0, 0);
+        s.add(p, &wait, 0, 0, 0);
+        let mut heard = Vec::new();
+        for _ in 0..3 {
+            s.frame(BENCH_MS);
+            heard.extend(events(&mut s.w));
+        }
+        assert_eq!(
+            heard.iter().filter(|e| e.0 == t && e.1 == EVENT_TYPE_USE).count(),
+            usize::from(!missing)
+        );
+        assert_eq!(
+            heard
+                .into_iter()
+                .filter(|e| e.0 == p && e.1 == COMMAND_COMPLETE)
+                .map(|e| e.3)
+                .collect::<Vec<_>>(),
+            [vec![USE_OBJECT, status, 0]]
+        );
+        assert_eq!(s.w.under_way(p).unwrap().kind, WAIT);
+    }
+}
+
+#[test]
+fn round_trip_melee_attack_on_placeable_keeps_use_spot_approach() {
+    let (mut w, c, p, _, mut grid, now) = walking_to_placeable(|t| CommandData {
+        kind: ATTACK,
+        objects: vec![t],
+        floats: vec![0.0, 0.0, 0.0, 0.0, 0.0, 2.5],
+        ..Default::default()
+    });
+    let (queue, current, subs) = w.saved_commands(c, &|_, _| None);
+    w.load_commands(c, current.as_ref(), &queue, subs);
+    step_on(&mut w, &mut spot_body(), c, now, &mut grid);
+    assert_eq!(completes(&mut w, c), []);
+    let walk = use_walk(&w, c).expect("restored use spot approach");
+    assert_eq!(
+        (walk.target, walk.mode, walk.timeout, walk.spot.xy()),
+        (p, 1, Some(2.5), Vec2::new(2.0, 0.0))
+    );
+
+    // The same sub-action number still uses the ring for a creature after a load.
+    let (mut s, c) = alone();
+    let foe = s.creature(Vec3::new(3.0, 0.0, 0.0));
+    s.w.add_command(
+        c,
+        CommandData {
+            kind: ATTACK,
+            objects: vec![foe],
+            ..Default::default()
+        },
+    );
+    step_on(&mut s.w, &mut Bare::default(), c, 0.0, &mut grid);
+    let (queue, current, subs) = s.w.saved_commands(c, &|_, _| None);
+    s.w.load_commands(c, current.as_ref(), &queue, subs);
+    step_on(&mut s.w, &mut Bare::default(), c, 0.05, &mut grid);
+    assert!(
+        matches!(steps(&s.w, c)[..], [SubAction::AttackApproach(a), ..] if a.order.target == foe && a.order.ranged.is_none())
+    );
+}

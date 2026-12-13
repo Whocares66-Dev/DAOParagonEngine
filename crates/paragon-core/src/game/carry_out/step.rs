@@ -52,7 +52,6 @@ use crate::game::sync::Placement;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::world::World;
-use crate::world::game::Data;
 use crate::world::placement::SafeProbe;
 
 pub(super) mod approach_ranged;
@@ -283,22 +282,17 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
 /// The step of the commands of an object that is no creature, at the end of its update (`CCPlaceable::Update`
 /// 0x0074DA40, `CCItem::Update` 0x00752B40, `CCTrigger::Update` 0x00798DB0, the area of effect's 0x007E4AF0, each
 /// calling `StepCommands` 0x0073D320 last): for an active object, the queue's head started when nothing is under way,
-/// then the list run for the object's timer step. Of the steps a start adds only the wait is carried out for such an
-/// object; the starts that need a creature add nothing for it ([`crate::game::carry_out::sub_actions::started`]),
-/// so their command ends with success at the next step.
-pub fn step_object_commands(world: &mut World, tables: &dyn Data, object: u32, update_ms: f32) {
-    if !world.activity(object).is_some_and(|o| o.active) {
+/// then the list run for the object's timer step. Wait and UseObject need no creature body.
+pub fn step_object_commands(game: &mut Game<'_>, object: u32, update_ms: f32) {
+    if !game.world.activity(object).is_some_and(|o| o.active) {
         return;
     }
-    if world.orders(object).is_some_and(|o| o.current.is_none()) {
-        world.start_next(object, tables);
+    if game.world.orders(object).is_some_and(|o| o.current.is_none()) {
+        game.world.start_next(object, game.tables);
     }
-    let mut runs = ObjectRuns {
-        world: &mut *world,
-        object,
-    };
+    let mut runs = ObjectRuns { game, object };
     if let Answer::Failed(result) = run_current_command(&mut runs, object, whole_ms(update_ms)) {
-        world.complete(tables, object, result);
+        game.world.complete(game.tables, object, result);
     }
 }
 
@@ -318,20 +312,21 @@ impl<N> Runs for CreatureRuns<'_, '_, '_, N> {
     }
 }
 
-/// The runner's side for an object that is no creature: the world alone.
-struct ObjectRuns<'w> {
-    world: &'w mut World,
+/// The runner's side for an object with no creature body.
+struct ObjectRuns<'w, 'g> {
+    game: &'w mut Game<'g>,
     object: u32,
 }
 
-impl Runs for ObjectRuns<'_> {
+impl Runs for ObjectRuns<'_, '_> {
     fn world(&mut self) -> &mut World {
-        self.world
+        self.game.world
     }
 
     fn run(&mut self, entry: &mut Entry) -> Answer {
         match entry.action {
-            SubAction::Wait { ms } => wait::wait_answer(self.world, self.object, entry, ms),
+            SubAction::Wait { ms } => wait::wait_answer(self.game.world, self.object, entry, ms),
+            SubAction::UseObject { target } => use_object::use_placeable::<()>(self.game, self.object, target, None),
             _ => Answer::GoingOn,
         }
     }
@@ -450,6 +445,7 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
     }
     let dead = cx.game.world.creature_dead(cx.object);
     let spent_ms = entry.spent_ms;
+    attack::resolve_melee(cx.game.world, &mut entry.action);
     match &mut entry.action {
         SubAction::DrawOrSheathe { begun, on } => {
             sheathing::draw_or_sheathe(cx, host, begun, *on, spent_ms, &mut entry.length_ms)
@@ -464,7 +460,7 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
         SubAction::MoveToLocation(step) => move_to_location::run(cx, host, step),
         SubAction::ApproachRanged(step) => approach_ranged::run(cx, host, step),
         SubAction::ApproachMelee(step) => use_object::approach(cx, host, step),
-        SubAction::UseObject { target } => use_object::use_placeable(cx, host, *target),
+        SubAction::UseObject { target } => use_object::use_placeable(cx.game, cx.object, *target, Some(host)),
         SubAction::MoveToMultiLocations(walk) => move_to_points::run(cx, host, walk),
         SubAction::Turn(turning) => turn::run(cx, host, turning),
         SubAction::Talk { target, waited } => talk::run(cx, host, *target, waited),

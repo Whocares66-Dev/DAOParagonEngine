@@ -34,16 +34,24 @@ pub(super) fn attack_start(cx: &mut StepCx<'_, '_>, command: &CommandData) {
         return;
     };
     let timeout = approach::approach_timeout(command);
-    let mut steps = attack_steps(order, timeout, cx.now);
-    if order.ranged.is_none()
-        && let Some(walk) = use_object::melee_approach_at_object(cx.game.world, target, timeout, ATTACK_APPROACH_DRAWS)
-    {
-        steps[0] = walk;
-    }
+    let steps = attack_steps(order, timeout, cx.now);
     if let Some(o) = cx.game.world.orders_mut(object) {
         for step in steps {
             o.sub_actions.push(step);
         }
+    }
+}
+
+/// Both melee walks save as sub-action 4. Choose the handler on first execution, when the
+/// target is available even for a restored queue. Keep the entry's saved timing and flags.
+pub(super) fn resolve_melee(world: &crate::world::World, action: &mut SubAction) {
+    if let SubAction::AttackApproach(step) = action
+        && !step.approach.begun
+        && step.order.ranged.is_none()
+        && let Some(walk) =
+            use_object::melee_approach_at_object(world, step.order.target, step.approach.timeout, ATTACK_APPROACH_DRAWS)
+    {
+        *action = walk.action;
     }
 }
 

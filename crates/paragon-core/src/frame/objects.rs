@@ -54,7 +54,7 @@ pub fn object_update(f: &mut Game<'_>, frame: &Frame, id: u32, done: &mut Dispat
     }
     end_finished_command(f, id, done);
     let update_ms = f.world.update_ms(id, frame.frame_ms);
-    crate::game::carry_out::step_object_commands(f.world, f.tables, id, update_ms);
+    crate::game::carry_out::step_object_commands(f, id, update_ms);
 }
 
 /// What `CSAreaList::UpdateStep` (0x006FA700) does of the area step, called by `CCModule::UpdateAreaList` at the end of
