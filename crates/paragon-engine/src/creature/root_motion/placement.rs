@@ -21,7 +21,7 @@ use paragon_core::world::placement::{self, Controller, ControllerState};
 use paragon_core::world::properties::{is_dead_creature, set::CreatureProperties};
 use paragon_core::world::state::{
     activity::Activity,
-    death_effect::Deaths,
+    death_effect::PendingDeath,
     effects_holder::Effects,
     movement_controller::MovementOff,
     object::{Object, ObjectType, model_state::ModelState, place::Place},
@@ -70,7 +70,6 @@ pub(super) struct CapsuleReaders<'w, 's> {
     objects: Res<'w, Objects>,
     party: Res<'w, PartyData>,
     active_party: Res<'w, ActiveParty>,
-    deaths: Res<'w, Deaths>,
     area_grids: Res<'w, AreaGrids>,
     parts: Query<
         'w,
@@ -85,6 +84,7 @@ pub(super) struct CapsuleReaders<'w, 's> {
             Option<&'static Effects>,
             Option<&'static ScriptState>,
             Has<MovementOff>,
+            Has<PendingDeath>,
         ),
     >,
 }
@@ -133,7 +133,7 @@ pub(super) fn read_capsules(
         .entity(readers.active_party.0)
         .is_some_and(|e| readers.parts.contains(e));
     for (id, entity) in readers.objects.iter() {
-        let Ok((object, place, model, creature, properties, activity, effects, script_state, movement_off)) =
+        let Ok((object, place, model, creature, properties, activity, effects, script_state, movement_off, dying)) =
             readers.parts.get(entity)
         else {
             continue;
@@ -163,7 +163,7 @@ pub(super) fn read_capsules(
             movement_enabled: !movement_off,
             in_area: area.is_some(),
             active_party: has_party && readers.party.membership.active().contains(&id),
-            dying: readers.deaths.dying.iter().any(|d| d.creature == id),
+            dying,
         };
         let has_controller = state.has_controller(tables);
         let body = CapsuleBody {

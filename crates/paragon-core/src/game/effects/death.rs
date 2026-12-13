@@ -28,7 +28,7 @@
 //! 0x006BF710, `SEffectsHolder_OnDeath` 0x006B3620 and `SEffectsHolder_OnRevive` 0x006B3690.
 //!
 //! Where Paragon departs: the exe times a death by its sub-action's clip; here
-//! [`crate::world::state::death_effect::Deaths::dying`] keeps each dying creature with its killer and the time its
+//! [`PendingDeath`] keeps each dying creature with its killer and the time its
 //! death is due, which the host's clip sets ([`play_death`]).
 
 mod animation;
@@ -43,7 +43,7 @@ use super::{
 use crate::game::Game;
 use crate::game::data_arrays::{Flag, Int};
 use crate::world::World;
-use crate::world::state::death_effect::Dying;
+use crate::world::state::death_effect::PendingDeath;
 use crate::world::state::object::ObjectType;
 
 /// A creature's death hook ran ([`on_death`], `SEffectsHolder_OnDeath` 0x006B3620): told on its entity, for the host's
@@ -120,7 +120,7 @@ pub(crate) fn on_revive(world: &mut World, creature: u32) {
 /// A creature not dying is left alone.
 pub fn play_death(world: &mut World, creature: u32, seconds: f32) {
     let now = world.clock().now;
-    if let Some(d) = world.deaths_mut().dying.iter_mut().find(|d| d.creature == creature) {
+    if let Some(d) = world.part_mut::<PendingDeath>(creature) {
         d.due = Some(now + f64::from(seconds));
     }
 }
@@ -147,7 +147,7 @@ pub fn resumes_death_step(world: &World, creature: u32) -> bool {
 /// Rebuild the runtime deadline after a creature's effects and commands have been loaded.
 /// A command that has no step under way starts its timer when ExecuteEffect begins.
 pub fn restore_pending_death(world: &mut World, creature: u32) {
-    world.deaths_mut().dying.retain(|d| d.creature != creature);
+    world.remove_part::<PendingDeath>(creature);
     let Some(effect) = world.effects(creature).and_then(top_death_effect) else {
         return;
     };
@@ -173,7 +173,7 @@ pub fn restore_pending_death(world: &mut World, creature: u32) {
         None => None,
     };
     let killer = effect.creator;
-    world.deaths_mut().dying.push(Dying { creature, killer, due });
+    world.set_pending_death(creature, killer, due);
 }
 
 /// Cancels any pending death record for `holder` once no valid death effect remains on it
@@ -183,7 +183,7 @@ pub(super) fn cancel_pending_death_if_unheld(world: &mut World, holder: u32) {
         .effects(holder)
         .is_some_and(|effects| effects.valid().any(is_valid_death_effect));
     if !still_dying {
-        world.deaths_mut().dying.retain(|d| d.creature != holder);
+        world.remove_part::<PendingDeath>(holder);
     }
 }
 
@@ -192,7 +192,7 @@ pub(super) fn cancel_pending_death_if_unheld(world: &mut World, holder: u32) {
 /// the command again, which the creature's update queues for the death effect still on top (0x006BE6FF,
 /// `crate::game::effects::animation::update_execute_effect`).
 pub(crate) fn death_command_ended(world: &mut World, creature: u32) {
-    if let Some(d) = world.deaths_mut().dying.iter_mut().find(|d| d.creature == creature) {
+    if let Some(d) = world.part_mut::<PendingDeath>(creature) {
         d.due = None;
     }
 }
@@ -202,11 +202,8 @@ pub(crate) fn death_command_ended(world: &mut World, creature: u32) {
 /// told), whose [`play_death`] gives the step's time; [`DEATH_DELAY`] stands where the host plays none.
 pub(crate) fn death_command_started(world: &mut World, creature: u32) {
     let now = world.clock().now;
-    if let Some(d) = world
-        .deaths_mut()
-        .dying
-        .iter_mut()
-        .find(|d| d.creature == creature && d.due.is_none())
+    if let Some(d) = world.part_mut::<PendingDeath>(creature)
+        && d.due.is_none()
     {
         d.due = Some(now + DEATH_DELAY);
         world.tell_on(creature, |entity| DeathRestart { entity });
@@ -214,8 +211,8 @@ pub(crate) fn death_command_started(world: &mut World, creature: u32) {
 }
 
 /// A creature's death finished, as the exe's death sub-action does when its death animation ends: EVENT_TYPE_DEATH (4)
-/// run at once on the creature's own script, its creator the killer (the death effect's creator, as `Deaths::dying`
-/// keeps it), and its entry taken out of `Deaths::dying` ([`crate::world::state::death_effect::Deaths`]).
+/// run at once on the creature's own script with the effect's creator as killer. Remove [`PendingDeath`] first
+/// so a reentrant update cannot deliver it twice.
 /// The object's update calls this when the death is due (after [`DEATH_DELAY`], or when the animation the host gave
 /// [`play_death`] ends). Then, as sub-action 51 does after raising it
 /// (0x007AAC10, read): a creature in the party (`IsInParty`, +0x504) is deselected (`CCParty::Deselect` 0x00639DB0,
@@ -224,7 +221,7 @@ pub(crate) fn death_command_started(world: &mut World, creature: u32) {
 /// destroyed (`DestroyPhysicsController`: a [`PhysicsReleased`] told for the host to take its collision body away,
 /// which from here on stops blocking rays and the projectiles' mask).
 fn finish_death(game: &mut Game<'_>, creature: u32, killer: u32) {
-    game.world.deaths_mut().dying.retain(|d| d.creature != creature);
+    game.world.remove_part::<PendingDeath>(creature);
     game.world
         .mod_core_events_mut()
         .push_creature_died(crate::modding::CreatureDiedRecord { creature, killer });
@@ -256,14 +253,7 @@ fn mark_death_raised(world: &mut World, creature: u32) {
 /// ([`drop_dying_health`]) where time runs for it, and finished ([`finish_death`]) once its step is out and its
 /// own update runs.
 pub(super) fn advance_death(game: &mut Game<'_>, creature: u32) {
-    let Some(death) = game
-        .world
-        .deaths()
-        .dying
-        .iter()
-        .find(|d| d.creature == creature)
-        .copied()
-    else {
+    let Some(death) = game.world.pending_death(creature).copied() else {
         return;
     };
     if !game.world.update_held(creature) {
@@ -506,16 +496,12 @@ pub(super) fn apply_death_natively(world: &mut World, target: u32, killer: u32) 
     // creature_core's DEATH for a ghost deactivates it at once (SetObjectActive(self, 0, 0, 0): no animation, so slot
     // +0x140(0) directly, 0x006618B0), whose ClearAllCommands(1, 1) (0x00698CD0 -> 0x0073C930 -> ClearCurrentCommand
     // 0x0073C730, a static current command ended when its second flag is set) ends the death command before sub-action
-    // 51 (0x007AAC10) raises its own DEATH: one DEATH (with creature_core's vfx 93095 at its place), as `Deaths::dying`
-    // loses the entry on deactivation (objects.rs). A ghost in the active party is not deactivated (CCCreature
+    // 51 (0x007AAC10) raises its own DEATH: one DEATH (with creature_core's vfx 93095 at its place), as deactivation
+    // suspends the pending step. A ghost in the active party is not deactivated (CCCreature
     // 0x006B5D90 only clears +0x421), so it gets both DEATHs, the script's and the engine's. Any object: the sub-action
     // 51 raises DEATH for a placeable as for a creature (0x007AB313 on, `RunEventScript`).
-    if !world.deaths().dying.iter().any(|d| d.creature == target) {
-        world.deaths_mut().dying.push(Dying {
-            creature: target,
-            killer,
-            due: Some(now + DEATH_DELAY),
-        });
+    if world.pending_death(target).is_none() {
+        world.set_pending_death(target, killer, Some(now + DEATH_DELAY));
     }
     // The party's Deselect is not here: it runs at DEATH, after the event script (`finish_death`).
 }
@@ -551,4 +537,70 @@ pub(crate) fn drop_dying_health(game: &mut Game<'_>, creature: u32) {
         o.store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 0.0);
     }
     crate::world::creature::life::health_changed(game, creature, false, false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_interrupted_death_keeps_its_creator_until_restart_or_cancellation() {
+        let mut w = World::default();
+        let id = w.add(ObjectType::Creature, "", "", w.module(), Default::default());
+        let killer = w.hero();
+        apply_death_natively(&mut w, id, killer);
+        death_command_ended(&mut w, id);
+        w.clock_mut().now = 10.0;
+        apply_death_natively(&mut w, id, id);
+        let pending = w.pending_death(id).unwrap();
+        assert_eq!((pending.killer, pending.due), (killer, None));
+        death_command_started(&mut w, id);
+        play_death(&mut w, id, 1.25);
+        death_command_started(&mut w, id);
+        assert_eq!(w.told_on::<DeathRestart>(), [id]);
+        assert_eq!(w.pending_death(id).unwrap().due, Some(11.25));
+        cancel_pending_death_if_unheld(&mut w, id);
+        w.clock_mut().now = 12.0;
+        advance_death(&mut Game::bare(&mut w), id);
+        assert!(w.pending_death(id).is_none());
+        assert!(w.mod_core_events_mut().take_creature_died().is_empty());
+    }
+
+    #[test]
+    fn release_callback_can_reenter_and_destroy_the_holder_without_a_second_death() {
+        use bevy_ecs::prelude::{Commands, On, Query};
+        let mut w = World::default();
+        let id = w.add(ObjectType::Creature, "", "", w.module(), Default::default());
+        let killer = w.hero();
+        w.set_pending_death(id, killer, Some(0.0));
+        w.ecs_mut().add_observer(
+            move |event: On<PhysicsReleased>, pending: Query<&PendingDeath>, mut commands: Commands| {
+                assert!(pending.get(event.entity).is_err());
+                commands.queue(move |ecs: &mut bevy_ecs::world::World| {
+                    let world = World::from_ecs_mut(ecs);
+                    advance_death(&mut Game::bare(world), id);
+                    world.destroy(id).unwrap();
+                });
+            },
+        );
+        finish_death(&mut Game::bare(&mut w), id, killer);
+        w.ecs_mut().flush();
+        assert!(w.get(id).is_none());
+        assert_eq!(
+            w.mod_core_events_mut().take_creature_died(),
+            [crate::modding::CreatureDiedRecord { creature: id, killer }]
+        );
+    }
+
+    #[test]
+    fn placeable_can_hold_a_pending_death_without_creature_advancement() {
+        let mut w = World::default();
+        let id = w.add(ObjectType::Placeable, "", "", w.module(), Default::default());
+        let killer = w.hero();
+        apply_death_natively(&mut w, id, killer);
+        play_death(&mut w, id, 0.0);
+        super::super::age::age_effects(&mut Game::bare(&mut w), id);
+        assert_eq!(w.pending_death(id).unwrap().killer, killer);
+        assert!(w.mod_core_events_mut().take_creature_died().is_empty());
+    }
 }

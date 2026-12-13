@@ -227,8 +227,8 @@ pub(super) fn start_death(
         told
     };
     if !resumed
-        && let Some(mut deaths) = access.p1().deaths
-        && let Some(death) = deaths.dying.iter_mut().find(|death| death.creature == object)
+        && let Some(holder) = holder
+        && let Ok(mut death) = access.p1().deaths.get_mut(holder)
         && death.due.is_some()
     {
         death.due = Some(clock.now + f64::from(told));
@@ -524,7 +524,7 @@ fn deathblow_merge_counts_off_chain_row() {
     app.update();
     let w = rules(app.world());
     assert_eq!(w.playing(victim), Some(351));
-    let due = w.deaths().dying[0].due.unwrap();
+    let due = w.pending_death(victim).unwrap().due.unwrap();
     let events = [2.30, 6.14, 6.30].map(|elapsed| tick(&mut app, now + elapsed));
     assert!(
         (due - now - 6.133).abs() < 0.001,

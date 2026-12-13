@@ -483,13 +483,7 @@ pub fn executing_effect_subactions(world: &World, object: u32) -> Option<Vec<cra
     if shown.duration_type == DURATION_DEATH {
         if shown.engine.get(DEATH_RAISED_MARK) == 1 {
             step.data.set(STEP_DEATH_RAISED, 1);
-        } else if let Some(due) = world
-            .deaths()
-            .dying
-            .iter()
-            .find(|d| d.creature == object)
-            .and_then(|d| d.due)
-        {
+        } else if let Some(due) = world.pending_death(object).and_then(|d| d.due) {
             let remaining_ms = ((due - world.clock().now).max(0.0) * 1000.0).round() as i32;
             step.length_ms = step.elapsed_ms.saturating_add(remaining_ms);
         }

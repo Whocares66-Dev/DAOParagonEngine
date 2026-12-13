@@ -23,6 +23,12 @@ use crate::world::state::script_variables::ScriptState;
 use crate::world::state::standing::Standing;
 use bevy_ecs::entity::Entity;
 
+optional_parts! {
+    RuntimeParts {
+        pending_death: crate::world::state::death_effect::PendingDeath,
+    }
+}
+
 type RequiredParts = (
     Kind,
     Object,
@@ -185,6 +191,7 @@ impl World {
             let animation_scene = AnimationSceneParts::take(&mut entity);
             let declared = entity.take::<crate::world::state::script_variables::DeclaredVars>();
             let combat_body = entity.take::<crate::game::combat::combat_state::PendingCombatBody>();
+            let runtime = RuntimeParts::take(&mut entity);
             if let Some((
                 kind,
                 object,
@@ -225,6 +232,7 @@ impl World {
                 if let Some(combat_body) = combat_body {
                     spawned.insert(combat_body);
                 }
+                runtime.put(&mut spawned);
             }
         }
         self.0.resource_mut::<Objects>().ids = made.0.resource::<Objects>().ids;

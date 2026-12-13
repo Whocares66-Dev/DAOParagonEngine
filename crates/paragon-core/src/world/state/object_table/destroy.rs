@@ -76,7 +76,7 @@ impl World {
             crate::ai::ai_level::clear_ai_level(self, id);
         }
         // Any pending death timer for this object dies with it.
-        self.deaths_mut().dying.retain(|d| d.creature != id);
+        self.remove_part::<super::super::death_effect::PendingDeath>(id);
         // An object's destructor ends all its effects with the script events off (the effects holder's 0x007A16F0,
         // called from the object destructors at 0x0069A297 and 0x0068AADF: each valid effect through EndEffect
         // 0x007A0A90): no REMOVE_EFFECT is raised, but a native type's remove handler runs. The area of effect an

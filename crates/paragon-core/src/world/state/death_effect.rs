@@ -1,78 +1,210 @@
-//! A death effect's unfinished death, and what the world keeps of the deaths: the dying and the corpses' decay
-//! ([`Deaths`]). To go to `game/effects/`.
+//! Unfinished deaths live on their effect holders. Corpse decay remains world-wide.
 
+use super::object_table::ObjectId;
 use crate::world::World;
+use bevy_ecs::entity_disabling::Disabled;
+use bevy_ecs::prelude::{Component, FromWorld, Mut, QueryState, Resource};
+use bevy_ecs::query::Allow;
 
-/// A creature a death effect took, whose death is not finished yet.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Dying {
-    pub creature: u32,
-    /// The death effect's creator, the killer EVENT_TYPE_DEATH carries.
+/// A death effect awaiting ExecuteEffect's sub-action 51. Placeables can hold one too.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[component(storage = "SparseSet")]
+pub struct PendingDeath {
+    /// The effect's creator, passed through verbatim to DEATH even if its object is gone.
     pub killer: u32,
-    /// When the death is finished (the world's time): the end of its ExecuteEffect's step (sub-action 51, 0x007AAC10,
-    /// whose first tick sets the timer and whose later ticks raise DEATH once it is out). None while that command is
-    /// gone, ended before DEATH by a clear of static commands (`ClearCurrentCommand` 0x0073C730) or a deactivation: no
-    /// DEATH comes until the creature's update queues the command again (0x006BE6FF) and its first tick starts the step
-    /// afresh.
+    /// World time when the step ends. An interrupted command keeps its killer and waits for a restart.
     pub due: Option<f64>,
+    /// Preserve application order for script traces across archetype changes and world replacement.
+    order: u64,
 }
 
-/// What the world keeps of the deaths: the creatures a death effect took whose death is not finished, and the corpses'
-/// decay. One resource of the Bevy world under [`World`], which the rules reach through [`World::deaths`] and [`World::deaths_mut`], a host through
-/// `Res<Deaths>`; a new world has the default ([`World::install`]), a world moved in or a module unloaded brings its
-/// own.
-#[derive(Clone, Debug, Default, bevy_ecs::resource::Resource)]
+#[derive(Clone, Debug, Default, Resource)]
 pub struct Deaths {
-    /// Creatures a death effect took, for the host to play their death (effects.rs). `expire_effects` finishes each
-    /// `effects::death::DEATH_DELAY` after it was taken; a host playing the death animation moves the time with
-    /// `play_death`.
-    pub dying: Vec<Dying>,
+    next_order: u64,
+    #[cfg(test)]
+    pub(crate) dying: fixtures::Snapshot,
     /// The corpses' decay globals and the corpses waiting to fade (decay.rs).
     pub decay: crate::game::combat::decay::Decays,
 }
 
+#[derive(Resource)]
+struct DeathTrace(QueryState<(&'static ObjectId, &'static PendingDeath), Allow<Disabled>>);
+
+impl FromWorld for DeathTrace {
+    fn from_world(ecs: &mut bevy_ecs::world::World) -> Self {
+        Self(ecs.query_filtered())
+    }
+}
+
 impl World {
-    /// What the world keeps of the deaths ([`Deaths`]).
     pub fn deaths(&self) -> &Deaths {
-        self.ecs().resource::<Deaths>()
+        let deaths = self.ecs().resource::<Deaths>();
+        #[cfg(test)]
+        deaths.dying.read_from(self);
+        deaths
     }
 
-    /// [`World::deaths`], to change it.
+    #[cfg(not(test))]
     pub fn deaths_mut(&mut self) -> &mut Deaths {
         self.ecs_mut().resource_mut::<Deaths>().into_inner()
+    }
+
+    pub fn pending_death(&self, holder: u32) -> Option<&PendingDeath> {
+        self.part(holder)
+    }
+
+    pub fn set_pending_death(&mut self, holder: u32, killer: u32, due: Option<f64>) {
+        let Some(entity) = self.entity_of(holder) else { return };
+        let deaths = self.ecs_mut().resource_mut::<Deaths>().into_inner();
+        let order = deaths.next_order;
+        deaths.next_order += 1;
+        self.ecs_mut()
+            .entity_mut(entity)
+            .insert(PendingDeath { killer, due, order });
+    }
+
+    /// Trace-only snapshot in application order. A cancellation and a completion both disappear.
+    pub fn snapshot_pending_deaths(&mut self, out: &mut Vec<(u64, u32)>) {
+        out.clear();
+        let ecs = self.ecs_mut();
+        ecs.init_resource::<DeathTrace>();
+        ecs.resource_scope(|ecs, mut trace: Mut<DeathTrace>| {
+            out.extend(trace.0.iter(ecs).map(|(id, death)| (death.order, id.0)));
+        });
+        out.sort_unstable();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::state::object::ObjectType;
 
-    /// Fixture: the creature dying in each world.
-    const MADE: u32 = 101;
-    const NEXT: u32 = 202;
+    #[test]
+    fn pending_deaths_follow_holders_and_application_order_across_both_replacements() {
+        let mut made = World::default();
+        let hero = made.hero();
+        let prop = made.add(ObjectType::Placeable, "p", "", made.module(), Default::default());
+        made.set_pending_death(prop, hero, Some(1.25));
+        made.set_pending_death(hero, prop, None);
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs);
+        let host = ecs.spawn_empty().id();
+        let world = made.move_into(&mut ecs);
+        let mut snapshot = Vec::new();
+        world.snapshot_pending_deaths(&mut snapshot);
+        assert_eq!(snapshot, [(0, prop), (1, hero)]);
+        assert_eq!(world.pending_death(prop).unwrap().due, Some(1.25));
+        assert_eq!(world.pending_death(hero).unwrap().due, None);
 
-    /// A death begun for `creature`, its killer none and its step not yet started.
-    fn dying(creature: u32) -> Dying {
-        Dying {
-            creature,
-            killer: crate::scripting::value::OBJECT_INVALID,
-            due: None,
+        let mut next = World::default();
+        next.set_pending_death(next.hero(), 99, Some(4.5));
+        world.unload_module(next);
+        world.snapshot_pending_deaths(&mut snapshot);
+        assert_eq!(snapshot, [(0, hero)]);
+        let pending = world.pending_death(hero).unwrap();
+        assert_eq!((pending.killer, pending.due), (99, Some(4.5)));
+        assert!(world.ecs().get_entity(host).is_ok());
+    }
+
+    #[test]
+    fn rekey_keeps_the_pending_step_but_reusing_a_destroyed_id_does_not() {
+        let mut w = World::default();
+        let id = w.add(ObjectType::Creature, "", "", w.module(), Default::default());
+        w.set_pending_death(id, w.hero(), Some(2.0));
+        let new = id + 100;
+        w.rekey(id, new);
+        assert!(w.pending_death(id).is_none());
+        let pending = w.pending_death(new).unwrap();
+        assert_eq!((pending.killer, pending.due), (w.hero(), Some(2.0)));
+        w.destroy(new).unwrap();
+        assert_eq!(
+            w.add_as(Some(new), ObjectType::Creature, "", "", w.module(), Default::default()),
+            new
+        );
+        assert!(w.pending_death(new).is_none());
+        assert!(w.mod_core_events_mut().take_creature_died().is_empty());
+    }
+}
+
+// Legacy controller, activity, and effect fixtures use collection syntax. Reads are
+// snapshots only, and fixture writes go straight to the same components as gameplay.
+#[cfg(test)]
+pub(crate) use fixtures::Dying;
+
+#[cfg(test)]
+mod fixtures {
+    use super::*;
+    use std::ops::{Deref, DerefMut};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Debug, Clone, Copy)]
+    pub(crate) struct Dying {
+        pub creature: u32,
+        pub killer: u32,
+        pub due: Option<f64>,
+    }
+
+    #[derive(Default, Debug, Clone)]
+    pub(crate) struct Snapshot(Arc<Mutex<Vec<Dying>>>);
+
+    impl Snapshot {
+        pub(super) fn read_from(&self, world: &World) {
+            let mut entries = self.0.lock().unwrap();
+            entries.clear();
+            let ecs = world.ecs();
+            let Some(mut query) = ecs.try_query_filtered::<(&ObjectId, &PendingDeath), Allow<Disabled>>() else {
+                return;
+            };
+            entries.extend(query.iter(ecs).map(|(id, death)| Dying {
+                creature: id.0,
+                killer: death.killer,
+                due: death.due,
+            }));
+            entries.sort_unstable_by_key(|d| world.pending_death(d.creature).unwrap().order);
+        }
+
+        pub(crate) fn iter(&self) -> impl Iterator<Item = Dying> {
+            self.0.lock().unwrap().clone().into_iter()
+        }
+
+        pub(crate) fn is_empty(&self) -> bool {
+            self.0.lock().unwrap().is_empty()
         }
     }
 
-    /// When a world made beside is moved into a Bevy world (a host's start, a test's), the deaths it kept shall be the
-    /// rules' world's; when a module is unloaded for the next, the next module's shall stand in their place.
-    #[test]
-    fn the_deaths_come_with_the_world_moved_in_and_the_next_module() {
-        let mut made = World::default();
-        made.deaths_mut().dying.push(dying(MADE));
-        let mut ecs = bevy_ecs::world::World::new();
-        World::install(&mut ecs);
-        let world = made.move_into(&mut ecs);
-        assert_eq!(world.deaths().dying, [dying(MADE)]);
-        let mut next = World::default();
-        next.deaths_mut().dying.push(dying(NEXT));
-        world.unload_module(next);
-        assert_eq!(world.deaths().dying, [dying(NEXT)]);
+    pub(crate) struct FixtureDeaths<'a> {
+        pub dying: Holders<'a>,
+    }
+
+    pub(crate) struct Holders<'a>(&'a mut World);
+
+    impl Holders<'_> {
+        pub fn push(&mut self, d: Dying) {
+            self.0.set_pending_death(d.creature, d.killer, d.due);
+        }
+
+        pub fn clear(&mut self) {
+            self.0.remove_from_all::<PendingDeath>();
+        }
+    }
+
+    impl Deref for FixtureDeaths<'_> {
+        type Target = Deaths;
+        fn deref(&self) -> &Deaths {
+            self.dying.0.deaths()
+        }
+    }
+
+    impl DerefMut for FixtureDeaths<'_> {
+        fn deref_mut(&mut self) -> &mut Deaths {
+            self.dying.0.ecs_mut().resource_mut::<Deaths>().into_inner()
+        }
+    }
+
+    impl World {
+        pub(crate) fn deaths_mut(&mut self) -> FixtureDeaths<'_> {
+            FixtureDeaths { dying: Holders(self) }
+        }
     }
 }

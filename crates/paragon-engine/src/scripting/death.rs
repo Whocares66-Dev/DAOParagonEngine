@@ -1,5 +1,5 @@
 //! A creature's death played, as ExecuteEffect's sub-action 51 (0x007AAC10) plays its death effect. The death
-//! effect (paragon-core's effects.rs) puts it in `Deaths::dying`; here what it was doing is dropped and the effect's
+//! effect (paragon-core's effects.rs) gives it `PendingDeath`; here what it was doing is dropped and the effect's
 //! animation (+0x34, `paragon_core::game::effects::death::death_shown`: anim_base's Die 250 for an ordinary death, a
 //! deathblow's React) is played, then the loop it goes on to (the row's TransitionTo: Die's is Dead, 3) held; the death
 //! is finished (EVENT_TYPE_DEATH on its script) when the animation's step ends, by `play_death`. An unsync death plays
@@ -31,7 +31,7 @@ use crate::scripting::{Draws, performer::Performer};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::sync_align::SyncAlign;
-use paragon_core::world::state::death_effect::Deaths;
+use paragon_core::world::state::death_effect::PendingDeath;
 use paragon_core::world::state::effects_holder::Effects;
 use paragon_core::world::state::object_table::ObjectId;
 
@@ -48,7 +48,7 @@ pub(super) struct DeathRestarted;
 pub(super) struct DeathBodies<'w, 's> {
     restarted: Query<'w, 's, (Entity, &'static Draws), With<DeathRestarted>>,
     assets: RowAssets<'w>,
-    deaths: Option<ResMut<'w, Deaths>>,
+    deaths: Query<'w, 's, &'static mut PendingDeath, bevy::ecs::query::Allow<bevy::ecs::entity_disabling::Disabled>>,
     effects: Query<'w, 's, &'static mut Effects>,
     alignment: Query<'w, 's, &'static mut SyncAlign>,
     creatures: Query<

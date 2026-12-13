@@ -153,14 +153,7 @@ fn effect_start_matches_core_and_runs_once() {
             ..default()
         },
     );
-    expected
-        .deaths_mut()
-        .dying
-        .push(paragon_core::world::state::death_effect::Dying {
-            creature: object,
-            killer: object,
-            due: None,
-        });
+    expected.set_pending_death(object, object, None);
     let mut app = App::new();
     let mut made = paragon_core::world::World::default();
     let actual = made.add(
@@ -178,7 +171,7 @@ fn effect_start_matches_core_and_runs_once() {
             ..default()
         },
     );
-    made.deaths_mut().dying = expected.deaths().dying.clone();
+    made.set_pending_death(object, object, None);
     rules::rules_into(app.world_mut(), made);
     app.insert_resource(crate::scripting::world_pass::PassCreature {
         id: object,
@@ -192,7 +185,7 @@ fn effect_start_matches_core_and_runs_once() {
     for _ in 0..2 {
         app.update();
         let actual = rules::rules(app.world());
-        assert_eq!(actual.deaths().dying, expected.deaths().dying);
+        assert_eq!(actual.pending_death(object), expected.pending_death(object));
         let actual = actual.orders(object).unwrap();
         let wanted = expected.orders(object).unwrap();
         assert_eq!(

@@ -29,7 +29,7 @@ use paragon_core::world::game::Data;
 use paragon_core::world::placement::{self, ControllerState};
 use paragon_core::world::properties::{is_dead_creature, set::CreatureProperties};
 use paragon_core::world::state::activity::Activity;
-use paragon_core::world::state::death_effect::Deaths;
+use paragon_core::world::state::death_effect::PendingDeath;
 use paragon_core::world::state::effects_holder::Effects;
 use paragon_core::world::state::movement_controller::{MoveDirection, MovementOff, Moving};
 use paragon_core::world::state::object::model_state::ModelState;
@@ -56,6 +56,7 @@ type WalkParts = (
     Has<MovementOff>,
     Has<Moving>,
     Has<paragon_core::conversation::dialog_participant::Frozen>,
+    Has<PendingDeath>,
 );
 type CreatureMut = (Option<&'static mut CreatureData>, Option<&'static mut MoveDirection>);
 
@@ -78,7 +79,6 @@ pub(in crate::movement::walk) struct WalkReaders<'w, 's> {
     objects: Option<Res<'w, Objects>>,
     party: Option<Res<'w, PartyData>>,
     active_party: Option<Res<'w, ActiveParty>>,
-    deaths: Option<Res<'w, Deaths>>,
     area_grids: Option<Res<'w, AreaGrids>>,
     shown: Option<Res<'w, crate::world::level::ShownArea>>,
     scenes: Option<Res<'w, SceneCreatures>>,
@@ -231,7 +231,6 @@ pub(in crate::movement::walk) fn walk(
         .as_deref()
         .and_then(|p| objects.entity(p.0))
         .is_some_and(|e| readers.parts.contains(e));
-    let deaths = readers.deaths.as_deref();
 
     entries.clear();
     entries.extend(readers.walkers.iter().map(|(entity, naming)| {
@@ -545,7 +544,6 @@ pub(in crate::movement::walk) fn walk(
                     creatures: &writers.creatures,
                     party,
                     has_party,
-                    deaths,
                 };
                 let state = view.state(object);
                 let area = state.place.map_or(OBJECT_INVALID, |p| p.area);
@@ -674,7 +672,6 @@ struct WalkControllerView<'a, 'w, 's> {
     creatures: &'a Query<'w, 's, CreatureMut>,
     party: Option<&'a PartyData>,
     has_party: bool,
-    deaths: Option<&'a Deaths>,
 }
 
 impl<'a> WalkControllerView<'a, '_, '_> {
@@ -701,7 +698,7 @@ impl<'a> WalkControllerView<'a, '_, '_> {
             movement_enabled: part.is_none_or(|p| !p.6),
             in_area,
             active_party: self.has_party && self.party.is_some_and(|p| p.membership.active().contains(&id)),
-            dying: self.deaths.is_some_and(|d| d.dying.iter().any(|d| d.creature == id)),
+            dying: part.is_some_and(|p| p.9),
         }
     }
 }

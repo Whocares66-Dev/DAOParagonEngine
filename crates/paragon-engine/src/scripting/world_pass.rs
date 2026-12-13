@@ -27,7 +27,7 @@ use paragon_core::app::host_orders::HostOrders;
 use paragon_core::frame::{CreatureHost, FrameRun, HostPart};
 use paragon_core::scripting::events::Dispatched;
 use paragon_core::world::objects::door::door_blocks_sight;
-use paragon_core::world::state::death_effect::Deaths;
+use paragon_core::world::state::death_effect::PendingDeath;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::script_variables::ScriptState;
@@ -116,7 +116,7 @@ fn begin(world: &mut World) -> FrameRun {
 #[derive(Default)]
 pub(crate) struct FrameTrace {
     done: Dispatched,
-    dying: Vec<u32>,
+    dying: Vec<(u64, u32)>,
     finished: Vec<(u32, String)>,
 }
 
@@ -192,10 +192,7 @@ impl CreatureHost for Host<'_> {
 fn next(world: &mut World, run: &mut FrameRun, trace: &mut FrameTrace) -> Option<HostPart> {
     let tracing = world.get_resource::<ScriptTrace>().is_some_and(ScriptTrace::is_enabled);
     if tracing {
-        trace.dying.clear();
-        trace
-            .dying
-            .extend(world.resource::<Deaths>().dying.iter().map(|d| d.creature));
+        rules::rules_mut(world).snapshot_pending_deaths(&mut trace.dying);
     }
     // The area's scene and install, shared (`Arc`), held for the call.
     let install = crate::world::level::Install::of(world);
@@ -215,23 +212,18 @@ fn next(world: &mut World, run: &mut FrameRun, trace: &mut FrameTrace) -> Option
     if tracing {
         // A death the update finished is DEATH (4) delivered by the host, not through the queue: traced as the queued
         // ones are.
-        let dying = &world.resource::<Deaths>().dying;
         let objects = world.resource::<Objects>();
         trace.finished.clear();
-        trace.finished.extend(
-            trace
-                .dying
-                .iter()
-                .copied()
-                .filter(|&id| !dying.iter().any(|d| d.creature == id))
-                .map(|id| {
-                    let script = objects
-                        .entity(id)
-                        .and_then(|entity| world.get::<ScriptState>(entity))
-                        .map_or_default(|state| state.script.clone());
-                    (id, script)
-                }),
-        );
+        trace.finished.extend(trace.dying.iter().filter_map(|&(_, id)| {
+            let entity = objects.entity(id);
+            if entity.is_some_and(|e| world.get::<PendingDeath>(e).is_some()) {
+                return None;
+            }
+            let script = entity
+                .and_then(|e| world.get::<ScriptState>(e))
+                .map_or_default(|state| state.script.clone());
+            Some((id, script))
+        }));
         let mut lines = world.get_resource_mut::<ScriptTrace>();
         if let Some(lines) = lines.as_deref_mut() {
             for (id, script) in trace.finished.drain(..) {

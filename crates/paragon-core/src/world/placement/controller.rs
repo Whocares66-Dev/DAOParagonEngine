@@ -205,7 +205,7 @@ impl<'a> ControllerState<'a> {
             movement_enabled: world.movement_enabled(object),
             in_area: world.area(object).is_some(),
             active_party: membership::is_active_party_member(world, object),
-            dying: world.deaths().dying.iter().any(|d| d.creature == object),
+            dying: world.pending_death(object).is_some(),
         }
     }
 

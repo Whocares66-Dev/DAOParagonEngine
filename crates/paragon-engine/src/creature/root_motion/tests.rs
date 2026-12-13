@@ -192,7 +192,7 @@ fn a_clips_travel_left_shrinks_along_it() {
     assert_eq!(stop_clip_travel_left(true, 3.0, None), 0.0);
 }
 
-/// Regression: a dying creature (`HP == 0` while still in `Deaths::dying`, before death clip event `0x23` sets
+/// Regression: a dying creature (`HP == 0` while still with `PendingDeath`, before death clip event `0x23` sets
 /// `placement.manual = true`) still has a standing physics controller (`controller_stands() == true`), so its `.gad`
 /// root motion must sweep through the capsule controller and stop at a wall instead of falling through `step_plain`
 /// to uncollided `plain_placement`.
@@ -200,7 +200,7 @@ fn a_clips_travel_left_shrinks_along_it() {
 fn dying_creature_root_motion_collides_with_wall_until_controller_off() {
     use crate::movement::ground::Ground;
     use crate::world::level::hero::Walker;
-    use paragon_core::world::state::death_effect::{Deaths, Dying};
+    use paragon_core::world::state::death_effect::PendingDeath;
     use paragon_core::world::state::object::ObjectType;
 
     // Floor at z = 0 plus a solid wall across x in [0.5, 1.5], z in [0, 3].
@@ -229,7 +229,7 @@ fn dying_creature_root_motion_collides_with_wall_until_controller_off() {
     let area = core.add(ObjectType::Area, "a", "a", core.module(), CoreVec3::ZERO);
     let id = core.add(ObjectType::Creature, "sentinel", "", area, CoreVec3::ZERO);
     core.activity_mut(id).unwrap().active = true;
-    // Mark creature dead (HP = 0) AND actively dying (in `Deaths::dying`), so `has_controller() == false`
+    // Mark creature dead (HP = 0) AND actively dying (with `PendingDeath`), so `has_controller() == false`
     // while `controller_stands() == true`.
     core.store_property(
         id,
@@ -237,11 +237,7 @@ fn dying_creature_root_motion_collides_with_wall_until_controller_off() {
         paragon_core::world::properties::PropertyValue::Current,
         0.0,
     );
-    core.deaths_mut().dying.push(Dying {
-        creature: id,
-        killer: 0,
-        due: Some(5.0),
-    });
+    core.set_pending_death(id, 0, Some(5.0));
     // `.gad` root motion translating +1.0 m along +X over 1.0 s (right through the wall at x = 0.5).
     core.creature_mut(id).unwrap().root_motion =
         Record::start(Clip(Arc::new(MovingClip)), CoreVec3::ZERO, CoreVec3::Y, 1.0, 1.0, 1.0);
@@ -279,8 +275,7 @@ fn dying_creature_root_motion_collides_with_wall_until_controller_off() {
         pos_after_0x23.x > 0.9,
         "after event 0x23 sets manual placement, root motion places plainly at goal, got {pos_after_0x23:?}"
     );
-    // Keep Deaths imported cleanly.
-    assert_eq!(world.resource::<Deaths>().dying.len(), 1);
+    assert_eq!(world.get::<PendingDeath>(object).unwrap().due, Some(5.0));
 }
 
 /// Regression for ogre deathblow vibration: when `apply_sync` read `own.posed.root_node` from `places_to_world`
