@@ -264,24 +264,7 @@ impl Functions<'_> {
         // `CCModule::RunEventScript` (0x00658886) and `CCObject::DeliverEventScript` (0x0065880E) return nothing,
         // each dropping `CVirtualMachine::RunScript`'s EAX (0x0067BFDF, 0x005FE86F, 0x006986A0), and HANDLEEVENT
         // answers 0 (`XOR EAX,EAX` at 0x006588BF). A handed script that fails ends alone; this one goes on.
-        let event = Self::pop_event(m)?;
-        let raw = m.stack_pop_resource()?;
-        let stem = raw.split_once('.').map_or(&*raw, |(stem, _)| stem);
-        let own_script;
-        let name = if stem.is_empty() {
-            own_script = self
-                .game
-                .world
-                .script_state(m.caller)
-                .map_or_default(|o| o.script.clone());
-            &own_script
-        } else {
-            stem
-        };
-        if let Err(error) = self.hand_on(m.caller, event, name) {
-            self.game.note(format!("HandleEvent {name}: {error}"));
-        }
-        Ok(())
+        self.dispatch_handle_event(m, true, "HandleEvent")
     }
 
     pub(in crate::scripting::commands) fn delay_event(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {

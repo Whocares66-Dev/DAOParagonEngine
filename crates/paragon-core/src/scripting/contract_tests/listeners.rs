@@ -305,6 +305,9 @@ fn an_area_listener_hears_through_its_own_script_with_no_target() {
     let watcher = object_in(&mut w, a, ObjectType::Creature, "w", "w");
     w.script_state_mut(a).unwrap().script = "ar".into();
     w.set_event_enabled(a, LISTENER, false);
+    let module = w.module();
+    w.script_state_mut(module).unwrap().script = "mod".into();
+    w.set_event_enabled(module, LISTENER, false);
     let print_target = || {
         vec![
             i(0),
@@ -317,8 +320,10 @@ fn an_area_listener_hears_through_its_own_script_with_no_target() {
     let mut book = Book::default()
         .with("s", vec![Op::Retn])
         .with("ar", print_target())
+        .with("mod", print_target())
         .with("w", print_target());
     w.listen(source, a, SCRIPTS_OWN);
+    w.listen(source, module, SCRIPTS_OWN);
     w.listen(source, watcher, SCRIPTS_OWN);
     queue(&mut w, source, 0, event(SCRIPTS_OWN, OBJECT_INVALID, OBJECT_INVALID));
     let done = drain(&mut w, &mut book);
@@ -327,10 +332,34 @@ fn an_area_listener_hears_through_its_own_script_with_no_target() {
         [
             ("s", source, SCRIPTS_OWN),
             ("ar", a, LISTENER),
+            ("mod", module, LISTENER),
             ("w", watcher, LISTENER)
         ]
     );
-    assert_eq!(done.log, [format!("{OBJECT_INVALID:x}"), format!("{watcher:x}")]);
+    assert_eq!(
+        done.log,
+        [
+            format!("{OBJECT_INVALID:x}"),
+            format!("{OBJECT_INVALID:x}"),
+            format!("{watcher:x}")
+        ]
+    );
+}
+
+#[test]
+fn a_missing_listener_script_is_logged_and_the_next_listener_runs() {
+    let mut w = world();
+    let a = area(&mut w);
+    let source = object_in(&mut w, a, ObjectType::Creature, "s", "s");
+    let watcher = object_in(&mut w, a, ObjectType::Creature, "w", "w");
+    w.script_state_mut(a).unwrap().script = "missing".into();
+    w.listen(source, a, SCRIPTS_OWN);
+    w.listen(source, watcher, SCRIPTS_OWN);
+    let mut book = Book::default().with("s", vec![Op::Retn]).with("w", vec![Op::Retn]);
+    queue(&mut w, source, 0, event(SCRIPTS_OWN, OBJECT_INVALID, OBJECT_INVALID));
+    let done = drain(&mut w, &mut book);
+    assert_eq!(ran(&done), [("s", source, SCRIPTS_OWN), ("w", watcher, LISTENER)]);
+    assert_eq!(done.log, [format!("no script missing for event {LISTENER} of {a}")]);
 }
 
 /// Event listeners belong to the target object's `ScriptState` (CCObject +0x298): destroying and recreating an object

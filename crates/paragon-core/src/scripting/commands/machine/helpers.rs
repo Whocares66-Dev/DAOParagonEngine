@@ -154,15 +154,18 @@ impl Functions<'_> {
         } else {
             &*raw
         };
+        let own_script;
         let name = if stem.is_empty() {
-            self.game
+            own_script = self
+                .game
                 .world
                 .script_state(m.caller)
-                .map_or_default(|o| o.script.clone())
+                .map_or_default(|o| o.script.clone());
+            &own_script
         } else {
-            stem.to_owned()
+            stem
         };
-        if let Err(error) = self.hand_on(m.caller, e, &name) {
+        if let Err(error) = self.hand_on(m.caller, e, name) {
             self.game.note(format!("{label} {name}: {error}"));
         }
         Ok(())

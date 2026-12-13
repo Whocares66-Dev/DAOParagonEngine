@@ -218,27 +218,9 @@ fn tell_listeners(
 ) {
     let mut next = 0;
     while let Some(listener) = next_listener(world, target, kind, &mut next) {
-        if let Some(ObjectType::Area | ObjectType::Module) = world.get(listener).map(|o| o.kind) {
-            let name = world.script_state(listener).map_or("", |o| o.script.as_str());
-            if !name.is_empty()
-                && let Some(script) = load_for_log(scripts, done, name, listener, LISTENER)
-            {
-                let name = name.to_owned();
-                let mut heard = EventData::new(LISTENER);
-                heard.creator = target;
-                run_loaded(world, scripts, data, done, name, &script, listener, heard);
-            }
-        } else {
-            let mut heard = EventData::new(LISTENER);
-            heard.creator = target;
-            let at = world.world_ms();
-            let queued = Queued {
-                at,
-                event: heard,
-                script: None,
-            };
-            deliver(world, scripts, data, done, listener, queued);
-        }
+        let mut heard = EventData::new(LISTENER);
+        heard.creator = target;
+        run_event_now(world, scripts, data, done, listener, heard);
     }
 }
 
