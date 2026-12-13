@@ -125,14 +125,30 @@ pub(crate) fn re_add_item(game: &mut Game<'_>, item: u32, owner: u32) {
 /// where the count is at or past it and it is not [`NO_ITEM_LIMIT`] (0x007CA8C1-0x007CA8CF), so another negative
 /// limit, as a load may give (0x007CA990), refuses everything but a stack.
 fn can_add(world: &World, tables: &dyn Data, to: u32, item: u32) -> bool {
+    has_room(world, to, item) || find_location_for_or_invalid(world, tables, to, item).is_some()
+}
+
+fn has_room(world: &World, to: u32, item: u32) -> bool {
     if world.inventory_flags().0 & (NO_CAN_ADD | NO_WRAPPER_CHECK) != 0 {
         return true;
     }
     let max = world.max_slots(to);
     max == NO_ITEM_LIMIT
         || (world.is_inventory(to) && !in_backpack(world, item))
-        || find_location_for_or_invalid(world, tables, to, item).is_some()
         || (world.backpack_entries(to) as i32) < max
+}
+
+/// Loot and purchases commit whole lots. The low-level move alone may fill a stack
+/// and then refuse its remainder, too late for these callers to undo the removal.
+pub(crate) fn move_whole_into(game: &mut Game<'_>, item: u32, to: u32) -> bool {
+    let world = &*game.world;
+    if !has_room(world, to, item)
+        && !world.backpack(to).contains(&item)
+        && !ListItemLocation::of(stacking::records(world, game.tables), to, item).can_merge_whole(item)
+    {
+        return false;
+    }
+    move_into(game, item, to)
 }
 
 /// One item moved into `to` (`MoveItem`, 0x00762C40 over 0x00762990: remove, then add): nothing if the item is

@@ -1425,3 +1425,59 @@ fn acquiring_item_destroyed_by_inventory_added_script_does_not_fail() {
         }
     );
 }
+
+#[test]
+fn a_partial_merge_refusal_preserves_the_containers_remaining_loot() {
+    use crate::game::items::loot::{acquire_all_items, acquire_item};
+    for bag in [false, true] {
+        for all in [false, true] {
+            let mut s = scene();
+            s.join();
+            let (hero, chest) = (s.hero, s.chest);
+            if bag {
+                s.corpse_and_bag();
+            }
+            let party = s.b.w.party();
+            s.b.w.set_max_slots(party, 1);
+            let pack = s.b.give(hero, "arrows", ARROWS_STACK - 2);
+            let loot = s.b.give(chest, "arrows", 5);
+            let result =
+                s.b.with_printed(|f| {
+                    if all {
+                        acquire_all_items(&mut f.game, hero, chest)
+                    } else {
+                        acquire_item(&mut f.game, hero, loot)
+                    }
+                })
+                .0;
+            assert!(result.failed);
+            assert_eq!(s.b.w.backpack(chest), [loot]);
+            assert_eq!(s.b.owner(loot), chest);
+            assert_eq!(s.b.w.item(loot).unwrap().stack, 5);
+            assert_eq!(s.b.w.item(pack).unwrap().stack, ARROWS_STACK - 2);
+            assert!(s.b.w.standing(chest).unwrap().interaction.interactive);
+        }
+    }
+}
+
+#[test]
+fn a_full_pack_accepts_loot_that_fits_across_multiple_stacks() {
+    use crate::game::items::{inventory, loot::acquire_item};
+    let mut s = scene();
+    s.join();
+    let hero = s.hero;
+    let first = s.b.give(hero, "arrows", ARROWS_STACK - 2);
+    let second = s.b.with(|f| {
+        inventory::with_flags(&mut f.game, NO_MERGE, |g| {
+            inventory::create_items(g, "arrows", hero, ARROWS_STACK - 3, "", true)
+        })
+    });
+    let party = s.b.w.party();
+    s.b.w.set_max_slots(party, 2);
+    let loot = s.b.give(s.chest, "arrows", 5);
+    assert!(!s.b.with(|f| acquire_item(&mut f.game, hero, loot)).failed);
+    assert!(s.b.w.backpack(s.chest).is_empty());
+    for item in [first, second] {
+        assert_eq!(s.b.w.item(item).unwrap().stack, ARROWS_STACK);
+    }
+}

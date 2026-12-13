@@ -179,6 +179,7 @@ fn remove_scripted_type(game: &mut Game<'_>, holder: u32, id: i32, at: usize, no
         game.world.effect_events_mut().release_flags = flags;
         return;
     };
+    let ended = e.invalid;
     // The script can change the holder's list. Keep the release information from before it ran.
     flags.extend_from_slice(e.engine.flags());
     let mut release = EffectData {
@@ -215,6 +216,11 @@ fn remove_scripted_type(game: &mut Game<'_>, holder: u32, id: i32, at: usize, no
         super::super::death::on_revive(game.world, holder);
     }
     if release.kind == TYPE_UPKEEP {
+        // EndEffect already invalidated just this entry. Exclude no script ID (-1 is
+        // reserved), so valid copies still count. Suspension keeps the entry valid.
+        if ended {
+            release.id = -1;
+        }
         totals::recompute(game.world, holder, &release, Change::Removed);
     }
 }

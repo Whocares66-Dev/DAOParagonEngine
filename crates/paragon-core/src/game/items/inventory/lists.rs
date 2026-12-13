@@ -100,6 +100,27 @@ impl<'a> ListItemLocation<'a> {
             .filter(|&entry| !self.apart || self.records.world.item(entry).map(InventoryList::of) == self.kind)
     }
 
+    /// A full pack can still take a whole lot across several compatible stacks. Check the
+    /// same list and merge rules before removal can notify or empty the source.
+    pub(super) fn can_merge_whole(&self, item: u32) -> bool {
+        let r = self.records;
+        if r.world.inventory_flags().0 & crate::game::items::NO_MERGE != 0 {
+            return false;
+        }
+        let Some(arriving) = r.world.item(item) else {
+            return false;
+        };
+        let mut left = i64::from(arriving.stack);
+        for stack in self.iter().filter(|&s| s != item && r.can_stack(item, s)) {
+            let Some(entry) = r.world.item(stack) else { continue };
+            left -= i64::from(r.max_stack(stack)) - i64::from(entry.stack);
+            if entry.props.infinite || left <= 0 {
+                return true;
+            }
+        }
+        false
+    }
+
     /// The list's entries in order, for the merge's walk ([`merge_onto`](crate::game::items::stacking::merge_onto)) and
     /// a store's walk of a group.
     pub(crate) fn entries(self) -> Vec<u32> {

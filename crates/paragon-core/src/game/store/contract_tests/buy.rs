@@ -458,3 +458,38 @@ fn a_refusal_ends_a_buy_messages_walk() {
     assert_eq!(s.b.w.backpack(hero).len(), FULL);
     assert_eq!(s.purse(), PURSE - 2 * SWORD_CHARGED);
 }
+
+#[test]
+fn a_refused_partial_purchase_grants_no_units_and_changes_no_money() {
+    use crate::game::store::trade::buy;
+    let mut s = scene(stock_of(&[("arrows", 1, true)], |d| d.money = Some(500)));
+    let (store, hero) = (s.store, s.hero);
+    s.b.w.set_money(hero, 100_000);
+    let item = s.b.w.backpack(store)[0];
+    assert_eq!(
+        s.b.with(|f| buy(&mut f.game, store, hero, item, 97)),
+        TradeOutcome::completed(97, 97 * ARROW_CHARGED)
+    );
+    let holder = s.b.w.pack_of(hero);
+    s.b.w.set_max_slots(holder, 1);
+    let before = (s.purse(), s.gold(), s.held(store), s.held(hero));
+    assert_eq!(
+        s.b.with(|f| buy(&mut f.game, store, hero, item, 5)),
+        TradeOutcome::refused(Refused::NoRoom)
+    );
+    assert_eq!((s.purse(), s.gold(), s.held(store), s.held(hero)), before);
+    assert!(s.item_infinite(item));
+
+    // Both a split and a whole finite lot must remain in stock on refusal.
+    let stock = s.b.w.item_mut(item).unwrap();
+    stock.props.infinite = false;
+    stock.stack = 10;
+    let before = (s.purse(), s.gold(), s.held(store), s.held(hero));
+    for count in [5, 10] {
+        assert_eq!(
+            s.b.with(|f| buy(&mut f.game, store, hero, item, count)),
+            TradeOutcome::refused(Refused::NoRoom)
+        );
+        assert_eq!((s.purse(), s.gold(), s.held(store), s.held(hero)), before);
+    }
+}

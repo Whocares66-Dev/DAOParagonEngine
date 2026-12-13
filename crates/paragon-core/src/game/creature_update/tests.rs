@@ -1304,3 +1304,31 @@ fn in_party_byte_0x0069f140_writes_nothing() {
     assert!(!party_byte(&w, m));
     assert!(!w.creature_data(m).timers.party_byte);
 }
+
+#[test]
+fn box_selection_replaces_the_previous_controllers_effect_input_groups() {
+    use crate::game::party::selection::{controlled, set_selection, set_selection_list};
+    use crate::input::tables::NumberedInput::MoveCharacterForward;
+    let (mut w, other) = setup();
+    let hero = w.hero();
+    w.enter_mode(GameMode::Explore);
+    for id in [hero, other] {
+        set_follower_state(&mut w, id, crate::game::party::membership::ACTIVE);
+    }
+    set_selection(&mut w, hero, false);
+    with_flags(&mut w, hero, FLAG_DISABLE_INPUT | FLAG_MOVEMENT_DISABLED);
+    for id in [hero, other] {
+        mark_effects_dirty(&mut w, id);
+        refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, id);
+    }
+    w.refresh_input_effect_groups(&crate::game::NO_TABLES);
+    assert!(w.input().modes.is_pushed(Group::EffectDisableMovement));
+    assert!(!w.input().modes.allows_input(MoveCharacterForward));
+    assert!(set_selection_list(&mut w, &[other], true));
+    assert_eq!(controlled(w.party_state()), other);
+    w.refresh_input_effect_groups(&crate::game::NO_TABLES);
+    let modes = &w.input().modes;
+    assert!(!modes.is_pushed(Group::EffectDisableInput));
+    assert!(!modes.is_pushed(Group::EffectDisableMovement));
+    assert!(modes.allows_input(MoveCharacterForward));
+}

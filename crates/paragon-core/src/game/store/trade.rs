@@ -177,7 +177,7 @@ fn buy_lot(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -
             i.props.infinite = false;
         }
         set_mark(game.world, taken, mark.after_purchase());
-        if inventory::move_into(game, taken, buyer) {
+        if inventory::move_whole_into(game, taken, buyer) {
             if let Some(s) = game.world.store_mut(store) {
                 s.receive(price);
             }

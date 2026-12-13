@@ -42,5 +42,6 @@ pub use templates::{LOCALIZED_NAME, UNREAD_ITEM_NAME, create_items, read_fields}
 pub(crate) use templates::{copy_from, items_from_template, make_item};
 pub(super) use transfer::place_at_owner;
 pub(crate) use transfer::{
-    add_item, add_to_location, detach, forget_party_item_ability, move_into, put_in, re_add_item, with_flags,
+    add_item, add_to_location, detach, forget_party_item_ability, move_into, move_whole_into, put_in, re_add_item,
+    with_flags,
 };

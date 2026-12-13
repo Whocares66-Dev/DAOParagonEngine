@@ -361,3 +361,34 @@ pub(super) fn effect_at_mut(world: &mut World, holder: u32, id: i32, at: usize) 
     let at = listed_place(listed, id, at)?;
     Some(&mut listed.list[at])
 }
+
+#[test]
+fn expiring_one_upkeep_copy_preserves_the_other_valid_copys_cost() {
+    use super::{DURATION_TEMPORARY, TYPE_UPKEEP, age::age_effects, life::apply_effect_on_object};
+    let (mut world, area) = crate::test_support::world();
+    let holder = crate::test_support::creature(&mut world, area, 0, crate::math::Vec3::ZERO);
+    let game = &mut crate::scripting::delivery::functions(&mut world).game;
+    game.world.clock_mut().now = 10.0;
+    age_effects(game, holder);
+    let mut effect = EffectData {
+        id: 7,
+        kind: TYPE_UPKEEP,
+        duration_type: DURATION_TEMPORARY,
+        duration_ms: 1000,
+        creator: holder,
+        script: crate::game::data_arrays::Lists {
+            floats: vec![-20.0],
+            ..Default::default()
+        }
+        .into(),
+        ..Default::default()
+    };
+    apply_effect_on_object(game, holder, effect.clone());
+    effect.duration_ms = 10_000;
+    apply_effect_on_object(game, holder, effect);
+    assert_eq!(game.world.effects(holder).unwrap().valid().count(), 2);
+    game.world.clock_mut().now = 11.0;
+    age_effects(game, holder);
+    assert_eq!(game.world.effects(holder).unwrap().valid().count(), 1);
+    assert_eq!(game.world.creature(holder).unwrap().ability_upkeep_cost, -20.0);
+}

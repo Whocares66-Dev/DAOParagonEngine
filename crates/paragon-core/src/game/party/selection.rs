@@ -93,6 +93,7 @@ impl Selection {
 
     pub(in crate::game::party) fn store_controlled(&mut self, o: u32) {
         self.controlled = o;
+        self.ask_input_group_refresh(o);
     }
 
     /// An object given the id a save had for it (`World::rekey`).
@@ -170,8 +171,10 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
     let s = &mut world.party_state_mut().selection;
     s.ids = if found { vec![o] } else { Vec::new() };
     s.serial += 1;
-    if found {
-        s.input_group_refreshes.push(o);
+    // A change of control requests the refresh in store_controlled, including box selection.
+    // Single selection also refreshes when narrowing a group to its existing controller.
+    if found && s.controlled == o {
+        s.ask_input_group_refresh(o);
     }
     if o != OBJECT_INVALID && o != leader(world.party_state()) {
         world.with_script_host(|f| send_training_event(f, SELECTED_ANOTHER, None));
