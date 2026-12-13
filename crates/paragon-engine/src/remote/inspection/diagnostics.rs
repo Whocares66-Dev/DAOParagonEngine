@@ -173,8 +173,11 @@ pub(in crate::remote) fn watchdog(
         if w.is_dead(id) {
             let loot = area::corpse(w, data, o);
             if loot.items || loot.sparkle {
-                let collider = active && held.get_or_insert_with(|| shapes.held()).has_valid_body(id);
-                if position.is_none() || !collider {
+                // A corpse in another room can still hold loot. Its picking shapes
+                // leave the scene until the party brings that room back into view.
+                let shown = paragon_core::world::creature::room_visibility::shown_in_room(w, id);
+                let collider = active && shown && held.get_or_insert_with(|| shapes.held()).has_valid_body(id);
+                if position.is_none() || !active || (shown && !collider) {
                     issues.push(
                         json!({"kind":"invalid_loot","id":id,"tag":o.tag,"collider":collider,"bag":loot.bag,
                         "position":position.map(paragon_core::math::Vec3::to_array)}),

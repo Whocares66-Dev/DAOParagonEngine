@@ -165,6 +165,32 @@ fn watchdog_checks_ground_only_for_active_creatures() {
 }
 
 #[test]
+fn watchdog_requires_corpse_shapes_when_the_room_is_visible() {
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::{game::combat::HEALTH, math::Vec3 as Position, world::properties::PropertyValue};
+    let mut world = World::new();
+    let w = RulesWorld::install(&mut world);
+    let area = w.add(ObjectType::Area, "basement", "", w.module(), Position::ZERO);
+    w.put_in_area(w.hero(), area);
+    let corpse = w.add(ObjectType::Creature, "sentinel", "", area, Position::ZERO);
+    w.store_property(corpse, HEALTH, PropertyValue::Current, 0.);
+    w.set_money(corpse, 5);
+    for shown in [false, true, false] {
+        RulesWorld::from_ecs_mut(&mut world)
+            .model_state_mut(corpse)
+            .unwrap()
+            .shown_in_room = shown;
+        let report = world.run_system_once_with(super::watchdog, None).unwrap().unwrap();
+        let invalid = report["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["kind"] == "invalid_loot" && i["id"] == corpse);
+        assert_eq!(invalid, shown);
+    }
+}
+
+#[test]
 fn watchdog_catches_nonfinite_creatures() {
     use bevy::ecs::system::RunSystemOnce;
     let mut world = World::new();
