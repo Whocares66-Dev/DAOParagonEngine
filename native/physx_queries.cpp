@@ -603,6 +603,7 @@ struct ControllerScene::Impl
     {
         bool nonWalkableSupport = false;
         bool walkableSupport = false;
+        float minNonWalkableNormalZ = 1.0F;
         float nonWalkableNormalX = 0.0F;
         float nonWalkableNormalY = 0.0F;
 
@@ -610,6 +611,7 @@ struct ControllerScene::Impl
         {
             nonWalkableSupport = false;
             walkableSupport = false;
+            minNonWalkableNormalZ = 1.0F;
             nonWalkableNormalX = 0.0F;
             nonWalkableNormalY = 0.0F;
         }
@@ -622,6 +624,8 @@ struct ControllerScene::Impl
             if ((bits & kNonWalkable) != 0 && (bits & kWalkable) == 0)
             {
                 nonWalkableSupport = true;
+                if (hit.worldNormal.z < minNonWalkableNormalZ)
+                    minNonWalkableNormalZ = hit.worldNormal.z;
                 nonWalkableNormalX += hit.worldNormal.x;
                 nonWalkableNormalY += hit.worldNormal.y;
             }
@@ -819,14 +823,21 @@ std::uint32_t ControllerScene::Move(const Point &centre, float radius, float hei
         return static_cast<float>(pos.z) > centre[2] + 0.005F && impl_->hitReport.nonWalkableSupport &&
                !impl_->hitReport.walkableSupport;
     };
+    const auto steepNonWalkable = [&](const physx::PxExtendedVec3 &pos) {
+        return climbedNonWalkable(pos) &&
+               (impl_->hitReport.minNonWalkableNormalZ < slope || static_cast<float>(pos.z) > centre[2] + 0.16F);
+    };
     impl_->hitReport.Reset();
     auto flags = mover.move(Vector(motion), minDistance, dt, filters);
     auto at = mover.getPosition();
     // PhysX 5's CCT skips slope validation on analytic primitives (spheres, capsules, boxes)
-    // and can auto-step or roll its bottom hemisphere up onto low NONWALKABLE props (such as
-    // fireplace hearths or cooking spits). Retry with stepOffset = 0, and if the rounded bottom
-    // hemisphere still rolls up a low NONWALKABLE shape, project out the into-obstacle horizontal
-    // component so the capsule slides cleanly along the obstacle on the floor.
+    // and can auto-step or roll its bottom hemisphere up onto NONWALKABLE props (such as
+    // fireplace hearths or cooking spits). Retry with stepOffset = 0 so the capsule does not
+    // auto-step onto tall ledges, while still allowing it to roll naturally over gentle low floor
+    // clutter (swords, bones, debris whose contact normal satisfies `slope`). If the bottom
+    // hemisphere still rolls up a steep or tall NONWALKABLE shape (`minNonWalkableNormalZ < slope`
+    // or climb > 0.16 m), project out the into-obstacle horizontal component so it slides on the
+    // floor instead of climbing into mid-air.
     if (climbedNonWalkable(at))
     {
         if (step > 0.0F)
@@ -838,7 +849,7 @@ std::uint32_t ControllerScene::Move(const Point &centre, float radius, float hei
             flags = mover.move(Vector(motion), minDistance, dt, filters);
             at = mover.getPosition();
         }
-        if (climbedNonWalkable(at))
+        if (steepNonWalkable(at))
         {
             const float nx = impl_->hitReport.nonWalkableNormalX;
             const float ny = impl_->hitReport.nonWalkableNormalY;
@@ -861,7 +872,7 @@ std::uint32_t ControllerScene::Move(const Point &centre, float radius, float hei
             impl_->hitReport.Reset();
             flags = mover.move(Vector(slideMotion), minDistance, dt, filters);
             at = mover.getPosition();
-            if (climbedNonWalkable(at))
+            if (steepNonWalkable(at))
             {
                 mover.setPosition(position(centre));
                 mover.invalidateCache();

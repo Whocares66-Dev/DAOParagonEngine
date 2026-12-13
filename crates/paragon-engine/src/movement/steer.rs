@@ -279,6 +279,58 @@ pub(crate) fn drive_leader(
     }
 }
 
+/// `CSSubActionHandler::Drive` (0x007A8C20) for any drawn creature not currently steered by [`drive_leader`]:
+/// e.g. a companion whose control was switched away while a drive was stopping, or one restored from a save with a
+/// live `DRIVE` command. Without stepping its sub-action here, `SubAction::Drive` stays `GoingOn` forever and blocks
+/// `PartyFollow::ShouldMove` and queued commands.
+pub(crate) fn step_uncontrolled_drive(
+    pass: Option<Res<crate::scripting::world_pass::PassCreature>>,
+    table: Option<Res<Objects>>,
+    objects: Query<(
+        &Object,
+        Option<&CreatureProperties>,
+        Option<&paragon_core::world::state::activity::Activity>,
+        Option<&Orders>,
+    )>,
+    walkers: Query<
+        (
+            &Transform,
+            Has<crate::scripting::performer::Performer>,
+            Has<AnimationPlayer>,
+        ),
+        (With<Walker>, Without<crate::movement::follow::Controlled>),
+    >,
+    mut commands: Commands,
+) {
+    let Some(pass) = pass else { return };
+    let Some(entity) = pass.entity else { return };
+    let object = pass.id;
+    let Some(obj_entity) = table.as_deref().and_then(|t| t.entity(object)) else {
+        return;
+    };
+    let Ok((obj, properties, activity, Some(orders))) = objects.get(obj_entity) else {
+        return;
+    };
+    if !activity.is_some_and(|a| a.active)
+        || is_dead_creature(obj, properties)
+        || orders.sub_actions.is_empty()
+        || !orders
+            .current
+            .as_ref()
+            .is_some_and(|command| command.kind == drive::DRIVE)
+    {
+        return;
+    }
+    let Ok((at, has_performer, has_anim)) = walkers.get(entity) else {
+        return;
+    };
+    let at = at.translation;
+    let stance = (has_performer && has_anim).then_some(entity);
+    commands.queue(move |world: &mut World| {
+        step_drive_sub_action(world, entity, object, at, stance);
+    });
+}
+
 /// Queue or refresh the scripted drive and run its sub-action. Command delivery can run arbitrary scripts.
 fn drive_scripted(
     world: &mut World,
@@ -293,7 +345,6 @@ fn drive_scripted(
         return;
     };
     let facing = walker.facing();
-    let mover = walker.mover();
     let install = crate::world::level::Install::of(world);
     let data = InstallData::of(install.as_deref());
     let tables = as_data(data.as_ref());
@@ -317,11 +368,22 @@ fn drive_scripted(
             script.start_next(object, tables.unwrap_or(&paragon_core::game::NoTables));
         }
     }
+    step_drive_sub_action(world, entity, object, at, stance);
+}
+
+/// Carry out `CSSubActionHandler::Drive` (0x007A8C20) for a creature whose current command is `DRIVE`.
+fn step_drive_sub_action(world: &mut World, entity: Entity, object: u32, at: Vec3, stance: Option<Entity>) {
+    let Some(mover) = world.get::<Walker>(entity).map(|w| w.mover()) else {
+        return;
+    };
+    let install = crate::world::level::Install::of(world);
+    let data = InstallData::of(install.as_deref());
+    let tables = as_data(data.as_ref());
     // `CSSubActionHandler::Drive` (0x007A8C20), each frame the creature's current command is a drive. `IsInCombat`
     // (0x006A2580) as the move update asks it of the creatures in the way, CALL 0x007A959B in 0x007A9130.
     let in_combat = |w: &ScriptWorld, o: u32| paragon_core::game::approach::is_in_combat(w, o); // CALL 0x007A959B
     // The creatures' clock (`scripting::creature_clock`): the world's time.
-    let now = world.resource::<WorldClock>().now as f32;
+    let now = world.get_resource::<WorldClock>().map_or(0.0, |c| c.now as f32);
     // The level's sight, held apart from the world for the calls (a copy of its scene's handle).
     let ground = crate::movement::ground::Ground::walk_of(world).cloned();
     let step = {
@@ -565,5 +627,108 @@ mod tests {
             "no steering input leaves Walker unchanged"
         );
         assert!(app.world().get::<Walker>(controlled).is_some());
+    }
+
+    /// A non-controlled party member left with a live `DRIVE` command (after switching control away mid-drive, or
+    /// restored from a save) must still step `CSSubActionHandler::Drive` (0x007A8C20) in `CreatureStep`: it stays
+    /// open while its stop plays out (`Motion::Stopping`), then completes once `Motion::Idle` so party follow can
+    /// resume. A `Controlled` creature is left to [`drive_leader`] alone.
+    #[test]
+    fn uncontrolled_drive_completes_once_idle_and_skips_controlled() {
+        use crate::scripting::world_pass::{CreatureStep, PassCreature, schedule};
+        use paragon_core::game::carry_out::{Entry, SubAction, SubActionList};
+        use paragon_core::game::commands::CommandData;
+
+        let mut app = app();
+        app.add_schedule(schedule(CreatureStep))
+            .add_systems(CreatureStep, step_uncontrolled_drive);
+
+        let (hero, companion) = {
+            let script = ScriptWorld::from_ecs_mut(app.world_mut());
+            paragon_core::game::party::membership::join_new_game(script);
+            let hero = script.hero();
+            let companion = script.add(ObjectType::Creature, "gen00fl_morrigan", "Morrigan", 0, CoreVec3::ZERO);
+            paragon_core::world::objects::script_commands::set_health(
+                &mut paragon_core::scripting::delivery::functions(script).game,
+                companion,
+                5,
+            );
+            paragon_core::game::party::membership::set_follower_state(script, companion, 1);
+            let mut cmd = CommandData {
+                kind: drive::DRIVE,
+                floats: vec![317.0, 317.0, 317.0],
+                player_issued: true,
+                ..CommandData::default()
+            };
+            cmd.set_flag(0, true); // FLAG_STARTED
+            cmd.set_flag(1, true); // FLAG_RUN
+            for id in [hero, companion] {
+                let orders = script.orders_mut(id).unwrap();
+                orders.current = Some(cmd.clone());
+                orders.sub_actions = SubActionList::of(vec![Entry::new(SubAction::Drive, false)]);
+            }
+            (hero, companion)
+        };
+
+        let hero_draw = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            hero,
+            (Transform::default(), Walker::default(), Controlled),
+        );
+        let stopping_walker = Walker {
+            controller: paragon_core::ai::movement::movement_controller::MovementController {
+                motion: Motion::Stopping,
+                move_target: Some(99),
+                ..Default::default()
+            },
+            ..Walker::default()
+        };
+        let comp_draw = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            companion,
+            (Transform::default(), stopping_walker),
+        );
+
+        // 1. Controlled hero is untouched by step_uncontrolled_drive.
+        app.world_mut().insert_resource(PassCreature {
+            id: hero,
+            entity: Some(hero_draw),
+            ..Default::default()
+        });
+        app.world_mut().run_schedule(CreatureStep);
+        assert!(
+            !ScriptWorld::from_ecs(app.world()).finished(hero),
+            "Controlled creature must be left to drive_leader"
+        );
+
+        // 2. Non-controlled companion still in Motion::Stopping stays active (no premature complete, no re-drive).
+        app.world_mut().insert_resource(PassCreature {
+            id: companion,
+            entity: Some(comp_draw),
+            ..Default::default()
+        });
+        app.world_mut().run_schedule(CreatureStep);
+        assert!(
+            !ScriptWorld::from_ecs(app.world()).finished(companion),
+            "Drive must wait for Motion::Stopping to finish"
+        );
+        assert!(
+            !app.world().get::<Walker>(comp_draw).unwrap().driven,
+            "Non-controlled party member must not be re-driven"
+        );
+
+        // 3. Once the stop finishes (Motion::Idle), DRIVE completes, clears move_target, and asks follow to replan.
+        app.world_mut().get_mut::<Walker>(comp_draw).unwrap().motion = Motion::Idle;
+        app.world_mut().resource_mut::<PartyData>().follow.timer = 0.0;
+        app.world_mut().run_schedule(CreatureStep);
+        assert!(
+            ScriptWorld::from_ecs(app.world()).finished(companion),
+            "Non-controlled DRIVE must finish once Walker is Idle"
+        );
+        assert_eq!(app.world().get::<Walker>(comp_draw).unwrap().move_target, None);
+        assert!(
+            app.world().resource::<PartyData>().follow.timer > 0.0,
+            "Completing DRIVE should trigger party follow replan"
+        );
     }
 }

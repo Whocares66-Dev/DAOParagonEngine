@@ -202,6 +202,38 @@ fn sdk_controller_does_not_climb_low_nonwalkable_props_but_still_climbs_walkable
         (centre[2] - 1.17).abs() < 0.03,
         "controller should climb walkable 0.32 m step (expected centre.z ~1.17): {centre:?}"
     );
+
+    // Small flat floor clutter (like `prp_wpnsword_01_0`: a 0.073 m radius capsule lying flat on the
+    // floor with PROPS | NONWALKABLE) must be walked right over instead of acting as a wall.
+    let mut sword_scene = level(
+        "",
+        concat!(
+            r#"<NxBoxShapeDesc dimensions="20 20 0.5"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 0 0 -0.5</localPose><NxGroupsMask bits0="33554464"/></NxShapeDesc></NxBoxShapeDesc>"#,
+            r#"<NxCapsuleShapeDesc radius="0.073" height="1.0"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 1.2 0 0.073</localPose><NxGroupsMask bits0="16777248"/></NxShapeDesc></NxCapsuleShapeDesc>"#,
+        ),
+        IDENTITY,
+    );
+    let mut centre = [0.0f32, 0.0, 0.85];
+    for _ in 0..14 {
+        let moved = sword_scene
+            .move_controller(
+                ControllerMove {
+                    centre,
+                    ..controller_move([0.2, 0.0, -9.81])
+                },
+                &[],
+            )
+            .unwrap();
+        centre = moved.centre;
+    }
+    assert!(
+        centre[0] > 2.2,
+        "controller must walk over flat floor sword prop instead of blocking on it: {centre:?}"
+    );
+    assert!(
+        (centre[2] - 0.85).abs() < 0.03,
+        "controller should land back on the floor after crossing the sword: {centre:?}"
+    );
 }
 
 #[test]
