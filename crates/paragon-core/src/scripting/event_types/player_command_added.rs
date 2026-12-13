@@ -14,9 +14,7 @@ pub const COMMAND: Int = Int::at(0);
 /// `CCObject::QueueCommand` (0x0073CD10, 0x0073CD94..0x0073CDC5): creator and target `object`, object 0 `object`,
 /// int 0 `kind`.
 pub fn queue_command(object: u32, kind: i32) -> EventData {
-    let mut e = EventData::new(KIND);
-    e.creator = object;
-    e.target = object;
+    let mut e = EventData::for_self(KIND, object);
     e.data.set(OWNER, object);
     e.data.set(COMMAND, kind);
     e

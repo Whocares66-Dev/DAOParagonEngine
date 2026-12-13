@@ -7,7 +7,6 @@ use crate::scripting::commands::names::{
     GET_WEAPONS_UNSHEATHED_STATUS, SET_CAN_CHANGE_EQUIPMENT, SET_CAN_USE_ITEM, SET_CREATURE_CAN_BE_TRACKED,
     SET_CREATURE_RANK,
 };
-use crate::scripting::commands::{OBJECT_PROPERTY_GETTERS, OBJECT_PROPERTY_SETTERS};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::world::creature::appearance;
@@ -43,11 +42,7 @@ impl Functions<'_> {
     /// Reads an integer or boolean field of a creature (`GetCreatureById`, 0 for any other object except
     /// `GET_CREATURE_RACIAL_TYPE` which answers -1); `OBJECT_PROPERTY_GETTERS` pop via [`Self::pop_object_property`].
     pub(crate) fn get_creature_int(&self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
-        let o = if OBJECT_PROPERTY_GETTERS.contains(&command) {
-            Self::pop_object_property(m, args)?.0
-        } else {
-            m.pop_object()?
-        };
+        let o = Self::pop_getter_object(m, command, args)?;
         let default = if command == GET_CREATURE_RACIAL_TYPE { -1 } else { 0 };
         let v = self.game.world.creature(o).map_or(default, |c| match command {
             GET_WEAPONS_UNSHEATHED_STATUS => i32::from(c.combat.weapons_drawn()),
@@ -70,11 +65,7 @@ impl Functions<'_> {
     /// Writes an integer or boolean field of a creature (`GetCreatureById`); `OBJECT_PROPERTY_SETTERS` pop via
     /// [`Self::pop_object_property_value`].
     pub(crate) fn set_creature_int(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
-        let (o, v) = if OBJECT_PROPERTY_SETTERS.contains(&command) {
-            Self::pop_object_property_value(m, args)?
-        } else {
-            (m.pop_object()?, m.pop_int()?)
-        };
+        let (o, v) = Self::pop_setter_arguments(m, command, args)?;
         self.set_creature_field(o, |c| match command {
             SET_CREATURE_RANK => c.profile.rank = v,
             SET_CAN_USE_ITEM => c.gear.item_condition_result = v,

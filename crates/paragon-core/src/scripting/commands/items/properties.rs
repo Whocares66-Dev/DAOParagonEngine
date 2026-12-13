@@ -80,11 +80,7 @@ impl Functions<'_> {
 
     /// The handler of `c if GETTERS.contains(&c)`.
     pub(crate) fn get_base_item_type(&self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
-        let item = if crate::scripting::commands::OBJECT_PROPERTY_GETTERS.contains(&command) {
-            Self::pop_object_property(m, args)?.0
-        } else {
-            m.pop_object()?
-        };
+        let item = Self::pop_getter_object(m, command, args)?;
         let v = if matches!(command, GET_MAX_ITEM_STACK_SIZE | GET_ITEM_STACK_SIZE) {
             // GetMaxItemStackSize, GetItemStackSize (0x0066A810, DAOLib
             // dev/script_commands/items.md): for an item that stacks its StackSize or its
@@ -131,11 +127,7 @@ impl Functions<'_> {
 
     /// The handler of `c if SETTERS.contains(&c)`.
     pub(crate) fn set_item_material_type(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
-        let (item, v) = if crate::scripting::commands::OBJECT_PROPERTY_SETTERS.contains(&command) {
-            Self::pop_object_property_value(m, args)?
-        } else {
-            (m.pop_object()?, m.pop_int()?)
-        };
+        let (item, v) = Self::pop_setter_arguments(m, command, args)?;
         // SetItemMaterialType 0x00669F90.
         if command == SET_ITEM_MATERIAL_TYPE {
             // SetItemMaterialType's handler does nothing while any rune slot is filled (0x0066A013-0x0066A048,

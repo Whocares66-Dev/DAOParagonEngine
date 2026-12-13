@@ -8,8 +8,5 @@ pub const KIND: i32 = 96;
 /// `CClientOptions::HandleMessage_CommitOptionsMessage` (0x005E6B60, 0x005E6BFE): creator and target the module, no
 /// slots.
 pub fn commit_options(module: u32) -> EventData {
-    let mut e = EventData::new(KIND);
-    e.creator = module;
-    e.target = module;
-    e
+    EventData::for_self(KIND, module)
 }

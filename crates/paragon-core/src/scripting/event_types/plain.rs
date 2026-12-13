@@ -8,9 +8,7 @@ pub const DESTROY: i32 = 0xB;
 
 /// `CCObject` slot 0x198 (0x00696A60): plain engine event `0xB`, creator and target `id`.
 pub fn destroy(id: u32) -> EventData {
-    let mut e = EventData::new(DESTROY);
-    e.creator = id;
-    e.target = id;
+    let mut e = EventData::for_self(DESTROY, id);
     e.plain = Some(DESTROY);
     e
 }

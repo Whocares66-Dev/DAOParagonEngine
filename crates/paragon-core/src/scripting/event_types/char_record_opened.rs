@@ -12,9 +12,7 @@ pub const SELECTED: Object = Object::at(0);
 /// `GUI::GUICharacterRecord::OnShow` (0x0073C1D0, 0x0073C2AD) and `SelectAdjacentCharacter` (0x0060F07D): creator and
 /// target the module, object 0 the selected creature.
 pub fn on_show(module: u32, selected: u32) -> EventData {
-    let mut e = EventData::new(KIND);
-    e.creator = module;
-    e.target = module;
+    let mut e = EventData::for_self(KIND, module);
     e.data.set(SELECTED, selected);
     e
 }

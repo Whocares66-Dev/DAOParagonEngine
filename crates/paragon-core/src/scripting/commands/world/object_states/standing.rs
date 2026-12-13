@@ -10,11 +10,7 @@ use crate::world::state::object::ObjectType;
 impl Functions<'_> {
     /// Reads an object standing field (`GetGroupId`, `GetTeamId`, `IsPlot`, `GetObjectInteractive`).
     pub(crate) fn get_standing_int(&self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
-        let o = if command == GET_OBJECT_INTERACTIVE {
-            Self::pop_object_property(m, args)?.0
-        } else {
-            m.pop_object()?
-        };
+        let o = Self::pop_getter_object(m, command, args)?;
         let default = if matches!(command, GET_GROUP_ID | GET_TEAM_ID) {
             -1
         } else {

@@ -18,8 +18,5 @@ pub fn queued(kind: i32) -> EventData {
 
 /// `CCModule::Load` (0x0060576A) for `GETCHARSTAGE`: creator and target the module, no slots.
 pub fn get_char_stage(module: u32) -> EventData {
-    let mut e = EventData::new(GETCHARSTAGE);
-    e.creator = module;
-    e.target = module;
-    e
+    EventData::for_self(GETCHARSTAGE, module)
 }

@@ -12,9 +12,7 @@ pub const NAME: Text = Text::at(0);
 /// `Journal::CompletePlot` (0x006F5380) and `Journal::CompletePlotGroup` (0x006F5DA0): creator and target the module,
 /// string 0 the plot name.
 pub fn completed(module: u32, name: String) -> EventData {
-    let mut e = EventData::new(KIND);
-    e.creator = module;
-    e.target = module;
+    let mut e = EventData::for_self(KIND, module);
     e.data.set(NAME, name);
     e
 }

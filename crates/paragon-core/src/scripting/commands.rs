@@ -28,6 +28,7 @@ use event_delivery::EVENT;
 pub(crate) use event_delivery::EVENT_OBJECT_FILL;
 use float_format::float_to_string;
 pub(crate) use local_variables::store;
+#[cfg(test)]
 pub(crate) use object_properties::{OBJECT_PROPERTY_GETTERS, OBJECT_PROPERTY_SETTERS};
 
 #[cfg(test)]

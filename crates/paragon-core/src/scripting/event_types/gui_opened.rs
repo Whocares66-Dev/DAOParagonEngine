@@ -11,9 +11,7 @@ pub const SCENE: Int = Int::at(0);
 
 /// `ShowScene` (0x0060AEB0): creator and target the module, int 0 the scene id.
 pub fn show_scene(module: u32, scene: i32) -> EventData {
-    let mut e = EventData::new(KIND);
-    e.creator = module;
-    e.target = module;
+    let mut e = EventData::for_self(KIND, module);
     e.data.set(SCENE, scene);
     e
 }

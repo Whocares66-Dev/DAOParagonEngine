@@ -18,9 +18,7 @@ pub const TEXT: Int = Int::at(2);
 /// `Journal::UpdateCodexEntry` (0x006F42D0): creator and target the module, string 0 the resref, ints 0..2 whether
 /// just unlocked, name strref, and text strref.
 pub fn update_entry(module: u32, resref: String, was_locked: bool, name: u32, text: u32) -> EventData {
-    let mut e = EventData::new(KIND);
-    e.creator = module;
-    e.target = module;
+    let mut e = EventData::for_self(KIND, module);
     e.data.set(RESREF, resref);
     e.data.set(WAS_LOCKED, i32::from(was_locked));
     e.data.set(NAME, name as i32);

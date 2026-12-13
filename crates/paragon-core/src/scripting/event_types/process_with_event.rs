@@ -11,9 +11,7 @@ pub const ITEM: Object = Object::at(0);
 /// `Orders::UseAbility` (0x007F6690) `ProcessWithEvent != 0` branch: creator and target `creature`, int 0 `ability`,
 /// object 0 `item`.
 pub fn use_ability(kind: i32, creature: u32, ability: i32, item: u32) -> EventData {
-    let mut e = EventData::new(kind);
-    e.creator = creature;
-    e.target = creature;
+    let mut e = EventData::for_self(kind, creature);
     e.data.set(ABILITY, ability);
     e.data.set(ITEM, item);
     e

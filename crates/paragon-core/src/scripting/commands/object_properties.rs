@@ -67,4 +67,22 @@ impl Functions<'_> {
         let value = if args > 1 { m.pop_int()? } else { 0 };
         Ok((object, value))
     }
+
+    /// Only `GetObjectProperty` consumes extra integers in a handler shared with ordinary getters.
+    pub(super) fn pop_getter_object(m: &mut Machine, command: u16, args: u8) -> Result<u32, String> {
+        if OBJECT_PROPERTY_GETTERS.contains(&command) {
+            Ok(Self::pop_object_property(m, args)?.0)
+        } else {
+            m.pop_object()
+        }
+    }
+
+    /// Only `SetObjectProperty` lets a short count omit the value.
+    pub(super) fn pop_setter_arguments(m: &mut Machine, command: u16, args: u8) -> Result<(u32, i32), String> {
+        if OBJECT_PROPERTY_SETTERS.contains(&command) {
+            Self::pop_object_property_value(m, args)
+        } else {
+            Ok((m.pop_object()?, m.pop_int()?))
+        }
+    }
 }

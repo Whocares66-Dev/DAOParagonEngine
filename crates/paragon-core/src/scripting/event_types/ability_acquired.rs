@@ -18,9 +18,7 @@ pub const ITEM: Object = Object::at(1);
 /// `CCCreatureStats::QueueAbilityAcquiredEvent` (0x0071A450): creator and target the creature, objects the creature
 /// and item, ints `sign` and `ability`.
 pub fn item_ability(creature: u32, sign: i32, ability: i32, item: u32) -> EventData {
-    let mut e = EventData::new(KIND);
-    e.creator = creature;
-    e.target = creature;
+    let mut e = EventData::for_self(KIND, creature);
     e.data.set(CREATURE, creature);
     e.data.set(ITEM, item);
     e.data.set(SIGN, sign);

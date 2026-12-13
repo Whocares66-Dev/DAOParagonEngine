@@ -39,11 +39,7 @@ impl Functions<'_> {
         }
         // The trap getters are `ScriptCommand::GetObjectProperty`'s (0x00668A20), which pops by the count for all its
         // commands.
-        let o = if crate::scripting::commands::OBJECT_PROPERTY_GETTERS.contains(&command) {
-            Self::pop_object_property(m, args)?.0
-        } else {
-            m.pop_object()?
-        };
+        let o = Self::pop_getter_object(m, command, args)?;
         // GetNameStrref (0x00669370, objects.md) finds the object with `GetObjectById`: an object not there, an area,
         // the module or the party answers 0 (the name's strref too, not -1).
         let unread = OBJECT_ONLY.contains(&command) && self.game.world.object(o).is_none();

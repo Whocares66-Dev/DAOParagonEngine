@@ -488,6 +488,35 @@ fn a_handler_pops_the_cells_its_count_calls_for_and_no_other() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+#[test]
+fn ordinary_getters_leave_extra_integers_on_the_stack_at_count_three() {
+    for command in [
+        n::GET_GROUP_ID,
+        n::GET_BASE_ITEM_TYPE,
+        n::GET_CREATURE_RANK,
+        n::GET_PLACEABLE_STATE,
+    ] {
+        let ran = over_below(command, vec![I(7), I(8), O(OBJECT_INVALID)], 3);
+        assert!(ran.ok(), "command {command}");
+        assert!(
+            matches!(ran.stack.as_slice(), [I(BELOW), I(7), I(8), I(_)]),
+            "command {command}"
+        );
+    }
+    let ran = over_below(n::GET_OBJECT_INTERACTIVE, vec![I(7), I(8), O(OBJECT_INVALID)], 3);
+    assert!(ran.ok());
+    assert_eq!(ran.stack, [I(BELOW), I(0)]);
+}
+
+#[test]
+fn ordinary_setters_still_pop_the_value_at_count_one() {
+    for command in [n::SET_CREATURE_RANK, n::SET_ITEM_MATERIAL_TYPE] {
+        let ran = over_below(command, vec![I(7), O(OBJECT_INVALID)], 1);
+        assert!(ran.ok(), "command {command}");
+        assert_eq!(ran.stack, [I(BELOW)], "command {command}");
+    }
+}
+
 /// When a script calls one of GetObjectProperty's 19 commands, the handler shall immediately pop the object, an int for
 /// a count above 1 and another above 2. [`ScriptCommand::GetObjectProperty` 0x00668A20]
 #[test]

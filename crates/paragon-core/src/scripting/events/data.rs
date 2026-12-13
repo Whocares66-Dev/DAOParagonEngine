@@ -76,6 +76,14 @@ impl EventData {
             ..Self::default()
         }
     }
+
+    pub(crate) fn for_self(kind: i32, object: u32) -> Self {
+        Self {
+            creator: object,
+            target: object,
+            ..Self::new(kind)
+        }
+    }
 }
 
 /// An event waiting for its time.
