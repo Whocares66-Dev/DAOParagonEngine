@@ -281,16 +281,14 @@ impl World {
         // UseAbilityEnd's whole body is for an object that is a creature (its slot 0x10, CALL at 0x00746BD8; else the
         // jump at 0x00746BE0 straight to EndShared).
         if kind == USE_ABILITY {
-            // The end's write of the attack target (0x00746D32), the record's.
-            // UseAbilityEnd (0x00746BA0) does nothing of the effects' and the item's part for a command that ended in
-            // success (its status, +0x50, 1: 0x00746BE6; the impact let the place go already); else it lets go the
-            // place an item ability held (0x00746CDE), by the cast record's item (ability type 4, 0x00746CB1). The
-            // type's test is not made here, the world having no ability rows: the record's item is the use's object 1
-            // (`SetAbilityResult`, -1 after every end's reset), and only an item ability's use reserves a place, so
-            // letting go for any other type takes nothing.
+            // Pending can reserve the item before SetAbilityResult has populated the cast
+            // record. Use the resolved command slot, falling back to the record for older uses.
             if let Some(o) = self.creature_mut(object) {
                 o.combat.ability_ended(o.timers.party_byte);
-                let item = o.cast.item;
+                let item = match done.object(1) {
+                    OBJECT_INVALID => o.cast.item,
+                    item => item,
+                };
                 if status != SUCCESSFUL {
                     // The ability's ConjureVFX is removed past the failure test (0x00746BEC, 0x00746C29).
                     self.tell(crate::game::cast::use_ability::FailedUse {

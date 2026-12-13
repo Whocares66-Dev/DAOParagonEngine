@@ -17,7 +17,6 @@ use super::{
 };
 use crate::game::data_arrays::{DataArrays, Lists};
 use crate::math::Vec3;
-use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 
 /// A command of an object's queue, or the one it has under way, as a save holds it (`CMD1`): commands.gda's row, the
@@ -69,19 +68,18 @@ impl CommandData {
                     i32::from(int(7) != BLEND_CODE_INSTANT),
                 ],
                 ATTACK => vec![int(2)],
-                USE_ABILITY => vec![int(0)],
+                USE_ABILITY if d.ints().is_empty() => vec![0],
                 MOVE_TO_LOCATION => vec![i32::from(flag(1))],
                 _ => d.ints().to_vec(),
             },
             floats: match kind {
                 WAIT => vec![int(0) as f32 / crate::ai::ai_slice::MS_PER_SECOND],
                 PLAY_ANIMATION => Vec::new(),
-                USE_ABILITY => vec![d.floats().first().copied().unwrap_or(-1.0)],
+                USE_ABILITY if d.floats().is_empty() => vec![-1.0],
                 _ => d.floats().to_vec(),
             },
             objects: match kind {
                 JUMP_TO_LOCATION => Vec::new(),
-                USE_ABILITY => d.objects().first().copied().into_iter().collect(),
                 _ => d.objects().to_vec(),
             },
             strings: d.strings().to_vec(),
@@ -147,7 +145,7 @@ impl CommandData {
                 read(&[self.int(0), 0, self.int(1), 0, self.int(4), self.int(5), 0, blend])
             }
             ATTACK => read(&[0, 0, self.int(0)]),
-            USE_ABILITY => read(&[self.int(0)]),
+            USE_ABILITY if self.ints.is_empty() => read(&[0]),
             MOVE_TO_LOCATION | FLY | JUMP_TO_LOCATION => read(&[]),
             _ => read(&self.ints),
         }
@@ -156,7 +154,7 @@ impl CommandData {
     pub(super) fn saved_floats(&self) -> &[f32] {
         match self.kind {
             WAIT | PLAY_ANIMATION => &[],
-            USE_ABILITY => self.floats.get(..1).unwrap_or(&[-1.0]),
+            USE_ABILITY if self.floats.is_empty() => &[-1.0],
             _ => &self.floats,
         }
     }
@@ -185,7 +183,6 @@ impl CommandData {
                     self.flags.iter().map(|b| i32::from(*b)).collect()
                 },
                 objects: match self.kind {
-                    USE_ABILITY => vec![self.object(0), OBJECT_INVALID],
                     JUMP_TO_LOCATION => self.location.iter().map(|l| l.area).collect(),
                     _ => self.objects.clone(),
                 },

@@ -42,7 +42,14 @@ pub(super) fn use_start<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     {
         *first = walk;
     }
-    if let Some(o) = cx.game.world.orders_mut(object) {
+    if let Some(o) = cx.game.world.orders_mut(object)
+        && let Some(current) = o.current.as_mut().filter(|c| c.id == command.id)
+    {
+        // SetAbilityResult reads object 1 of the live command. Bind a tag lookup once,
+        // before pending can reserve the item or a script can end the command.
+        if casting.item != crate::scripting::value::OBJECT_INVALID {
+            current.set_object(1, casting.item);
+        }
         for step in steps {
             o.sub_actions.push(step);
         }

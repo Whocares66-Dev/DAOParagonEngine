@@ -724,3 +724,155 @@ fn a_member_losing_an_ability_works_the_tracking_out_again() {
         assert_eq!(survival_rank(&w), row.rank, "{}", row.case);
     }
 }
+
+// Run the command through the same pending and ability_core scripts for both item sources.
+// Keep each event under its type so that an instant impact cannot overwrite the start.
+fn run_item_command(allow: bool) -> (World, u32, u32, u32, TableRows) {
+    use crate::game::carry_out::{
+        StepCx, step_commands,
+        tests::{Bare, nowhere},
+    };
+    use crate::game::combat::ability::ABILITY_CORE;
+    use crate::gui::explore_actions::{AbilityOrder, use_ability};
+    use crate::scripting::commands::names::{
+        ADD_COMMAND, COMMAND_USE_ABILITY, GET_EVENT_TYPE, INT_TO_STRING, SET_ABILITY_RESULT,
+    };
+    let (mut w, hero, other, _) = item_party();
+    w.activity_mut(hero).unwrap().active = true;
+    health(&mut w, hero, 10.0, 10.0);
+    let item = into_pack(&mut w, "potion_a");
+    let rows = TableRows::default()
+        .int(abi_base::ID, "TargetType", ITEM_ABILITY, TARGET_SELF)
+        .int(abi_base::ID, "Speed", ITEM_ABILITY, 0)
+        .int(abi_base::ID, "ConjureAnim", ITEM_ABILITY, 0)
+        .int(abi_base::ID, "ConjureVFX", ITEM_ABILITY, 0)
+        .with(&USE_ROWS);
+    assert!(has_ability_source(&w, hero, ITEM_ABILITY, "potion_a", Some(item)));
+    if allow {
+        let order = run_counted(
+            &mut w,
+            &rows,
+            COMMAND_USE_ABILITY,
+            &[
+                I(ITEM_ABILITY),
+                O(hero),
+                F(0.0),
+                F(0.0),
+                F(0.0),
+                F(-1.0),
+                Value::String("potion_a".into()),
+            ],
+            5,
+        )
+        .remove(0);
+        run_with(&mut w, &rows, hero, ADD_COMMAND, &[O(hero), order, I(0), I(0), I(0)]);
+    } else {
+        assert_eq!(
+            rule_with(&mut w, &rows, |f| use_ability(
+                &mut f.game,
+                ITEM_ABILITY,
+                hero,
+                item,
+                hero,
+                None
+            )),
+            AbilityOrder::Queued
+        );
+    }
+    with_script(&mut w, hero, "pending");
+    crate::test_support::declare_events(&mut w, hero, &["32", "31"]);
+    let mut scripts = Scripts::default()
+        .with(keeper("pending", answer(i32::from(allow))))
+        .with(script(
+            ABILITY_CORE,
+            vec![
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_TYPE,
+                    args: 1,
+                },
+                Op::Action {
+                    command: INT_TO_STRING,
+                    args: 1,
+                },
+                Op::SelfObject,
+                Op::Action {
+                    command: SET_LOCAL_EVENT,
+                    args: 3,
+                },
+                Op::Const(I(0)),
+                Op::SelfObject,
+                Op::Action {
+                    command: SET_ABILITY_RESULT,
+                    args: 2,
+                },
+            ],
+        ));
+    told(&mut w);
+    let mut host = Bare::default();
+    for i in 0..10 {
+        rule_in(&mut w, &rows, Some(&mut scripts), |f| {
+            step_commands(
+                &mut StepCx {
+                    game: &mut f.game,
+                    ctx: crate::ai::move_update::PathContext {
+                        scene: None,
+                        focus: None,
+                        safe_spot: &nowhere,
+                    },
+                    object: hero,
+                    now: i as f32 * 0.1,
+                    frame_ms: 100.0,
+                    update_ms: 100.0,
+                },
+                &mut host,
+            );
+        });
+        if w.under_way(hero).is_none() || w.finished(hero) {
+            break;
+        }
+    }
+    let pending = &w.script_state(hero).unwrap().locals.events["e"];
+    assert_eq!(
+        pending.kind,
+        crate::scripting::event_types::command_pending::KIND,
+        "{:?}",
+        host.carrier.lines
+    );
+    assert_eq!(pending.data.objects()[2], item);
+    (w, hero, other, item, rows)
+}
+
+#[test]
+fn refused_item_pending_releases_actual_reserved_item() {
+    let (mut w, hero, other, item, rows) = run_item_command(false);
+    assert_eq!(
+        told_of(&mut w, crate::game::commands::COMMAND_COMPLETE),
+        [(hero, vec![USE_ABILITY, FAILED, ITEM_ABILITY])]
+    );
+    assert!(reservations(&w, item).is_empty());
+    assert!(rule_with(&mut w, &rows, |f| crate::game::items::can_use::can_use_item(
+        &mut f.game,
+        other,
+        item
+    )));
+}
+
+#[test]
+fn tagged_item_cast_preserves_item_through_impact() {
+    let (w, hero, _, item, _) = run_item_command(true);
+    let events = &w.script_state(hero).unwrap().locals.events;
+    for kind in [crate::game::combat::ability::ABILITY_CAST_START, ABILITY_CAST_IMPACT] {
+        let event = &events[&kind.to_string()];
+        assert_eq!(event.kind, kind);
+        assert_eq!(event.data.objects()[1], item, "event {kind}");
+    }
+    assert!(reservations(&w, item).is_empty());
+}

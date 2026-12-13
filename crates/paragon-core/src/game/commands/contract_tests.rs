@@ -43,8 +43,6 @@
 //! 6. A location with the empty orientation: `CommandMoveToLocation` (0x0066F1D2), `CommandFly` (0x0066F6DF) and
 //!    `CommandJumpToLocation` (0x0067010E) write vector 1 as it is; `CommandData::to_saved` drops a (0, 0, 0) vector 1,
 //!    the mark of a click's move.
-//! 7. A use of an ability's record: `to_saved` writes two objects and one float whatever SetCommandObject or
-//!    SetCommandFloat grew; `Command::Write` 0x007439C0 writes the block whole.
 //! 8. SetCommandFloat on a wait or an animation: the exe keeps the float (`CDataArrays::SetFloat` 0x00A5B7D0) and
 //!    GetCommandFloat reads it; Paragon drops it.
 //! 9. SetCommandFloat and SetCommandObject with an index below -1: the exe asks its vector for index + 1 unsigned

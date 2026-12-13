@@ -968,3 +968,34 @@ fn an_attack_saved_on_its_approach_is_saved_under_way_with_its_list() {
     assert_eq!(subs.map(|l| l.len()), Some(0));
     assert_eq!(queue.iter().map(|c| i32::from(c.kind)).collect::<Vec<_>>(), [WAIT]);
 }
+
+#[test]
+fn queued_ability_timeout_survives_save_restore() {
+    use crate::game::approach::{Approach, approach_timeout};
+    let (mut s, c) = alone();
+    let mut command = CommandData {
+        kind: USE_ABILITY,
+        ints: vec![30001, 7],
+        floats: vec![-1.0, 1.0, 2.0, 3.0, 4.0, 0.25],
+        objects: vec![c, 9, 11],
+        ..Default::default()
+    };
+    s.w.add_command(c, command.clone());
+    let (queue, current, subs) = s.w.saved_commands(c, &|_, _| None);
+    s.w.load_commands(c, current.as_ref(), &queue, subs);
+    let loaded = &s.w.orders(c).unwrap().commands[0];
+    for order in [&command, loaded] {
+        let mut approach = Approach::new(0.0, approach_timeout(order));
+        assert!(!approach.timed_out());
+        approach.tick_approach_timer(250);
+        assert!(approach.timed_out(), "the approach expires at 250 ms");
+    }
+    assert_eq!(loaded.floats, command.floats);
+    assert_eq!(loaded.objects, command.objects);
+    assert_eq!(loaded.ints, command.ints);
+    command.floats.clear();
+    command.objects = vec![c, OBJECT_INVALID];
+    let defaults = round_trip(command);
+    assert_eq!(defaults.floats, [-1.0]);
+    assert_eq!(defaults.objects, [c, OBJECT_INVALID]);
+}

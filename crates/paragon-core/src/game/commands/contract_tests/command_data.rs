@@ -1381,3 +1381,16 @@ fn a_script_reads_its_own_name_and_resource_nested_or_not() {
         );
     }
 }
+
+#[test]
+fn ability_command_float5_round_trips_through_vm() {
+    let mut f = fixture();
+    let ability = made(
+        &mut f.w,
+        f.c,
+        COMMAND_USE_ABILITY,
+        &use_ability_args(3, f.t, POINT, -1.0, ""),
+    );
+    let timed = made(&mut f.w, f.c, SET_COMMAND_FLOAT, &[ability, F(0.25), I(5)]);
+    assert_eq!(made(&mut f.w, f.c, GET_COMMAND_FLOAT, &[timed, I(5)]), F(0.25));
+}
