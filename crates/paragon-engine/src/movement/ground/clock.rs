@@ -11,6 +11,8 @@ pub struct PhysicsStep {
     clock: paragon_core::physics::physics_scene::SceneClock,
     /// The substeps taken this frame.
     pub substeps: u32,
+    /// The pause state sampled by the scene clock. A running frame can also have zero substeps.
+    pub(crate) paused: bool,
 }
 
 impl PhysicsStep {
@@ -39,5 +41,8 @@ fn simulate_physics(time: Option<Res<Time>>, clock: Option<Res<WorldClock>>, mut
     let elapsed = time.as_deref().map_or(0.0, Time::delta_secs);
     let stopped = clock.as_deref().is_some_and(WorldClock::world_clocks_stopped);
     let substeps = step.bypass_change_detection().clock.simulate(elapsed, stopped);
+    step.reborrow()
+        .map_unchanged(|step| &mut step.paused)
+        .set_if_neq(stopped);
     step.map_unchanged(|step| &mut step.substeps).set_if_neq(substeps);
 }

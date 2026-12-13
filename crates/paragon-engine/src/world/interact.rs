@@ -70,6 +70,8 @@ struct ReportState {
     velocities: HashMap<ShapePair, CoreVec3>,
     /// Each creature's foot position at the end of the previous physics step, for substep interpolation/sweeps.
     last_positions: HashMap<u32, [f32; 3]>,
+    /// Rebuilt from live controllers so an inactive creature cannot retain an old sweep origin.
+    next_positions: HashMap<u32, [f32; 3]>,
     /// Controlled creature's area at the previous physics step; changing areas resets cached positions and overlaps.
     last_area: Option<u32>,
     /// Active collision scene; replacing the scene (e.g. same-area save reload) resets cached positions and overlaps.
@@ -195,7 +197,7 @@ fn trigger_report(
         state.last_positions.clear();
         state.last_area = area;
     }
-    let substeps = step.map_or(0, |s| s.substeps);
+    let (substeps, paused) = step.map_or((0, true), |s| (s.substeps, s.paused));
     let Some(area) = area else {
         if substeps > 0 {
             state.overlapping.clear();
@@ -224,9 +226,11 @@ fn trigger_report(
 
     let ReportState {
         last_positions,
+        next_positions,
         active_creatures,
         ..
     } = &mut *state;
+    next_positions.clear();
     active_creatures.clear();
     for &creature in scene_creatures.of(area) {
         let Some(entity) = objects.entity(creature) else {
@@ -258,21 +262,6 @@ fn trigger_report(
             continue;
         }
         let curr = place.position.to_array();
-        if substeps == 0 {
-            let dummy = placement::Controller {
-                radius: 0.0,
-                height: 0.0,
-                above: 0.0,
-            };
-            active_creatures.push((creature, dummy, curr, curr));
-            continue;
-        }
-        let whole = cs.controller(&data);
-        let report = placement::Controller {
-            radius: whole.radius * traps::REPORT_CAPSULE_SCALE,
-            height: whole.height * traps::REPORT_CAPSULE_SCALE,
-            above: whole.above,
-        };
         let prev = match last_positions.get(&creature).copied() {
             Some(last) => {
                 let dx = curr[0] - last[0];
@@ -286,21 +275,22 @@ fn trigger_report(
             }
             None => curr,
         };
+        // Running fractional frames keep the last step's endpoint until it can be swept.
+        // New controllers and teleports already have prev == curr. A pause rebases all controllers.
+        next_positions.insert(creature, if substeps == 0 && !paused { prev } else { curr });
+        if substeps == 0 {
+            continue;
+        }
+        let whole = cs.controller(&data);
+        let report = placement::Controller {
+            radius: whole.radius * traps::REPORT_CAPSULE_SCALE,
+            height: whole.height * traps::REPORT_CAPSULE_SCALE,
+            above: whole.above,
+        };
         active_creatures.push((creature, report, prev, curr));
     }
 
-    if substeps == 0 {
-        let ReportState {
-            last_positions,
-            active_creatures,
-            ..
-        } = &mut *state;
-        last_positions.clear();
-        for &(creature, _, _, curr) in active_creatures.iter() {
-            last_positions.insert(creature, curr);
-        }
-        return;
-    }
+    std::mem::swap(last_positions, next_positions);
 
     let placeable = |owner| {
         objects
@@ -369,15 +359,6 @@ fn trigger_report(
         if !step_report.entered.is_empty() || !step_report.staying.is_empty() {
             pending.0.push(step_report);
         }
-    }
-    let ReportState {
-        last_positions,
-        active_creatures,
-        ..
-    } = &mut *state;
-    last_positions.clear();
-    for &(creature, _, _, curr) in active_creatures.iter() {
-        last_positions.insert(creature, curr);
     }
 }
 
@@ -731,8 +712,7 @@ mod tests {
         assert_eq!(events[0].1, [CoreVec3::new(4.0, 0.0, 0.0)]);
     }
 
-    #[test]
-    fn paused_move_refreshes_last_positions_without_sweeping_on_unpause() {
+    fn clocked_trap(frame: f32) -> (App, u32, u32) {
         let ground = Ground::empty();
         let (mut app, _area, hero, trap) = test_app(ground.clone());
         ground.insert_test_prop(
@@ -746,20 +726,51 @@ mod tests {
                 follows: None,
             }],
         );
+        app.add_plugins(crate::movement::ground::PhysicsClockPlugin);
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs_f32(frame));
+        app.insert_resource(time);
+        (app, hero, trap)
+    }
+
+    #[test]
+    fn running_fractional_frame_preserves_trap_sweep() {
+        let (mut app, hero, trap) = clocked_trap(paragon_core::physics::physics_scene::MAX_TIMESTEP / 2.0);
+        for (x, steps) in [(-2.0, 0), (-2.0, 1), (2.0, 0), (2.0, 1)] {
+            assert!(trap_events(&app, trap).is_empty());
+            set_pos(&mut app, hero, CoreVec3::new(x, 0.0, 0.0));
+            app.update();
+            assert_eq!(app.world().resource::<PhysicsStep>().substeps, steps);
+        }
+        let events = trap_events(&app, trap);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].0, [hero]);
+    }
+
+    #[test]
+    fn paused_move_refreshes_last_positions_without_sweeping_on_unpause() {
+        use paragon_core::world::state::timer::WorldClock;
+        let (mut app, hero, trap) = clocked_trap(paragon_core::physics::physics_scene::MAX_TIMESTEP);
         set_pos(&mut app, hero, CoreVec3::new(-2.0, 0.0, 0.0));
-        app.world_mut().resource_mut::<PhysicsStep>().substeps = 1;
         app.update();
+        assert_eq!(app.world().resource::<PhysicsStep>().substeps, 1);
         assert!(trap_events(&app, trap).is_empty());
 
         // Move across the thin box while paused (substeps == 0), as in a conversation/cutscene.
         set_pos(&mut app, hero, CoreVec3::new(2.0, 0.0, 0.0));
-        app.world_mut().resource_mut::<PhysicsStep>().substeps = 0;
+        app.world_mut()
+            .resource_mut::<WorldClock>()
+            .set_world_clocks_stopped(true);
         app.update();
+        assert_eq!(app.world().resource::<PhysicsStep>().substeps, 0);
         assert!(trap_events(&app, trap).is_empty());
 
         // Unpause: must not sweep a chord from the pre-pause position.
-        app.world_mut().resource_mut::<PhysicsStep>().substeps = 1;
+        app.world_mut()
+            .resource_mut::<WorldClock>()
+            .set_world_clocks_stopped(false);
         app.update();
+        assert_eq!(app.world().resource::<PhysicsStep>().substeps, 1);
         assert!(
             trap_events(&app, trap).is_empty(),
             "paused move must not sweep on unpause"

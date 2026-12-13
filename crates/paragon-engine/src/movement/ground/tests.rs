@@ -542,3 +542,22 @@ fn walks_over(floors: &[[f32; 3]], posts: &[f32], clearance: f32) -> bool {
         clearance,
     )
 }
+
+impl Ground {
+    /// A walkable box with its top face through the origin.
+    pub(crate) fn test_slope(angle: f32) -> Self {
+        let ground = Self::empty_static();
+        let turn = Quat::from_rotation_y(angle);
+        let centre = turn * (Vec3::NEG_Z * HALF_EXTENT);
+        let phy = phy_with_box_dimensions(
+            &[(PHY_BOX, [0.0; 3], true)],
+            PHY_MASK_PLACEABLES,
+            [10.0, 10.0, HALF_EXTENT],
+        );
+        let prop = ground
+            .add_placeable(OWNER, &phy, &[], centre.to_array(), turn.to_array(), true, false)
+            .unwrap();
+        ground.0.collision.write().unwrap().set_prop_mask(prop, WALKABLE);
+        ground
+    }
+}

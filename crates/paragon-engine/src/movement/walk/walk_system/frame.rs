@@ -130,7 +130,7 @@ struct WalkSnapshot {
     has_facing_asked: bool,
     drawn: bool,
     pace: f32,
-    ground_normal: Vec3,
+    ground_normal: Option<[f32; 3]>,
     root: RecordView,
     aim_target: AimTarget,
     prev_move_dir: Option<CoreVec2>,
@@ -286,13 +286,14 @@ pub(in crate::movement::walk) fn walk(
                         column.table_speed(tables, p.appearance_row)
                     }),
                 };
-                // The ground's normal under a creature that may step this frame (the frame's +0x20, `RefreshGroundCache`).
+                // A standing turn can begin after this snapshot. Leave an unsampled normal
+                // absent so placement probes the surface if the controller does step.
                 let ground_normal = if walker_ro.is_walking() || walker_ro.motion == Motion::Moving {
                     ground
                         .and_then(|g| g.ground_height(at.translation.to_array()))
-                        .map_or(Vec3::Z, |hit| Vec3::from_array(hit.normal))
+                        .map(|hit| hit.normal)
                 } else {
-                    Vec3::Z
+                    None
                 };
                 // The creature's root motion record as its movement update begins (`CCCreature::UpdateMovement` 0x006BB890
                 // reads it through `IsRootMotionClipHeld` 0x00695670); a creature with no script object has none.
@@ -552,7 +553,7 @@ pub(in crate::movement::walk) fn walk(
                     at: snapshot.at.translation,
                     next,
                     dt: snapshot.gated_dt,
-                    ground_normal: Some(snapshot.ground_normal.to_array()),
+                    ground_normal: snapshot.ground_normal,
                     manual: state.place.is_some_and(|p| p.placement.manual),
                     in_area: state.object.is_some_and(|o| o.kind == ObjectType::Creature)
                         && state.in_area
@@ -839,7 +840,7 @@ fn run_controller_update(
         ms,
         position: snapshot.at.translation.core(),
         orientation: controller.orientation,
-        ground_normal: snapshot.ground_normal.core(),
+        ground_normal: snapshot.ground_normal.map_or(CoreVec3::Z, CoreVec3::from_array),
         pace: snapshot.pace,
         in_combat,
         drawn: snapshot.drawn,
@@ -850,7 +851,7 @@ fn run_controller_update(
 }
 
 #[cfg(test)]
-mod dead_creature_tests {
+mod tests {
     use super::walk;
     use crate::movement::transition::ClipMotions;
     use crate::scripting::objects::spawn_drawing;
@@ -875,6 +876,57 @@ mod dead_creature_tests {
         }
         fn removed_when_dead(&self, _appearance: i32) -> bool {
             false
+        }
+    }
+
+    #[test]
+    fn standing_turn_samples_ground_before_controller_displacement() {
+        use paragon_core::ai::pathfinding::grid::{Grid, WalkGrid};
+        for (degrees, expected) in [(0.0_f32, 0.0), (70.0, 1.0 / 6.0)] {
+            let ground = super::Ground::test_slope(degrees.to_radians());
+            let normal = ground.ground_height([0.0; 3]).unwrap().normal;
+            assert!((normal[2] - degrees.to_radians().cos()).abs() < 1e-4);
+
+            let mut made = paragon_core::world::World::default();
+            let area = made.add(ObjectType::Area, "area", "", made.module(), CoreVec3::ZERO);
+            let id = made.add(ObjectType::Creature, "walker", "", area, CoreVec3::ZERO);
+            made.activity_mut(id).unwrap().active = true;
+            made.place_mut(id).unwrap().orientation = CoreVec3::Y;
+            made.creature_mut(id).unwrap().facing_asked = Some(CoreVec3::from_angle(10.0));
+            assert!(paragon_core::world::placement::controller_stands(
+                &made,
+                &paragon_core::game::NoTables,
+                id
+            ));
+            let grid = WalkGrid::new(Grid {
+                columns: 2,
+                rows: 2,
+                cell_size: 1.0,
+                cells: vec![0; 4],
+                heights: vec![0; 4],
+                sounds: vec![0; 4],
+                ..Default::default()
+            });
+            made.set_walk_grid(area, grid, std::sync::Arc::new(NoPlaceableTypes));
+
+            let mut app = App::new();
+            made.move_into(app.world_mut());
+            let mut time = Time::<()>::default();
+            time.advance_by(std::time::Duration::from_secs_f32(1.0 / 30.0));
+            app.insert_resource(time);
+            app.insert_resource(ground);
+            app.insert_resource(crate::world::level::ShownArea(Some(area)));
+            app.init_resource::<ClipMotions>();
+            app.add_systems(Update, walk);
+            let drawing = spawn_drawing(app.world_mut(), id, (Walker::default(), Transform::IDENTITY));
+            app.update();
+            let walker = app.world().get::<Walker>(drawing).unwrap();
+            assert_ne!(walker.orientation, CoreVec3::Y);
+            assert!(
+                (walker.slide.0 - expected).abs() < 1e-5,
+                "slope {degrees}, slide {}",
+                walker.slide.0
+            );
         }
     }
 
