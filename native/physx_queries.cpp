@@ -601,6 +601,7 @@ struct ControllerScene::Impl
 
     struct HitReport : physx::PxUserControllerHitReport
     {
+        double lowEdgeLimit = 0.0;
         bool nonWalkableSupport = false;
         bool walkableSupport = false;
         float minNonWalkableNormalZ = 1.0F;
@@ -623,6 +624,12 @@ struct ControllerScene::Impl
             const auto bits = hit.shape->getQueryFilterData().word0;
             if ((bits & kNonWalkable) != 0 && (bits & kWalkable) == 0)
             {
+                // A low box edge across the floor (e.g. stair trim) can support a step.
+                // A zero-step retry changes a downward contact into a steep side contact
+                // with the same edge, trapping the capsule even on a clear walk grid.
+                if (hit.shape->getGeometry().getType() == physx::PxGeometryType::eBOX &&
+                    hit.worldPos.z <= lowEdgeLimit)
+                    return;
                 nonWalkableSupport = true;
                 if (hit.worldNormal.z < minNonWalkableNormalZ)
                     minNonWalkableNormalZ = hit.worldNormal.z;
@@ -819,6 +826,10 @@ std::uint32_t ControllerScene::Move(const Point &centre, float radius, float hei
     } cctFilter(others.size());
     const physx::PxFilterData groups(mask, 0, 0, 0);
     const physx::PxControllerFilters filters(&groups, &filter, &cctFilter);
+    // Compare contact height to the starting feet, independent of the length of a frame.
+    // Keep the exception within the bottom hemisphere and half the allowed step height.
+    const float feet = centre[2] - height * 0.5F - radius - skin;
+    impl_->hitReport.lowEdgeLimit = feet + std::min(radius, step * 0.5F);
     const auto climbedNonWalkable = [&](const physx::PxExtendedVec3 &pos) {
         return static_cast<float>(pos.z) > centre[2] + 0.005F && impl_->hitReport.nonWalkableSupport &&
                !impl_->hitReport.walkableSupport;

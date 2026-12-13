@@ -1934,3 +1934,49 @@ fn ost100d_chunk_tiles_pair_fine_only_placements_and_shipped_states_carry_stenci
     assert_eq!(fine_only, 166);
     assert_eq!(coarse_only, 0);
 }
+
+/// The last tread below the villagers in Wilhelm's cellar has a raised lip on the walkable floor.
+#[test]
+fn the_honnleath_cellar_stair_reaches_the_landing() {
+    let Some(index) = index() else { return };
+    if !index.has("shl100d.arl") {
+        return;
+    }
+    let bytes = index.read("shl100d.opf").unwrap_or_else(|_| {
+        paragon_assets::Grid::parse(&index.read("shl100d.arl").expect("arl"))
+            .expect("grid")
+            .collision
+    });
+    let mut scene = paragon_assets::Collision::new();
+    scene.add_level(&bytes).expect("cellar physics");
+    for pace in [0.05, 0.1, 0.2] {
+        let mut centre = [-24.47, 54.415, -4.392 + 0.8];
+        for _ in 0..40 {
+            centre = scene
+                .move_controller(
+                    paragon_assets::ControllerMove {
+                        centre,
+                        radius: 0.21,
+                        height: 0.98,
+                        motion: [0.0, -pace, -9.81],
+                        step_offset: 0.5,
+                        contact_offset: 0.1,
+                        slope_limit: 0.500_001_7,
+                        min_distance: 0.001,
+                        elapsed: pace / 5.0,
+                        mask: 0x0201_1134,
+                    },
+                    &[],
+                )
+                .expect("controller step")
+                .centre;
+            if centre[1] < 53.0 {
+                break;
+            }
+        }
+        assert!(
+            centre[1] < 53.0 && (centre[2] + 3.609).abs() < 0.1,
+            "pace {pace} ended at {centre:?}"
+        );
+    }
+}

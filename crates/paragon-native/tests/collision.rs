@@ -803,3 +803,38 @@ fn sdk_controller_reuses_pooled_obstacle_controllers_across_varying_counts() {
     let two = [[5.0, 0.0, 0.4, 0.9, 0.3], [1.6, 0.0, 0.4, 0.9, 0.3]];
     assert!(scene.move_controller(movement, &two).unwrap().centre[0] < 1.1);
 }
+
+#[test]
+fn a_low_square_lip_across_a_walkable_floor_does_not_trap_small_steps() {
+    // The last tread of the cellar stair has a raised, nonwalkable edge. The normal on the
+    // rounded bottom of a moving capsule changes with the distance advanced in one frame.
+    let mut scene = level(
+        "",
+        concat!(
+            r#"<NxBoxShapeDesc dimensions="20 20 0.5"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 0 0 -0.5</localPose><NxGroupsMask bits0="33554464"/></NxShapeDesc></NxBoxShapeDesc>"#,
+            r#"<NxBoxShapeDesc dimensions="0.2 2 0.085"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 1 0 0.085</localPose><NxGroupsMask bits0="16777248"/></NxShapeDesc></NxBoxShapeDesc>"#,
+        ),
+        IDENTITY,
+    );
+    for pace in [0.05, 0.1, 0.2] {
+        let mut centre = [0., 0., 0.8];
+        for _ in 0..(2.0_f32 / pace) as usize {
+            centre = scene
+                .move_controller(
+                    ControllerMove {
+                        centre,
+                        radius: 0.21,
+                        height: 0.98,
+                        ..controller_move([pace, 0., -9.81])
+                    },
+                    &[],
+                )
+                .unwrap()
+                .centre;
+        }
+        assert!(
+            centre[0] > 1.7 && (centre[2] - 0.8).abs() < 0.02,
+            "pace {pace} ended at {centre:?}"
+        );
+    }
+}
