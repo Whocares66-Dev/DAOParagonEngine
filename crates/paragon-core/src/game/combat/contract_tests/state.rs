@@ -301,6 +301,15 @@ fn the_enter_plays_in_front_and_the_draw_waits_its_turn() {
     }
 }
 
+/// A pending order does not suppress a beast's exit animation. Leaving combat
+/// must preserve the order behind that animation, just as entering does.
+#[test]
+fn a_beast_leaving_combat_keeps_its_queued_wait_after_the_exit() {
+    let (w, c) = changed(BEAST, 1, 0);
+    assert_eq!(queued(&w, c), [(PLAY_ANIMATION, EXIT), (WAIT, 0)]);
+    assert!(w.orders(c).unwrap().current.is_none());
+}
+
 /// When a humanoid enters combat with a command under way or its weapons drawn, the creature shall never queue a draw.
 /// [EnterCombat 0x006ABA40: 0x006ABA80, 0x006ABA8F]
 #[test]
