@@ -111,6 +111,37 @@ fn recent_log(path: &std::path::Path) -> std::io::Result<Value> {
     Ok(json!({"warn":warn,"error":error,"top":top}))
 }
 
+/// An encounter can swap an enemy for a living dialogue actor who joins the
+/// party. The retired actor can still have a bag and a marker. Require a
+/// different template and the same named character, not just a shared bark.
+fn living_replacement(
+    w: &paragon_core::world::World,
+    area: u32,
+    corpse: &paragon_core::world::state::object::Object,
+) -> Option<u32> {
+    use crate::conversation::dialogue::open_conversation::Dialogue;
+    use paragon_core::world::state::activity::Activity;
+    if !corpse.dialog.is_set() || corpse.resref.is_empty() || corpse.name == Default::default() {
+        return None;
+    }
+    let owner = w.ecs().get_resource::<Dialogue>().and_then(Dialogue::owner);
+    owner
+        .into_iter()
+        .chain(w.party_state().membership.pool().iter().copied())
+        .find(|&id| {
+            w.creature(id).is_some()
+                && w.activity(id).is_some_and(Activity::is_active)
+                && w.place(id).is_some_and(|p| p.area == area)
+                && !w.is_dead(id)
+                && w.get(id).is_some_and(|live| {
+                    !live.resref.is_empty()
+                        && live.resref != corpse.resref
+                        && live.dialog == corpse.dialog
+                        && super::area::name(w, live) == super::area::name(w, corpse)
+                })
+        })
+}
+
 pub(in crate::remote) fn watchdog(
     In(_): In<Option<Value>>,
     world: &World,
@@ -174,6 +205,14 @@ pub(in crate::remote) fn watchdog(
         if w.is_dead(id) {
             let loot = area::corpse(w, data, o);
             if loot.items || loot.sparkle {
+                if !active
+                    && position.is_some()
+                    && !w.is_hero(id)
+                    && let Some(replacement) = living_replacement(w, area, o)
+                {
+                    scenery.push(json!({"kind":"retired_actor","id":id,"replacement":replacement,"bag":loot.bag}));
+                    continue;
+                }
                 // Exploding creatures (creature_core) hide until DestroyObject fires.
                 // Their inventory never becomes a pickup. A refused destroy leaves
                 // the pending flag set, so require a real event and an eligible target.

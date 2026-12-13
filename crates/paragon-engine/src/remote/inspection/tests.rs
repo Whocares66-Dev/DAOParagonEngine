@@ -326,6 +326,53 @@ fn watchdog_requires_corpse_shapes_in_visible_rooms_within_draw_distance() {
 }
 
 #[test]
+fn watchdog_distinguishes_a_recruited_replacement_from_unrelated_hidden_loot() {
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::{
+        game::{combat::HEALTH, party::membership::set_follower_state},
+        math::Vec3 as Position,
+        world::properties::PropertyValue,
+    };
+    let mut world = World::new();
+    let w = RulesWorld::install(&mut world);
+    let area = w.add(ObjectType::Area, "road", "", w.module(), Position::ZERO);
+    w.put_in_area(w.hero(), area);
+    let corpse = w.add(ObjectType::Creature, "enemy", "enemy", area, Position::ZERO);
+    let recruit = w.add(ObjectType::Creature, "friend", "friend", area, Position::ZERO);
+    for id in [corpse, recruit] {
+        let actor = w.get_mut(id).unwrap();
+        actor.name.text = Some("Scout".into());
+        actor.dialog.conversation = "scout_main".into();
+    }
+    w.store_property(recruit, HEALTH, PropertyValue::Current, 50.);
+    w.store_property(corpse, HEALTH, PropertyValue::Current, 0.);
+    w.set_money(corpse, 5);
+    w.activity_mut(corpse).unwrap().active = false;
+    let check = |world: &mut World, replaced: bool| {
+        let report = world.run_system_once_with(super::watchdog, None).unwrap().unwrap();
+        let invalid = report["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["kind"] == "invalid_loot" && i["id"] == corpse);
+        assert_eq!(invalid, !replaced, "{report}");
+        if replaced {
+            assert_eq!(report["summary"]["scenery"][0]["replacement"], recruit);
+        }
+    };
+    check(&mut world, false);
+    set_follower_state(RulesWorld::from_ecs_mut(&mut world), recruit, 1);
+    check(&mut world, true);
+    RulesWorld::from_ecs_mut(&mut world)
+        .get_mut(recruit)
+        .unwrap()
+        .dialog
+        .conversation
+        .clear();
+    check(&mut world, false);
+}
+
+#[test]
 fn only_ignore_hidden_inventory_during_scripted_corpse_removal() {
     use bevy::ecs::system::RunSystemOnce;
     use paragon_core::{game::combat::HEALTH, math::Vec3 as Position, world::properties::PropertyValue};

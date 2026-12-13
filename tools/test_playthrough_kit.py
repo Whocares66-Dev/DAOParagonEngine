@@ -300,6 +300,15 @@ class KitTests(unittest.TestCase):
             call(kind="ability", tag="#1", targetId=3, ability=9), call(kind="attack", tag="#2", targetId=3)])
         game.loot.assert_called_once_with(container=3)
 
+    def test_loot_skips_inactive_combat_actor_and_its_hidden_bag(self):
+        game = self.game
+        game.loot = Mock(return_value={"failed": False})
+        actor = dict(id=2, active=False, dead=True, lootable=True, is_party_member=False, body_bag=4)
+        bag = dict(id=4, template="gen_ip_bodybag", body_bag=True, active=True, usable=True, has_items=1)
+        game.area_objects = Mock(return_value=dict(creatures=[actor], placeables=[bag]))
+        game._loot()
+        game.loot.assert_not_called()
+
     def test_loot_includes_exposed_bag_after_corpse_decay(self):
         game = self.game
         game.loot = Mock(return_value={"failed": False})
@@ -316,7 +325,7 @@ class KitTests(unittest.TestCase):
         game.loot = Mock(return_value={"failed": False})
 
         def objects(kind="all", radius=float("inf")):
-            bodies = [dict(id=i, dead=True, lootable=True, is_party_member=False, body_bag=i + 1)
+            bodies = [dict(id=i, active=True, dead=True, lootable=True, is_party_member=False, body_bag=i + 1)
                       for i, distance in [(3, 4), (5, 160)] if distance <= radius]
             bags = [dict(id=i, body_bag=True, has_items=1)
                     for i, distance in [(4, 4), (6, 160), (7, 200)] if distance <= radius]

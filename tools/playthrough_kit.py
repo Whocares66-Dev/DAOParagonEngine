@@ -561,16 +561,16 @@ class ParagonClient:
         result = []
         # Distant quest corpses can already have bags when the area loads.
         area = self.area_objects(radius=ENCOUNTER_RADIUS)
-        bags = set()
         for actor in area["creatures"]:
-            if actor["dead"] and actor["lootable"] and not actor["is_party_member"]:
-                bags.add(actor["body_bag"])
+            # A script can retire a combat actor in favour of a living recruit.
+            # The hidden actor still owns its equipment and a linked bag.
+            if actor["active"] and actor["dead"] and actor["lootable"] and not actor["is_party_member"]:
                 result.append(self.loot(container=actor["id"]))
         for obj in area["placeables"]:
             # Corpse decay clears the hidden body_bag flag when it exposes the
             # dropped placeable. Only take accessible drops, never other containers.
-            exposed = obj.get("template") == "gen_ip_bodybag" and obj["active"] and obj["usable"]
-            if (obj.get("body_bag") or exposed) and obj["has_items"] and obj["id"] not in bags:
+            exposed = obj.get("template") == "gen_ip_bodybag" and not obj["body_bag"]
+            if exposed and obj["active"] and obj["usable"] and obj["has_items"]:
                 result.append(self.loot(container=obj["id"]))
         if any(row["failed"] for row in result):
             self._event("loot_incomplete", results=result)
