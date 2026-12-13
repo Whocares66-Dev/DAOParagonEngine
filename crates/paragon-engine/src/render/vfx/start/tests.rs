@@ -1485,3 +1485,53 @@ fn instantiate_without_a_target_makes_the_hook_item_once() {
     let lit: Vec<(usize, usize)> = made.lights.iter().map(|l| (l.item, l.copy)).collect();
     assert_eq!(lit, [(1, 0)]);
 }
+
+/// When a creature's figure is rebuilt (e.g. entering/exiting conversation or changing gear via `redraw_worn`),
+/// crust/figure-attached sustained VFX whose `root` was despawned with the old figure (like Threaten) must be
+/// destroyed and immediately re-planned in the same frame, while non-crust owner-attached VFX whose `root`
+/// survived `take_away` must be kept without restarting.
+#[test]
+fn figure_rebuild_replays_despawned_crust_vfx_while_keeping_surviving_owner_vfx() {
+    let (mut app, c, drawing) = planned_frames();
+    const CRUST_ID: i32 = 10;
+    const SURVIVING_ID: i32 = 11;
+    // Register both held effects on `c` in core's world.
+    {
+        let w = rules::rules_mut(app.world_mut());
+        *w.effects_mut(c).expect("effects holder") =
+            vec![make_visual_effect(CRUST_ID, 90281), make_visual_effect(SURVIVING_ID, 90282)].into();
+    }
+
+    // Spawn a figure + GOB child for the crust effect, and a surviving root for the non-crust effect.
+    let old_figure = app.world_mut().spawn(crate::creature::figure::FigureOf(drawing)).id();
+    let old_gob = app.world_mut().spawn(ChildOf(old_figure)).id();
+    let surviving_root = app.world_mut().spawn(ChildOf(drawing)).id();
+
+    let mut crust_vfx = VisualEffect::bare([None, None, None, None], drawing);
+    crust_vfx.root = old_gob;
+    crust_vfx.key = Some((c, CRUST_ID));
+    crust_vfx.objects = EffectObjects::create(c, false, None);
+    let crust_entity = app.world_mut().spawn(crust_vfx).id();
+
+    let mut surviving_vfx = VisualEffect::bare([None, None, None, None], drawing);
+    surviving_vfx.root = surviving_root;
+    surviving_vfx.key = Some((c, SURVIVING_ID));
+    surviving_vfx.objects = EffectObjects::create(c, false, None);
+    let surviving_entity = app.world_mut().spawn(surviving_vfx).id();
+
+    // Flush the initial HasFigure insertion so we test an actual rebuild.
+    app.update();
+    app.world_mut().resource_mut::<Planned>().0.clear();
+
+    // Simulate `take_away` despawning the old figure (taking `old_gob`) and `draw_figures` spawning a new figure.
+    app.world_mut().despawn(old_figure);
+    app.world_mut().spawn(crate::creature::figure::FigureOf(drawing));
+    app.update();
+
+    let planned = &app.world().resource::<Planned>().0;
+    assert_eq!(planned.len(), 1);
+    let (ends, starts) = &planned[0];
+    assert_eq!(ends, &[(crust_entity, Ending::Destroy)]);
+    assert_eq!(starts, &[(c, Some(CRUST_ID))]);
+    assert!(!ends.iter().any(|&(e, _)| e == surviving_entity));
+}

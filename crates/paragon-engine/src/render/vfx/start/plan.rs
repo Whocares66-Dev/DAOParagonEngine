@@ -25,10 +25,12 @@ use std::collections::HashSet;
 #[derive(SystemParam)]
 pub(crate) struct PictureEvents<'w, 's> {
     placed: Query<'w, 's, &'static Draws, Added<Draws>>,
+    rebuilt: Query<'w, 's, (Entity, &'static Draws), Changed<crate::creature::figure::HasFigure>>,
     rewielded: Query<'w, 's, Entity, Changed<crate::world::level::creature_spawn::Weapons>>,
     shown: Res<'w, crate::world::level::ShownArea>,
     shown_area: Local<'s, Option<u32>>,
     carried: Local<'s, Vec<((u32, i32), bool)>>,
+    rebuilt_owners: Local<'s, Vec<Entity>>,
     rewielded_owners: Local<'s, Vec<Entity>>,
     equipped: Local<'s, EquippedItems>,
     have: Local<'s, HashSet<(u32, i32)>>,
@@ -353,6 +355,7 @@ impl EquippedItems {
 /// changed.
 pub(crate) fn plan_effects(
     In(orders): In<Option<super::EffectOrders>>,
+    entities: &bevy::ecs::entity::Entities,
     holders: EffectHolders,
     objects: Query<(Entity, &Draws)>,
     index: ObjectDrawings,
@@ -374,6 +377,10 @@ pub(crate) fn plan_effects(
     // each frame, so neither does this. The area shown: the one whose scene draws, its located effects with it.
     let area = seen.shown.0.unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
     let placed = || seen.placed.iter().filter_map(|d| d.id_in(&holders.ids));
+    let rebuilt_owners = &mut *seen.rebuilt_owners;
+    rebuilt_owners.clear();
+    rebuilt_owners.extend(seen.rebuilt.iter().map(|(entity, _)| entity));
+    let rebuilt_ids = || seen.rebuilt.iter().filter_map(|(_, d)| d.id_in(&holders.ids));
     let rewielded = &mut *seen.rewielded_owners;
     rewielded.clear();
     rewielded.extend(
@@ -397,8 +404,12 @@ pub(crate) fn plan_effects(
     let marker_released =
         |key: (u32, i32)| marker_pass && key.0 == area && key.1 < 0 && !held_markers().any(|(id, _)| id == key.1);
     let has_shows = visuals.iter().any(|(_, v)| v.show_row().is_some());
-    let show_held =
-        has_shows || actives.iter().any(|a| a.1) || placed().next().is_some() || !rewielded.is_empty() || area_entered;
+    let show_held = has_shows
+        || actives.iter().any(|a| a.1)
+        || placed().next().is_some()
+        || !rebuilt_owners.is_empty()
+        || !rewielded.is_empty()
+        || area_entered;
     let place_markers = marker_pass || area_entered;
     let has_markers = place_markers && held_markers().next().is_some();
     let needs_drawings = show_held || !removals.is_empty() || !asked.is_empty() || !engine_placed.is_empty();
@@ -417,6 +428,11 @@ pub(crate) fn plan_effects(
     equipped.changed.clear();
     if needs_drawings || has_markers {
         placed_ids.extend(placed());
+        for id in rebuilt_ids() {
+            if !placed_ids.contains(&id) {
+                placed_ids.push(id);
+            }
+        }
         resumed_ids.extend(actives.iter().filter(|a| a.1).map(|a| a.0));
         equipped.collect(
             &holders.holdings,
@@ -467,9 +483,14 @@ pub(crate) fn plan_effects(
         // 0x006A0D40) stops its effect.
         let owner = effect.owner;
         let drawn_on = Ending::strongest(removed_owners.iter().filter(|r| r.0 == owner).map(|r| r.1));
+        let figure_invalidated = effect.key.is_some()
+            && (!entities.contains(effect.root)
+                || (rebuilt_owners.contains(&owner)
+                    && (effect.asset.row.crust || !effect.shapes.is_empty() || effect.remote.is_some())));
         let ending = endings
             .ending(effect.objects, effect.key, drawn_on)
-            .or_else(|| effect.key.is_some_and(marker_released).then_some(Ending::Stop));
+            .or_else(|| effect.key.is_some_and(marker_released).then_some(Ending::Stop))
+            .or_else(|| figure_invalidated.then_some(Ending::Destroy));
         match ending {
             Some(ending) => ends.push((entity, ending)),
             None => {

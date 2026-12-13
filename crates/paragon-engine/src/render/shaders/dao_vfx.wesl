@@ -221,17 +221,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if (material.misc.y > 0.5) {
         // vfx0_addv.psh: the colour times the multiplier, its alpha no more than its brightest
         // sRGB channel (min(a, max(r_srgb, g_srgb, b_srgb))); drawn SRCALPHA, ONE.
-        // In DX9's sRGB framebuffer, adding a low-alpha soft glow sprite (e.g. a torch halo at
-        // a=0.20..0.30, bright RGB) onto dark geometry lifts sRGB linearly by `a`, whereas in
-        // linear HDR raw `a` injects `a^(1-gamma)` (~3-5x) too much light and turns subtle torch
-        // glows into glaring circular discs. Meanwhile `tinted.rgb` is ALREADY linear (`srgb^2.2`),
-        // so raising `srgb_peak` to 1.55 would double-crush RGB-faded wispy additive flames with
-        // alpha=1.0 (such as Flaming Weapons' `Fire_Whispy` / `smoke_ciga_f4.dds`). Applying the
-        // 1.55 exponent only to `tinted.a` tames dark-scene torch halos while keeping Arcane Shield
-        // legible and preserving wispy additive flames at full strength.
+        // Alpha is authored as a linear opacity factor (never gamma-encoded): raising `tinted.a`
+        // to any power > 1 crushes low-alpha additive spell auras (e.g. Arcane Shield at a=0.13:
+        // a^1.55 = 0.042, >3x dimmer) into near-invisibility, while keeping `tinted.a` linear
+        // preserves spell auras, wispy additive flames, and full-alpha fire alike.
         let srgb_rgb = linear_to_srgb_extended(max(tinted.rgb, vec3<f32>(0.0)));
         let srgb_peak = max(max(srgb_rgb.r, srgb_rgb.g), srgb_rgb.b);
-        let alpha_addv = min(pow(saturate(tinted.a), 1.55), srgb_peak);
+        let alpha_addv = min(saturate(tinted.a), srgb_peak);
         out = vec4<f32>(tinted.rgb, alpha_addv);
     } else {
         // vfx0.psh, vfx0_volumetexture.psh, and vfx0_dba.psh: the colour times the multiplier,
