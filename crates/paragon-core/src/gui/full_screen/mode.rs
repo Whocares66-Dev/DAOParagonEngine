@@ -14,6 +14,32 @@ pub struct GuiModeFollow {
 }
 
 impl Tree {
+    /// Whether this stack still owns a GUI request. A conversation can be ahead of
+    /// it in the FIFO. If the last screen closes then, keep the request until GUI
+    /// enters and can be finished, or until the controller clears the queue.
+    pub fn asks_gui_mode(
+        &self,
+        controller: &crate::game_modes::game_mode_controller::GameModeController,
+        over_death: &mut bool,
+        awaiting_entry: bool,
+    ) -> bool {
+        let current = controller.mode();
+        *over_death = crate::game_modes::screens::pushed_over_death(*over_death, current, self.any_screen());
+        // Only a stacked popup requests GUI. The popup scene itself is always shown.
+        let stacked = self.front_end == IN_GAME
+            && (self.full_screens.ids().contains(&Screen::PopupLayer)
+                || (!matches!(self.full_screens.base(), Screen::PartyPicker | Screen::LevelUp)
+                    && self.any_screen()
+                    && !*over_death));
+        stacked
+            || (awaiting_entry
+                && current != GameMode::Gui
+                && controller
+                    .requests()
+                    .iter()
+                    .any(|request| request.mode == GameMode::Gui))
+    }
+
     /// The GUI mode as the screens make it, once a frame: a full-screen screen up asks for it (`World::ask_gui_mode`),
     /// the last one gone finishes it (`World::finish_gui_mode`); its enter selects the screens' default character
     /// (`SelectDefaultCharacter` 0x0060C890, at 0x00718895); a mode that takes 3 away by itself (a conversation, a
@@ -26,15 +52,11 @@ impl Tree {
     /// inventory on the stack (`ShowInventoryGUIMessage` 0x0060C530 sets "Inventory" full screen).
     pub fn follow_gui_mode(&mut self, world: &mut World, follow: &mut GuiModeFollow) {
         let mode = world.game_mode_controller().mode();
-        let any_screen = self.any_screen();
-        follow.over_death = crate::game_modes::screens::pushed_over_death(follow.over_death, mode, any_screen);
-        // The popup layer on the stack (a box shown outside the modes that show one, `SetScreen(0x1E)`), not merely
-        // shown: its scene is up the whole run (`CClientExoApp::Initialize`, [`Self::client_initialize_scenes`]).
-        let asks = self.front_end == IN_GAME
-            && (self.full_screens.ids().contains(&Screen::PopupLayer)
-                || (!matches!(self.full_screens.base(), Screen::PartyPicker | Screen::LevelUp)
-                    && any_screen
-                    && !follow.over_death));
+        let asks = self.asks_gui_mode(
+            world.game_mode_controller(),
+            &mut follow.over_death,
+            follow.asked && !follow.entered,
+        );
         // The screens as they stand now, which the switch's `OnGameModeChanged` asks of them.
         self.report_screens(world.interface_mut());
         if std::mem::replace(&mut follow.asked, asks) != asks {

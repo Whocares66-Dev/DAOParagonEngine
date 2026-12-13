@@ -195,26 +195,29 @@ impl Hook {
             // lacks); SetValueUnicode's value is decoded to 16-bit units (`Tree::set_value_unicode`).
             "SetValue" | "SetValueUnicode" => {
                 debug!("gui {}: {name} {args}", self.movie);
-                // The tactics screen's writes land in the selected creature's own tactics, in the world lent to the
-                // movie.
-                if name == "SetValue" {
+                let (path, value) = if name == "SetValueUnicode" {
+                    paragon_core::gui::system::gui_fs_command_set_value_unicode(args)
+                } else {
                     let (path, value) = paragon_core::gui::system::gui_fs_command_set_value(args);
-                    let tree = &self.tree;
-                    let written = self
-                        .lend
-                        .with(|lent| crate::ui::tactics::set_value(&mut tree.lock(), &mut lent.world, path, value));
-                    if written == Some(true) {
-                        return None;
-                    }
-                }
-                let message = {
-                    let mut tree = self.tree.lock();
-                    if name == "SetValueUnicode" {
-                        tree.set_value_unicode(args)
-                    } else {
-                        tree.set_value(args)
-                    }
+                    (path, std::borrow::Cow::Borrowed(value))
                 };
+                // Creature attributes belong to the lent world. Even without a current
+                // creature, never cache them under a path shared by every selection.
+                if path == "GUI.SelectedChar.Stats.AutoLevelUp" {
+                    self.lend
+                        .with(|lent| self.tree.lock().set_auto_level(&mut lent.world, &value));
+                    return None;
+                }
+                if let Some(rest) = path
+                    .strip_prefix(paragon_core::ai::tactics::screen::TOKEN)
+                    .and_then(|tail| tail.strip_prefix('.'))
+                {
+                    self.lend.with(|lent| {
+                        crate::ui::tactics::set_value(&mut self.tree.lock(), &mut lent.world, rest, &value)
+                    });
+                    return None;
+                }
+                let message = self.tree.lock().set_attribute(path, &value);
                 if let Some(message) = message {
                     self.messages.lock().unwrap().push(message);
                 }

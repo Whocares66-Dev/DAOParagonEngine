@@ -56,8 +56,6 @@ pub(in crate::ui::gui) fn hud_on_mode_change(
     t.hud = interface.hud;
 }
 
-// Keep the host's screen-stack rules in step with Tree::follow_gui_mode.
-const IN_GAME: u8 = 2;
 pub(super) const SUMMON_LINK: i32 = 0x3F1;
 
 /// Follow the full-screen stack and report its panels before filing a mode change.
@@ -79,13 +77,8 @@ pub(in crate::ui::gui) fn screen_pause(
     };
     let mut tree = tree.lock();
     let current = mode.mode();
-    let any_screen = tree.any_screen();
-    follow.over_death = paragon_core::game_modes::screens::pushed_over_death(follow.over_death, current, any_screen);
-    let asks = tree.front_end == IN_GAME
-        && (tree.full_screens.ids().contains(&Screen::PopupLayer)
-            || (!matches!(tree.full_screens.base(), Screen::PartyPicker | Screen::LevelUp)
-                && any_screen
-                && !follow.over_death));
+    let awaiting_entry = follow.asked && !follow.entered;
+    let asks = tree.asks_gui_mode(mode, &mut follow.over_death, awaiting_entry);
     let panel_shown = tree.is_full_screen_panel_shown();
     if interface.full_screen_panel != panel_shown {
         interface.full_screen_panel = panel_shown;
@@ -148,4 +141,75 @@ fn summoned_default(party: &PartyData, controlled: u32, effects: &Effects) -> Op
 /// enter of explore or combat (crate::modes).
 pub(in crate::ui::gui) fn explore_select_default(tree: Res<SharedTree>) {
     tree.lock().select_default_character(None);
+}
+
+#[test]
+fn closing_stacked_popup_behind_dialog_does_not_leave_gui_paused() {
+    use crate::scripting::rules;
+    use paragon_core::game_modes::game_mode_controller::NoHost;
+    use paragon_core::gui::{ConversationRequest, Popup};
+
+    fn frame_head(world: &mut World) {
+        rules::rules_mut(world).update_game_mode(&mut NoHost);
+    }
+    let mut app = App::new();
+    let tree = SharedTree::default();
+    tree.lock().front_end = 2;
+    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+    let install = paragon_assets::Index::build(&empty, None, None).unwrap();
+    rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+    app.insert_resource(tree.clone())
+        .insert_resource(crate::world::level::Install(std::sync::Arc::new(install)))
+        .init_resource::<crate::conversation::dialogue::talks::Talks>()
+        .add_systems(
+            Update,
+            (frame_head, queue_requests, crate::ui::popup::show, screen_pause).chain(),
+        );
+
+    // Both requests originate after the frame head, while Explore still shows pending boxes.
+    fn queue_requests(world: &mut World, mut queued: Local<bool>) {
+        if std::mem::replace(&mut *queued, true) {
+            return;
+        }
+        let w = rules::rules_mut(world);
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Explore);
+        let owner = w.hero();
+        w.ask_conversation(ConversationRequest {
+            owner,
+            other: u32::MAX,
+            tag: "talker".into(),
+            file: "talk".into(),
+            forced: false,
+        });
+        w.interface_mut().popup_pending = Some(Popup {
+            message: 1,
+            kind: 1,
+            owner,
+            input: false,
+            default_input: 0,
+            notice: None,
+            argument: None,
+        });
+    }
+    app.update();
+    assert!(tree.lock().full_screens.ids().contains(&Screen::PopupLayer));
+    app.update();
+    let w = rules::rules_mut(app.world_mut());
+    assert_eq!(w.game_mode_controller().mode(), GameMode::Dialog);
+    tree.lock().handle_message_dialog_box_closed_message(w);
+    app.update();
+    assert!(rules::rules_mut(app.world_mut()).mark_dialogue_finished());
+    for _ in 0..3 {
+        app.update();
+    }
+    let w = rules::rules(app.world());
+    assert!(tree.lock().full_screens.is_empty());
+    assert_eq!(w.game_mode_controller().mode(), GameMode::Explore);
+    assert!(!w.paused());
+    assert!(
+        !w.game_mode_controller()
+            .requests()
+            .iter()
+            .any(|r| r.mode == GameMode::Gui)
+    );
 }

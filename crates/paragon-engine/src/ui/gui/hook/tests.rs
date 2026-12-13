@@ -214,3 +214,146 @@ fn gui_external_get_main_module_name_0x0051ef50_returns_origins_and_awakening_ti
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+use crate::scripting::rules;
+use crate::ui::gui::lend::Lending;
+use paragon_core::ai::tactics::party_tactics::PartyTactics;
+use paragon_core::gui::full_screen::Screen;
+
+fn party_movie() -> (App, Hook, u32, u32) {
+    use crate::ui::gui::tree_refresh::{SelectionChanged, refresh_tree};
+    use paragon_core::game::party::{membership, selection};
+    use paragon_core::world::state::object::ObjectType;
+    let mut w = paragon_core::world::World::default();
+    let hero = w.hero();
+    let area = w.place(hero).unwrap().area;
+    let follower = w.add(ObjectType::Creature, "f", "f", area, paragon_core::math::Vec3::ZERO);
+    membership::set_follower_state(&mut w, hero, membership::ACTIVE);
+    membership::set_follower_state(&mut w, follower, membership::AVAILABLE);
+    selection::set_selection(&mut w, hero, false);
+    PartyTactics::ensure(&mut w, follower).unwrap().set_row_count(1);
+    for id in [hero, follower] {
+        PartyTactics::ensure(&mut w, id).unwrap().set_party_ai(true);
+        w.interface_mut().quickbars.entry(id).or_default();
+        w.interface_mut().auto_level_up.insert(id, 0);
+    }
+    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+    let hook = Hook {
+        install: Arc::new(paragon_assets::Index::build(&empty, None, None).unwrap()),
+        talks: Talks::default(),
+        tree: SharedTree::default(),
+        calls: Arc::default(),
+        messages: Arc::default(),
+        sounds: Default::default(),
+        contexts: Default::default(),
+        movie: "characterrecord".into(),
+        tags: Vec::new(),
+        lend: Lend::default(),
+        time_scale: Arc::new(Mutex::new(1.0)),
+        advanced: 0,
+        advances: Arc::default(),
+        scaleform: None,
+    };
+    let mut app = App::new();
+    rules::rules_into(app.world_mut(), w);
+    app.insert_resource(hook.tree.clone())
+        .insert_resource(crate::world::level::Install(hook.install.clone()))
+        .insert_resource(hook.talks.clone())
+        .init_resource::<crate::scripting::ScriptCache>()
+        .init_resource::<crate::ui::saves::SaveJob>()
+        .init_resource::<crate::ui::gui::chargen_messages::CharGenState>()
+        .init_resource::<crate::ui::portrait::PortraitNames>()
+        .init_resource::<crate::conversation::dialogue::open_conversation::Dialogue>()
+        .init_resource::<crate::conversation::dialogue::open_conversation::RepliesHeld>()
+        .init_resource::<crate::conversation::cutscene::Cutscenes>()
+        .init_resource::<crate::ui::loadscreen::LoadScreen>()
+        .init_resource::<Time>()
+        .add_message::<SelectionChanged>()
+        .add_systems(Update, refresh_tree.map(drop));
+    app.update();
+    (app, hook, hero, follower)
+}
+
+#[test]
+fn auto_level_set_value_updates_only_the_screens_creature_and_save() {
+    use paragon_core::gui::quickbar::save_quickbars_state;
+    let (mut app, mut hook, hero, follower) = party_movie();
+    let path = "GUI.SelectedChar.Stats.AutoLevelUp";
+    assert_eq!(hook.tree.lock().screens_creature(), Some(hero));
+    for setting in [1, 0] {
+        let lend = hook.lend.clone();
+        {
+            let mut spare = None;
+            let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+            hook.fscommand("SetValue", &format!("{path} {setting}"));
+            assert_eq!(hook.tree.lock().get(path), Some(setting.to_string()));
+        }
+        let w = rules::rules(app.world());
+        assert_eq!(w.interface().auto_level_up_of(hero), setting);
+        assert_eq!(save_quickbars_state(w, hero).unwrap().auto_level_up, setting);
+        hook.tree.lock().set_selected_char(Some(follower));
+        app.update();
+        assert_eq!(hook.tree.lock().get(path).as_deref(), Some("0"));
+        hook.tree.lock().set_selected_char(Some(hero));
+        app.update();
+        assert_eq!(hook.tree.lock().get(path), Some(setting.to_string()));
+    }
+    rules::rules_mut(app.world_mut())
+        .interface_mut()
+        .auto_level_up
+        .insert(hero, 2);
+    app.update();
+    assert_eq!(hook.tree.lock().get(path).as_deref(), Some("2"));
+}
+
+#[test]
+fn closed_picker_status_tracks_script_changes_before_movie_presentation() {
+    use paragon_core::gui::tree::observer::TokenObserver;
+    let (mut app, hook, _, _) = party_movie();
+    let path = "Party.PartyPickerGUIStatus";
+    let mut observer = TokenObserver::new(path, 0.0);
+    assert!(observer.update(hook.tree.lock().walk(path), 0.0));
+    for status in [2, 1, 0] {
+        rules::rules_mut(app.world_mut()).interface_mut().party_picker = status;
+        app.update();
+        assert!(hook.tree.lock().picker.is_none());
+        assert_eq!(hook.tree.lock().get(path), Some(status.to_string()));
+        assert!(observer.update(hook.tree.lock().walk(path), 0.0));
+        app.update();
+        assert!(!observer.update(hook.tree.lock().walk(path), 0.0));
+    }
+}
+
+#[test]
+fn camp_outsider_tactics_count_write_and_messages_share_the_selected_creature() {
+    let (mut app, mut hook, hero, follower) = party_movie();
+    hook.movie = "tactics".into();
+    let next =
+        paragon_core::gui::adjacent_character::select_adjacent_character(rules::rules(app.world()), true, hero, true);
+    assert_eq!(next, Some(follower));
+    hook.tree.lock().full_screens.show_only(Screen::Tactics);
+    hook.tree.lock().set_selected_char(next);
+    app.update();
+    let path = "GUI.SelectedChar.Tactics.Enabled";
+    assert_eq!(hook.tree.lock().screens_creature(), Some(follower));
+    assert_eq!(hook.tree.lock().count("GUI.SelectedChar.Tactics.TacticsList"), 1);
+    let lend = hook.lend.clone();
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+        hook.fscommand("SetValue", &format!("{path} 0"));
+        hook.send_message("GUI.SelectedChar.Tactics.DirtyPreset");
+        assert_eq!(hook.tree.lock().get(path).as_deref(), Some("0"));
+        assert_eq!(
+            hook.tree.lock().get("GUI.SelectedChar.Tactics.Dirty").as_deref(),
+            Some("1")
+        );
+    }
+    let w = rules::rules(app.world());
+    let tactics = PartyTactics::of(w, follower).unwrap();
+    assert!(!tactics.party_ai() && tactics.edited());
+    assert!(PartyTactics::of(w, hero).unwrap().party_ai());
+    hook.tree.lock().set_selected_char(Some(hero));
+    app.update();
+    assert_eq!(hook.tree.lock().get(path).as_deref(), Some("1"));
+}

@@ -16,6 +16,22 @@ impl Tree {
         self.members.get(self.selected).or(self.outsider.as_ref())
     }
 
+    /// The Character Record checkbox changes only a live creature's existing party data.
+    pub fn set_auto_level(&mut self, world: &mut crate::world::World, value: &str) {
+        let Some(id) = self.screens_creature() else { return };
+        let Ok(setting @ (0 | 1)) = value.trim().parse::<i32>() else {
+            return;
+        };
+        if !crate::gui::quickbar::has_party_data(world, id) || !matches!(world.interface().auto_level_up_of(id), 0 | 1)
+        {
+            return;
+        }
+        world.interface_mut().auto_level_up.insert(id, setting);
+        for member in self.creature_views_mut().filter(|m| m.id == id) {
+            member.auto_level = setting;
+        }
+    }
+
     /// A path below the screens' creature, a member of the party or the one outside it.
     pub(crate) fn selected_member(&self, rest: &[&str]) -> Option<String> {
         self.member_fields(self.screens_member()?, true, rest)
@@ -78,7 +94,7 @@ impl Tree {
             ["ActiveWeaponSet"] => Some(m.weapon_set.to_string()),
             ["InCombat"] => Some(flag(m.in_combat)),
             ["AbilityUpkeepCost"] => Some(number(m.ability_upkeep_cost)),
-            ["Stats", "AutoLevelUp"] => Some(flag(m.auto_level)),
+            ["Stats", "AutoLevelUp"] => Some(m.auto_level.to_string()),
             ["Stats", "Race"] => Some(m.race.to_string()),
             ["Stats", "RaceName"] => Some(m.race_name.clone()),
             ["Stats", "ClassHasMana"] => Some(flag(m.class_has_mana)),

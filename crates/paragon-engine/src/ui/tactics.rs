@@ -22,9 +22,10 @@ pub(crate) fn item_display<'a>(
 }
 
 /// The selected member's view in the tree taken again from the world, after the movie changed its tactics.
-fn refresh_view(tree: &mut Tree, world: &paragon_core::world::World) {
-    if let Some(m) = tree.members.get_mut(tree.selected) {
-        m.tactics = PartyTactics::of(world, m.id).cloned();
+fn refresh_view(tree: &mut Tree, world: &paragon_core::world::World, creature: u32) {
+    let tactics = PartyTactics::of(world, creature);
+    for m in tree.creature_views_mut().filter(|m| m.id == creature) {
+        m.tactics = tactics.cloned();
     }
 }
 
@@ -41,10 +42,7 @@ pub(crate) fn message(
     if !message.starts_with(TOKEN) {
         return false;
     }
-    let Some(creature) = ({
-        let t = tree.lock();
-        t.members.get(t.selected).map(|m| m.id)
-    }) else {
+    let Some(creature) = tree.lock().screens_creature() else {
         return false;
     };
     let mut display = item_display(install, talks);
@@ -52,26 +50,20 @@ pub(crate) fn message(
         screen::message(&mut f.game, creature, message, &mut display)
     });
     if handled {
-        refresh_view(&mut tree.lock(), &*world);
+        refresh_view(&mut tree.lock(), world, creature);
     }
     handled
 }
 
-/// The movie's `SetValue` of a path below the tactics' token, written into the selected creature's tactics in the
-/// world. True where the path was one of them.
-pub(crate) fn set_value(tree: &mut Tree, world: &mut paragon_core::world::World, path: &str, value: &str) -> bool {
-    let Some(rest) = path.strip_prefix(TOKEN).and_then(|r| r.strip_prefix('.')) else {
-        return false;
+/// Write a path below the tactics token to the screens' creature.
+pub(crate) fn set_value(tree: &mut Tree, world: &mut paragon_core::world::World, rest: &str, value: &str) {
+    let Some(creature) = tree.screens_creature() else {
+        return;
     };
-    let Some(creature) = tree.members.get(tree.selected).map(|m| m.id) else {
-        return false;
-    };
-    let rest: Vec<&str> = rest.split('.').collect();
-    let written = screen::set_attribute(world, creature, &rest, value);
-    if written {
-        refresh_view(tree, world);
+    let fields: Vec<_> = rest.split('.').collect();
+    if screen::set_attribute(world, creature, &fields, value) {
+        refresh_view(tree, world, creature);
     }
-    written
 }
 
 /// One of the screen's seven questions (`ListTactic*`) answered from the world: `_root.fsc_retval`'s ints and, for

@@ -20,13 +20,12 @@ impl Tree {
             return None;
         }
         let tail = path.strip_prefix("CharGenCreature.")?;
-        let Some(at) = self.members.iter().position(|m| m.id == self.levelup) else {
+        let Some(member) = self.creature(self.levelup) else {
             return Some(None);
         };
         Some(with_parts(tail, |parts| match parts {
             ["Stats", "SkillChains" | "SpellChains" | "TalentChains", ..] => chain_field(self, &parts[1..]),
-            ["ID"] => Some(self.levelup.to_string()),
-            rest => self.member(at, rest),
+            rest => self.member_fields(member, self.screens_creature() == Some(member.id), rest),
         }))
     }
 

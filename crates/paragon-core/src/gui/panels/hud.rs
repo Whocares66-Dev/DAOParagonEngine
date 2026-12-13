@@ -87,6 +87,17 @@ impl Tree {
             .find(|m| m.id == id)
     }
 
+    /// A companion can appear on the bar, in the pool and under GUI.SelectedChar at once.
+    /// Keep every copy current for movie reads before the next party refresh.
+    pub fn creature_views_mut(&mut self) -> impl Iterator<Item = &mut Member> {
+        self.members
+            .iter_mut()
+            .chain(self.summons.iter_mut().flatten())
+            .chain(&mut self.pool_members)
+            .chain(&mut self.outsider)
+            .chain(&mut self.chargen_creature)
+    }
+
     /// How many members a list below `Party` holds, none for another path.
     pub(crate) fn party_count(&self, path: &str) -> Option<usize> {
         match path {

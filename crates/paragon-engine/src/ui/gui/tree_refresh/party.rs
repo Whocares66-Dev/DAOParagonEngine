@@ -154,7 +154,7 @@ pub(super) fn refresh(
         member.equipment_layout = layout.layout;
         member.can_switch_weapon_sets = layout.can_switch_weapon_sets;
         // The party data's attribute CCCreatureStats::GetAutoLevelUp (0x0071A1F0) reads, which CCParty::Add writes.
-        member.auto_level = w.interface().auto_level_up_of(id) != 0;
+        member.auto_level = w.interface().auto_level_up_of(id);
         member.can_level_up = can_level_up;
         member.portrait_level_up = w.interface().can_level_up.contains(&id);
         member.weapon_set = c.gear.active_weapon_set;
@@ -295,6 +295,7 @@ pub(super) fn refresh(
             w.get(id)
                 .is_some_and(|object| object.kind == paragon_core::world::state::object::ObjectType::Creature)
         }));
+    tree.picker_status = w.interface().party_picker;
     tree.hold = w.party_state().hold;
     tree.quickbar_locked = w.party_state().quickbar_locked;
     tree.quickbar_expand = w.party_state().quickbar_expand;

@@ -15,7 +15,7 @@ impl Tree {
             .or_else(|| crate::gui::panels::tutorials::count(&self.tutorials, path))
             .or_else(|| crate::gui::panels::chanters::count(self.chanters.as_ref(), path))
             .or_else(|| {
-                let tactics = self.members.get(self.selected).and_then(|m| m.tactics.as_ref());
+                let tactics = self.screens_member().and_then(|m| m.tactics.as_ref());
                 crate::ai::tactics::screen::member_count(tactics, path)
             })
             .or_else(|| crate::gui::panels::crafting::count(&self.crafting, path))

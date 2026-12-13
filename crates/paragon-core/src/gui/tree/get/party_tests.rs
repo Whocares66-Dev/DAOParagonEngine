@@ -201,7 +201,7 @@ fn register_party_data_attributes_0x0071ab10_files_each_members_quickbar_lock() 
 #[test]
 fn register_party_data_attributes_0x0071ab10_files_each_members_auto_level_up() {
     let mut t = with_second_member(tree());
-    t.members[0].auto_level = true;
+    t.members[0].auto_level = 1;
     assert_eq!(t.get("Party.Members.0.Stats.AutoLevelUp").as_deref(), Some("1"));
     assert_eq!(t.get("Party.Members.1.Stats.AutoLevelUp").as_deref(), Some("0"));
 }
@@ -431,4 +431,21 @@ fn party_creature_effect_list_counts_resolve_for_members_summons_and_pool() {
     assert_eq!(t.count("Party.Summons.1.EffectList"), 2);
     assert_eq!(t.count("Party.Summons.0.EffectList"), 0);
     assert_eq!(t.count("Party.PoolMembers.0.EffectList"), 2);
+}
+
+#[test]
+fn level_up_reads_its_pool_creature_independently_of_the_controlled_member() {
+    let mut t = tree();
+    let mut follower = Member {
+        id: 5,
+        ..Default::default()
+    };
+    follower.attributes.insert(34, (0.0, 1.0));
+    t.pool_members = vec![t.members[0].clone(), follower];
+    t.full_screens.show_only(Screen::LevelUp);
+    t.levelup = 5;
+    assert!(t.creature(5).is_some());
+    assert_eq!(t.get("GUI.SelectedChar.ID").as_deref(), Some("4"));
+    assert_eq!(t.get("CharGenCreature.ID").as_deref(), Some("5"));
+    assert_eq!(t.get("CharGenCreature.Attributes.34.Total").as_deref(), Some("1"));
 }

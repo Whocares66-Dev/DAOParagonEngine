@@ -40,23 +40,20 @@ pub fn gui_item_upgrade_on_show(world: &crate::world::World) -> Vec<(u32, u32)> 
     lists
 }
 
-/// The item a token names (`Party.Backpack.<n>`, `Party.Members.<i>.Equipment.<slot>`,
+/// The item a token names (`Party.Backpack.<n>`, `Party.{Members,PoolMembers}.<i>.Equipment.<slot>`,
 /// `GUI.SelectedChar.Equipment.<slot>`, `GUIItemUpgrade.InactiveWeaponSetItems.<n>`, each perhaps `.RuneSlots.<k>`
 /// below) and the rest of the path after it.
 pub fn item_at<'a>(tree: &'a Tree, path: &[&str]) -> Option<(&'a ItemView, usize)> {
     let (mut item, mut used) = match path {
         ["Party", "Backpack", n, ..] => (tree.upgrade.as_ref()?.backpack.get(index(n)?)?, 3),
         ["GUIItemUpgrade", "InactiveWeaponSetItems", n, ..] => (&tree.upgrade.as_ref()?.inactive.get(index(n)?)?.0, 3),
-        ["Party", "Members", i, "Equipment", n, ..] => {
-            (tree.members.get(index(i)?)?.equipment.get(&n.parse::<i32>().ok()?)?, 5)
-        }
-        ["GUI", "SelectedChar", "Equipment", n, ..] => (
-            tree.members
-                .get(tree.selected)?
+        ["Party", list @ ("Members" | "PoolMembers"), i, "Equipment", n, ..] => (
+            tree.party_list_member(list, index(i)?)?
                 .equipment
-                .get(&n.parse::<i32>().ok()?)?,
-            4,
+                .get(&n.parse().ok()?)?,
+            5,
         ),
+        ["GUI", "SelectedChar", "Equipment", n, ..] => (tree.screens_member()?.equipment.get(&n.parse().ok()?)?, 4),
         _ => return None,
     };
     while let ["RuneSlots", k, ..] = &path[used..] {
@@ -64,27 +61,6 @@ pub fn item_at<'a>(tree: &'a Tree, path: &[&str]) -> Option<(&'a ItemView, usize
         used += 2;
     }
     Some((item, used))
-}
-
-fn item_at_mut<'a>(tree: &'a mut Tree, token: &str) -> Option<&'a mut ItemView> {
-    let selected = tree.selected;
-    with_parts(token, |path| match path {
-        ["Party", "Backpack", n] => tree.upgrade.as_mut()?.backpack.get_mut(index(n)?),
-        ["GUIItemUpgrade", "InactiveWeaponSetItems", n] => {
-            Some(&mut tree.upgrade.as_mut()?.inactive.get_mut(index(n)?)?.0)
-        }
-        ["Party", "Members", i, "Equipment", n] => tree
-            .members
-            .get_mut(index(i)?)?
-            .equipment
-            .get_mut(&n.parse::<i32>().ok()?),
-        ["GUI", "SelectedChar", "Equipment", n] => tree
-            .members
-            .get_mut(selected)?
-            .equipment
-            .get_mut(&n.parse::<i32>().ok()?),
-        _ => None,
-    })
 }
 
 /// A path the screen answers while it is up: `Some(answer)`, `None` for one it does not know.
@@ -129,9 +105,8 @@ pub fn count(tree: &Tree, path: &str) -> Option<usize> {
         // The equipment's slots, by slot number (the movie asks each of 0 to the count): the highest one held, and one.
         // The movie asks each slot of 0 to the count: any length that covers every slot held lists the same items (the
         // engine's own array is `Equipment`'s slot vector, whose length this is not).
-        ["Party", "Members", i, "Equipment"] => Some(
-            tree.members
-                .get(index(i)?)
+        ["Party", list @ ("Members" | "PoolMembers"), i, "Equipment"] => Some(
+            tree.party_list_member(list, index(i)?)
                 .and_then(|m| m.equipment.keys().max())
                 .map_or(0, |s| usize::try_from(*s + 1).unwrap_or(0)),
         ),
@@ -148,34 +123,52 @@ pub fn view_changed(tree: &mut Tree, message: &str) {
     }
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     let mut numbers = args.split_whitespace().filter_map(|a| a.parse::<i64>().ok());
-    if let Some(token) = name.strip_suffix(".AttachRuneToItem") {
-        let (Some(rune), Some(slot)) = (numbers.next(), numbers.next()) else {
-            return;
-        };
-        let Some(view) = tree.upgrade.as_mut() else { return };
-        let Some(at) = view.backpack.iter().position(|i| i64::from(i.id) == rune) else {
-            return;
-        };
-        let empty = item_at_mut(tree, token)
-            .and_then(|i| i.runes.get(usize::try_from(slot).ok()?).map(Option::is_none))
-            .unwrap_or(false);
-        if !empty {
-            return;
-        }
-        let rune = tree.upgrade.as_mut().map(|v| v.backpack.remove(at));
-        if let Some(item) = item_at_mut(tree, token) {
-            item.runes[slot as usize] = rune;
-        }
+    let (token, source) = if let Some(token) = name.strip_suffix(".AttachRuneToItem") {
+        let Some(id) = numbers.next() else { return };
+        (token, Some(id))
     } else if let Some(token) = name.strip_suffix(".DetachRuneFromItem") {
-        let Some(slot) = numbers.next() else { return };
-        let Some(rune) = item_at_mut(tree, token).and_then(|i| i.runes.get_mut(usize::try_from(slot).ok()?)?.take())
-        else {
-            return;
-        };
-        if let Some(view) = tree.upgrade.as_mut() {
-            view.backpack.push(rune);
+        (token, None)
+    } else {
+        return;
+    };
+    let Some(slot) = numbers.next().and_then(|n| usize::try_from(n).ok()) else {
+        return;
+    };
+    // Resolve the positional token once, before removing anything from the backpack.
+    let Some((target, old)) = with_parts(token, |path| {
+        let (item, used) = item_at(tree, path)?;
+        (used == path.len()).then_some((item.id, item.runes.get(slot)?.clone()))
+    }) else {
+        return;
+    };
+    let Some(view) = tree.upgrade.as_mut() else { return };
+    let replacement = match (source, old) {
+        (Some(id), None) => {
+            let Some(at) = view.backpack.iter().position(|i| i64::from(i.id) == id) else {
+                return;
+            };
+            Some(view.backpack.remove(at))
         }
-    }
+        (None, Some(rune)) => {
+            view.backpack.push(rune);
+            None
+        }
+        _ => return,
+    };
+    let update = |item: &mut ItemView| {
+        if item.id == target
+            && let Some(place) = item.runes.get_mut(slot)
+        {
+            place.clone_from(&replacement);
+        }
+    };
+    view.backpack
+        .iter_mut()
+        .chain(view.inactive.iter_mut().map(|(i, _)| i))
+        .for_each(update);
+    tree.creature_views_mut()
+        .flat_map(|m| m.equipment.values_mut())
+        .for_each(update);
 }
 
 #[cfg(test)]
@@ -189,6 +182,67 @@ mod tests {
             rune_mask: 3,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn attaching_an_earlier_backpack_rune_keeps_the_target_item() {
+        for slots in [0, 1] {
+            let mut tree = upgrade_tree(Vec::new());
+            tree.upgrade.as_mut().unwrap().backpack = vec![
+                rune(20),
+                ItemView {
+                    id: 10,
+                    runes: vec![None],
+                    ..Default::default()
+                },
+                ItemView {
+                    id: 30,
+                    runes: vec![None; slots],
+                    ..Default::default()
+                },
+            ];
+            view_changed(&mut tree, "Party.Backpack.1.AttachRuneToItem 20 0");
+            let pack = &tree.upgrade.as_ref().unwrap().backpack;
+            assert_eq!(pack.iter().map(|i| i.id).collect::<Vec<_>>(), [10, 30]);
+            assert_eq!(pack[0].runes[0].as_ref().unwrap().id, 20);
+            assert!(pack[1].runes.iter().all(Option::is_none));
+        }
+    }
+
+    #[test]
+    fn camp_pool_equipment_is_enumerated_and_accepts_rune_messages() {
+        use crate::gui::tree::Member;
+        let mut tree = upgrade_tree(Vec::new());
+        tree.in_camp = true;
+        tree.members.push(Member {
+            id: 4,
+            ..Default::default()
+        });
+        let mut follower = Member {
+            id: 5,
+            ..Default::default()
+        };
+        follower.equipment.insert(
+            0,
+            ItemView {
+                id: 10,
+                name: "Sword".into(),
+                runes: vec![None],
+                ..Default::default()
+            },
+        );
+        tree.pool_members = vec![tree.members[0].clone(), follower];
+        tree.upgrade.as_mut().unwrap().backpack.push(rune(20));
+        let path = "Party.PoolMembers.1.Equipment.0";
+        assert_eq!(tree.get(&format!("{path}.Name")).as_deref(), Some("Sword"));
+        assert_eq!(tree.count("Party.PoolMembers.1.Equipment"), 1);
+        assert_eq!(item_at(&tree, &path.split('.').collect::<Vec<_>>()).unwrap().0.id, 10);
+        view_changed(&mut tree, &format!("{path}.AttachRuneToItem 20 0"));
+        assert_eq!(tree.get(&format!("{path}.RuneSlots.0")).as_deref(), Some("20"));
+        assert_eq!(tree.count("Party.Backpack"), 0);
+        view_changed(&mut tree, &format!("{path}.DetachRuneFromItem 0"));
+        assert_eq!(tree.get(&format!("{path}.RuneSlots.0")), None);
+        assert_eq!(tree.get("Party.Backpack.0").as_deref(), Some("20"));
     }
 
     #[test]
