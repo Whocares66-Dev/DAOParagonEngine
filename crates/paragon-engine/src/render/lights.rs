@@ -20,12 +20,14 @@ use paragon_core::rendering::lights::LightId;
 
 mod figures;
 mod level;
+mod probe_grid;
 #[cfg(test)]
 mod tests;
 
 pub use figures::{FigureObject, HeldRoom, HeldSubset};
 pub(crate) use level::StageLampFlicker;
 pub(super) use level::flicker_statics;
+pub use probe_grid::DynamicProbeGrid;
 
 use figures::{fill_figures, light_figures};
 #[cfg(test)]
@@ -103,24 +105,26 @@ impl Plugin for SceneLightsPlugin {
     fn build(&self, app: &mut App) {
         // After the cameras' culling and before the lights' (which marks visible what only a shadow sees): the meshes a
         // camera draws this frame, as the engine's visible list.
-        app.add_systems(
-            PostUpdate,
-            prepare_lights
-                .after(TransformSystems::Propagate)
-                .before(bevy::light::SimulationLightSystems::UpdateDirectionalLightCascades),
-        )
-        .add_systems(
-            PostUpdate,
-            (
-                light_figures.pipe(fill_figures).pipe(light_level_meshes),
-                flicker_statics,
+        app.init_resource::<DynamicProbeGrid>()
+            .add_systems(
+                PostUpdate,
+                prepare_lights
+                    .after(TransformSystems::Propagate)
+                    .before(bevy::light::SimulationLightSystems::UpdateDirectionalLightCascades),
             )
-                .chain()
-                .in_set(LightApplySet)
-                .after(prepare_lights)
-                .after(bevy::camera::visibility::VisibilitySystems::CheckVisibility)
-                .before(bevy::light::SimulationLightSystems::CheckLightVisibility),
-        );
+            .add_systems(
+                PostUpdate,
+                (
+                    probe_grid::update_probe_grid,
+                    light_figures.pipe(fill_figures).pipe(light_level_meshes),
+                    flicker_statics,
+                )
+                    .chain()
+                    .in_set(LightApplySet)
+                    .after(prepare_lights)
+                    .after(bevy::camera::visibility::VisibilitySystems::CheckVisibility)
+                    .before(bevy::light::SimulationLightSystems::CheckLightVisibility),
+            );
     }
 }
 

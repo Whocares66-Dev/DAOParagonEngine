@@ -57,6 +57,13 @@ impl Ground {
             .reduce(f32::max)
     }
 
+    /// Runs `f` with a shared read guard on the level's PhysX collision scene (for batched ray queries
+    /// such as dynamic irradiance probe updates without re-acquiring the lock per ray).
+    pub fn with_collision<R>(&self, f: impl FnOnce(&paragon_assets::Collision) -> R) -> Option<R> {
+        let c = self.0.collision.read().ok()?;
+        Some(f(&c))
+    }
+
     /// GroundHeight's hit (its height and normal), none where nothing is met (the engine's hit flag clear).
     /// DAOLib dev/PATHFINDING.md's GroundHeight block, 0x00685430: ray 1 from z + 3 m straight down,
     /// unbounded, mask 0x24 in a chunked area (its hit not Nonwalkable) or 0x02000000; on a miss, ray 2

@@ -2,7 +2,7 @@
 
 use crate::render::material::tree::{DaoTree, TreeInstances};
 use crate::render::state::Sampler;
-use crate::render::trees::{TreeActors, TreeAssets, WindCounter, wind_table_with_baker};
+use crate::render::trees::{TreeActors, TreeAssets, TreeCanopies, WindCounter, wind_table_with_baker};
 use crate::world::level::GameDir;
 use crate::world::level::loader::Loader;
 use bevy::platform::collections::HashMap;
@@ -78,5 +78,6 @@ pub(super) fn spawn(
         commands.insert_resource(TreeActors(actors));
     } else {
         commands.insert_resource(TreeActors::default());
+        commands.insert_resource(TreeCanopies::default());
     }
 }

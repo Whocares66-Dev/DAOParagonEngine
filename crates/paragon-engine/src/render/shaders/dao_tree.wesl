@@ -564,30 +564,35 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let biased = in.world_position + geometric * (approx_texel * (0.85 + 1.5 * slope));
             shadow = sun_shadow_taps(biased, false);
         }
-        // Keep directional sun contrast and canopy shadows crisp on tree trunks: shade the
-        // shadow/back side naturally down to ~0.70x ambient (matching leaves and props) with a
-        // subtle sky-wrap fill so bark detail stays legible without flattening the trunk.
+        // Preserve crisp directional sunlight vs canopy-shadow contrast on tree trunks without
+        // crushing shadowed bark to pitch black on low-ambient forest maps (e.g. `brc100d` where
+        // `EnvTreeColorTint` averages ~0.18). Real-time canopy shadows already shade the trunk, so
+        // keep ambient intact, add a balanced directional sky/ground bounce proportional to `sun`
+        // (naturally zero at night), and keep ground-contact `up_trunk` gentle so it never
+        // double-darkens on top of real-time canopy self-shadows.
+        let up_hemi = saturate(n.y * 0.5 + 0.5);
         let wrap = saturate(dot(n, l) * 0.5 + 0.5);
-        let sky_fill = sun * (0.08 * wrap) * mix(0.35, 1.0, shadow);
+        let sky_bounce = sun * (0.28 + 0.12 * wrap + 0.08 * up_hemi) * mix(0.72, 1.0, shadow);
         let direct = max(dot(n, l), 0.0) * sun * shadow;
-        lit = ambient * mix(0.70, 1.0, shadow) + sky_fill + direct;
+        lit = ambient * mix(0.95, 1.0, shadow) + sky_bounce + direct;
         let d = darkening(in.height, 1.0, w);
-        let up_trunk = mix(0.55, 1.0, saturate((in.height - 0.5) * 0.22));
-        kept = max(saturate(w * (d * up_trunk - d) + d), 0.45);
+        let up_trunk = mix(0.82, 1.0, saturate((in.height - 0.5) * 0.22));
+        kept = max(saturate(w * (d * up_trunk - d) + d), 0.78);
     } else {
         // spt_fronds.vsh lights per vertex (o2: max(N.L, 0) by g_vLightDiffuse) and
         // spt_leafcards.psh per pixel, both on the geometric normal; the darkening alone.
-        // Fronds, leaf cards, leaf meshes, and grass all receive dynamic tree, architecture,
-        // and character sun shadows. Modulate direct sun by `sh` while keeping sky/ambient
-        // intact (softly dimmed to 0.75 in shadow) so self-shadowed wheat and grass stay warm
-        // and match shadowed terrain instead of crushing to pitch black.
+        // Fronds, leaf cards, leaf meshes, and grass receive real-time sun shadows. Because
+        // layered boughs cast real-time self-shadows onto lower branches, keep ambient intact,
+        // add soft multi-bounce canopy sky scatter proportional to `sun`, and floor the baked
+        // ground `darkening` term so lower boughs never double-darken into solid black.
         var sh = 1.0;
         if (material.receives_sun_shadow != 0u || material.sun_direction.w > 0.0) {
             sh = sun_shadow_foliage(in.world_position);
         }
         let translucency = dao_foliage_translucency(geometric, view.world_position - in.world_position, l, sun, sh);
-        lit = ambient * mix(0.75, 1.0, sh) + max(dot(geometric, l), 0.0) * sun * sh + translucency;
-        kept = darkening(in.height, 1.0, color_multiplier.w);
+        let canopy_scatter = sun * (0.14 + 0.10 * saturate(geometric.y * 0.5 + 0.5)) * mix(0.70, 1.0, sh);
+        lit = ambient * mix(0.92, 1.0, sh) + canopy_scatter + max(dot(geometric, l), 0.0) * sun * sh + translucency;
+        kept = max(darkening(in.height, 1.0, color_multiplier.w), 0.70);
     }
     var dynamic_diffuse = vec3<f32>(0.0);
     let two_sided = part != 0u && part != 3u;

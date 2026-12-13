@@ -49,6 +49,8 @@ struct Parts {
     grass_branches: Option<Indexed>,
     grass_fronds: Option<Indexed>,
     half_extent: Vec3,
+    /// Local-space leaf/frond crown cluster ellipsoids `(center, radii)` in game axes (Z-up), for dynamic irradiance probes.
+    canopies: Vec<(Vec3, Vec3)>,
     bark: String,
     bark_normal: String,
     composite: String,
@@ -76,6 +78,190 @@ struct PendingGrassTuft {
 /// id, so no tree here is held back by it (#169).
 #[derive(Resource, Default)]
 pub struct TreeActors(pub Vec<paragon_assets::TreeActor>);
+
+/// Spatial grid cell size (metres) for fast tree-canopy ray queries from the dynamic probe grid.
+const CANOPY_CELL: f32 = 8.0;
+
+/// One full-size tree's leaf/frond crown ellipsoid in game space (Z-up), used by the dynamic
+/// irradiance probe grid to evaluate real canopy sky/sun transmittance without relying on sparse
+/// baked probes.
+#[derive(Clone, Copy, Debug)]
+pub struct TreeCanopy {
+    pub center: Vec3,
+    pub inv_radii: Vec3,
+    pub radius_xy: f32,
+}
+
+/// Level-wide spatial index of SpeedTree leaf canopies in game space (Z-up).
+#[derive(Resource, Default)]
+pub struct TreeCanopies {
+    canopies: Vec<TreeCanopy>,
+    cells: HashMap<(i32, i32), Vec<u32>>,
+    generation: u64,
+}
+
+impl TreeCanopies {
+    pub fn new(canopies: Vec<TreeCanopy>) -> Self {
+        static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::default();
+        for (idx, c) in canopies.iter().enumerate() {
+            let min_x = ((c.center.x - c.radius_xy) / CANOPY_CELL).floor() as i32;
+            let max_x = ((c.center.x + c.radius_xy) / CANOPY_CELL).floor() as i32;
+            let min_y = ((c.center.y - c.radius_xy) / CANOPY_CELL).floor() as i32;
+            let max_y = ((c.center.y + c.radius_xy) / CANOPY_CELL).floor() as i32;
+            let id = idx as u32;
+            for gx in min_x..=max_x {
+                for gy in min_y..=max_y {
+                    cells.entry((gx, gy)).or_default().push(id);
+                }
+            }
+        }
+        Self {
+            canopies,
+            cells,
+            generation: GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.canopies.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.canopies.is_empty()
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Evaluates Beer-Lambert foliage transmittance along ray `(origin, dir)` up to `max_dist` metres
+    /// in game space (Z-up). Returns `1.0` for unobstructed sky and smoothly attenuates down to
+    /// `floor` via `exp(-extinction * path_len)` through overlapping forest canopies.
+    pub fn transmittance(&self, origin: Vec3, dir: Vec3, max_dist: f32, extinction: f32, floor: f32) -> f32 {
+        if self.canopies.is_empty() || max_dist <= 0.0 {
+            return 1.0;
+        }
+        let end = origin + dir * max_dist;
+        let min_x = (origin.x.min(end.x) / CANOPY_CELL).floor() as i32;
+        let max_x = (origin.x.max(end.x) / CANOPY_CELL).floor() as i32;
+        let min_y = (origin.y.min(end.y) / CANOPY_CELL).floor() as i32;
+        let max_y = (origin.y.max(end.y) / CANOPY_CELL).floor() as i32;
+
+        // Avoid double-counting a tree spanning multiple spatial cells with a tiny inline visited list.
+        let mut seen = [u32::MAX; 32];
+        let mut seen_len = 0usize;
+        let mut path_len = 0.0f32;
+        let max_path = if extinction > 1e-4 && floor > 0.0 {
+            -(floor.ln()) / extinction
+        } else {
+            f32::INFINITY
+        };
+        for gx in min_x..=max_x {
+            for gy in min_y..=max_y {
+                let Some(bucket) = self.cells.get(&(gx, gy)) else {
+                    continue;
+                };
+                for &id in bucket {
+                    if seen[..seen_len].contains(&id) {
+                        continue;
+                    }
+                    if seen_len < seen.len() {
+                        seen[seen_len] = id;
+                        seen_len += 1;
+                    }
+                    let c = self.canopies[id as usize];
+                    // Transform ray into unit-sphere space of the canopy ellipsoid.
+                    let o = (origin - c.center) * c.inv_radii;
+                    let d = dir * c.inv_radii;
+                    let a = d.length_squared();
+                    if a <= 1e-8 {
+                        continue;
+                    }
+                    let half_b = o.dot(d);
+                    let cc = o.length_squared() - 1.0;
+                    let disc = half_b * half_b - a * cc;
+                    if disc <= 0.0 {
+                        continue;
+                    }
+                    let sqrt_d = disc.sqrt();
+                    let t0 = ((-half_b - sqrt_d) / a).max(0.0);
+                    let t1 = ((-half_b + sqrt_d) / a).min(max_dist);
+                    if t1 > t0 {
+                        path_len += t1 - t0;
+                        if path_len >= max_path {
+                            return floor;
+                        }
+                    }
+                }
+            }
+        }
+        if path_len <= 0.0 {
+            1.0
+        } else {
+            (-extinction * path_len).exp().max(floor)
+        }
+    }
+}
+
+/// Computes tight local-space leaf/frond crown cluster ellipsoids `(center, radii)` of a full-size
+/// tree. Splitting wide spreading crowns (e.g. gnarled oaks) into 2×2 XY quadrant clusters avoids
+/// wrapping empty gaps between spreading branches into a single giant opaque egg.
+fn crown_ellipsoids(name: &str, tree: &super::bake::Baked) -> Vec<(Vec3, Vec3)> {
+    if name.contains("_gra_") || name.contains("_bsh_") {
+        return Vec::new();
+    }
+    let mut lo = Vec3::splat(f32::INFINITY);
+    let mut hi = Vec3::splat(f32::NEG_INFINITY);
+    let mut count = 0usize;
+    let leaf_centres: &[[f32; 3]] = tree.leaves.first().map_or(&[], |l| l.centres.as_slice());
+    for &p in leaf_centres.iter().chain(tree.fronds.positions.iter()) {
+        let v = Vec3::from_array(p);
+        lo = lo.min(v);
+        hi = hi.max(v);
+        count += 1;
+    }
+    if count < 4 {
+        return Vec::new();
+    }
+    let size = hi - lo;
+    if size.z < 1.0 || size.x.max(size.y) < 1.0 {
+        return Vec::new();
+    }
+    // Compact trees (<= 6 m wide) fit cleanly in one tight ellipsoid.
+    if size.x.max(size.y) <= 6.0 {
+        let center = 0.5 * (lo + hi);
+        let radii = (0.5 * size * 0.85).max(Vec3::splat(0.5));
+        return vec![(center, radii)];
+    }
+    // Wide spreading crowns: partition into 2×2 XY quadrants about the crown midpoint so sunlit gaps
+    // between spreading limbs stay open.
+    let mid = 0.5 * (lo + hi);
+    let mut q_lo = [Vec3::splat(f32::INFINITY); 4];
+    let mut q_hi = [Vec3::splat(f32::NEG_INFINITY); 4];
+    let mut q_n = [0usize; 4];
+    for &p in leaf_centres.iter().chain(tree.fronds.positions.iter()) {
+        let v = Vec3::from_array(p);
+        let qi = usize::from(v.x >= mid.x) | (usize::from(v.y >= mid.y) << 1);
+        q_lo[qi] = q_lo[qi].min(v);
+        q_hi[qi] = q_hi[qi].max(v);
+        q_n[qi] += 1;
+    }
+    let mut out = Vec::with_capacity(4);
+    for qi in 0..4 {
+        if q_n[qi] < 4 {
+            continue;
+        }
+        let qs = q_hi[qi] - q_lo[qi];
+        if qs.z < 0.6 || qs.x.max(qs.y) < 0.6 {
+            continue;
+        }
+        let center = 0.5 * (q_lo[qi] + q_hi[qi]);
+        let radii = (0.5 * qs * 0.85).max(Vec3::splat(0.5));
+        out.push((center, radii));
+    }
+    out
+}
 
 /// Places the level's trees and grass under `root` (the level's root, in the game's space); the collision of those with
 /// any collision object is returned.
@@ -121,6 +307,7 @@ pub(crate) fn spawn_with_baker(
         })
         .collect();
     if placed.is_empty() {
+        commands.insert_resource(TreeCanopies::default());
         return Vec::new();
     }
     let started = std::time::Instant::now();
@@ -156,6 +343,7 @@ pub(crate) fn spawn_with_baker(
             .as_ref()
             .filter(|_| !(name.contains("_bsh_") || name.contains("_gra_")))
             .map(billboard_mesh);
+        let canopies = crown_ellipsoids(&name, &tree);
         let is_chunkable_grass = name.contains("_gra_") && tree.collision.is_empty();
         let levels = TreeLevels {
             branches: indexed_meshes(&tree.branches).into_iter().map(&mut add).collect(),
@@ -196,6 +384,7 @@ pub(crate) fn spawn_with_baker(
                 grass_branches,
                 grass_fronds,
                 half_extent: tree.half_extent,
+                canopies,
                 bark: texture_stem(&tree.bark),
                 bark_normal: texture_stem(&tree.bark_normal),
                 composite: texture_stem(&tree.composite),
@@ -221,6 +410,7 @@ pub(crate) fn spawn_with_baker(
     let mut drawn = 0usize;
     let mut chunked_tufts = 0usize;
     let mut actors = Vec::new();
+    let mut canopies = Vec::new();
     let offset = wind_offset(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -258,6 +448,19 @@ pub(crate) fn spawn_with_baker(
                 yaw: heading,
                 scale: tree.scale,
             });
+        }
+        if !tree_parts.canopies.is_empty() {
+            let scale = tree.scale.max(0.01);
+            for &(local_center, local_radii) in &tree_parts.canopies {
+                let center = at + rotation * (local_center * scale);
+                let r_xy = (0.5 * (local_radii.x + local_radii.y) * scale).max(0.5);
+                let r_z = (local_radii.z * scale).max(0.5);
+                canopies.push(TreeCanopy {
+                    center,
+                    inv_radii: Vec3::new(1.0 / r_xy, 1.0 / r_xy, 1.0 / r_z),
+                    radius_xy: r_xy,
+                });
+            }
         }
         let tint = Vec4::from_array(tree.tint);
         let (near, far) = lod_distances(lod_size(tree_parts.half_extent.core(), tree.scale), tree.draw_distance);
@@ -481,6 +684,7 @@ pub(crate) fn spawn_with_baker(
         assets.instances.len().saturating_sub(1),
         started.elapsed().as_secs_f32()
     );
+    commands.insert_resource(TreeCanopies::new(canopies));
     actors
 }
 
