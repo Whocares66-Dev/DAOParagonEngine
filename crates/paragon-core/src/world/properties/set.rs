@@ -397,16 +397,12 @@ pub(crate) fn saved_list(list: &[Option<Property>]) -> Vec<SavedProperty> {
 impl World {
     /// The properties of the object of id `id`, whatever its kind; none for an id naming no object.
     pub fn properties(&self, id: u32) -> Option<&CreatureProperties> {
-        let entity = self.entity_of(id)?;
-        self.ecs().get::<CreatureProperties>(entity)
+        self.part(id)
     }
 
     /// [`World::properties`], to change them.
     pub fn properties_mut(&mut self, id: u32) -> Option<&mut CreatureProperties> {
-        let entity = self.entity_of(id)?;
-        self.ecs_mut()
-            .get_mut::<CreatureProperties>(entity)
-            .map(bevy_ecs::change_detection::Mut::into_inner)
+        self.part_mut(id)
     }
 }
 

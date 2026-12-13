@@ -155,16 +155,12 @@ impl Place {
 impl World {
     /// Where the object of id `id` is, whatever its kind; none for an id naming no object.
     pub fn place(&self, id: u32) -> Option<&Place> {
-        let entity = self.entity_of(id)?;
-        self.0.get::<Place>(entity)
+        self.part(id)
     }
 
     /// [`World::place`], to change it. The place is marked changed whether or not it is written.
     pub fn place_mut(&mut self, id: u32) -> Option<&mut Place> {
-        let entity = self.entity_of(id)?;
-        self.0
-            .get_mut::<Place>(entity)
-            .map(bevy_ecs::change_detection::Mut::into_inner)
+        self.part_mut(id)
     }
 
     /// The object of id `id` moved by its movement: put at `position` and turned to `orientation`, each where given and

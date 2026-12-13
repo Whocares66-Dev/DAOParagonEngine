@@ -23,6 +23,20 @@ use crate::world::state::script_variables::ScriptState;
 use crate::world::state::standing::Standing;
 use bevy_ecs::entity::Entity;
 
+type RequiredParts = (
+    Kind,
+    Object,
+    Effects,
+    Place,
+    Activity,
+    Orders,
+    ScriptState,
+    ModelState,
+    Holdings,
+    Standing,
+    (Abilities, CreatureProperties, SubActionProgress, LoadedShots),
+);
+
 impl World {
     /// Adds an object and returns its id. Ids start at 2: the compiler's `OBJECT_SELF` and
     /// `OBJECT_INVALID` constants are 0 and 1 (NWN's).
@@ -183,19 +197,8 @@ impl World {
                 holdings,
                 standing,
                 held,
-            )) = entity.take::<(
-                Kind,
-                Object,
-                Effects,
-                Place,
-                Activity,
-                Orders,
-                ScriptState,
-                ModelState,
-                Holdings,
-                Standing,
-                (Abilities, CreatureProperties, SubActionProgress, LoadedShots),
-            )>() {
+            )) = entity.take::<RequiredParts>()
+            {
                 let mut spawned = self.0.spawn((
                     ObjectId(id),
                     kind,

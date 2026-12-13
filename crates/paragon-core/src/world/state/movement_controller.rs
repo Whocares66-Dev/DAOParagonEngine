@@ -11,7 +11,6 @@ use crate::math::Vec2;
 use crate::world::World;
 use bevy_ecs::component::{Component, Mutable};
 use bevy_ecs::entity::Entity;
-use bevy_ecs::world::EntityWorldMut;
 
 /// A creature whose movement controller is moving as its walker last answered (`MovementController::IsMoving`
 /// 0x00A630E0, [`crate::ai::movement::movement_controller::MovementController::is_moving`]: walking, running, stopping
@@ -90,43 +89,14 @@ pub struct MovementPathSetUp {
     pub model_level: Option<i32>,
 }
 
-/// The movement components of one object, taken off its entity and put on another's: what a world moved in carries
-/// (`World::replace_objects`).
-pub(crate) struct MovementParts {
-    moving: Option<Moving>,
-    off: Option<MovementOff>,
-    direction: Option<MoveDirection>,
-    target: Option<PathTarget>,
-    blocker: Option<PathBlocker>,
-    ends: Option<crate::game::end_shared::CommandEnds>,
-}
-
-impl MovementParts {
-    /// The movement components taken off `entity`.
-    pub(crate) fn take(entity: &mut EntityWorldMut) -> Self {
-        Self {
-            moving: entity.take(),
-            off: entity.take(),
-            direction: entity.take(),
-            target: entity.take(),
-            blocker: entity.take(),
-            ends: entity.take(),
-        }
-    }
-
-    /// The movement components put on `entity`.
-    pub(crate) fn put(self, entity: &mut EntityWorldMut) {
-        fn put<T: Component>(entity: &mut EntityWorldMut, part: Option<T>) {
-            if let Some(part) = part {
-                entity.insert(part);
-            }
-        }
-        put(entity, self.moving);
-        put(entity, self.off);
-        put(entity, self.direction);
-        put(entity, self.target);
-        put(entity, self.blocker);
-        put(entity, self.ends);
+optional_parts! {
+    MovementParts {
+        moving: Moving,
+        off: MovementOff,
+        direction: MoveDirection,
+        target: PathTarget,
+        blocker: PathBlocker,
+        ends: crate::game::end_shared::CommandEnds,
     }
 }
 

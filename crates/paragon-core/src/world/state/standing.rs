@@ -229,16 +229,12 @@ impl Standing {
 impl World {
     /// The standing of the object of id `id`, whatever its kind; none for an id naming no object.
     pub fn standing(&self, id: u32) -> Option<&Standing> {
-        let entity = self.entity_of(id)?;
-        self.0.get::<Standing>(entity)
+        self.part(id)
     }
 
     /// [`World::standing`], to change it.
     pub fn standing_mut(&mut self, id: u32) -> Option<&mut Standing> {
-        let entity = self.entity_of(id)?;
-        self.0
-            .get_mut::<Standing>(entity)
-            .map(bevy_ecs::change_detection::Mut::into_inner)
+        self.part_mut(id)
     }
 
     /// The standing of the object of id `id` as `GetObjectById` (0x005D5BE0) finds the object ([`World::object`]): none

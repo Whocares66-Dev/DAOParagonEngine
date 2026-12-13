@@ -65,16 +65,12 @@ impl ScriptState {
 impl World {
     /// The script state of the object of id `id`, whatever its kind; none for an id naming no object.
     pub fn script_state(&self, id: u32) -> Option<&ScriptState> {
-        let entity = self.entity_of(id)?;
-        self.0.get::<ScriptState>(entity)
+        self.part(id)
     }
 
     /// [`World::script_state`], to change it.
     pub fn script_state_mut(&mut self, id: u32) -> Option<&mut ScriptState> {
-        let entity = self.entity_of(id)?;
-        self.0
-            .get_mut::<ScriptState>(entity)
-            .map(bevy_ecs::change_detection::Mut::into_inner)
+        self.part_mut(id)
     }
 
     /// [`World::script_state`] of an object whose class keeps one, as the script commands that read a variable table or
@@ -106,8 +102,7 @@ impl World {
     /// The variables the object of id `id` was made with ([`DeclaredVars`]); none for an object made with none declared
     /// and for an id naming no object.
     pub fn declared_vars(&self, id: u32) -> Option<&Locals> {
-        let entity = self.entity_of(id)?;
-        self.0.get::<DeclaredVars>(entity).map(|d| &d.0)
+        self.part::<DeclaredVars>(id).map(|d| &d.0)
     }
 
     /// The variables the object of id `id` was made with set to `declared`, in place of any it had; nothing for an id

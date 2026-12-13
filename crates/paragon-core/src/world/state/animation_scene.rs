@@ -20,54 +20,18 @@ use crate::world::state::object_table::Objects;
 use bevy_ecs::component::{Component, Mutable};
 use bevy_ecs::entity::Entity;
 use bevy_ecs::query::With;
-use bevy_ecs::world::EntityWorldMut;
 
-/// The animation and scene components one entity holds, taken off it to be put on another's
-/// ([`World::replace_objects`]).
-pub(crate) struct AnimationSceneParts {
-    sync_align: Option<SyncAlign>,
-    twitch_countdown: Option<TwitchCountdown>,
-    twitch_reset: Option<TwitchReset>,
-    look_at: Option<LookAtWrites>,
-    requests: Option<Requests>,
-    model_level: Option<ModelLevel>,
-    map_icon: Option<MapIcon>,
-    frozen: Option<Frozen>,
-    scene_bound: Option<SceneBound>,
-}
-
-impl AnimationSceneParts {
-    /// The components taken off `entity`.
-    pub(crate) fn take(entity: &mut EntityWorldMut) -> Self {
-        Self {
-            sync_align: entity.take(),
-            twitch_countdown: entity.take(),
-            twitch_reset: entity.take(),
-            look_at: entity.take(),
-            requests: entity.take(),
-            model_level: entity.take(),
-            map_icon: entity.take(),
-            frozen: entity.take(),
-            scene_bound: entity.take(),
-        }
-    }
-
-    /// The components put on `entity`.
-    pub(crate) fn put(self, entity: &mut EntityWorldMut) {
-        fn put<T: Component>(entity: &mut EntityWorldMut, part: Option<T>) {
-            if let Some(part) = part {
-                entity.insert(part);
-            }
-        }
-        put(entity, self.sync_align);
-        put(entity, self.twitch_countdown);
-        put(entity, self.twitch_reset);
-        put(entity, self.look_at);
-        put(entity, self.requests);
-        put(entity, self.model_level);
-        put(entity, self.map_icon);
-        put(entity, self.frozen);
-        put(entity, self.scene_bound);
+optional_parts! {
+    AnimationSceneParts {
+        sync_align: SyncAlign,
+        twitch_countdown: TwitchCountdown,
+        twitch_reset: TwitchReset,
+        look_at: LookAtWrites,
+        requests: Requests,
+        model_level: ModelLevel,
+        map_icon: MapIcon,
+        frozen: Frozen,
+        scene_bound: SceneBound,
     }
 }
 

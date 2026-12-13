@@ -172,16 +172,12 @@ impl ModelState {
 impl World {
     /// The model state of the object of id `id`, whatever its kind; none for an id naming no object.
     pub fn model_state(&self, id: u32) -> Option<&ModelState> {
-        let entity = self.entity_of(id)?;
-        self.0.get::<ModelState>(entity)
+        self.part(id)
     }
 
     /// [`World::model_state`], to change it.
     pub fn model_state_mut(&mut self, id: u32) -> Option<&mut ModelState> {
-        let entity = self.entity_of(id)?;
-        self.0
-            .get_mut::<ModelState>(entity)
-            .map(bevy_ecs::change_detection::Mut::into_inner)
+        self.part_mut(id)
     }
 
     /// `CAppearance::SetGore` (0x00747C40) on the object of id `id`: a creature's gore, within 0 and 1, a NaN stored as

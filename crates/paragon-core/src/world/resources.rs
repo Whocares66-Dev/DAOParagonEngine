@@ -219,23 +219,39 @@ pub struct WorldNotes(pub Vec<String>);
 #[derive(Debug, Default, Resource)]
 pub struct PendingGameLoad(pub Option<crate::save::game_load::GameLoad>);
 
+macro_rules! resource_accessors {
+    ($($read:ident, $write:ident => $ty:ty;)+) => {
+        impl World {
+            $(
+                pub(crate) fn $read(&self) -> &$ty {
+                    self.ecs().resource::<$ty>()
+                }
+
+                pub(crate) fn $write(&mut self) -> &mut $ty {
+                    self.ecs_mut().resource_mut::<$ty>().into_inner()
+                }
+            )+
+        }
+    };
+}
+
+resource_accessors! {
+    area_objects, area_objects_mut => AreaObjects;
+    event_queue, event_queue_mut => EventQueue;
+    visible_objects, visible_objects_mut => VisibleOrder;
+    plot_depth, plot_depth_mut => PlotDepth;
+    property_definitions, property_definitions_mut => PropertyDefinitions;
+    party_properties, party_properties_mut => PartyProperties;
+    bark_clears, bark_clears_mut => BarkClears;
+    creature_pools, creature_pools_mut => CreaturePools;
+    area_list_index, area_list_index_mut => AreaListIndex;
+    module_packages, module_packages_mut => ModulePackages;
+    inventory_flags, inventory_flags_mut => InventoryFlags;
+    script_delivery, script_delivery_mut => ScriptDelivery;
+    pending_game_load, pending_game_load_mut => PendingGameLoad;
+}
+
 impl World {
-    pub(crate) fn area_objects(&self) -> &AreaObjects {
-        self.ecs().resource::<AreaObjects>()
-    }
-
-    pub(crate) fn area_objects_mut(&mut self) -> &mut AreaObjects {
-        self.ecs_mut().resource_mut::<AreaObjects>().into_inner()
-    }
-
-    pub(crate) fn event_queue(&self) -> &EventQueue {
-        self.ecs().resource::<EventQueue>()
-    }
-
-    pub(crate) fn event_queue_mut(&mut self) -> &mut EventQueue {
-        self.ecs_mut().resource_mut::<EventQueue>().into_inner()
-    }
-
     #[cfg(test)]
     pub(crate) fn command_sequence(&self) -> &CommandSequence {
         self.ecs().resource::<CommandSequence>()
@@ -254,38 +270,6 @@ impl World {
         self.ecs_mut().resource_mut::<DialogDeactivated>().into_inner()
     }
 
-    pub(crate) fn visible_objects(&self) -> &VisibleOrder {
-        self.ecs().resource::<VisibleOrder>()
-    }
-
-    pub(crate) fn visible_objects_mut(&mut self) -> &mut VisibleOrder {
-        self.ecs_mut().resource_mut::<VisibleOrder>().into_inner()
-    }
-
-    pub(crate) fn plot_depth(&self) -> &PlotDepth {
-        self.ecs().resource::<PlotDepth>()
-    }
-
-    pub(crate) fn plot_depth_mut(&mut self) -> &mut PlotDepth {
-        self.ecs_mut().resource_mut::<PlotDepth>().into_inner()
-    }
-
-    pub(crate) fn property_definitions(&self) -> &PropertyDefinitions {
-        self.ecs().resource::<PropertyDefinitions>()
-    }
-
-    pub(crate) fn property_definitions_mut(&mut self) -> &mut PropertyDefinitions {
-        self.ecs_mut().resource_mut::<PropertyDefinitions>().into_inner()
-    }
-
-    pub(crate) fn party_properties(&self) -> &PartyProperties {
-        self.ecs().resource::<PartyProperties>()
-    }
-
-    pub(crate) fn party_properties_mut(&mut self) -> &mut PartyProperties {
-        self.ecs_mut().resource_mut::<PartyProperties>().into_inner()
-    }
-
     pub(crate) fn released_walkers_mut(&mut self) -> &mut ReleasedWalkers {
         self.ecs_mut().resource_mut::<ReleasedWalkers>().into_inner()
     }
@@ -294,63 +278,7 @@ impl World {
         self.ecs_mut().resource_mut::<OwedUpdates>().into_inner()
     }
 
-    pub(crate) fn bark_clears(&self) -> &BarkClears {
-        self.ecs().resource::<BarkClears>()
-    }
-
-    pub(crate) fn bark_clears_mut(&mut self) -> &mut BarkClears {
-        self.ecs_mut().resource_mut::<BarkClears>().into_inner()
-    }
-
-    pub(crate) fn creature_pools(&self) -> &CreaturePools {
-        self.ecs().resource::<CreaturePools>()
-    }
-
-    pub(crate) fn creature_pools_mut(&mut self) -> &mut CreaturePools {
-        self.ecs_mut().resource_mut::<CreaturePools>().into_inner()
-    }
-
-    pub(crate) fn area_list_index(&self) -> &AreaListIndex {
-        self.ecs().resource::<AreaListIndex>()
-    }
-
-    pub(crate) fn area_list_index_mut(&mut self) -> &mut AreaListIndex {
-        self.ecs_mut().resource_mut::<AreaListIndex>().into_inner()
-    }
-
-    pub(crate) fn module_packages(&self) -> &ModulePackages {
-        self.ecs().resource::<ModulePackages>()
-    }
-
-    pub(crate) fn module_packages_mut(&mut self) -> &mut ModulePackages {
-        self.ecs_mut().resource_mut::<ModulePackages>().into_inner()
-    }
-
-    pub(crate) fn inventory_flags(&self) -> &InventoryFlags {
-        self.ecs().resource::<InventoryFlags>()
-    }
-
-    pub(crate) fn inventory_flags_mut(&mut self) -> &mut InventoryFlags {
-        self.ecs_mut().resource_mut::<InventoryFlags>().into_inner()
-    }
-
-    pub(crate) fn script_delivery(&self) -> &ScriptDelivery {
-        self.ecs().resource::<ScriptDelivery>()
-    }
-
-    pub(crate) fn script_delivery_mut(&mut self) -> &mut ScriptDelivery {
-        self.ecs_mut().resource_mut::<ScriptDelivery>().into_inner()
-    }
-
     pub(crate) fn notes_mut(&mut self) -> &mut WorldNotes {
         self.ecs_mut().resource_mut::<WorldNotes>().into_inner()
-    }
-
-    pub(crate) fn pending_game_load(&self) -> &PendingGameLoad {
-        self.ecs().resource::<PendingGameLoad>()
-    }
-
-    pub(crate) fn pending_game_load_mut(&mut self) -> &mut PendingGameLoad {
-        self.ecs_mut().resource_mut::<PendingGameLoad>().into_inner()
     }
 }

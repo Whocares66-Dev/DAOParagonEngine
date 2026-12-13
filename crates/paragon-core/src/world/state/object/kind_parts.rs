@@ -20,54 +20,18 @@ use crate::world::state::object::ObjectType;
 use crate::world::state::record;
 use bevy_ecs::change_detection::Mut;
 use bevy_ecs::component::{Component, Mutable};
-use bevy_ecs::world::EntityWorldMut;
 
-/// The kind parts one entity holds, taken off it to be put on another's ([`World::replace_objects`]): an object holds
-/// its own kind's part, or none.
-pub(crate) struct KindParts {
-    creature: Option<CreatureData>,
-    item: Option<ItemData>,
-    projectile: Option<Projectile>,
-    store: Option<Store>,
-    aoe: Option<AoeData>,
-    placeable: Option<Placeable>,
-    trigger: Option<Trigger>,
-    sound: Option<Sound>,
-    waypoint: Option<Waypoint>,
-}
-
-impl KindParts {
-    /// The parts taken off `entity`.
-    pub(crate) fn take(entity: &mut EntityWorldMut) -> Self {
-        Self {
-            creature: entity.take(),
-            item: entity.take(),
-            projectile: entity.take(),
-            store: entity.take(),
-            aoe: entity.take(),
-            placeable: entity.take(),
-            trigger: entity.take(),
-            sound: entity.take(),
-            waypoint: entity.take(),
-        }
-    }
-
-    /// The parts put on `entity`.
-    pub(crate) fn put(self, entity: &mut EntityWorldMut) {
-        fn put<T: Component>(entity: &mut EntityWorldMut, part: Option<T>) {
-            if let Some(part) = part {
-                entity.insert(part);
-            }
-        }
-        put(entity, self.creature);
-        put(entity, self.item);
-        put(entity, self.projectile);
-        put(entity, self.store);
-        put(entity, self.aoe);
-        put(entity, self.placeable);
-        put(entity, self.trigger);
-        put(entity, self.sound);
-        put(entity, self.waypoint);
+optional_parts! {
+    KindParts {
+        creature: CreatureData,
+        item: ItemData,
+        projectile: Projectile,
+        store: Store,
+        aoe: AoeData,
+        placeable: Placeable,
+        trigger: Trigger,
+        sound: Sound,
+        waypoint: Waypoint,
     }
 }
 

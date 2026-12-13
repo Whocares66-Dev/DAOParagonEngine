@@ -14,7 +14,6 @@
 
 use crate::world::World;
 use crate::world::state::object::{Object, ObjectType};
-use bevy_ecs::change_detection::Mut;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::lifecycle::HookContext;
 use bevy_ecs::world::DeferredWorld;
@@ -138,13 +137,6 @@ impl Objects {
     }
 }
 
-/// The object of id `id` in `ecs`, where the rules' world is installed.
-#[inline]
-fn object_in(ecs: &bevy_ecs::world::World, id: u32) -> Option<&Object> {
-    let entity = ecs.resource::<Objects>().entity(id)?;
-    ecs.get::<Object>(entity)
-}
-
 impl World {
     /// An object as `CClientExoApp::GetObjectById` (0x005D5BE0) finds it: none for an id naming no object (0x005D5C03,
     /// 0x005D5C0A) and for the module, an area, the party, a world map or a pin (`ObjectType::is_object`).
@@ -228,12 +220,11 @@ impl World {
 
     #[inline]
     pub fn get(&self, id: u32) -> Option<&Object> {
-        object_in(&self.0, id)
+        self.part(id)
     }
 
     #[inline]
     pub fn get_mut(&mut self, id: u32) -> Option<&mut Object> {
-        let entity = self.entity_of(id)?;
-        self.0.get_mut::<Object>(entity).map(Mut::into_inner)
+        self.part_mut(id)
     }
 }

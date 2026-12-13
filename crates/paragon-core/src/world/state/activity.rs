@@ -87,16 +87,12 @@ impl Activity {
 impl World {
     /// The activity of the object of id `id`, whatever its kind; none for an id naming no object.
     pub fn activity(&self, id: u32) -> Option<&Activity> {
-        let entity = self.entity_of(id)?;
-        self.0.get::<Activity>(entity)
+        self.part(id)
     }
 
     /// [`World::activity`], to change it.
     pub fn activity_mut(&mut self, id: u32) -> Option<&mut Activity> {
-        let entity = self.entity_of(id)?;
-        self.0
-            .get_mut::<Activity>(entity)
-            .map(bevy_ecs::change_detection::Mut::into_inner)
+        self.part_mut(id)
     }
 }
 

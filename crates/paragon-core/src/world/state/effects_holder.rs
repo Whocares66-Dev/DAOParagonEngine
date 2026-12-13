@@ -31,14 +31,12 @@ impl std::ops::DerefMut for Effects {
 impl World {
     /// The effects of the object of id `id`, whatever its kind; none for an id naming no object.
     pub fn effects(&self, id: u32) -> Option<&EffectList> {
-        let entity = self.entity_of(id)?;
-        self.0.get::<Effects>(entity).map(|e| &e.0)
+        self.part::<Effects>(id).map(|e| &e.0)
     }
 
     /// [`World::effects`], to change them.
     pub fn effects_mut(&mut self, id: u32) -> Option<&mut EffectList> {
-        let entity = self.entity_of(id)?;
-        self.0.get_mut::<Effects>(entity).map(|e| &mut e.into_inner().0)
+        self.part_mut::<Effects>(id).map(|e| &mut e.0)
     }
 }
 
