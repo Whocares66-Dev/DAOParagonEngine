@@ -233,6 +233,12 @@ class ParagonClient:
         status = self.wait_settle()
         if status.get("mode") not in ("explore", "combat") or not status.get("area"):
             raise PlaythroughError("checkpoint requires a playable area")
+        if status["mode"] == "combat":
+            # Combat mode persists through the final death animation. A save
+            # during that interval loads straight into the defeat screen.
+            actors = self.area_objects(kind="creatures")["creatures"]
+            if not any(c["is_party_member"] and c["active"] and c["alive"] for c in actors):
+                raise PlaythroughError("cannot checkpoint a defeated party")
         slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-")[:64] or "checkpoint"
         folder = root / f"{len(entries)+1:04d}-{slug}-{uuid.uuid4().hex[:8]}"
         folder.mkdir(parents=True)

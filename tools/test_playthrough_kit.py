@@ -33,6 +33,18 @@ class KitTests(unittest.TestCase):
             self.game.gui(action="invoke", method="Refresh")
             self.assertEqual(rpc.call_args.args[1]["method"], "Refresh")
 
+    def test_checkpoint_during_final_death_animation(self):
+        game = self.game
+        game.wait_settle = Mock(return_value={"mode": "combat", "area": "tower"})
+        fallen = dict(is_party_member=True, active=True, alive=False)
+        actors = [fallen, dict(fallen, alive=True, active=False), dict(fallen, is_party_member=False, alive=True)]
+        game.area_objects = Mock(return_value={"creatures": actors})
+        game.save = Mock()
+        with self.assertRaisesRegex(kit.PlaythroughError, "defeated party"):
+            game.checkpoint("Ambush")
+        game.save.assert_not_called()
+        self.assertFalse((self.root / "checkpoints.json").exists())
+
     def test_new_slots_and_log_cursor(self):
         game = self.game
         game.wait_settle = Mock(return_value={"mode": "explore", "area": "town"})
