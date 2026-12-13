@@ -300,6 +300,17 @@ class KitTests(unittest.TestCase):
             call(kind="ability", tag="#1", targetId=3, ability=9), call(kind="attack", tag="#2", targetId=3)])
         game.loot.assert_called_once_with(container=3)
 
+    def test_loot_includes_exposed_bag_after_corpse_decay(self):
+        game = self.game
+        game.loot = Mock(return_value={"failed": False})
+        exposed = dict(id=4, template="gen_ip_bodybag", body_bag=False, active=True, usable=True, has_items=2)
+        game.area_objects = Mock(return_value=dict(creatures=[], placeables=[
+            exposed, dict(exposed, id=5, template="gen_ip_chest"), dict(exposed, id=6, active=False),
+            dict(exposed, id=7, usable=False), dict(exposed, id=8, has_items=0),
+        ]))
+        game._loot()
+        game.loot.assert_called_once_with(container=4)
+
     def test_nearby_fight_leaves_distant_quest_corpses_and_bags(self):
         game = self.game
         game.loot = Mock(return_value={"failed": False})
