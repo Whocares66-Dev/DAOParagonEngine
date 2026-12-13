@@ -258,6 +258,48 @@ fn a_dead_placeable_loaded_before_it_enters_its_area_leaves_the_grid() {
     );
 }
 
+#[test]
+fn patch_revisions_require_a_grid_and_patch_but_not_a_nonempty_footprint() {
+    let (mut w, area) = patched_area(false);
+    let door = unplaced(&mut w, SHUT_STATE, true);
+    let before = w.walk_grid_revision();
+    w.apply_walk_patch(door, SHUT_STATE, PatchWrite::Stamp);
+    w.count_trap_patch(door, PatchWrite::Stamp);
+    assert_eq!(w.walk_grid_revision(), before, "no grid in the door's area");
+
+    w.add_object(door, area, Entry::Arrival);
+    let before = w.walk_grid_revision();
+    for state in [-1, PATCHLESS_STATE] {
+        w.apply_walk_patch(door, state, PatchWrite::Lift);
+        assert_eq!(w.walk_grid_revision(), before, "invalid state {state}");
+    }
+
+    let mut types = patched_types(false);
+    types.patches[0] = Default::default();
+    w.set_walk_grid(area, open_grid(), Arc::new(types));
+    let before = w.walk_grid_revision();
+    w.apply_walk_patch(door, SHUT_STATE, PatchWrite::Stamp);
+    assert_eq!(w.walk_grid_revision(), before + 1);
+    w.count_trap_patch(door, PatchWrite::Stamp);
+    assert_eq!(w.walk_grid_revision(), before + 2);
+    assert_eq!(cell_under(&w, area), (LEVEL_KIND, 0));
+}
+
+#[test]
+fn each_forced_trap_count_advances_the_revision_even_at_saturation() {
+    let (mut w, area) = patched_area(false);
+    let trap = unplaced(&mut w, SHUT_STATE, false);
+    w.add_object(trap, area, Entry::Arrival);
+    let before = w.walk_grid_revision();
+    for (step, count) in [1, 2, 3, 3].into_iter().enumerate() {
+        w.for_script_set_trap_detected(trap, 1, true);
+        assert_eq!(w.walk_grid_revision(), before + step as u64 + 1);
+        assert_eq!(cell_under(&w, area).1, count);
+    }
+    w.for_script_set_trap_detected(trap, 1, false);
+    assert_eq!(w.walk_grid_revision(), before + 4);
+}
+
 /// When SetTrapDetected changes the value, the placeable shall immediately count its current patch's cells one up (not
 /// 0) or one down (0), within 0 to 3. [ForScript_SetTrapDetected 0x0074FBD0; StampPlaceablePatch 0x00A46E60;
 /// StampTrapPatch 0x0074E5E0: 0x0074E5ED]

@@ -64,6 +64,11 @@ fn dead(p: &Placeable) -> bool {
     p.durability.health < 1
 }
 
+enum PatchTarget {
+    Kinds(i32),
+    TrapCount,
+}
+
 impl World {
     /// `CCPlaceable::ApplyWalkPatch(state, lift)` (0x0074DBA0): the patch of `state` written on the grid of the
     /// placeable's area at its place (+0x120) and facing (+0x130), the patch's kinds on the open cells or the shut ones
@@ -74,38 +79,7 @@ impl World {
     /// grid as `StampPatch` finds it: the grid is found by the object's area id (`AreaGridMap::Find` at its head),
     /// which is not yet set.
     pub(crate) fn apply_walk_patch(&mut self, placeable: u32, state: i32, write: PatchWrite) {
-        let Some(types) = self.area_grids().types() else { return };
-        if self.is_waiting(placeable) {
-            return;
-        }
-        let (Some(_), Some(place), Some(model)) =
-            (self.get(placeable), self.place(placeable), self.model_state(placeable))
-        else {
-            return;
-        };
-        let Some(p) = self.placeable(placeable) else { return };
-        // The door test of the byte +0x638 (`crate::world::objects::door::is_door`), as the host read it at the
-        // template's load.
-        if !crate::world::objects::door::is_door(self, &crate::game::NO_TABLES, placeable)
-            && !mask_lets_stamp(p.collision_mask())
-        {
-            return;
-        }
-        if dead(p) && types.removed_when_dead(model.appearance) {
-            return;
-        }
-        let Some(patch) = state_patch(types.as_ref(), model.appearance, state) else {
-            return;
-        };
-        let (at, facing, area) = (place.position.xy(), facing_direction(place.facing()), place.area);
-        let Some(grid) = self.area_grids_mut().get_mut(area) else {
-            return;
-        };
-        match write {
-            PatchWrite::Stamp => grid.stamp(&patch, at, facing),
-            PatchWrite::Lift => grid.unstamp(&patch, at, facing),
-        }
-        self.area_grids_mut().changed();
+        self.write_patch(placeable, PatchTarget::Kinds(state), write);
     }
 
     /// The patch of the state the placeable is in now, applied: what its entry, its activation and its removal write.
@@ -138,23 +112,49 @@ impl World {
     /// now, every cell of the patch's rectangle one more or one less, whatever kind the cell is. Neither the collision
     /// mask nor the health is asked: a trap on a model that never stamps its kinds is counted all the same.
     pub(crate) fn count_trap_patch(&mut self, placeable: u32, write: PatchWrite) {
+        self.write_patch(placeable, PatchTarget::TrapCount, write);
+    }
+
+    fn write_patch(&mut self, placeable: u32, target: PatchTarget, write: PatchWrite) {
         let Some(types) = self.area_grids().types() else { return };
+        if matches!(target, PatchTarget::Kinds(_)) && self.is_waiting(placeable) {
+            return;
+        }
         let (Some(_), Some(place), Some(model)) =
             (self.get(placeable), self.place(placeable), self.model_state(placeable))
         else {
             return;
         };
         let Some(p) = self.placeable(placeable) else { return };
-        let Some(patch) = state_patch(types.as_ref(), model.appearance, p.state()) else {
+        let state = match target {
+            PatchTarget::Kinds(state) => {
+                if !crate::world::objects::door::is_door(self, &crate::game::NO_TABLES, placeable)
+                    && !mask_lets_stamp(p.collision_mask())
+                {
+                    return;
+                }
+                if dead(p) && types.removed_when_dead(model.appearance) {
+                    return;
+                }
+                state
+            }
+            PatchTarget::TrapCount => p.state(),
+        };
+        let Some(patches) = types.walk_patches(model.appearance) else {
+            return;
+        };
+        let Some(patch) = patch_index(state).and_then(|i| patches.get(i)) else {
             return;
         };
         let (at, facing, area) = (place.position.xy(), facing_direction(place.facing()), place.area);
         let Some(grid) = self.area_grids_mut().get_mut(area) else {
             return;
         };
-        match write {
-            PatchWrite::Stamp => grid.count_patch(&patch, at, facing),
-            PatchWrite::Lift => grid.uncount_patch(&patch, at, facing),
+        match (target, write) {
+            (PatchTarget::Kinds(_), PatchWrite::Stamp) => grid.stamp(patch, at, facing),
+            (PatchTarget::Kinds(_), PatchWrite::Lift) => grid.unstamp(patch, at, facing),
+            (PatchTarget::TrapCount, PatchWrite::Stamp) => grid.count_patch(patch, at, facing),
+            (PatchTarget::TrapCount, PatchWrite::Lift) => grid.uncount_patch(patch, at, facing),
         }
         self.area_grids_mut().changed();
     }
@@ -228,12 +228,6 @@ pub(crate) fn lift_walk_patch_at_death(game: &mut Game<'_>, o: u32, health: i32)
     if health < 1 && crate::world::objects::placeable::removed_when_dead(game.tables, appearance) {
         game.world.apply_current_walk_patch(o, PatchWrite::Lift);
     }
-}
-
-/// The patch of `state` among a type's patches: none past them, or for a type with none.
-fn state_patch(types: &dyn PlaceableTypes, appearance: i32, state: i32) -> Option<WalkPatch> {
-    let patches = types.walk_patches(appearance)?;
-    patches.get(patch_index(state)?).cloned()
 }
 
 #[cfg(test)]

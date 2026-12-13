@@ -1,6 +1,10 @@
-//! The pathfinder's pieces that need no grid: who moves ([`Mover`]), the open list both A*s share ([`EngineHeap`]), the
-//! fine search's stored costs and the corner tests (DAOLib dev/PATHFINDING.md). The walk grid itself, its searches and
-//! its smoothing are the app's movement/walkgrid.rs, over the layout DAOLib reads.
+//! Core's path-search types keep their own identity while the extracted pathfinder runs the search.
+
+use crate::ai::pathfinding::grid::WalkGrid;
+pub use engine::{
+    DEFAULT_CELL_SIZE, MIN_RADIUS, RADIUS_FACTOR, RECORD_MARGIN, corner_is_obtuse, pushed_g2, relaxed_g2,
+};
+use paragon_pathfinding::path_search as engine;
 
 /// A mover as the pathfinder sees it: its personal space (apr_base's PerSpace, the exe's vslot 0x9C; IsFree
 /// reads `size * 0.5` as the radius), and its class byte (`creature+0xC90 != 0`, the ghost flag), which says whose
@@ -25,11 +29,8 @@ impl Default for Mover {
     /// path in a level shown without scripts, the formation's spots and a safe place a script asks (their callbacks
     /// carry no creature).
     fn default() -> Self {
-        Self {
-            size: 0.5,
-            class: 0,
-            budget: None,
-        }
+        let engine::Mover { size, class, budget } = engine::Mover::default();
+        Self { size, class, budget }
     }
 }
 
@@ -66,39 +67,19 @@ impl Mover {
     /// walk's own `wide` is the full PersonalSpace over the cell, World +0xC8:
     /// [`WalkGrid::direct`](crate::ai::pathfinding::grid::WalkGrid::direct).)
     pub fn is_wide(self, cell: f32) -> bool {
-        RADIUS_FACTOR * self.size > cell
+        engine::Mover::from(self).is_wide(cell)
     }
 
     /// The controller's +4 (0x00A62730): the stamp's radius, max(0.6 x PersonalSpace, 0.1), as the creature stamps take
     /// it (`stamps::CreatureStamp::radius`, 0x006A2A40).
     pub fn stamp_radius(self) -> f32 {
-        (RADIUS_FACTOR * self.size).max(MIN_RADIUS)
+        engine::Mover::from(self).stamp_radius()
     }
 
     /// The kind of the stamp that is its own class's (0x00A469C0: `sete al; add al,5`).
     pub fn own_stamp(self) -> u8 {
-        if self.class != 0 { 5 } else { 6 }
+        engine::Mover::from(self).own_stamp()
     }
-}
-
-/// A new node's g as the fine search's push stores it (0x00A552E0): the parent's g plus the step's cost, and 1.0 more
-/// for a turn (0x00A5534D), truncated to half a cell in the 13-bit field.
-pub fn pushed_g2(cost: f32, turn: bool) -> u16 {
-    ((cost + if turn { 1.0 } else { 0.0 }) * 2.0).clamp(0.0, 4095.0) as u16
-}
-
-/// An open node's g after the fine search's relaxation (0x00A55480): none unless its stored g (times 0.5) is strictly
-/// greater than the parent's g plus the step's cost, which carries NO turn cost, then that sum truncated as the push
-/// does.
-pub fn relaxed_g2(stored: u16, cost: f32) -> Option<u16> {
-    (f32::from(stored) * 0.5 > cost).then(|| (cost * 2.0).clamp(0.0, 4095.0) as u16)
-}
-
-/// Whether the angle at `p2` is obtuse (0x00A4BAA0): the squares of the two sides together are under the square of
-/// the third.
-pub fn corner_is_obtuse(p1: (i32, i32), p2: (i32, i32), p3: (i32, i32)) -> bool {
-    let squared = |a: (i32, i32), b: (i32, i32)| ((a.0 - b.0).pow(2) + (a.1 - b.1).pow(2)) as i64;
-    squared(p1, p2) + squared(p2, p3) < squared(p1, p3)
 }
 
 /// An entry of the open list: its f, its g (for the tie) and the key of the node it stands for.
@@ -117,184 +98,103 @@ pub enum HeapState {
     Closed,
 }
 
-/// The engine's open list, both A*s' (lib-agent-2's pf3 section 3b, read at 0x00A52350, 0x00A53700, 0x00A54B80,
-/// 0x00A54CD0): a plain binary min-heap on f with no insertion counter. `worse(x, y)` is f(x) over f(y) by more than
-/// 0.001, or the f's within it and g(x) under g(y) by more than 0.001, so among equal f the larger g comes first and
-/// a full tie is decided by the heap's shape alone. A child rises only when strictly better than its parent; sifting
-/// down takes the left child unless the right is strictly better, and swaps only when the child is strictly better.
-/// A popped key is closed; a relaxed one is sifted up from its place: the fine search's relaxation finds the index by a
-/// scan (0x00A55280) and sifts up with 0x00A54B80, the generic levels' is 0x00A533C0.
-/// The open list's tie tolerance: the double at 0x00AE7118 (the float 0.001 widened,
-/// [`SECONDS_PER_MS`](crate::ai::ai_slice::SECONDS_PER_MS)'s own), loaded by `IsWorse` (0x00A52350) at 0x00A5235A.
-const HEAP_TOLERANCE: f64 = 0.001_f32 as f64;
-
-pub struct EngineHeap {
-    items: Vec<HeapItem>,
-    /// By key: the index in `items`, or `UNSEEN` or `CLOSED`.
-    at: Vec<u32>,
+impl HeapItem {
+    fn into_engine(self) -> engine::HeapItem {
+        let Self { f, g, key } = self;
+        engine::HeapItem { f, g, key }
+    }
 }
 
-impl EngineHeap {
-    const UNSEEN: u32 = u32::MAX;
-    const CLOSED: u32 = u32::MAX - 1;
+/// The pathfinder's open list, with the core item and state types.
+pub struct EngineHeap(engine::EngineHeap);
 
-    /// An empty list for `keys` keys (more are made room for as they are pushed).
+impl EngineHeap {
     pub fn with_keys(keys: usize) -> Self {
-        Self {
-            items: Vec::new(),
-            at: vec![Self::UNSEEN; keys],
-        }
+        Self(engine::EngineHeap::with_keys(keys))
     }
 
     pub fn state(&self, key: usize) -> HeapState {
-        match self.at.get(key).copied().unwrap_or(Self::UNSEEN) {
-            Self::UNSEEN => HeapState::Unseen,
-            Self::CLOSED => HeapState::Closed,
-            _ => HeapState::Open,
+        match self.0.state(key) {
+            engine::HeapState::Unseen => HeapState::Unseen,
+            engine::HeapState::Open => HeapState::Open,
+            engine::HeapState::Closed => HeapState::Closed,
         }
     }
 
-    /// `Pathfinding::AStarSearch::IsWorse` (0x00A52350), on the x87 stack, so in double against the double at
-    /// 0x00AE7118 ([`HEAP_TOLERANCE`]): x is worse where its f is above y's f + tolerance (`TEST AH, 0x41` at
-    /// 0x00A52368); else not where its f is at or below y's f - tolerance (0x00A52383) or at or above y's f + tolerance
-    /// (0x00A52390), both bounds strict; else where its g is below y's g - tolerance (0x00A523A1). Each `JP` is taken
-    /// on an unordered compare too, so an f that is not a number is never worse, and a g that is not a number decides
-    /// not worse.
     pub fn worse(x: &HeapItem, y: &HeapItem) -> bool {
-        let (xf, yf, xg, yg) = (f64::from(x.f), f64::from(y.f), f64::from(x.g), f64::from(y.g));
-        if xf > yf + HEAP_TOLERANCE {
-            return true;
-        }
-        if !(yf - HEAP_TOLERANCE < xf && xf < yf + HEAP_TOLERANCE) {
-            return false;
-        }
-        xg < yg - HEAP_TOLERANCE
+        engine::EngineHeap::worse(&x.into_engine(), &y.into_engine())
     }
 
-    fn swap(&mut self, i: usize, j: usize) {
-        self.items.swap(i, j);
-        self.at[self.items[i].key] = i as u32;
-        self.at[self.items[j].key] = j as u32;
-    }
-
-    fn sift_up(&mut self, mut i: usize) {
-        while i != 0 {
-            let parent = (i - 1) / 2;
-            if !Self::worse(&self.items[parent], &self.items[i]) {
-                break;
-            }
-            self.swap(parent, i);
-            i = parent;
-        }
-    }
-
-    fn sift_down(&mut self, mut i: usize) {
-        loop {
-            let left = 2 * i + 1;
-            if left >= self.items.len() {
-                break;
-            }
-            let right = left + 1;
-            let child = if right < self.items.len() && Self::worse(&self.items[left], &self.items[right]) {
-                right
-            } else {
-                left
-            };
-            if !Self::worse(&self.items[i], &self.items[child]) {
-                break;
-            }
-            self.swap(i, child);
-            i = child;
-        }
-    }
-
-    /// Adds a key that is unseen.
     pub fn push(&mut self, item: HeapItem) {
-        if item.key >= self.at.len() {
-            self.at.resize(item.key + 1, Self::UNSEEN);
-        }
-        self.items.push(item);
-        let last = self.items.len() - 1;
-        self.at[item.key] = last as u32;
-        self.sift_up(last);
+        self.0.push(item.into_engine());
     }
 
-    /// Replaces an open key's entry by a better one and sifts it up from its place, as the fine search's
-    /// `Pathfinding::FineSearch::SiftUpNode` (0x00A55280) does: it scans the list for the node's place (0x00A552BB) and
-    /// sifts up from it (`HeapSiftUp` 0x00A54B80, 0x00A552C8). The place is read from `at` instead of scanned for: a
-    /// key is in the list at most once, so the scan's first match is the only one. The key must be open: the exe's scan
-    /// runs off the end without a sift for a node not in the list (0x00A55295, 0x00A552A1), a case not ported, since
-    /// the one caller (`RelaxOpenNode` 0x00A55480) is reached from the search (0x00A55788) only for a node whose state
-    /// is open.
     pub fn relax(&mut self, item: HeapItem) {
-        let i = self.at[item.key] as usize;
-        self.items[i] = item;
-        self.sift_up(i);
+        self.0.relax(item.into_engine());
     }
 
-    /// `Pathfinding::AbstractSearch::RelaxOpenNode` (0x00A533C0), the generic levels' relaxation of an open key: only
-    /// where the new g (the parent's g plus the step's cost, rounded to a float, 0x00A533F4) is strictly below the
-    /// key's g (`FCOM`, `JP` at 0x00A53408, so a g that is not a number relaxes nothing) is the entry changed. Its f is
-    /// lowered by the g saved, f - (g - new g) rounded to the float once (0x00A5340A-0x00A53414), not recomputed from
-    /// the estimate; its g becomes the new one (0x00A53416) and it is sifted up from its place
-    /// (`AStarSearch::HeapUpdate` 0x00A53290). Answers whether it was relaxed, for the caller to note the new parent
-    /// (0x00A5341C) and g. The key must be open.
     pub fn relax_open_node(&mut self, key: usize, g: f32) -> bool {
-        let old = self.items[self.at[key] as usize];
-        if g.partial_cmp(&old.g) != Some(std::cmp::Ordering::Less) {
-            return false;
-        }
-        let f = (f64::from(old.f) - (f64::from(old.g) - f64::from(g))) as f32;
-        self.relax(HeapItem { f, g, key });
-        true
+        self.0.relax_open_node(key, g)
     }
 
     pub fn pop(&mut self) -> Option<HeapItem> {
-        let top = *self.items.first()?;
-        let last = self.items.pop()?;
-        self.at[top.key] = Self::CLOSED;
-        if !self.items.is_empty() {
-            self.items[0] = last;
-            self.at[last.key] = 0;
-            self.sift_down(0);
-        }
-        Some(top)
+        self.0
+            .pop()
+            .map(|engine::HeapItem { f, g, key }| HeapItem { f, g, key })
     }
 }
 
-/// The stamp's radius over PersonalSpace (the double at 0x00B0F500).
-pub const RADIUS_FACTOR: f32 = 0.6;
-
-/// The least stamp radius, in metres (the double at 0x00AE7D70).
-pub const MIN_RADIUS: f32 = 0.1;
-
-/// The extra metres `MovementPath::SetRadius` (0x00A62730) asks the record size for, past the stamp radius: the ring's
-/// widest band (`GetStampRecordSize` is called with radius + 1.0).
-pub const RECORD_MARGIN: f32 = 1.0;
-
-/// The bits of a record byte: one per visited cell (`GetStampRecordSize` 0x00A468F0 multiplies by 0.125).
-const CELLS_PER_BYTE: f32 = 8.0;
-
-/// `Pathfinding::World::GetStampRecordSize` (0x00A468F0): the bytes of a stamp record for a radius, one bit for each
-/// cell of the square of side ceil(2r / cell) on the area's walk grid. `grid` is the one `AreaGridMap::Find`
-/// (0x00A486A0, CALL at 0x00A468F7) gives for the area: none, or one of no columns (+0x20) or no rows (+0x24), answers
-/// -1 (0x00A468FE to 0x00A46910, 0x00A46979). The side's square is the integer `IMUL` (0x00A46945), wrapping.
-pub fn get_stamp_record_size(grid: Option<&crate::ai::pathfinding::grid::WalkGrid>, radius: f32) -> i32 {
-    let Some(grid) = grid.filter(|g| g.columns > 0 && g.rows > 0) else {
-        return -1;
-    };
-    let side = ((radius + radius) / grid.cell).ceil() as i32;
-    (side.wrapping_mul(side) as f32 / CELLS_PER_BYTE).ceil() as i32
+pub fn get_stamp_record_size(grid: Option<&WalkGrid>, radius: f32) -> i32 {
+    engine::get_stamp_record_size(grid.map(std::ops::Deref::deref), radius)
 }
 
-/// The cell size, in metres, `GetCellSize` (0x00A46980) answers for an area without a usable walk grid (the float at
-/// 0x00AE7104).
-pub const DEFAULT_CELL_SIZE: f32 = 0.5;
+pub fn get_cell_size(grid: Option<&WalkGrid>) -> f32 {
+    engine::get_cell_size(grid.map(std::ops::Deref::deref))
+}
 
-/// `Pathfinding::World::GetCellSize` (0x00A46980): the cell size (+0x30) of the area's walk grid. `grid` is the one
-/// `AreaGridMap::Find` (0x00A486A0, CALL at 0x00A46987) gives for the area: none, or one of no columns (+0x20) or no
-/// rows (+0x24), answers [`DEFAULT_CELL_SIZE`] (0x00A4698E to 0x00A469A0, 0x00A469A8).
-pub fn get_cell_size(grid: Option<&crate::ai::pathfinding::grid::WalkGrid>) -> f32 {
-    grid.filter(|g| g.columns > 0 && g.rows > 0)
-        .map_or(DEFAULT_CELL_SIZE, |g| g.cell)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::pathfinding::contract_support::open;
+
+    #[test]
+    fn grid_adapters_distinguish_missing_empty_and_zero_cell_grids() {
+        let sizes = |grid: Option<&WalkGrid>| (get_cell_size(grid), get_stamp_record_size(grid, 1.0));
+        assert_eq!(sizes(None), (0.5, -1));
+        let mut grid = open();
+        grid.cell = 0.25;
+        assert_eq!(sizes(Some(&grid)), (0.25, 8));
+        for (rows, columns) in [(0, 1), (1, 0)] {
+            grid.rows = rows;
+            grid.columns = columns;
+            assert_eq!(sizes(Some(&grid)), (0.5, -1));
+        }
+        grid.columns = 1;
+        grid.cell = 0.0;
+        // Infinite side length casts to i32::MAX, whose square wraps to one.
+        assert_eq!(sizes(Some(&grid)), (0.0, 1));
+    }
+
+    #[test]
+    fn heap_adapters_preserve_keys_costs_and_states() {
+        let mut heap = EngineHeap::with_keys(1);
+        let first = HeapItem { f: 5.0, g: 3.0, key: 0 };
+        let other = HeapItem {
+            key: 1,
+            g: 2.0,
+            ..first
+        };
+        assert!(EngineHeap::worse(&other, &first));
+        assert_eq!(heap.state(1), HeapState::Unseen);
+        heap.push(first);
+        heap.push(other);
+        assert_eq!(heap.state(1), HeapState::Open);
+        heap.relax(HeapItem { f: 4.0, ..other });
+        assert!(heap.relax_open_node(1, 1.0));
+        let item = heap.pop().unwrap();
+        assert_eq!((item.key, item.f, item.g), (1, 3.0, 1.0));
+        assert_eq!(heap.state(1), HeapState::Closed);
+        assert_eq!(heap.pop().unwrap().key, 0);
+        assert!(heap.pop().is_none());
+    }
 }

@@ -7,6 +7,7 @@ use crate::math::Vec3;
 use crate::random::Randoms;
 use crate::world::placement::SafeProbe;
 use crate::world::placement::SafeSearch;
+use paragon_pathfinding::placement::SafeProbe as EngineProbe;
 use std::ops::Deref;
 
 pub use paragon_pathfinding::placement::{
@@ -74,15 +75,8 @@ impl Scene for GridAlone {
 
 impl WalkGrid {
     pub fn is_location_safe_in(&self, scene: Option<&dyn Scene>, at: Vec3, probe: &SafeProbe) -> bool {
-        let scene = super::placement::EngineScene {
-            scene,
-            probe: Some(probe),
-        };
-        let engine_probe = paragon_pathfinding::placement::SafeProbe {
-            half: probe.half,
-            ..Default::default()
-        };
-        self.deref().is_location_safe_in(Some(&scene), at, &engine_probe)
+        let (scene, probe) = EngineScene::with_probe(scene, probe);
+        self.deref().is_location_safe_in(Some(&scene), at, &probe)
     }
 
     pub fn nearest_free(
@@ -93,15 +87,8 @@ impl WalkGrid {
         reach: f32,
         probe: &SafeProbe,
     ) -> Option<Vec3> {
-        let scene = super::placement::EngineScene {
-            scene,
-            probe: Some(probe),
-        };
-        let engine_probe = paragon_pathfinding::placement::SafeProbe {
-            half: probe.half,
-            ..Default::default()
-        };
-        self.deref().nearest_free(Some(&scene), at, dir, reach, &engine_probe)
+        let (scene, probe) = EngineScene::with_probe(scene, probe);
+        self.deref().nearest_free(Some(&scene), at, dir, reach, &probe)
     }
     pub fn fan_search_with(
         &self,
@@ -127,17 +114,8 @@ impl WalkGrid {
         ask: SafeLocationAsk,
         probe: &SafeProbe,
     ) -> SafeSearch {
-        let scene = super::placement::EngineScene {
-            scene,
-            probe: Some(probe),
-        };
-        let engine_probe = paragon_pathfinding::placement::SafeProbe {
-            half: probe.half,
-            ..Default::default()
-        };
-        self.deref()
-            .get_safe_location(Some(&scene), at, ask, &engine_probe)
-            .into()
+        let (scene, probe) = EngineScene::with_probe(scene, probe);
+        self.deref().get_safe_location(Some(&scene), at, ask, &probe).into()
     }
 }
 
@@ -147,7 +125,24 @@ pub(super) struct EngineScene<'a> {
     pub probe: Option<&'a SafeProbe>,
 }
 
-impl EngineScene<'_> {
+pub(super) fn engine_probe(probe: &SafeProbe) -> EngineProbe {
+    EngineProbe {
+        half: probe.half,
+        ..Default::default()
+    }
+}
+
+impl<'a> EngineScene<'a> {
+    fn with_probe(scene: Option<&'a dyn Scene>, probe: &'a SafeProbe) -> (Self, EngineProbe) {
+        (
+            Self {
+                scene,
+                probe: Some(probe),
+            },
+            engine_probe(probe),
+        )
+    }
+
     pub(super) fn as_scene(&self) -> Option<&dyn paragon_pathfinding::placement::Scene> {
         (self.scene.is_some() || self.probe.is_some()).then_some(self)
     }
@@ -167,7 +162,7 @@ impl paragon_pathfinding::placement::Scene for EngineScene<'_> {
             .unwrap_or(&GridAlone)
             .walk_line(from, to, radius, lift, clearance)
     }
-    fn location_ray_clear(&self, probe: &paragon_pathfinding::placement::SafeProbe, at: Vec3) -> bool {
+    fn location_ray_clear(&self, probe: &EngineProbe, at: Vec3) -> bool {
         let scene = self.scene.unwrap_or(&GridAlone);
         if let Some(probe) = self.probe {
             return scene.location_ray_clear(probe, at);

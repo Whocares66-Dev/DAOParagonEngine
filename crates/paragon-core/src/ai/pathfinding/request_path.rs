@@ -1,7 +1,7 @@
 //! RequestPath's bridge to the World's placement scene.
 use super::Mover;
 use super::grid::WalkGrid;
-use super::placement::Scene;
+use super::placement::{EngineScene, Scene, engine_probe};
 use crate::math::{Vec2, Vec3};
 use crate::random::Randoms;
 use crate::world::placement::SafeProbe;
@@ -23,11 +23,8 @@ impl WalkGrid {
         probe: Option<&SafeProbe>,
         rng: &mut Randoms,
     ) -> Request {
-        let scene = super::placement::EngineScene { scene, probe };
-        let engine_probe = probe.map(|probe| paragon_pathfinding::placement::SafeProbe {
-            half: probe.half,
-            ..Default::default()
-        });
+        let scene = EngineScene { scene, probe };
+        let probe = probe.map(engine_probe);
         self.deref().request(
             search,
             from,
@@ -36,12 +33,12 @@ impl WalkGrid {
             follower,
             far,
             scene.as_scene(),
-            engine_probe.as_ref(),
+            probe.as_ref(),
             rng,
         )
     }
     pub fn find_path(&self, from: Vec2, to: Vec2, scene: Option<&dyn Scene>, rng: &mut Randoms) -> Option<Vec<Vec3>> {
-        let scene = super::placement::EngineScene { scene, probe: None };
+        let scene = EngineScene { scene, probe: None };
         self.deref().find_path(from, to, scene.as_scene(), rng)
     }
     pub fn find_route(&self, from: Vec2, to: Vec2, m: Mover) -> Option<Route> {
@@ -56,7 +53,7 @@ impl WalkGrid {
         scene: Option<&dyn Scene>,
         rng: &mut Randoms,
     ) -> Option<Route> {
-        let scene = super::placement::EngineScene { scene, probe: None };
+        let scene = EngineScene { scene, probe: None };
         self.deref()
             .find_route_with(from, to, m.into(), smooth, scene.as_scene(), rng)
     }
