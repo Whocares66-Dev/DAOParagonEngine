@@ -190,8 +190,42 @@ class KitTests(unittest.TestCase):
             game.run_dialogue()
         self.assertEqual(game.choose.call_count, 6)
 
+    def test_first_levelup_opens_training_screen_before_spending(self):
+        game = self.game
+        game.journal = Mock(return_value={"party": [{"id": 3, "class": 2, "can_level_up": True}]})
+        game.tutorials = Mock(side_effect=[{"trainingMode": 4}, {"trainingMode": 0}])
+        game.status = Mock(return_value={"mode": "explore"})
+        game.wait_settle = Mock(side_effect=[{"mode": "chargen"}, {"mode": "explore"}])
+        game.object = Mock(return_value={"abilities": []})
+        points = dict(attribute=0, skill=0, talent=1, specialization=0)
+        spent = dict(points, talent=0)
+        game.rpc = Mock(side_effect=[
+            {}, {}, dict(points=points, abilities=[dict(id=10204, kind=1, prereq=0, depth=0)]),
+            dict(before=points, after=spent), dict(points=spent, abilities=[]),
+        ])
+        game.level_up_party()
+        self.assertEqual(game.rpc.call_args_list, [
+            call("gui", action="send", text="GoToLevelUp 3 0"), call("input", key="Escape"),
+            call("levelup", tag="#3", options=True), call("levelup", tag="#3", abilities=[10204]),
+            call("levelup", tag="#3", options=True),
+        ])
+
+    def test_levelup_training_cannot_spend_if_screen_did_not_open(self):
+        game = self.game
+        game.journal = Mock(return_value={"party": [{"id": 3, "class": 2, "can_level_up": True}]})
+        game.tutorials = Mock(return_value={"trainingMode": 4})
+        game.status = game.wait_settle = Mock(return_value={"mode": "explore"})
+        game.gui = Mock()
+        game.input = Mock()
+        game.levelup = Mock()
+        with self.assertRaisesRegex(kit.PlaythroughError, "did not complete training"):
+            game.level_up_party()
+        game.input.assert_not_called()
+        game.levelup.assert_not_called()
+
     def test_levelup_refreshes_options_and_spends_each_pool(self):
         game = self.game
+        game.tutorials = Mock(return_value={"trainingMode": 0})
         game.journal = Mock(return_value={"party": [{"id": 1, "class": 2, "can_level_up": True},
                                                    {"id": 2, "can_level_up": False}]})
         game.object = Mock(return_value={"abilities": [19], "totals": {str(i): [12] for i in range(1, 7)}})

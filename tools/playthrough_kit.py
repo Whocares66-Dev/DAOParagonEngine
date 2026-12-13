@@ -391,12 +391,29 @@ class ParagonClient:
             result.append(self.tactics(id=member["id"], **settings))
         return result
 
+    def _level_up_training(self, creature):
+        # The first level-up lesson waits for the screen to open. Spending the
+        # last point directly would remove the button while leaving play paused.
+        if self.tutorials()["trainingMode"] != 4:
+            return
+        if self.status()["mode"] != "explore":
+            raise PlaythroughError("level-up training requires exploration mode")
+        self.gui(action="send", text=f"GoToLevelUp {creature} 0")
+        if self.wait_settle()["mode"] != "chargen" or self.tutorials()["trainingMode"]:
+            raise PlaythroughError("level-up screen did not complete training")
+        # Leave the unedited screen before committing picks through levelup.
+        self.input(key="Escape")
+        if self.wait_settle()["mode"] != "explore":
+            raise PlaythroughError("level-up screen did not close")
+        self._event("training_level_up", creature=creature)
+
     def level_up_party(self):
         """Spend one legal pick at a time. Return any points the screen cannot spend."""
         results = []
         for member in self.journal()["party"]:
             if not member["can_level_up"]:
                 continue
+            self._level_up_training(member["id"])
             who = f"#{member['id']}"
             # Primary, secondary and survival attributes for warrior, mage and rogue.
             order = {1: (1, 1, 6, 2), 2: (4, 4, 3, 6), 3: (2, 2, 5, 6)}.get(member["class"], (6, 1, 2))
