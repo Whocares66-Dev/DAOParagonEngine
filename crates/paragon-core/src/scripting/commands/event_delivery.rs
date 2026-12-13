@@ -82,6 +82,19 @@ impl Functions<'_> {
         Some(result.map_err(|e| format!("in {e}")))
     }
 
+    /// The same list as queued module delivery, also for a module listening to another object.
+    /// Explicit HandleEvent calls still run just the requested script.
+    fn run_area_or_module(&mut self, object: u32, e: EventData) -> Result<(), String> {
+        if object != self.game.world.module() {
+            return self.handle_event_script(object, e, None).unwrap_or(Ok(()));
+        }
+        let mut result = Ok(());
+        for name in self.game.world.module_event_scripts() {
+            result = result.and(self.handle_event(object, e.clone(), &name));
+        }
+        result
+    }
+
     /// Runs an event at once on an object, as the engine's `CCObject::RunEventScript` (0x00698960)
     /// does (APPLY_EFFECT, REMOVE_EFFECT, COMMAND_PENDING): not queued, the object its OBJECT_SELF,
     /// the script engineevents.gda names for the type (rules_core for these), else the object's.
@@ -105,9 +118,8 @@ impl Functions<'_> {
         }
         if let Some(receiver) = self.game.world.get(object)
             && matches!(receiver.kind, ObjectType::Area | ObjectType::Module)
-            && self.game.world.script_state(object).is_some()
         {
-            return self.handle_event_script(object, e, None).unwrap_or(Ok(()));
+            return self.run_area_or_module(object, e);
         }
         self.deliver_resolved(object, e, own)
     }
@@ -176,7 +188,7 @@ impl Functions<'_> {
             e.creator = object;
             heard = heard.and(
                 if let Some(ObjectType::Area | ObjectType::Module) = self.game.world.get(listener).map(|o| o.kind) {
-                    self.handle_event_script(listener, e, None).unwrap_or(Ok(()))
+                    self.run_area_or_module(listener, e)
                 } else {
                     self.deliver_resolved(listener, e, None)
                 },

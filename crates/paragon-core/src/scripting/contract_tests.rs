@@ -65,8 +65,7 @@
 //!    0x00A21F90). The shipped game makes no saved state.
 //! 5. A comparison with a NaN ends the run, where the exe's FCOM compares unordered and the run goes on.
 //! 6. MUL and DIV of two vectors end the run, where the exe passes them over.
-//! 7. The module's add-in scripts are not run: `CCModule::RunEventScripts` (0x005FEB00) runs the module's own script,
-//!    then each add-in's (+0x26C); Paragon runs the own one alone (delivery.rs states that one).
+//! 7. Settled: module events run the campaign script and its add-ins (delivery.rs).
 //! 8. A drain stops at 10,000 events (`MOST_EVENTS_A_DISPATCH`); `UpdateState` (0x0064AE30) has no count.
 //! 9. Raises queued "now" that the exe runs inside its call (`World::queue_to` due now, the `delayed` flag,
 //!    `take_last_queued`): such an event reaches its script at the next drain, after every instruction that follows the

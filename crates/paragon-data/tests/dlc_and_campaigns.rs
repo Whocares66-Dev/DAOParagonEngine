@@ -225,6 +225,27 @@ fn read_exact_pos(file: &std::fs::File, mut offset: u64, mut buf: &mut [u8]) -> 
 }
 
 #[test]
+fn ostagar_extends_the_single_player_module_only_when_enabled() {
+    let Some(game) = game_dir() else {
+        return;
+    };
+    let index = Index::build(&game, None, None).expect("build install index");
+    let records = add_ins::records(&index, &game, |_| None).expect("add-in records");
+    let enabled = records
+        .iter()
+        .any(|r| r.uid.eq_ignore_ascii_case("dao_prc_cp_1") && r.enabled);
+    let profile = std::env::temp_dir().join(format!("paragon-extensions-{}.dap", std::process::id()));
+    let data = InstallData::new(&index, None);
+    let world = world_of_module(&game, &index, &profile, "single player", &data, |_| {});
+    let scripts = &world.module_lists().add_in_scripts;
+    assert_eq!(
+        scripts.iter().filter(|s| s.eq_ignore_ascii_case("module_kcc")).count(),
+        usize::from(enabled)
+    );
+    assert!(!scripts.iter().any(|s| s.eq_ignore_ascii_case("gxa_module")));
+}
+
+#[test]
 fn awakening_and_leliana_campaigns_mount_packages_and_build_worlds() {
     let Some(game) = game_dir() else {
         return;

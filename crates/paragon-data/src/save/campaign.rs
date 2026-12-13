@@ -181,6 +181,14 @@ pub fn world_of_module(
                 let Ok(add_in_cif) = paragon_formats::campaign::Campaign::parse(&bytes) else {
                     continue;
                 };
+                let script = add_in_cif.script;
+                let extensions = &mut world.module_lists_mut().add_in_scripts;
+                if !script.is_empty()
+                    && !script.eq_ignore_ascii_case(&campaign.script)
+                    && !extensions.iter().any(|name| name.eq_ignore_ascii_case(&script))
+                {
+                    extensions.push(script);
+                }
                 for area in add_in_cif.areas {
                     let already = all_areas.iter().any(|existing| {
                         existing.resref.eq_ignore_ascii_case(&area.resref)

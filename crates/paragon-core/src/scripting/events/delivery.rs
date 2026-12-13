@@ -133,9 +133,16 @@ pub(crate) fn deliver(
     // module's (`CCModule::EventHandler` 0x005FF850) the module's own (`CCModule::RunEventScripts` 0x005FEB00 passes
     // its +0x1F8 to `RunEventScript` 0x005FE840): engineevents.gda is not asked and the event's own script is passed
     // over, there is no switched-off test, the event's target is left as it came, and no listeners are told after. Only
-    // `CCObject`'s delivery does those. The add-ins' scripts the module runs after its own (0x005FEB00's loop over
-    // +0x26C) are not run: add-ins last (the ledger's note for 0x005FEB00).
-    let own_script_alone = matches!(obj.kind, ObjectType::Area | ObjectType::Module);
+    // `CCObject`'s delivery does those.
+    if obj.kind == ObjectType::Module {
+        for name in world.module_event_scripts() {
+            if let Some(script) = load_for_log(scripts, done, &name, target, kind) {
+                run_loaded(world, scripts, data, done, name, &script, target, queued.event.clone());
+            }
+        }
+        return;
+    }
+    let own_script_alone = obj.kind == ObjectType::Area;
     if !own_script_alone && gated(world, target, kind) {
         // CALL 0x00698633 in 0x006985F0
         return;
@@ -206,7 +213,7 @@ pub(super) fn run_named_script(
 /// listener (0x00698724), so a listener's script that switches the type off on the object, or changes the list, is seen
 /// by the listeners after it. A listener that is no object is passed over (0x00698712). An object listener gets it as
 /// its own event (`RunEventScript`, so through this same delivery: its gate, its target set to it); an area or the
-/// module through its own script alone (`RunAreaEventScript` 0x0067D6D0, `CCModule::RunEventScripts`, its own script
+/// module through its campaign scripts (`RunAreaEventScript` 0x0067D6D0, `CCModule::RunEventScripts`, its own script
 /// first), with no gate and no target set (0x006987A6, 0x006987D1).
 fn tell_listeners(
     world: &mut World,

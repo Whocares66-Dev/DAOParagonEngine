@@ -192,6 +192,25 @@ fn an_objects_event_runs_the_tables_script_else_its_own_else_the_objects() {
     }
 }
 
+#[test]
+fn campaign_item_acquired_reaches_add_ins_in_order_on_both_delivery_paths() {
+    let mut w = world();
+    let module = w.module();
+    let creator = area(&mut w);
+    w.script_state_mut(module).unwrap().script = "base".into();
+    w.module_lists_mut().add_in_scripts = vec!["first".into(), "second".into()];
+    let mut book = reporters(&["base", "first", "second"]);
+    let mut event = EventData::new(1020);
+    event.creator = creator;
+    let expected = ["base", "first", "second"]
+        .into_iter()
+        .flat_map(|name| [format!("1020{name}"), hex(creator)])
+        .collect::<Vec<_>>();
+    assert_eq!(delivered_now(&mut w, &mut book, module, event.clone()), expected);
+    assert!(w.add_event_delta_time(module, 0, 0, event, None));
+    assert_eq!(drain_with(&mut w, &mut book, &TableRows::default()).log, expected);
+}
+
 /// When an event reaches an area or the module, the receiver shall run its own script alone, whatever the table, the
 /// event's own script, a switched-off type or a listener, the event's target left as made. [CCArea::EventHandler
 /// 0x0067F180: `RunAreaEventScript` 0x0067D6D0 at 0x0067F1B4, `CCArea::RunEventScript` 0x0067BFB0;

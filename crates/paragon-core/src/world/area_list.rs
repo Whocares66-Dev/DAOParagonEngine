@@ -44,6 +44,8 @@ pub struct ModuleLists {
     /// argument, "single player", which the host gives. The list scripts' runner tests it without case (0x006FBC3C,
     /// 0x004C0350).
     pub module_name: String,
+    /// Scripts from enabled campaign extensions, in add-in order (CCModule +0x26C).
+    pub add_in_scripts: Vec<String>,
     /// The module's shared character stage while it is switched to (`CCModule` +0x388 non-null and its byte +0x45C set,
     /// by 0x00707040, for character creation and the party picker): its area. `CCModule::CurrentArea` (0x005FE470)
     /// answers it first.
@@ -51,6 +53,18 @@ pub struct ModuleLists {
 }
 
 impl World {
+    /// CCModule::RunEventScripts (0x005FEB00) calls the base script first, followed by the
+    /// loaded extensions. Snapshot names so scripts can mutate the world during delivery.
+    pub(crate) fn module_event_scripts(&self) -> Vec<String> {
+        self.script_state(self.module())
+            .map(|s| &s.script)
+            .into_iter()
+            .chain(&self.module_lists().add_in_scripts)
+            .filter(|name| !name.is_empty())
+            .cloned()
+            .collect()
+    }
+
     /// The module's area lists as played ([`ModuleLists`]), a resource of the rules' world.
     pub fn module_lists(&self) -> &ModuleLists {
         self.ecs().resource::<ModuleLists>()
