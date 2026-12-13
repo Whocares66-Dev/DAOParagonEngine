@@ -882,3 +882,47 @@ fn an_event_queued_before_set_event_script_runs_the_new_script() {
         "no_such_script"
     );
 }
+
+#[test]
+fn nested_effect_rejection_belongs_to_the_callers_current_application() {
+    use crate::game::effects::DURATION_PERMANENT;
+    use crate::scripting::commands::names::{EFFECT, ENGINE_APPLY_EFFECT_ON_OBJECT, SET_IS_CURRENT_EFFECT_VALID};
+
+    let mut w = world();
+    let area = area(&mut w);
+    let a = object_in(&mut w, area, ObjectType::Creature, "a", "apply_b");
+    let b = object_in(&mut w, area, ObjectType::Creature, "b", "call_a");
+    for holder in [a, b] {
+        w.script_state_mut(holder)
+            .unwrap()
+            .replace_current_event(event(SCRIPTS_OWN, holder, holder));
+    }
+    let apply = |target, kind| {
+        vec![
+            Op::SelfObject,
+            Op::Const(F(0.0)),
+            Op::Const(O(target)),
+            i(kind),
+            action(EFFECT, 1),
+            i(DURATION_PERMANENT),
+            action(ENGINE_APPLY_EFFECT_ON_OBJECT, 5),
+            Op::Retn,
+        ]
+    };
+    let mut call_a = calling(DEPRECATED_EXECUTE_SCRIPT, 2, &[st("reject_a"), O(a)]);
+    call_a.push(Op::Retn);
+    let mut book = Book::default()
+        .with("apply_b", apply(b, 2002))
+        .with("call_a", call_a)
+        .with("reject_a", vec![i(0), action(SET_IS_CURRENT_EFFECT_VALID, 1), Op::Retn]);
+    let result = run_with(&mut w, &mut book, a, apply(a, 2001));
+    assert!(result.ok(), "{result:?}");
+    for holder in [a, b] {
+        assert_eq!(current_event(&w, holder), Some(event(SCRIPTS_OWN, holder, holder)));
+    }
+    let effects = [a, b].map(|holder| {
+        let e = &w.effects(holder).unwrap().with_invalid()[0];
+        (e.kind, e.invalid)
+    });
+    assert_eq!(effects, [(2001, true), (2002, false)]);
+}

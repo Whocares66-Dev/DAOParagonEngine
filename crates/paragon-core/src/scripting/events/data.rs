@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::scripting::machine::{Error, Script};
 use crate::scripting::value::OBJECT_INVALID;
@@ -9,6 +10,32 @@ pub(crate) const SPAWN: i32 = 3;
 /// script.ldf's `EVENT_TYPE_LISTENER`: what a listener is sent when an event it listens for has
 /// reached its target's script (`RegisterEventListener`).
 pub(crate) const LISTENER: i32 = 21;
+
+/// One effect raise's answer. HandleEvent copies the event while the original
+/// handler waits. All such copies must answer the same raise, even when a
+/// nested application reuses the same holder and effect id.
+#[derive(Clone, Debug)]
+pub struct EffectValidity(Arc<AtomicBool>);
+
+impl EffectValidity {
+    pub(crate) fn new(valid: bool) -> Self {
+        Self(Arc::new(AtomicBool::new(valid)))
+    }
+
+    pub(crate) fn set(&self, valid: bool) {
+        self.0.store(valid, Ordering::Relaxed);
+    }
+
+    pub(crate) fn get(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+impl PartialEq for EffectValidity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 /// An event's contents.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -26,6 +53,8 @@ pub struct EventData {
     /// Its effects: an APPLY_EFFECT or REMOVE_EFFECT event's effect is effect 0
     /// (`GetCurrentEffect`, effects.rs).
     pub effects: Vec<crate::game::effects::EffectData>,
+    /// The synchronous effect callback's result, shared only by copies of this event.
+    pub effect_validity: Option<EffectValidity>,
     /// The engine's own event id (`SavegameEventID`) where the event is one the engine's handler takes and no script
     /// runs, kept so the save writes the event back as it was read (`CAIEvent::WriteToSave` 0x0079BF10: types 10 and 24
     /// with their data, every other type its five base fields; `AIMaster::WriteEventQueue` 0x0064A9D0 writes each

@@ -75,21 +75,22 @@ impl Functions<'_> {
         // GetCurrentEffect finds it (0x00660580's lookup is 0x006604D0's, [`Self::current_effect`]: effect 0 of the
         // caller's own APPLY_EFFECT or REMOVE_EFFECT event) has its invalid word set to "the value is 0" (`SETZ` at
         // 0x0066063A, `SetInvalidWord` 0x00424030 at 0x00660640), whatever ran the event: so GetCurrentEffect's copy
-        // reads it after. Nothing is done with no such effect. The code that raised the event reads the word once it
-        // is done; here that is the raise's own flag (`Running::valid`), set too while a raise is running.
+        // reads it after. Copies handed to another script also carry this raise's answer.
         let valid = m.pop_int()? != 0;
-        if life::current_effect(self.game.world, m.caller).is_some() {
-            if let Some(v) = self.game.world.effect_events_mut().valid.as_mut() {
-                *v = valid;
-            }
-            if let Some(e) = self
+        if life::current_effect(self.game.world, m.caller).is_some()
+            && let Some(event) = self
                 .game
                 .world
                 .script_state_mut(m.caller)
-                .and_then(crate::world::state::script_variables::ScriptState::current_event_mut)
-                .and_then(|e| e.effects.first_mut())
-            {
-                e.invalid = !valid;
+                .and_then(|o| o.current_event_mut())
+        {
+            event.effects[0].invalid = !valid;
+            if let Some(answer) = &event.effect_validity {
+                answer.set(valid);
+            } else if let Some(answer) = self.game.world.effect_events_mut().valid.as_mut() {
+                // Direct calls with a result slot. During script delivery the slot
+                // is empty until the corresponding event returns.
+                *answer = valid;
             }
         }
         Ok(())

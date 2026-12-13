@@ -10,7 +10,7 @@ mod delivery;
 mod dispatch;
 mod lifecycle;
 
-pub use data::{Dispatched, EventData, Queued, Scripts};
+pub use data::{Dispatched, EffectValidity, EventData, Queued, Scripts};
 pub(crate) use data::{LISTENER, SPAWN};
 pub use delivery::run_event;
 pub(crate) use delivery::{deliver, event_script, gated, next_listener, run_event_now};

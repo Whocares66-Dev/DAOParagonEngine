@@ -93,7 +93,21 @@ pub(crate) fn nested<T>(
 
 /// An event run at once on an object's script by a rule given the `Game` (`CCObject::RunEventScript` 0x00698960, as
 /// [`Functions::run_on_object`] runs it): the run nested in the game's.
-pub(crate) fn run_on_object(game: &mut Game<'_>, object: u32, event: EventData) -> Result<(), String> {
+pub(crate) fn run_on_object(game: &mut Game<'_>, object: u32, mut event: EventData) -> Result<(), String> {
+    use crate::game::effects::life::{EVENT_APPLY, EVENT_REMOVE};
+    use crate::scripting::events::EffectValidity;
+
+    // Move the effects manager's result onto this event for the entire synchronous
+    // call. The manager reads the answer only after the handler returns.
+    if matches!(event.kind, EVENT_APPLY | EVENT_REMOVE)
+        && let Some(initial) = game.world.effect_events_mut().valid.take()
+    {
+        let validity = EffectValidity::new(initial);
+        event.effect_validity = Some(validity.clone());
+        let result = nested(game, None, |f| f.run_on_object(object, event));
+        game.world.effect_events_mut().valid = Some(validity.get());
+        return result;
+    }
     nested(game, None, |f| f.run_on_object(object, event))
 }
 
