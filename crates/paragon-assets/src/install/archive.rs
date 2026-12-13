@@ -231,58 +231,46 @@ impl InstallIndex {
         let Some(opened) = opened else {
             return Ok(None);
         };
+        let read_entry = |stored_len: u32| {
+            let end = u64::from(copy.offset).checked_add(u64::from(stored_len));
+            if end.is_none_or(|e| e > opened.len) {
+                self.evict_open_archive(copy.archive);
+                return Err(read_failed(
+                    &archive_path(),
+                    format_args!(
+                        "archive entry {} ({}..+{}) exceeds file size {}",
+                        copy.entry, copy.offset, stored_len, opened.len
+                    ),
+                ));
+            }
+            let mut buf = vec![0u8; stored_len as usize];
+            if let Err(e) = read_exact_at(&opened.file, u64::from(copy.offset), &mut buf) {
+                self.evict_open_archive(copy.archive);
+                return Err(read_failed(&archive_path(), e));
+            }
+            Ok(buf)
+        };
         if record.header.readable() {
-            let end = u64::from(copy.offset).checked_add(u64::from(copy.size));
-            if end.is_none_or(|e| e > opened.len) {
-                self.evict_open_archive(copy.archive);
-                return Err(read_failed(
-                    &archive_path(),
-                    format_args!(
-                        "archive entry {} ({}..+{}) exceeds file size {}",
-                        copy.entry, copy.offset, copy.size, opened.len
-                    ),
-                ));
-            }
-            let mut buf = vec![0u8; copy.size as usize];
-            if let Err(e) = read_exact_at(&opened.file, u64::from(copy.offset), &mut buf) {
-                self.evict_open_archive(copy.archive);
-                return Err(read_failed(&archive_path(), e));
-            }
-            Ok(Some(buf))
-        } else if let Some(cipher) = self.keys.cipher_for(&record.header) {
-            if !copy.packed.is_multiple_of(8) || copy.size > copy.packed {
-                return Err(read_failed(
-                    &archive_path(),
-                    format_args!(
-                        "invalid encrypted entry sizes: size={}, packed={}",
-                        copy.size, copy.packed
-                    ),
-                ));
-            }
-            let end = u64::from(copy.offset).checked_add(u64::from(copy.packed));
-            if end.is_none_or(|e| e > opened.len) {
-                self.evict_open_archive(copy.archive);
-                return Err(read_failed(
-                    &archive_path(),
-                    format_args!(
-                        "archive entry {} ({}..+{}) exceeds file size {}",
-                        copy.entry, copy.offset, copy.packed, opened.len
-                    ),
-                ));
-            }
-            let mut buf = vec![0u8; copy.packed as usize];
-            if let Err(e) = read_exact_at(&opened.file, u64::from(copy.offset), &mut buf) {
-                self.evict_open_archive(copy.archive);
-                return Err(read_failed(&archive_path(), e));
-            }
-            cipher
-                .decrypt_in_place(&mut buf)
-                .map_err(|e| read_failed(&archive_path(), e))?;
-            buf.truncate(copy.size as usize);
-            Ok(Some(buf))
-        } else {
-            Ok(None)
+            return read_entry(copy.size).map(Some);
         }
+        let Some(cipher) = self.keys.cipher_for(&record.header) else {
+            return Ok(None);
+        };
+        if !copy.packed.is_multiple_of(8) || copy.size > copy.packed {
+            return Err(read_failed(
+                &archive_path(),
+                format_args!(
+                    "invalid encrypted entry sizes: size={}, packed={}",
+                    copy.size, copy.packed
+                ),
+            ));
+        }
+        let mut buf = read_entry(copy.packed)?;
+        cipher
+            .decrypt_in_place(&mut buf)
+            .map_err(|e| read_failed(&archive_path(), e))?;
+        buf.truncate(copy.size as usize);
+        Ok(Some(buf))
     }
 
     fn evict_open_archive(&self, archive_idx: u32) {

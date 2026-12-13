@@ -242,10 +242,7 @@ impl IndexBuilder {
         }
     }
 
-    fn add_source(&mut self, mut id: String, kind: SourceKind, base: Base, folder: &Path) -> u32 {
-        if self.sources.iter().any(|s| s.id == id) {
-            id = format!("{id}({})", base.name());
-        }
+    fn add_source(&mut self, kind: SourceKind, base: Base, folder: &Path) -> u32 {
         let rel = relative_slash(folder, self.base_folder(base));
         let uid = rel.rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
         let addin = (kind == SourceKind::AddIn)
@@ -257,15 +254,11 @@ impl IndexBuilder {
             })
             .flatten();
         self.sources.push(Source {
-            id,
             kind,
             base,
             folder: rel,
             uid,
             addin,
-            archives: 0,
-            loose: 0,
-            files: 0,
             unreadable: 0,
         });
         (self.sources.len() - 1) as u32
@@ -276,49 +269,39 @@ impl IndexBuilder {
         let core = find_ci(&packages_dir, "core");
         let core_override = find_ci(&core, "override");
 
-        let core_src = self.add_source("core".to_owned(), SourceKind::Core, Base::Game, &core);
+        let core_src = self.add_source(SourceKind::Core, Base::Game, &core);
         self.collect(core_src, &core, Some(&core_override));
 
-        let ovr_src = self.add_source(
-            "override:game".to_owned(),
-            SourceKind::Override,
-            Base::Game,
-            &core_override,
-        );
+        let ovr_src = self.add_source(SourceKind::Override, Base::Game, &core_override);
         self.collect(ovr_src, &core_override, None);
 
         for (name, folder) in folders_sorted(&packages_dir) {
-            let lower = name.to_ascii_lowercase();
-            if lower != "core" {
-                let src = self.add_source(format!("package:{lower}"), SourceKind::Package, Base::Game, &folder);
+            if !name.eq_ignore_ascii_case("core") {
+                let src = self.add_source(SourceKind::Package, Base::Game, &folder);
                 self.collect(src, &folder, None);
             }
         }
 
         let modules_dir = find_ci(&self.game, "modules");
         for (name, folder) in folders_sorted(&modules_dir) {
-            let lower = name.to_ascii_lowercase();
-            let is_campaign = lower == "single player";
-            let (id, kind) = if is_campaign {
-                ("campaign".to_owned(), SourceKind::Campaign)
+            let kind = if name.eq_ignore_ascii_case("single player") {
+                SourceKind::Campaign
             } else {
-                (format!("module:{lower}"), SourceKind::Module)
+                SourceKind::Module
             };
-            let src = self.add_source(id, kind, Base::Game, &folder);
+            let src = self.add_source(kind, Base::Game, &folder);
             self.collect(src, &folder, None);
         }
 
         let game_addins = find_ci(&self.game, "Addins");
-        for (name, folder) in folders_sorted(&game_addins) {
-            let lower = name.to_ascii_lowercase();
-            let src = self.add_source(format!("addin:{lower}"), SourceKind::AddIn, Base::Game, &folder);
+        for (_, folder) in folders_sorted(&game_addins) {
+            let src = self.add_source(SourceKind::AddIn, Base::Game, &folder);
             self.collect(src, &folder, None);
         }
 
         let game_offers = find_ci(&self.game, "Offers");
-        for (name, folder) in folders_sorted(&game_offers) {
-            let lower = name.to_ascii_lowercase();
-            let src = self.add_source(format!("offer:{lower}"), SourceKind::Offer, Base::Game, &folder);
+        for (_, folder) in folders_sorted(&game_offers) {
+            let src = self.add_source(SourceKind::Offer, Base::Game, &folder);
             self.collect(src, &folder, None);
         }
 
@@ -326,8 +309,7 @@ impl IndexBuilder {
             let dll = folder.join(format!("{name}.dll"));
             let ovr = find_ci(&folder, "override");
             if dll.is_file() && ovr.is_dir() {
-                let lower = name.to_ascii_lowercase();
-                let src = self.add_source(format!("plugin:{lower}"), SourceKind::Plugin, Base::Plugins, &ovr);
+                let src = self.add_source(SourceKind::Plugin, Base::Plugins, &ovr);
                 self.collect(src, &ovr, None);
             }
         }
@@ -336,21 +318,15 @@ impl IndexBuilder {
             return;
         };
         let docs_addins = find_ci(&docs, "AddIns");
-        for (name, folder) in folders_sorted(&docs_addins) {
-            let lower = name.to_ascii_lowercase();
-            let src = self.add_source(format!("addin:{lower}"), SourceKind::AddIn, Base::Documents, &folder);
+        for (_, folder) in folders_sorted(&docs_addins) {
+            let src = self.add_source(SourceKind::AddIn, Base::Documents, &folder);
             self.collect(src, &folder, None);
         }
 
         let docs_packages = find_ci(&docs, "packages");
         let docs_core = find_ci(&docs_packages, "core");
         let docs_override = find_ci(&docs_core, "override");
-        let src = self.add_source(
-            "override:documents".to_owned(),
-            SourceKind::Override,
-            Base::Documents,
-            &docs_override,
-        );
+        let src = self.add_source(SourceKind::Override, Base::Documents, &docs_override);
         self.collect(src, &docs_override, None);
     }
 
@@ -424,9 +400,6 @@ impl IndexBuilder {
                         unused: Unused::No,
                     },
                 ));
-                let src = &mut self.sources[source as usize];
-                src.loose += 1;
-                src.files += 1;
             }
         }
     }
@@ -529,12 +502,10 @@ impl IndexBuilder {
                     unused: Unused::No,
                 },
             ));
-            source.files += 1;
             if !readable && !covered {
                 source.unreadable += 1;
             }
         }
-        source.archives += 1;
 
         self.archives.push(ArchiveRecord {
             source: pending.source,

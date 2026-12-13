@@ -108,16 +108,6 @@ enum Base {
     Plugins,
 }
 
-impl Base {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Game => "game",
-            Self::Documents => "documents",
-            Self::Plugins => "plugins",
-        }
-    }
-}
-
 /// Kind of source in the install.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SourceKind {
@@ -132,15 +122,11 @@ enum SourceKind {
 }
 
 struct Source {
-    id: String,
     kind: SourceKind,
     base: Base,
     folder: String,
     uid: String,
     addin: Option<usize>,
-    archives: usize,
-    loose: usize,
-    files: usize,
     unreadable: usize,
 }
 

@@ -192,6 +192,33 @@ fn prepare_save_structs_0x006fb3a0_matches_the_whole_name() {
     assert!(areas.iter().any(|a| a.tag == "tst100ar_b" && a.rooms_viewed == [7]));
 }
 
+#[test]
+fn an_unloaded_area_from_a_loaded_save_keeps_commands_and_matches_the_first_duplicate_pose() {
+    use paragon_formats::save::{SavedCommand, SavedCreature};
+
+    let (mut world, area) = crate::save::test_support::party_area();
+    world.enter(area);
+    let mut unloaded = stale("tst300ar");
+    let creature = |x, kind| SavedCreature {
+        id: Some(42),
+        position: Some([x, 0.0, 0.0]),
+        commands: vec![SavedCommand {
+            kind,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    unloaded.creatures = vec![creature(1.0, 20), creature(1.000_01, 21)];
+    let mut base = crate::save::test_support::hero_save();
+    base.areas.push(unloaded);
+    let base = std::sync::Arc::new(base);
+    let tree = savegame::SaveTree::of(base.clone());
+    let saved = capture(&world, Some(&base), &tree, &Default::default(), &|_, _| None).unwrap();
+    let kept = &saved.area("tst300ar").unwrap().creatures;
+    assert_eq!(kept, &[creature(1.0, 20), creature(1.0, 21)]);
+    assert_eq!(base.areas[0].creatures[1], creature(1.000_01, 21));
+}
+
 /// A loaded hero's portrait camera (`SavegamePlayerPortrait*`) rides along through `capture` into `.das`
 /// re-saves (including subsequent re-saves over an existing `.das`), while a fresh capture without a base
 /// leaves it `None`.

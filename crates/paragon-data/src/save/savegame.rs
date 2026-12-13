@@ -46,11 +46,13 @@ impl SaveTree {
     /// commands from the time the party left; the commands are restored only on a saved game's load (the common object
     /// read, 0x00698ED0).
     pub fn area(&self, tag: &str) -> Option<SavedArea> {
-        let key = tag.to_ascii_lowercase();
+        self.area_ref(tag).cloned()
+    }
+
+    pub(super) fn area_ref(&self, tag: &str) -> Option<&SavedArea> {
         self.written
-            .get(&key)
-            .cloned()
-            .or_else(|| self.base.as_ref().and_then(|b| b.area(tag).cloned()))
+            .get(&tag.to_ascii_lowercase())
+            .or_else(|| self.base.as_ref()?.area(tag))
     }
 
     /// An area's struct written (an area left).

@@ -94,6 +94,14 @@ impl Place {
         }
     }
 
+    fn selected(priority: i32, tail: &[&str], wanted: &str, miss: Unused) -> Self {
+        if matches!(tail, [actual, _, ..] if *actual == wanted) {
+            Self::active(priority)
+        } else {
+            Self::unused(priority, miss)
+        }
+    }
+
     const fn unused(priority: i32, unused: Unused) -> Self {
         Self { priority, unused }
     }
@@ -252,14 +260,7 @@ fn core_place(path: &[&str], options: &Options) -> Place {
     }
     match path[0] {
         "patch" => Place::active(100_000),
-        "locale" => Place::unused(
-            100_001,
-            if path.len() > 2 && path[1] == options.language {
-                Unused::No
-            } else {
-                Unused::Language
-            },
-        ),
+        "locale" => Place::selected(100_001, &path[1..], &options.language, Unused::Language),
         "env" => {
             if path.len() == 2 {
                 Place::active(100_002)
@@ -267,14 +268,7 @@ fn core_place(path: &[&str], options: &Options) -> Place {
                 Place::unused(100_007, Unused::Level)
             }
         }
-        "textures" => Place::unused(
-            100_003,
-            if path.len() > 2 && path[1] == options.textures {
-                Unused::No
-            } else {
-                Unused::Textures
-            },
-        ),
+        "textures" => Place::selected(100_003, &path[1..], &options.textures, Unused::Textures),
         "data" => {
             if path.len() == 2 && extension(path[1]) == "rim" {
                 Place::active(100_004)
@@ -282,14 +276,7 @@ fn core_place(path: &[&str], options: &Options) -> Place {
                 Place::active(100_005)
             }
         }
-        "audio" if path[1] == "vo" => Place::unused(
-            100_006,
-            if path.len() > 3 && path[2] == options.voice {
-                Unused::No
-            } else {
-                Unused::Language
-            },
-        ),
+        "audio" if path[1] == "vo" => Place::selected(100_006, &path[2..], &options.voice, Unused::Language),
         "audio" if path[1] == "sound" => Place::active(100_008),
         _ => Place::unused(0, Unused::Folder),
     }
@@ -302,24 +289,10 @@ fn campaign_place(path: &[&str], options: &Options) -> Place {
     match path[0] {
         "override" => Place::active(50_000),
         "patch" => Place::active(50_002),
-        "locale" => Place::unused(
-            50_003,
-            if path.len() > 2 && path[1] == options.language {
-                Unused::No
-            } else {
-                Unused::Language
-            },
-        ),
+        "locale" => Place::selected(50_003, &path[1..], &options.language, Unused::Language),
         "data" => Place::active(50_004),
         "toolset" => Place::active(50_005),
-        "audio" if path[1] == "vo" => Place::unused(
-            50_006,
-            if path.len() > 3 && path[2] == options.voice {
-                Unused::No
-            } else {
-                Unused::Language
-            },
-        ),
+        "audio" if path[1] == "vo" => Place::selected(50_006, &path[2..], &options.voice, Unused::Language),
         "audio" if path[1] == "sound" => Place::active(50_007),
         "env" => Place::active(50_008),
         _ => Place::unused(50_008, Unused::Folder),
@@ -333,14 +306,7 @@ fn package_place(path: &[&str], base: i32, options: &Options) -> Place {
     match path[0] {
         "override" => Place::active(base),
         "patch" => Place::active(base + 2),
-        "locale" => Place::unused(
-            base + 3,
-            if path.len() > 2 && path[1] == options.language {
-                Unused::No
-            } else {
-                Unused::Language
-            },
-        ),
+        "locale" => Place::selected(base + 3, &path[1..], &options.language, Unused::Language),
         "env" => {
             if path.len() == 2 {
                 Place::active(base + 4)
@@ -352,25 +318,11 @@ fn package_place(path: &[&str], base: i32, options: &Options) -> Place {
             if path[1].strip_prefix("patch_") == Some(options.textures.as_str()) {
                 Place::active(base + 1)
             } else {
-                Place::unused(
-                    base + 5,
-                    if path[1] == options.textures {
-                        Unused::No
-                    } else {
-                        Unused::Textures
-                    },
-                )
+                Place::selected(base + 5, &path[1..], &options.textures, Unused::Textures)
             }
         }
         "data" => Place::active(base + 6),
-        "audio" if path[1] == "vo" => Place::unused(
-            base + 7,
-            if path.len() > 3 && path[2] == options.voice {
-                Unused::No
-            } else {
-                Unused::Language
-            },
-        ),
+        "audio" if path[1] == "vo" => Place::selected(base + 7, &path[2..], &options.voice, Unused::Language),
         "audio" if path[1] == "sound" => Place::active(base + 8),
         _ => Place::unused(base, Unused::Folder),
     }
@@ -383,30 +335,9 @@ fn addin_place(path: &[&str], base: i32, options: &Options) -> Place {
     match path[0] {
         "data" | "env" => Place::active(base),
         "audio" if path[1] == "sound" => Place::active(base - 1),
-        "audio" if path[1] == "vo" => Place::unused(
-            base - 2,
-            if path.len() > 3 && path[2] == options.voice {
-                Unused::No
-            } else {
-                Unused::Language
-            },
-        ),
-        "textures" => Place::unused(
-            base - 3,
-            if path.len() > 2 && path[1] == options.textures {
-                Unused::No
-            } else {
-                Unused::Textures
-            },
-        ),
-        "locale" => Place::unused(
-            base - 4,
-            if path.len() > 2 && path[1] == options.language {
-                Unused::No
-            } else {
-                Unused::Language
-            },
-        ),
+        "audio" if path[1] == "vo" => Place::selected(base - 2, &path[2..], &options.voice, Unused::Language),
+        "textures" => Place::selected(base - 3, &path[1..], &options.textures, Unused::Textures),
+        "locale" => Place::selected(base - 4, &path[1..], &options.language, Unused::Language),
         "patch" => Place::active(base - 5),
         "override" => Place::active(base - 6),
         _ => Place::unused(base, Unused::Folder),
@@ -431,4 +362,46 @@ fn is_other_language(name: &str, language: &str) -> bool {
             && bytes[3].is_ascii_lowercase()
             && bytes[4].is_ascii_lowercase());
     is_code && code != language
+}
+
+#[test]
+fn selected_folders_require_a_matching_name_and_a_descendant() {
+    use Unused::{Folder, Language, No, Textures};
+
+    let options = Options {
+        voice: "fr-fr".into(),
+        ..Options::default()
+    };
+    let check = |path: &str, expected: [Unused; 4]| {
+        let parts: Vec<_> = path.split('/').collect();
+        let places = [
+            core_place(&parts, &options),
+            campaign_place(&parts, &options),
+            package_place(&parts, 100, &options),
+            addin_place(&parts, 100, &options),
+        ];
+        assert_eq!(places.map(|p| p.unused), expected, "{path}");
+        places[2].priority
+    };
+    for (path, expected) in [
+        ("locale", [Folder, No, Folder, No]),
+        ("locale/en-us", [Language; 4]),
+        ("locale/fr-fr/a", [Language; 4]),
+        ("locale/en-us/a", [No; 4]),
+        ("audio/vo", [Language; 4]),
+        ("audio/vo/fr-fr", [Language; 4]),
+        ("audio/vo/en-us/a", [Language; 4]),
+        ("audio/vo/fr-fr/a", [No; 4]),
+        ("textures/high", [Textures, Folder, Folder, Textures]),
+        ("textures/medium/a", [Textures, Folder, Textures, Textures]),
+        ("textures/patch_high", [Textures, Folder, Folder, Textures]),
+    ] {
+        check(path, expected);
+    }
+    assert_eq!(check("textures/high/a", [No, Folder, No, No]), 105);
+    assert_eq!(check("textures/patch_high/a", [Textures, Folder, No, Textures]), 101);
+    assert_eq!(
+        check("textures/patch_low/a", [Textures, Folder, Textures, Textures]),
+        105
+    );
 }

@@ -77,7 +77,10 @@ impl Gad {
     }
 }
 
-fn keys_around<K>(keys: &[K], time: f32, key_time: impl Fn(&K) -> f32) -> Option<(&K, &K, f32)> {
+/// The two keys about a time and how far between them it is, as the readers find them (0x00A38DE0, 0x00A38D20): the
+/// first key until its time, the last from its, and otherwise the last key at or before the time and the next. None
+/// for no keys.
+pub(crate) fn keys_around<K>(keys: &[K], time: f32, key_time: impl Fn(&K) -> f32) -> Option<(&K, &K, f32)> {
     let first = keys.first()?;
     if time <= key_time(first) {
         return Some((first, first, 0.0));
@@ -94,7 +97,9 @@ fn keys_around<K>(keys: &[K], time: f32, key_time: impl Fn(&K) -> f32) -> Option
     Some((last, last, 0.0))
 }
 
-fn slerp(a: [f32; 4], mut b: [f32; 4], fraction: f32) -> [f32; 4] {
+/// Two rotations' blend (0x00A38BF0, core's gad::Slerp): the second turned round where they are more than half a turn
+/// apart, then slerped (0x004CBC10 -> 0x004CBAA0), straight where they are all but one.
+pub(crate) fn slerp(a: [f32; 4], mut b: [f32; 4], fraction: f32) -> [f32; 4] {
     let mut dot = (a[0] * b[0]) + (a[1] * b[1]) + (a[2] * b[2]) + (a[3] * b[3]);
     if dot < 0.0 {
         for part in &mut b {
@@ -135,7 +140,57 @@ fn yaw_degrees([x, y, z, w]: [f32; 4]) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::Gad;
+    use super::{Gad, fmt};
+
+    #[test]
+    fn flat_and_structured_keys_sample_identical_bits() {
+        let positions = [
+            [0.0, -0.0, 1.0, 2.0],
+            [1.0, 4.0, 0.5, 3.0],
+            [1.0, -2.0, 1.0, 0.0],
+            [2.0, 1.0, 2.0, -1.0],
+        ];
+        // Zero dot, then keys on either side of the straight-blend threshold.
+        let rotations = [
+            [0.0, 0.0, 0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0, 1.0],
+            [2.0, 0.0014, 0.0, 0.0, 0.999_999_05],
+            [3.0, 0.0, 0.0, 0.0, 1.0],
+            [4.0, 0.00142, 0.0, 0.0, 0.999_999],
+        ];
+        let clip = Gad {
+            gad: fmt::Gad {
+                translation: positions
+                    .map(|[time, x, y, z]| fmt::PositionKey {
+                        time,
+                        position: [x, y, z],
+                    })
+                    .into(),
+                rotation: rotations
+                    .map(|[time, x, y, z, w]| fmt::OrientationKey {
+                        time,
+                        orientation: [x, y, z, w],
+                    })
+                    .into(),
+                ..Default::default()
+            },
+            travel: [0.0; 3],
+            yaw_degrees: 0.0,
+        };
+        for time in [-1.0, 0.0, 0.5, 1.0, 1.3, 2.0, 3.3, 4.0, 5.0] {
+            let position = crate::gad_keys_position_at(&positions, time).unwrap();
+            let rotation = crate::gad_keys_orientation_at(&rotations, time).unwrap();
+            assert_eq!(
+                position.map(f32::to_bits),
+                clip.position_at(time).unwrap().map(f32::to_bits)
+            );
+            assert_eq!(
+                rotation.map(f32::to_bits),
+                clip.orientation_at(time).unwrap().map(f32::to_bits)
+            );
+        }
+    }
 
     /// AnimationHasGobAnim, the root struct's field `AnimClip::HasGobAnim` (0x00A38F20) reads (`PUSH 0xfa8` at
     /// 0x00A38F33).

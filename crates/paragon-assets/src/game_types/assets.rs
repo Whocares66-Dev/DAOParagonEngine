@@ -373,53 +373,11 @@ pub fn curve_value_at(base: f32, vertices: impl IntoIterator<Item = CurveVertex>
     }
 }
 
-/// The two keys about a time and how far between them it is, as the readers find them (0x00A38DE0, 0x00A38D20): the
-/// first key until its time, the last from its, and otherwise the last key at or before the time and the next. None
-/// for no keys.
-fn keys_around<K>(keys: &[K], time_of: impl Fn(&K) -> f32, time: f32) -> Option<(&K, &K, f32)> {
-    let (first, last) = (keys.first()?, keys.last()?);
-    if time <= time_of(first) {
-        return Some((first, first, 0.0));
-    }
-    for next in 1..keys.len() {
-        let to_time = time_of(&keys[next]);
-        if to_time > time {
-            let from = &keys[next - 1];
-            let from_time = time_of(from);
-            return Some((from, &keys[next], (time - from_time) / (to_time - from_time)));
-        }
-    }
-    Some((last, last, 0.0))
-}
-
-/// The slerp's own cut-off (0x004CBAA0): two keys this close are blended straight.
-const NEARLY_ONE: f32 = 1e-6;
-
-/// Two rotations' blend (0x00A38BF0, core's gad::Slerp): the second turned round where they are more than half a turn
-/// apart, then slerped (0x004CBC10 -> 0x004CBAA0), straight where they are all but one.
-fn slerp(a: [f32; 4], mut b: [f32; 4], fraction: f32) -> [f32; 4] {
-    let mut dot = (a[0] * b[0]) + (a[1] * b[1]) + (a[2] * b[2]) + (a[3] * b[3]);
-    if dot < 0.0 {
-        for part in &mut b {
-            *part = -*part;
-        }
-        dot = -dot;
-    }
-    let (mut first, mut second) = (1.0 - fraction, fraction);
-    if 1.0 - dot > NEARLY_ONE {
-        let sine = (1.0 - (dot * dot)).sqrt();
-        let angle = sine.atan2(dot);
-        first = (first * angle).sin() / sine;
-        second = (second * angle).sin() / sine;
-    }
-    std::array::from_fn(|i| (first * a[i]) + (second * b[i]))
-}
-
 /// A clip's travel keys of (time, x, y, z), cumulative from its start, sampled at a time into the clip by core's
 /// `gad::PositionAt` (the sampler a clip's .gad uses, `Gad::position_at`; the engine's 0x00A38DE0): the first key
 /// before the first and the last after the last. None for no keys.
 pub fn gad_keys_position_at(keys: &[[f32; 4]], time: f32) -> Option<[f32; 3]> {
-    let (from, to, fraction) = keys_around(keys, |k| k[0], time)?;
+    let (from, to, fraction) = crate::gad::keys_around(keys, time, |k| k[0])?;
     // The interpolator 0x00A38C60: each value weighted by the time to the other key.
     Some(std::array::from_fn(|i| {
         from[i + 1] + ((to[i + 1] - from[i + 1]) * fraction)
@@ -429,9 +387,9 @@ pub fn gad_keys_position_at(keys: &[[f32; 4]], time: f32) -> Option<[f32; 3]> {
 /// A clip's turn keys of (time, x, y, z, w), sampled at a time into the clip by core's `gad::OrientationAt` (the
 /// engine's 0x00A38D20), as [`gad_keys_position_at`]. None for no keys.
 pub fn gad_keys_orientation_at(keys: &[[f32; 5]], time: f32) -> Option<[f32; 4]> {
-    let (from, to, fraction) = keys_around(keys, |k| k[0], time)?;
+    let (from, to, fraction) = crate::gad::keys_around(keys, time, |k| k[0])?;
     let rotation = |k: &[f32; 5]| [k[1], k[2], k[3], k[4]];
-    Some(slerp(rotation(from), rotation(to), fraction))
+    Some(crate::gad::slerp(rotation(from), rotation(to), fraction))
 }
 
 /// A curve's vertex as DAOLib's sampler takes it: its (time, value) and the transition from it to the next: 0 a 2-D

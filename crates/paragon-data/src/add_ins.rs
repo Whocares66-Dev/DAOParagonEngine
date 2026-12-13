@@ -7,7 +7,7 @@ mod offers;
 
 pub use offers::load_offers;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use paragon_core::app::add_ins::{AddInFolder, AddInRecord, DEFAULT_IMAGE};
 use paragon_formats::addins::AddInItem;
@@ -130,27 +130,18 @@ fn load_items(
 }
 
 /// Find a directory matching `name` case-insensitively inside `parent` (GOG ships `Addins/`, Windows creates `AddIns/`).
-pub(crate) fn find_dir_ci(parent: &Path, name: &str) -> Option<std::path::PathBuf> {
-    let direct = parent.join(name);
-    if direct.is_dir() {
-        return Some(direct);
-    }
-    std::fs::read_dir(parent)
-        .ok()?
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .find(|p| {
-            p.is_dir()
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
-        })
+pub(crate) fn find_dir_ci(parent: &Path, name: &str) -> Option<PathBuf> {
+    find_child_ci(parent, name, Path::is_dir)
 }
 
 /// Find a regular file matching `name` case-insensitively inside `parent`.
-pub(crate) fn find_file_ci(parent: &Path, name: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn find_file_ci(parent: &Path, name: &str) -> Option<PathBuf> {
+    find_child_ci(parent, name, Path::is_file)
+}
+
+fn find_child_ci(parent: &Path, name: &str, accept: fn(&Path) -> bool) -> Option<PathBuf> {
     let direct = parent.join(name);
-    if direct.is_file() {
+    if accept(&direct) {
         return Some(direct);
     }
     std::fs::read_dir(parent)
@@ -158,7 +149,7 @@ pub(crate) fn find_file_ci(parent: &Path, name: &str) -> Option<std::path::PathB
         .filter_map(Result::ok)
         .map(|e| e.path())
         .find(|p| {
-            p.is_file()
+            accept(p)
                 && p.file_name()
                     .and_then(|n| n.to_str())
                     .is_some_and(|n| n.eq_ignore_ascii_case(name))
@@ -172,21 +163,25 @@ pub(crate) fn find_userdocs_file(game: &Path, file_name: &str) -> Option<std::pa
     find_file_ci(&userdocs, file_name)
 }
 
+fn sorted_dirs(root: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<_> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+    dirs
+}
+
 /// Scan `<root>/*/manifest.xml` under the given add-in roots, deduplicating by lowercased UID (earlier roots win).
 fn scan_manifests(roots: &[std::path::PathBuf], locale: &str) -> Vec<AddInItem> {
     let mut seen = std::collections::HashSet::new();
     let mut items = Vec::new();
     for root in roots {
-        let Ok(entries) = std::fs::read_dir(root) else {
-            continue;
-        };
-        let mut dirs: Vec<std::path::PathBuf> = entries
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| p.is_dir())
-            .collect();
-        dirs.sort();
-        for dir in dirs {
+        for dir in sorted_dirs(root) {
             let Some(manifest) = find_file_ci(&dir, "manifest.xml") else {
                 continue;
             };
@@ -548,16 +543,7 @@ pub fn scan_module_folder_infos(
         let Some(modules_dir) = find_dir_ci(root, "modules") else {
             continue;
         };
-        let Ok(entries) = std::fs::read_dir(&modules_dir) else {
-            continue;
-        };
-        let mut dirs: Vec<_> = entries
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| p.is_dir())
-            .collect();
-        dirs.sort();
-        for dir in dirs {
+        for dir in sorted_dirs(&modules_dir) {
             let Some(name) = dir.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
@@ -578,6 +564,23 @@ pub fn scan_module_folder_infos(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manifest_scans_skip_wrong_types_and_keep_the_first_uid_in_directory_order() {
+        let root = std::env::temp_dir().join(format!("paragon-manifests-{}", std::process::id()));
+        for (dir, uid) in [("z", "test"), ("a", "TEST")] {
+            let folder = root.join(dir);
+            std::fs::create_dir_all(&folder).unwrap();
+            let xml = format!(r#"<Manifest><AddInsList><AddInItem UID="{uid}"/></AddInsList></Manifest>"#);
+            std::fs::write(folder.join("Manifest.xml"), xml).unwrap();
+            assert!(find_dir_ci(&folder, "manifest.xml").is_none());
+        }
+        assert!(find_file_ci(&root, "A").is_none());
+        let items = scan_manifests(std::slice::from_ref(&root), "en-us");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].uid, "TEST");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     /// Fixture: an AddIns.xml of three items of format 1: two complete and one with no type (incomplete).
     const FIXTURE: &str = r#"<AddInsList>

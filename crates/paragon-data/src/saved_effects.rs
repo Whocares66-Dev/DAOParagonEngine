@@ -65,15 +65,18 @@ pub fn effect(e: &SavedEffect) -> EffectData {
 /// flags as the save's bools list (0x4103). The one conversion for every holder: an effect's, a command's, a
 /// sub-action's, a queued event's.
 pub fn saved_arrays(a: &paragon_core::game::data_arrays::DataArrays) -> DataArrays {
-    let l = a.to_lists();
+    saved_lists(a.to_lists())
+}
+
+pub(crate) fn saved_lists(lists: Lists) -> DataArrays {
     DataArrays {
-        ints: l.ints,
-        floats: l.floats,
-        bools: l.flags,
-        objects: l.objects,
-        strings: l.strings,
-        vectors: l.vectors.iter().map(|v| v.to_array()).collect(),
-        quaternions: l.quaternions.iter().map(|q| q.to_array()).collect(),
+        ints: lists.ints,
+        floats: lists.floats,
+        bools: lists.flags,
+        objects: lists.objects,
+        strings: lists.strings,
+        vectors: lists.vectors.into_iter().map(Vec3::to_array).collect(),
+        quaternions: lists.quaternions.into_iter().map(Quat::to_array).collect(),
     }
 }
 

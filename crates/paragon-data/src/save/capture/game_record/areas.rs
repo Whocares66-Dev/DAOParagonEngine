@@ -32,13 +32,13 @@ pub(super) fn capture_areas(
         .filter_map(|id| {
             let mut a = area_of(world, id, fixtures, live)?;
             if (from_save || !a.whole)
-                && let Some(before) = tree.area(&a.tag)
+                && let Some(before) = tree.area_ref(&a.tag)
             {
                 if !a.whole {
-                    keep_audio(&mut a, &before);
+                    keep_audio(&mut a, before);
                 }
                 if from_save {
-                    keep_area_poses(&mut a, &before);
+                    keep_area_poses(&mut a, before);
                 }
             }
             Some(a)
@@ -47,11 +47,12 @@ pub(super) fn capture_areas(
     // The areas not loaded are the tree's: those left, and those of the save the game came from.
     for tag in tree.tags() {
         if !areas.iter().any(|a| a.tag.eq_ignore_ascii_case(&tag))
-            && let Some(mut area) = tree.area(&tag)
+            && let Some(before) = tree.area_ref(&tag)
         {
+            let mut area = before.clone();
             // Duplicate IDs still match the first record, even in an area carried forward from the tree.
-            if from_save && let Some(before) = tree.area(&area.tag) {
-                keep_area_poses(&mut area, &before);
+            if from_save {
+                keep_area_poses(&mut area, before);
             }
             areas.push(area);
         }

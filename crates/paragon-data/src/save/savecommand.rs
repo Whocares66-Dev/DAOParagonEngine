@@ -3,9 +3,9 @@
 //! (`paragon_core::game::commands::saved`); here the shim's records are copied into core's plain ones and back, and the
 //! tactics' rows likewise.
 
+use crate::saved_effects::saved_lists;
 use paragon_core::ai::tactics::party_tactics::PartyTactics;
 use paragon_core::ai::tactics::saved::{TacticRowRecord, TacticsRecord};
-use paragon_core::game::data_arrays::Lists;
 use paragon_core::{
     game::commands::{CommandData, Subaction},
     world::World,
@@ -28,28 +28,7 @@ fn saved(c: paragon_core::game::commands::saved::SavedCommand) -> SavedCommand {
         kind: c.kind,
         is_static: c.is_static,
         player_issued: c.player_issued,
-        data: saved_arrays(c.data),
-    }
-}
-
-fn saved_arrays(data: paragon_core::game::data_arrays::DataArrays) -> DataArrays {
-    let lists = Lists::from(data);
-    DataArrays {
-        ints: lists.ints,
-        floats: lists.floats,
-        bools: lists.flags,
-        objects: lists.objects,
-        strings: lists.strings,
-        vectors: lists
-            .vectors
-            .into_iter()
-            .map(paragon_core::math::Vec3::to_array)
-            .collect(),
-        quaternions: lists
-            .quaternions
-            .into_iter()
-            .map(paragon_core::math::Quat::to_array)
-            .collect(),
+        data: saved_lists(c.data.into()),
     }
 }
 
@@ -128,7 +107,7 @@ fn subaction_to_saved(s: Subaction) -> SavedSubaction {
         delay_ms: s.delay_ms,
         data: DataArrays {
             bools,
-            ..saved_arrays(s.data)
+            ..saved_lists(s.data.into())
         },
     }
 }
@@ -219,6 +198,7 @@ pub fn live_of(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_formats::save::write::write_save;
 
     /// The shim's record and core's are the same arrays under two names: one made the other and back is itself, its
     /// When a save's command is loaded and saved again, the save shall immediately hold its block's quaternion list as
@@ -270,10 +250,18 @@ mod tests {
                 objects: vec![9],
                 strings: vec!["tag".into()],
                 vectors: vec![[16.25, 233.3, 31.0], [0.6, 0.0, 1.6]],
-                quaternions: Vec::new(),
+                quaternions: vec![[0.0, -0.0, 0.5, 0.5]],
             },
         };
         assert_eq!(saved(record(&original)), original);
+
+        let mut save = crate::save::test_support::hero_save();
+        let empty = write_save(&save);
+        save.hero.as_mut().unwrap().commands = vec![original.clone()];
+        let expected = write_save(&save);
+        assert_ne!(expected, empty);
+        save.hero.as_mut().unwrap().commands[0] = saved(record(&original));
+        assert_eq!(write_save(&save), expected);
     }
 
     /// `SubAction::Write` (0x00743C70) writes the sub-action's own fields as held: type 0x415B, core byte 0x415C,

@@ -1,4 +1,5 @@
 use glam::Vec3;
+use paragon_core::audio::music_volume_trigger::MusicVolumeTrigger;
 use paragon_formats::save::{SavedArea, SavedMusic, SavedSound, SavedTrigger};
 pub type AmbienceSnapshot = (
     Vec<paragon_assets::AreaSound>,
@@ -102,6 +103,15 @@ fn own_sounds_of(
         .collect()
 }
 
+fn saved_music(m: &MusicVolumeTrigger) -> SavedMusic {
+    SavedMusic {
+        enter_state: Some(m.enter_state),
+        exit_state: Some(m.exit_state),
+        enter_delay_s: Some(m.enter_delay_s),
+        exit_delay_s: Some(m.exit_delay_s),
+    }
+}
+
 impl AudioNow {
     /// An area's audio, with what the ambience and the music host hold of it (`music`, the music regions' states) and
     /// its own sound objects as the script world holds them (`objects`, `KeptArea::sounds`).
@@ -109,7 +119,7 @@ impl AudioNow {
         shown: &crate::save::area::Area,
         ambience: Option<AmbienceSnapshot>,
         active: impl Fn(u32) -> Option<bool>,
-        music: &[(usize, paragon_core::audio::music_volume_trigger::MusicVolumeTrigger)],
+        music: &[(usize, MusicVolumeTrigger)],
         objects: &[u32],
     ) -> Self {
         let made = ambience;
@@ -128,30 +138,19 @@ impl AudioNow {
                     None => t.sounds.iter().map(sound_of).collect(),
                 };
                 let music = (t.kind == 5).then(|| {
-                    music.iter().find(|(r, _)| *r == i).map_or_else(
-                        || {
-                            t.saved_music.unwrap_or_else(|| {
-                                let m = paragon_core::audio::music_volume_trigger::MusicVolumeTrigger::from_file(
-                                    t.music.enter_state,
-                                    t.music.exit_state,
-                                    t.music.enter_delay_ms,
-                                    t.music.exit_delay_ms,
-                                );
-                                SavedMusic {
-                                    enter_state: Some(m.enter_state),
-                                    exit_state: Some(m.exit_state),
-                                    enter_delay_s: Some(m.enter_delay_s),
-                                    exit_delay_s: Some(m.exit_delay_s),
-                                }
-                            })
-                        },
-                        |(_, m)| SavedMusic {
-                            enter_state: Some(m.enter_state),
-                            exit_state: Some(m.exit_state),
-                            enter_delay_s: Some(m.enter_delay_s),
-                            exit_delay_s: Some(m.exit_delay_s),
-                        },
-                    )
+                    music
+                        .iter()
+                        .find(|(r, _)| *r == i)
+                        .map(|(_, m)| saved_music(m))
+                        .or(t.saved_music)
+                        .unwrap_or_else(|| {
+                            saved_music(&MusicVolumeTrigger::from_file(
+                                t.music.enter_state,
+                                t.music.exit_state,
+                                t.music.enter_delay_ms,
+                                t.music.exit_delay_ms,
+                            ))
+                        })
                 });
                 AudioTrigger {
                     kind: t.kind,
@@ -224,12 +223,7 @@ impl AudioNow {
                 None => continue,
             };
             let s = &mut saved.triggers[at];
-            s.kind = match t.kind {
-                3 => "TRAR",
-                4 => "TRAV",
-                _ => "TRAM",
-            }
-            .into();
+            s.kind = paragon_core::world::area::trigger_save_label(Some(t.kind)).into();
             s.trigger_type = Some(t.kind);
             if t.kind != 5 {
                 s.reverb = Some(t.reverb.clone());
@@ -300,6 +294,35 @@ mod tests {
             (Some(3), Some(1), Some(0.5))
         );
         assert!(!again.sounds[0].active, "the object a script switched off stays off");
+    }
+
+    #[test]
+    fn music_prefers_live_state_then_partial_saved_state_then_file_values() {
+        let mut area = audio_area();
+        area.triggers[0].kind = 0; // Filtered out, but the music region still has index 1.
+        let partial = SavedMusic {
+            exit_state: Some(8),
+            ..Default::default()
+        };
+        area.triggers[1].saved_music = Some(partial);
+        let capture = |music: &[_]| AudioNow::of_area(&area, None, |_| None, music, &[]).triggers[0].music;
+        assert_eq!(capture(&[]), Some(partial));
+        let live = MusicVolumeTrigger::from_file(2, 4, 250, 750);
+        assert_eq!(
+            capture(&[(1, live)]),
+            Some(SavedMusic {
+                enter_state: Some(2),
+                exit_state: Some(4),
+                enter_delay_s: Some(live.enter_delay_s),
+                exit_delay_s: Some(live.exit_delay_s),
+            })
+        );
+        area.triggers[1].saved_music = None;
+        area.triggers[1].music.exit_delay_ms = 750;
+        let file = AudioNow::of_area(&area, None, |_| None, &[], &[]).triggers[0]
+            .music
+            .unwrap();
+        assert_eq!(file.exit_delay_s, Some(live.exit_delay_s));
     }
 
     /// The sounds region (TRAV) of `audio_area` with `sounds`, saved as the area's writer lays the audio host over it.
