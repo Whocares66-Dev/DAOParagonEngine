@@ -24,8 +24,6 @@ use crate::ai::drive;
 use crate::ai::in_way;
 use crate::ai::in_way::Blocked;
 use crate::ai::in_way::Verdict;
-use crate::ai::movement;
-use crate::ai::movement::undrawn_step::UndrawnFrame;
 use crate::ai::strafe;
 use crate::game::approach;
 use crate::game::approach::TIMEOUT;
@@ -45,7 +43,6 @@ use crate::game::commands::queue;
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::objects::scene;
-use crate::world::placement;
 
 /// The speed (m/s) under which a walk whose path is walked counts as stopped: its command ends once the controller has
 /// come to rest from its stop, not while it still slides.
@@ -325,7 +322,9 @@ pub(super) fn walk_part<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     let object = cx.object;
     let was = standing_at(cx, host);
     take_move_target(cx, host, was);
-    step_undrawn(cx, host, cx.update_ms);
+    let combat_speed = host.combat_speed(cx.game.world);
+    host.controller_mut()
+        .step_undrawn(cx.game, object, cx.update_ms, combat_speed);
     let here = standing_at(cx, host);
     let met_controlled = in_the_way(cx, host, here);
     // The move update's walk part then keeps the walker out of a conversation's space (`KeepWalkerOutOfConversation`
@@ -396,66 +395,6 @@ pub(super) fn arrived<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>,
     Answer::Done
 }
 
-/// The least a step must move the creature, squared metres, for the world to take its direction as the creature's
-/// move direction: under it the direction of the last step that moved is kept.
-const MOVED_SQUARED: f32 = 1e-10;
-
-/// The move update's own step of a creature that is not drawn (0x007A9130, 0x007A94EC to 0x007A9521): its movement
-/// controller is updated here, on the creature's own timer step (the frame's +0x30 from `ObjectTimer` +8, 0x007A9499),
-/// and the creature is put where the controller says (`CCObject::SetPosition` with no capsule step, 0x007A9516, which
-/// snaps a move over 0.05 m to the ground) and faced as the controller faces (`CCObject::SetOrientation` 0x00694CE0,
-/// the call at 0x007A9521). A creature that is drawn is stepped by its own update in the client pass, not here. What
-/// the snap's search reads of a mover (`World::moving`, `World::move_direction`) is kept as the walk system keeps it
-/// for a creature drawn.
-fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: f32) {
-    let object = cx.object;
-    if scene::controller_drawn(cx.game.world, object) || !cx.game.world.movement_enabled(object) {
-        return;
-    }
-    let Some(was) = cx.game.world.place(object).map(|o| o.position) else {
-        return;
-    };
-    let combat_speed = host.combat_speed(cx.game.world);
-    let column = host.parts().1.speed_column(combat_speed);
-    let pace = movement::get_speed(cx.game.world, cx.game.tables, object, column);
-    let (moved, moving, facing) = {
-        let world = &*cx.game.world;
-        let w = host.controller_mut();
-        let target = w.move_target;
-        let aim = |from: Vec3| target.map(|t| strafe::direction_to_target(from, strafe::aim_point(world, t, from)));
-        let mut frame = UndrawnFrame {
-            ms: update_ms as i32,
-            position: was,
-            pace,
-            in_combat: combat_speed,
-            aim: &aim,
-        };
-        let updated = w.update_undrawn(&mut frame);
-        (
-            updated.then_some(frame.position),
-            w.is_moving(true, false),
-            w.orientation,
-        )
-    };
-    let world = &mut *cx.game.world;
-    if moving {
-        world.set_moving(object, true);
-    } else {
-        world.set_moving(object, false);
-        world.remove_move_direction(object);
-    }
-    if let Some(to) = moved {
-        let stepped = (to - was).xy();
-        if stepped.length_squared() > MOVED_SQUARED {
-            world.insert_move_direction(object, stepped);
-        }
-        placement::set_position(cx.game.world, cx.game.tables, object, to, false);
-    }
-    if let Some(o) = cx.game.world.place_mut(object) {
-        o.orientation = facing;
-    }
-}
-
 /// The walk part's move target, before the controller's frame is made (0x007A93F6 to 0x007A9488, ahead of the frame at
 /// 0x007A9494): the attack target where it is within the approach range of the move's goal
 /// (`IsWithinCombatApproachRange` with the goal, the facing not checked, then `SetMoveTarget` 0x007A3400 at
@@ -493,7 +432,7 @@ fn take_move_target<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here:
 }
 
 /// Where the creature is for the move update: a creature drawn where its body is drawn; one not drawn where the world
-/// has it, its own step having put it there ([`step_undrawn`]).
+/// has it, its own step having put it there (`MovementController::step_undrawn`).
 fn standing_at<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>) -> Vec3 {
     let drawn = scene::controller_drawn(cx.game.world, cx.object);
     let placed = cx.game.world.place(cx.object).map(|o| o.position);

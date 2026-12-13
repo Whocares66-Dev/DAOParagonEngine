@@ -163,7 +163,7 @@ fn walk_points<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: 
         walker: &mut *w,
         stall,
         slots: &mut *slots,
-        ms: cx.frame_ms,
+        ms: cx.update_ms,
         met,
         reached: Vec::new(),
     };

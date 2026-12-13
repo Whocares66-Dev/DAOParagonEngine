@@ -41,6 +41,9 @@ use crate::math::Vec2;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
+/// CommandMoveToObject's flag 5 keeps the first goal even if the target moves.
+const FLAG_ORIGINAL_POSITION: usize = 5;
+
 /// A move to an object's or a talk's flag 13: a dead target is valid (`ApproachTargetValid` 0x007A59C0).
 pub(super) const FLAG_ALLOW_DEAD: usize = 13;
 
@@ -70,6 +73,8 @@ pub struct ApproachRanged {
     pub timeout: Option<f32>,
     /// Flag 13: a dead target is valid.
     pub allow_dead: bool,
+    /// Flag 5 keeps the initial goal while the target remains valid.
+    pub use_original_position: bool,
     /// Vector 3, the target's place when the goal was last chosen; none for a walk away, which follows nothing.
     pub seen: Option<Vec2>,
     pub walk: Walk,
@@ -85,12 +90,13 @@ impl ApproachRanged {
             away: 0.0,
             timeout: None,
             allow_dead,
+            use_original_position: false,
             seen: None,
             walk: Walk::default(),
         }
     }
 
-    /// The data a save writes: object 0, int 2, floats 0, 1, 4 and 5, flag 13; flag 0 written cleared
+    /// The data a save writes: object 0, int 2, floats 0, 1, 4 and 5, flags 5 and 13; flag 0 written cleared
     /// (`SubAction::Write` 0x00743C70 at 0x00743C9F), so a load sets the walk up again.
     pub(in crate::game::carry_out) fn write(&self, record: &mut Subaction) {
         record.data.set_objects(vec![self.target]);
@@ -102,6 +108,9 @@ impl ApproachRanged {
         record.data.set_float(AWAY_FLOAT, self.away);
         record.data.set_float(TIMEOUT_FLOAT, self.timeout.unwrap_or(0.0));
         record.data.set_flags(vec![0; FLAG_ALLOW_DEAD + 1]);
+        record
+            .data
+            .set_flag(FLAG_ORIGINAL_POSITION, i32::from(self.use_original_position));
         record.data.set_flag(FLAG_ALLOW_DEAD, i32::from(self.allow_dead));
     }
 
@@ -109,6 +118,7 @@ impl ApproachRanged {
     pub(in crate::game::carry_out) fn read(record: &Subaction) -> Self {
         let float = |i: usize| record.data.floats().get(i).copied().unwrap_or(0.0);
         Self {
+            use_original_position: record.data.is_flag_set(FLAG_ORIGINAL_POSITION),
             mode: record.data.ints().get(MODE_INT).copied().unwrap_or(0),
             away: float(AWAY_FLOAT),
             timeout: Some(float(TIMEOUT_FLOAT)).filter(|t| *t > 0.0),
@@ -150,6 +160,7 @@ pub(in crate::game::carry_out) fn move_to_object_start(
     let walk = ApproachRanged {
         mode,
         away: float(AWAY_FLOAT),
+        use_original_position: command.flag(FLAG_ORIGINAL_POSITION),
         timeout: approach::approach_timeout(command),
         ..ApproachRanged::new(target, (float(0), float(1)), command.flag(FLAG_ALLOW_DEAD))
     };
@@ -291,11 +302,11 @@ fn follow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut 
     }
     // A walk waiting for a creature in its way searches nothing (the move update answers at its head in state 4,
     // 0x007A9190); its re-goal is taken when the wait is out.
-    let stop_left = host.stop_left(cx.game.world, object);
-    let here = host.here();
-    if matches!(host.parts().0.blocked, Blocked::Waiting(_)) {
+    if step.use_original_position || matches!(host.parts().0.blocked, Blocked::Waiting(_)) {
         return None;
     }
+    let stop_left = host.stop_left(cx.game.world, object);
+    let here = host.here();
     let there = cx.game.world.place(step.target).map(|t| t.position)?;
     if !approach::goal_moved(Some(seen), here.xy(), there.xy(), stop_left) {
         return None;

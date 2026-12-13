@@ -1044,3 +1044,153 @@ fn undrawn_move_uses_combat_speed_flag_independent_of_combat_state() {
         );
     }
 }
+
+#[test]
+fn retarget_updates_the_arrival_band_and_recovery_goal() {
+    let a = Vec3::new(1.5, 0.0, 0.0);
+    let b = Vec3::new(3.0, 0.0, 0.0);
+    let (mut w, c) = mover(move_order(a, &[]));
+    let mut host = Bare::default();
+    let mut grid = open_ground();
+    step_on(&mut w, &mut host, c, 0.0, &mut grid);
+    let id = w.under_way(c).unwrap().id;
+    crate::game::party::follow::issue_move(&mut crate::game::Game::bare(&mut w), c, place(b, 0.0), true, true, 0);
+    step_on(&mut w, &mut host, c, 0.05, &mut grid);
+    assert_eq!(w.under_way(c).unwrap().id, id);
+    assert_eq!(host.controller.path.last(), Some(&b));
+    let walk = front_walk(&w, c).unwrap();
+    assert_eq!((walk.goal, walk.band.unwrap().goal), (Some(b), b.xy()));
+    host.here = a;
+    step_on(&mut w, &mut host, c, 0.1, &mut grid);
+    assert!(walking(&w, c));
+    host.here = b;
+    host.controller.next = host.controller.path.len();
+    step_on(&mut w, &mut host, c, 0.15, &mut grid);
+    assert_eq!(ends_by_next(&mut w, c), [(MOVE_TO_LOCATION, SUCCESSFUL)]);
+}
+
+#[test]
+fn an_unfinished_singleton_does_not_complete_a_move() {
+    use crate::ai::pathfinding::contract_support::{Answer, centre, request_once, walled};
+    let mut grid = walled(None);
+    let start = centre(&grid, 2, 7);
+    let goal = centre(&grid, 2, 9);
+    assert!(matches!(request_once(&grid,&mut None,start,goal,None).answer,
+        Answer::Path{points,done:false} if points == [start.extend(0.0)]));
+    let (mut w, c) = mover(move_order(goal.extend(0.0), &[]));
+    w.activity_mut(c).unwrap().ai_level.level = 2;
+    w.move_place(c, Some(start.extend(0.0)), None);
+    let mut host = Bare {
+        here: start.extend(0.0),
+        ..Default::default()
+    };
+    for i in 0..40 {
+        step_elapsed(&mut w, &mut host, c, i as f32 * 0.1, Some(&mut grid), None, 100.0);
+        assert!(!w.finished(c), "a provisional path is not arrival");
+        if w.under_way(c).is_none() {
+            break;
+        }
+    }
+    assert_eq!(completes(&mut w, c), [(MOVE_TO_LOCATION, INVALID_PATH)]);
+}
+
+#[test]
+fn multi_location_stall_uses_the_creatures_update_clock() {
+    for update_ms in [200.0, 300.0] {
+        let mut command = through_points();
+        command.locations.remove(0);
+        command.ints[4] = 1;
+        let (mut w, c) = mover(command);
+        w.activity_mut(c).unwrap().ai_level.level = 2;
+        let mut host = Bare::default();
+        let mut grid = open_ground();
+        for i in 0..41 {
+            step_elapsed(
+                &mut w,
+                &mut host,
+                c,
+                i as f32 * update_ms / 1000.0,
+                Some(&mut grid),
+                None,
+                update_ms,
+            );
+            if update_ms == 200.0 && i == 10 {
+                assert_eq!(completes(&mut w, c), [(MOVE_TO_POINTS, INVALID_PATH)]);
+                break;
+            }
+            assert!(w.under_way(c).is_some() && !w.finished(c));
+        }
+    }
+}
+
+#[test]
+fn an_unlisted_melee_attacker_advances_on_its_command_updates() {
+    use crate::ai::move_update::{MoveCx, PathContext, Walk as Outcome, walk};
+    use crate::game::approach::Approach;
+    use crate::game::combat::melee_ring::melee_place;
+    use crate::game::creature_throttle::UpdateThrottle;
+    use crate::world::objects::scene;
+    const SPEEDS: Tables = Tables {
+        floats: &[(
+            crate::tables::apr_base::ID,
+            "Game_CbtSpeed",
+            crate::test_support::ANY,
+            1.5,
+        )],
+        ..Tables::NONE
+    };
+    for drawn in [true, false] {
+        let (mut s, c) = walker(drawn);
+        let there = START + Vec3::X * 8.0;
+        let foe = s.creature(there);
+        into_combat(&mut s.w, c);
+        s.w.activity_mut(c).unwrap().ai_level.level = 2;
+        s.w.creature_data_mut(c).combat.set_attack_target(Some(foe));
+        assert_eq!(scene::controller_drawn(&s.w, c), drawn);
+        let listed = scene::client_listed(&s.w, c);
+        if !drawn {
+            assert!(!listed);
+            assert_eq!(
+                UpdateThrottle::default().frame_dt(0.1, false, listed, false, false, false, 0),
+                None
+            );
+        }
+        let mut approach = Approach::new(0.0, None);
+        let mut controller = MovementController::<()>::default();
+        let mut blocked = Blocked::Clear;
+        let goal = melee_place(&mut s.w, &SPEEDS, c, foe).expect("open ring");
+        for _ in 0..if drawn { 1 } else { 30 } {
+            let here = s.w.place(c).unwrap().position;
+            let mut game = crate::game::Game::bare(&mut s.w);
+            game.tables = &SPEEDS;
+            let cx = MoveCx {
+                object: c,
+                ms: 100.0,
+                here: here.xy(),
+                z: here.z,
+                game: &mut game,
+                ctx: PathContext {
+                    scene: None,
+                    focus: None,
+                    safe_spot: &nowhere,
+                },
+                walker: &mut controller,
+                strafes: false,
+                blocked: &mut blocked,
+                view: &|_, _, _| true,
+                look_ahead: true,
+                stop_left: 0.0,
+            };
+            let result = walk(&mut approach, cx, goal, true);
+            assert!(matches!(result, Outcome::Going(_)), "{result:?}");
+            assert!(controller.path.len() > 1);
+        }
+        let at = s.w.place(c).unwrap().position;
+        if drawn {
+            assert_eq!(at, START, "the client pass moves drawn creatures");
+        } else {
+            assert!((there - at).length() < 8.0);
+            assert_eq!(s.w.place(c).unwrap().orientation, controller.orientation);
+        }
+    }
+}

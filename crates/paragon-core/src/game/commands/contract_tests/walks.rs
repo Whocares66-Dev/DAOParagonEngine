@@ -83,6 +83,18 @@ fn step_with(
     grid: Option<&mut WalkGrid>,
     data: Option<&dyn crate::world::game::Data>,
 ) {
+    step_elapsed(w, host, c, now, grid, data, BENCH_MS);
+}
+
+fn step_elapsed(
+    w: &mut World,
+    host: &mut Bare,
+    c: u32,
+    now: f32,
+    grid: Option<&mut WalkGrid>,
+    data: Option<&dyn crate::world::game::Data>,
+    update_ms: f32,
+) {
     let mut run = |w: &mut World| {
         let mut f = crate::scripting::delivery::functions(w);
         f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
@@ -96,7 +108,7 @@ fn step_with(
             object: c,
             now,
             frame_ms: BENCH_MS,
-            update_ms: BENCH_MS,
+            update_ms,
         };
         step_commands(&mut cx, host);
     };

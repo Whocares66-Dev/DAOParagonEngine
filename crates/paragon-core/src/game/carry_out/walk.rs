@@ -175,9 +175,8 @@ impl Walk {
         }
     }
 
-    /// A path found set walking from where the walker is: run or walked decided on it (#277, `runs`), the standing
-    /// count begun again (0x007A9130), its goal kept.
-    fn set_walking<N>(&mut self, cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, points: Vec<Vec3>, goal: Vec3) {
+    /// Decide the gait again when taking a path (#277). The search block owns the standing count.
+    fn set_walking<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, points: Vec<Vec3>, goal: Vec3) {
         let object = cx.object;
         let (flag, fighting) = cx
             .game
@@ -189,20 +188,16 @@ impl Walk {
         w.running = runs(flag, fighting, points[0], goal, &points);
         w.path = points;
         w.next = PathSearch::first_waypoint(w.search.as_ref());
-        self.moving = true;
-        self.goal = Some(goal);
-        self.stall.restart();
     }
 
     /// No path left to walk, the walker where it stands: the walk's band or its standing count ends it (a path of the
     /// walker's place alone, walked).
-    fn nothing_to_walk<N>(&mut self, host: &mut dyn CommandHost<N>) {
+    fn nothing_to_walk<N>(host: &mut dyn CommandHost<N>) {
         let here = host.here();
         let w = host.controller_mut();
         w.path.clear();
         w.path.push(here);
         w.next = 1;
-        self.moving = true;
     }
 }
 
@@ -276,8 +271,11 @@ pub(super) fn step_search<N>(
         && let Some(g) = cx.game.world.walk_grid_of(object)
     {
         search.goal = plain_goal(&cx.ctx, g, &probe, search.goal, here.xy(), search.range);
-        // A re-goal moves vector 1 at once and keeps float 2 (0x007AA2F0).
-        if search.kind == Search::Regoal
+    }
+    // Both ways of changing vector 1 move the arrival band and the recovery goal together.
+    if first {
+        walk.goal = Some(search.goal);
+        if matches!(search.kind, Search::Regoal | Search::Retarget)
             && let Some(band) = walk.band.as_mut()
         {
             band.goal = search.goal.xy();
@@ -336,43 +334,23 @@ pub(super) fn step_search<N>(
         Answer::NoPath => return Walked::NoPath,
     };
     let (goal, (most, least)) = (search.goal, search.range);
-    match search.kind {
-        // A walk's first path, or a use spot's new one: none to walk is the walk done at once (the step answers 1);
-        // else the walk sets off within its band (float 2 = float 0 - float 1, 0x007A99E5; ApproachMelee's float 2 is
-        // 0, 0x007AA7B0, its range (0, 0)).
-        Search::First | Search::Respot => {
-            if points.len() < 2 {
-                return Walked::Arrived;
-            }
-            walk.set_walking(cx, host, points, goal);
-            walk.band = Some(Band::ranged(goal.xy(), most, least));
+    let starts = matches!(search.kind, Search::First | Search::Respot);
+    if starts {
+        let band = Band::ranged(goal.xy(), most, least);
+        if points.len() < 2 && walk.growing.is_none() && band.holds(here.xy()) {
+            return Walked::Arrived;
+        }
+        walk.band = Some(band);
+    }
+    walk.moving = true;
+    // A search can stop short or still be growing with only the start point. Keep it active
+    // for the next RequestPath call, the band check and normal standing accounting.
+    if points.len() < 2 {
+        Walk::nothing_to_walk(host);
+    } else {
+        Walk::set_walking(cx, host, points, goal);
+        if starts || search.kind == Search::Repath {
             host.begin_move(cx.game.world);
-        }
-        // The new path in place of the old, the walk going on (the clip as it plays); none to walk, the band or the
-        // standing count ends it. #277: run or walk decided again on the new path: the settling search block cleared
-        // the path (`StopMovement` 0x006A9430, `MovementPath::Reset` 0x00A62890: the follower's index 0) and a held
-        // waypoint is cancelled as the path comes (`MovementPath::Cancel` 0x00A62960 sets the index 0), so
-        // `NextWaypoint()` (0x00A625E0) is 0 and the move update's SetMoving runs (0x007A9370, 0x007A935F).
-        // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in
-        // `RequestPath` 0x0073EA80): the search's goal, not the path's last waypoint.
-        Search::Retarget | Search::Regoal => {
-            if points.len() < 2 {
-                walk.nothing_to_walk(host);
-            } else {
-                walk.set_walking(cx, host, points, goal);
-            }
-        }
-        // A search afresh (state 2's forced flag 3, whose block resets the path as a retarget's does) decides again, as
-        // a retarget does (0x007A935F), and the walker's cycle plays again.
-        Search::Repath => {
-            if points.len() < 2 {
-                walk.nothing_to_walk(host);
-            } else {
-                let stall = walk.stall;
-                walk.set_walking(cx, host, points, goal);
-                walk.stall = stall;
-                host.begin_move(cx.game.world);
-            }
         }
     }
     Walked::GoingOn
@@ -392,8 +370,11 @@ pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     }
     match request_path(cx, host, growing.goal) {
         Answer::Path { points, done } => {
-            let w = host.controller_mut();
-            if points.len() > 1 {
+            if points.len() > 1 && host.parts().1.path.len() < 2 {
+                Walk::set_walking(cx, host, points, growing.goal);
+                host.begin_move(cx.game.world);
+            } else if points.len() > 1 {
+                let w = host.controller_mut();
                 let first = PathSearch::first_waypoint(w.search.as_ref());
                 w.next = movement::grown_path_next(w.next, points.len(), first);
                 w.path = points;

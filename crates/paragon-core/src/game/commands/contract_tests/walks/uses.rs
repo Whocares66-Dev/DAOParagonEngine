@@ -727,3 +727,39 @@ fn round_trip_melee_attack_on_placeable_keeps_use_spot_approach() {
         matches!(steps(&s.w, c)[..], [SubAction::AttackApproach(a), ..] if a.order.target == foe && a.order.ranged.is_none())
     );
 }
+
+#[test]
+fn move_to_object_honours_use_original_position() {
+    for reload in [false, true] {
+        for original in [false, true] {
+            let (mut s, c) = alone();
+            let start = Vec3::new(3.0, 0.0, 0.0);
+            let moved = Vec3::new(3.0, 2.0, 0.0);
+            let target = s.creature(start);
+            let order = s
+                .cmd(
+                    c,
+                    COMMAND_MOVE_TO_OBJECT,
+                    &[O(target), I(0), F(0.0), I(i32::from(original)), F(1.0)],
+                )
+                .remove(0);
+            s.add(c, &order, 0, 0, 0);
+            let mut host = Bare::default();
+            let mut grid = open_ground();
+            step_on(&mut s.w, &mut host, c, 0.0, &mut grid);
+            if reload {
+                let (queue, current, subs) = s.w.saved_commands(c, &|_, _| None);
+                assert_eq!(subs.as_ref().unwrap()[0].data.is_flag_set(5), original);
+                s.w.load_commands(c, current.as_ref(), &queue, subs);
+                host = Bare::default();
+                step_on(&mut s.w, &mut host, c, 0.05, &mut grid);
+            }
+            assert_eq!(follow_walk(&s.w, c).unwrap().seen, Some(start.xy()));
+            s.w.move_place(target, Some(moved), None);
+            step_on(&mut s.w, &mut host, c, 0.1, &mut grid);
+            let walk = follow_walk(&s.w, c).unwrap();
+            let want = if original { start } else { moved }.xy();
+            assert_eq!((walk.seen, walk.walk.band.unwrap().goal), (Some(want), want));
+        }
+    }
+}

@@ -7,12 +7,14 @@ use crate::ai::in_way::Blocked;
 use crate::ai::movement;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::movement::search_block;
+use crate::ai::movement::undrawn_step::UndrawnFrame;
 use crate::ai::pathfinding::request_path::{Answer, PathSearch};
 use crate::ai::strafe;
 use crate::game::Game;
 use crate::game::approach::{Approach, TIMEOUT, is_in_combat, quick_stall};
-use crate::math::Vec2;
+use crate::math::{Vec2, Vec3};
 use crate::world::World;
+use crate::world::{objects::scene, placement};
 
 /// What the creature offers a step of an approach's walk ([`walk`]).
 pub struct MoveCx<'a, 'g, N> {
@@ -267,13 +269,16 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, '_, N>, goal: Vec2, flag:
         );
         cx.walker.take_move_target(target);
     }
+    let fight = is_in_combat(cx.game.world, cx.object);
+    let at = cx
+        .walker
+        .step_undrawn(cx.game, cx.object, cx.ms, fight)
+        .unwrap_or_else(|| cx.here.extend(cx.z));
     // The creature in the walker's way, after the step along the path (the move update's walk part, parameter bit 2,
     // 0x007A93D5: `IsInCombat` then `CreaturesInTheWayInCombat` 0x007A8FF0 (while `s_reactToBlockersInCombat`), else
     // `HandleCreaturesInTheWay` 0x007A3810 and on 1 `ReactToCreatureInTheWay` 0x007A3A20): it waits 200 to 399 ms or
     // searches its way again (`in_way::step`, DAOLib dev/PATHFINDING.md "A creature in the walker's way").
     if let Some(next) = cx.walker.path.get(cx.walker.next).copied() {
-        let at = cx.here.extend(cx.z);
-        let fight = is_in_combat(cx.game.world, cx.object);
         let verdict = in_way::step(
             &mut *cx.game,
             cx.object,
@@ -291,7 +296,7 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, '_, N>, goal: Vec2, flag:
     }
     // Standing too long fails the approach (0x007A9130): -4 as no path does.
     if approach.stall.stood(
-        cx.here,
+        at.xy(),
         cx.ms,
         quick_stall(cx.game.world, cx.object),
         crate::ai::ai_level::ai_level(cx.game.world, cx.object),
@@ -299,4 +304,68 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, '_, N>, goal: Vec2, flag:
         return Walk::Ended(-4);
     }
     Walk::Going(started)
+}
+
+/// The least a step must move the creature, squared metres, for the world to take its direction as the creature's
+/// move direction: under it the direction of the last step that moved is kept.
+const MOVED_SQUARED: f32 = 1e-10;
+
+impl<N> MovementController<N> {
+    /// The move update's own step of a creature that is not drawn (0x007A9130, 0x007A94EC to 0x007A9521): its movement
+    /// controller is updated here, on the creature's own timer step (the frame's +0x30 from `ObjectTimer` +8, 0x007A9499),
+    /// and the creature is put where the controller says (`CCObject::SetPosition` with no capsule step, 0x007A9516, which
+    /// snaps a move over 0.05 m to the ground) and faced as the controller faces (`CCObject::SetOrientation` 0x00694CE0,
+    /// the call at 0x007A9521). A creature that is drawn is stepped by its own update in the client pass, not here. What
+    /// the snap's search reads of a mover (`World::moving`, `World::move_direction`) is kept as the walk system keeps it
+    /// for a creature drawn.
+    pub(crate) fn step_undrawn(
+        &mut self,
+        game: &mut Game<'_>,
+        object: u32,
+        update_ms: f32,
+        combat_speed: bool,
+    ) -> Option<Vec3> {
+        if scene::controller_drawn(game.world, object) || !game.world.movement_enabled(object) {
+            return None;
+        }
+        let was = game.world.place(object)?.position;
+        let column = self.speed_column(combat_speed);
+        let pace = movement::get_speed(game.world, game.tables, object, column);
+        let (moved, moving, facing) = {
+            let world = &*game.world;
+            let target = self.move_target;
+            let aim = |from: Vec3| target.map(|t| strafe::direction_to_target(from, strafe::aim_point(world, t, from)));
+            let mut frame = UndrawnFrame {
+                ms: update_ms as i32,
+                position: was,
+                pace,
+                in_combat: combat_speed,
+                aim: &aim,
+            };
+            let updated = self.update_undrawn(&mut frame);
+            (
+                updated.then_some(frame.position),
+                self.is_moving(true, false),
+                self.orientation,
+            )
+        };
+        let world = &mut *game.world;
+        if moving {
+            world.set_moving(object, true);
+        } else {
+            world.set_moving(object, false);
+            world.remove_move_direction(object);
+        }
+        if let Some(to) = moved {
+            let stepped = (to - was).xy();
+            if stepped.length_squared() > MOVED_SQUARED {
+                world.insert_move_direction(object, stepped);
+            }
+            placement::set_position(game.world, game.tables, object, to, false);
+        }
+        if let Some(o) = game.world.place_mut(object) {
+            o.orientation = facing;
+        }
+        game.world.place(object).map(|o| o.position)
+    }
 }
