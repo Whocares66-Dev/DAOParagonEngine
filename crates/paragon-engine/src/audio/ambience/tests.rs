@@ -10,6 +10,20 @@ use paragon_core::audio::sound_object_pannable::Pannable;
 use paragon_core::math::Vec2 as CoreVec2;
 
 #[test]
+fn highway_wind_prefers_authored_event_and_falls_back_only_to_global_wind() {
+    use super::playback::area_event;
+    let wind = "generic_ambience/ext_air_tones_wind/amb_ext_airtone2_lp";
+    let global = "global_amb_glo/exterior_air_wind/amb_ext_airtone2_lp";
+    assert_eq!(area_event(wind, |path| Some(path.to_owned())).as_deref(), Some(wind));
+    let bank = |path: &str| (path == global).then_some(42);
+    assert_eq!(area_event(wind, bank), Some(42));
+    assert_eq!(area_event(wind, |_| None::<u32>), None);
+    assert_eq!(area_event("other/ext_air_tones_wind/amb_ext_airtone2_lp", bank), None);
+    let unknown = "generic_ambience/ext_air_tones_wind/unrelated";
+    assert_eq!(area_event(unknown, |path| (path != unknown).then_some(1)), None);
+}
+
+#[test]
 fn listener_reverb_matches_core_when_regions_overlap_and_cross_in_one_step() {
     let region = |id, preset: &str, x| ReverbRegion {
         id,

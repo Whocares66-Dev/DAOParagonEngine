@@ -16,6 +16,26 @@ use paragon_core::gui::GameMode;
 use paragon_core::world::interact::contains_point;
 use std::sync::Arc;
 
+/// Some random encounters still name the old generic wind group (dev/AREAS.md).
+/// Keep overrides and restrict the fallback to the global wind group. Area-specific
+/// projects such as kings_camp also contain events with these names.
+pub(super) fn area_event<T>(path: &str, mut lookup: impl FnMut(&str) -> Option<T>) -> Option<T> {
+    if let Some(event) = lookup(path) {
+        return Some(event);
+    }
+    let name = path.strip_prefix("generic_ambience/ext_air_tones_wind/")?;
+    if !matches!(
+        name,
+        "amb_ext_airtone1_lp" | "amb_ext_airtone2_lp" | "amb_ext_airtone3_lp"
+    ) {
+        return None;
+    }
+    let global = format!("global_amb_glo/exterior_air_wind/{name}");
+    let event = lookup(&global)?;
+    info!("ambience: resolved {path} as {global}");
+    Some(event)
+}
+
 /// The area shown sets its sound objects (and ends those of the one left).
 ///
 /// The old area's sound components are taken out of the world after the new area's objects are set.
@@ -48,7 +68,7 @@ pub(super) fn area_sounds(mut f: AreaSounds, mut sounds: SoundObjects) {
         let objects = &mut ambience.objects;
         let mut add = |sound: &AreaSound, region: Option<(usize, Arc<Region>)>| {
             let event = (!sound.event.is_empty())
-                .then(|| mixer.bank.event(&sound.event))
+                .then(|| area_event(&sound.event, |path| mixer.bank.event(path)))
                 .flatten();
             if event.is_none() && !sound.event.is_empty() {
                 warn!("ambience: no event {}", sound.event);
