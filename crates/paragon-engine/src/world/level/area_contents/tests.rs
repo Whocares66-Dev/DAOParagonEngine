@@ -128,3 +128,53 @@ fn an_areas_doors_and_its_restored_doors_hold_their_base_type_byte() {
         "the restored kitchen door holds its byte"
     );
 }
+
+#[test]
+fn kept_trigger_swap_does_not_cross_stationary_npc() {
+    use paragon_core::math::{Vec2, Vec3};
+    use paragon_core::world::properties::PropertyValue;
+    let mut app = App::new();
+    crate::world::interact::register(&mut app);
+    let mut w = RulesWorld::default();
+    let mut kept = KeptAreas::default();
+    let mut make = |tag: &str| {
+        let id = w.add(ObjectType::Area, tag, tag, w.module(), Vec3::ZERO);
+        let trigger = w.add(ObjectType::Trigger, tag, "", id, Vec3::ZERO);
+        let polygon = vec![Vec2::ZERO, Vec2::new(2., 0.), Vec2::new(2., 2.), Vec2::new(0., 2.)];
+        kept.0.insert(
+            id,
+            crate::world::area::KeptArea {
+                area: Area {
+                    tag: tag.into(),
+                    ..default()
+                },
+                outlines: vec![(trigger, polygon)],
+                sounds: vec![],
+            },
+        );
+        (id, trigger)
+    };
+    let (a, trigger) = make("a");
+    let (b, _) = make("b");
+    w.set_area_lists([("a".into(), "list".into()), ("b".into(), "list".into())]);
+    let npc = w.add(ObjectType::Creature, "npc", "", a, Vec3::new(1., 1., 0.));
+    w.store_property(npc, paragon_core::game::combat::HEALTH, PropertyValue::Current, 5.);
+    w.activity_mut(npc).unwrap().active = true;
+    w.move_into(app.world_mut());
+    app.insert_resource(kept).init_resource::<ShownArea>();
+    let mut visit = |id| {
+        let world = app.world_mut();
+        world.run_system_cached_with(install_outlines, id).unwrap();
+        world.run_system_cached_with(show_area, id).unwrap();
+        core_area::enter_area(RulesWorld::from_ecs_mut(world), id);
+        app.update();
+        let w = RulesWorld::from_ecs_mut(app.world_mut());
+        let edges = std::iter::from_fn(|| w.next_due_to())
+            .filter(|(to, q)| *to == trigger && q.event.creator == npc)
+            .map(|(_, q)| q.event.kind)
+            .collect::<Vec<_>>();
+        (w.creature(npc).unwrap().regions.clone(), edges)
+    };
+    assert_eq!(visit(a), (vec![trigger], vec![8]));
+    assert_eq!([visit(b), visit(a)], [(vec![trigger], vec![]), (vec![trigger], vec![])]);
+}

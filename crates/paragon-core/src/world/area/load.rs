@@ -24,6 +24,15 @@ pub fn enter_area(world: &mut World, area_object: u32) {
 /// deliver it.
 pub fn arrive(world: &mut World, area: u32) -> bool {
     let controlled = crate::game::party::selection::controlled(world.party_state());
+    // Departure has already delivered EXIT. Transfer the controlled member while its old
+    // area is still known, even when someone other than the hero leads the party.
+    if !world
+        .get(area)
+        .is_some_and(|a| a.kind == crate::world::state::object::ObjectType::Area)
+    {
+        return false;
+    }
+    world.put_in_area(controlled, area);
     // Its placing focuses the area's scene on it (`CCCreature::SetLocation` 0x006B6BC0 -> `CCArea::SetFocusObject`
     // 0x0067F5C0): the area's frame effects become current, eased from the area left where its list still is.
     world.ecs_mut().resource_scope(|ecs, mut fx: Mut<FrameEffects>| {

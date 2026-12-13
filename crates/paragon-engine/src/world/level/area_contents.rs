@@ -30,12 +30,12 @@ use crate::world::level::{AreaToShow, Install, LevelRoot, ShownArea, WarmUp};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_assets::Index;
-use paragon_core::game_modes::game_mode_controller::GameModeController;
-use paragon_core::gui::{GameMode, Interface, mode_effects::LoadKind};
+use paragon_core::gui::Interface;
 use paragon_core::rendering::frame_effects::FrameEffects;
 use paragon_core::save::marks::SaveMarks;
-use paragon_core::world::objects::trigger::TriggerOutline;
+use paragon_core::world::objects::trigger::{RetainedTriggerOutline, TriggerOutline};
 use paragon_core::world::resources::PendingGameLoad;
+use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::{World as RulesWorld, area as core_area};
@@ -108,7 +108,9 @@ pub struct AreaLoad<'w, 's> {
     grid: ResMut<'w, LevelGrid>,
     warm_up: Option<Res<'w, WarmUp>>,
     _module: Res<'w, ModuleLoaded>,
-    _shown_area: Res<'w, ShownArea>,
+    shown_area: ResMut<'w, ShownArea>,
+    roots: Query<'w, 's, Entity, With<LevelRoot>>,
+    base_objects: Query<'w, 's, &'static Object>,
     _save_tree: Res<'w, SaveTree>,
     _fixtures: Res<'w, Fixtures>,
     _looping: Res<'w, LoopingRows>,
@@ -133,14 +135,23 @@ pub struct AreaLoad<'w, 's> {
 /// The deferred load interleaves core calls with the drawing systems. The area shown is drawn first
 /// ([`drawing::draw`]), its objects made after ([`make_area_contents`]), and the drawing then given what they are
 /// ([`drawing::attach`]). [`Pen`] holds drawing commands until the whole list has been built.
-pub fn spawn_area(
-    load: Option<AreaLoad>,
-    roots: Query<Entity, With<LevelRoot>>,
-    objects: Query<&Object>,
-    mut commands: Commands,
-) {
+pub fn spawn_area(load: Option<AreaLoad>, mut commands: Commands) {
+    if build_area(load, commands.reborrow()) {
+        commands.queue(|world: &mut World| {
+            if !world.resource::<ModuleLoaded>().held
+                && let Some(area) = world.resource::<ShownArea>().0
+            {
+                finish_arrival(world, area);
+            }
+        });
+    }
+}
+
+/// Build the list and install its grid. Travel must place the party between this and
+/// `finish_arrival`, once the destination's waypoints and safe locations can be queried.
+pub(crate) fn build_area(load: Option<AreaLoad>, mut commands: Commands) -> bool {
     let Some(mut load) = load else {
-        return;
+        return false;
     };
     let Some(area) = load.shown.0.as_ref() else {
         if load.grid.0.is_some() {
@@ -150,10 +161,10 @@ pub fn spawn_area(
                 install_level_grid(RulesWorld::from_ecs_mut(world), &mut grid, &install, None);
             });
         }
-        return;
+        return false;
     };
-    let Ok(root) = roots.single() else {
-        return;
+    let Ok(root) = load.roots.single() else {
+        return false;
     };
     if let Some(handle) = load.warm_up.as_ref().and_then(|w| w.0.lock().ok()?.take()) {
         let _phase = paragon_assets::profile::phase("waiting for the warm-up");
@@ -164,19 +175,21 @@ pub fn spawn_area(
         .objects
         .iter()
         .find(|&(_, entity)| {
-            objects
+            load.base_objects
                 .get(entity)
                 .is_ok_and(|object| object.kind == ObjectType::Area && object.tag.eq_ignore_ascii_case(&area.tag))
         })
         .map(|(id, _)| id)
         .filter(|id| load.kept.0.contains_key(id));
     let install = load.install.0.clone();
+    load.shown_area.0 = None;
     let cache = load.cache.clone();
     commands.queue(move |world: &mut World| {
         if let Some(area) = world.resource::<AreaToShow>().0.clone() {
             load_area(RulesWorld::from_ecs_mut(world), root, &area, kept, &install, &cache);
         }
     });
+    true
 }
 
 /// Run the area-list load at the core boundary, applying each drawing and resource system at the required step.
@@ -320,28 +333,23 @@ fn load_area(
     if pending_load {
         paragon_core::game::party::membership::adopt_party(world, area_object);
     }
-    // After the creatures' SPAWNs: the hero ENTERs the area, then the area's load steps follow.
-    // The module's ENTER is the game load's (`CCPlayer::LoadFromSavegame` 0x0069DBB0, with the module's events above),
-    // not an area's.
-    // The load's routine is over and the area's load steps follow: the kind 6 set (`SetLoadKind` 0x006C63F0 from the
-    // routine's end), whose `BeginFade` (0x006C60F0) re-targets the explore camera at the controlled creature, sets its
-    // reset and lands it with one long step: `Camera::begin_fade`, which waits in the camera for the creature to be
-    // followed (spawned after the area in a transition). `SetTarget` 0x007EE840 is called at 0x006C610B,
-    // `CameraRig::Update` 0x006C4C60 at 0x006C613D. The layout's walk grid the area's, its objects stamped on it,
-    // before the load steps' scripts run.
     let mut grid = world
         .ecs_mut()
         .run_system_cached_with(take_arrival_grid, pending_load)
         .expect("take the area's grid");
     install_level_grid(world, &mut grid, install, Some(area_object));
-    let held = world
+    world
         .ecs_mut()
-        .run_system_cached_with(begin_arrival, (area.tag.as_str(), install.as_ref()))
-        .expect("begin area arrival");
-    // The start menu's stage: no module is loaded under the pregame mode, so its area hears nothing until New Game's
-    // load (savegame::loading::new_game_routine) places the party and runs its load steps.
-    if held {
-        return;
+        .run_system_cached_with(register_area_effects, (area.tag.as_str(), install.as_ref()))
+        .expect("register area effects");
+}
+
+/// Shared arrival for travel, startup and restored games. SPECIAL runs synchronously
+/// and can move the party or issue commands that placement must leave intact.
+pub(crate) fn finish_arrival(world: &mut World, area_object: u32) {
+    let world = RulesWorld::from_ecs_mut(world);
+    if world.begin_area_load_steps() && world.ecs().contains_resource::<Messages<CameraTarget>>() {
+        world.ecs_mut().write_message(CameraTarget::Entered);
     }
     // The party placed (`PlaceParty` 0x006C73C0): the controlled creature's ENTER queued (`CCArea::AddObject`
     // 0x0068BF90), after the SPAWNs, with what a save's load or a list swap does round it (core's `save::game_load`): a
@@ -359,8 +367,10 @@ fn load_area(
     // PRELOADEXIT.
     let saved = world.save_marks().loaded_from_save();
     core_area::area_load_steps(world, saved, &mut |w, area, special| {
-        with_world_functions(w, install, cache, None, |f| {
-            f.run_event_script(area, special); // CALL 0x0067F180 at 0x0067F275
+        crate::scripting::rules::with_scripts(w.ecs_mut(), |w, install, cache, talks| {
+            with_world_functions(w, install, cache, talks, |f| {
+                f.run_event_script(area, special); // CALL 0x0067F180 at 0x0067F275
+            });
         });
     });
 }
@@ -442,43 +452,42 @@ fn take_arrival_grid(
     LevelGrid(grid.0.take())
 }
 
-/// Begin the loading mode's arrival and register the area's effects before its arrival scripts can name them.
-fn begin_arrival(
+/// Register the area's effects before any arrival script can name them.
+fn register_area_effects(
     (InRef(tag), InRef(install)): (InRef<str>, InRef<Index>),
-    mut modes: ResMut<GameModeController>,
-    mut interface: ResMut<Interface>,
-    mut camera: MessageWriter<CameraTarget>,
     layout_effects: Res<AreaFrameEffects>,
     grade: Res<AreaGradeSetting>,
     mut effects: ResMut<FrameEffects>,
-    module: Res<ModuleLoaded>,
-) -> bool {
-    if modes.mode() == GameMode::Loading {
-        // AreaLoadSteps is the load kind that begins a fade (World::begin_area_load_steps).
-        interface.loading_kind = LoadKind::AreaLoadSteps as i32;
-        if modes.set_game_mode(GameMode::Explore, true, None) {
-            interface.saving_flag = false;
-        }
-        camera.write(CameraTarget::Entered);
-    }
+) {
     crate::render::frame::load_area(&mut effects, tag, &layout_effects.0, grade.0.as_ref(), install);
-    module.held
 }
 
 /// Replace the walked triggers before the waiting objects enter the area.
 fn install_outlines(
     In(area): In<u32>,
     kept: Res<KeptAreas>,
-    walked: Query<Entity, With<TriggerOutline>>,
+    walked: Query<(Entity, Option<&Place>), With<TriggerOutline>>,
     objects: Res<Objects>,
     mut commands: Commands,
 ) {
-    for entity in &walked {
-        commands.entity(entity).remove::<TriggerOutline>();
+    for (entity, place) in &walked {
+        if !place.is_some_and(|p| p.area != area && kept.0.contains_key(&p.area)) {
+            commands.entity(entity).remove::<TriggerOutline>();
+            continue;
+        }
+        // Changing the displayed area isn't a crossing for creatures still in this one.
+        commands.entity(entity).queue(|mut trigger: EntityWorldMut| {
+            if let Some(outline) = trigger.take::<TriggerOutline>() {
+                trigger.insert(RetainedTriggerOutline(outline));
+            }
+        });
     }
     for (id, outline) in &kept.0[&area].outlines {
         if let Some(entity) = objects.entity(*id) {
-            commands.entity(entity).insert(TriggerOutline::new(outline.clone()));
+            commands
+                .entity(entity)
+                .remove::<RetainedTriggerOutline>()
+                .insert(TriggerOutline::new(outline.clone()));
         }
     }
 }

@@ -7,7 +7,7 @@ use crate::save::savegame::saved_objects::hero_turn;
 use crate::save::savegame::{LoadedGame, SaveTree};
 use crate::scripting::rules;
 use crate::world::area::Area;
-use crate::world::level::GameDir;
+use crate::world::level::{GameDir, ShownArea};
 use bevy::prelude::*;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::game_modes::game_mode_loading::LoadingRequest;
@@ -402,12 +402,25 @@ pub(crate) fn switch_campaign_if_needed(
                     .map(|i| i.0.clone()),
             )
         {
+            // The held menu scene and its object IDs belong to the outgoing campaign.
+            let stage = world
+                .get_resource::<crate::world::level::ModuleLoaded>()
+                .filter(|module| module.held)
+                .map(|_| Area::read(&install, paragon_core::world::area::DEFAULT_CHAR_STAGE_NAME))
+                .transpose()?;
             let profile = crate::save::profile::profile_file_in(world);
             let fresh = crate::scripting::world_of_module_with_profile(&game, &install, &profile, &module_name);
+            if stage.is_some() {
+                teardown_session(world, "campaign switch");
+            }
             rules::unload_module(world, fresh);
+            clear_area_list(world);
             crate::scripting::refresh_script_host_now(world);
             if let Some(mut morphs) = world.get_resource_mut::<crate::creature::character::HeroMorphs>() {
                 morphs.embed_morph(Vec::new());
+            }
+            if let Some(area) = stage {
+                spawn_held_stage(world, area)?;
             }
         }
     }
@@ -486,42 +499,12 @@ pub(crate) fn new_game_area_list_and_finish(world: &mut World) {
     use paragon_core::gui::mode_effects::{FAIL_LOAD_AREA, LoadPhase};
 
     rules::rules_mut(world).update_game_load_phase(LoadPhase::AreaList, false);
-    let area = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
-    let entered = if let Some(fade) = rules::with_scripts(world, |w, install, cache, talks| {
-        let Some(area) = area else {
-            let failure = w.fail_load(FAIL_LOAD_AREA);
-            warn!("new game: no area to arrive in ({:?})", failure.reason);
-            return false;
-        };
-        let fade = w.begin_area_load_steps(); // step 0x17
-        w.place_party_after_load(area, |w| {
-            paragon_core::world::area::arrive(w, area);
-        }); // step 0x15
-        paragon_core::world::area::area_load_steps(w, false, &mut |w, area, special| {
-            crate::scripting::with_world_functions(w, install, cache, talks, |f| {
-                f.run_event_script(area, special); // CALL 0x0067F180 at 0x0067F275
-            });
-        });
-        fade
-    }) {
-        fade
-    } else {
-        let w = rules::rules_mut(world);
-        let Some(area) = area else {
-            let failure = w.fail_load(FAIL_LOAD_AREA);
-            warn!("new game: no area to arrive in ({:?})", failure.reason);
-            return;
-        };
-        let fade = w.begin_area_load_steps();
-        w.place_party_after_load(area, |w| {
-            paragon_core::world::area::arrive(w, area);
-        });
-        paragon_core::world::area::area_load_steps(w, false, &mut |_, _, _| {});
-        fade
+    let Some(area) = live_shown_area(world) else {
+        let failure = fail_game_load(world, FAIL_LOAD_AREA);
+        warn!("new game: no live area to arrive in ({:?})", failure.reason);
+        return;
     };
-    if entered && world.contains_resource::<Messages<crate::camera::CameraTarget>>() {
-        world.write_message(crate::camera::CameraTarget::Entered);
-    }
+    crate::world::level::area_contents::finish_arrival(world, area);
     crate::mods::cosave::load_cosave(world, None);
     info!("new game: the module loaded");
 }
@@ -555,19 +538,8 @@ pub(crate) fn spawn_save_background_prep(
                 .area_id
                 .and_then(|id| crate::render::grade::of_area(&install, id).ok());
             let level_lower = area.layout.to_ascii_lowercase();
-            let arl_bytes = install
-                .read(&format!("{level_lower}.arl"))
-                .map_err(|e| format!("walk grid {level_lower}.arl: {e}"))?;
-            let (expects_grid, prepared_grid) = crate::movement::walk::grid_overlay::prepare_grid_from_arl(
-                &install,
-                Some(&arl_bytes),
-                &level_lower,
-                collision_enabled,
-            );
-            if expects_grid && let Err(ref e) = prepared_grid.grid {
-                return Err(format!("walk grid {level_lower}.arl: {e}"));
-            }
-            let walk_grid = Some(prepared_grid);
+            let walk_grid =
+                crate::movement::walk::grid_overlay::prepare_grid(&install, &level_lower, collision_enabled)?;
             let level_assets = definitions
                 .as_deref()
                 .map(|defs| crate::world::level::layout::prepare_level_off_thread(&install, defs, &level_lower));
@@ -584,7 +556,6 @@ pub(crate) fn spawn_save_background_prep(
                 area,
                 grade,
                 walk_grid,
-                expects_grid,
                 level_assets,
                 area_assets,
             })
@@ -643,7 +614,7 @@ pub(crate) fn teardown_and_level_from_save(
     // The HUD's selection is not the save's, and a load does not clear it: the engine's target (`g_selectedTarget`) is
     // written by `GameModeExplore::SelectTarget` 0x0070D030 alone, so it lives on across a load and is looked up afresh
     // (`GetObjectById`), as `drop_stale_selection` (hud.rs) does.
-    world.insert_resource(crate::world::level::ShownArea::default());
+    clear_area_list(world);
     world.insert_resource(ModuleLoaded {
         sent: false,
         held: false,
@@ -670,9 +641,6 @@ pub(crate) fn teardown_and_level_from_save(
     world.insert_resource(tree);
     // The rows the hero and the pool were saved looping, played when each is drawn (#571); the last game's go with it.
     world.insert_resource(crate::scripting::performer::play_rows::LoopingRows::of_party(&save));
-    // The list in memory goes with the game it was built for.
-    world.insert_resource(crate::world::area::KeptAreas::default());
-    world.insert_resource(crate::world::area::Fixtures::default());
     world.insert_resource(crate::save::savewrite::HeroFolder::default()); // the save's own folder is the game's (0x006460E0)
     world.insert_resource(loaded);
     if let Some(level_assets) = level_assets {
@@ -708,9 +676,9 @@ pub(crate) fn finish_save_load(
 #[cfg(feature = "gui")]
 pub fn start_over(world: &mut World) -> Result<(), String> {
     use crate::conversation::dialogue::open_conversation::Dialogue;
-    use crate::world::level::{AreaToShow, GameDir, Install, LevelBounds, LevelName, ModuleLoaded, StartAt};
+    use crate::world::level::Install;
     let install = world.resource::<Install>().0.clone();
-    let area = Area::read(&install, "char_stage")?;
+    let area = Area::read(&install, paragon_core::world::area::DEFAULT_CHAR_STAGE_NAME)?;
     if world.resource::<Dialogue>().mode.holds_conversation() {
         // Stopping can release participants and run the ended conversation's action against the old world.
         let mut dialogue = std::mem::take(&mut *world.resource_mut::<Dialogue>());
@@ -734,7 +702,28 @@ pub fn start_over(world: &mut World) -> Result<(), String> {
     world
         .get_resource_or_init::<crate::creature::character::HeroMorphs>()
         .embed_morph(Vec::new());
-    world.insert_resource(crate::world::level::ShownArea::default());
+    clear_area_list(world);
+    spawn_held_stage(world, area)
+}
+
+fn clear_area_list(world: &mut World) {
+    world.insert_resource(ShownArea::default());
+    world.insert_resource(crate::world::area::KeptAreas::default());
+    world.insert_resource(crate::world::area::Fixtures::default());
+}
+
+fn live_shown_area(world: &World) -> Option<u32> {
+    let id = world.get_resource::<ShownArea>()?.0?;
+    rules::rules(world)
+        .get(id)
+        .filter(|o| o.kind == ObjectType::Area)
+        .map(|_| id)
+}
+
+/// Build the shared menu stage without starting the module or sending arrival events.
+fn spawn_held_stage(world: &mut World, area: Area) -> Result<(), String> {
+    use crate::world::level::{AreaToShow, Install, LevelBounds, LevelName, ModuleLoaded, StartAt};
+    let install = world.resource::<Install>().0.clone();
     world.insert_resource(ModuleLoaded {
         held: true,
         ..Default::default()
@@ -743,9 +732,6 @@ pub fn start_over(world: &mut World) -> Result<(), String> {
     world.insert_resource(crate::save::savewrite::HeroFolder::default()); // a new game has no hero folder (0x006460E0)
     world.insert_resource(SaveTree::default());
     world.insert_resource(crate::scripting::performer::play_rows::LoopingRows::default());
-    // The list in memory goes with the game it was built for.
-    world.insert_resource(crate::world::area::KeptAreas::default());
-    world.insert_resource(crate::world::area::Fixtures::default());
     let grade = area
         .area_id
         .and_then(|id| crate::render::grade::of_area(&install, id).ok());
@@ -754,10 +740,11 @@ pub fn start_over(world: &mut World) -> Result<(), String> {
     world.insert_resource(LevelBounds::default());
     world.insert_resource(StartAt::default());
     world.insert_resource(AreaToShow(Some(area)));
-    spawn_scene(world, "start menu")
+    spawn_scene(world, "start menu")?;
+    live_shown_area(world).ok_or("character stage was not built")?;
+    Ok(())
 }
 
-#[cfg(feature = "gui")]
 fn spawn_scene(world: &mut World, operation: &str) -> Result<(), String> {
     world
         .run_system_cached(crate::world::level::spawn_level)

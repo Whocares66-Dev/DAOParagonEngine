@@ -286,3 +286,49 @@ fn a_list_left_is_destroyed_without_events_and_comes_back_under_its_ids() {
         "the queued event reaches the object of that id"
     );
 }
+
+#[test]
+fn controlled_companion_leaves_old_indexes_on_same_list_travel() {
+    let (mut w, a) = campaign();
+    let b = area(&mut w, "b");
+    let hero = w.hero();
+    let ally = creature(&mut w, a, "ally", Vec3::ZERO);
+    w.set_dead_for_test(ally, false);
+    follower_state(&mut w, ally, 1);
+    controlled(&mut w, ally);
+    set_team(&mut w, ally, 7);
+    with_script(&mut w, a, "departure");
+    assert!(crate::world::transition::areas_to_let_go(&w, "b").is_empty());
+    assert!(team_list(&w, a, 7).contains(&ally));
+    due(&mut w);
+    let exit =
+        crate::scripting::events::controlled_exits_area(&mut w, &mut Every(returning("rec")), &crate::game::NO_TABLES);
+    assert_eq!(exit.ran.iter().filter(|r| r.1 == a && r.2 == 9).count(), 1);
+
+    crate::world::area::enter_area(&mut w, b);
+    w.place_party_after_load(b, |w| {
+        crate::world::area::arrive(w, b);
+    });
+    place_party(&mut w, arrival(), |_, spot| Some(spot));
+    assert_eq!(
+        due(&mut w)
+            .into_iter()
+            .filter(|e| matches!(e.1, 8 | 9))
+            .collect::<Vec<_>>(),
+        [(b, ENTER, ally)]
+    );
+    for (id, count) in [(a, 0), (b, 1)] {
+        for list in [
+            objects_in_area(&mut w, hero, id, None),
+            objects_in_area(&mut w, hero, id, Some("ally")),
+            mobiles(&w, id),
+            team_list(&w, id, 7),
+        ] {
+            assert_eq!(
+                list.iter().filter(|&&o| o == ally).count(),
+                count,
+                "area {id}, objects {list:?}"
+            );
+        }
+    }
+}

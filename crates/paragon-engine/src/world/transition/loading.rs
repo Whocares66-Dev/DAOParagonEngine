@@ -25,10 +25,7 @@ pub(super) const SCREEN_WAIT_FRAMES: u8 = 2;
 pub(crate) struct PreparedAreaLoad {
     pub(crate) area: Area,
     pub(crate) grade: Option<crate::render::grade::AreaGrade>,
-    pub(crate) walk_grid: Option<PreparedWalkGrid>,
-    /// True when the layout defines a playable walk grid that must be installed before reporting success;
-    /// false for legitimate gridless cinematic layouts (such as `den510c`).
-    pub(crate) expects_grid: bool,
+    pub(crate) walk_grid: PreparedWalkGrid,
     pub(crate) level_assets: Option<crate::world::level::layout::PreparsedLevel>,
     pub(crate) area_assets: Option<crate::world::level::area_contents::PreparsedAreaAssets>,
 }

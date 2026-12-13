@@ -4,7 +4,7 @@ use crate::gui::GameMode;
 use crate::math::{Vec2, Vec3};
 use crate::scripting::events::{self, EventData};
 use crate::world::World;
-use crate::world::objects::trigger::TriggerOutline;
+use crate::world::objects::trigger::{RetainedTriggerOutline, TriggerOutline};
 use crate::world::state::object::place::Place;
 use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::object_table::ObjectId;
@@ -134,6 +134,7 @@ fn fill_regions_at(world: &World, creature: u32, set: &mut Vec<u32>) {
                 object.kind == ObjectType::Trigger
                     && entity
                         .get::<TriggerOutline>()
+                        .or_else(|| entity.get::<RetainedTriggerOutline>().map(|stored| &stored.0))
                         .is_some_and(|outline| outline.contains_point(Vec2::new(at.x, at.y)))
             }
         };

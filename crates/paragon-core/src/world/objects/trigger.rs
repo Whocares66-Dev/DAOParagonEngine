@@ -38,6 +38,11 @@ pub struct TriggerOutline {
     bounds: [f32; 4],
 }
 
+/// A retained area's polygon while another area owns the walked outlines. It remains
+/// available for logical creature crossings until the trigger is shown again or destroyed.
+#[derive(bevy_ecs::component::Component)]
+pub struct RetainedTriggerOutline(pub TriggerOutline);
+
 impl TriggerOutline {
     pub fn new(points: Vec<Vec2>) -> Self {
         let mut min_x = f32::INFINITY;

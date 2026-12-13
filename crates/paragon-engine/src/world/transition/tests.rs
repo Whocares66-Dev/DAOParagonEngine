@@ -450,3 +450,333 @@ fn load_gate_stays_open_across_phases_and_closes_on_finish_or_error() {
     let returned = receiver.try_recv().expect("held request returned when LoadGate closes");
     assert_eq!(returned.method, "paragon/custom");
 }
+
+#[test]
+fn new_save_interrupt_runs_frame_switched_once() {
+    use crate::scripting::world_pass::{ClientPass, FrameSwitched, world_frame};
+    #[derive(Resource, Default)]
+    struct Observed {
+        switches: Vec<GameMode>,
+        clients: usize,
+    }
+    let mut app = minimal_loading_app(false);
+    rules::rules_mut(app.world_mut()).ask_new_game();
+    enter_loading(&mut app);
+    app.update();
+    assert!(app.world().resource::<Interface>().loading.is_interruptible());
+    assert_eq!(
+        app.world().resource::<ActiveLoad>().stage(),
+        LoadStage::NewGameAreaListAndFinish
+    );
+
+    let game = std::env::temp_dir().join(format!("paragon-interrupt-{}", std::process::id()));
+    std::fs::create_dir_all(&game).unwrap();
+    let index = paragon_assets::Index::build(&game, None, None).unwrap();
+    std::fs::remove_dir_all(game).unwrap();
+    app.insert_resource(Install(std::sync::Arc::new(index)))
+        .init_resource::<Time<crate::frame::Frame>>()
+        .init_resource::<crate::scripting::ScriptCache>()
+        .init_resource::<Observed>()
+        .add_systems(Update, world_frame.in_set(crate::frame::WorldPassSet))
+        .add_systems(
+            FrameSwitched,
+            |mode: Res<State<GameMode>>, mut seen: ResMut<Observed>| seen.switches.push(*mode.get()),
+        )
+        .add_systems(ClientPass, |mut seen: ResMut<Observed>| seen.clients += 1);
+    let w = rules::rules_mut(app.world_mut());
+    w.add_event_now(w.module(), paragon_core::scripting::events::EventData::new(1001));
+    w.play_movie("intro");
+    app.update();
+    let world = app.world();
+    assert_eq!(world.resource::<State<GameMode>>().get(), &GameMode::Movie);
+    assert!(!world.contains_resource::<ActiveLoad>());
+    assert!(!world.resource::<Interface>().loading.is_interruptible());
+    assert!(rules::rules(world).has_queued(1001));
+    assert_eq!(world.resource::<Observed>().clients, 0);
+    assert_eq!(world.resource::<Observed>().switches, [GameMode::Movie]);
+}
+
+use crate::world::area::{Area, KeptArea, KeptAreas};
+use crate::world::level::{GameDir, MaterialDefinitions, ShownArea, module_events::ModuleLoaded};
+use paragon_core::math::Vec3 as Point;
+use paragon_core::world::state::object::ObjectType;
+use std::sync::Arc;
+
+/// An otherwise empty ARE with a script, so the same fixture can run on both campaign indexes.
+fn probe_area(tag: &str) -> Vec<u8> {
+    let fields = [
+        ("Tag", tag),
+        ("Layout", "probe_layout"),
+        ("ScriptResRefID", "probe_arrival"),
+    ];
+    let mut bytes = b"ARE V3.2".to_vec();
+    let mut data = Vec::new();
+    let mut descriptors = Vec::new();
+    for (i, (_, value)) in fields.iter().enumerate() {
+        descriptors.extend([10, i as u32, data.len() as u32]);
+        data.extend((value.len() as u32).to_le_bytes());
+        data.extend(value.as_bytes());
+    }
+    let end = 152 + data.len() as u32;
+    for word in [
+        56,
+        1,
+        68,
+        3,
+        104,
+        3,
+        152,
+        data.len() as u32,
+        end,
+        12,
+        end + 12,
+        0,
+        u32::MAX,
+        0,
+        3,
+    ]
+    .into_iter()
+    .chain(descriptors)
+    {
+        bytes.extend(word.to_le_bytes());
+    }
+    for (label, _) in fields {
+        bytes.extend(label.as_bytes());
+        bytes.resize(bytes.len() + 16 - label.len(), 0);
+    }
+    bytes.extend(data);
+    for i in 0..3u32 {
+        bytes.extend(i.to_le_bytes());
+    }
+    bytes
+}
+
+/// Install the asset stores consumed by the production level and area systems without starting a renderer.
+fn area_app() -> Option<App> {
+    use crate::render::{
+        material::*,
+        render_path::{AreaLight, AreaLook},
+    };
+    let game = crate::test_support::game()?;
+    let index = paragon_assets::Index::build_for_campaign(
+        &game,
+        None,
+        Some(&std::env::temp_dir().join("paragon-index")),
+        "Single Player",
+    )
+    .unwrap();
+    for tag in ["destination", "char_stage"] {
+        index.add_virtual_file("fixture", &format!("{tag}.are"), probe_area(tag));
+    }
+    index.add_virtual_file("fixture", "probe_layout.arl", paragon_formats::save::blank());
+    let mut app = minimal_loading_app(false);
+    app.insert_resource(Install(Arc::new(index)))
+        .insert_resource(MaterialDefinitions(Arc::new(
+            paragon_assets::Materials::open(&game).unwrap(),
+        )))
+        .insert_resource(GameDir(game))
+        .insert_resource(crate::settings::Settings {
+            load_sync: true,
+            no_ground: true,
+            no_character: false,
+            ..default()
+        })
+        .insert_resource(DefaultTextures {
+            black: default(),
+            black_zero: default(),
+            gray50: default(),
+            white: default(),
+            flat_normal: default(),
+            specular_mask: default(),
+            black_cube: default(),
+            missing: default(),
+            gore: default(),
+        })
+        .init_resource::<crate::scripting::ScriptCache>()
+        .init_resource::<crate::scripting::performer::play_rows::LoopingRows>()
+        .init_resource::<crate::world::level::loader::AreaRenderCache>()
+        .init_resource::<crate::world::level::pictures::PictureStats>()
+        .init_resource::<crate::movement::walk::grid_overlay::Route>()
+        .init_resource::<crate::movement::walk::LevelGrid>()
+        .init_resource::<crate::audio::creature_sound::ClipNames>()
+        .init_resource::<crate::creature::anim::ClipCache>()
+        .init_resource::<crate::render::trees::WindCounter>()
+        .init_resource::<crate::render::frame::AreaFrameEffects>()
+        .init_resource::<crate::render::grade::AreaGradeSetting>()
+        .init_resource::<AreaLight>()
+        .init_resource::<AreaLook>()
+        .init_resource::<ClearColor>()
+        .init_resource::<Assets<AnimationClip>>()
+        .init_resource::<Assets<AnimationGraph>>()
+        .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Assets<Image>>()
+        .init_resource::<Assets<static_mesh::DaoStatic>>()
+        .init_resource::<static_mesh::StaticInstances>()
+        .init_resource::<static_mesh::SceneLights>()
+        .init_resource::<tree::TreeInstances>()
+        .init_resource::<Assets<tree::DaoTree>>()
+        .init_resource::<Assets<terrain::DaoTerrain>>()
+        .init_resource::<Assets<terrain::DaoVista>>()
+        .init_resource::<Assets<sky::DaoSky>>()
+        .init_resource::<Assets<sky::DaoClouds>>()
+        .init_resource::<Assets<distortion::DaoDistortion>>()
+        .init_resource::<Assets<water::DaoWater>>()
+        .init_resource::<Assets<water::DaoFlowingWater>>()
+        .init_resource::<Assets<water::DaoLava>>()
+        .init_resource::<Assets<character::DaoCharacter>>()
+        .add_message::<crate::camera::CameraTarget>();
+    Some(app)
+}
+
+/// The synchronous handler copies GetPosition(GetHero()) to a marker, then moves the hero.
+fn arrival_script(marker: u32) -> crate::scripting::ScriptCache {
+    use paragon_core::scripting::commands::names::{GET_HERO, GET_POSITION, SET_POSITION};
+    use paragon_core::scripting::machine::{Op, Script};
+    use paragon_core::scripting::value::Value;
+    let action = |command, args| Op::Action { command, args };
+    crate::scripting::ScriptCache::holding(Script::assemble(
+        "probe_arrival",
+        vec![
+            Op::Const(Value::Int(0)),
+            action(GET_HERO, 0),
+            action(GET_POSITION, 1),
+            Op::Const(Value::Object(marker)),
+            action(SET_POSITION, 3),
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Float(12.)),
+            Op::Const(Value::Float(10.)),
+            Op::Const(Value::Float(0.)),
+            action(GET_HERO, 0),
+            action(SET_POSITION, 3),
+            Op::Retn,
+        ],
+    ))
+}
+
+fn queued_area_events(world: &mut World, area: u32) -> Vec<i32> {
+    let w = rules::rules_mut(world);
+    std::iter::from_fn(|| w.next_due_to())
+        .filter(|(to, _)| *to == area)
+        .map(|(_, q)| q.event.kind)
+        .collect()
+}
+
+fn start_travel(app: &mut App) -> u32 {
+    let world = app.world_mut();
+    world.resource_mut::<ModuleLoaded>().sent = true;
+    let area = Area::read(&world.resource::<Install>().0, "destination").unwrap();
+    let w = rules::rules_mut(world);
+    let old = w.add(ObjectType::Area, "old", "old", w.module(), Point::ZERO);
+    let dest = w.add(ObjectType::Area, "destination", "destination", w.module(), Point::ZERO);
+    w.script_state_mut(dest).unwrap().script = area.script.clone();
+    w.set_area_lists([("old".into(), "both".into()), ("destination".into(), "both".into())]);
+    paragon_core::world::area::enter_area(w, old);
+    paragon_core::game::party::membership::join_new_game(w);
+    let hero = w.hero();
+    w.place_mut(hero).unwrap().position = Point::new(1., 1., 0.);
+    w.add(ObjectType::Waypoint, "entry", "entry", dest, Point::new(10., 10., 0.));
+    w.ask_area_transition("destination", "entry", 0);
+    world.resource_mut::<ShownArea>().0 = Some(old);
+    world.resource_mut::<KeptAreas>().0.insert(
+        dest,
+        KeptArea {
+            area,
+            outlines: vec![],
+            sounds: vec![],
+        },
+    );
+    enter_loading(app);
+    dest
+}
+
+#[test]
+fn special_observes_arrival_and_keeps_script_move() {
+    let Some(mut app) = area_app() else { return };
+    let dest = start_travel(&mut app);
+    let world = app.world_mut();
+    let marker = rules::rules_mut(world).add(ObjectType::Waypoint, "marker", "", dest, Point::ZERO);
+    world.insert_resource(arrival_script(marker));
+    let mut prepared = block_on(spawn_area_background_prep(world, "destination")).unwrap();
+    prepared.walk_grid.grid = Some(crate::movement::walkgrid::tests::test_grid(vec![1; 4096], 64));
+    finish_area_transition(world, "destination", "entry", true, Instant::now(), Ok(prepared));
+    assert_eq!(world.resource::<ShownArea>().0, Some(dest));
+    let w = rules::rules(world);
+    assert_eq!(
+        (w.place(marker).unwrap().position, w.place(w.hero()).unwrap().position),
+        (Point::new(10., 10., 0.), Point::new(12., 10., 0.))
+    );
+    assert_eq!(queued_area_events(world, dest), [8, 38, 39]);
+}
+
+#[test]
+fn corrupt_destination_arl_fails_before_area_teardown() {
+    let Some(mut app) = area_app() else { return };
+    let dest = start_travel(&mut app);
+    let world = app.world_mut();
+    let root = world.spawn(LevelRoot).id();
+    let player = world.spawn((Player, ChildOf(root))).id();
+    let marker = rules::rules_mut(world).add(ObjectType::Waypoint, "marker", "", dest, Point::ZERO);
+    world.insert_resource(arrival_script(marker));
+    let gridless = block_on(spawn_area_background_prep(world, "destination")).unwrap();
+    assert!(gridless.walk_grid.grid.is_none());
+    world
+        .resource::<Install>()
+        .0
+        .add_virtual_file("fixture", "probe_layout.arl", b"GFF V4".to_vec());
+    run_world_load(world);
+    assert_eq!(world.resource::<Interface>().loading_error, FAIL_LOAD_AREA);
+    assert!(world.get_entity(root).is_ok() && world.get_entity(player).is_ok());
+    assert_eq!(rules::rules(world).place(marker).unwrap().position, Point::ZERO);
+    assert!(queued_area_events(world, dest).is_empty());
+}
+
+#[cfg(feature = "gui")]
+#[test]
+fn rebuilt_new_game_arrives_in_live_stage() {
+    use crate::save::savegame::loading::ActiveCampaign;
+    let Some(mut app) = area_app() else { return };
+    app.add_message::<crate::conversation::dialogue::StartConversation>()
+        .init_resource::<crate::conversation::dialogue::open_conversation::OpenAt>();
+    let world = app.world_mut();
+    let install = world.resource::<Install>().0.clone();
+    let game = &world.resource::<GameDir>().0;
+    let base = crate::scripting::world_of_campaign(game, &install);
+    rules::rules_into(world, base);
+    world.insert_resource(ActiveCampaign("Single Player".into()));
+    world.insert_resource(crate::conversation::dialogue::talks::Talks::new(install.clone()));
+    world.resource_mut::<ModuleLoaded>().held = true;
+    world.spawn(LevelRoot);
+    world.insert_resource(LevelName("probe_layout".into()));
+    world.insert_resource(AreaToShow(Some(Area::read(&install, "char_stage").unwrap())));
+    world.run_system_cached(crate::world::level::spawn_area).unwrap();
+    let old = world.resource::<ShownArea>().0.unwrap();
+    assert_eq!(rules::rules(world).get(old).unwrap().tag, "char_stage");
+    let tree = crate::ui::gui::SharedTree::default();
+    tree.lock().requested_module = Some("DAO_PRC_EP_1".into());
+    world.insert_resource(tree);
+    rules::rules_mut(world).ask_new_game();
+    enter_loading(&mut app);
+    let world = app.world_mut();
+    assert!(new_game_module_and_player(world));
+    assert_eq!(world.resource::<ActiveCampaign>().0, "DAO_PRC_EP_1");
+    world.insert_resource(arrival_script(u32::MAX));
+    new_game_area_list_and_finish(world);
+    let stage = world.resource::<ShownArea>().0.expect("shown stage");
+    let w = rules::rules(world);
+    assert!(
+        w.get(stage)
+            .is_some_and(|o| o.kind == ObjectType::Area && o.tag == "char_stage")
+    );
+    assert_eq!(
+        paragon_core::game::party::selection::get_controlled_creature_area(w),
+        Some(stage)
+    );
+    assert_eq!(
+        w.place(w.hero()).unwrap().position,
+        Point::new(12., 10., 0.),
+        "synchronous SPECIAL"
+    );
+    assert_eq!(queued_area_events(world, stage), [8, 38, 39]);
+}

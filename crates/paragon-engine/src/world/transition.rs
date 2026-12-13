@@ -27,6 +27,7 @@ use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::rules;
 use crate::ui::loadscreen::{Kind as LoadScreenKind, LoadScreen};
 use crate::vector::{ToCore, ToGlam};
+use crate::world::level::area_contents::{self, PreparsedAreaAssets};
 use crate::world::level::{AreaToShow, Install, LevelBounds, LevelName, LevelRoot, Player, StartAt};
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::ecs::query::QueryFilter;
@@ -71,6 +72,10 @@ impl Plugin for TransitionPlugin {
             .init_resource::<crate::world::area::Fixtures>()
             .init_resource::<crate::world::area::KeptAreas>()
             .add_systems(First, clear_world_swapped)
+            .add_systems(
+                StateTransition,
+                finish_interrupted_switch.after(bevy::state::state::StateTransitionSystems::EnterSchedules),
+            )
             .add_systems(
                 Update,
                 loading::prepare_load_screen
@@ -120,6 +125,29 @@ impl Plugin for TransitionPlugin {
                     .in_set(crate::conversation::cutscene::CutsceneDressSet)
                     .before(crate::frame::ModeUpdateSet),
             );
+    }
+}
+
+/// During NewSave the gated world frame publishes the switch, then returns before
+/// walking the host parts. Finish just the switch after the mode's enter hooks.
+/// Last still owns the load and keeps the client and event drain gated.
+fn finish_interrupted_switch(
+    mut switches: MessageReader<StateTransitionEvent<GameMode>>,
+    load: Option<Res<ActiveLoad>>,
+    mut commands: Commands,
+) {
+    for switch in switches.read() {
+        if switch.exited == Some(GameMode::Loading)
+            && switch.entered.is_some_and(|mode| mode != GameMode::Loading)
+            && load
+                .as_ref()
+                .is_some_and(|load| matches!(load.step, LoadStep::NewGameAreaListAndFinish))
+        {
+            commands.queue(|world: &mut World| {
+                // Headless loading apps can omit the scripting schedules.
+                let _ = world.try_run_schedule(crate::scripting::world_pass::FrameSwitched);
+            });
+        }
     }
 }
 
@@ -600,11 +628,8 @@ fn spawn_area_background_prep(world: &World, tag: &str) -> Task<Result<PreparedA
                 .area_id
                 .and_then(|id| crate::render::grade::of_area(&install, id).ok());
             let level_lower = area.layout.to_ascii_lowercase();
-            let walk_grid = Some(crate::movement::walk::grid_overlay::prepare_grid(
-                &install,
-                &level_lower,
-                collision_enabled,
-            ));
+            let walk_grid =
+                crate::movement::walk::grid_overlay::prepare_grid(&install, &level_lower, collision_enabled)?;
             let level_assets = definitions
                 .as_deref()
                 .map(|defs| crate::world::level::layout::prepare_level_off_thread(&install, defs, &level_lower));
@@ -632,7 +657,6 @@ fn spawn_area_background_prep(world: &World, tag: &str) -> Task<Result<PreparedA
                 area,
                 grade,
                 walk_grid,
-                expects_grid: false,
                 level_assets,
                 area_assets,
             })
@@ -648,35 +672,24 @@ fn finish_area_transition(
     started: Instant,
     prepared: Result<PreparedAreaLoad, String>,
 ) {
-    let mut prepared = match prepared {
-        Ok(prepared) => prepared,
-        Err(e) => {
-            // The area's file does not open: the load fails (`FailLoad` 0x006C5A60 with 0x12, the swap's and
-            // the light loading's failure), to the front end with its box.
-            let failure = world
-                .run_system_cached(loading::fail_area_load)
-                .expect("area load failure can be recorded");
-            warn!("area transition to {tag}: {e}: {:?}", failure.reason);
-            return;
-        }
+    let swap = |world: &mut World| -> Result<(), String> {
+        let mut prepared = prepared?;
+        let area_assets = prepared.area_assets.take();
+        // Once preparation succeeds the whole swap runs in one tick.
+        let Some(walk_grid) = area_teardown_and_level(world, tag, waypoint, same_list, prepared) else {
+            return Ok(());
+        };
+        let area = install_area(world, walk_grid, area_assets)?;
+        area_spawn_hero_and_finish(world, tag, waypoint, same_list, started);
+        area_contents::finish_arrival(world, area);
+        Ok(())
     };
-    let area_assets = prepared.area_assets.take();
-    // Run the ECS teardown and rebuild atomically in one tick once off-thread prep finishes so no `Update`
-    // frame ever observes a half-built world (e.g. despawned `Player` with stale camera/rooms/ground).
-    let Some(walk_grid) = area_teardown_and_level(world, tag, waypoint, same_list, prepared) else {
-        return;
-    };
-    if let Err(e) = install_walk_grid_phase(world, walk_grid) {
-        warn!("area transition: walk grid: {e}");
+    if let Err(e) = swap(world) {
+        let failure = world
+            .run_system_cached(loading::fail_area_load)
+            .expect("area load failure can be recorded");
+        warn!("area transition to {tag}: {e}: {:?}", failure.reason);
     }
-    if let Some(area_assets) = area_assets {
-        world.insert_resource(area_assets);
-    }
-    if let Err(e) = world.run_system_cached(crate::world::level::area_contents::spawn_area) {
-        warn!("area transition: area: {e}");
-    }
-    world.remove_resource::<crate::world::level::area_contents::PreparsedAreaAssets>();
-    area_spawn_hero_and_finish(world, tag, waypoint, same_list, started);
 }
 
 fn finish_save_load_job(
@@ -710,42 +723,19 @@ fn finish_save_load_job(
         fail(world, FAIL_BAD_SAVE, "missing save state".into());
         return;
     };
-    let expects_grid = prepared.expects_grid;
     // Run the ECS teardown and save rebuild atomically in one tick once off-thread prep finishes.
     if let Err(e) = teardown_and_level_from_save(world, loaded, prepared.area, prepared.grade, prepared.level_assets) {
         fail(world, FAIL_LOAD_AREA, e);
         return;
     }
-    if let Err(e) = install_walk_grid_phase(world, prepared.walk_grid) {
-        fail(world, FAIL_LOAD_AREA, format!("walk grid: {e}"));
-        return;
-    }
-    if let Some(area_assets) = prepared.area_assets {
-        world.insert_resource(area_assets);
-    }
-    if let Err(e) = world.run_system_cached(crate::world::level::spawn_area) {
-        world.remove_resource::<crate::world::level::area_contents::PreparsedAreaAssets>();
-        fail(world, FAIL_LOAD_AREA, format!("area: {e}"));
-        return;
-    }
-    world.remove_resource::<crate::world::level::area_contents::PreparsedAreaAssets>();
-    if expects_grid {
-        let area_id = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
-        let grid_installed = area_id.is_some_and(|id| {
-            world
-                .get_resource::<paragon_core::ai::pathfinding::area_grids::AreaGrids>()
-                .and_then(|grids| grids.get(id))
-                .is_some()
-        });
-        if !grid_installed {
-            fail(
-                world,
-                FAIL_LOAD_AREA,
-                "playable area walk grid failed to install".into(),
-            );
+    let area = match install_area(world, prepared.walk_grid, prepared.area_assets) {
+        Ok(area) => area,
+        Err(e) => {
+            fail(world, FAIL_LOAD_AREA, e);
             return;
         }
-    }
+    };
+    area_contents::finish_arrival(world, area);
     if let Err(e) = finish_save_load(world, name, cosave_path) {
         fail(world, FAIL_LOAD_AREA, e);
         return;
@@ -753,14 +743,35 @@ fn finish_save_load_job(
     LoadTracker::finish_in(world, request_id, LoadOutcome::Loaded);
 }
 
-fn install_walk_grid_phase(
+/// Travel and save restoration both need a live area and its required grid before
+/// beginning arrival. A retained grid alone cannot prove that this load installed one.
+fn install_area(
     world: &mut World,
-    walk_grid: Option<PreparedWalkGrid>,
-) -> Result<(), bevy::ecs::system::RegisteredSystemError> {
-    world.insert_resource(PreparsedWalkGrid(walk_grid));
+    walk_grid: PreparedWalkGrid,
+    area_assets: Option<PreparsedAreaAssets>,
+) -> Result<u32, String> {
+    let expects_grid = walk_grid.grid.is_some();
+    world.insert_resource(PreparsedWalkGrid(Some(walk_grid)));
     let result = world.run_system_cached(crate::movement::walk::grid_overlay::read_grid);
-    world.remove_resource::<PreparsedWalkGrid>();
-    result
+    let unused = world.remove_resource::<PreparsedWalkGrid>();
+    result.map_err(|e| format!("walk grid: {e}"))?;
+    if unused.is_some_and(|slot| slot.0.is_some()) {
+        return Err("prepared walk grid did not match the level".into());
+    }
+    if let Some(assets) = area_assets {
+        world.insert_resource(assets);
+    }
+    let built = world.run_system_cached(area_contents::build_area);
+    world.remove_resource::<PreparsedAreaAssets>();
+    let area = built
+        .map_err(|e| format!("area: {e}"))?
+        .then(|| world.resource::<crate::world::level::ShownArea>().0)
+        .flatten()
+        .ok_or("destination area was not built")?;
+    if expects_grid && crate::movement::walk::shown_grid_in(world).is_none() {
+        return Err("playable area walk grid failed to install".into());
+    }
+    Ok(area)
 }
 
 /// Teardown and level spawn step of an area transition's atomic swap. Returns `None` if arrival acceptance failed.
@@ -770,7 +781,7 @@ fn area_teardown_and_level(
     waypoint: &str,
     same_list: bool,
     prepared: PreparedAreaLoad,
-) -> Option<Option<PreparedWalkGrid>> {
+) -> Option<PreparedWalkGrid> {
     let _phase = paragon_assets::profile::phase("change_area (self)");
     info!("area transition to {tag} at {waypoint}: level {}", prepared.area.layout);
     // A conversation's line cut let go now, its actors put back and unfrozen before the party is placed in the area
@@ -838,7 +849,7 @@ fn area_teardown_and_level(
     Some(prepared.walk_grid)
 }
 
-/// Final step of an area transition's atomic swap: locate waypoint, spawn hero, place party, and show arrival.
+/// Locate the waypoint, spawn the hero and place the party before any arrival callback.
 fn area_spawn_hero_and_finish(world: &mut World, tag: &str, waypoint: &str, same_list: bool, started: Instant) {
     // The arrival waypoint, found by its tag in the module's tag index now that the area's objects are in it
     // (`GetWaypointIdByTag` 0x005FF890). An empty tag, or one no waypoint has: the point is the origin, facing +y
