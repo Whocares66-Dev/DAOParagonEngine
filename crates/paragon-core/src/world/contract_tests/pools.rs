@@ -16,6 +16,23 @@ fn hurlock(w: &mut World, area: u32) -> u32 {
     )
 }
 
+#[test]
+fn script_created_creatures_have_melee_rings_before_the_first_attack() {
+    let (mut w, area) = creating_world();
+    // Inspect the actual model state. Asking for a claim can build rings for test fixtures.
+    let direct = hurlock(&mut w, area);
+    assert!(w.creature_data(direct).melee_rings.built());
+
+    in_mode(&mut w, GameMode::Loading);
+    assert!(create_pool(&mut w, area, "hurlock", 1));
+    make_pool_creatures(&mut w, area, false);
+    let parked = pool_slots(&w, area, "hurlock").expect("pool")[0];
+    assert!(w.creature_data(parked).melee_rings.built());
+    in_mode(&mut w, GameMode::Explore);
+    assert_eq!(hurlock(&mut w, area), parked);
+    assert!(w.creature_data(parked).melee_rings.built());
+}
+
 /// A row of CreatePool: the mode, the template and size asked, and whether a pool of that many empty slots is opened.
 struct Opened {
     name: &'static str,

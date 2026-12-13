@@ -214,6 +214,9 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             // finds no grid either).
             if k == ObjectType::Creature {
                 restore_state::restore_state(game.world, id);
+                // Finish the template load just as for area creatures. In particular, OnModelLoaded
+                // builds the melee rings even for parked pool members, which get no SPAWN on loan.
+                crate::world::creature::model_loaded::on_created(game, id);
             }
             // AddToArea (SetLocation 0x006B6BC0) makes the physics controller (CreatePhysicsController 0x006B1ED0),
             // which outside the loading mode calls SnapToGround(1) (0x006B1790): the overlap test skipped, the
