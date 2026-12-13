@@ -586,16 +586,33 @@ fn spawn_main_buttons(parent: &mut ChildSpawnerCommands) {
             },
         ))
         .with_children(|col| {
-            spawn_menu_button(col, "PLAY", ButtonAction::Play, ButtonStyle::PrimaryGold, 50.0, 17.0);
-            spawn_menu_button(
+            spawn_action_button(
+                col,
+                "PLAY",
+                ButtonAction::Play,
+                ButtonStyle::PrimaryGold,
+                Val::Percent(100.0),
+                50.0,
+                17.0,
+            );
+            spawn_action_button(
                 col,
                 "CONFIGURE",
                 ButtonAction::OpenConfigure,
                 ButtonStyle::Stone,
+                Val::Percent(100.0),
                 44.0,
                 14.5,
             );
-            spawn_menu_button(col, "QUIT", ButtonAction::Quit, ButtonStyle::Stone, 44.0, 14.5);
+            spawn_action_button(
+                col,
+                "QUIT",
+                ButtonAction::Quit,
+                ButtonStyle::Stone,
+                Val::Percent(100.0),
+                44.0,
+                14.5,
+            );
 
             // Inline status / error box right beneath the buttons.
             col.spawn((
@@ -625,11 +642,12 @@ fn spawn_main_buttons(parent: &mut ChildSpawnerCommands) {
         });
 }
 
-fn spawn_menu_button(
+fn spawn_action_button(
     parent: &mut ChildSpawnerCommands,
     label: &str,
     action: ButtonAction,
     style: ButtonStyle,
+    width: Val,
     height: f32,
     font_size: f32,
 ) {
@@ -644,7 +662,7 @@ fn spawn_menu_button(
             action,
             style,
             Node {
-                width: Val::Percent(100.0),
+                width,
                 height: Val::Px(height),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
@@ -899,19 +917,23 @@ fn spawn_configure_modal(parent: &mut ChildSpawnerCommands) {
                                     ..default()
                                 })
                                 .with_children(|btns| {
-                                    spawn_footer_button(
+                                    spawn_action_button(
                                         btns,
                                         "CANCEL",
                                         ButtonAction::CancelConfigure,
                                         ButtonStyle::Stone,
-                                        112.0,
+                                        Val::Px(112.0),
+                                        36.0,
+                                        13.0,
                                     );
-                                    spawn_footer_button(
+                                    spawn_action_button(
                                         btns,
                                         "SAVE",
                                         ButtonAction::SaveConfigure,
                                         ButtonStyle::PrimaryGold,
-                                        124.0,
+                                        Val::Px(124.0),
+                                        36.0,
+                                        13.0,
                                     );
                                 });
                         });
@@ -1015,21 +1037,11 @@ fn spawn_install_dir_card(parent: &mut ChildSpawnerCommands) {
                     ));
                 });
 
-                let (bg, border) = ButtonStyle::Stone.colors(ButtonVisualState::Idle);
-                row.spawn((
+                row.spawn(compact_button(
                     ButtonAction::BrowseInstall,
                     ButtonStyle::Stone,
-                    Node {
-                        width: Val::Px(108.0),
-                        height: Val::Px(32.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        border: UiRect::all(Val::Px(1.0)),
-                        border_radius: BorderRadius::all(Val::Px(3.0)),
-                        ..default()
-                    },
-                    BackgroundColor(bg),
-                    BorderColor::all(border),
+                    108.0,
+                    32.0,
                 ))
                 .with_children(|btn| {
                     btn.spawn((
@@ -1095,8 +1107,6 @@ fn spawn_settings_column(parent: &mut ChildSpawnerCommands, title: &str, file_hi
 }
 
 fn spawn_setting_row(parent: &mut ChildSpawnerCommands, label: &str, setting: SettingId) {
-    let (bg, border) = ButtonStyle::Stepper.colors(ButtonVisualState::Idle);
-
     parent
         .spawn(Node {
             width: Val::Percent(100.0),
@@ -1122,112 +1132,50 @@ fn spawn_setting_row(parent: &mut ChildSpawnerCommands, label: &str, setting: Se
                 ..default()
             })
             .with_children(|ctrl| {
-                // Previous button
-                ctrl.spawn((
-                    ButtonAction::StepSetting(setting, -1),
-                    ButtonStyle::Stepper,
-                    Node {
-                        width: Val::Px(26.0),
-                        height: Val::Px(26.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        border: UiRect::all(Val::Px(1.0)),
-                        border_radius: BorderRadius::all(Val::Px(3.0)),
-                        ..default()
-                    },
-                    BackgroundColor(bg),
-                    BorderColor::all(border),
-                ))
-                .with_children(|btn| {
-                    btn.spawn((Pickable::IGNORE, Text::new("<"), text_font(12.0), TextColor(GOLD_TITLE)));
-                });
-
-                // Value pill (also cycles forward on click)
-                ctrl.spawn((
-                    ButtonAction::StepSetting(setting, 1),
-                    ButtonStyle::Stepper,
-                    Node {
-                        width: Val::Px(116.0),
-                        height: Val::Px(26.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        border: UiRect::all(Val::Px(1.0)),
-                        border_radius: BorderRadius::all(Val::Px(3.0)),
-                        ..default()
-                    },
-                    BackgroundColor(bg),
-                    BorderColor::all(border),
-                ))
-                .with_children(|pill| {
-                    pill.spawn((
-                        SettingValueLabel(setting),
-                        Pickable::IGNORE,
-                        Text::new(""),
-                        text_font(12.0),
-                        TextColor(TEXT_PARCHMENT),
-                    ));
-                });
-
-                // Next button
-                ctrl.spawn((
-                    ButtonAction::StepSetting(setting, 1),
-                    ButtonStyle::Stepper,
-                    Node {
-                        width: Val::Px(26.0),
-                        height: Val::Px(26.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        border: UiRect::all(Val::Px(1.0)),
-                        border_radius: BorderRadius::all(Val::Px(3.0)),
-                        ..default()
-                    },
-                    BackgroundColor(bg),
-                    BorderColor::all(border),
-                ))
-                .with_children(|btn| {
-                    btn.spawn((Pickable::IGNORE, Text::new(">"), text_font(12.0), TextColor(GOLD_TITLE)));
-                });
+                // Clicking the value also steps forward.
+                for (label, delta, width) in [(Some("<"), -1, 26.0), (None, 1, 116.0), (Some(">"), 1, 26.0)] {
+                    let action = ButtonAction::StepSetting(setting, delta);
+                    ctrl.spawn(compact_button(action, ButtonStyle::Stepper, width, 26.0))
+                        .with_children(|btn| {
+                            if let Some(label) = label {
+                                btn.spawn((
+                                    Pickable::IGNORE,
+                                    Text::new(label),
+                                    text_font(12.0),
+                                    TextColor(GOLD_TITLE),
+                                ));
+                            } else {
+                                btn.spawn((
+                                    SettingValueLabel(setting),
+                                    Pickable::IGNORE,
+                                    Text::new(""),
+                                    text_font(12.0),
+                                    TextColor(TEXT_PARCHMENT),
+                                ));
+                            }
+                        });
+                }
             });
         });
 }
 
-fn spawn_footer_button(
-    parent: &mut ChildSpawnerCommands,
-    label: &str,
-    action: ButtonAction,
-    style: ButtonStyle,
-    width: f32,
-) {
+fn compact_button(action: ButtonAction, style: ButtonStyle, width: f32, height: f32) -> impl Bundle {
     let (bg, border) = style.colors(ButtonVisualState::Idle);
-    let text_color = match style {
-        ButtonStyle::PrimaryGold => GOLD_TITLE,
-        ButtonStyle::Stone | ButtonStyle::Stepper => TEXT_PARCHMENT,
-    };
-
-    parent
-        .spawn((
-            action,
-            style,
-            Node {
-                width: Val::Px(width),
-                height: Val::Px(36.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(1.5)),
-                border_radius: BorderRadius::all(Val::Px(4.0)),
-                ..default()
-            },
-            BackgroundColor(bg),
-            BorderColor::all(border),
-        ))
-        .with_children(|btn| {
-            btn.spawn((
-                Pickable::IGNORE,
-                Text::new(label),
-                text_font(13.0),
-                TextColor(text_color),
-            ));
-        });
+    (
+        action,
+        style,
+        Node {
+            width: Val::Px(width),
+            height: Val::Px(height),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(Val::Px(1.0)),
+            border_radius: BorderRadius::all(Val::Px(3.0)),
+            ..default()
+        },
+        BackgroundColor(bg),
+        BorderColor::all(border),
+    )
 }
 
 fn sync_monitor_resolutions(mut state: ResMut<LauncherState>, monitors: Query<&Monitor, With<PrimaryMonitor>>) {
@@ -1395,127 +1343,20 @@ fn on_button_click(
     }
 }
 
-type UiTextQueries<'w, 's> = (
-    Query<
-        'w,
-        's,
-        &'static mut Text,
-        (
-            With<MainStatusPathText>,
-            Without<MainStatusBadgeText>,
-            Without<MainNoticeText>,
-            Without<ModalPathText>,
-            Without<ModalStatusText>,
-            Without<BrowseButtonLabel>,
-            Without<ModalNoticeText>,
-            Without<SettingValueLabel>,
-        ),
-    >,
-    Query<
-        'w,
-        's,
-        (&'static mut Text, &'static mut TextColor),
-        (
-            With<MainStatusBadgeText>,
-            Without<MainStatusPathText>,
-            Without<MainNoticeText>,
-            Without<ModalPathText>,
-            Without<ModalStatusText>,
-            Without<BrowseButtonLabel>,
-            Without<ModalNoticeText>,
-            Without<SettingValueLabel>,
-        ),
-    >,
-    Query<
-        'w,
-        's,
-        (&'static mut Text, &'static mut TextColor),
-        (
-            With<MainNoticeText>,
-            Without<MainStatusPathText>,
-            Without<MainStatusBadgeText>,
-            Without<ModalPathText>,
-            Without<ModalStatusText>,
-            Without<BrowseButtonLabel>,
-            Without<ModalNoticeText>,
-            Without<SettingValueLabel>,
-        ),
-    >,
-    Query<
-        'w,
-        's,
-        &'static mut Text,
-        (
-            With<ModalPathText>,
-            Without<MainStatusPathText>,
-            Without<MainStatusBadgeText>,
-            Without<MainNoticeText>,
-            Without<ModalStatusText>,
-            Without<BrowseButtonLabel>,
-            Without<ModalNoticeText>,
-            Without<SettingValueLabel>,
-        ),
-    >,
-    Query<
-        'w,
-        's,
-        (&'static mut Text, &'static mut TextColor),
-        (
-            With<ModalStatusText>,
-            Without<MainStatusPathText>,
-            Without<MainStatusBadgeText>,
-            Without<MainNoticeText>,
-            Without<ModalPathText>,
-            Without<BrowseButtonLabel>,
-            Without<ModalNoticeText>,
-            Without<SettingValueLabel>,
-        ),
-    >,
-    Query<
-        'w,
-        's,
-        &'static mut Text,
-        (
-            With<BrowseButtonLabel>,
-            Without<MainStatusPathText>,
-            Without<MainStatusBadgeText>,
-            Without<MainNoticeText>,
-            Without<ModalPathText>,
-            Without<ModalStatusText>,
-            Without<ModalNoticeText>,
-            Without<SettingValueLabel>,
-        ),
-    >,
-    Query<
-        'w,
-        's,
-        (&'static mut Text, &'static mut TextColor),
-        (
-            With<ModalNoticeText>,
-            Without<MainStatusPathText>,
-            Without<MainStatusBadgeText>,
-            Without<MainNoticeText>,
-            Without<ModalPathText>,
-            Without<ModalStatusText>,
-            Without<BrowseButtonLabel>,
-            Without<SettingValueLabel>,
-        ),
-    >,
-    Query<
-        'w,
-        's,
-        (&'static SettingValueLabel, &'static mut Text),
-        (
-            Without<MainStatusPathText>,
-            Without<MainStatusBadgeText>,
-            Without<MainNoticeText>,
-            Without<ModalPathText>,
-            Without<ModalStatusText>,
-            Without<BrowseButtonLabel>,
-            Without<ModalNoticeText>,
-        ),
-    >,
-);
+type UiTextQueries<'w, 's> = ParamSet<
+    'w,
+    's,
+    (
+        Query<'static, 'static, &'static mut Text, With<MainStatusPathText>>,
+        Query<'static, 'static, (&'static mut Text, &'static mut TextColor), With<MainStatusBadgeText>>,
+        Query<'static, 'static, (&'static mut Text, &'static mut TextColor), With<MainNoticeText>>,
+        Query<'static, 'static, &'static mut Text, With<ModalPathText>>,
+        Query<'static, 'static, (&'static mut Text, &'static mut TextColor), With<ModalStatusText>>,
+        Query<'static, 'static, &'static mut Text, With<BrowseButtonLabel>>,
+        Query<'static, 'static, (&'static mut Text, &'static mut TextColor), With<ModalNoticeText>>,
+        Query<'static, 'static, (&'static SettingValueLabel, &'static mut Text)>,
+    ),
+>;
 
 fn refresh_ui(
     mut state: ResMut<LauncherState>,
@@ -1569,13 +1410,13 @@ fn refresh_ui(
 
     // Main bottom bar path + badge.
     let committed_color = status_color(&state.committed_status);
-    if let Ok(mut text) = texts.0.single_mut() {
+    if let Ok(mut text) = texts.p0().single_mut() {
         text.0 = display_install_path(&state.committed.paragon.game_dir, 54);
     }
     if let Ok(mut dot) = main_dot.single_mut() {
         *dot = BackgroundColor(committed_color);
     }
-    if let Ok((mut text, mut color)) = texts.1.single_mut() {
+    if let Ok((mut text, mut color)) = texts.p1().single_mut() {
         text.0 = state.committed_status.summary();
         *color = TextColor(committed_color);
     }
@@ -1585,7 +1426,7 @@ fn refresh_ui(
         if let Some(notice) = &state.main_notice {
             box_node.display = Display::Flex;
             *box_border = BorderColor::all(notice.kind.color());
-            if let Ok((mut text, mut color)) = texts.2.single_mut() {
+            if let Ok((mut text, mut color)) = texts.p2().single_mut() {
                 text.0.clone_from(&notice.text);
                 *color = TextColor(notice.kind.color());
             }
@@ -1596,24 +1437,24 @@ fn refresh_ui(
 
     // Configure modal install path + live badge + browse label.
     let draft_color = status_color(&state.draft_status);
-    if let Ok(mut text) = texts.3.single_mut() {
+    if let Ok(mut text) = texts.p3().single_mut() {
         text.0 = display_install_path(&state.draft.paragon.game_dir, 72);
     }
     if let Ok(mut dot) = modal_dot.single_mut() {
         *dot = BackgroundColor(draft_color);
     }
-    if let Ok((mut text, mut color)) = texts.4.single_mut() {
+    if let Ok((mut text, mut color)) = texts.p4().single_mut() {
         text.0 = state.draft_status.summary();
         *color = TextColor(draft_color);
     }
-    if let Ok(mut text) = texts.5.single_mut() {
+    if let Ok(mut text) = texts.p5().single_mut() {
         text.0 = if state.picker.is_some() {
             "Browsing...".to_owned()
         } else {
             "Browse...".to_owned()
         };
     }
-    if let Ok((mut text, mut color)) = texts.6.single_mut() {
+    if let Ok((mut text, mut color)) = texts.p6().single_mut() {
         if let Some(notice) = &state.modal_notice {
             text.0.clone_from(&notice.text);
             *color = TextColor(notice.kind.color());
@@ -1624,7 +1465,7 @@ fn refresh_ui(
     }
 
     // Configure modal setting value labels.
-    for (marker, mut text) in &mut texts.7 {
+    for (marker, mut text) in &mut texts.p7() {
         text.0 = state.setting_value_text(marker.0);
     }
 }
@@ -1664,6 +1505,107 @@ mod tests {
         assert_eq!(window.resolution.width(), WINDOW_WIDTH as f32);
         assert_eq!(window.resolution.height(), WINDOW_HEIGHT as f32);
         assert!(!window.resizable);
+    }
+
+    #[test]
+    fn launcher_labels_have_exclusive_roles_and_refresh_only_on_dirty_frames() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_plugins(LauncherUiPlugin);
+        {
+            let mut state = app.world_mut().resource_mut::<LauncherState>();
+            state.committed.paragon.game_dir = "original".into();
+            state.draft.paragon.game_dir = "draft".into();
+            state.committed_status = InstallStatus::Unset;
+            state.draft_status = InstallStatus::InvalidDir;
+            state.main_notice = Some(Notice {
+                text: "notice".into(),
+                kind: NoticeKind::Info,
+            });
+            state.modal_notice = Some(Notice {
+                text: "error".into(),
+                kind: NoticeKind::Error,
+            });
+        }
+        app.update();
+
+        let world = app.world_mut();
+        assert!(!world.resource::<LauncherState>().dirty);
+        let mut texts = world.query_filtered::<EntityRef, With<Text>>();
+        let mut roles = [0; 8];
+        let mut ticks = Vec::new();
+        let expected = [
+            "original".to_owned(),
+            InstallStatus::Unset.summary(),
+            "notice".to_owned(),
+            "draft".to_owned(),
+            InstallStatus::InvalidDir.summary(),
+            "Browse...".to_owned(),
+            "error".to_owned(),
+        ];
+        for label in texts.iter(world) {
+            let markers = [
+                label.contains::<MainStatusPathText>(),
+                label.contains::<MainStatusBadgeText>(),
+                label.contains::<MainNoticeText>(),
+                label.contains::<ModalPathText>(),
+                label.contains::<ModalStatusText>(),
+                label.contains::<BrowseButtonLabel>(),
+                label.contains::<ModalNoticeText>(),
+                label.contains::<SettingValueLabel>(),
+            ];
+            let Some(role) = markers.iter().position(|&present| present) else {
+                continue;
+            };
+            assert_eq!(markers.into_iter().filter(|&present| present).count(), 1);
+            roles[role] += 1;
+            let text = label.get_ref::<Text>().unwrap();
+            if let Some(setting) = label.get::<SettingValueLabel>() {
+                assert_eq!(text.0, world.resource::<LauncherState>().setting_value_text(setting.0));
+            } else {
+                assert_eq!(text.0, expected[role]);
+            }
+            ticks.push((label.id(), text.last_changed()));
+        }
+        assert_eq!(roles, [1, 1, 1, 1, 1, 1, 1, 13]);
+
+        app.update();
+        for &(id, tick) in &ticks {
+            assert_eq!(app.world().entity(id).get_ref::<Text>().unwrap().last_changed(), tick);
+        }
+        app.world_mut().resource_mut::<LauncherState>().dirty = true;
+        app.update();
+        for (id, tick) in ticks {
+            assert_ne!(app.world().entity(id).get_ref::<Text>().unwrap().last_changed(), tick);
+        }
+    }
+
+    #[test]
+    fn stepper_buttons_keep_their_order_and_forward_value_action() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>().add_systems(Startup, setup_ui);
+        app.update();
+        let world = app.world_mut();
+        let mut values = world.query::<(&SettingValueLabel, &ChildOf)>();
+        assert_eq!(values.iter(world).count(), 13);
+        for (setting, pill) in values.iter(world) {
+            let row = world.get::<ChildOf>(pill.parent()).unwrap().parent();
+            let buttons = world.get::<Children>(row).unwrap();
+            assert_eq!(buttons.len(), 3);
+            assert_eq!(buttons[1], pill.parent());
+            for (&id, (delta, width)) in buttons.into_iter().zip([(-1, 26.0), (1, 116.0), (1, 26.0)]) {
+                let button = world.entity(id);
+                assert_eq!(
+                    button.get::<ButtonAction>(),
+                    Some(&ButtonAction::StepSetting(setting.0, delta))
+                );
+                let node = button.get::<Node>().unwrap();
+                assert_eq!((node.width, node.height), (Val::Px(width), Val::Px(26.0)));
+                let text = button.get::<Children>().unwrap()[0];
+                assert_eq!(world.get::<Pickable>(text), Some(&Pickable::IGNORE));
+            }
+        }
     }
 
     #[test]
