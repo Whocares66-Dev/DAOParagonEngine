@@ -165,8 +165,9 @@ fn watchdog_checks_ground_only_for_active_creatures() {
 }
 
 #[test]
-fn watchdog_requires_corpse_shapes_when_the_room_is_visible() {
+fn watchdog_requires_corpse_shapes_in_visible_rooms_within_draw_distance() {
     use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::world::objects::scene::Scene;
     use paragon_core::{game::combat::HEALTH, math::Vec3 as Position, world::properties::PropertyValue};
     let mut world = World::new();
     let w = RulesWorld::install(&mut world);
@@ -175,18 +176,17 @@ fn watchdog_requires_corpse_shapes_when_the_room_is_visible() {
     let corpse = w.add(ObjectType::Creature, "sentinel", "", area, Position::ZERO);
     w.store_property(corpse, HEALTH, PropertyValue::Current, 0.);
     w.set_money(corpse, 5);
-    for shown in [false, true, false] {
-        RulesWorld::from_ecs_mut(&mut world)
-            .model_state_mut(corpse)
-            .unwrap()
-            .shown_in_room = shown;
+    for (room, nearby) in [(false, true), (true, true), (true, false), (true, true)] {
+        let model = RulesWorld::from_ecs_mut(&mut world).model_state_mut(corpse).unwrap();
+        model.shown_in_room = room;
+        model.scene = if nearby { Scene::default() } else { Scene::gone() };
         let report = world.run_system_once_with(super::watchdog, None).unwrap().unwrap();
         let invalid = report["issues"]
             .as_array()
             .unwrap()
             .iter()
             .any(|i| i["kind"] == "invalid_loot" && i["id"] == corpse);
-        assert_eq!(invalid, shown);
+        assert_eq!(invalid, room && nearby);
     }
 }
 
