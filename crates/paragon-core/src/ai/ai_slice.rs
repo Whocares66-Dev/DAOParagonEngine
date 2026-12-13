@@ -71,8 +71,16 @@ pub const LEVEL_BUDGET_US: [i64; 5] = [128, 192, 480, 1200, 3000];
 /// The number of AI levels: the budget table's entries (0x00B06AFC to 0x00B06B0C), the pass starting at the last.
 const LEVELS: usize = LEVEL_BUDGET_US.len();
 
+/// CCObject's slice clock (+0x2B8), initialized at the first timer read.
+/// Effect aging uses the separate timer in Activity.
+#[derive(bevy_ecs::component::Component)]
+#[component(storage = "SparseSet")]
+pub(crate) struct ObjectSliceTimer {
+    last_update_ms: f64,
+}
+
 /// What the world keeps of the time slice between frames: the AIMaster's level lists in the order the creatures joined
-/// them, the cursors, the pass under way, which creatures it has run, and each creature's `ObjectTimer`.
+/// them, the cursors, the pass under way, and the time granted to each object it has run.
 ///
 /// Not yet run (`due` is `None`: a headless world, a test) every creature updates, with the frame's time.
 #[derive(Clone, Debug, Default, bevy_ecs::resource::Resource)]
@@ -90,9 +98,6 @@ pub struct SliceState {
     /// The world clock in milliseconds as the frames have moved it ([`begin_frame`]'s `frame_ms` summed):
     /// `EC::WorldTimer`'s reading, whole milliseconds of which `ObjectTimer::Update` (0x006FA1D0) takes.
     clock_ms: f64,
-    /// The `ObjectTimer` (`CCObject` +0x2B8) of each creature: the world clock at its last `ObjectTimer::Update`. A
-    /// creature absent here has not had its first update (see [`next_creature`]).
-    last_ms: std::collections::HashMap<u32, f64>,
     /// `ObjectTimer` +8 of the creatures updated this frame: the milliseconds since each one's last update.
     dt_ms: std::collections::HashMap<u32, f32>,
     /// The profile's named parts and the slice's clock.
@@ -121,7 +126,12 @@ impl crate::world::World {
     }
 
     /// [`Self::slice`], to change it.
+    #[cfg(not(test))]
     pub fn slice_mut(&mut self) -> &mut SliceState {
+        self.scheduler_mut()
+    }
+
+    fn scheduler_mut(&mut self) -> &mut SliceState {
         self.ecs_mut().resource_mut::<SliceState>().into_inner()
     }
 }

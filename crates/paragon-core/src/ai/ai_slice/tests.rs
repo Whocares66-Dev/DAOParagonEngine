@@ -396,9 +396,9 @@ fn object_timer_update_0x006fa1d0_drops_whole_days() {
         &mut |_, _| {},
     );
     assert_eq!(w.update_ms(in_pass, 16.0), 250.0);
-    assert_eq!(w.slice_mut().object_timer_update(out_of_turn), 250.0);
+    assert_eq!(w.object_timer_update(out_of_turn), 250.0);
     assert_eq!(
-        w.slice_mut().object_timer_update(out_of_turn),
+        w.object_timer_update(out_of_turn),
         0.0,
         "set again: the next counts from here"
     );
@@ -509,4 +509,82 @@ fn cheap_creatures_do_not_starve_a_costly_one() {
         }
     }
     assert!(gaps.iter().all(|g| *g <= 2), "{gaps:?}");
+}
+
+// The conversation, flow, and command fixtures still call slice_mut().object_timer_update().
+// Route them through the real holder lookup without giving SliceState a second clock.
+pub(crate) struct FixtureSlice<'a>(&'a mut World);
+
+impl World {
+    pub(crate) fn slice_mut(&mut self) -> FixtureSlice<'_> {
+        FixtureSlice(self)
+    }
+}
+
+impl std::ops::Deref for FixtureSlice<'_> {
+    type Target = SliceState;
+    fn deref(&self) -> &SliceState {
+        self.0.slice()
+    }
+}
+
+impl std::ops::DerefMut for FixtureSlice<'_> {
+    fn deref_mut(&mut self) -> &mut SliceState {
+        self.0.scheduler_mut()
+    }
+}
+
+impl FixtureSlice<'_> {
+    pub(crate) fn object_timer_update(&mut self, id: u32) -> f32 {
+        self.0.object_timer_update(id)
+    }
+}
+
+#[test]
+fn placeable_timer_follows_rekey_but_never_a_reused_id() {
+    let mut w = World::default();
+    let id = w.add(ObjectType::Placeable, "", "", w.module(), Vec3::ZERO);
+    assert!(w.part::<ObjectSliceTimer>(id).is_none());
+    assert_eq!(w.object_timer_update(id), 0.0);
+    let new = id + 100;
+    w.rekey(id, new);
+    assert!(begin_frame(&mut w, 12.75, false));
+    assert_eq!(w.object_timer_update(new), 12.0);
+    assert!(begin_frame(&mut w, 3.5, false));
+    w.destroy(new).unwrap();
+    assert_eq!(
+        w.add_as(Some(new), ObjectType::Placeable, "", "", w.module(), Vec3::ZERO),
+        new
+    );
+    assert_eq!(w.object_timer_update(new), 0.0, "recreated before the next frame");
+}
+
+#[test]
+fn initialized_timers_and_clock_transfer_but_the_query_stays_local() {
+    fn incoming(ms: f32) -> World {
+        let mut w = World::default();
+        let id = w.hero();
+        assert!(begin_frame(&mut w, ms, false));
+        assert_eq!(w.object_timer_update(id), 0.0);
+        assert!(begin_frame(&mut w, 7.5, false));
+        w
+    }
+    let mut ecs = bevy_ecs::world::World::new();
+    World::install(&mut ecs);
+    let w = incoming(10.75).move_into(&mut ecs);
+    let id = w.hero();
+    assert_eq!(w.object_timer_update(id), 8.0);
+    assert!(begin_frame(w, 50.0, false));
+    w.unload_module(incoming(1.0));
+    assert!(begin_frame(w, 1.0, false));
+    assert_eq!(w.object_timer_update(id), 8.0);
+    let entity = w.entity_of(id).unwrap();
+    w.ecs_mut()
+        .entity_mut(entity)
+        .insert(bevy_ecs::entity_disabling::Disabled);
+    w.activity_mut(id).unwrap().active = false;
+    assert!(begin_frame(w, 42.0, false));
+    w.activity_mut(id).unwrap().active = true;
+    assert!(begin_frame(w, 3.0, false));
+    assert_eq!(w.object_timer_update(id), 3.0);
 }

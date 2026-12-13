@@ -26,6 +26,7 @@ use bevy_ecs::entity::Entity;
 optional_parts! {
     RuntimeParts {
         pending_death: crate::world::state::death_effect::PendingDeath,
+        slice_timer: crate::ai::ai_slice::ObjectSliceTimer,
     }
 }
 

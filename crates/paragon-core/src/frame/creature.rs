@@ -96,7 +96,7 @@ pub fn update_out_of_turn(world: &mut World, id: u32) {
     if dialogue && world.is_participant(id) {
         return;
     }
-    let ms = world.slice_mut().object_timer_update(id);
+    let ms = world.object_timer_update(id);
     world.owed_updates_mut().0.push(Owed {
         id,
         ms,

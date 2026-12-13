@@ -1,8 +1,20 @@
 //! The world's frame pass, from opening the level lists through each creature's turn.
 
-use super::{LEVELS, Walk};
+use super::{LEVELS, ObjectSliceTimer, Walk};
 use crate::world::World;
 use crate::world::state::{activity::Activity, object::Object};
+use bevy_ecs::entity_disabling::Disabled;
+use bevy_ecs::prelude::{Allow, FromWorld, QueryState, Resource};
+
+/// A query cache belongs to this Bevy world even when a new module replaces SliceState.
+#[derive(Resource)]
+struct SliceTimers(Option<QueryState<(&'static Activity, &'static mut ObjectSliceTimer), Allow<Disabled>>>);
+
+impl FromWorld for SliceTimers {
+    fn from_world(ecs: &mut bevy_ecs::world::World) -> Self {
+        Self(Some(ecs.query_filtered()))
+    }
+}
 
 /// The head of one frame of `World_Update` (0x0064B010): the pass opened over the level lists as they stand, which only
 /// `AIMaster::SetAILevel` (0x0064B400) and `ClearAILevel` (0x0064B240) change ([`SliceState::move_level`](super::SliceState::move_level)): a
@@ -21,7 +33,7 @@ use crate::world::state::{activity::Activity, object::Object};
 /// inactive time is never handed out (at the frame's grain: the reactivation's frame is given whole).
 pub fn begin_frame(world: &mut World, frame_ms: f32, loading: bool) -> bool {
     let runs = world.world_runs();
-    let state = world.slice_mut();
+    let state = world.scheduler_mut();
     state.dt_ms.clear();
     state.order.clear();
     state.walk = None;
@@ -33,22 +45,17 @@ pub fn begin_frame(world: &mut World, frame_ms: f32, loading: bool) -> bool {
     }
     state.clock_ms += f64::from(frame_ms);
     let now = state.clock_ms;
-    let mut last_ms = std::mem::take(&mut state.last_ms);
-    last_ms.retain(|&id, last| {
-        let Some(entity) = world.entity_of(id) else {
-            return false;
-        };
-        let ecs = world.ecs();
-        if ecs.get::<Object>(entity).is_none() {
-            return false;
+    let ecs = world.ecs_mut();
+    // Lend the query for this callback-free loop. Removing the resource itself would
+    // enqueue a Bevy component removal every frame, even with no timers to rebase.
+    let mut timers = ecs.get_resource_or_init::<SliceTimers>().0.take().unwrap();
+    for (activity, mut timer) in timers.iter_mut(ecs) {
+        if !activity.active {
+            timer.last_update_ms = now;
         }
-        if !ecs.get::<Activity>(entity).is_some_and(|o| o.active) {
-            *last = now;
-        }
-        true
-    });
-    let state = world.slice_mut();
-    state.last_ms = last_ms;
+    }
+    ecs.resource_mut::<SliceTimers>().0 = Some(timers);
+    let state = world.scheduler_mut();
     state.start_report();
     state.walk = Some(Walk::new(loading));
     true
@@ -62,7 +69,7 @@ pub fn begin_frame(world: &mut World, frame_ms: f32, loading: bool) -> bool {
 /// creature's first update finds the timer unset and only sets it: it is given 0 ms (0x006FA1D0's first branch writes
 /// +0 and +4, not +8).
 pub fn next_creature(world: &mut World) -> Option<u32> {
-    let state = world.slice_mut();
+    let state = world.scheduler_mut();
     let mut walk = state.walk.take();
     let mut slice = std::mem::take(&mut state.slice);
     state.charge_running();
@@ -89,12 +96,12 @@ pub fn next_creature(world: &mut World) -> Option<u32> {
                 && ecs.get::<Activity>(e).is_some_and(|a| a.active)
             {
                 let frozen = ecs.get::<crate::conversation::dialog_participant::Frozen>(e).is_some();
-                taken = Some((id, walk.level, frozen));
+                taken = Some((id, e, walk.level, frozen));
                 break;
             }
         }
     }
-    let state = world.slice_mut();
+    let state = world.scheduler_mut();
     state.slice = slice;
     if let Some(r) = state.report.as_mut() {
         for (level, budget) in budgets.into_iter().enumerate() {
@@ -103,15 +110,17 @@ pub fn next_creature(world: &mut World) -> Option<u32> {
             }
         }
     }
-    let Some((id, level, frozen)) = taken else {
+    let Some((id, entity, level, frozen)) = taken else {
         state.finish_report();
         return None;
     };
     state.walk = walk;
     state.due.get_or_insert_with(Default::default).insert(id);
     state.order.push(id);
-    if !frozen {
-        let dt = state.object_timer_update(id);
+    let now = state.clock_ms;
+    let dt = (!frozen).then(|| world.update_slice_timer(entity, now));
+    let state = world.scheduler_mut();
+    if let Some(dt) = dt {
         state.dt_ms.insert(id, dt);
     }
     if state.report.is_some() {
