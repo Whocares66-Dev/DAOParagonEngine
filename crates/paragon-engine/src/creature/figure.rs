@@ -353,6 +353,9 @@ mod tests {
         // A cutscene actor's pending VFX/light spawn (render/vfx/start/scene.rs): consumed by `start_effects` once
         // its optional crust target figure is drawn, and despawned with the cutscene actor on release.
         ("CutsceneEffect", Home::Own),
+        // An owner entity's winning remote-material effect state (render/vfx/remote.rs): cleared when the winning
+        // VisualEffect disappears or another eligible effect takes over.
+        ("RemoteOn", Home::Own),
     ];
 
     /// The words of a struct's fields, comments left out.

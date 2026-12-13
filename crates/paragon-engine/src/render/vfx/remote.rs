@@ -10,8 +10,13 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 
 /// An owner whose character materials carry an effect's remote material (`remote_materials`).
-#[derive(Component)]
-pub(crate) struct RemoteOn;
+#[derive(Component, PartialEq)]
+#[component(storage = "SparseSet")]
+pub(crate) struct RemoteOn {
+    effect: Entity,
+    params: [Vec4; 2],
+    decal: Handle<Image>,
+}
 
 /// One remote material on a figure, whichever the crust attaches and the top effect's choice laid last (0x0079F7A0),
 /// kept through its effect's cessation until something else is laid or the effect is gone. A crust effect's remote
@@ -30,7 +35,7 @@ pub(crate) fn remote_materials(
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<crate::render::material::character::DaoCharacter>>,
     paths: Query<&crate::render::render_path::PathMaterials>,
-    marked: Query<Entity, With<RemoteOn>>,
+    mut marked: Query<(Entity, &mut RemoteOn)>,
     mut materials: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
     mut character_lights: Option<ResMut<crate::render::material::character::CharacterLights>>,
     install: Res<crate::world::level::Install>,
@@ -39,33 +44,26 @@ pub(crate) fn remote_materials(
     mut picture_stats: ResMut<crate::world::level::pictures::PictureStats>,
 ) {
     let RemoteState {
-        laid,
-        wanted,
+        winners,
         decals,
         descendants,
     } = &mut *state;
     // Whether any material of the owner takes a remote material's decal (`mml_tRMPDecal`, 0x004FF330): every character
     // material does, as `set` below lays it on each.
-    let mut lay = |laid: &mut HashMap<Entity, Entity>, owner: Entity, effect: Entity| {
+    let mut lay = |owner: Entity, effect: Entity| {
         let takes_decal = owner_nodes(&children, descendants, owner).any(|e| {
             handles.contains(e)
                 || paths
                     .get(e)
                     .is_ok_and(|p| matches!(p.vanilla, crate::render::render_path::Vanilla::Character(_)))
         });
-        let mut slot = laid.get(&owner).copied();
+        let mut slot = winners.get(&owner).copied();
         if paragon_core::rendering::remote_material::apply_remote_material(&mut slot, Some(effect), takes_decal) {
-            laid.insert(owner, effect);
+            winners.insert(owner, effect);
         }
     };
-    // An effect gone takes its material off, if it is the one laid (0x00546490); nothing is chosen then.
-    // Here an owner's slot holds the effect whose material is laid, and the materials are put back below.
-    laid.retain(|_, effect| {
-        let gone = (!effects.contains(*effect)).then_some(*effect);
-        let mut slot = Some(*effect);
-        paragon_core::rendering::remote_material::remove_remote_material(&mut slot, gone.as_ref());
-        slot.is_some()
-    });
+    // Only successful applications compete. The last one in DAO order wins, even for
+    // a new owner whose component won't be visible until commands are flushed.
     for &RemoteUpdate {
         entity,
         attached,
@@ -93,7 +91,7 @@ pub(crate) fn remote_materials(
                     dependents.as_slice(),
                 )
             {
-                lay(laid, owner, effect);
+                lay(owner, effect);
             }
         }
         // On removal (0x007A0150, flag clear) the selection starts from a baseline of zero.
@@ -102,21 +100,14 @@ pub(crate) fn remote_materials(
         }
         for chosen in [attached, removed].into_iter().flatten() {
             if let Some(effect) = apply_remote_material(&effects, chosen) {
-                lay(laid, owner, effect);
+                lay(owner, effect);
             }
         }
     }
-    let remote_of = |effect| {
-        effects
-            .get(effect)
-            .ok()
-            .and_then(|(_, e)| Some((e.remote?, e.asset.as_ref())))
-    };
-    wanted.retain(|owner, _| laid.get(owner).is_some_and(|&effect| remote_of(effect).is_some()));
-    for (&owner, &effect) in &*laid {
-        let Some((remote, asset)) = remote_of(effect) else {
-            continue;
-        };
+    let mut resolve = |effect| {
+        let (_, visual) = effects.get(effect).ok()?;
+        let remote = visual.remote?;
+        let asset = visual.asset.as_ref();
         let file = asset.remote_decal_file();
         let decal = if let Some(cached) = decals.get(file) {
             cached.clone()
@@ -139,12 +130,12 @@ pub(crate) fn remote_materials(
         };
         // The effect's own colour (RM.owner + 0x2D4, VfxObject::SetTint 0x007E9C70), or white where none is set.
         let rmp = crate::render::material::character::provide_remote_material_params(Some(&remote), asset.tint);
-        let current = wanted.entry(owner).or_insert_with(|| (rmp, decal.clone()));
-        current.0 = rmp;
-        if current.1 != decal {
-            current.1 = decal;
-        }
-    }
+        Some(RemoteOn {
+            effect,
+            params: rmp,
+            decal,
+        })
+    };
     let mut set = |owner: Entity, rmp: [Vec4; 2], decal: &Handle<Image>| {
         for e in owner_nodes(&children, descendants, owner) {
             let bound = handles.get(e).ok().map(|h| &h.0);
@@ -183,27 +174,33 @@ pub(crate) fn remote_materials(
             }
         }
     };
-    for (&owner, (rmp, decal)) in &*wanted {
-        set(owner, *rmp, decal);
-        if !marked.contains(owner) {
-            commands.entity(owner).try_insert(RemoteOn);
+    // Revisit descendants even with unchanged parameters. Figures and private material
+    // copies may have changed since the previous frame.
+    for (owner, mut current) in &mut marked {
+        let effect = winners.remove(&owner).unwrap_or(current.effect);
+        if let Some(applied) = resolve(effect) {
+            current.set_if_neq(applied);
+            set(owner, current.params, &current.decal);
+        } else {
+            // Only the loss of the selected effect clears the owner's materials. A surviving
+            // selection from a removal above takes its place without an intermediate reset.
+            let cleared = crate::render::material::character::provide_remote_material_params(None, None);
+            set(owner, cleared, &defaults.white);
+            commands.entity(owner).try_remove::<RemoteOn>();
         }
     }
-    let mut none = None;
-    for owner in &marked {
-        if !wanted.contains_key(&owner) {
-            let cleared = none
-                .get_or_insert_with(|| crate::render::material::character::provide_remote_material_params(None, None));
-            set(owner, *cleared, &defaults.white);
-            commands.entity(owner).try_remove::<RemoteOn>();
+    for (owner, effect) in winners.drain() {
+        if let Some(applied) = resolve(effect) {
+            set(owner, applied.params, &applied.decal);
+            commands.entity(owner).try_insert(applied);
         }
     }
 }
 
 #[derive(Default)]
 pub(crate) struct RemoteState {
-    laid: HashMap<Entity, Entity>,
-    wanted: HashMap<Entity, ([Vec4; 2], Handle<Image>)>,
+    /// Scratch for this frame's attachment/removal arbitration only.
+    winners: bevy::ecs::entity::EntityHashMap<Entity>,
     decals: HashMap<String, Handle<Image>>,
     descendants: VecDeque<Entity>,
 }
@@ -369,23 +366,14 @@ mod tests {
         assert!(!crust_attached(&asset(false, None)));
     }
 
-    /// `ProvideRemoteMaterialParams` (0x004F8F50): a tinted crust effect (such as Threaten 90281, `fxa_glow_blue_c`
-    /// with `Tint = 0xFFFF0000`) multiplies `asset.tint` into `mml_vRMPSettings[0]` and writes it to both the active
-    /// private clone and the underlying original character handle when glow/fade overrides are active.
-    #[test]
-    fn tinted_crust_effect_applies_effect_tint_and_reaches_original_behind_glow() {
-        use crate::render::glow::{PartTintUpdate, apply_part_tint};
+    fn remote_world() -> World {
         use crate::render::material::{
             DefaultTextures,
-            character::{DaoCharacter, DaoCharacterParams},
+            character::DaoCharacter,
             static_mesh::{DaoStatic, StaticInstances},
         };
-        use crate::render::render_path::{PathMaterials, Vanilla};
-        use crate::render::state::Draw;
         use crate::world::level::{Install, pictures::PictureStats};
-        use bevy::ecs::system::RunSystemOnce;
         use std::sync::Arc;
-
         let mut world = World::new();
         world.init_resource::<Assets<DaoStatic>>();
         world.init_resource::<Assets<DaoCharacter>>();
@@ -409,6 +397,108 @@ mod tests {
             gore: white,
         });
 
+        world.init_resource::<paragon_core::world::state::object_table::Objects>();
+        world
+    }
+
+    fn crust(owner: Entity, id: i32, alpha: f32) -> VisualEffect {
+        let mut asset = asset(true, Some(1));
+        asset.effect.remote_material = Some(paragon_assets::RemoteMaterial {
+            tint: [1.0; 4],
+            falloff: 0.6,
+            invert: false,
+            alpha,
+        });
+        let life = crate::render::vfx::playing::life_of(&asset, false);
+        let mut effect = VisualEffect::new(asset.into(), life, owner, owner);
+        effect.key = Some((7, id));
+        effect
+    }
+
+    type CharacterMesh = MeshMaterial3d<crate::render::material::character::DaoCharacter>;
+
+    #[test]
+    fn equal_priority_attachments_use_effect_id_then_query_order_and_animate() {
+        let mut world = remote_world();
+        let owner = world.spawn(CharacterMesh::default()).id();
+        world.spawn(crust(owner, 4, 0.25));
+        let last_tie = world.spawn(crust(owner, 4, 0.5)).id();
+        world.spawn(crust(owner, 2, 0.75));
+        let sys = world.register_system(remote_choices.pipe(remote_materials));
+        world.run_system(sys).unwrap();
+        let applied = world.get::<RemoteOn>(owner).unwrap();
+        assert_eq!(applied.effect, last_tie);
+        assert_eq!(applied.params[1].x, 0.5);
+        world
+            .get_mut::<VisualEffect>(last_tie)
+            .unwrap()
+            .remote
+            .as_mut()
+            .unwrap()
+            .alpha = 0.125;
+        world.run_system(sys).unwrap();
+        assert_eq!(world.get::<RemoteOn>(owner).unwrap().params[1].x, 0.125);
+
+        // An attach that finds no character mesh leaves the active material in place.
+        world.entity_mut(owner).remove::<CharacterMesh>();
+        world.spawn(crust(owner, 5, 1.0));
+        world.run_system(sys).unwrap();
+        assert_eq!(world.get::<RemoteOn>(owner).unwrap().effect, last_tie);
+        world.despawn(owner);
+        let replacement = world.spawn(CharacterMesh::default()).id();
+        world.run_system(sys).unwrap();
+        assert!(world.get::<RemoteOn>(replacement).is_none());
+    }
+
+    #[test]
+    fn same_frame_attachment_and_removal_restore_the_surviving_choice() {
+        let mut world = remote_world();
+        let owner = world.spawn(CharacterMesh::default()).id();
+        let survivor = world.spawn(crust(owner, 1, 0.25)).id();
+        let mut leaving = crust(owner, 2, 0.5);
+        leaving.removed = true;
+        let leaving = world.spawn(leaving).id();
+        let sys = world.register_system(remote_materials);
+        let updates = vec![
+            RemoteUpdate {
+                entity: survivor,
+                sort: (1, 0),
+                attached: None,
+                removed: None,
+            },
+            RemoteUpdate {
+                entity: leaving,
+                sort: (2, 1),
+                attached: None,
+                removed: Some((7, 1)),
+            },
+        ];
+        world.run_system_with(sys, RemoteChoices { updates }).unwrap();
+        assert_eq!(world.get::<RemoteOn>(owner).unwrap().effect, survivor);
+        world.despawn(leaving);
+        world.run_system_with(sys, RemoteChoices { updates: vec![] }).unwrap();
+        assert_eq!(world.get::<RemoteOn>(owner).unwrap().effect, survivor);
+        world.despawn(survivor);
+        world.run_system_with(sys, RemoteChoices { updates: vec![] }).unwrap();
+        assert!(world.get::<RemoteOn>(owner).is_none());
+    }
+
+    /// `ProvideRemoteMaterialParams` (0x004F8F50): a tinted crust effect (such as Threaten 90281, `fxa_glow_blue_c`
+    /// with `Tint = 0xFFFF0000`) multiplies `asset.tint` into `mml_vRMPSettings[0]` and writes it to both the active
+    /// private clone and the underlying original character handle when glow/fade overrides are active.
+    #[test]
+    fn tinted_crust_effect_applies_effect_tint_and_reaches_original_behind_glow() {
+        use crate::render::glow::{PartTintUpdate, apply_part_tint};
+        use crate::render::material::{
+            character::{DaoCharacter, DaoCharacterParams},
+            static_mesh::{DaoStatic, StaticInstances},
+        };
+        use crate::render::render_path::{PathMaterials, Vanilla};
+        use crate::render::state::Draw;
+        use bevy::ecs::system::RunSystemOnce;
+        use std::sync::Arc;
+
+        let mut world = remote_world();
         let original = world.resource_mut::<Assets<DaoCharacter>>().add(DaoCharacter {
             origin: None,
             params: DaoCharacterParams::default(),
