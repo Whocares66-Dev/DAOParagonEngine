@@ -143,6 +143,30 @@ fn a_walking_approach_has_no_end_but_its_arrival() {
     assert!((2000.0..2100.0).contains(&ms), "out of combat after 2 s, at {ms} ms");
 }
 
+/// Sophia walks about 1.54 m/s to the first circle at Soldier's Peak. At 120 Hz
+/// every frame moves her less than 2 cm, but she crosses the room in four seconds.
+#[test]
+fn a_high_refresh_walk_reaches_the_circle_but_jitter_still_stalls() {
+    for hz in [60, 90, 120, 144, 240] {
+        let ms = 1000.0 / hz as f32;
+        let mut walk = Stall::default();
+        let mut blocked = Stall::default();
+        let mut failed = None;
+        for i in 0..=4 * hz {
+            let here = Vec2::new(-2.6, 21.0 + 1.54 * i as f32 / hz as f32);
+            assert!(!walk.stood(here, ms, false, 4), "stopped at {here:?} at {hz} Hz");
+            let jitter = Vec2::new(0.0, (i % 2) as f32 * 0.015);
+            if failed.is_none() && blocked.stood(jitter, ms, false, 4) {
+                failed = Some(i);
+            }
+        }
+        assert!(
+            matches!(failed, Some(i) if (2 * hz..=2 * hz + 1).contains(&i)),
+            "{hz} Hz: {failed:?}"
+        );
+    }
+}
+
 /// `GetTransitionClipId` 0x00A69BA0: `EnterStop` (argument 1) gets the id anim event 0x19 named (+0x60);
 /// `StopClipTravelLeft` and `StopTriggerGuard` (argument 0) get, in mode 8, the stop clip playing (+0x5C), whose
 /// travel they measure from time 0 (0x00A69BB9, 0x00A69BC0); the pause is none (0x00A69BC8); the global or the

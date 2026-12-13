@@ -35,23 +35,27 @@ pub fn on_place(here: Vec2, place: Vec2) -> bool {
 const STALL_MS: f32 = 1000.0;
 /// An update at least this long does not add to the count (300 ms).
 const STALL_UPDATE_MS: f32 = 300.0;
-/// An update whose own step is this far squared (0.0004, 2 cm) or more starts the count again (`0x007A9130`).
+/// A step this far squared (0.0004, 2 cm) or more starts the count again (`0x007A9130`).
 const STALL_STEP_SQUARED: f32 = 0.0004;
 
+/// At high refresh rates a normal walk can cover less than 2 cm per frame.
+/// Sample displacement over at least one nominal 60 Hz update (whole milliseconds).
+const STALL_SAMPLE_MS: f32 = 16.0;
+
 /// The approach's standing counter (the sub-action's integer 1 and flag 8; `0x007A9130`, DAOLib dev/TURN_BASED.md).
-/// Each update compares the place the controller gave it with the place the update before gave (vector 2, set after
-/// every walk part, 0x007A9530): a step of 2 cm or more (`DistanceSquaredXY` 0.0004) arms the count (flag 8) and zeroes
+/// Compare the controller's position with the previous sample (vector 2, 0x007A9530).
+/// A step of 2 cm or more (`DistanceSquaredXY` 0.0004) arms the count (flag 8) and zeroes
 /// it; a shorter one, with the count armed and the creature's AI level (`[+0x2B0]`) above 1, adds the creature's own
 /// milliseconds if the update was under 300 ms, and past 1,000 ms times 1 (the combat data's first dword,
 /// `[creature+0xC60]`, and the byte +0xCFC, `CCCreature::UpdateByte0xCFC` 0x006A42E0, both non-zero: `quick`, the
-/// host's `fighting`) or times 2 (0x007A9812-0x007A9830) it fails the command with -4. There is no memory of where the
-/// walker last moved: each update's own step is the test, so a walker pinned in place with a jitter under 2 cm a step
-/// stands, and one that creeps over 2 cm a step does not. A search made with the goal chosen (flag 3), not a re-path
+/// host's `fighting`) or times 2 (0x007A9812-0x007A9830) it fails the command with -4. Across short frames we
+/// measure net displacement so oscillation in place still counts as standing. A search with the goal chosen (flag 3), not a re-path
 /// (state 2), zeroes the count and arms it (`restart`, 0x007A9250); a search by the path's end alone (flag 4, or no
 /// path yet) does neither.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stall {
     ms: f32,
+    sample_ms: f32,
     armed: bool,
     previous: Option<Vec2>,
 }
@@ -66,6 +70,7 @@ impl Stall {
     /// (`int 1 = 0` and `flag 8 = 1`, 0x007A9250).
     pub fn restart(&mut self) {
         self.ms = 0.0;
+        self.sample_ms = 0.0;
         self.armed = true;
     }
 
@@ -73,17 +78,21 @@ impl Stall {
     /// compare with (`SetVector(2, position)` at 0x007A9460) and returns before the walk part, counting nothing.
     pub fn placed(&mut self, here: Vec2) {
         self.previous = Some(here);
+        self.sample_ms = 0.0;
     }
 
     /// One walk part of `ms` milliseconds with the controller's place `here`: whether it has stood too long.
     pub fn stood(&mut self, here: Vec2, ms: f32, quick: bool, ai_level: i32) -> bool {
         // No place to compare with (the first update): a step, as vector 2 holds nothing near.
         let step = self.previous.map_or(f32::INFINITY, |p| here.distance_squared(p));
-        self.previous = Some(here);
         if step >= STALL_STEP_SQUARED {
-            self.armed = true;
-            self.ms = 0.0;
+            self.previous = Some(here);
+            self.restart();
             return false;
+        }
+        self.sample_ms += ms;
+        if self.sample_ms >= STALL_SAMPLE_MS {
+            self.placed(here);
         }
         // The counter is skipped at AI levels 0 and 1 (0x007A97DA, DAOLib dev/PARTY.md:525): such an approach
         // never fails for standing.
