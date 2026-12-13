@@ -364,6 +364,23 @@ impl<'a> ThemePlayer<'a> {
     }
 }
 
+/// A scripted cue can be filed under a neighbouring area's theme. For example,
+/// Prelude_witch asks for flemmeth_conv, which music.fev puts in Prelude_kwilds.
+/// Only accept an unambiguous track in this project, never a mode or a stinger.
+fn shared_cue<'a>(name: &str, paths: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    use paragon_core::audio::music_theme::DEATH;
+    if name.is_empty() || [MAIN, COMBAT, DEATH].iter().any(|mode| mode.eq_ignore_ascii_case(name)) {
+        return None;
+    }
+    let mut matches = paths.filter(|path| {
+        path.split_once('/')
+            .and_then(|(_, rest)| rest.split_once('/'))
+            .is_some_and(|(_, track)| !track.contains('/') && track.eq_ignore_ascii_case(name))
+    });
+    let path = matches.next()?;
+    matches.next().is_none().then_some(path)
+}
+
 impl MusicHost for ThemePlayer<'_> {
     fn load_group(&mut self, project: &str, group: &str) -> bool {
         let found = self.has_events_under(project, &format!("{project}/{group}/"));
@@ -391,7 +408,12 @@ impl MusicHost for ThemePlayer<'_> {
             return Some(id);
         }
         let path = format!("{}/{}/{name}", self.events.project, self.events.group);
-        let Some(event) = self.mixer.bank.event(&path) else {
+        let bank = &self.mixer.bank;
+        let Some(event) = bank.event(&path).or_else(|| {
+            let project = bank.project(&self.events.project)?;
+            let cue = shared_cue(name, project.events.iter().map(|e| e.path.as_str()))?;
+            bank.event(cue)
+        }) else {
             info!("music: the theme has no event {path}");
             return None;
         };
@@ -526,6 +548,24 @@ impl MusicHost for ThemePlayer<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_scripted_music_can_use_a_unique_track_in_the_same_project() {
+        let cue = "music/Prelude_kwilds/flemmeth_conv";
+        let paths = [
+            cue,
+            "music/Prelude_kwilds/combat",
+            "music/Prelude_witch/stingers/to_main",
+        ];
+        assert_eq!(shared_cue("Flemmeth_Conv", paths.into_iter()), Some(cue));
+        assert_eq!(shared_cue("combat", paths.into_iter()), None);
+        assert_eq!(shared_cue("to_main", paths.into_iter()), None);
+        assert_eq!(shared_cue("unknown", paths.into_iter()), None);
+        assert_eq!(
+            shared_cue("flemmeth_conv", [cue, "music/other/flemmeth_conv"].into_iter()),
+            None
+        );
+    }
 
     /// The music regions of an area made from a whole save holding one music region (class 5) with the given music
     /// fields, as the area shown gives them to the music: the save's load (`overlay_area`) and then `area_theme`.
