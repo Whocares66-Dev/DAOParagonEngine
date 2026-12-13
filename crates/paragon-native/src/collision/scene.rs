@@ -122,32 +122,25 @@ impl Collision {
         if trees.is_empty() {
             return 0;
         }
-        if trees.len() <= STACK_TREES {
-            let mut instances = [MaybeUninit::<sys::DlTreeInstance>::uninit(); STACK_TREES];
-            for (slot, t) in instances.iter_mut().zip(trees) {
-                slot.write(sys::DlTreeInstance {
-                    objects: t.objects.as_ptr().cast(),
-                    count: t.objects.len(),
-                    at: t.at,
-                    yaw: t.yaw,
-                    scale: t.scale,
-                });
-            }
-            // SAFETY: the first `trees.len()` elements were initialized above and `trees` outlives the call.
-            let n = unsafe { sys::dl_collision_add_trees(self.0, instances.as_ptr().cast(), trees.len()) };
-            return usize::try_from(n).unwrap_or(0);
-        }
-        let instances: Vec<sys::DlTreeInstance> = trees
-            .iter()
-            .map(|t| sys::DlTreeInstance {
+        let mut stack = [MaybeUninit::<sys::DlTreeInstance>::uninit(); STACK_TREES];
+        let mut heap;
+        let instances = if trees.len() <= STACK_TREES {
+            &mut stack[..trees.len()]
+        } else {
+            heap = Box::<[sys::DlTreeInstance]>::new_uninit_slice(trees.len());
+            &mut heap[..]
+        };
+        for (slot, t) in instances.iter_mut().zip(trees) {
+            slot.write(sys::DlTreeInstance {
                 objects: t.objects.as_ptr().cast(),
                 count: t.objects.len(),
                 at: t.at,
                 yaw: t.yaw,
                 scale: t.scale,
-            })
-            .collect();
-        let n = unsafe { sys::dl_collision_add_trees(self.0, instances.as_ptr(), instances.len()) };
+            });
+        }
+        // SAFETY: every descriptor is initialized and both the slice and its borrowed tree objects live through the call.
+        let n = unsafe { sys::dl_collision_add_trees(self.0, instances.as_ptr().cast(), instances.len()) };
         usize::try_from(n).unwrap_or(0)
     }
 
@@ -225,55 +218,36 @@ impl Collision {
                 }
             }
         }
-        let mut node_cursor = 0usize;
-        let n = if shapes.len() <= STACK_SHAPES {
-            let mut parsed = [MaybeUninit::<sys::DlParsedPropShape>::uninit(); STACK_SHAPES];
-            for (slot, shape) in parsed.iter_mut().zip(shapes) {
-                slot.write(build_parsed_prop_shape(
-                    shape,
-                    has_hierarchy,
-                    &node_names,
-                    &mut node_cursor,
-                ));
-            }
-            debug_assert_eq!(node_cursor, node_names.len());
-            // SAFETY: the first `shapes.len()` slots are initialized, and `shapes`, `node_names`, `at`, and `turn`
-            // live for this call; the native layer copies what it keeps.
-            unsafe {
-                sys::dl_collision_add_prop_parsed(
-                    self.0,
-                    parsed.as_ptr().cast(),
-                    shapes.len(),
-                    at.as_ptr(),
-                    turn.as_ptr(),
-                    sound_material,
-                    cache_key,
-                )
-            }
+        let mut stack = [MaybeUninit::<sys::DlParsedPropShape>::uninit(); STACK_SHAPES];
+        let mut heap;
+        let parsed = if shapes.len() <= STACK_SHAPES {
+            &mut stack[..shapes.len()]
         } else {
-            let mut parsed = Vec::with_capacity(shapes.len());
-            for shape in shapes {
-                parsed.push(build_parsed_prop_shape(
-                    shape,
-                    has_hierarchy,
-                    &node_names,
-                    &mut node_cursor,
-                ));
-            }
-            debug_assert_eq!(node_cursor, node_names.len());
-            // SAFETY: `parsed`, `shapes`, `node_names`, `at`, and `turn` live for this call; the native layer copies
-            // what it keeps.
-            unsafe {
-                sys::dl_collision_add_prop_parsed(
-                    self.0,
-                    parsed.as_ptr(),
-                    parsed.len(),
-                    at.as_ptr(),
-                    turn.as_ptr(),
-                    sound_material,
-                    cache_key,
-                )
-            }
+            heap = Box::<[sys::DlParsedPropShape]>::new_uninit_slice(shapes.len());
+            &mut heap[..]
+        };
+        let mut node_cursor = 0;
+        for (slot, shape) in parsed.iter_mut().zip(shapes) {
+            slot.write(build_parsed_prop_shape(
+                shape,
+                has_hierarchy,
+                &node_names,
+                &mut node_cursor,
+            ));
+        }
+        debug_assert_eq!(node_cursor, node_names.len());
+        // SAFETY: all descriptors are initialized. Their meshes and packed names, along with the pose,
+        // stay alive and unchanged through the call. The native layer copies what it keeps.
+        let n = unsafe {
+            sys::dl_collision_add_prop_parsed(
+                self.0,
+                parsed.as_ptr().cast(),
+                parsed.len(),
+                at.as_ptr(),
+                turn.as_ptr(),
+                sound_material,
+                cache_key,
+            )
         };
         u32::try_from(n).ok()
     }

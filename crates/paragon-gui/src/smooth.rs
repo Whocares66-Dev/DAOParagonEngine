@@ -5,23 +5,13 @@
 //! Upgrading only `DefineShape` tags that contain unsmoothed bitmap fills leaves all bytecode, fonts, sprites, and
 //! other tags untouched byte-for-byte while giving scaled raster UI art smooth bilinear filtering.
 
-use flate2::read::ZlibDecoder;
-use flate2::write::ZlibEncoder;
+use crate::gfx;
 use ruffle_core::swf::{
     self, BitmapFormat, Compression, DefineBitsLossless, FillStyle, Fixed8, Fixed16, Header, Matrix, PlaceObject,
     PlaceObjectAction, Point, PointDelta, Rectangle, Shape, ShapeFlag, ShapeRecord, ShapeStyles, StyleChangeData, Tag,
     Twips,
 };
 use std::borrow::Cow;
-use std::io::{Read, Write};
-
-fn u16_at(b: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
-}
-
-fn u32_at(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
-}
 
 fn smooth_fill_styles(styles: &mut [FillStyle]) -> bool {
     let mut changed = false;
@@ -68,28 +58,13 @@ fn serialize_define_shape_tag(version: u8, shape: Shape) -> Option<Vec<u8>> {
 /// Returns a copy of `swf` (uncompressed `FWS`) with every unsmoothed bitmap fill inside `DefineShape` 1–4 upgraded to
 /// bilinear smoothing. Non-shape tags and shapes without unsmoothed bitmap fills are preserved verbatim.
 pub fn smooth_bitmap_fills(swf: &[u8]) -> Vec<u8> {
-    let Some(sig) = swf.get(..3) else {
+    let Some((header, payload)) = swf.split_at_checked(8) else {
         return swf.to_vec();
     };
-    let Some(&version) = swf.get(3) else {
+    let sig = &header[..3];
+    let version = header[3];
+    let Ok(body) = gfx::movie_body(sig, payload) else {
         return swf.to_vec();
-    };
-    let body = match sig {
-        b"CWS" | b"CFX" => {
-            let mut inflated = Vec::new();
-            let Some(rest) = swf.get(8..) else {
-                return swf.to_vec();
-            };
-            if ZlibDecoder::new(rest).read_to_end(&mut inflated).is_err() {
-                return swf.to_vec();
-            }
-            inflated
-        }
-        b"FWS" | b"GFX" => match swf.get(8..) {
-            Some(rest) => rest.to_vec(),
-            None => return swf.to_vec(),
-        },
-        _ => return swf.to_vec(),
     };
     let Some(&first) = body.first() else {
         return swf.to_vec();
@@ -107,26 +82,10 @@ pub fn smooth_bitmap_fills(swf: &[u8]) -> Vec<u8> {
     let mut at = header_end;
     let mut any_changed = false;
     while at + 2 <= body.len() {
-        let Some(head) = u16_at(&body, at) else {
+        let Some(tag) = gfx::read_tag(&body[at..]) else {
             return swf.to_vec();
         };
-        let (code, short) = (head >> 6, usize::from(head & 63));
-        let (len, hlen) = if short == 63 {
-            let Some(long_len) = u32_at(&body, at + 2) else {
-                return swf.to_vec();
-            };
-            (long_len as usize, 6)
-        } else {
-            (short, 2)
-        };
-        let Some(tag_end) = at.checked_add(hlen).and_then(|s| s.checked_add(len)) else {
-            return swf.to_vec();
-        };
-        if tag_end > body.len() {
-            return swf.to_vec();
-        }
-        let payload = &body[at + hlen..tag_end];
-        let shape_version = match code {
+        let shape_version = match tag.code {
             2 => Some(1),
             22 => Some(2),
             32 => Some(3),
@@ -134,17 +93,17 @@ pub fn smooth_bitmap_fills(swf: &[u8]) -> Vec<u8> {
             _ => None,
         };
         if let Some(sv) = shape_version
-            && let Ok(mut shape) = swf::read::Reader::new(payload, version).read_define_shape(sv)
+            && let Ok(mut shape) = swf::read::Reader::new(tag.payload, version).read_define_shape(sv)
             && smooth_shape(&mut shape)
             && let Some(rewritten) = serialize_define_shape_tag(version, shape)
         {
             out.extend_from_slice(&rewritten);
             any_changed = true;
         } else {
-            out.extend_from_slice(&body[at..tag_end]);
+            out.extend_from_slice(tag.raw);
         }
-        at = tag_end;
-        if code == 0 {
+        at += tag.raw.len();
+        if tag.code == 0 {
             break;
         }
     }
@@ -164,20 +123,12 @@ pub fn smooth_bitmap_fills(swf: &[u8]) -> Vec<u8> {
 /// without changing the clip's ActionScript `_width`/`_height` or breaking masks and layouts.
 pub fn image_as_swf(img: &paragon_assets::atlas::Image, stage_width: u32, stage_height: u32) -> Vec<u8> {
     let (Ok(w), Ok(h)) = (u16::try_from(img.width), u16::try_from(img.height)) else {
-        return crate::gfx::encode_png(&img.scaled(stage_width, stage_height));
+        return gfx::encode_png(&img.scaled(stage_width, stage_height));
     };
     if w == 0 || h == 0 || stage_width == 0 || stage_height == 0 {
-        return crate::gfx::encode_png(img);
+        return gfx::encode_png(img);
     }
-    let mut argb = Vec::with_capacity(img.rgba.len());
-    for p in img.rgba.as_chunks::<4>().0 {
-        let a = u32::from(p[3]);
-        let premul = |c: u8| ((u32::from(c) * a + 127) / 255) as u8;
-        argb.extend_from_slice(&[p[3], premul(p[0]), premul(p[1]), premul(p[2])]);
-    }
-    let mut z = ZlibEncoder::new(Vec::new(), flate2::Compression::none());
-    z.write_all(&argb).expect("memory");
-    let compressed = z.finish().expect("memory");
+    let compressed = gfx::compressed_argb(img, flate2::Compression::none());
 
     let stage_w = Twips::from_pixels(f64::from(stage_width));
     let stage_h = Twips::from_pixels(f64::from(stage_height));
@@ -284,6 +235,7 @@ pub fn image_as_swf(img: &paragon_assets::atlas::Image, stage_width: u32, stage_
 mod tests {
     use super::*;
     use ruffle_core::swf::{Matrix, ShapeStyles, Twips};
+    use std::io::Read;
 
     fn swf_with_bitmap_shape(is_smoothed: bool) -> Vec<u8> {
         let shape = Shape {
@@ -363,6 +315,17 @@ mod tests {
     }
 
     #[test]
+    fn smoothing_stops_at_a_trailing_byte_but_rejects_a_cut_long_tag() {
+        let mut movie = b"GFX\x07\xff\0\0\0\0\0\0\x01\0".to_vec();
+        movie.push(63);
+        assert_eq!(smooth_bitmap_fills(&movie), b"FWS\x07\x0d\0\0\0\0\0\0\x01\0");
+        movie.extend_from_slice(&[0, 1, 0, 0]);
+        assert_eq!(smooth_bitmap_fills(&movie), movie);
+        movie.push(0);
+        assert_eq!(smooth_bitmap_fills(&movie), movie);
+    }
+
+    #[test]
     fn image_as_swf_keeps_full_bitmap_resolution_at_requested_stage_size() {
         let img = paragon_assets::atlas::Image {
             width: 320,
@@ -383,6 +346,11 @@ mod tests {
             })
             .expect("DefineBitsLossless2 present");
         assert_eq!((bitmap.width, bitmap.height), (320, 320));
+        let mut argb = Vec::new();
+        flate2::read::ZlibDecoder::new(bitmap.data.as_ref())
+            .read_to_end(&mut argb)
+            .unwrap();
+        assert_eq!(argb, [128, 64, 64, 64].repeat(320 * 320));
         let shape = parsed
             .tags
             .iter()

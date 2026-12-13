@@ -190,22 +190,22 @@ impl Collision {
             sys::dl_collision_cast_all
         };
         let cap = u32::try_from(capacity).unwrap_or(u32::MAX);
-        if capacity <= STACK_HITS {
-            let mut hits = [MaybeUninit::<sys::DlCollisionHit>::uninit(); STACK_HITS];
-            // SAFETY: `cast` initializes the first `n <= capacity <= STACK_HITS` elements of `hits`.
-            let n = unsafe { cast(self.0, from.as_ptr(), to.as_ptr(), mask, hits.as_mut_ptr().cast(), cap) };
-            let count = (n as usize).min(capacity);
-            return hits[..count]
-                .iter()
-                .map(|slot| Hit::from(unsafe { slot.assume_init() }))
-                .collect();
-        }
-        let mut hits: Vec<sys::DlCollisionHit> = Vec::with_capacity(capacity);
-        // SAFETY: `hits` has capacity for `capacity` elements; `cast` initializes the first `n <= capacity` elements.
-        let n = unsafe { cast(self.0, from.as_ptr(), to.as_ptr(), mask, hits.as_mut_ptr(), cap) };
+        let mut stack = [MaybeUninit::<sys::DlCollisionHit>::uninit(); STACK_HITS];
+        let mut heap;
+        let hits = if capacity <= STACK_HITS {
+            &mut stack[..capacity]
+        } else {
+            heap = Box::<[sys::DlCollisionHit]>::new_uninit_slice(capacity);
+            &mut heap[..]
+        };
+        // SAFETY: the endpoints and storage for at least cap hits live through the call.
+        // Both cast functions initialize exactly the returned prefix.
+        let n = unsafe { cast(self.0, from.as_ptr(), to.as_ptr(), mask, hits.as_mut_ptr().cast(), cap) };
         let count = (n as usize).min(capacity);
-        // SAFETY: the first `count` elements were initialized by `cast`.
-        unsafe { hits.set_len(count) };
-        hits.into_iter().map(Hit::from).collect()
+        hits[..count]
+            .iter()
+            // SAFETY: these slots are all in the initialized prefix and the backing storage is still live.
+            .map(|slot| Hit::from(unsafe { slot.assume_init() }))
+            .collect()
     }
 }

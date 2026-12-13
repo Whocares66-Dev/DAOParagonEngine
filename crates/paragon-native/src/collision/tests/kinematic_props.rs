@@ -438,3 +438,31 @@ fn prop_enable_mask_and_add_update_live_controller_scene_in_place() {
     scene.set_prop_enabled(second, false);
     assert!(walk_with_mask(&mut scene, PLACEABLES) > 2.9);
 }
+
+#[test]
+fn parsed_props_pack_names_up_to_first_nul_across_stack_limit() {
+    use paragon_formats::collision::{Kind, Shape};
+    for count in [15, 16, 17] {
+        let mut scene = Collision::new();
+        let mut shapes = vec![
+            Shape {
+                kind: Kind::Box,
+                dimensions: [0.5; 3],
+                mask: PLACEABLES,
+                object_type: KINEMATIC,
+                node: "Leaf\0ignored".into(),
+                ..Shape::default()
+            };
+            count
+        ];
+        shapes.last_mut().unwrap().node = "Bolt".into();
+        let prop = scene.add_prop_parsed(&shapes, Some(0), 0, [0.0; 3], UNTURNED).unwrap();
+        assert_eq!(scene.prop_nodes(prop), ["leaf", "bolt"]);
+        assert_eq!(
+            scene
+                .cast_all_front([-2.0, 0.0, 0.0], [2.0, 0.0, 0.0], PLACEABLES, 20)
+                .len(),
+            count
+        );
+    }
+}

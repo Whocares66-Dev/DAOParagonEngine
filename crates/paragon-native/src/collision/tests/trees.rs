@@ -256,3 +256,20 @@ fn add_trees_handles_empty_and_large_batches() {
         40
     );
 }
+
+#[test]
+fn tree_batches_and_ray_hits_cross_stack_limits() {
+    let mut scene = Collision::new();
+    let sphere = object(0, [0.0; 3], [0.5, 0.0, 0.0], [0.0; 3]);
+    let forest: Vec<_> = (1..=65)
+        .map(|i| tree(vec![sphere], [i as f32 * 2.0, 0.0, 0.0], 0.0, 1.0))
+        .collect();
+    assert_eq!(scene.add_trees(&forest[..32]), 32);
+    assert_eq!(scene.add_trees(&forest[32..]), 33);
+    let end = [140.0, 0.0, 0.0];
+    let all = scene.cast_all_front([0.0; 3], end, TREE_MASK, 66);
+    assert_eq!(all.len(), 65);
+    for cap in [63, 64, 65] {
+        assert_eq!(scene.cast_all_front([0.0; 3], end, TREE_MASK, cap), all[..cap]);
+    }
+}

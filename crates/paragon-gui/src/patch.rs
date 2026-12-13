@@ -6,6 +6,7 @@
 //! key-binding rows, or startup scripts while updating every enclosing tag length, function body size, and branch
 //! offset.
 
+use std::collections::HashSet;
 use std::io::Read;
 
 const HEADER_LEN: usize = 8;
@@ -261,23 +262,38 @@ pub fn append_do_action(movie: &[u8], actions: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+fn sprite_definitions(movie: &[u8]) -> impl Iterator<Item = (u16, Tag)> + '_ {
+    let mut reader = Reader::new(movie);
+    let mut at = first_tag(&mut reader).unwrap_or(movie.len());
+    std::iter::from_fn(move || {
+        while at < movie.len() {
+            let tag = read_tag(&mut reader, at);
+            if !reader.good || tag.length > movie.len().saturating_sub(tag.body) || tag.code == TAG_END {
+                return None;
+            }
+            at = tag.body + tag.length;
+            if tag.code == TAG_DEFINE_SPRITE && tag.length >= 4 {
+                return Some((reader.u16(tag.body), tag));
+            }
+        }
+        None
+    })
+}
+
 /// Lists all placed character instances in `sprite`.
 pub fn instances_of(movie: &[u8], sprite: u16) -> Vec<Instance> {
-    let mut reader = Reader::new(movie);
-    let Some(mut at) = first_tag(&mut reader) else {
-        return Vec::new();
-    };
-    while at < movie.len() {
-        let tag = read_tag(&mut reader, at);
-        if !reader.good || tag.length > movie.len().saturating_sub(tag.body) || tag.code == TAG_END {
-            break;
-        }
-        if tag.code == TAG_DEFINE_SPRITE && tag.length >= 4 && reader.u16(tag.body) == sprite {
-            return sprite_instances(&mut reader, tag, sprite);
-        }
-        at = tag.body + tag.length;
-    }
-    Vec::new()
+    sprite_definitions(movie)
+        .find(|&(id, _)| id == sprite)
+        .map_or_else(Vec::new, |(_, tag)| sprite_instances(movie, tag, sprite))
+}
+
+fn find_placement(movie: &[u8], matches: impl Fn(&Instance) -> bool) -> Option<Instance> {
+    // As in instances_of, only the first definition of each ID supplies placements.
+    let mut seen = HashSet::new();
+    sprite_definitions(movie)
+        .filter(|&(sprite, _)| seen.insert(sprite))
+        .flat_map(|(sprite, tag)| sprite_instances(movie, tag, sprite))
+        .find(matches)
 }
 
 /// Finds the first named instance in any sprite of `movie`.
@@ -285,22 +301,7 @@ pub fn find_instance(movie: &[u8], name: &str) -> Option<Instance> {
     if name.is_empty() {
         return None;
     }
-    let mut reader = Reader::new(movie);
-    let mut at = first_tag(&mut reader)?;
-    while at < movie.len() {
-        let tag = read_tag(&mut reader, at);
-        if !reader.good || tag.length > movie.len().saturating_sub(tag.body) || tag.code == TAG_END {
-            break;
-        }
-        if tag.code == TAG_DEFINE_SPRITE && tag.length >= 4 {
-            let sprite = reader.u16(tag.body);
-            if let Some(found) = instances_of(movie, sprite).into_iter().find(|i| i.name == name) {
-                return Some(found);
-            }
-        }
-        at = tag.body + tag.length;
-    }
-    None
+    find_placement(movie, |instance| instance.name == name)
 }
 
 /// Lists all character placements on the main timeline frame labeled `frame_label`.
@@ -355,22 +356,7 @@ pub fn frame_placements(movie: &[u8], frame_label: &str) -> Vec<Instance> {
 
 /// Finds the first sprite that places `character`.
 pub fn sprite_placing(movie: &[u8], character: u16) -> Option<u16> {
-    let mut reader = Reader::new(movie);
-    let mut at = first_tag(&mut reader)?;
-    while at < movie.len() {
-        let tag = read_tag(&mut reader, at);
-        if !reader.good || tag.length > movie.len().saturating_sub(tag.body) || tag.code == TAG_END {
-            break;
-        }
-        if tag.code == TAG_DEFINE_SPRITE && tag.length >= 4 {
-            let sprite = reader.u16(tag.body);
-            if instances_of(movie, sprite).iter().any(|i| i.character == character) {
-                return Some(sprite);
-            }
-        }
-        at = tag.body + tag.length;
-    }
-    None
+    find_placement(movie, |instance| instance.character == character).map(|instance| instance.sprite)
 }
 
 /// Finds the character ID exported as `name` in an `ExportAssets` tag.
@@ -407,8 +393,7 @@ pub fn exported_character(movie: &[u8], name: &str) -> Option<u16> {
 /// Places `placements` on the first frame of `sprite` (before its first `ShowFrame`).
 pub fn place_in_sprite(movie: &[u8], sprite: u16, placements: &[Placement]) -> Option<Vec<u8>> {
     let mut reader = Reader::new(movie);
-    let first = first_tag(&mut reader)?;
-    let tag = sprite_tag(&mut reader, first, sprite)?;
+    let tag = sprite_tag(movie, sprite)?;
     let show_frame = first_show_frame(&mut reader, tag)?;
 
     let mut tags = Vec::new();
@@ -429,8 +414,7 @@ pub fn place_in_sprite(movie: &[u8], sprite: u16, placements: &[Placement]) -> O
 /// Removes the `PlaceObject2` at `depth` from the first frame of `sprite`.
 pub fn remove_placed(movie: &[u8], sprite: u16, depth: u16) -> Option<Vec<u8>> {
     let mut reader = Reader::new(movie);
-    let first = first_tag(&mut reader)?;
-    let clip = sprite_tag(&mut reader, first, sprite)?;
+    let clip = sprite_tag(movie, sprite)?;
     let end = clip.body + clip.length;
     let mut at = clip.body + 4;
     while at < end {
@@ -1303,18 +1287,19 @@ fn place_tag(placement: &Placement) -> Vec<u8> {
     tag
 }
 
-fn sprite_instances(bytes: &mut Reader<'_>, tag: Tag, sprite: u16) -> Vec<Instance> {
+fn sprite_instances(movie: &[u8], tag: Tag, sprite: u16) -> Vec<Instance> {
+    let mut bytes = Reader::new(movie);
     let mut instances = Vec::new();
     let mut deepest = 0u16;
     let mut inner = tag.body + 4;
     let end = tag.body + tag.length;
     while inner < end {
-        let placed = read_tag(bytes, inner);
+        let placed = read_tag(&mut bytes, inner);
         if !bytes.good || placed.length > end.saturating_sub(placed.body) || placed.code == TAG_END {
             break;
         }
         if placed.code == TAG_PLACE_OBJECT2 && placed.length >= 3 {
-            let what = read_placed(bytes, placed);
+            let what = read_placed(&mut bytes, placed);
             deepest = deepest.max(what.depth);
             if bytes.good
                 && let Some(character) = what.character
@@ -1355,18 +1340,9 @@ fn first_show_frame(bytes: &mut Reader<'_>, tag: Tag) -> Option<usize> {
     None
 }
 
-fn sprite_tag(bytes: &mut Reader<'_>, mut at: usize, sprite: u16) -> Option<Tag> {
-    while at < bytes.data.len() {
-        let tag = read_tag(bytes, at);
-        if !bytes.good || tag.length > bytes.data.len().saturating_sub(tag.body) || tag.code == TAG_END {
-            break;
-        }
-        if tag.code == TAG_DEFINE_SPRITE && tag.length >= 4 && bytes.u16(tag.body) == sprite {
-            return (tag.long_length != 0).then_some(tag);
-        }
-        at = tag.body + tag.length;
-    }
-    None
+fn sprite_tag(movie: &[u8], sprite: u16) -> Option<Tag> {
+    let (_, tag) = sprite_definitions(movie).find(|&(id, _)| id == sprite)?;
+    (tag.long_length != 0).then_some(tag)
 }
 
 fn append_cstr(out: &mut Vec<u8>, text: &str) {
@@ -1406,6 +1382,66 @@ mod tests {
         let len = out.len() as u32;
         out[4..8].copy_from_slice(&len.to_le_bytes());
         out
+    }
+
+    fn sprite(id: u16, tags: &[Vec<u8>]) -> Vec<u8> {
+        let mut body = id.to_le_bytes().to_vec();
+        body.extend_from_slice(&1u16.to_le_bytes());
+        for tag in tags {
+            body.extend_from_slice(tag);
+        }
+        swf_tag(TAG_DEFINE_SPRITE, &body)
+    }
+
+    #[test]
+    fn first_sprite_definition_wins_even_when_only_the_duplicate_is_long() {
+        let mut placement = Placement {
+            name: "first".into(),
+            character: 42,
+            depth: 3,
+            x: -2,
+            y: 4,
+        };
+        let short = sprite(
+            7,
+            &[place_tag(&placement), place_update_alpha_tag(19, 128), show_frame_tag()],
+        );
+        placement.name = "duplicate".repeat(8);
+        placement.character = 99;
+        let long = sprite(7, &[place_tag(&placement), show_frame_tag()]);
+        assert!(remove_placed(&build_swf(std::slice::from_ref(&long)), 7, 3).is_some());
+        let movie = build_swf(&[short, long]);
+        let first = find_instance(&movie, "first").unwrap();
+        assert_eq!(
+            (first.character, first.depth, first.deepest, first.x, first.y),
+            (42, 3, 19, -2, 4)
+        );
+        assert_eq!(instances_of(&movie, 7), [first]);
+        assert!(find_instance(&movie, &placement.name).is_none());
+        assert_eq!(sprite_placing(&movie, 99), None);
+        assert!(place_in_sprite(&movie, 7, &[placement]).is_none());
+        assert!(remove_placed(&movie, 7, 3).is_none());
+    }
+
+    #[test]
+    fn malformed_inner_tags_do_not_stop_the_outer_sprite_scan() {
+        let bad = vec![0xff; 6];
+        let good = sprite(
+            2,
+            &[place_tag(&Placement {
+                name: "found".into(),
+                character: 9,
+                depth: 1,
+                x: 0,
+                y: 0,
+            })],
+        );
+        let movie = build_swf(&[sprite(1, std::slice::from_ref(&bad)), good.clone()]);
+        assert_eq!(find_instance(&movie, "found").unwrap().sprite, 2);
+        assert_eq!(sprite_placing(&movie, 9), Some(2));
+        for stop in [bad, swf_tag(TAG_END, &[])] {
+            assert_eq!(sprite_placing(&build_swf(&[stop, good.clone()]), 9), None);
+        }
     }
 
     fn show_frame_tag() -> Vec<u8> {
