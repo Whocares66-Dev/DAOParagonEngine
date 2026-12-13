@@ -114,6 +114,10 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.files.placeable_groups_mask(appearance)
     }
 
+    fn placeable_animation_length(&self, appearance: i32, row: i32) -> Option<f32> {
+        self.files.placeable_animation_length(appearance, row)
+    }
+
     fn placeable_transition(
         &self,
         appearance: i32,

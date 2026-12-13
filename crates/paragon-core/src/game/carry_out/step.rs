@@ -303,7 +303,7 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
 /// The step of the commands of an object that is no creature, at the end of its update (`CCPlaceable::Update`
 /// 0x0074DA40, `CCItem::Update` 0x00752B40, `CCTrigger::Update` 0x00798DB0, the area of effect's 0x007E4AF0, each
 /// calling `StepCommands` 0x0073D320 last): for an active object, the queue's head started when nothing is under way,
-/// then the list run for the object's timer step. Wait and UseObject need no creature body.
+/// then the list run for the object's timer step. Wait, UseObject and PlayAnimation need no creature body.
 pub fn step_object_commands(game: &mut Game<'_>, object: u32, update_ms: f32) {
     if !game.world.activity(object).is_some_and(|o| o.active) {
         return;
@@ -348,6 +348,10 @@ impl Runs for ObjectRuns<'_, '_> {
         match entry.action {
             SubAction::Wait { ms } => wait::wait_answer(self.game.world, self.object, entry, ms),
             SubAction::UseObject { target } => use_object::use_placeable::<()>(self.game, self.object, target, None),
+            SubAction::PlayAnimation(ref mut step) => {
+                play_animation::run_object(self.game, self.object, step, entry.spent_ms, &mut entry.length_ms)
+            }
+            SubAction::ApplyTree(_) => Answer::Failed(crate::game::combat::attack::FAILED),
             _ => Answer::GoingOn,
         }
     }

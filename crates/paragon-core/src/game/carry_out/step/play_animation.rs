@@ -94,6 +94,43 @@ impl PlayAnimationStep {
     }
 }
 
+/// Non-creatures have no Walker or creature performer. Advance their command on the same
+/// timer, including the untimed case for a missing clip. An animated SetObjectActive(false)
+/// relies on PlayAnimationEnd to actually release the object and its collision.
+pub(super) fn run_object(
+    game: &crate::game::Game<'_>,
+    object: u32,
+    step: &mut PlayAnimationStep,
+    spent_ms: i32,
+    length_ms: &mut i32,
+) -> Answer {
+    if step.playing.phase().is_some() && spent_ms < *length_ms {
+        return Answer::GoingOn;
+    }
+    let length = |row| {
+        let seconds = game
+            .world
+            .placeable(object)
+            .and_then(|_| game.world.model_state(object))
+            .and_then(|model| game.tables.placeable_animation_length(model.appearance, row));
+        model_animation_tree_get_clip_length(seconds)
+    };
+    let rows = PlayRows {
+        length: &length,
+        step_length: &length,
+        loops: &|row| object_animation_loops(game.world, game.tables, object, row),
+        deactivating: game.world.activity(object).is_some_and(|a| a.deactivating),
+    };
+    match step.playing.step(game.tables, &rows) {
+        AnimationStep::Run { seconds, .. } => {
+            *length_ms = spent_ms + (seconds * crate::ai::ai_slice::MS_PER_SECOND).round() as i32;
+            Answer::GoingOn
+        }
+        AnimationStep::End { status: SUCCESSFUL, .. } => Answer::Done,
+        AnimationStep::End { status, .. } => Answer::Failed(status),
+    }
+}
+
 /// One run of the play (`CSSubActionHandler::PlayAnimation` 0x007A4390), with the step's time spent and its length,
 /// which an answer that goes on sets.
 ///

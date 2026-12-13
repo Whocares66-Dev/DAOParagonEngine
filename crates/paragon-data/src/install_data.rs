@@ -165,6 +165,15 @@ impl Data for InstallData<'_> {
         crate::placeable_types::groups_mask(self.install, appearance)
     }
 
+    fn placeable_animation_length(&self, appearance: i32, row: i32) -> Option<f32> {
+        let mut tree = crate::placeable_types::blend_tree_of(self.install, appearance)?;
+        if !tree.ends_with(".anb") {
+            tree.push_str(".anb");
+        }
+        let file = self.install.anim_clip_in_tree(&tree, row)?;
+        Some(crate::animation_clips::read_clip(self.install, &file).ok()?.length)
+    }
+
     fn placeable_transition(
         &self,
         appearance: i32,

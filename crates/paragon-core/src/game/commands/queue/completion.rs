@@ -90,6 +90,15 @@ impl World {
         if !pending {
             return;
         }
+        if self.placeable(object).is_some() {
+            // Use the placeable's SetActive so its walk patch is lifted with the physical shapes.
+            crate::world::objects::script_commands::set_active(
+                &mut crate::game::Game::new(self, tables, None),
+                object,
+                false,
+            );
+            return;
+        }
         let member = membership::in_party(self, object);
         let Some(a) = self.activity_mut(object) else { return };
         a.deactivating = false;

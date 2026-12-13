@@ -155,6 +155,56 @@ mod tests {
     use crate::scripting::value::Value;
     use crate::test_support::{creature, world};
 
+    #[test]
+    fn animated_placeable_deactivation_finishes_with_or_without_a_clip() {
+        use crate::game::carry_out::step_object_commands;
+        use crate::scripting::commands::names::SET_OBJECT_ACTIVE;
+        use crate::scripting::events::end_finished_command;
+        use crate::world::state::object::ObjectType;
+
+        struct Clips(Option<f32>);
+        impl crate::world::game::Data for Clips {
+            fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+                (table == crate::tables::anim_base::ID && column == "AnimName" && row == DEACTIVATE_ANIMATION)
+                    .then(|| "disappear".into())
+            }
+            fn placeable_animation_length(&self, _: i32, row: i32) -> Option<f32> {
+                assert_eq!(row, DEACTIVATE_ANIMATION);
+                self.0
+            }
+        }
+
+        for seconds in [Some(0.5), None] {
+            let (mut w, area) = world();
+            let id = w.add(ObjectType::Placeable, "barrier", "", area, Vec3::ZERO);
+            let args = [
+                Value::Object(id),
+                Value::Int(0),
+                Value::Int(DEACTIVATE_ANIMATION),
+                Value::Int(0),
+            ];
+            crate::test_support::call(&mut w, id, SET_OBJECT_ACTIVE, &args);
+            let data = Clips(seconds);
+            let tick = |w: &mut crate::world::World| {
+                end_finished_command(w, &data, id);
+                step_object_commands(&mut crate::game::Game::new(w, &data, None), id, 100.0);
+            };
+            tick(&mut w);
+            if seconds.is_some() {
+                tick(&mut w);
+                tick(&mut w);
+                let a = w.activity(id).unwrap();
+                assert!(a.active && a.deactivating);
+            }
+            for _ in 0..7 {
+                tick(&mut w);
+            }
+            let a = w.activity(id).unwrap();
+            assert!(!a.active && !a.deactivating);
+            assert!(w.orders(id).unwrap().current.is_none());
+        }
+    }
+
     /// SetObjectActive(o, FALSE, animation) that plays its animation makes the object non-interactive through
     /// `CCObject::SetObjectInteractive(0)` (0x0069BA70, from 0x00661AA8), the whole function: with the byte clear no
     /// slot 0x94 answers yes, so the object's interactive marker (its innate type 2 effects) is ended

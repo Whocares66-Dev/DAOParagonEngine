@@ -80,6 +80,10 @@ pub trait Data {
     fn placeable_groups_mask(&self, _appearance: i32) -> Option<u32> {
         None
     }
+    /// Seconds for a scripted animation in the placeable's own blend tree.
+    fn placeable_animation_length(&self, _appearance: i32, _row: i32) -> Option<f32> {
+        None
+    }
     /// The transition animation of a state change (`PlaceableStateTable::GetTransitionAnimation(from, to)` 0x00A3BA80):
     /// none where there is none (its id 0) or the host cannot say.
     fn placeable_transition(&self, _appearance: i32, _from: i32, _to: i32) -> Option<PlaceableTransition> {
