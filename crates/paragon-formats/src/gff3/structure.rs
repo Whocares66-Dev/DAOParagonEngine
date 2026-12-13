@@ -308,9 +308,14 @@ impl<'a> Struct<'a> {
 
     /// A List field's structs, an entry that names no struct of the file left out. Empty for a field that is no list.
     pub fn list(&self, label: &str) -> Vec<Self> {
+        self.list_iter(label).collect()
+    }
+
+    pub(crate) fn list_iter(&self, label: &str) -> impl Iterator<Item = Self> + use<'a> {
+        let bytes = self.bytes;
+        let sections = self.sections;
         self.list_indices(label)
-            .filter_map(|index| Self::at(self.bytes, self.sections, index))
-            .collect()
+            .filter_map(move |index| Self::at(bytes, sections, index))
     }
 
     /// Reads each valid list entry with field storage reused across entries.

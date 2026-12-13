@@ -157,10 +157,6 @@ fn loc<'a>(s: &gff3::Struct<'a>, label: &str) -> Option<gff3::LocString<'a>> {
     s.loc(label)
 }
 
-fn list_entries<'a>(s: &gff3::Struct<'a>, label: &str) -> impl Iterator<Item = gff3::Struct<'a>> {
-    (0..s.list_len(label)).filter_map(move |index| s.list_item(label, index))
-}
-
 /// A view's field accessors: each `name: read("Label") -> Type`, its doc saying what the exe takes where it is none.
 macro_rules! fields {
     ($view:ident<$lt:lifetime> { $( $(#[$doc:meta])* $name:ident: $read:ident($label:literal) -> $ty:ty; )* }) => {

@@ -17,6 +17,25 @@ struct Place {
     at: usize,
 }
 
+impl Place {
+    fn resolve(file: &File<'_>, kind: u16, flags: u16, slot: usize) -> Option<Self> {
+        // The outer reference flag applies even when a generic supplies its own type word.
+        let reference = flags & REFERENCE != 0;
+        let (kind, flags, slot) = if kind == GENERIC && flags & STRUCT == 0 {
+            let word = file.u32(slot)?;
+            (word as u16, (word >> 16) as u16, slot.checked_add(4)?)
+        } else {
+            (kind, flags & STRUCT, slot)
+        };
+        let at = if reference && !plain_string(kind, flags) {
+            file.follow(slot)?
+        } else {
+            slot
+        };
+        Some(Self { kind, flags, at })
+    }
+}
+
 impl<'f> Struct<'f> {
     pub(super) fn new(file: &'f File<'f>, template: usize, at: usize) -> Self {
         Self { file, template, at }
@@ -81,20 +100,7 @@ impl<'f> Struct<'f> {
         if field.is_list() {
             return None;
         }
-        let slot = self.slot(field)?;
-        if field.is_generic() {
-            return element(self.file, slot, field.is_reference());
-        }
-        let at = if field.is_reference() && !plain_string(field.kind, field.flags) {
-            self.file.follow(slot)?
-        } else {
-            slot
-        };
-        Some(Place {
-            kind: field.kind,
-            flags: field.flags & STRUCT,
-            at,
-        })
+        Place::resolve(self.file, field.kind, field.flags, self.slot(field)?)
     }
 
     /// Where the value of a field of exactly this type is; a generic field holding the type counts.
@@ -349,20 +355,6 @@ impl<'f> Struct<'f> {
     }
 }
 
-/// A generic value's 8 bytes at `slot`: its type and flags, and where its value is: right after them, or with
-/// `reference` at the data offset held there (a plain string never: its slot is its offset either way).
-fn element(file: &File<'_>, slot: usize, reference: bool) -> Option<Place> {
-    let word = file.u32(slot)?;
-    let (kind, flags) = ((word & 0xFFFF) as u16, (word >> 16) as u16);
-    let value = slot.checked_add(4)?;
-    let at = if reference && !plain_string(kind, flags) {
-        file.follow(value)?
-    } else {
-        value
-    };
-    Some(Place { kind, flags, at })
-}
-
 /// A list's elements: a count of values one after another, each of the list's type, a reference to one, or a generic
 /// value naming its own.
 #[derive(Clone, Copy, Debug)]
@@ -405,20 +397,7 @@ impl<'f> List<'f> {
             return None;
         }
         let slot = self.first + index * self.stride;
-        let reference = self.flags & REFERENCE != 0;
-        if self.kind == GENERIC && self.flags & STRUCT == 0 {
-            return element(self.file, slot, reference);
-        }
-        let at = if reference && !plain_string(self.kind, self.flags & STRUCT) {
-            self.file.follow(slot)?
-        } else {
-            slot
-        };
-        Some(Place {
-            kind: self.kind,
-            flags: self.flags & STRUCT,
-            at,
-        })
+        Place::resolve(self.file, self.kind, self.flags, slot)
     }
 
     /// The element at an index. None past the end, for a null reference, and for a value out of the bytes.

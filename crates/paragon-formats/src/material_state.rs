@@ -24,152 +24,172 @@ pub const SAMPLER_TYPES: usize = 12;
 /// Number of sampler stages.
 pub const SAMPLER_STAGES: usize = 16;
 
-/// The render states a `DeviceState` names, by the index the engine keeps them at (`0x004F93B0`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(usize)]
-pub enum DeviceState {
-    ZEnable = 0,
-    FillMode = 1,
-    ShadeMode = 2,
-    ZWriteEnable = 3,
-    AlphaTestEnable = 4,
-    SrcBlend = 5,
-    DestBlend = 6,
-    CullMode = 7,
-    ZFunc = 8,
-    AlphaRef = 9,
-    AlphaFunc = 10,
-    AlphaBlendEnable = 11,
-    FogEnable = 12,
-    FogColor = 13,
-    FogTableMode = 14,
-    FogStart = 15,
-    FogEnd = 16,
-    FogDensity = 17,
-    RangeFogEnable = 18,
-    StencilEnable = 19,
-    StencilFail = 20,
-    StencilZFail = 21,
-    StencilPass = 22,
-    StencilFunc = 23,
-    StencilRef = 24,
-    StencilMask = 25,
-    StencilWriteMask = 26,
-    Clipping = 27,
-    FogVertexMode = 28,
-    ClipPlaneEnable = 29,
-    MultisampleAntialias = 30,
-    MultisampleMask = 31,
-    ColorWriteMask = 32,
-    BlendOp = 33,
-    ScissorTestEnable = 34,
-    SlopeScaleDepthBias = 35,
-    TwoSidedStencilMode = 36,
-    CcwStencilFail = 37,
-    CcwStencilZFail = 38,
-    CcwStencilPass = 39,
-    CcwStencilFunc = 40,
-    ColorWriteMask1 = 41,
-    ColorWriteMask2 = 42,
-    ColorWriteMask3 = 43,
-    BlendFactor = 44,
-    SrgbWriteEnable = 45,
-    DepthBias = 46,
-    SeparateAlphaBlendEnable = 47,
-    SrcBlendAlpha = 48,
-    DestBlendAlpha = 49,
-    BlendOpAlpha = 50,
+macro_rules! named_codes {
+    ($(#[$doc:meta])* $name:ident, $repr:ident { $( $variant:ident = $code:literal => $text:literal, )* }) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[repr($repr)]
+        pub enum $name {
+            $( $variant = $code, )*
+        }
+
+        impl $name {
+            fn from_name(text: &str) -> Option<Self> {
+                match text {
+                    $( $text => Some(Self::$variant), )*
+                    _ => None,
+                }
+            }
+        }
+    };
 }
 
-/// The sampler states a `SamplerState` names, by the index the engine keeps them at (`0x004F9DE0`).
-/// Index 8 is anisotropy, which the engine refuses to read from a file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(usize)]
-pub enum SamplerType {
-    AddressU = 0,
-    AddressV = 1,
-    AddressW = 2,
-    MagFilter = 3,
-    MinFilter = 4,
-    MipFilter = 5,
-    MipMapLodBias = 6,
-    MaxMipLevel = 7,
-    SrgbTexture = 9,
-    ElementIndex = 10,
-    BorderColor = 11,
+named_codes! {
+    /// The render states a `DeviceState` names, by the index the engine keeps them at (`0x004F93B0`).
+    DeviceState, usize {
+        ZEnable = 0 => "DS_ZENABLE",
+        FillMode = 1 => "DS_FILLMODE",
+        ShadeMode = 2 => "DS_SHADEMODE",
+        ZWriteEnable = 3 => "DS_ZWRITEENABLE",
+        AlphaTestEnable = 4 => "DS_ALPHATESTENABLE",
+        SrcBlend = 5 => "DS_SRCBLEND",
+        DestBlend = 6 => "DS_DESTBLEND",
+        CullMode = 7 => "DS_CULLMODE",
+        ZFunc = 8 => "DS_ZFUNC",
+        AlphaRef = 9 => "DS_ALPHAREF",
+        AlphaFunc = 10 => "DS_ALPHAFUNC",
+        AlphaBlendEnable = 11 => "DS_ALPHABLENDENABLE",
+        FogEnable = 12 => "DS_FOGENABLE",
+        FogColor = 13 => "DS_FOGCOLOR",
+        FogTableMode = 14 => "DS_FOGTABLEMODE",
+        FogStart = 15 => "DS_FOGSTART",
+        FogEnd = 16 => "DS_FOGEND",
+        FogDensity = 17 => "DS_FOGDENSITY",
+        RangeFogEnable = 18 => "DS_RANGEFOGENABLE",
+        StencilEnable = 19 => "DS_STENCILENABLE",
+        StencilFail = 20 => "DS_STENCILFAIL",
+        StencilZFail = 21 => "DS_STENCILZFAIL",
+        StencilPass = 22 => "DS_STENCILPASS",
+        StencilFunc = 23 => "DS_STENCILFUNC",
+        StencilRef = 24 => "DS_STENCILREF",
+        StencilMask = 25 => "DS_STENCILMASK",
+        StencilWriteMask = 26 => "DS_STENCILWRITEMASK",
+        Clipping = 27 => "DS_CLIPPING",
+        FogVertexMode = 28 => "DS_FOGVERTEXMODE",
+        ClipPlaneEnable = 29 => "DS_CLIPPLANEENABLE",
+        MultisampleAntialias = 30 => "DS_MULTISAMPLEANTIALIAS",
+        MultisampleMask = 31 => "DS_MULTISAMPLEMASK",
+        ColorWriteMask = 32 => "DS_COLORWRITEMASK",
+        BlendOp = 33 => "DS_BLENDOP",
+        ScissorTestEnable = 34 => "DS_SCISSORTESTENABLE",
+        SlopeScaleDepthBias = 35 => "DS_SLOPESCALEDEPTHBIAS",
+        TwoSidedStencilMode = 36 => "DS_TWOSIDEDSTENCILMODE",
+        CcwStencilFail = 37 => "DS_CCW_STENCILFAIL",
+        CcwStencilZFail = 38 => "DS_CCW_STENCILZFAIL",
+        CcwStencilPass = 39 => "DS_CCW_STENCILPASS",
+        CcwStencilFunc = 40 => "DS_CCW_STENCILFUNC",
+        ColorWriteMask1 = 41 => "DS_COLORWRITEMASK1",
+        ColorWriteMask2 = 42 => "DS_COLORWRITEMASK2",
+        ColorWriteMask3 = 43 => "DS_COLORWRITEMASK3",
+        BlendFactor = 44 => "DS_BLENDFACTOR",
+        SrgbWriteEnable = 45 => "DS_SRGBWRITEENABLE",
+        DepthBias = 46 => "DS_DEPTHBIAS",
+        SeparateAlphaBlendEnable = 47 => "DS_SEPARATEALPHABLENDENABLE",
+        SrcBlendAlpha = 48 => "DS_SRCBLENDALPHA",
+        DestBlendAlpha = 49 => "DS_DESTBLENDALPHA",
+        BlendOpAlpha = 50 => "DS_BLENDOPALPHA",
+    }
 }
 
-/// The engine's own codes for the names a `DeviceState`'s `Value` may be (not Direct3D's; the driver maps them,
-/// `0x004F98B0`). 19 and 20 have no name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-pub enum DeviceValue {
-    ZBufferEnableFalse = 0,
-    ZBufferEnableTrue = 1,
-    ZBufferUseW = 2,
-    FillPoint = 3,
-    FillWireframe = 4,
-    FillSolid = 5,
-    ShadeFlat = 6,
-    ShadeGouraud = 7,
-    BlendZero = 8,
-    BlendOne = 9,
-    BlendSrcColor = 10,
-    BlendInvSrcColor = 11,
-    BlendSrcAlpha = 12,
-    BlendInvSrcAlpha = 13,
-    BlendDestAlpha = 14,
-    BlendInvDestAlpha = 15,
-    BlendDestColor = 16,
-    BlendInvDestColor = 17,
-    BlendSrcAlphaSat = 18,
-    BlendBlendFactor = 21,
-    BlendInvBlendFactor = 22,
-    CullNone = 23,
-    CullCw = 24,
-    CullCcw = 25,
-    CmpNever = 26,
-    CmpLess = 27,
-    CmpEqual = 28,
-    CmpLessEqual = 29,
-    CmpGreater = 30,
-    CmpNotEqual = 31,
-    CmpGreaterEqual = 32,
-    CmpAlways = 33,
-    FogNone = 34,
-    FogExp = 35,
-    FogExp2 = 36,
-    FogLinear = 37,
-    StencilOpKeep = 38,
-    StencilOpZero = 39,
-    StencilOpReplace = 40,
-    StencilOpIncrSat = 41,
-    StencilOpDecrSat = 42,
-    StencilOpInvert = 43,
-    StencilOpIncr = 44,
-    StencilOpDecr = 45,
-    BlendOpAdd = 46,
-    BlendOpSubtract = 47,
-    BlendOpRevSubtract = 48,
-    BlendOpMin = 49,
-    BlendOpMax = 50,
+named_codes! {
+    /// The sampler states a `SamplerState` names, by the index the engine keeps them at (`0x004F9DE0`).
+    /// Index 8 is anisotropy, which the engine refuses to read from a file.
+    SamplerType, usize {
+        AddressU = 0 => "SAMP_ADDRESSU",
+        AddressV = 1 => "SAMP_ADDRESSV",
+        AddressW = 2 => "SAMP_ADDRESSW",
+        MagFilter = 3 => "SAMP_MAGFILTER",
+        MinFilter = 4 => "SAMP_MINFILTER",
+        MipFilter = 5 => "SAMP_MIPFILTER",
+        MipMapLodBias = 6 => "SAMP_MIPMAPLODBIAS",
+        MaxMipLevel = 7 => "SAMP_MAXMIPLEVEL",
+        SrgbTexture = 9 => "SAMP_SRGBTEXTURE",
+        ElementIndex = 10 => "SAMP_ELEMENTINDEX",
+        BorderColor = 11 => "SAMP_BORDERCOLOR",
+    }
 }
 
-/// The codes a `SamplerState`'s `Value` may name (`0x004F9F10`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-pub enum SamplerValue {
-    TexAddWrap = 0,
-    TexAddMirror = 1,
-    TexAddClamp = 2,
-    TexAddBorder = 3,
-    TexAddMirrorOnce = 4,
-    TexFiltNone = 5,
-    TexFiltPoint = 6,
-    TexFiltLinear = 7,
-    TexFiltAnisotropic = 8,
-    TexFiltPyramidalQuad = 9,
-    TexFiltGaussianQuad = 10,
+named_codes! {
+    /// The engine's own codes for the names a `DeviceState`'s `Value` may be (not Direct3D's; the driver maps them,
+    /// `0x004F98B0`). 19 and 20 have no name.
+    DeviceValue, u32 {
+        ZBufferEnableFalse = 0 => "ZBUFFERENABLE_FALSE",
+        ZBufferEnableTrue = 1 => "ZBUFFERENABLE_TRUE",
+        ZBufferUseW = 2 => "ZBUFFER_USEW",
+        FillPoint = 3 => "FILL_POINT",
+        FillWireframe = 4 => "FILL_WIREFRAME",
+        FillSolid = 5 => "FILL_SOLID",
+        ShadeFlat = 6 => "SHADE_FLAT",
+        ShadeGouraud = 7 => "SHADE_GOURAUD",
+        BlendZero = 8 => "BLEND_ZERO",
+        BlendOne = 9 => "BLEND_ONE",
+        BlendSrcColor = 10 => "BLEND_SRCCOLOR",
+        BlendInvSrcColor = 11 => "BLEND_INVSRCCOLOR",
+        BlendSrcAlpha = 12 => "BLEND_SRCALPHA",
+        BlendInvSrcAlpha = 13 => "BLEND_INVSRCALPHA",
+        BlendDestAlpha = 14 => "BLEND_DESTALPHA",
+        BlendInvDestAlpha = 15 => "BLEND_INVDESTALPHA",
+        BlendDestColor = 16 => "BLEND_DESTCOLOR",
+        BlendInvDestColor = 17 => "BLEND_INVDESTCOLOR",
+        BlendSrcAlphaSat = 18 => "BLEND_SRCALPHASAT",
+        BlendBlendFactor = 21 => "BLEND_BLENDFACTOR",
+        BlendInvBlendFactor = 22 => "BLEND_INVBLENDFACTOR",
+        CullNone = 23 => "CULL_NONE",
+        CullCw = 24 => "CULL_CW",
+        CullCcw = 25 => "CULL_CCW",
+        CmpNever = 26 => "CMP_NEVER",
+        CmpLess = 27 => "CMP_LESS",
+        CmpEqual = 28 => "CMP_EQUAL",
+        CmpLessEqual = 29 => "CMP_LESSEQUAL",
+        CmpGreater = 30 => "CMP_GREATER",
+        CmpNotEqual = 31 => "CMP_NOTEQUAL",
+        CmpGreaterEqual = 32 => "CMP_GREATEREQUAL",
+        CmpAlways = 33 => "CMP_ALWAYS",
+        FogNone = 34 => "FOG_NONE",
+        FogExp = 35 => "FOG_EXP",
+        FogExp2 = 36 => "FOG_EXP2",
+        FogLinear = 37 => "FOG_LINEAR",
+        StencilOpKeep = 38 => "STENCILOP_KEEP",
+        StencilOpZero = 39 => "STENCILOP_ZERO",
+        StencilOpReplace = 40 => "STENCILOP_REPLACE",
+        StencilOpIncrSat = 41 => "STENCILOP_INCRSAT",
+        StencilOpDecrSat = 42 => "STENCILOP_DECRSAT",
+        StencilOpInvert = 43 => "STENCILOP_INVERT",
+        StencilOpIncr = 44 => "STENCILOP_INCR",
+        StencilOpDecr = 45 => "STENCILOP_DECR",
+        BlendOpAdd = 46 => "BLENDOP_ADD",
+        BlendOpSubtract = 47 => "BLENDOP_SUBTRACT",
+        BlendOpRevSubtract = 48 => "BLENDOP_REVSUBTRACT",
+        BlendOpMin = 49 => "BLENDOP_MIN",
+        BlendOpMax = 50 => "BLENDOP_MAX",
+    }
+}
+
+named_codes! {
+    /// The codes a `SamplerState`'s `Value` may name (`0x004F9F10`).
+    SamplerValue, u32 {
+        TexAddWrap = 0 => "TEXADD_WRAP",
+        TexAddMirror = 1 => "TEXADD_MIRROR",
+        TexAddClamp = 2 => "TEXADD_CLAMP",
+        TexAddBorder = 3 => "TEXADD_BORDER",
+        TexAddMirrorOnce = 4 => "TEXADD_MIRRORONCE",
+        TexFiltNone = 5 => "TEXFILT_NONE",
+        TexFiltPoint = 6 => "TEXFILT_POINT",
+        TexFiltLinear = 7 => "TEXFILT_LINEAR",
+        TexFiltAnisotropic = 8 => "TEXFILT_ANISOTROPIC",
+        TexFiltPyramidalQuad = 9 => "TEXFILT_PYRAMIDALQUAD",
+        TexFiltGaussianQuad = 10 => "TEXFILT_GAUSSIANQUAD",
+    }
 }
 
 /// A single `DeviceState` entry in a state file.

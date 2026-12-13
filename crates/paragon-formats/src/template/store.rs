@@ -1,7 +1,7 @@
 use crate::gff3;
 
 use super::variables::var_table;
-use super::{InventoryEntry, VarEntry, int, list_entries, loc, resref, text};
+use super::{InventoryEntry, VarEntry, int, loc, resref, text};
 
 view!(
     /// A store template's top struct (`.utm`).
@@ -29,28 +29,24 @@ impl<'a> Store<'a> {
     /// The BaseItem of each WillNotBuy entry, none for an entry without one: the exe takes 0 and keeps every entry
     /// (`Store::ReadFields`).
     pub fn will_not_buy(&self) -> Vec<Option<i32>> {
-        list_entries(&self.0, "WillNotBuy")
-            .map(|entry| entry.i32("BaseItem"))
-            .collect()
+        self.0.map_list("WillNotBuy", |entry| entry.i32("BaseItem")).collect()
     }
 
     /// The BaseItem of each WillOnlyBuy entry, as WillNotBuy's.
     pub fn will_only_buy(&self) -> Vec<Option<i32>> {
-        list_entries(&self.0, "WillOnlyBuy")
-            .map(|entry| entry.i32("BaseItem"))
-            .collect()
+        self.0.map_list("WillOnlyBuy", |entry| entry.i32("BaseItem")).collect()
     }
 
     /// StoreList: its panels, in order.
     pub fn store_list(&self) -> Vec<StorePanel<'a>> {
-        self.0.list("StoreList").into_iter().map(StorePanel).collect()
+        self.0.list_iter("StoreList").map(StorePanel).collect()
     }
 
     /// Every panel's items, the panels' in their order: the stock as `Store::ReadFields` loads it.
     pub fn stock(&self) -> Vec<InventoryEntry<'a>> {
         let mut stock = Vec::new();
-        for panel in list_entries(&self.0, "StoreList") {
-            stock.extend(list_entries(&panel, "ItemList").map(InventoryEntry::of));
+        for panel in self.0.list_iter("StoreList") {
+            stock.extend(panel.list_iter("ItemList").map(InventoryEntry::of));
         }
         stock
     }
@@ -64,6 +60,6 @@ impl<'a> Store<'a> {
 impl<'a> StorePanel<'a> {
     /// The panel's ItemList.
     pub fn item_list(&self) -> Vec<InventoryEntry<'a>> {
-        self.0.list("ItemList").into_iter().map(InventoryEntry::of).collect()
+        self.0.list_iter("ItemList").map(InventoryEntry::of).collect()
     }
 }

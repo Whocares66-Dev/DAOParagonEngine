@@ -146,6 +146,24 @@ fn a_string_is_a_count_of_utf16_units_at_its_offset_and_a_null_offset_is_empty()
     assert_eq!(s.u32(1), None);
 }
 
+#[test]
+fn referenced_list_and_generic_strings_use_their_offset_once() {
+    let string = Type::String as u16;
+    // Both the generic field and the list at +12 name the counted string at +20.
+    let bytes = file(
+        &[Shape {
+            label: b"TEXT",
+            size: 12,
+            fields: vec![(1, string, LIST | REFERENCE, 0), (2, GENERIC, REFERENCE, 4)],
+        }],
+        &words(&[12, u32::from(string), 20, 1, 20, 2, 0x0069_0068]),
+    );
+    let f = File::parse(&bytes).unwrap();
+    let root = f.root().unwrap();
+    assert!(matches!(root.list(1).unwrap().get(0), Some(Value::String(s)) if s == "hi"));
+    assert_eq!(root.string(2).as_deref(), Some("hi"));
+}
+
 /// A struct field shall be read in place at its offset, or with the reference flag at the data offset its slot
 /// holds, and a null reference shall give no struct.
 #[test]

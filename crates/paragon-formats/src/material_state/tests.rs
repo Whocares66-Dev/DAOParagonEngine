@@ -142,3 +142,54 @@ fn resource_names_and_file_name_for_match_engine() {
     );
     assert_eq!(read_str("<Other/>"), None);
 }
+
+#[test]
+fn material_names_match_the_engine_codes_and_case() {
+    let device_states = "DS_ZENABLE DS_FILLMODE DS_SHADEMODE DS_ZWRITEENABLE DS_ALPHATESTENABLE DS_SRCBLEND
+        DS_DESTBLEND DS_CULLMODE DS_ZFUNC DS_ALPHAREF DS_ALPHAFUNC DS_ALPHABLENDENABLE DS_FOGENABLE
+        DS_FOGCOLOR DS_FOGTABLEMODE DS_FOGSTART DS_FOGEND DS_FOGDENSITY DS_RANGEFOGENABLE
+        DS_STENCILENABLE DS_STENCILFAIL DS_STENCILZFAIL DS_STENCILPASS DS_STENCILFUNC DS_STENCILREF
+        DS_STENCILMASK DS_STENCILWRITEMASK DS_CLIPPING DS_FOGVERTEXMODE DS_CLIPPLANEENABLE
+        DS_MULTISAMPLEANTIALIAS DS_MULTISAMPLEMASK DS_COLORWRITEMASK DS_BLENDOP DS_SCISSORTESTENABLE
+        DS_SLOPESCALEDEPTHBIAS DS_TWOSIDEDSTENCILMODE DS_CCW_STENCILFAIL DS_CCW_STENCILZFAIL
+        DS_CCW_STENCILPASS DS_CCW_STENCILFUNC DS_COLORWRITEMASK1 DS_COLORWRITEMASK2 DS_COLORWRITEMASK3
+        DS_BLENDFACTOR DS_SRGBWRITEENABLE DS_DEPTHBIAS DS_SEPARATEALPHABLENDENABLE DS_SRCBLENDALPHA
+        DS_DESTBLENDALPHA DS_BLENDOPALPHA";
+    for (code, name) in device_states.split_ascii_whitespace().enumerate() {
+        assert_eq!(parse_device_state(name).map(|v| v as usize), Some(code));
+        assert_eq!(parse_device_state(&name.to_ascii_lowercase()), None);
+    }
+    let sampler_types = "SAMP_ADDRESSU SAMP_ADDRESSV SAMP_ADDRESSW SAMP_MAGFILTER SAMP_MINFILTER SAMP_MIPFILTER
+        SAMP_MIPMAPLODBIAS SAMP_MAXMIPLEVEL SAMP_MAXANISOTROPY SAMP_SRGBTEXTURE SAMP_ELEMENTINDEX
+        SAMP_BORDERCOLOR";
+    for (code, name) in sampler_types.split_ascii_whitespace().enumerate() {
+        assert_eq!(
+            parse_sampler_type(name).map(|v| v as usize),
+            (code != 8).then_some(code)
+        );
+        assert_eq!(parse_sampler_type(&name.to_ascii_lowercase()), None);
+    }
+    let device_values = "ZBUFFERENABLE_FALSE ZBUFFERENABLE_TRUE ZBUFFER_USEW FILL_POINT FILL_WIREFRAME FILL_SOLID
+        SHADE_FLAT SHADE_GOURAUD BLEND_ZERO BLEND_ONE BLEND_SRCCOLOR BLEND_INVSRCCOLOR BLEND_SRCALPHA
+        BLEND_INVSRCALPHA BLEND_DESTALPHA BLEND_INVDESTALPHA BLEND_DESTCOLOR BLEND_INVDESTCOLOR
+        BLEND_SRCALPHASAT - - BLEND_BLENDFACTOR BLEND_INVBLENDFACTOR CULL_NONE CULL_CW CULL_CCW
+        CMP_NEVER CMP_LESS CMP_EQUAL CMP_LESSEQUAL CMP_GREATER CMP_NOTEQUAL CMP_GREATEREQUAL
+        CMP_ALWAYS FOG_NONE FOG_EXP FOG_EXP2 FOG_LINEAR STENCILOP_KEEP STENCILOP_ZERO
+        STENCILOP_REPLACE STENCILOP_INCRSAT STENCILOP_DECRSAT STENCILOP_INVERT STENCILOP_INCR
+        STENCILOP_DECR BLENDOP_ADD BLENDOP_SUBTRACT BLENDOP_REVSUBTRACT BLENDOP_MIN BLENDOP_MAX";
+    for (code, name) in device_values.split_ascii_whitespace().enumerate() {
+        if name == "-" {
+            continue;
+        }
+        assert_eq!(DeviceValue::from_name(name).map(|v| v as u32), Some(code as u32));
+        assert_eq!(parse_device_value(name), code as u32);
+        assert_eq!(DeviceValue::from_name(&name.to_ascii_lowercase()), None);
+    }
+    let sampler_values = "TEXADD_WRAP TEXADD_MIRROR TEXADD_CLAMP TEXADD_BORDER TEXADD_MIRRORONCE TEXFILT_NONE
+        TEXFILT_POINT TEXFILT_LINEAR TEXFILT_ANISOTROPIC TEXFILT_PYRAMIDALQUAD TEXFILT_GAUSSIANQUAD";
+    for (code, name) in sampler_values.split_ascii_whitespace().enumerate() {
+        assert_eq!(SamplerValue::from_name(name).map(|v| v as u32), Some(code as u32));
+        assert_eq!(parse_sampler_value(name), code as u32);
+        assert_eq!(SamplerValue::from_name(&name.to_ascii_lowercase()), None);
+    }
+}

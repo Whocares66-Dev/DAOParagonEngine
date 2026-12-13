@@ -1,7 +1,7 @@
 use crate::gff3;
 
 use super::variables::var_table;
-use super::{InventoryEntry, VarEntry, byte, dword, int, list_entries, loc, resref, short, text};
+use super::{InventoryEntry, VarEntry, byte, dword, int, loc, resref, short, text};
 
 view!(
     /// A creature template's top struct (`.utc`).
@@ -81,23 +81,19 @@ impl<'a> Creature<'a> {
     /// Equip_ItemList: the items it wears, each entry's struct id its INVENTORY_SLOT_* (`LoadEquipItemList`
     /// 0x006BCC30). An entry that names no struct of the file is left out.
     pub fn equip_item_list(&self) -> Vec<InventoryEntry<'a>> {
-        self.0
-            .list("Equip_ItemList")
-            .into_iter()
-            .map(InventoryEntry::of)
-            .collect()
+        self.0.list_iter("Equip_ItemList").map(InventoryEntry::of).collect()
     }
 
     /// ItemList: the items it carries (`ItemLocation::LoadItemsFromTemplate` 0x00761EC0).
     pub fn item_list(&self) -> Vec<InventoryEntry<'a>> {
-        self.0.list("ItemList").into_iter().map(InventoryEntry::of).collect()
+        self.0.list_iter("ItemList").map(InventoryEntry::of).collect()
     }
 
     /// The numbers of a list of one kind of ability, in the list's order, an entry without the number as none: the
     /// exe takes -1 for one and adds no ability for -1 (`LoadTemplateAbilityList` 0x0071ECD0).
     pub fn abilities(&self, list: AbilityList) -> Vec<Option<i32>> {
         let (label, number) = list.labels();
-        list_entries(&self.0, label).map(|entry| entry.i32(number)).collect()
+        self.0.map_list(label, |entry| entry.i32(number)).collect()
     }
 
     /// VarTable.
@@ -155,7 +151,7 @@ impl<'a> AppearanceData<'a> {
     /// PartList, every entry the file has; the exe reads the first six alone, each entry's struct id the part
     /// (`CAppearance::ReadFromGff3`).
     pub fn part_list(&self) -> Vec<PartEntry<'a>> {
-        self.0.list("PartList").into_iter().map(PartEntry).collect()
+        self.0.list_iter("PartList").map(PartEntry).collect()
     }
 }
 

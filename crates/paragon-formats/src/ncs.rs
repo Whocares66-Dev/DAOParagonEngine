@@ -25,124 +25,91 @@ pub const RESOURCE: u8 = 0x60;
 /// Type byte for an `EQUAL` or `NEQUAL` of two structures (its size follows the type byte).
 pub const STRUCTURES: u8 = 0x24;
 
-/// A compiled script VM opcode.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(u8)]
-pub enum Op {
-    CpDownSp = 0x01,
-    RsAdd = 0x02,
-    CpTopSp = 0x03,
-    Const = 0x04,
-    Action = 0x05,
-    LogAnd = 0x06,
-    LogOr = 0x07,
-    IncOr = 0x08,
-    ExcOr = 0x09,
-    BoolAnd = 0x0A,
-    Equal = 0x0B,
-    NEqual = 0x0C,
-    Geq = 0x0D,
-    Gt = 0x0E,
-    Lt = 0x0F,
-    Leq = 0x10,
-    ShLeft = 0x11,
-    ShRight = 0x12,
-    UShRight = 0x13,
-    Add = 0x14,
-    Sub = 0x15,
-    Mul = 0x16,
-    Div = 0x17,
-    Mod = 0x18,
-    Neg = 0x19,
-    Comp = 0x1A,
-    MovSp = 0x1B,
-    StoreStateAll = 0x1C,
-    Jmp = 0x1D,
-    Jsr = 0x1E,
-    Jz = 0x1F,
-    Retn = 0x20,
-    Destruct = 0x21,
-    NotI = 0x22,
-    DecISp = 0x23,
-    IncISp = 0x24,
-    Jnz = 0x25,
-    CpDownBp = 0x26,
-    CpTopBp = 0x27,
-    DecIBp = 0x28,
-    IncIBp = 0x29,
-    SaveBp = 0x2A,
-    RestoreBp = 0x2B,
-    StoreState = 0x2C,
-    #[default]
-    Nop = 0x2D,
-    WaitFor = 0x2E,
-    WaitUntil = 0x2F,
-    CpSpToAl = 0x30,
-    CpBpToAl = 0x31,
-    CpAlToPSp = 0x32,
-    CpAlToPBp = 0x33,
-    StoreFullState = 0x34,
-    AbortScript = 0x35,
-    StoreWaitUntilTimer = 0x36,
+macro_rules! opcodes {
+    ($( $(#[$attr:meta])* $op:ident = $code:literal => $name:literal, )*) => {
+        /// A compiled script VM opcode.
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        #[repr(u8)]
+        pub enum Op {
+            $( $(#[$attr])* $op = $code, )*
+        }
+
+        impl Op {
+            /// Decodes a raw opcode byte, returning `None` for 0 or values past `0x36`.
+            pub fn from_u8(code: u8) -> Option<Self> {
+                match code {
+                    $( $code => Some(Self::$op), )*
+                    _ => None,
+                }
+            }
+
+            /// Returns the opcode's name as the toolset's compiler writes it (`"CPDOWNSP"`).
+            pub fn name(self) -> &'static str {
+                match self {
+                    $( Self::$op => $name, )*
+                }
+            }
+        }
+    };
 }
 
-const NAMES: [&str; 0x37] = [
-    "",
-    "CPDOWNSP",
-    "RSADD",
-    "CPTOPSP",
-    "CONST",
-    "ACTION",
-    "LOGAND",
-    "LOGOR",
-    "INCOR",
-    "EXCOR",
-    "BOOLAND",
-    "EQUAL",
-    "NEQUAL",
-    "GEQ",
-    "GT",
-    "LT",
-    "LEQ",
-    "SHLEFT",
-    "SHRIGHT",
-    "USHRIGHT",
-    "ADD",
-    "SUB",
-    "MUL",
-    "DIV",
-    "MOD",
-    "NEG",
-    "COMP",
-    "MOVSP",
-    "STORE_STATEALL",
-    "JMP",
-    "JSR",
-    "JZ",
-    "RETN",
-    "DESTRUCT",
-    "NOTI",
-    "DECISP",
-    "INCISP",
-    "JNZ",
-    "CPDOWNBP",
-    "CPTOPBP",
-    "DECIBP",
-    "INCIBP",
-    "SAVEBP",
-    "RESTOREBP",
-    "STORE_STATE",
-    "NOP",
-    "WAITFOR",
-    "WAITUNTIL",
-    "CPSPTOAL",
-    "CPBPTOAL",
-    "CPALTOPSP",
-    "CPALTOPBP",
-    "STORE_FULL_STATE",
-    "ABORTSCRIPT",
-    "STOREWAITUNTILTIMER",
-];
+opcodes! {
+    CpDownSp = 0x01 => "CPDOWNSP",
+    RsAdd = 0x02 => "RSADD",
+    CpTopSp = 0x03 => "CPTOPSP",
+    Const = 0x04 => "CONST",
+    Action = 0x05 => "ACTION",
+    LogAnd = 0x06 => "LOGAND",
+    LogOr = 0x07 => "LOGOR",
+    IncOr = 0x08 => "INCOR",
+    ExcOr = 0x09 => "EXCOR",
+    BoolAnd = 0x0A => "BOOLAND",
+    Equal = 0x0B => "EQUAL",
+    NEqual = 0x0C => "NEQUAL",
+    Geq = 0x0D => "GEQ",
+    Gt = 0x0E => "GT",
+    Lt = 0x0F => "LT",
+    Leq = 0x10 => "LEQ",
+    ShLeft = 0x11 => "SHLEFT",
+    ShRight = 0x12 => "SHRIGHT",
+    UShRight = 0x13 => "USHRIGHT",
+    Add = 0x14 => "ADD",
+    Sub = 0x15 => "SUB",
+    Mul = 0x16 => "MUL",
+    Div = 0x17 => "DIV",
+    Mod = 0x18 => "MOD",
+    Neg = 0x19 => "NEG",
+    Comp = 0x1A => "COMP",
+    MovSp = 0x1B => "MOVSP",
+    StoreStateAll = 0x1C => "STORE_STATEALL",
+    Jmp = 0x1D => "JMP",
+    Jsr = 0x1E => "JSR",
+    Jz = 0x1F => "JZ",
+    Retn = 0x20 => "RETN",
+    Destruct = 0x21 => "DESTRUCT",
+    NotI = 0x22 => "NOTI",
+    DecISp = 0x23 => "DECISP",
+    IncISp = 0x24 => "INCISP",
+    Jnz = 0x25 => "JNZ",
+    CpDownBp = 0x26 => "CPDOWNBP",
+    CpTopBp = 0x27 => "CPTOPBP",
+    DecIBp = 0x28 => "DECIBP",
+    IncIBp = 0x29 => "INCIBP",
+    SaveBp = 0x2A => "SAVEBP",
+    RestoreBp = 0x2B => "RESTOREBP",
+    StoreState = 0x2C => "STORE_STATE",
+    #[default]
+    Nop = 0x2D => "NOP",
+    WaitFor = 0x2E => "WAITFOR",
+    WaitUntil = 0x2F => "WAITUNTIL",
+    CpSpToAl = 0x30 => "CPSPTOAL",
+    CpBpToAl = 0x31 => "CPBPTOAL",
+    CpAlToPSp = 0x32 => "CPALTOPSP",
+    CpAlToPBp = 0x33 => "CPALTOPBP",
+    StoreFullState = 0x34 => "STORE_FULL_STATE",
+    AbortScript = 0x35 => "ABORTSCRIPT",
+    StoreWaitUntilTimer = 0x36 => "STOREWAITUNTILTIMER",
+}
 
 const STRUCTURE_NAMES: [&str; 10] = [
     "event",
@@ -182,74 +149,6 @@ const STRUCTURE_ARRAYS: [&str; 10] = [
     "structure 8[]",
     "structure 9[]",
 ];
-
-impl Op {
-    /// Decodes a raw opcode byte, returning `None` for 0 or values past `0x36`.
-    pub fn from_u8(code: u8) -> Option<Self> {
-        Some(match code {
-            0x01 => Self::CpDownSp,
-            0x02 => Self::RsAdd,
-            0x03 => Self::CpTopSp,
-            0x04 => Self::Const,
-            0x05 => Self::Action,
-            0x06 => Self::LogAnd,
-            0x07 => Self::LogOr,
-            0x08 => Self::IncOr,
-            0x09 => Self::ExcOr,
-            0x0A => Self::BoolAnd,
-            0x0B => Self::Equal,
-            0x0C => Self::NEqual,
-            0x0D => Self::Geq,
-            0x0E => Self::Gt,
-            0x0F => Self::Lt,
-            0x10 => Self::Leq,
-            0x11 => Self::ShLeft,
-            0x12 => Self::ShRight,
-            0x13 => Self::UShRight,
-            0x14 => Self::Add,
-            0x15 => Self::Sub,
-            0x16 => Self::Mul,
-            0x17 => Self::Div,
-            0x18 => Self::Mod,
-            0x19 => Self::Neg,
-            0x1A => Self::Comp,
-            0x1B => Self::MovSp,
-            0x1C => Self::StoreStateAll,
-            0x1D => Self::Jmp,
-            0x1E => Self::Jsr,
-            0x1F => Self::Jz,
-            0x20 => Self::Retn,
-            0x21 => Self::Destruct,
-            0x22 => Self::NotI,
-            0x23 => Self::DecISp,
-            0x24 => Self::IncISp,
-            0x25 => Self::Jnz,
-            0x26 => Self::CpDownBp,
-            0x27 => Self::CpTopBp,
-            0x28 => Self::DecIBp,
-            0x29 => Self::IncIBp,
-            0x2A => Self::SaveBp,
-            0x2B => Self::RestoreBp,
-            0x2C => Self::StoreState,
-            0x2D => Self::Nop,
-            0x2E => Self::WaitFor,
-            0x2F => Self::WaitUntil,
-            0x30 => Self::CpSpToAl,
-            0x31 => Self::CpBpToAl,
-            0x32 => Self::CpAlToPSp,
-            0x33 => Self::CpAlToPBp,
-            0x34 => Self::StoreFullState,
-            0x35 => Self::AbortScript,
-            0x36 => Self::StoreWaitUntilTimer,
-            _ => return None,
-        })
-    }
-
-    /// Returns the opcode's name as the toolset's compiler writes it (`"CPDOWNSP"`).
-    pub fn name(self) -> &'static str {
-        NAMES[self as usize]
-    }
-}
 
 /// Returns a type byte's name (`"int"`, `"string, string"`, `"location"`, `"effect[]"`), or `""` for none.
 pub fn type_name(ty: u8) -> &'static str {
@@ -578,6 +477,27 @@ pub fn disassemble(script: &Script) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opcode_bytes_and_compiler_names() {
+        let mut names = "CPDOWNSP RSADD CPTOPSP CONST ACTION LOGAND LOGOR INCOR EXCOR BOOLAND EQUAL NEQUAL GEQ GT
+            LT LEQ SHLEFT SHRIGHT USHRIGHT ADD SUB MUL DIV MOD NEG COMP MOVSP STORE_STATEALL JMP JSR
+            JZ RETN DESTRUCT NOTI DECISP INCISP JNZ CPDOWNBP CPTOPBP DECIBP INCIBP SAVEBP RESTOREBP
+            STORE_STATE NOP WAITFOR WAITUNTIL CPSPTOAL CPBPTOAL CPALTOPSP CPALTOPBP STORE_FULL_STATE
+            ABORTSCRIPT STOREWAITUNTILTIMER"
+            .split_ascii_whitespace();
+        assert_eq!(Op::default(), Op::Nop);
+        for byte in u8::MIN..=u8::MAX {
+            if (1..=0x36).contains(&byte) {
+                let op = Op::from_u8(byte).unwrap();
+                assert_eq!(op as u8, byte);
+                assert_eq!(Some(op.name()), names.next());
+            } else {
+                assert_eq!(Op::from_u8(byte), None);
+            }
+        }
+        assert_eq!(names.next(), None);
+    }
 
     fn header() -> Vec<u8> {
         let mut out = b"NCS V1.0B".to_vec();
