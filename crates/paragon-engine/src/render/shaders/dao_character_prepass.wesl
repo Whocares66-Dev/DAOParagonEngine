@@ -82,146 +82,96 @@ struct DaoCharacterBindings {
 }
 
 fn character_prepass_discard(in: prepass_io::VertexOutput) {
-    @if(BINDLESS) {
-        let slot = mesh[in.instance_index].material_and_lightmap_bind_group_slot & 0xffffu;
-        let bindings = material_indices[slot];
-        let mat_idx = bindings.material;
-        let variant = material_array[mat_idx].variant;
-        let misc_x = material_array[mat_idx].misc.x;
-        let alpha_test = material_array[mat_idx].alpha_test;
-        // Variant 8 (Hair2 LOD2/3) and variant 6 (Eye0) are solid and never discard.
-        if ((variant.x > 7.5 && variant.x < 8.5) || (variant.x > 5.5 && variant.x < 6.5)) {
-            return;
-        }
-        var uv = vec2<f32>(0.0);
-        @if(VERTEX_UVS_A) {
-            uv = in.uv;
-        }
-        let tex = bindless_textures_2d[bindings.decal_texture];
-        let samp = bindless_samplers_filtering[bindings.decal_sampler];
-        // Variant 7 (Eyelash0.psh): diffuse sampled at -2.5 mip bias, alpha scaled by opacity.
-        if (variant.x > 6.5 && variant.x < 7.5) {
-            let alpha = textureSampleBias(tex, samp, uv, -2.5).a * misc_x;
-            @if(A2C_PREPASS_CORE) {
-                let fw = fwidth(alpha);
-                if (alpha_test_is_greater(alpha_test)) {
-                    if (sharpen_cutout_alpha_fw(alpha, alpha_test.y, fw) < 0.99) {
-                        discard;
-                    }
-                } else if (alpha_test_discard(alpha, alpha_test)) {
-                    discard;
-                }
-            }
-            @else {
-                if (alpha_test_discard(alpha, alpha_test)) {
-                    discard;
-                }
-            }
-            return;
-        }
-        // Variant 3 (Hair0.psh): packed texture's blue channel holds the strand cover.
-        if (variant.x > 2.5 && variant.x < 3.5) {
-            let cover = textureSample(tex, samp, uv).b * misc_x;
-            if (alpha_test_discard(cover, alpha_test)) {
-                discard;
-            }
-            return;
-        }
-        let decal = textureSample(tex, samp, uv);
+    @if(BINDLESS)
+    let slot = mesh[in.instance_index].material_and_lightmap_bind_group_slot & 0xffffu;
+    @if(BINDLESS)
+    let bindings = material_indices[slot];
+    @if(BINDLESS)
+    let mat_idx = bindings.material;
+    @if(BINDLESS)
+    let variant = material_array[mat_idx].variant;
+    @else
+    let variant = material_uniform.variant;
+    @if(BINDLESS)
+    let misc_x = material_array[mat_idx].misc.x;
+    @else
+    let misc_x = material_uniform.misc.x;
+    @if(BINDLESS)
+    let alpha_test = material_array[mat_idx].alpha_test;
+    @else
+    let alpha_test = material_uniform.alpha_test;
+
+    // Variant 8 (Hair2 LOD2/3) and variant 6 (Eye0) are solid and never discard.
+    if ((variant.x > 7.5 && variant.x < 8.5) || (variant.x > 5.5 && variant.x < 6.5)) {
+        return;
+    }
+    var uv = vec2<f32>(0.0);
+    @if(VERTEX_UVS_A) {
+        uv = in.uv;
+    }
+    @if(BINDLESS)
+    let tex = bindless_textures_2d[bindings.decal_texture];
+    @else
+    let tex = decal_texture;
+    @if(BINDLESS)
+    let samp = bindless_samplers_filtering[bindings.decal_sampler];
+    @else
+    let samp = decal_sampler;
+
+    // Variant 7 (Eyelash0.psh): diffuse sampled at -2.5 mip bias, alpha scaled by opacity.
+    if (variant.x > 6.5 && variant.x < 7.5) {
+        let alpha = textureSampleBias(tex, samp, uv, -2.5).a * misc_x;
         @if(A2C_PREPASS_CORE) {
-            let decal_fw = fwidth(decal.a);
-            if (variant.y > 0.5 && sharpen_cutout_alpha_fw(decal.a, 0.5, decal_fw) < 0.99) {
-                discard;
-            }
-            let alpha = decal.a * misc_x;
-            let alpha_fw = fwidth(alpha);
-            if (variant.z > 0.5) {
-                if (alpha_test_is_greater(alpha_test)) {
-                    if (sharpen_cutout_alpha_fw(alpha, alpha_test.y, alpha_fw) < 0.99) {
-                        discard;
-                    }
-                } else if (alpha_test_discard(alpha, alpha_test)) {
+            let fw = fwidth(alpha);
+            if (alpha_test_is_greater(alpha_test)) {
+                if (sharpen_cutout_alpha_fw(alpha, alpha_test.y, fw) < 0.99) {
                     discard;
                 }
+            } else if (alpha_test_discard(alpha, alpha_test)) {
+                discard;
             }
         }
         @else {
-            if (variant.y > 0.5 && decal.a < 0.5) {
+            if (alpha_test_discard(alpha, alpha_test)) {
                 discard;
             }
-            if (variant.z > 0.5) {
-                let alpha = decal.a * misc_x;
-                if (alpha_test_discard(alpha, alpha_test)) {
+        }
+        return;
+    }
+    // Variant 3 (Hair0.psh): packed texture's blue channel holds the strand cover.
+    if (variant.x > 2.5 && variant.x < 3.5) {
+        let cover = textureSample(tex, samp, uv).b * misc_x;
+        if (alpha_test_discard(cover, alpha_test)) {
+            discard;
+        }
+        return;
+    }
+    let decal = textureSample(tex, samp, uv);
+    @if(A2C_PREPASS_CORE) {
+        let decal_fw = fwidth(decal.a);
+        if (variant.y > 0.5 && sharpen_cutout_alpha_fw(decal.a, 0.5, decal_fw) < 0.99) {
+            discard;
+        }
+        let alpha = decal.a * misc_x;
+        let alpha_fw = fwidth(alpha);
+        if (variant.z > 0.5) {
+            if (alpha_test_is_greater(alpha_test)) {
+                if (sharpen_cutout_alpha_fw(alpha, alpha_test.y, alpha_fw) < 0.99) {
                     discard;
                 }
+            } else if (alpha_test_discard(alpha, alpha_test)) {
+                discard;
             }
         }
     }
     @else {
-        // Variant 8 (Hair2 LOD2/3) and variant 6 (Eye0) are solid and never discard.
-        if ((material_uniform.variant.x > 7.5 && material_uniform.variant.x < 8.5)
-            || (material_uniform.variant.x > 5.5 && material_uniform.variant.x < 6.5)) {
-            return;
+        if (variant.y > 0.5 && decal.a < 0.5) {
+            discard;
         }
-        var uv = vec2<f32>(0.0);
-        @if(VERTEX_UVS_A) {
-            uv = in.uv;
-        }
-        // Variant 7 (Eyelash0.psh): diffuse sampled at -2.5 mip bias, alpha scaled by opacity.
-        if (material_uniform.variant.x > 6.5 && material_uniform.variant.x < 7.5) {
-            let alpha = textureSampleBias(decal_texture, decal_sampler, uv, -2.5).a * material_uniform.misc.x;
-            @if(A2C_PREPASS_CORE) {
-                let fw = fwidth(alpha);
-                if (alpha_test_is_greater(material_uniform.alpha_test)) {
-                    if (sharpen_cutout_alpha_fw(alpha, material_uniform.alpha_test.y, fw) < 0.99) {
-                        discard;
-                    }
-                } else if (alpha_test_discard(alpha, material_uniform.alpha_test)) {
-                    discard;
-                }
-            }
-            @else {
-                if (alpha_test_discard(alpha, material_uniform.alpha_test)) {
-                    discard;
-                }
-            }
-            return;
-        }
-        // Variant 3 (Hair0.psh): packed texture's blue channel holds the strand cover.
-        if (material_uniform.variant.x > 2.5 && material_uniform.variant.x < 3.5) {
-            let cover = textureSample(decal_texture, decal_sampler, uv).b * material_uniform.misc.x;
-            if (alpha_test_discard(cover, material_uniform.alpha_test)) {
+        if (variant.z > 0.5) {
+            let alpha = decal.a * misc_x;
+            if (alpha_test_discard(alpha, alpha_test)) {
                 discard;
-            }
-            return;
-        }
-        let decal = textureSample(decal_texture, decal_sampler, uv);
-        @if(A2C_PREPASS_CORE) {
-            let decal_fw = fwidth(decal.a);
-            if (material_uniform.variant.y > 0.5 && sharpen_cutout_alpha_fw(decal.a, 0.5, decal_fw) < 0.99) {
-                discard;
-            }
-            let alpha = decal.a * material_uniform.misc.x;
-            let alpha_fw = fwidth(alpha);
-            if (material_uniform.variant.z > 0.5) {
-                if (alpha_test_is_greater(material_uniform.alpha_test)) {
-                    if (sharpen_cutout_alpha_fw(alpha, material_uniform.alpha_test.y, alpha_fw) < 0.99) {
-                        discard;
-                    }
-                } else if (alpha_test_discard(alpha, material_uniform.alpha_test)) {
-                    discard;
-                }
-            }
-        }
-        @else {
-            if (material_uniform.variant.y > 0.5 && decal.a < 0.5) {
-                discard;
-            }
-            if (material_uniform.variant.z > 0.5) {
-                let alpha = decal.a * material_uniform.misc.x;
-                if (alpha_test_discard(alpha, material_uniform.alpha_test)) {
-                    discard;
-                }
             }
         }
     }

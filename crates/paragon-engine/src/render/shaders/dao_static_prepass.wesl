@@ -56,80 +56,53 @@ struct DaoStaticBindings {
 }
 
 fn static_prepass_discard(in: prepass_io::VertexOutput) {
-    @if(BINDLESS) {
-        let slot = mesh[in.instance_index].material_and_lightmap_bind_group_slot & 0xffffu;
-        let bindings = material_indices[slot];
-        let material = material_array[bindings.material];
-        let variant = u32(material.variant.x);
-        if (variant == 3u) {
-            return;
+    @if(BINDLESS)
+    let slot = mesh[in.instance_index].material_and_lightmap_bind_group_slot & 0xffffu;
+    @if(BINDLESS)
+    let bindings = material_indices[slot];
+    @if(BINDLESS)
+    let material = material_array[bindings.material];
+    @else
+    let material = material_uniform;
+
+    let variant = u32(material.variant.x);
+    if (variant == 3u) {
+        return;
+    }
+    var decal_alpha = 1.0;
+    @if(VERTEX_UVS_A) {
+        @if(BINDLESS)
+        decal_alpha = textureSampleBias(
+            bindless_textures_2d[bindings.decal_texture],
+            bindless_samplers_filtering[bindings.decal_sampler],
+            in.uv,
+            -0.5,
+        ).a;
+        @else
+        decal_alpha = textureSampleBias(decal_texture, decal_sampler, in.uv, -0.5).a;
+    }
+    let alpha = decal_alpha * material.misc.x;
+    let out_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u || variant == 8u);
+    @if(A2C_PREPASS_CORE) {
+        let alpha_fw = fwidth(alpha);
+        let out_fw = fwidth(out_alpha);
+        if ((variant == 2u || variant == 6u) && sharpen_cutout_alpha_fw(alpha, 0.3, alpha_fw) < 0.99) {
+            discard;
         }
-        var decal_alpha = 1.0;
-        @if(VERTEX_UVS_A) {
-            decal_alpha = textureSampleBias(
-                bindless_textures_2d[bindings.decal_texture],
-                bindless_samplers_filtering[bindings.decal_sampler],
-                in.uv,
-                -0.5,
-            ).a;
-        }
-        let alpha = decal_alpha * material.misc.x;
-        let out_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u || variant == 8u);
-        @if(A2C_PREPASS_CORE) {
-            let alpha_fw = fwidth(alpha);
-            let out_fw = fwidth(out_alpha);
-            if ((variant == 2u || variant == 6u) && sharpen_cutout_alpha_fw(alpha, 0.3, alpha_fw) < 0.99) {
+        if (alpha_test_is_greater(material.alpha_test)) {
+            if (sharpen_cutout_alpha_fw(out_alpha, material.alpha_test.y, out_fw) < 0.99) {
                 discard;
             }
-            if (alpha_test_is_greater(material.alpha_test)) {
-                if (sharpen_cutout_alpha_fw(out_alpha, material.alpha_test.y, out_fw) < 0.99) {
-                    discard;
-                }
-            } else if (alpha_test_discard(out_alpha, material.alpha_test)) {
-                discard;
-            }
-        }
-        @else {
-            if ((variant == 2u || variant == 6u) && alpha < 0.3) {
-                discard;
-            }
-            if (alpha_test_discard(out_alpha, material.alpha_test)) {
-                discard;
-            }
+        } else if (alpha_test_discard(out_alpha, material.alpha_test)) {
+            discard;
         }
     }
     @else {
-        let variant = u32(material_uniform.variant.x);
-        if (variant == 3u) {
-            return;
+        if ((variant == 2u || variant == 6u) && alpha < 0.3) {
+            discard;
         }
-        var decal_alpha = 1.0;
-        @if(VERTEX_UVS_A) {
-            decal_alpha = textureSampleBias(decal_texture, decal_sampler, in.uv, -0.5).a;
-        }
-        let alpha = decal_alpha * material_uniform.misc.x;
-        let out_alpha = select(alpha, material_uniform.misc.x, variant == 0u || variant == 4u || variant == 7u || variant == 8u);
-        @if(A2C_PREPASS_CORE) {
-            let alpha_fw = fwidth(alpha);
-            let out_fw = fwidth(out_alpha);
-            if ((variant == 2u || variant == 6u) && sharpen_cutout_alpha_fw(alpha, 0.3, alpha_fw) < 0.99) {
-                discard;
-            }
-            if (alpha_test_is_greater(material_uniform.alpha_test)) {
-                if (sharpen_cutout_alpha_fw(out_alpha, material_uniform.alpha_test.y, out_fw) < 0.99) {
-                    discard;
-                }
-            } else if (alpha_test_discard(out_alpha, material_uniform.alpha_test)) {
-                discard;
-            }
-        }
-        @else {
-            if ((variant == 2u || variant == 6u) && alpha < 0.3) {
-                discard;
-            }
-            if (alpha_test_discard(out_alpha, material_uniform.alpha_test)) {
-                discard;
-            }
+        if (alpha_test_discard(out_alpha, material.alpha_test)) {
+            discard;
         }
     }
 }

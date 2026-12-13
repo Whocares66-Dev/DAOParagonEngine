@@ -750,10 +750,12 @@ fn fragment() -> @location(0) vec4<f32> {
         }
     }
 
-    #[test]
-    fn fragments_link_and_validate_with_read_only_storage() {
+    fn fragment_cache() -> (
+        bevy::shader::ShaderCache<String, ()>,
+        bevy::asset::Assets<bevy::shader::Shader>,
+    ) {
         use bevy::asset::Assets;
-        use bevy::shader::{Shader, ShaderCache, ShaderCacheSource, ShaderDefVal};
+        use bevy::shader::{Shader, ShaderCache, ShaderCacheSource};
 
         let mut cache = ShaderCache::new((), |_, source, _| match source {
             ShaderCacheSource::Wgsl(wgsl) => Ok(wgsl),
@@ -778,15 +780,27 @@ fn fragment() -> @location(0) vec4<f32> {
                 "embedded://bevy_pbr/prepass/io.wesl",
                 r#"struct VertexOutput {
                     @builtin(position) position: vec4<f32>,
-                    @location(0) uv: vec2<f32>,
+                    @if(VERTEX_UVS_A) @location(0) uv: vec2<f32>,
                     @location(2) world_normal: vec3<f32>,
                     @location(4) world_position: vec4<f32>,
                     @location(6) unclipped_depth: f32,
+                    @if(BINDLESS) @location(7) @interpolate(flat) instance_index: u32,
                 };
                 struct FragmentOutput {
                     @location(0) normal: vec4<f32>,
                     @builtin(frag_depth) frag_depth: f32,
                 };"#,
+            ),
+            (
+                "embedded://bevy_render/bindless.wesl",
+                r#"enable wgpu_binding_array;
+                   @group(constants::MATERIAL_BIND_GROUP) @binding(1) var bindless_samplers_filtering: binding_array<sampler>;
+                   @group(constants::MATERIAL_BIND_GROUP) @binding(5) var bindless_textures_2d: binding_array<texture_2d<f32>>;"#,
+            ),
+            (
+                "embedded://bevy_pbr/render/mesh_bindings.wesl",
+                r#"struct Mesh { material_and_lightmap_bind_group_slot: u32 };
+                   @group(2) @binding(0) var<storage> mesh: array<Mesh>;"#,
             ),
             (
                 "embedded://bevy_pbr/render/mesh_functions.wesl",
@@ -838,6 +852,64 @@ fn fragment() -> @location(0) vec4<f32> {
             let shader = Shader::from_wesl(source, path);
             cache.set_shader(shaders.add(shader.clone()).id(), shader);
         }
+        (cache, shaders)
+    }
+
+    #[test]
+    fn cutout_prepasses_validate_all_binding_coverage_uv_and_output_modes() {
+        use bevy::shader::{Shader, ShaderDefVal};
+        use naga::valid::{Capabilities, ValidationFlags, Validator};
+
+        let (mut cache, mut shaders) = fragment_cache();
+        for (family, source) in [
+            ("character", include_str!("shaders/dao_character_prepass.wesl")),
+            ("static", include_str!("shaders/dao_static_prepass.wesl")),
+        ] {
+            let shader = Shader::from_wesl(
+                source,
+                format!("embedded://paragon_engine/render/shaders/dao_{family}_prepass.wesl"),
+            );
+            let id = shaders.add(shader.clone()).id();
+            cache.set_shader(id, shader);
+            for bindless in [false, true] {
+                let caps = if bindless {
+                    Capabilities::TEXTURE_AND_SAMPLER_BINDING_ARRAY
+                        | Capabilities::TEXTURE_AND_SAMPLER_BINDING_ARRAY_NON_UNIFORM_INDEXING
+                } else {
+                    Capabilities::empty()
+                };
+                for a2c in [false, true] {
+                    for uv in [false, true] {
+                        for output in [false, true] {
+                            let defs = [
+                                ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
+                                ShaderDefVal::Bool("BINDLESS".into(), bindless),
+                                ShaderDefVal::Bool("A2C_PREPASS_CORE".into(), a2c),
+                                ShaderDefVal::Bool("VERTEX_UVS_A".into(), uv),
+                                ShaderDefVal::Bool("PREPASS_FRAGMENT".into(), output),
+                                ShaderDefVal::Bool("NORMAL_PREPASS".into(), output),
+                                ShaderDefVal::Bool("UNCLIPPED_DEPTH_ORTHO_EMULATION".into(), output),
+                            ];
+                            let wgsl = cache
+                                .get(0, id, &defs)
+                                .unwrap_or_else(|e| panic!("{family} {defs:?}: {e:?}"));
+                            let module = naga::front::wgsl::parse_str(&wgsl)
+                                .unwrap_or_else(|e| panic!("{family} {defs:?}: {}", e.emit_to_string(&wgsl)));
+                            Validator::new(ValidationFlags::all(), caps)
+                                .validate(&module)
+                                .unwrap_or_else(|e| panic!("{family} {defs:?}: {}", e.emit_to_string(&wgsl)));
+                            assert_eq!(module.entry_points[0].function.result.is_some(), output);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fragments_link_and_validate_with_read_only_storage() {
+        use bevy::shader::{Shader, ShaderDefVal};
+        let (mut cache, mut shaders) = fragment_cache();
         for relief in [false, true] {
             for (path, source, storage_bindings) in [
                 (
