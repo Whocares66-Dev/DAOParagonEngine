@@ -29,6 +29,7 @@ ROOT = Path(bridge.ROOT)
 OUTPUT = ROOT / "scratch" / "playthrough"
 STATE = ("status", "snapshot", "area_objects", "journal", "watchdog", "perf", "party")
 LOG = logging.getLogger("playthrough")
+ENCOUNTER_RADIUS = 25.0
 
 # Keyword arguments match BRP verbatim, including camelCase arguments like targetId.
 METHODS = """
@@ -502,7 +503,8 @@ class ParagonClient:
     def _enemies(area):
         pos = area["hero"]["position"]
         return sorted((c for c in area["creatures"] if c["active"] and c["hostile_to_hero"] and c["alive"]
-                       and math.dist(pos, c["position"]) <= 25), key=lambda c: math.dist(pos, c["position"]))
+                       and math.dist(pos, c["position"]) <= ENCOUNTER_RADIUS),
+                      key=lambda c: math.dist(pos, c["position"]))
 
     def _fight(self, seconds):
         deadline = time.monotonic() + seconds
@@ -551,7 +553,8 @@ class ParagonClient:
 
     def _loot(self):
         result = []
-        area = self.area_objects()
+        # Distant quest corpses can already have bags when the area loads.
+        area = self.area_objects(radius=ENCOUNTER_RADIUS)
         bags = set()
         for actor in area["creatures"]:
             if actor["dead"] and actor["lootable"] and not actor["is_party_member"]:

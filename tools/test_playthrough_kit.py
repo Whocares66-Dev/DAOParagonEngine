@@ -288,6 +288,22 @@ class KitTests(unittest.TestCase):
             call(kind="ability", tag="#1", targetId=3, ability=9), call(kind="attack", tag="#2", targetId=3)])
         game.loot.assert_called_once_with(container=3)
 
+    def test_nearby_fight_leaves_distant_quest_corpses_and_bags(self):
+        game = self.game
+        game.loot = Mock(return_value={"failed": False})
+
+        def objects(kind="all", radius=float("inf")):
+            bodies = [dict(id=i, dead=True, lootable=True, is_party_member=False, body_bag=i + 1)
+                      for i, distance in [(3, 4), (5, 160)] if distance <= radius]
+            bags = [dict(id=i, body_bag=True, has_items=1)
+                    for i, distance in [(4, 4), (6, 160), (7, 200)] if distance <= radius]
+            return dict(hero={"position": [0, 0, 0]}, creatures=[] if kind == "creatures" else bodies,
+                        placeables=bags)
+
+        game.area_objects = objects
+        game.fight_nearby(allow_immortal_fallback=False)
+        game.loot.assert_called_once_with(container=3)
+
     def test_unresponsive_engine_records_failing_method(self):
         with patch.object(kit.bridge, "rpc", side_effect=TimeoutError):
             with self.assertRaisesRegex(kit.PlaythroughError, "dialogue failed"):
