@@ -114,6 +114,11 @@ impl Gui {
         mut lock_tree: impl FnMut() -> T,
         mut walk: impl FnMut(&T, &str) -> Walk,
     ) -> usize {
+        // A modal can hide a movie before its first frame installs daoGet.
+        // Leave observers unread until their movie can receive the first batch.
+        if !self.shared.getter_registered.get() {
+            return 0;
+        }
         let removed = value_list(self.get_variable("TokenManager.RemoveTokenObserverBatchData"));
         let mut added = value_list(self.get_variable("TokenManager.AddTokenObserverBatchData"));
         if self

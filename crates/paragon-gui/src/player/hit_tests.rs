@@ -40,6 +40,29 @@ fn gui(own: (u32, u32), view: (u32, u32)) -> Gui {
     .unwrap()
 }
 
+#[test]
+fn token_updates_wait_for_the_first_frame_to_register_the_getter() {
+    use paragon_core::gui::tree::observer::Walk;
+
+    let mut movie = gui((80, 60), (80, 60));
+    movie.shared.observers.borrow_mut().legacy(None, "Party.Name");
+    let pump = |movie: &mut Gui| {
+        movie.pump_tokens(
+            0.0,
+            || (),
+            |_, _| Walk {
+                trail: 1,
+                text: Some("Dog".into()),
+            },
+        )
+    };
+    assert_eq!(pump(&mut movie), 0);
+    assert!(movie.shared.observers.borrow().list[0].token.is_unread());
+    movie.tick(0.0);
+    assert_eq!(pump(&mut movie), 1);
+    assert_eq!(pump(&mut movie), 0);
+}
+
 /// The hit test's point is the viewport's mapped through the view (`GFxMovieRoot::HitTest` 0x00950870), as a mouse
 /// event's is: a 1024 by 768 movie in a 1920 by 1200 view is centred, so the viewport's (448, 216) is the stage's
 /// corner and the tutorial box's arrow at (1891, 905) is the stage's (1443, 689) (#447: the raw point missed every

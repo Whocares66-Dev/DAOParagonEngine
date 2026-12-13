@@ -27,6 +27,7 @@ pub(super) struct Shared {
     pub(super) retval: RefCell<Option<Value>>,
     pub(super) retval2: RefCell<Option<Value>>,
     pub(super) observers: RefCell<Observers>,
+    pub(super) getter_registered: Cell<bool>,
     pub(super) traces: RefCell<Vec<String>>,
     pub(super) commands: RefCell<Vec<String>>,
     pub(super) record_commands: Cell<bool>,
@@ -42,6 +43,7 @@ impl Default for Shared {
             retval: RefCell::default(),
             retval2: RefCell::default(),
             observers: RefCell::default(),
+            getter_registered: Cell::new(false),
             traces: RefCell::default(),
             commands: RefCell::default(),
             record_commands: Cell::new(true),
@@ -225,7 +227,11 @@ impl ExternalInterfaceProvider for External {
         }
     }
 
-    fn on_callback_available(&self, _name: &str) {}
+    fn on_callback_available(&self, name: &str) {
+        if name == bridge::GET {
+            self.0.getter_registered.set(true);
+        }
+    }
 
     fn get_id(&self) -> Option<String> {
         None
