@@ -110,7 +110,7 @@ fn a_click_repeated_within_a_second_orders_nothing() {
         ms.store(i64::from(now), std::sync::atomic::Ordering::Relaxed);
         assert_eq!(clicked(&mut w, at).map(|g| g.1), ordered.then_some(at), "{case}");
         assert_eq!(
-            w.party_state().follow.last_orders.get(&hero),
+            w.part::<LastMoveOrder>(hero).map(|o| &o.0),
             Some(&LastOrder {
                 tick: kept.0,
                 point: kept.1
@@ -162,7 +162,7 @@ fn a_click_on_the_walks_goal_orders_nothing() {
         walk_to(&mut w, hero, end, Vec2::new(0.0, 1.0));
         assert_eq!(clicked(&mut w, at).map(|g| g.1), ordered.then_some(at), "{case}");
         assert_eq!(
-            w.party_state().follow.last_orders.get(&hero).map(|o| o.point),
+            w.part::<LastMoveOrder>(hero).map(|o| o.0.point),
             Some(at),
             "{case}: kept"
         );
@@ -321,4 +321,70 @@ fn a_move_click_answers_the_training() {
     w.clock_mut().now = 5.0;
     assert!(click_tells_the_training(&mut w, at), "a click elsewhere");
     assert_eq!(goal(&w, hero).map(|g| g.1), Some(at));
+}
+
+#[test]
+fn rekey_and_control_changes_keep_the_repeat_window_across_tick_wrap() {
+    let (mut w, f) = group(1, BEHIND);
+    let point = Vec3::new(0.0, 12.0, 0.0);
+    w.slice_mut().set_clock(|| (i64::from(u32::MAX) - 499) * 1000);
+    assert!(clicked(&mut w, point).is_some());
+    let hero = w.hero();
+    set_selection(&mut w, f[0], false);
+    w.rekey(hero, hero + 100);
+    assert!(w.part::<LastMoveOrder>(hero).is_none());
+    set_selection(&mut w, hero + 100, false);
+    w.slice_mut().set_clock(|| 499_000);
+    assert_eq!(clicked(&mut w, point), None, "999 ms after the first click");
+    w.slice_mut().set_clock(|| 500_000);
+    assert!(clicked(&mut w, point).is_some(), "the exact second is accepted");
+}
+
+#[test]
+fn an_inactive_follower_keeps_steering_history_off_area_and_across_pool_changes() {
+    let (mut w, f) = group(1, BEHIND);
+    let id = f[0];
+    let hero = w.hero();
+    w.slice_mut().set_clock(|| 10_000);
+    set_selection(&mut w, id, false);
+    let point = Vec3::new(2.0, 5.0, 1.0);
+    group_move(&mut commands(&mut w).game, point, true, None);
+    let kept = LastMoveOrder(LastOrder { tick: 10, point });
+    assert_eq!(w.part::<LastMoveOrder>(id), Some(&kept));
+    set_selection(&mut w, hero, false);
+    set_follower_state(&mut w, id, AVAILABLE);
+    let other = w.add(ObjectType::Area, "other", "", w.module(), Vec3::ZERO);
+    w.put_in_area(id, other);
+    w.activity_mut(id).unwrap().active = false;
+    assert!(pool(&w).contains(&id) && !members(&w).contains(&id));
+    crate::world::transition::drop_area_list(&mut w, &[other]);
+    assert_eq!(w.part::<LastMoveOrder>(id), Some(&kept));
+    w.put_in_area(id, w.place(hero).unwrap().area);
+    set_follower_state(&mut w, id, 0);
+    assert!(!pool(&w).contains(&id));
+    set_follower_state(&mut w, id, ACTIVE);
+    assert!(members(&w).contains(&id));
+    assert_eq!(w.part::<LastMoveOrder>(id), Some(&kept));
+    w.destroy(id).unwrap();
+    let area = w.place(hero).unwrap().area;
+    assert_eq!(w.add_as(Some(id), ObjectType::Creature, "", "", area, BEHIND), id);
+    assert!(w.part::<LastMoveOrder>(id).is_none());
+}
+
+#[test]
+fn steering_history_is_replaced_with_the_incoming_objects() {
+    let (mut w, _) = group(1, BEHIND);
+    let hero = w.hero();
+    w.slice_mut().set_clock(|| 0);
+    assert!(clicked(&mut w, Vec3::Y).is_some());
+    let mut ecs = bevy_ecs::world::World::new();
+    let live = w.move_into(&mut ecs);
+    assert_eq!(clicked(live, Vec3::Y), None);
+    let (mut next, _) = group(1, BEHIND);
+    next.slice_mut().set_clock(|| 0);
+    assert!(clicked(&mut next, Vec3::X).is_some());
+    live.unload_module(next);
+    assert_eq!(live.part::<LastMoveOrder>(hero).unwrap().0.point, Vec3::X);
+    assert_eq!(clicked(live, Vec3::X), None);
+    assert!(clicked(live, Vec3::Y).is_some());
 }

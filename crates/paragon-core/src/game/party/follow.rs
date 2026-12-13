@@ -61,16 +61,17 @@ pub(crate) use update::follow_update;
 pub use update::{flip_formation, flip_sides, party_after_conversation, replan};
 
 /// The party's follow state: its 0.5 s accumulator (party +0x224), the time since the sides last
-/// swapped (+0x228) and whether they are swapped (the byte +0x450 being 0); and each creature's
-/// last move order as its own steering keeps it (`PlayerSteering`'s `lastMoveTick` and
-/// `lastMovePoint`, 0x00764020), by the creature steered.
+/// swapped (+0x228) and whether they are swapped (the byte +0x450 being 0).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FollowState {
     pub timer: f32,
     pub since_flip: f32,
     pub swapped: bool,
-    pub last_orders: std::collections::HashMap<u32, LastOrder>,
 }
+
+/// Installed once on first use and retained through changes of control and party membership.
+#[derive(bevy_ecs::component::Component, Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LastMoveOrder(pub LastOrder);
 
 /// A steering's last kept move order (`PlayerSteering::MoveToPoint` 0x00764020, the stores at 0x00764131): the real
 /// clock's reading in whole milliseconds as `GetTickCount` gives it (`CALL 0x0041E870` at 0x00764040, a 32-bit count

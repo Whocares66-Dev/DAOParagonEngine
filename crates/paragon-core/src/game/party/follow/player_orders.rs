@@ -1,6 +1,8 @@
 //! Player move clicks, steering and staggered orders to selected creatures.
 
-use super::{Ground, LastOrder, SLOTS, flip_sides, issue_move, slot_of, slot_offset, slot_offset_location};
+use super::{
+    Ground, LastMoveOrder, LastOrder, SLOTS, flip_sides, issue_move, slot_of, slot_offset, slot_offset_location,
+};
 use crate::game::Game;
 use crate::game::commands::Location;
 use crate::game::party::selection::{self, controlled};
@@ -122,7 +124,7 @@ pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool, ground: Option<Gr
     // / JNP 0x0076413b` leaves before the keep, so neither the point nor the tick is kept then. A creature never
     // ordered has the constructor's tick 0 and the origin (0x00763650), which a machine up over a second never repeats:
     // none here.
-    if let Some(last) = game.world.party_state().follow.last_orders.get(&leader)
+    if let Some(LastMoveOrder(last)) = game.world.part::<LastMoveOrder>(leader)
         && now.wrapping_sub(last.tick) < REPEAT_WITHIN_MS
         && {
             let (dx, dy) = (last.point.x - point.x, last.point.y - point.y);
@@ -132,11 +134,12 @@ pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool, ground: Option<Gr
         return;
     }
     // Kept whether or not the group move follows (0x00764131).
-    game.world
-        .party_state_mut()
-        .follow
-        .last_orders
-        .insert(leader, LastOrder { tick: now, point });
+    let order = LastOrder { tick: now, point };
+    if let Some(last) = game.world.part_mut::<LastMoveOrder>(leader) {
+        last.0 = order;
+    } else {
+        game.world.insert_part(leader, LastMoveOrder(order));
+    }
     // The walk's own goal (the path object B's +0x30, `[[creature+0xA40]+0x30]`, which every stop zeroes, 0x00A62F30;
     // DAOLib dev/PATHFINDING.md): a click strictly within 0.1 m of it, in three dimensions (`007640af FLD [EAX+0x30]`
     // .. `00764108 FCOMP double ptr [0x00ae7d70] / TEST AH,0x1 / JNZ 0x00764131`), orders nothing. Not the creature's

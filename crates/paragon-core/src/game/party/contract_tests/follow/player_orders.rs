@@ -342,7 +342,7 @@ fn a_queued_moves_override_clears_the_queue() {
     );
     w.orders_mut(hero).unwrap().commands.clear();
     w.add_command(hero, wait(true));
-    w.party_state_mut().follow.last_orders.clear();
+    w.remove_part::<LastMoveOrder>(hero);
     group_move(&mut commands(&mut w).game, Vec3::new(5.0, 30.0, 0.0), true, None);
     let kinds: Vec<i32> = queued(&w, hero).iter().map(|c| c.kind).collect();
     assert_eq!(kinds, vec![WAIT, MOVE_TO_LOCATION]);

@@ -27,6 +27,7 @@ optional_parts! {
     RuntimeParts {
         pending_death: crate::world::state::death_effect::PendingDeath,
         slice_timer: crate::ai::ai_slice::ObjectSliceTimer,
+        last_move: crate::game::party::follow::LastMoveOrder,
     }
 }
 
