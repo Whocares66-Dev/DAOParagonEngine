@@ -100,6 +100,7 @@ fn apply_effect_plan(
     (level_root, plan): (Entity, EffectPlan),
 ) {
     let area = plan.area;
+    let ended: Vec<Entity> = plan.ends.iter().map(|&(entity, _)| entity).collect();
     for (entity, ending) in plan.ends {
         match ending {
             Ending::Destroy => end(commands, entity),
@@ -113,6 +114,14 @@ fn apply_effect_plan(
             }
         }
     }
+    if !plan.rebuilt_owners.is_empty() {
+        for (entity, mut effect) in playing.iter_mut() {
+            if ended.contains(&entity) || effect.asset.row.crust || !plan.rebuilt_owners.contains(&effect.owner) {
+                continue;
+            }
+            bind_emitter_attachments(&mut effect, install, &[], false, children, objects, physics);
+        }
+    }
     for PictureStart {
         object,
         id,
@@ -123,6 +132,7 @@ fn apply_effect_plan(
         appearance,
         wearer,
         weapon_model,
+        resume_duration,
     } in plan.starts
     {
         let at_location = object == area && place.is_some();
@@ -214,6 +224,10 @@ fn apply_effect_plan(
             }
         }
         effect.anchor = anchor;
+        if resume_duration {
+            effect.life.resume_duration();
+            effect.weight = 1.0;
+        }
         // FitDurationToVisual (0x0079FA70): a visual played once is the host's alone, played for the length the fit
         // gives an instant effect.
         if id.is_none() {

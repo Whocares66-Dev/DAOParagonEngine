@@ -95,6 +95,14 @@ impl EffectLife {
         self.phase
     }
 
+    /// Resumes a sustained effect directly in its `Duration` loop (skipping `Cast`/`Impact` onset)
+    /// when re-attaching after a figure rebuild such as helmet hiding/restoring in dialogue.
+    pub fn resume_duration(&mut self) {
+        if self.tree.has(Phase::Duration) {
+            self.phase = Phase::Duration;
+        }
+    }
+
     /// Whether it is a model played while its owner lasts ([`Lasting::WhileOwnerLasts`]).
     pub fn lasts_while_its_owner(&self) -> bool {
         self.lasting == Lasting::WhileOwnerLasts

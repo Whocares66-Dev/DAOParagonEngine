@@ -1498,8 +1498,11 @@ fn figure_rebuild_replays_despawned_crust_vfx_while_keeping_surviving_owner_vfx(
     // Register both held effects on `c` in core's world.
     {
         let w = rules::rules_mut(app.world_mut());
-        *w.effects_mut(c).expect("effects holder") =
-            vec![make_visual_effect(CRUST_ID, 90281), make_visual_effect(SURVIVING_ID, 90282)].into();
+        *w.effects_mut(c).expect("effects holder") = vec![
+            make_visual_effect(CRUST_ID, 90281),
+            make_visual_effect(SURVIVING_ID, 90282),
+        ]
+        .into();
     }
 
     // Spawn a figure + GOB child for the crust effect, and a surviving root for the non-crust effect.
@@ -1517,6 +1520,7 @@ fn figure_rebuild_replays_despawned_crust_vfx_while_keeping_surviving_owner_vfx(
     surviving_vfx.root = surviving_root;
     surviving_vfx.key = Some((c, SURVIVING_ID));
     surviving_vfx.objects = EffectObjects::create(c, false, None);
+    surviving_vfx.remote = Some(paragon_assets::RemoteMaterial::default());
     let surviving_entity = app.world_mut().spawn(surviving_vfx).id();
 
     // Flush the initial HasFigure insertion so we test an actual rebuild.

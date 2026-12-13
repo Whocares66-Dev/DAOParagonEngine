@@ -221,13 +221,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if (material.misc.y > 0.5) {
         // vfx0_addv.psh: the colour times the multiplier, its alpha no more than its brightest
         // sRGB channel (min(a, max(r_srgb, g_srgb, b_srgb))); drawn SRCALPHA, ONE.
-        // Alpha is authored as a linear opacity factor (never gamma-encoded): raising `tinted.a`
-        // to any power > 1 crushes low-alpha additive spell auras (e.g. Arcane Shield at a=0.13:
-        // a^1.55 = 0.042, >3x dimmer) into near-invisibility, while keeping `tinted.a` linear
-        // preserves spell auras, wispy additive flames, and full-alpha fire alike.
+        // Radial glow textures like `dot_blur.dds` (torch/brazier `dotblur_add`) carry solid white
+        // RGB (1,1,1) and encode their sRGB-authored radial falloff solely in `tex.a`, whereas
+        // RGB-masked sprites (`crt_cycle.dds`, `fx_glow01.dds`, `fire.dds`, `smoke_ciga_f4.dds`)
+        // have `tex.a == 1.0` and already had their falloff decoded via `iec_to_working_linear`.
+        // Decoding `tex.a` alone into linear light restores DX9's smooth radial falloff on torch
+        // glows (eliminating hard orange halo discs) while keeping `in.colour.a * user_colour.a`
+        // linear so low-alpha spell auras (Arcane Shield at `in.colour.a = 0.13`) and wispy
+        // additive flames (`tex.a = 1.0`) stay at full authored strength.
         let srgb_rgb = linear_to_srgb_extended(max(tinted.rgb, vec3<f32>(0.0)));
         let srgb_peak = max(max(srgb_rgb.r, srgb_rgb.g), srgb_rgb.b);
-        let alpha_addv = min(saturate(tinted.a), srgb_peak);
+        let tex_a_lin = srgb_to_linear_extended(vec3<f32>(saturate(tex.a))).x;
+        let alpha_addv = min(saturate(tex_a_lin * in.colour.a * material.user_colour.a), srgb_peak);
         out = vec4<f32>(tinted.rgb, alpha_addv);
     } else {
         // vfx0.psh, vfx0_volumetexture.psh, and vfx0_dba.psh: the colour times the multiplier,

@@ -34,6 +34,7 @@ pub(crate) struct PictureEvents<'w, 's> {
     rewielded_owners: Local<'s, Vec<Entity>>,
     equipped: Local<'s, EquippedItems>,
     have: Local<'s, HashSet<(u32, i32)>>,
+    resume_duration: Local<'s, HashSet<(u32, i32)>>,
 }
 
 /// Folded `Order::Show` / `Order::Stop` sequence for a single `(holder, id)` within a frame,
@@ -220,15 +221,18 @@ pub(crate) struct PictureStart {
     pub(super) appearance: i32,
     pub(super) wearer: Option<u32>,
     pub(super) weapon_model: bool,
+    pub(super) resume_duration: bool,
 }
 
 /// What [`super::start_effects`] does with the effects in a frame, read over the rules by [`plan_effects`]: each effect
-/// playing that ends and how, and the pictures to start, in order.
+/// playing that ends and how, the pictures to start, in order, and owners whose figure was rebuilt so surviving
+/// non-crust effects can rebind their emitter shapes in place without restarting.
 pub(crate) struct EffectPlan {
     /// The area shown, whose scene draws the effects at a location.
     pub(super) area: u32,
     pub(super) ends: Vec<(Entity, Ending)>,
     pub(super) starts: Vec<PictureStart>,
+    pub(super) rebuilt_owners: Vec<Entity>,
 }
 
 fn script_place(e: &paragon_core::game::effects::EffectData) -> Option<(paragon_core::math::Vec3, f32)> {
@@ -483,10 +487,16 @@ pub(crate) fn plan_effects(
         // 0x006A0D40) stops its effect.
         let owner = effect.owner;
         let drawn_on = Ending::strongest(removed_owners.iter().filter(|r| r.0 == owner).map(|r| r.1));
-        let figure_invalidated = effect.key.is_some()
-            && (!entities.contains(effect.root)
-                || (rebuilt_owners.contains(&owner)
-                    && (effect.asset.row.crust || !effect.shapes.is_empty() || effect.remote.is_some())));
+        // Only destroy and replay an effect whose scene root was actually despawned with the old figure
+        // (crust-attached effects whose root lives under the figure's `GOB`). Non-crust owner-attached
+        // effects survive `take_away` and rebind their emitter shapes in place without replaying onset.
+        let figure_invalidated = effect.key.is_some() && !entities.contains(effect.root);
+        if figure_invalidated
+            && let Some(key) = effect.key
+            && effect.life.phase() == paragon_core::rendering::visual_effect::phases::Phase::Duration
+        {
+            seen.resume_duration.insert(key);
+        }
         let ending = endings
             .ending(effect.objects, effect.key, drawn_on)
             .or_else(|| effect.key.is_some_and(marker_released).then_some(Ending::Stop))
@@ -505,7 +515,8 @@ pub(crate) fn plan_effects(
     // The pictures to make: each effect applied; every effect an object holds as its graphics are placed, it is made
     // active, or a weapon of it is wielded; the located effects of an area entered; a marker held.
     let mut starts = Vec::new();
-    let make_start = |object, id, row, place, look| PictureStart {
+    let resume_duration = &mut *seen.resume_duration;
+    let mut make_start = |object, id, row, place, look| PictureStart {
         object,
         id,
         row,
@@ -524,6 +535,7 @@ pub(crate) fn plan_effects(
         }),
         wearer: equipped.models.get(&object).map(|m| m.wearer),
         weapon_model: equipped.models.get(&object).is_some_and(|m| m.weapon_model),
+        resume_duration: id.is_some_and(|id| resume_duration.remove(&(object, id))),
     };
     // An effect already gone from its holder (applied and removed before it was drawn) has no visual parameters.
     let held_look = |object, id| {
@@ -532,7 +544,7 @@ pub(crate) fn plan_effects(
             .and_then(|o| o.valid_of(id))
             .map_or_else(VisualLook::default, VisualLook::of)
     };
-    let want = |starts: &mut Vec<_>, have: &mut HashSet<(u32, i32)>, object: u32, id: i32, row: i64| {
+    let mut want = |starts: &mut Vec<_>, have: &mut HashSet<(u32, i32)>, object: u32, id: i32, row: i64| {
         let Some(entity) = holders.table.entity(object) else {
             return;
         };
@@ -649,7 +661,12 @@ pub(crate) fn plan_effects(
             .into_iter()
             .map(|p| make_start(p.object, None, i64::from(p.row), None, VisualLook::default())),
     );
-    Some(EffectPlan { area, ends, starts })
+    Some(EffectPlan {
+        area,
+        ends,
+        starts,
+        rebuilt_owners: rebuilt_owners.clone(),
+    })
 }
 
 /// What an effect gives its visual besides its row: the params `CGameEffect::GetVisualParams` (0x0079F540) reads from

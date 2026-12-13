@@ -423,19 +423,21 @@ mod tests {
     }
 
     #[test]
-    fn additive_vfx_shader_preserves_linear_alpha_for_low_alpha_spell_auras() {
+    fn additive_vfx_shader_decodes_texture_alpha_while_keeping_vertex_alpha_linear() {
         let src = include_str!("../shaders/dao_vfx.wesl");
         assert!(
-            src.contains("let alpha_addv = min(saturate(tinted.a), srgb_peak);"),
-            "additive branch must keep authored alpha linear and clamp against sRGB peak"
+            src.contains("let tex_a_lin = srgb_to_linear_extended(vec3<f32>(saturate(tex.a))).x;"),
+            "additive branch must decode sRGB-authored texture alpha masks like dot_blur.dds to linear"
+        );
+        assert!(
+            src.contains(
+                "let alpha_addv = min(saturate(tex_a_lin * in.colour.a * material.user_colour.a), srgb_peak);"
+            ),
+            "additive branch must keep vertex/user alpha linear so low-alpha spell auras like Arcane Shield stay visible"
         );
         assert!(
             !src.contains("pow(saturate(tinted.a)"),
             "additive branch must not power-crush low-alpha spell effects like Arcane Shield"
-        );
-        assert!(
-            !src.contains("let alpha_lin = min(srgb_to_linear_extended"),
-            "additive branch must not gamma-crush low-alpha spell effects like Arcane Shield"
         );
     }
 }
