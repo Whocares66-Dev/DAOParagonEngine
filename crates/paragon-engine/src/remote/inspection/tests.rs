@@ -141,6 +141,30 @@ fn journal_preserves_groups_completion_and_party() {
 }
 
 #[test]
+fn watchdog_checks_ground_only_for_active_creatures() {
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::math::Vec3 as Position;
+    let mut world = World::new();
+    world.insert_resource(crate::movement::ground::Ground::test_slope(0.0));
+    let w = RulesWorld::install(&mut world);
+    let area = w.add(ObjectType::Area, "fade", "", w.module(), Position::ZERO);
+    w.put_in_area(w.hero(), area);
+    let offset = Position::new(1., 1., 1.);
+    let waiting = w.add(ObjectType::Creature, "wisp", "", area, offset);
+    let active = w.add(ObjectType::Creature, "wisp", "", area, offset);
+    w.activity_mut(waiting).unwrap().active = false;
+    let report = world.run_system_once_with(super::watchdog, None).unwrap().unwrap();
+    let off_ground: Vec<_> = report["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["kind"] == "off_ground")
+        .map(|i| i["id"].clone())
+        .collect();
+    assert_eq!(off_ground, [json!(active)]);
+}
+
+#[test]
 fn watchdog_catches_nonfinite_creatures() {
     use bevy::ecs::system::RunSystemOnce;
     let mut world = World::new();

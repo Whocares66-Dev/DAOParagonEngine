@@ -187,6 +187,11 @@ pub(in crate::remote) fn watchdog(
             issues.push(json!({"kind":"invalid_position","id":id,"tag":o.tag}));
             continue;
         };
+        // Inactive encounters (e.g. the Harrowing's spare wisps) retain their authored
+        // positions until activation. Only live actors need to stand on the current ground.
+        if !active {
+            continue;
+        }
         let height = ground
             .and_then(|g| g.ground_height(pos.to_array()))
             .map(|h| h.point[2])
@@ -202,11 +207,10 @@ pub(in crate::remote) fn watchdog(
                 json!({"kind":"off_ground","id":id,"tag":o.tag,"position":pos.to_array(),"ground":z,"delta":pos.z-z}),
             );
         }
-        if active && is_hostile(w, id) {
+        if is_hostile(w, id) {
             hostiles.push((id, pos));
         }
-        if active
-            && w.party_state().membership.active().contains(&id)
+        if w.party_state().membership.active().contains(&id)
             && w.creature(id).is_some_and(|c| c.combat.is_in_combat())
             && w.orders(id).is_none_or(|q| q.current.is_none())
         {
