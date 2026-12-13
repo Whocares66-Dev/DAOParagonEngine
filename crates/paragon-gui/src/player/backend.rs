@@ -293,8 +293,11 @@ impl NavigatorBackend for Navigator {
     fn navigate_to_url(&self, _url: &str, _target: &str, _vars: Option<(NavigationMethod, IndexMap<String, String>)>) {}
 
     fn fetch(&self, request: Request) -> OwnedFuture<Box<dyn SuccessResponse>, ErrorResponse> {
-        let url = request.url().to_owned();
-        let data = (self.files)(&url);
+        // The resource provider takes the authored name. Ruffle parses the response URL
+        // separately for the imported movie's sandbox and query parameters.
+        let name = request.url();
+        let data = (self.files)(name);
+        let url = self.resolve_url(name).map_or_else(|_| name.to_owned(), String::from);
         if debug_enabled() {
             eprintln!("gui fetch {url}: {}", data.as_ref().map_or(-1, |d| d.len() as i64));
         }
@@ -332,5 +335,32 @@ impl NavigatorBackend for Navigator {
         _receiver: async_channel::Receiver<Vec<u8>>,
         _sender: async_channel::Sender<ruffle_core::socket::SocketAction>,
     ) {
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ruffle_core::backend::navigator::NullExecutor;
+
+    #[test]
+    fn movie_import_keeps_the_resource_key_and_reports_an_absolute_url() {
+        let executor = NullExecutor::new();
+        let navigator = Navigator {
+            spawner: executor.spawner(),
+            files: Box::new(|key| match key {
+                "gfxfontlib.swf" | "img://icon.dds" => Some(vec![42]),
+                _ => None,
+            }),
+        };
+        for (key, expected) in [
+            ("gfxfontlib.swf", "game:///gfxfontlib.swf"),
+            ("img://icon.dds", "img://icon.dds"),
+        ] {
+            let Ok(response) = futures::executor::block_on(navigator.fetch(Request::get(key.into()))) else {
+                panic!("failed to find {key}");
+            };
+            assert_eq!(response.url(), expected);
+        }
     }
 }
