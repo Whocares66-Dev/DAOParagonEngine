@@ -93,6 +93,10 @@ impl Scripts for Book {
         if self.fails.contains(name) {
             return Err("no such script".into());
         }
+        if name == "move_hero_away" {
+            let hero = world.hero();
+            world.place_mut(hero).unwrap().position = Vec3::new(100.0, 0.0, 0.0);
+        }
         Ok(self.returns.get(name).copied())
     }
 

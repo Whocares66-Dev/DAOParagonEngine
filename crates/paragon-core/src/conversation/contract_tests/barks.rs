@@ -203,6 +203,56 @@ fn a_bark_line_ends_the_older_barks_of_its_speaker() {
     assert_eq!(s.book.ran("end").len(), 1);
 }
 
+#[test]
+fn a_refused_request_ends_only_the_two_older_conflicts_before_the_newer_one() {
+    // Empty lines admit the common speaker without requesting it yet.
+    let mut lines = bark_lines();
+    let first = lines.lines[0].as_mut().unwrap();
+    first.text = 0;
+    first.speaker = "crier".into();
+    let mut s = Stage::new(lines);
+    let speaker = s.creature("crier", Vec3::ZERO);
+    let mut owners = ["a", "b", "c", "d"].map(|tag| s.creature(tag, Vec3::ZERO));
+    // Five entries put even keys in the first bucket, odd keys in the second.
+    owners.sort_by_key(|&id| (id % 2, id));
+    let [older, second, newer, after] = owners;
+    for owner in [after, older, second] {
+        s.ask_of(owner, "talk");
+        s.take();
+    }
+    s.world.clock_mut().now += 1.0;
+    s.begin();
+    s.world.clock_mut().now += 1.0;
+    s.ask_of(newer, "talk");
+    s.take();
+
+    let owner = s.owner;
+    let accepted =
+        s.with(|_, barks, talk| barks.request_line(talk, owner, speaker, OBJECT_INVALID, 2, &npc(12, &[]), ""));
+    assert!(!accepted);
+    assert_eq!(s.bark_events(), (vec![], vec![older, second]));
+    assert_eq!(s.book.ran("end").len(), 2);
+    assert!(s.barks.entry(newer).is_some() && s.barks.entry(after).is_some());
+}
+
+#[test]
+fn a_barks_range_is_checked_before_the_older_barks_end_script_moves_the_hero() {
+    let mut lines = bark_lines();
+    lines.lines[0].as_mut().unwrap().speaker = "crier".into();
+    lines.end = script("move_hero_away");
+    let mut s = Stage::new(lines);
+    let speaker = s.creature("crier", Vec3::ZERO);
+    let second = s.creature("second", Vec3::ZERO);
+    s.begin();
+    assert_eq!(s.bark_events().0, [10]);
+    assert!(near_hero(&s.world, speaker));
+    s.world.clock_mut().now += 1.0;
+    s.ask_of(second, "talk");
+    s.take();
+    assert!(!near_hero(&s.world, speaker));
+    assert_eq!(s.bark_events(), (vec![10], vec![s.owner]));
+}
+
 /// If another bark of a line's speaker was made at the same time as the line's bark or later, then the bark manager
 /// shall refuse the line. [Arm 0x006FF190: 0x006FF312..0x006FF31D `test ah, 5; jp` to 0x006FF227]
 #[test]

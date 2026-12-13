@@ -80,7 +80,7 @@ impl BarkEntry {
             || self
                 .conversation
                 .as_ref()
-                .is_some_and(|c| c.participants().ids().contains(&id))
+                .is_some_and(|c| c.participants().contains(id))
     }
 }
 

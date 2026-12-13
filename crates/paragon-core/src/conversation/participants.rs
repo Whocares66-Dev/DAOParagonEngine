@@ -78,6 +78,10 @@ impl Participants {
         self.0.iter_mut().find(|p| p.id == id)
     }
 
+    pub(super) fn contains(&self, id: u32) -> bool {
+        self.0.iter().any(|p| p.id == id)
+    }
+
     /// `AddParticipant` (0x007F19E0).
     pub fn add_participant(&mut self, id: u32) {
         match self.find(id) {

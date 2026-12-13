@@ -144,42 +144,23 @@ impl AmbientDialogs {
         if speaker_in_dialogue(talk.world, speaker) {
             return false;
         }
-        let near = if self.entries.len() == 1 {
-            near_hero(talk.world, speaker)
-        } else {
-            let mut others: Vec<(u32, usize)> = self
-                .entries
-                .iter()
-                .enumerate()
-                .filter_map(|(i, e)| (e.owner != owner).then_some((e.owner, i)))
-                .collect();
-            if others.len() > 1 {
-                others.sort_by_key(|&(other_owner, _)| (self.buckets.bucket(other_owner), other_owner));
+        // Keep owners in map order across removals and their end scripts.
+        let mut conflicts = Vec::new();
+        for other in &self.entries {
+            if other.owner != owner && other.involves(speaker) {
+                conflicts.push((other.owner, other.started));
             }
-            let mut stopped = Vec::new();
-            let mut refused = false;
-            for (other_owner, idx) in others {
-                let other = &self.entries[idx];
-                if !other.involves(speaker) {
-                    continue;
-                }
-                if other.started >= started {
-                    refused = true;
-                    break;
-                }
-                stopped.push(other_owner);
-            }
-            let near = (!refused).then(|| near_hero(talk.world, speaker));
-            for other_owner in stopped {
-                self.end_entry(talk, other_owner, true);
-            }
-            match near {
-                Some(near) => near,
-                None => return false,
-            }
-        };
-        if !near {
-            return true;
+        }
+        conflicts.sort_by_key(|&(id, _)| (self.buckets.bucket(id), id));
+        let times = conflicts.iter().enumerate().map(|(i, &(_, time))| (i, time));
+        let (request, stopped) = rules::arbitrate(started, times, || near_hero(talk.world, speaker));
+        for i in stopped {
+            self.end_entry(talk, conflicts[i].0, true);
+        }
+        match request {
+            Request::Refused => return false,
+            Request::Silent => return true,
+            Request::Plays => {}
         }
         if let Some(e) = self.entry_mut(owner) {
             e.speaker = speaker;

@@ -168,17 +168,28 @@ pub fn arm_ambient_dialog(
     if in_dialogue {
         return (Request::Refused, Vec::new());
     }
+    let conflicts = active
+        .iter()
+        .enumerate()
+        .filter(|(_, other)| other.owner != owner && bark_of(other.owner, other.participants, speaker))
+        .map(|(i, other)| (i, other.started));
+    arbitrate(started, conflicts, || near)
+}
+
+/// Resolve conflicts in visit order. Check range only on acceptance, before any end scripts run.
+pub(super) fn arbitrate(
+    started: f64,
+    conflicts: impl Iterator<Item = (usize, f64)>,
+    near: impl FnOnce() -> bool,
+) -> (Request, Vec<usize>) {
     let mut stopped = Vec::new();
-    for (i, other) in active.iter().enumerate() {
-        if other.owner == owner || !bark_of(other.owner, other.participants, speaker) {
-            continue;
-        }
-        if other.started >= started {
+    for (i, other_started) in conflicts {
+        if other_started >= started {
             return (Request::Refused, stopped);
         }
         stopped.push(i);
     }
-    (if near { Request::Plays } else { Request::Silent }, stopped)
+    (if near() { Request::Plays } else { Request::Silent }, stopped)
 }
 
 /// Whether the controlled creature is within a bark's range of its speaker, in its area (Arm 0x006FF190 at 0x006FF3CD:
