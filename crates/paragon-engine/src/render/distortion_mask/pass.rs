@@ -1,6 +1,6 @@
 //! Submit the distortion mask and composite it onto the view.
 
-use super::{MASK_CLEAR, MaskViews};
+use super::{MASK_CLEAR, ViewMask};
 use crate::render::render_path::PathCamera;
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
@@ -21,16 +21,14 @@ pub(super) fn truncated(clear: [f32; 4]) -> [f32; 4] {
 }
 /// StaticGeomEnd to DistortionMaskEnd: the mask cleared and drawn, then the composite over the frame.
 pub(crate) fn distortion_mask(
-    view: ViewQuery<(&ViewTarget, &ViewDepthStencilTexture, &ExtractedCamera), With<PathCamera>>,
-    masks: Res<MaskViews>,
+    view: ViewQuery<(&ViewTarget, &ViewDepthStencilTexture, &ExtractedCamera, &ViewMask), With<PathCamera>>,
     meshes: Res<RenderAssets<RenderMesh>>,
     allocator: Res<MeshAllocator>,
     cache: Res<PipelineCache>,
     mut ctx: RenderContext,
 ) {
-    let entity = view.entity();
-    let (target, depth, camera) = view.into_inner();
-    let Some(mask) = masks.0.get(&entity) else { return };
+    let (target, depth, camera, slot) = view.into_inner();
+    let Some(mask) = &slot.0 else { return };
     if mask.draws.is_empty() {
         return;
     }

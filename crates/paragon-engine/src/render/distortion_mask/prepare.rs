@@ -28,7 +28,7 @@ pub(super) const TOLERANCE: f32 = 0.001;
 const IDLE_FRAMES_TO_RELEASE: u32 = 120;
 
 /// A view's mask: its textures (kept while the view's size, format and samples hold) and this frame's draws.
-pub(super) struct ViewMask {
+pub(super) struct PreparedMask {
     pub(super) size: Extent3d,
     format: TextureFormat,
     pub(super) samples: u32,
@@ -52,7 +52,7 @@ struct DrawGroup {
     used: bool,
 }
 
-impl ViewMask {
+impl PreparedMask {
     pub(super) fn group_for(&self, draw: &PreparedDraw) -> &BindGroup {
         &self.groups[&draw.group_key].bind_group
     }
@@ -65,8 +65,10 @@ pub(super) struct PreparedDraw {
     pub(super) offset: u32,
 }
 
-#[derive(Resource, Default)]
-pub(crate) struct MaskViews(pub(super) HashMap<Entity, ViewMask>);
+/// A render camera keeps its slot across idle periods. Dropping the prepared value
+/// releases this view's target textures, uniforms and bind groups together.
+#[derive(Component, Default)]
+pub(crate) struct ViewMask(pub(super) Option<PreparedMask>);
 
 #[derive(Default)]
 pub(super) struct DrawScratch {
@@ -76,7 +78,6 @@ pub(super) struct DrawScratch {
 }
 
 pub(super) fn prepare_masks(
-    mut masks: ResMut<MaskViews>,
     mut composites: ResMut<CompositePipelines>,
     mut specialised: ResMut<SpecializedMeshPipelines<MaskPipeline>>,
     pipeline: Option<Res<MaskPipeline>>,
@@ -86,44 +87,53 @@ pub(super) fn prepare_masks(
     cache: Res<PipelineCache>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
-    views: Query<(Entity, &ViewTarget, &ExtractedView), With<PathCamera>>,
+    mut views: Query<(
+        Entity,
+        &mut ViewMask,
+        Has<PathCamera>,
+        Option<&ViewTarget>,
+        Option<&ExtractedView>,
+    )>,
     mut scratch: Local<DrawScratch>,
 ) {
-    let Some(pipeline) = pipeline else { return };
-    masks.0.retain(|entity, _| views.contains(*entity));
-    if draws.0.is_empty() {
-        masks.0.retain(|_, mask| {
-            mask.draws.clear();
-            mask.groups.clear();
-            mask.empty_frames = mask.empty_frames.saturating_add(1);
-            mask.empty_frames < IDLE_FRAMES_TO_RELEASE
-        });
-        return;
-    }
     let DrawScratch {
         order,
         offsets,
         uniforms,
     } = &mut *scratch;
     offsets.clear();
-    for (entity, target, view) in &views {
+    for (entity, mut slot, camera, target, view) in &mut views {
+        // Required components outlive removal of the requiring component. A view may
+        // also lose its target or extraction without despawning.
+        let (true, Some(target), Some(view)) = (camera, target, view) else {
+            if slot.0.is_some() {
+                slot.0 = None;
+            }
+            continue;
+        };
+        if draws.0.is_empty() {
+            if let Some(mask) = &mut slot.0 {
+                mask.draws.clear();
+                mask.groups.clear();
+                mask.empty_frames += 1;
+                if mask.empty_frames == IDLE_FRAMES_TO_RELEASE {
+                    slot.0 = None;
+                }
+            }
+            continue;
+        }
+        let Some(pipeline) = pipeline.as_deref() else {
+            slot.0 = None;
+            continue;
+        };
         let size = target.main_texture().size();
         let samples = target.sampled_main_texture().map_or(1, |t| t.sample_count());
-        let mask = match masks.0.entry(entity) {
-            std::collections::hash_map::Entry::Occupied(entry)
-                if entry.get().size == size
-                    && entry.get().format == target.main_texture_format()
-                    && entry.get().samples == samples =>
-            {
-                entry.into_mut()
-            }
-            entry => {
-                let Some(mask) = make_view_mask(entity, target, &mut composites, &cache, &device, &queue) else {
-                    continue;
-                };
-                entry.insert_entry(mask).into_mut()
-            }
-        };
+        if slot.0.as_ref().is_none_or(|mask| {
+            mask.size != size || mask.format != target.main_texture_format() || mask.samples != samples
+        }) {
+            slot.0 = make_view_mask(entity, target, &mut composites, &cache, &device, &queue);
+        }
+        let Some(mask) = &mut slot.0 else { continue };
         mask.empty_frames = 0;
         mask.draws.clear();
         if offsets.is_empty() {
@@ -200,7 +210,7 @@ pub(super) fn prepare_masks(
                 kind: draw.kind,
                 samples,
             };
-            let id = match specialised.specialize(&cache, &pipeline, key, &gpu_mesh.layout) {
+            let id = match specialised.specialize(&cache, pipeline, key, &gpu_mesh.layout) {
                 Ok(id) => id,
                 Err(e) => {
                     warn_once!("a distortion draw's pipeline: {e}");
@@ -244,7 +254,7 @@ fn make_view_mask(
     cache: &PipelineCache,
     device: &RenderDevice,
     queue: &RenderQueue,
-) -> Option<ViewMask> {
+) -> Option<PreparedMask> {
     let size = target.main_texture().size();
     let format = target.main_texture_format();
     let samples = target.sampled_main_texture().map_or(1, |t| t.sample_count());
@@ -335,7 +345,7 @@ fn make_view_mask(
         "the distortion mask's targets for {entity}: {}x{} x{samples}",
         size.width, size.height
     );
-    Some(ViewMask {
+    Some(PreparedMask {
         size,
         format,
         samples,

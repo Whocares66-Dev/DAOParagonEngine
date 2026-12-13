@@ -54,7 +54,7 @@ mod prepare;
 use extraction::{ExtractedDraws, extract_draws};
 pub(crate) use pass::distortion_mask;
 use pipeline::{CompositePipelines, MaskPipeline, init_pipelines};
-use prepare::{MaskViews, prepare_masks};
+use prepare::{ViewMask, prepare_masks};
 
 #[cfg(test)]
 mod tests;
@@ -80,10 +80,14 @@ impl Plugin for DistortionMaskPlugin {
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
+        // Extraction inserts the slot with the render camera. Prepare writes it in place,
+        // so even the first Core3d pass sees the finished mask without a deferred command.
+        render_app
+            .world_mut()
+            .register_required_components::<PathCamera, ViewMask>();
         render_app
             .init_resource::<SpecializedMeshPipelines<MaskPipeline>>()
             .init_resource::<ExtractedDraws>()
-            .init_resource::<MaskViews>()
             .init_resource::<CompositePipelines>()
             .add_systems(RenderStartup, init_pipelines)
             .add_systems(ExtractSchedule, extract_draws)
