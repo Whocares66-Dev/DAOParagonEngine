@@ -33,6 +33,7 @@
 //! restore is still to be read in the exe).
 
 use super::SLOT_CHEST;
+use super::ops::Snapshot;
 use crate::game::Game;
 use crate::game::combat::is_creature;
 use crate::game::data_arrays::{Float, Int};
@@ -171,8 +172,7 @@ fn apply_item_properties_in(game: &mut Game<'_>, wearer: u32, item: u32, outer: 
         apply_item_property(game, wearer, item, outer, at);
     }
     // 0x00759A40 does the runes' too (ITEMS.md), passing the outer item on: it creates the runes' effects too.
-    let (runes, overflow) = collect_runes(game.world, item);
-    for rune in runes.into_iter().chain(overflow) {
+    for rune in collect_runes(game.world, item).iter() {
         apply_item_properties_in(game, wearer, rune, outer);
     }
 }
@@ -193,28 +193,20 @@ fn unapply_item_properties_in(game: &mut Game<'_>, wearer: u32, item: u32, outer
     if let Some(i) = game.world.item_mut(item) {
         i.props.property_effects.iter_mut().for_each(|e| *e = -1);
     }
-    let mut stack_ids = [0i32; 4];
-    let mut stack_len = 0usize;
-    let mut overflow_ids = Vec::new();
+    let mut ids = Snapshot::new([0; 4]);
     if let Some(o) = game.world.effects(wearer) {
         for e in o
             .valid()
             .filter(|e| e.creator == outer && e.duration_type == DURATION_EQUIPPED)
         {
-            if stack_len < stack_ids.len() {
-                stack_ids[stack_len] = e.id;
-                stack_len += 1;
-            } else {
-                overflow_ids.push(e.id);
-            }
+            ids.push(e.id);
         }
     }
-    for id in stack_ids[..stack_len].iter().copied().chain(overflow_ids) {
+    for id in ids.iter() {
         life::remove_effect(game, wearer, id);
     }
     // Each rune in +0x4BC that resolves to an item (ITEMS.md).
-    let (runes, overflow) = collect_runes(game.world, item);
-    for rune in runes.into_iter().chain(overflow) {
+    for rune in collect_runes(game.world, item).iter() {
         if game.world.item(rune).is_some() {
             unapply_item_properties_in(game, wearer, rune, outer);
         }
@@ -305,8 +297,7 @@ pub(crate) fn item_on_hit(world: &mut World, tables: &dyn Data, creator: u32, ta
     // The raise recurses over the runes (+0x4BC) after the item's own events are posted: the post loop at 0x007581D0
     // ends (0x007581E3, the post `CALL` at 0x00758210) before the rune loop at 0x0075824B, so the item's events run
     // first among those due together.
-    let (runes, overflow) = collect_runes(world, item);
-    for rune in runes.into_iter().chain(overflow) {
+    for rune in collect_runes(world, item).iter() {
         item_on_hit(world, tables, creator, target, rune);
     }
 }
@@ -357,35 +348,12 @@ fn runes_iter(world: &World, item: u32) -> impl Iterator<Item = u32> + '_ {
     })
 }
 
-/// Stack-backed snapshot of an item's attached runes (at most 5 in standard play, overflowing to a `Vec` only beyond
-/// that), so callers that need `&mut World`/`&mut Game` avoid heap allocations on every equip, unequip, or hit.
-struct InlineRunes {
-    buf: [u32; 5],
-    len: usize,
-}
-
-impl IntoIterator for InlineRunes {
-    type Item = u32;
-    type IntoIter = std::iter::Take<std::array::IntoIter<u32, 5>>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.buf.into_iter().take(self.len)
-    }
-}
-
-fn collect_runes(world: &World, item: u32) -> (InlineRunes, Vec<u32>) {
-    let mut buf = [0u32; 5];
-    let mut len = 0usize;
-    let mut overflow = Vec::new();
+fn collect_runes(world: &World, item: u32) -> Snapshot<u32, 5> {
+    let mut runes = Snapshot::new([0; 5]);
     for rune in runes_iter(world, item) {
-        if len < buf.len() {
-            buf[len] = rune;
-            len += 1;
-        } else {
-            overflow.push(rune);
-        }
+        runes.push(rune);
     }
-    (InlineRunes { buf, len }, overflow)
+    runes
 }
 
 /// The on-hit events of a swing's landed blows (`CCCreature::RaiseAttackImpact` 0x006A6080): for each hand whose result

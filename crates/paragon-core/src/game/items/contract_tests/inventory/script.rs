@@ -367,6 +367,23 @@ fn move_all_items_moves_what_fits_backpack_first_and_keeps_the_rest() {
     assert_eq!(g.w.backpack(c).to_vec(), [plot], "the refused plot item stays");
 }
 
+#[test]
+fn inventory_order_keeps_stale_ids_in_the_backpack_and_plot_copper_with_plot_items() {
+    use crate::game::items::inventory::{backpack_then_plot, location_items};
+    let mut g = Bench::new();
+    let c = g.stranger();
+    let plot = g.loose("copper");
+    g.data(plot).plot = true;
+    let copper = g.loose("copper");
+    let plain = g.loose("shield");
+    let stale = g.loose("sword");
+    g.w.destroy(stale);
+    g.w.holdings_mut(c).unwrap().inventory = vec![plot, stale, copper, plain];
+
+    assert_eq!(location_items(&g.w, c), [stale, plain, plot]);
+    assert_eq!(backpack_then_plot(&g.w, c, true), [stale, copper, plain, plot]);
+}
+
 /// When MoveAllItems is run on a creature or the party, the item script commands shall immediately move its backpack
 /// and plot items but not its copper, and on a placeable its copper too. [`ForScript_MoveAllItems` 0x00763570;
 /// `Inventory::CreateIterator` 0x00740530]

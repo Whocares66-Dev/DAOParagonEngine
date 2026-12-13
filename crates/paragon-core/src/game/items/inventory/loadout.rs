@@ -60,10 +60,7 @@ pub fn load_items_from_template(game: &mut Game<'_>, creature: u32, template: &s
         game.note(format!("LoadItemsFromTemplate: no template {template}"));
         return;
     };
-    let held: Vec<u32> = game.world.holdings(creature).map_or_else(Vec::new, |o| {
-        o.equipped.values().chain(o.weapon_sets.values()).copied().collect()
-    });
-    for item in held {
+    for item in super::held(game.world, creature, items::OPTION_EQUIPPED) {
         remove_and_destroy(game, item);
     }
     if replace {

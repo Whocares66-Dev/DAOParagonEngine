@@ -94,39 +94,7 @@ pub fn buy(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -
     if !is_creature(game.world, buyer) || game.world.item(item).is_none() {
         return TradeOutcome::refused(Refused::Missing);
     }
-    if count < 2 || stacking::stacks(game.world, game.tables, item) {
-        return match buy_lot(game, store, buyer, item, count) {
-            Ok((paid, taken)) => TradeOutcome::completed(taken, paid),
-            Err(why) => TradeOutcome::refused(why),
-        };
-    }
-    let (mut paid, mut bought) = (0_i32, 0_i32);
-    for one in same_group(game.world, game.tables, store, item) {
-        if game.world.item(one).is_some_and(|i| i.props.infinite) {
-            // An endless item gives the whole rest, one at a time (0x007ED4A4), and ends the walk.
-            while bought < count {
-                match buy_lot(game, store, buyer, one, 1) {
-                    Ok((lot_paid, taken)) => {
-                        paid = paid.wrapping_add(lot_paid);
-                        bought += taken;
-                    }
-                    Err(why) => return TradeOutcome::stopped(bought, paid, why),
-                }
-            }
-            return TradeOutcome::completed(bought, paid);
-        }
-        match buy_lot(game, store, buyer, one, 1) {
-            Ok((lot_paid, taken)) => {
-                paid = paid.wrapping_add(lot_paid);
-                bought += taken;
-            }
-            Err(why) => return TradeOutcome::stopped(bought, paid, why),
-        }
-        if bought >= count {
-            break;
-        }
-    }
-    TradeOutcome::completed(bought, paid)
+    trade(game, store, buyer, item, count, TradeSide::Buy)
 }
 
 /// The seller sells `count` of an item to the store (the screen's SellItemMessage): the units sold, copper received,
@@ -141,26 +109,49 @@ pub fn sell(game: &mut Game<'_>, store: u32, seller: u32, item: u32, count: i32)
     if !is_creature(game.world, seller) {
         return TradeOutcome::refused(Refused::Missing);
     }
+    trade(game, store, seller, item, count, TradeSide::Sell { holder })
+}
+
+enum TradeSide {
+    Buy,
+    Sell { holder: u32 },
+}
+
+fn trade(game: &mut Game<'_>, store: u32, creature: u32, item: u32, count: i32, side: TradeSide) -> TradeOutcome {
+    let lot = |game: &mut Game<'_>, item, count| match side {
+        TradeSide::Buy => buy_lot(game, store, creature, item, count),
+        TradeSide::Sell { .. } => sell_lot(game, store, creature, item, count),
+    };
     if count < 2 || stacking::stacks(game.world, game.tables, item) {
-        return match sell_lot(game, store, seller, item, count) {
-            Ok((received, taken)) => TradeOutcome::completed(taken, received),
+        return match lot(game, item, count) {
+            Ok((price, taken)) => TradeOutcome::completed(taken, price),
             Err(why) => TradeOutcome::refused(why),
         };
     }
-    let (mut received, mut sold) = (0_i32, 0_i32);
+    let holder = match side {
+        TradeSide::Buy => store,
+        TradeSide::Sell { holder } => holder,
+    };
+    let (mut units, mut copper) = (0, 0_i32);
     for one in same_group(game.world, game.tables, holder, item) {
-        match sell_lot(game, store, seller, one, 1) {
-            Ok((lot_received, taken)) => {
-                received = received.wrapping_add(lot_received);
-                sold += taken;
+        // An endless purchase supplies the rest one lot at a time (0x007ED4A4).
+        let repeat = matches!(side, TradeSide::Buy) && game.world.item(one).is_some_and(|i| i.props.infinite);
+        loop {
+            let (price, taken) = match lot(game, one, 1) {
+                Ok(lot) => lot,
+                Err(why) => return TradeOutcome::stopped(units, copper, why),
+            };
+            copper = copper.wrapping_add(price);
+            units += taken;
+            if units >= count {
+                return TradeOutcome::completed(units, copper);
             }
-            Err(why) => return TradeOutcome::stopped(sold, received, why),
-        }
-        if sold >= count {
-            break;
+            if !repeat {
+                break;
+            }
         }
     }
-    TradeOutcome::completed(sold, received)
+    TradeOutcome::completed(units, copper)
 }
 
 /// One purchase of `count` of one item (`Store::BuyItem` 0x007ECF00): returns `(price, taken_count)`.
@@ -237,8 +228,7 @@ fn same_group(world: &World, tables: &dyn Data, holder: u32, item: u32) -> Vec<u
     let group = |i: u32| world.item(i).map(|d| d.props.stacking_group);
     let wanted = group(item);
     ListItemLocation::of(stacking::records(world, tables), holder, item)
-        .entries()
-        .into_iter()
+        .iter()
         .filter(|&i| group(i) == wanted)
         .collect()
 }

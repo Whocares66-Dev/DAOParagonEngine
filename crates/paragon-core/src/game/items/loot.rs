@@ -162,14 +162,16 @@ pub fn fill_body_bag(game: &mut Game<'_>, bag: u32) {
     for set in 0..super::SETS {
         equipment::destroy_made_ammo(game, creature, set);
     }
-    let Some(c) = game.world.holdings(creature) else { return };
+    if game.world.holdings(creature).is_none() {
+        return;
+    }
     // A pool member's backpack and purse are the party's (the exe reads the creature's +0xBF0 location here). The
     // Inventory's iterator (`ItemIteratorHandle` 0x007641D0, CALL 0x006B9696; `Inventory::CreateIterator` 0x00740530)
     // is a copy of the Backpack's items then the PlotItems' (0x00740566, 0x00740582), so the moves do not disturb it. A
     // copper item a creature outside the party holds is a Backpack item (`Inventory::Add` 0x00740950 sends copper to
     // the Money only for the party), so it is walked and moved as any other.
-    let carried = inventory::backpack_then_plot(game.world, game.world.backpack(creature).to_vec());
-    let worn: Vec<u32> = c.equipped.values().chain(c.weapon_sets.values()).copied().collect();
+    let carried = inventory::backpack_then_plot(game.world, creature, true);
+    let worn = inventory::held(game.world, creature, super::OPTION_EQUIPPED);
     for item in carried.into_iter().chain(worn) {
         if game.world.item(item).is_some_and(|i| i.droppable) {
             inventory::move_into(game, item, bag);

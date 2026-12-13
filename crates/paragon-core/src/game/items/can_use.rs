@@ -9,6 +9,7 @@
 //! in full by others: fewer creatures holding a place for it (+0x6EC) than its stack, or this one among them. The
 //! places are made at an item ability's pending step and let go at its end (below).
 
+use super::ops::Snapshot;
 use crate::game::Game;
 use crate::game::combat::read_unsigned;
 use crate::game::party::membership;
@@ -242,24 +243,16 @@ pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> boo
             }
         }
     }
-    // Collect any RESTRICTION properties up front (preserving the snapshot semantics if a restriction script mutates
-    // the list), using stack storage for the common case of <= 4 restrictions and overflowing only if needed.
-    let mut stack_restrictions = [0i32; 4];
-    let mut stack_len = 0usize;
-    let mut overflow = Vec::new();
+    // A restriction script can change the property list.
+    let mut restrictions = Snapshot::new([0; 4]);
     if let Some(i) = game.world.item(item) {
         for &property in &i.props.properties {
             if itemprps::ip_type(d, property) == RESTRICTION {
-                if stack_len < stack_restrictions.len() {
-                    stack_restrictions[stack_len] = property;
-                    stack_len += 1;
-                } else {
-                    overflow.push(property);
-                }
+                restrictions.push(property);
             }
         }
     }
-    for property in stack_restrictions[..stack_len].iter().copied().chain(overflow) {
+    for property in restrictions.iter() {
         if item_restriction_answer(game, creature, item, property) == 0 {
             return false;
         }

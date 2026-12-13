@@ -93,7 +93,7 @@ impl<'a> ListItemLocation<'a> {
         }
     }
 
-    fn iter(&self) -> impl Iterator<Item = u32> + '_ {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = u32> + '_ {
         self.entries
             .iter()
             .copied()
@@ -119,12 +119,6 @@ impl<'a> ListItemLocation<'a> {
             }
         }
         false
-    }
-
-    /// The list's entries in order, for the merge's walk ([`merge_onto`](crate::game::items::stacking::merge_onto)) and
-    /// a store's walk of a group.
-    pub(crate) fn entries(self) -> Vec<u32> {
-        self.iter().collect()
     }
 
     /// `ListItemLocation::FindLocationFor` (0x007CA5E0), `this` the list: walking it in order, the first entry that

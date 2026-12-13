@@ -43,6 +43,36 @@ pub(crate) fn remove_before_destroy(world: &mut World, item: u32) {
     }
 }
 
+/// Values collected before item operations that can mutate the source. Only entries past N allocate.
+pub(super) struct Snapshot<T: Copy, const N: usize> {
+    inline: [T; N],
+    len: usize,
+    overflow: Vec<T>,
+}
+
+impl<T: Copy, const N: usize> Snapshot<T, N> {
+    pub(super) fn new(inline: [T; N]) -> Self {
+        Self {
+            inline,
+            len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    pub(super) fn push(&mut self, value: T) {
+        if self.len < N {
+            self.inline[self.len] = value;
+            self.len += 1;
+        } else {
+            self.overflow.push(value);
+        }
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = T> + '_ {
+        self.inline[..self.len].iter().chain(&self.overflow).copied()
+    }
+}
+
 /// An item destroyed leaves whoever held it: out of its slot or inventory, and where it was worn in the active set what
 /// its stats add taken off its wearer's modifiers, worked out again as `ApplyItemStats` (0x0071B3C0) at the scale -1
 /// works them out, with the installed tables (World::destroy, which has no scripts to tell).
@@ -61,25 +91,16 @@ pub(crate) fn release(world: &mut World, id: u32, tag: &str, item: &ItemData) {
     if !worn || world.properties(item.owner).is_none() {
         return;
     }
-    let mut stack = [(0i32, 0.0f32); 16];
-    let mut stack_len = 0usize;
-    let mut overflow = Vec::new();
+    let mut modifiers = Snapshot::new([(0, 0.0); 16]);
     world.with_tables(|d| {
         if let Some(d) = d {
-            for_each_stat(d, item.base_item, item.material, |p, v| {
-                if stack_len < stack.len() {
-                    stack[stack_len] = (p, v);
-                    stack_len += 1;
-                } else {
-                    overflow.push((p, v));
-                }
-            });
+            for_each_stat(d, item.base_item, item.material, |p, v| modifiers.push((p, v)));
         }
     });
     let Some(owner) = world.properties_mut(item.owner) else {
         return;
     };
-    for &(p, v) in stack[..stack_len].iter().chain(&overflow) {
+    for (p, v) in modifiers.iter() {
         owner.add(p, MODIFIER, -v);
     }
 }
@@ -273,4 +294,18 @@ pub fn destroy_item(game: &mut Game<'_>, item: u32) {
     inventory::with_flags(game, DELIVER_NOW, |game| {
         inventory::remove_and_destroy(game, item);
     });
+}
+
+#[test]
+fn snapshot_preserves_order_and_duplicates_across_the_inline_limit() {
+    let mut ids = Snapshot::new([0; 4]);
+    assert_eq!(ids.iter().next(), None);
+    for id in [7, 3, 7, 2] {
+        ids.push(id);
+    }
+    assert!(ids.iter().eq([7, 3, 7, 2]));
+    assert_eq!(ids.overflow.capacity(), 0);
+    ids.push(3);
+    assert_eq!(ids.overflow, [3]);
+    assert!(ids.iter().eq([7, 3, 7, 2, 3]));
 }

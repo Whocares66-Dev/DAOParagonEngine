@@ -28,20 +28,17 @@ pub(crate) fn possessor(world: &World, o: u32) -> bool {
 
 fn held_iter(world: &World, o: u32, option: i32) -> impl Iterator<Item = u32> + '_ {
     let object = world.holdings(o);
-    let equipped = (option != OPTION_BACKPACK)
-        .then(|| {
-            object
-                .into_iter()
-                .flat_map(|h| h.equipped.values().chain(h.weapon_sets.values()))
-                .copied()
-        })
+    let equipped = object
+        .filter(|_| option != OPTION_BACKPACK)
         .into_iter()
-        .flatten();
-    let pack = (option != OPTION_EQUIPPED && object.is_some())
-        .then(|| world.backpack(o).iter().copied())
-        .into_iter()
-        .flatten();
-    equipped.chain(pack)
+        .flat_map(|h| h.equipped.values().chain(h.weapon_sets.values()))
+        .copied();
+    let pack = if option != OPTION_EQUIPPED && object.is_some() {
+        world.backpack(o)
+    } else {
+        &[]
+    };
+    equipped.chain(pack.iter().copied())
 }
 
 /// The items an object holds: equipped (each weapon set's) and in its backpack, by
@@ -55,21 +52,17 @@ pub(crate) fn held(world: &World, o: u32, option: i32) -> Vec<u32> {
 /// walks them in it). An item with the plot flag is kept in PlotItems, any other in the Backpack
 /// (`Inventory::FindLocationFor` 0x0073F710 tests the byte +0x2C4 first), so the plot items go last, each group in the
 /// pack's own order.
-pub(crate) fn backpack_then_plot(world: &World, mut items: Vec<u32>) -> Vec<u32> {
-    if !items.iter().any(|&i| world.item(i).is_some_and(|d| d.plot)) {
-        return items;
-    }
-    let mut plot = Vec::new();
-    items.retain(|&i| {
-        if world.item(i).is_some_and(|d| d.plot) {
-            plot.push(i);
-            false
-        } else {
-            true
+pub(crate) fn backpack_then_plot(world: &World, owner: u32, include_copper: bool) -> Vec<u32> {
+    let (mut rest, mut plot) = (Vec::new(), Vec::new());
+    for i in held_iter(world, owner, OPTION_BACKPACK) {
+        match world.item(i).map(InventoryList::of) {
+            Some(InventoryList::Money) if !include_copper => {}
+            Some(InventoryList::PlotItems) => plot.push(i),
+            _ => rest.push(i),
         }
-    });
-    items.extend(plot);
-    items
+    }
+    rest.extend(plot);
+    rest
 }
 
 /// The items of a possessor's item location (its slot +0x18, `GetItemLocation`) in the order the location's iterator
@@ -80,19 +73,11 @@ pub(crate) fn backpack_then_plot(world: &World, mut items: Vec<u32>) -> Vec<u32>
 /// the PlotItems', never the Money's copper. A placeable's or a store's (`Store::GetItemLocation` 0x007EB500) is its
 /// one list, walked as it is. What is worn is the Equipment, another location, and is not listed.
 pub(crate) fn location_items(world: &World, o: u32) -> Vec<u32> {
-    if !world.is_inventory(o) {
-        return held(world, o, OPTION_BACKPACK);
+    if world.is_inventory(o) {
+        backpack_then_plot(world, o, false)
+    } else {
+        held(world, o, OPTION_BACKPACK)
     }
-    let (mut rest, mut plot) = (Vec::new(), Vec::new());
-    for i in held_iter(world, o, OPTION_BACKPACK) {
-        match world.item(i).map(InventoryList::of) {
-            Some(InventoryList::Money) => {}
-            Some(InventoryList::PlotItems) => plot.push(i),
-            _ => rest.push(i),
-        }
-    }
-    rest.extend(plot);
-    rest
 }
 
 /// The items with exactly this tag an object holds, for `CountItemsByTag` (0x006A2EA0 to `Backpack::CountByTag`, which
