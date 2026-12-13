@@ -1,5 +1,5 @@
 use super::{Cursor, MAX_DEPTH};
-use crate::bytes::{self, ReadError};
+use crate::bytes::ReadError;
 
 /// An event's type word for an event with layers, parameters and user properties.
 pub(super) const COMPLEX_EVENT: u32 = 8;
@@ -210,7 +210,7 @@ pub fn directive_of(parameter_name: &str) -> Option<Directive> {
 fn read_properties(input: &mut Cursor<'_>) -> Result<Vec<Property>, ReadError> {
     input.list(12, "a user property count", |input| {
         let name = input.string("a user property's name")?;
-        let at = input.at;
+        let at = input.position();
         let value = match input.u32("a user property's type")? {
             0 => PropertyValue::Integer(input.i32("a user property's integer")?),
             1 => PropertyValue::Float(input.f32("a user property's float")?),
@@ -263,7 +263,7 @@ fn read_layer(input: &mut Cursor<'_>) -> Result<Layer, ReadError> {
     let flags = input.u16("a layer's flags")?;
     let priority = input.i16("a layer's priority")?;
     let parameter = input.i16("a layer's parameter")?;
-    let at = input.at;
+    let at = input.position();
     let instances = usize::from(input.u16("a layer's instance count")?);
     let envelopes = usize::from(input.u16("a layer's envelope count")?);
     if instances > input.remaining() / INSTANCE_SIZE {
@@ -296,12 +296,11 @@ fn read_parameter(input: &mut Cursor<'_>) -> Result<Parameter, ReadError> {
 }
 
 fn read_event(input: &mut Cursor<'_>) -> Result<Event, ReadError> {
-    let type_at = input.at;
+    let type_at = input.position();
     let kind = input.u32("an event's type")?;
     let name = input.string("an event's name")?;
     let mut guid = [0; 16];
-    guid.copy_from_slice(bytes::slice(input.bytes, input.at, 16, "an event's GUID")?);
-    input.at += 16;
+    guid.copy_from_slice(input.take(16, "an event's GUID")?);
     let what = "an event's fixed properties";
     let volume = input.f32(what)?;
     let pitch = input.f32(what)?;
@@ -329,7 +328,7 @@ fn read_event(input: &mut Cursor<'_>) -> Result<Event, ReadError> {
     let spawn_intensity_randomization = input.f32(what)?;
     let pan_level = input.f32(what)?;
     let position_randomization = input.u32(what)?;
-    let layers_at = input.at;
+    let layers_at = input.position();
     let layer_count = input.u32("an event's layer count")? as usize;
     let (simple, layers, parameters, properties) = match kind {
         COMPLEX_EVENT => {
@@ -408,7 +407,7 @@ fn read_event(input: &mut Cursor<'_>) -> Result<Event, ReadError> {
 pub(super) fn read_group(input: &mut Cursor<'_>, depth: usize) -> Result<Group, ReadError> {
     let name = input.string("a group's name")?;
     let properties = read_properties(input)?;
-    let at = input.at;
+    let at = input.position();
     let subgroups = input.u32("a group's subgroup count")? as usize;
     let events = input.u32("a group's event count")? as usize;
     // Each of them is more than a byte, so together they cannot outnumber the bytes left.

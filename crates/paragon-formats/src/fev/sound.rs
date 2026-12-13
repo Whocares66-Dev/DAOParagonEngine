@@ -103,7 +103,7 @@ pub(super) fn read_definition(input: &mut Cursor<'_>) -> Result<SoundDefinition,
         name: input.string("a sound definition's name")?,
         template: input.u32("a sound definition's template")?,
         entries: input.list(8, "a sound definition's entry count", |input| {
-            let at = input.at;
+            let at = input.position();
             let kind = input.u32("an entry's type")?;
             let weight = input.u32("an entry's weight")?;
             let sound = match kind {

@@ -87,11 +87,23 @@ pub struct SavedParty {
 impl SavedParty {
     pub(super) fn read(s: &Struct<'_>) -> Self {
         let party_flag = |label| fields::byte(s, label).map(|b| b == FLAG_TRUE);
-        let approvals = s.structs(l::APPROVALS);
+        let mut approval = Vec::new();
+        let mut approval_desc = Vec::new();
+        for entry in s.structs_iter(l::APPROVALS) {
+            let id = fields::int(&entry, l::APPROVAL_ID).unwrap_or(0);
+            approval.push((id, fields::int(&entry, l::APPROVAL_LEVEL).unwrap_or(0)));
+            #[expect(
+                clippy::redundant_closure_for_method_calls,
+                reason = "Struct::tlk's path fixes the struct's lifetime, and unset_aware's reader takes any"
+            )]
+            if let Some(desc) = fields::unset_aware(&entry, l::APPROVAL_DESC, |a, label| a.tlk(label)) {
+                approval_desc.push((id, desc.strref));
+            }
+        }
         let (plots, unread_codex) = s.child(l::PLOT_MANAGER).map_or_default(|m| journal::plot_manager(&m));
         Self {
             id: fields::dword(s, l::OBJECT_ID).unwrap_or(0),
-            pool: s.structs(l::POOL_MEMBERS).iter().map(SavedCreature::read).collect(),
+            pool: s.map_structs(l::POOL_MEMBERS, SavedCreature::read),
             backpack: items_if_present(s, l::BACKPACK),
             plot_items: items_if_present(s, l::PLOT_ITEMS),
             money: fields::int(s, l::MONEY),
@@ -99,26 +111,8 @@ impl SavedParty {
             recipes: s.has(l::CRAFTING_RECIPES).then(|| fields::ints(s, l::CRAFTING_RECIPES)),
             selected: fields::dword(s, l::SELECTED).unwrap_or(super::NO_OBJECT),
             leader: fields::dword(s, l::LEADER),
-            approval: approvals
-                .iter()
-                .map(|a| {
-                    (
-                        fields::int(a, l::APPROVAL_ID).unwrap_or(0),
-                        fields::int(a, l::APPROVAL_LEVEL).unwrap_or(0),
-                    )
-                })
-                .collect(),
-            approval_desc: approvals
-                .iter()
-                .filter_map(|a| {
-                    #[expect(
-                        clippy::redundant_closure_for_method_calls,
-                        reason = "Struct::tlk's path fixes the struct's lifetime, and unset_aware's reader takes any"
-                    )]
-                    let desc = fields::unset_aware(a, l::APPROVAL_DESC, |a, label| a.tlk(label))?;
-                    Some((fields::int(a, l::APPROVAL_ID).unwrap_or(0), desc.strref))
-                })
-                .collect(),
+            approval,
+            approval_desc,
             picker_gui_status: fields::int(s, l::PICKER_GUI).unwrap_or(DEFAULT_PICKER_GUI_STATUS),
             hold_positions: party_flag(l::HOLD_POSITIONS),
             run_in_drive_mode: fields::unset_aware(s, l::RUN_IN_DRIVE_MODE, fields::byte).map(|b| b == FLAG_TRUE),
@@ -126,21 +120,13 @@ impl SavedParty {
             auto_level_default: party_flag(l::AUTO_LEVEL_DEFAULT),
             backpack_sort: fields::unset_aware(s, l::BACKPACK_SORT, fields::byte).map(i32::from),
             quickbar_expand: fields::unset_aware(s, l::QBAR_EXPANSION, fields::float),
-            stored_items: s
-                .structs(l::ITEM_STORAGE)
-                .iter()
-                .map(|i| SavedStoredItem {
-                    item: fields::dword(i, l::ST_ITEM).unwrap_or(0),
-                    owner: fields::dword(i, l::ST_OWNER).unwrap_or(0),
-                    slot: fields::dword(i, l::ST_SLOT).unwrap_or(0),
-                    weapon_set: fields::dword(i, l::ST_WEAPONSET).unwrap_or(0),
-                })
-                .collect(),
-            new_items: s
-                .structs(l::NEW_ITEMS)
-                .iter()
-                .map(|n| fields::dword(n, l::NEW_ITEM_ID).unwrap_or(0))
-                .collect(),
+            stored_items: s.map_structs(l::ITEM_STORAGE, |i| SavedStoredItem {
+                item: fields::dword(i, l::ST_ITEM).unwrap_or(0),
+                owner: fields::dword(i, l::ST_OWNER).unwrap_or(0),
+                slot: fields::dword(i, l::ST_SLOT).unwrap_or(0),
+                weapon_set: fields::dword(i, l::ST_WEAPONSET).unwrap_or(0),
+            }),
+            new_items: s.map_structs(l::NEW_ITEMS, |n| fields::dword(n, l::NEW_ITEM_ID).unwrap_or(0)),
             plots,
             seen_lines: s.numbers(l::SEEN_LINES),
             unread_codex,

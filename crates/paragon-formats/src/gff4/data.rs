@@ -288,6 +288,10 @@ impl<'f> Struct<'f> {
         self.structs_iter(label).collect()
     }
 
+    pub(crate) fn map_structs<T>(&self, label: u32, mut read: impl FnMut(&Self) -> T) -> Vec<T> {
+        self.structs_iter(label).map(|entry| read(&entry)).collect()
+    }
+
     pub(crate) fn structs_iter(&self, label: u32) -> impl Iterator<Item = Self> + use<'f> {
         self.list(label).into_iter().flat_map(List::into_structs)
     }

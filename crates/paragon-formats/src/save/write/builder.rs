@@ -221,14 +221,19 @@ impl Builder {
         self.bytes[slot..slot + size].fill(0xFF);
     }
 
-    pub(super) fn put_u8(&mut self, n: Node, label: u32, value: u8) {
-        let Some((f, slot)) = self.find(n, label) else {
-            return;
-        };
-        if (f.flags & (LIST | STRUCT | REFERENCE)) != 0 {
-            return;
+    fn scalar_slot(&self, n: Node, label: u32, accepted: &[Type]) -> Option<usize> {
+        let (field, slot) = self.find(n, label)?;
+        (field.flags & (LIST | STRUCT | REFERENCE) == 0 && accepted.contains(&Type::of(field.kind)?)).then_some(slot)
+    }
+
+    fn write_floats_at(&mut self, at: usize, values: &[f32]) {
+        for (i, v) in values.iter().enumerate() {
+            self.write_u32_at(at + WORD * i, v.to_bits());
         }
-        if f.kind == Type::U8 as u16 || f.kind == Type::S8 as u16 {
+    }
+
+    pub(super) fn put_u8(&mut self, n: Node, label: u32, value: u8) {
+        if let Some(slot) = self.scalar_slot(n, label, &[Type::U8, Type::S8]) {
             self.bytes[slot] = value;
         }
     }
@@ -242,25 +247,13 @@ impl Builder {
     }
 
     pub(super) fn put_u16(&mut self, n: Node, label: u32, value: u16) {
-        let Some((f, slot)) = self.find(n, label) else {
-            return;
-        };
-        if (f.flags & (LIST | STRUCT | REFERENCE)) != 0 {
-            return;
-        }
-        if f.kind == Type::U16 as u16 || f.kind == Type::S16 as u16 {
+        if let Some(slot) = self.scalar_slot(n, label, &[Type::U16, Type::S16]) {
             self.bytes[slot..slot + 2].copy_from_slice(&value.to_le_bytes());
         }
     }
 
     pub(super) fn put_u32(&mut self, n: Node, label: u32, value: u32) {
-        let Some((f, slot)) = self.find(n, label) else {
-            return;
-        };
-        if (f.flags & (LIST | STRUCT | REFERENCE)) != 0 {
-            return;
-        }
-        if f.kind == Type::U32 as u16 || f.kind == Type::S32 as u16 {
+        if let Some(slot) = self.scalar_slot(n, label, &[Type::U32, Type::S32]) {
             self.write_u32_at(slot, value);
         }
     }
@@ -270,48 +263,26 @@ impl Builder {
     }
 
     pub(super) fn put_u64(&mut self, n: Node, label: u32, value: u64) {
-        let Some((f, slot)) = self.find(n, label) else {
-            return;
-        };
-        if (f.flags & (LIST | STRUCT | REFERENCE)) != 0 {
-            return;
-        }
-        if f.kind == Type::U64 as u16 || f.kind == Type::S64 as u16 {
+        if let Some(slot) = self.scalar_slot(n, label, &[Type::U64, Type::S64]) {
             self.bytes[slot..slot + 8].copy_from_slice(&value.to_le_bytes());
         }
     }
 
     pub(super) fn put_f32(&mut self, n: Node, label: u32, value: f32) {
-        let Some((f, slot)) = self.find(n, label) else {
-            return;
-        };
-        if (f.flags & (LIST | STRUCT | REFERENCE)) != 0 || f.kind != Type::F32 as u16 {
-            return;
+        if let Some(slot) = self.scalar_slot(n, label, &[Type::F32]) {
+            self.write_u32_at(slot, value.to_bits());
         }
-        self.bytes[slot..slot + 4].copy_from_slice(&value.to_le_bytes());
     }
 
     pub(super) fn put_vec3(&mut self, n: Node, label: u32, value: [f32; 3]) {
-        let Some((f, slot)) = self.find(n, label) else {
-            return;
-        };
-        if (f.flags & (LIST | STRUCT | REFERENCE)) != 0 || f.kind != Type::Vector3 as u16 {
-            return;
-        }
-        for (i, v) in value.into_iter().enumerate() {
-            self.bytes[slot + 4 * i..slot + 4 * i + 4].copy_from_slice(&v.to_le_bytes());
+        if let Some(slot) = self.scalar_slot(n, label, &[Type::Vector3]) {
+            self.write_floats_at(slot, &value);
         }
     }
 
     pub(super) fn put_quat(&mut self, n: Node, label: u32, value: [f32; 4]) {
-        let Some((f, slot)) = self.find(n, label) else {
-            return;
-        };
-        if (f.flags & (LIST | STRUCT | REFERENCE)) != 0 || f.kind != Type::Quaternion as u16 {
-            return;
-        }
-        for (i, v) in value.into_iter().enumerate() {
-            self.bytes[slot + 4 * i..slot + 4 * i + 4].copy_from_slice(&v.to_le_bytes());
+        if let Some(slot) = self.scalar_slot(n, label, &[Type::Quaternion]) {
+            self.write_floats_at(slot, &value);
         }
     }
 
@@ -370,19 +341,31 @@ impl Builder {
         }
     }
 
-    fn alloc_u8_list(&mut self, n: Node, label: u32, count: usize) -> Option<&mut [u8]> {
+    /// Returns the field slot, data-relative list offset and absolute payload start.
+    fn alloc_numeric_list(
+        &mut self,
+        n: Node,
+        label: u32,
+        count: usize,
+        accepted: &[Type],
+    ) -> Option<(usize, u32, usize)> {
         if count == 0 {
             return None;
         }
-        let (f, slot) = self.find(n, label)?;
-        if (f.flags & (LIST | STRUCT | REFERENCE)) != LIST || f.kind != Type::U8 as u16 {
+        let (field, slot) = self.find(n, label)?;
+        if field.flags & (LIST | STRUCT | REFERENCE) != LIST || !accepted.contains(&Type::of(field.kind)?) {
             return None;
         }
-        let off = self.alloc_zero(4 + count);
+        let off = self.alloc_zero(WORD + count * gff4::primitive_size(field.kind));
         let at = self.data_start + off as usize;
         self.write_u32_at(at, count as u32);
+        Some((slot, off, at + WORD))
+    }
+
+    fn alloc_u8_list(&mut self, n: Node, label: u32, count: usize) -> Option<&mut [u8]> {
+        let (slot, off, start) = self.alloc_numeric_list(n, label, count, &[Type::U8])?;
         self.write_u32_at(slot, off);
-        Some(&mut self.bytes[at + 4..at + 4 + count])
+        Some(&mut self.bytes[start..start + count])
     }
 
     pub(super) fn put_u32_list(&mut self, n: Node, label: u32, values: &[u32]) {
@@ -394,43 +377,19 @@ impl Builder {
     }
 
     fn put_word_list(&mut self, n: Node, label: u32, values: impl ExactSizeIterator<Item = u32>) {
-        let count = values.len();
-        if count == 0 {
-            return;
+        if let Some((slot, off, start)) = self.alloc_numeric_list(n, label, values.len(), &[Type::U32, Type::S32]) {
+            for (i, value) in values.enumerate() {
+                self.write_u32_at(start + WORD * i, value);
+            }
+            self.write_u32_at(slot, off);
         }
-        let Some((f, slot)) = self.find(n, label) else {
-            return;
-        };
-        if (f.flags & (LIST | STRUCT | REFERENCE)) != LIST || (f.kind != Type::U32 as u16 && f.kind != Type::S32 as u16)
-        {
-            return;
-        }
-        let off = self.alloc_zero(4 + count * 4);
-        let at = self.data_start + off as usize;
-        self.write_u32_at(at, count as u32);
-        for (i, v) in values.enumerate() {
-            self.write_u32_at(at + 4 + 4 * i, v);
-        }
-        self.write_u32_at(slot, off);
     }
 
     pub(super) fn put_f32_list(&mut self, n: Node, label: u32, values: &[f32]) {
-        if values.is_empty() {
-            return;
+        if let Some((slot, off, start)) = self.alloc_numeric_list(n, label, values.len(), &[Type::F32]) {
+            self.write_floats_at(start, values);
+            self.write_u32_at(slot, off);
         }
-        let Some((f, slot)) = self.find(n, label) else {
-            return;
-        };
-        if (f.flags & (LIST | STRUCT | REFERENCE)) != LIST || f.kind != Type::F32 as u16 {
-            return;
-        }
-        let off = self.alloc_zero(4 + values.len() * 4);
-        let at = self.data_start + off as usize;
-        self.write_u32_at(at, values.len() as u32);
-        for (i, &v) in values.iter().enumerate() {
-            self.bytes[at + 4 + 4 * i..at + 4 + 4 * i + 4].copy_from_slice(&v.to_le_bytes());
-        }
-        self.write_u32_at(slot, off);
     }
 
     pub(super) fn put_str_list(&mut self, n: Node, label: u32, values: &[String]) {
@@ -454,47 +413,21 @@ impl Builder {
     }
 
     pub(super) fn put_vec3_list(&mut self, n: Node, label: u32, values: &[[f32; 3]]) {
-        if values.is_empty() {
-            return;
-        }
-        let Some((f, slot)) = self.find(n, label) else {
-            return;
-        };
-        if (f.flags & (LIST | STRUCT | REFERENCE)) != LIST || f.kind != Type::Vector3 as u16 {
-            return;
-        }
-        let off = self.alloc_zero(4 + values.len() * 16);
-        let at = self.data_start + off as usize;
-        self.write_u32_at(at, values.len() as u32);
-        for (i, &[x, y, z]) in values.iter().enumerate() {
-            let base = at + 4 + 16 * i;
-            for (j, v) in [x, y, z, 0.0f32].into_iter().enumerate() {
-                self.bytes[base + 4 * j..base + 4 * j + 4].copy_from_slice(&v.to_le_bytes());
+        if let Some((slot, off, start)) = self.alloc_numeric_list(n, label, values.len(), &[Type::Vector3]) {
+            for (i, &[x, y, z]) in values.iter().enumerate() {
+                self.write_floats_at(start + 16 * i, &[x, y, z, 0.0f32]);
             }
+            self.write_u32_at(slot, off);
         }
-        self.write_u32_at(slot, off);
     }
 
     pub(super) fn put_quat_list(&mut self, n: Node, label: u32, values: &[[f32; 4]]) {
-        if values.is_empty() {
-            return;
-        }
-        let Some((f, slot)) = self.find(n, label) else {
-            return;
-        };
-        if (f.flags & (LIST | STRUCT | REFERENCE)) != LIST || f.kind != Type::Quaternion as u16 {
-            return;
-        }
-        let off = self.alloc_zero(4 + values.len() * 16);
-        let at = self.data_start + off as usize;
-        self.write_u32_at(at, values.len() as u32);
-        for (i, &q) in values.iter().enumerate() {
-            let base = at + 4 + 16 * i;
-            for (j, v) in q.into_iter().enumerate() {
-                self.bytes[base + 4 * j..base + 4 * j + 4].copy_from_slice(&v.to_le_bytes());
+        if let Some((slot, off, start)) = self.alloc_numeric_list(n, label, values.len(), &[Type::Quaternion]) {
+            for (i, q) in values.iter().enumerate() {
+                self.write_floats_at(start + 16 * i, q);
             }
+            self.write_u32_at(slot, off);
         }
-        self.write_u32_at(slot, off);
     }
 
     /// Allocates an inline struct list (`LIST | STRUCT`) of `count` blank elements.
@@ -607,5 +540,50 @@ impl Builder {
             Some(v) => self.put_str(n, label, v),
             None => self.unset(n, label),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numeric_writes_preserve_slot_widths_list_offsets_and_padding() {
+        const FIELDS: &[RawField] = &[
+            rf(1, Type::Vector3 as u16, 0, 0),
+            rf(2, Type::S32 as u16, 0, 12),
+            rf(3, Type::U8 as u16, LIST, 16),
+            rf(4, Type::Vector3 as u16, LIST, 20),
+            rf(5, Type::S32 as u16, LIST, 24),
+            rf(6, Type::S8 as u16, LIST, 28),
+            rf(7, Type::U32 as u16, REFERENCE, 32),
+            rf(8, Type::U32 as u16, LIST | REFERENCE, 36),
+        ];
+        const TEMPLATES: &[RawTemplate] = &[rt(*b"TEST", 40, 0, FIELDS.len())];
+        let mut b = Builder::new(*b"SAVE", TEMPLATES, FIELDS, false);
+        let n = b.new_struct(0);
+        b.put_u32(n, 2, 0x1234_5678);
+        b.put_vec3(n, 1, [1.0, -0.0, 2.0]);
+        b.put_truncated_u8_list(n, 3, &[257, -1, 3]);
+        b.put_vec3_list(n, 4, &[[1.0, -0.0, 2.0]]);
+        b.put_u32_list(n, 5, &[42]);
+
+        // None of these may allocate, overwrite an existing value or touch a null slot.
+        b.put_f32(n, 2, 3.0);
+        b.put_u8_list(n, 3, &[]);
+        b.put_quat_list(n, 4, &[[0.0; 4]]);
+        b.put_u32(n, 5, 7);
+        b.put_u8_list(n, 6, &[8]);
+        b.put_u32(n, 7, 9);
+        b.put_i32_list(n, 8, &[10]);
+
+        let [x, y, z] = [1.0, -0.0, 2.0].map(f32::to_bits);
+        let mut words = vec![x, y, z, 0x1234_5678];
+        words.extend([40, 48, 68, NULL, NULL, NULL]);
+        words.extend([3, 0x0003_ff01]); // Three bytes and an alignment byte.
+        words.extend([1, x, y, z, 0]); // Vector3 list elements include positive-zero padding.
+        words.extend([1, 42]);
+        let expected: Vec<_> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+        assert_eq!(&b.bytes[n.at..], expected);
     }
 }

@@ -47,6 +47,23 @@ impl Writer {
 }
 
 #[test]
+fn header_errors_name_the_start_of_the_failed_read() {
+    for (bytes, at, what) in [
+        (b"BAD!".as_slice(), 0, "FaceFX magic"),
+        (b"BIO", 0, "FaceFX magic"),
+        (b"FACE\x01\x02", 4, "FaceFX archive version"),
+    ] {
+        let error = read_anim_set(bytes).unwrap_err();
+        assert_eq!((error.at, error.what), (at, what));
+    }
+    let mut w = Writer::new(*b"BIOE");
+    w.u32(ARCHIVE_VERSION);
+    w.u32(u32::MAX);
+    let error = read_anim_set(&w.buf).unwrap_err();
+    assert_eq!((error.at, error.what), (8, "FaceFX licensee"));
+}
+
+#[test]
 fn reads_anim_set_and_evaluates_curves() {
     let mut w = Writer::new(*b"BIOE");
     w.header(
@@ -85,7 +102,7 @@ fn reads_anim_set_and_evaluates_curves() {
     w.f32(0.1); // blendIn
     w.f32(0.2); // blendOut
     w.u32(0); // boneWeights
-    w.string("");
+    w.string("a\0b");
     w.string("");
     w.u32(0xFFFF_FFFF);
 
@@ -93,6 +110,7 @@ fn reads_anim_set_and_evaluates_curves() {
     assert_eq!(set.name, "100007_m");
     assert_eq!(set.groups.len(), 1);
     let anim = &set.groups[0].anims[0];
+    assert_eq!(anim.reserved1, "a\0b");
     assert_eq!(anim.end_time(), 1.0);
     assert_eq!(anim.curves[0].evaluate(-1.0), 0.0);
     assert_eq!(anim.curves[0].evaluate(0.5), 0.5);

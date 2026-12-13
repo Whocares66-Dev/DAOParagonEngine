@@ -78,6 +78,93 @@ pub fn utf16_at(bytes: &[u8], at: usize, units: usize, what: &'static str) -> Re
         .collect())
 }
 
+/// A place in the file, advanced by each successful read.
+pub(crate) struct Cursor<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Cursor<'a> {
+    pub(crate) fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, at: 0 }
+    }
+
+    pub(crate) fn position(&self) -> usize {
+        self.at
+    }
+
+    pub(crate) fn remaining(&self) -> usize {
+        self.bytes.len() - self.at
+    }
+
+    pub(crate) fn rest(&self) -> &'a [u8] {
+        &self.bytes[self.at..]
+    }
+
+    pub(crate) fn err(&self, what: &'static str) -> ReadError {
+        ReadError { at: self.at, what }
+    }
+
+    pub(crate) fn take(&mut self, len: usize, what: &'static str) -> Result<&'a [u8], ReadError> {
+        let raw = slice(self.bytes, self.at, len, what)?;
+        self.at += len;
+        Ok(raw)
+    }
+
+    fn read<const N: usize>(&mut self, what: &'static str) -> Result<[u8; N], ReadError> {
+        let value = array(self.bytes, self.at, what)?;
+        self.at += N;
+        Ok(value)
+    }
+
+    pub(crate) fn u16(&mut self, what: &'static str) -> Result<u16, ReadError> {
+        self.read(what).map(u16::from_le_bytes)
+    }
+
+    pub(crate) fn i16(&mut self, what: &'static str) -> Result<i16, ReadError> {
+        self.read(what).map(i16::from_le_bytes)
+    }
+
+    pub(crate) fn u32(&mut self, what: &'static str) -> Result<u32, ReadError> {
+        self.read(what).map(u32::from_le_bytes)
+    }
+
+    pub(crate) fn i32(&mut self, what: &'static str) -> Result<i32, ReadError> {
+        self.read(what).map(i32::from_le_bytes)
+    }
+
+    pub(crate) fn f32(&mut self, what: &'static str) -> Result<f32, ReadError> {
+        self.read(what).map(f32::from_le_bytes)
+    }
+
+    pub(crate) fn u32s<const N: usize>(&mut self, what: &'static str) -> Result<[u32; N], ReadError> {
+        let mut out = [0; N];
+        for value in &mut out {
+            *value = self.u32(what)?;
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn f32s<const N: usize>(&mut self, what: &'static str) -> Result<[f32; N], ReadError> {
+        let mut out = [0.0; N];
+        for value in &mut out {
+            *value = self.f32(what)?;
+        }
+        Ok(out)
+    }
+
+    /// A count of things each at least `each` bytes long, which what is left of the file must be able to hold: a count
+    /// a damaged file gives is refused before anything is allocated for it.
+    pub(crate) fn count(&mut self, each: usize, what: &'static str) -> Result<usize, ReadError> {
+        let at = self.at;
+        let count = self.u32(what)? as usize;
+        if count > self.remaining() / each {
+            return Err(ReadError { at, what });
+        }
+        Ok(count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

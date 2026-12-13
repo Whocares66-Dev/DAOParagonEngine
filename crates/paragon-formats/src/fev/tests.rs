@@ -420,13 +420,25 @@ fn definitions_templates_and_reverbs_follow_the_groups() {
     assert!(project.trailer.is_empty());
 }
 
+#[test]
+fn an_embedded_nul_ends_the_name_but_consumes_the_whole_field() {
+    let bytes = Build::head("a\0b").zeros(16).raw(b"tail").0;
+    let project = Project::parse(&bytes).unwrap();
+    assert_eq!(project.name, "a");
+    assert_eq!(project.trailer, b"tail");
+}
+
 /// Bytes that are not an FEV1 project of the version the game has shall be refused, and so shall a project cut
 /// short anywhere, with an error and never a panic.
 #[test]
 fn what_is_not_a_whole_fev1_project_is_refused() {
     let whole = sample();
-    assert_eq!(Project::parse(b"FEV2....").unwrap_err().at, 0);
-    assert_eq!(Project::parse(b"FE").unwrap_err().what, "the FEV1 magic");
+    for bytes in [b"FEV2....".as_slice(), b"FE"] {
+        let error = Project::parse(bytes).unwrap_err();
+        assert_eq!((error.at, error.what), (0, "the FEV1 magic"));
+    }
+    let error = Project::parse(&whole[..15]).unwrap_err();
+    assert_eq!((error.at, error.what), (12, "the header's unknown words"));
     let mut other = whole.clone();
     other[4..8].copy_from_slice(&0x0040_0000u32.to_le_bytes());
     assert_eq!(Project::parse(&other).unwrap_err().at, 4);
@@ -458,7 +470,8 @@ fn a_count_the_file_cannot_hold_is_refused() {
         .u32(u32::MAX)
         .zeros(64)
         .0;
-    assert_eq!(Project::parse(&name).unwrap_err().what, "the project's name");
+    let error = Project::parse(&name).unwrap_err();
+    assert_eq!((error.at, error.what), (16, "the project's name"));
     let layer = Build::head("p")
         .u32(1)
         .text("g")

@@ -173,7 +173,7 @@ impl SavedTacticEntry {
     }
 
     fn list(s: &Struct<'_>) -> Vec<Self> {
-        s.structs(l::TACTICS_LIST).iter().map(Self::read).collect()
+        s.map_structs(l::TACTICS_LIST, Self::read)
     }
 }
 
@@ -202,11 +202,7 @@ impl SavedTactics {
             preset_index: fields::byte(s, l::TACTICS_PRESET_INDEX).unwrap_or(0),
             entries: SavedTacticEntry::list(s),
             preset_list: fields::bytes(s, l::TACTICS_PRESET_LIST),
-            custom: s
-                .structs(l::TACTICS_CUSTOM_LIST)
-                .iter()
-                .map(SavedTacticEntry::list)
-                .collect(),
+            custom: s.map_structs(l::TACTICS_CUSTOM_LIST, SavedTacticEntry::list),
         }
     }
 }
@@ -331,14 +327,13 @@ impl SavedCreature {
         let stats = s.child(l::CREATURE_STATS);
         let st = stats.as_ref();
         let numbers = |label| st.map_or_default(|t| fields::ints(t, label));
-        let stat_list =
-            |label| -> Vec<Stat> { st.map_or_default(|t| t.structs(label).iter().map(Stat::read).collect()) };
+        let stat_list = |label| st.map_or_default(|t| t.map_structs(label, Stat::read));
         let quickslots: Vec<Quickslot> = st.map_or_default(|t| {
             QUICKBARS
                 .iter()
                 .zip(0..)
                 .flat_map(|(&label, bar)| {
-                    t.structs(label).into_iter().map(move |q| Quickslot {
+                    t.structs_iter(label).map(move |q| Quickslot {
                         ability: fields::int(&q, l::QS_ABILITY).unwrap_or(0),
                         item_tag: fields::text(&q, l::QS_ITEM_TAG).unwrap_or_default(),
                         template: fields::text(&q, l::QS_TEMPLATE).unwrap_or_default(),
@@ -418,15 +413,12 @@ impl SavedCreature {
             morph: fields::bytes(s, l::PLAYER_MORPH),
             sound_set: fields::text(s, l::PLAYER_SOUND_SET),
             class_ranks: s.has(l::CLASS_RANK_LIST).then(|| {
-                s.structs(l::CLASS_RANK_LIST)
-                    .iter()
-                    .map(|r| {
-                        (
-                            fields::int(r, l::CLASS_ID).unwrap_or(0),
-                            fields::int(r, l::CLASS_RANK).unwrap_or(0),
-                        )
-                    })
-                    .collect()
+                s.map_structs(l::CLASS_RANK_LIST, |r| {
+                    (
+                        fields::int(r, l::CLASS_ID).unwrap_or(0),
+                        fields::int(r, l::CLASS_RANK).unwrap_or(0),
+                    )
+                })
             }),
             commands: commands(s),
             current_command,

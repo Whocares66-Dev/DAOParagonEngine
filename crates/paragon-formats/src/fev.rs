@@ -34,10 +34,9 @@ mod sound;
 #[cfg(test)]
 mod tests;
 
-use self::cursor::Cursor;
 use self::event::read_group;
 use self::sound::{read_definition, read_reverb, read_template};
-use crate::bytes::{self, ReadError};
+use crate::bytes::{Cursor, ReadError};
 
 pub use self::event::{
     Directive, Envelope, EnvelopePoint, Event, Group, Instance, Layer, Parameter, Property, PropertyValue, directive_of,
@@ -113,14 +112,11 @@ impl Project {
     /// A project out of a `.fev`'s bytes. Refused: bytes that do not start with `FEV1`, a version other than
     /// [`VERSION`], and a file cut short or whose counts ask for more than it holds.
     pub fn parse(bytes: &[u8]) -> Result<Self, ReadError> {
-        let mut input = Cursor { bytes, at: 0 };
-        if bytes::slice(bytes, 0, 4, "the FEV1 magic")? != b"FEV1" {
-            return Err(ReadError {
-                at: 0,
-                what: "the FEV1 magic",
-            });
+        let mut input = Cursor::new(bytes);
+        if !bytes.starts_with(b"FEV1") {
+            return Err(input.err("the FEV1 magic"));
         }
-        input.at = 4;
+        input.take(4, "the FEV1 magic")?;
         let version = input.u32("the version")?;
         if version != VERSION {
             return Err(ReadError {
@@ -142,7 +138,7 @@ impl Project {
         let templates = input.list(60, "the template count", read_template)?;
         let definitions = input.list(12, "the sound definition count", read_definition)?;
         let reverbs = input.list(4 + 56 + 76, "the reverb count", read_reverb)?;
-        let trailer = bytes.get(input.at..).unwrap_or_default().to_vec();
+        let trailer = input.rest().to_vec();
         Ok(Self {
             version,
             unknown,
@@ -209,7 +205,7 @@ fn read_category(input: &mut Cursor<'_>, depth: usize) -> Result<Category, ReadE
     let volume = input.f32("a category's volume")?;
     let pitch = input.f32("a category's pitch")?;
     let unknown = input.u32s("a category's unknown words")?;
-    let at = input.at;
+    let at = input.position();
     let children = input.count(24, "a category's child count")?;
     if depth > MAX_DEPTH {
         return Err(ReadError {

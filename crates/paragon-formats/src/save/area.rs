@@ -280,20 +280,19 @@ impl SavedArea {
     }
 
     pub(super) fn read(s: &Struct<'_>) -> Self {
-        let list = |label| s.structs(label);
         Self {
             tag: fields::text(s, l::TAG).unwrap_or_default(),
             id: fields::dword(s, l::OBJECT_ID).unwrap_or(0),
-            placeables: list(l::AREA_PLACEABLES).iter().map(SavedPlaceable::read).collect(),
-            creatures: list(l::AREA_CREATURES).iter().map(SavedCreature::read).collect(),
-            triggers: list(l::AREA_TRIGGERS).iter().map(SavedTrigger::read).collect(),
-            waypoints: list(l::AREA_WAYPOINTS).iter().map(SavedWaypoint::read).collect(),
+            placeables: s.map_structs(l::AREA_PLACEABLES, SavedPlaceable::read),
+            creatures: s.map_structs(l::AREA_CREATURES, SavedCreature::read),
+            triggers: s.map_structs(l::AREA_TRIGGERS, SavedTrigger::read),
+            waypoints: s.map_structs(l::AREA_WAYPOINTS, SavedWaypoint::read),
             rooms_viewed: s.numbers(l::AREA_ROOMS_VIEWED),
             effects: effects(s),
             vars: variables::read(s),
-            aoe_objects: list(l::AREA_AOES).iter().map(SavedAoe::read).collect(),
-            sound_objects: list(l::AREA_SOUNDS).iter().map(SavedSound::read).collect(),
-            stores: list(l::AREA_STORES).iter().map(SavedStore::read).collect(),
+            aoe_objects: s.map_structs(l::AREA_AOES, SavedAoe::read),
+            sound_objects: s.map_structs(l::AREA_SOUNDS, SavedSound::read),
+            stores: s.map_structs(l::AREA_STORES, SavedStore::read),
             explored: fields::bytes(s, l::AREA_MAP),
             min_creature_importance: fields::unset_aware(s, l::AREA_MIN_IMPORTANCE, fields::int),
             whole: true,

@@ -128,11 +128,12 @@ impl IdAlloc {
     }
 }
 
-fn overlay_opt<T: Clone + PartialEq>(has_base: bool, base: Option<&T>, val: Option<&T>, default: &T) -> Option<T> {
-    match val {
-        None => base.cloned(),
-        Some(v) if has_base && base.is_none() && v == default => None,
-        Some(v) => Some(v.clone()),
+// The outer option records whether the base object exists, the inner one whether it has this field.
+fn overlay_opt<T: Copy + PartialEq>(base: Option<Option<T>>, value: Option<T>, default: T) -> Option<T> {
+    match (base, value) {
+        (base, None) => base.flatten(),
+        (Some(None), Some(v)) if v == default => None,
+        (_, value) => value,
     }
 }
 
@@ -192,7 +193,7 @@ fn overlay_effects(list: &[SavedEffect], base: &[SavedEffect]) -> Vec<SavedEffec
                 (Some(b), Some(p)) if b.saved_priority.is_none() && p == b.priority() => None,
                 (_, p) => p,
             };
-            let flags = overlay_opt(b.is_some(), b.and_then(|x| x.flags.as_ref()), e.flags.as_ref(), &0);
+            let flags = overlay_opt(b.map(|x| x.flags), e.flags, 0);
             SavedEffect {
                 saved_priority,
                 flags,
@@ -208,55 +209,25 @@ fn overlay_item(i: &SavedItem, base: Option<&SavedItem>, alloc: &mut IdAlloc) ->
         id: overlay_id(hb, base.and_then(|b| b.id), i.id, alloc, true),
         template: overlay_str(hb, base.and_then(|b| b.template.as_ref()), i.template.as_ref()),
         tag: overlay_str(hb, base.and_then(|b| b.tag.as_ref()), i.tag.as_ref()),
-        position: overlay_opt(
-            hb,
-            base.and_then(|b| b.position.as_ref()),
-            i.position.as_ref(),
-            &[0.0; 3],
-        ),
-        cost: overlay_opt(hb, base.and_then(|b| b.cost.as_ref()), i.cost.as_ref(), &0),
-        base_cost: overlay_opt(hb, base.and_then(|b| b.base_cost.as_ref()), i.base_cost.as_ref(), &0),
-        stack: overlay_opt(hb, base.and_then(|b| b.stack.as_ref()), i.stack.as_ref(), &1),
-        ability: overlay_opt(hb, base.and_then(|b| b.ability.as_ref()), i.ability.as_ref(), &0),
+        position: overlay_opt(base.map(|b| b.position), i.position, [0.0; 3]),
+        cost: overlay_opt(base.map(|b| b.cost), i.cost, 0),
+        base_cost: overlay_opt(base.map(|b| b.base_cost), i.base_cost, 0),
+        stack: overlay_opt(base.map(|b| b.stack), i.stack, 1),
+        ability: overlay_opt(base.map(|b| b.ability), i.ability, 0),
         properties: i.properties.clone(),
         powers: i.powers.clone(),
         property_effects: i.property_effects.clone(),
         property_vfx: i.property_vfx.clone(),
         subitems: i.subitems.clone(),
-        crafting_recipe: overlay_opt(
-            hb,
-            base.and_then(|b| b.crafting_recipe.as_ref()),
-            i.crafting_recipe.as_ref(),
-            &0,
-        ),
-        droppable: overlay_opt(
-            hb,
-            base.and_then(|b| b.droppable.as_ref()),
-            i.droppable.as_ref(),
-            &false,
-        ),
-        damaged: overlay_opt(hb, base.and_then(|b| b.damaged.as_ref()), i.damaged.as_ref(), &false),
-        irremovable: overlay_opt(
-            hb,
-            base.and_then(|b| b.irremovable.as_ref()),
-            i.irremovable.as_ref(),
-            &false,
-        ),
-        indestructible: overlay_opt(
-            hb,
-            base.and_then(|b| b.indestructible.as_ref()),
-            i.indestructible.as_ref(),
-            &false,
-        ),
-        stealable: overlay_opt(
-            hb,
-            base.and_then(|b| b.stealable.as_ref()),
-            i.stealable.as_ref(),
-            &false,
-        ),
-        infinite: overlay_opt(hb, base.and_then(|b| b.infinite.as_ref()), i.infinite.as_ref(), &false),
-        plot: overlay_opt(hb, base.and_then(|b| b.plot.as_ref()), i.plot.as_ref(), &false),
-        material: overlay_opt(hb, base.and_then(|b| b.material.as_ref()), i.material.as_ref(), &0),
+        crafting_recipe: overlay_opt(base.map(|b| b.crafting_recipe), i.crafting_recipe, 0),
+        droppable: overlay_opt(base.map(|b| b.droppable), i.droppable, false),
+        damaged: overlay_opt(base.map(|b| b.damaged), i.damaged, false),
+        irremovable: overlay_opt(base.map(|b| b.irremovable), i.irremovable, false),
+        indestructible: overlay_opt(base.map(|b| b.indestructible), i.indestructible, false),
+        stealable: overlay_opt(base.map(|b| b.stealable), i.stealable, false),
+        infinite: overlay_opt(base.map(|b| b.infinite), i.infinite, false),
+        plot: overlay_opt(base.map(|b| b.plot), i.plot, false),
+        material: overlay_opt(base.map(|b| b.material), i.material, 0),
         vars: i.vars.clone(),
         effects: overlay_effects(&i.effects, base.map_or(&[], |b| b.effects.as_slice())),
         current_vfx: i.current_vfx,
@@ -293,11 +264,10 @@ fn overlay_stats(list: &[Stat], base: &[Stat]) -> Vec<Stat> {
     list.iter()
         .map(|s| {
             let b = base.iter().find(|x| x.property == s.property);
-            let hb = b.is_some();
             Stat {
                 property: s.property,
-                base: overlay_opt(hb, b.and_then(|x| x.base.as_ref()), s.base.as_ref(), &0.0),
-                modifier: overlay_opt(hb, b.and_then(|x| x.modifier.as_ref()), s.modifier.as_ref(), &0.0),
+                base: overlay_opt(b.map(|x| x.base), s.base, 0.0),
+                modifier: overlay_opt(b.map(|x| x.modifier), s.modifier, 0.0),
                 current: s.current,
                 regen: s.regen,
                 combat_regen: s.combat_regen,
@@ -308,33 +278,15 @@ fn overlay_stats(list: &[Stat], base: &[Stat]) -> Vec<Stat> {
 
 fn overlay_portrait(p: Option<&SavedPortrait>, base: Option<&SavedPortrait>) -> Option<SavedPortrait> {
     match p {
-        Some(p) => {
-            let hb = base.is_some();
-            Some(SavedPortrait {
-                pitch: overlay_opt(hb, base.and_then(|b| b.pitch.as_ref()), p.pitch.as_ref(), &0.0),
-                yaw: overlay_opt(hb, base.and_then(|b| b.yaw.as_ref()), p.yaw.as_ref(), &0.0),
-                tint: overlay_opt(hb, base.and_then(|b| b.tint.as_ref()), p.tint.as_ref(), &0.0),
-                expression: overlay_opt(
-                    hb,
-                    base.and_then(|b| b.expression.as_ref()),
-                    p.expression.as_ref(),
-                    &0.0,
-                ),
-                distance: p.distance.or_else(|| base.and_then(|b| b.distance)),
-                position_h: overlay_opt(
-                    hb,
-                    base.and_then(|b| b.position_h.as_ref()),
-                    p.position_h.as_ref(),
-                    &0.0,
-                ),
-                position_v: overlay_opt(
-                    hb,
-                    base.and_then(|b| b.position_v.as_ref()),
-                    p.position_v.as_ref(),
-                    &0.0,
-                ),
-            })
-        }
+        Some(p) => Some(SavedPortrait {
+            pitch: overlay_opt(base.map(|b| b.pitch), p.pitch, 0.0),
+            yaw: overlay_opt(base.map(|b| b.yaw), p.yaw, 0.0),
+            tint: overlay_opt(base.map(|b| b.tint), p.tint, 0.0),
+            expression: overlay_opt(base.map(|b| b.expression), p.expression, 0.0),
+            distance: p.distance.or_else(|| base.and_then(|b| b.distance)),
+            position_h: overlay_opt(base.map(|b| b.position_h), p.position_h, 0.0),
+            position_v: overlay_opt(base.map(|b| b.position_v), p.position_v, 0.0),
+        }),
         None => base.filter(|b| b.distance.is_none()).copied(),
     }
 }
@@ -352,131 +304,46 @@ fn overlay_creature(
         kind: app.kind,
         gender: app.gender,
         original: app.original,
-        gore: overlay_opt(hb, ba.and_then(|x| x.gore.as_ref()), app.gore.as_ref(), &0.0),
-        decapitated: overlay_opt(
-            hb,
-            ba.and_then(|x| x.decapitated.as_ref()),
-            app.decapitated.as_ref(),
-            &false,
-        ),
+        gore: overlay_opt(ba.map(|x| x.gore), app.gore, 0.0),
+        decapitated: overlay_opt(ba.map(|x| x.decapitated), app.decapitated, false),
         heraldry: overlay_opt_vec(hb, ba.and_then(|x| x.heraldry.as_ref()), app.heraldry.as_ref()),
         morph_name: overlay_str(hb, ba.and_then(|x| x.morph_name.as_ref()), app.morph_name.as_ref()),
     };
     SavedCreature {
-        plot_giver: overlay_opt(
-            hb,
-            base.and_then(|b| b.plot_giver.as_ref()),
-            c.plot_giver.as_ref(),
-            &false,
-        ),
+        plot_giver: overlay_opt(base.map(|b| b.plot_giver), c.plot_giver, false),
         id: overlay_id(hb, base.and_then(|b| b.id), c.id, alloc, !is_hero),
         template: overlay_str(hb, base.and_then(|b| b.template.as_ref()), c.template.as_ref()),
         tag: overlay_str(hb, base.and_then(|b| b.tag.as_ref()), c.tag.as_ref()),
-        position: overlay_opt(
-            hb,
-            base.and_then(|b| b.position.as_ref()),
-            c.position.as_ref(),
-            &[0.0; 3],
-        ),
-        orientation: overlay_opt(
-            hb,
-            base.and_then(|b| b.orientation.as_ref()),
-            c.orientation.as_ref(),
-            &IDENTITY,
-        ),
+        position: overlay_opt(base.map(|b| b.position), c.position, [0.0; 3]),
+        orientation: overlay_opt(base.map(|b| b.orientation), c.orientation, IDENTITY),
         looping_animation: c.looping_animation,
-        active: overlay_opt(hb, base.and_then(|b| b.active.as_ref()), c.active.as_ref(), &false),
-        follower_state: overlay_opt(
-            hb,
-            base.and_then(|b| b.follower_state.as_ref()),
-            c.follower_state.as_ref(),
-            &0,
-        ),
+        active: overlay_opt(base.map(|b| b.active), c.active, false),
+        follower_state: overlay_opt(base.map(|b| b.follower_state), c.follower_state, 0),
         event_script: overlay_str(hb, base.and_then(|b| b.event_script.as_ref()), c.event_script.as_ref()),
         name_strref: overlay_no_strref(base.and_then(|b| b.name_strref), c.name_strref),
         name: c.name.as_ref().filter(|n| !n.is_empty()).cloned(),
-        immortal: overlay_opt(hb, base.and_then(|b| b.immortal.as_ref()), c.immortal.as_ref(), &false),
-        plot: overlay_opt(hb, base.and_then(|b| b.plot.as_ref()), c.plot.as_ref(), &false),
-        group: overlay_opt(hb, base.and_then(|b| b.group.as_ref()), c.group.as_ref(), &0),
-        team: overlay_opt(hb, base.and_then(|b| b.team.as_ref()), c.team.as_ref(), &NO_TEAM),
-        race: overlay_opt(hb, base.and_then(|b| b.race.as_ref()), c.race.as_ref(), &0),
-        rank: overlay_opt(hb, base.and_then(|b| b.rank.as_ref()), c.rank.as_ref(), &0),
-        importance: overlay_opt(
-            hb,
-            base.and_then(|b| b.importance.as_ref()),
-            c.importance.as_ref(),
-            &LOADER_IMPORTANCE,
-        ),
+        immortal: overlay_opt(base.map(|b| b.immortal), c.immortal, false),
+        plot: overlay_opt(base.map(|b| b.plot), c.plot, false),
+        group: overlay_opt(base.map(|b| b.group), c.group, 0),
+        team: overlay_opt(base.map(|b| b.team), c.team, NO_TEAM),
+        race: overlay_opt(base.map(|b| b.race), c.race, 0),
+        rank: overlay_opt(base.map(|b| b.rank), c.rank, 0),
+        importance: overlay_opt(base.map(|b| b.importance), c.importance, LOADER_IMPORTANCE),
         no_perm_death: c.no_perm_death,
         time_since_death: c.time_since_death,
         body_bag_id: overlay_no_object(hb, base.and_then(|b| b.body_bag_id), c.body_bag_id),
-        stealth: overlay_opt(hb, base.and_then(|b| b.stealth.as_ref()), c.stealth.as_ref(), &0),
-        items_scaled: overlay_opt(
-            hb,
-            base.and_then(|b| b.items_scaled.as_ref()),
-            c.items_scaled.as_ref(),
-            &false,
-        ),
-        can_level_up: overlay_opt(
-            hb,
-            base.and_then(|b| b.can_level_up.as_ref()),
-            c.can_level_up.as_ref(),
-            &0,
-        ),
-        controllable: overlay_opt(
-            hb,
-            base.and_then(|b| b.controllable.as_ref()),
-            c.controllable.as_ref(),
-            &false,
-        ),
-        interactive: overlay_opt(
-            hb,
-            base.and_then(|b| b.interactive.as_ref()),
-            c.interactive.as_ref(),
-            &false,
-        ),
-        trackable: overlay_opt(
-            hb,
-            base.and_then(|b| b.trackable.as_ref()),
-            c.trackable.as_ref(),
-            &false,
-        ),
-        non_party: overlay_opt(
-            hb,
-            base.and_then(|b| b.non_party.as_ref()),
-            c.non_party.as_ref(),
-            &false,
-        ),
-        follower_substate: overlay_opt(
-            hb,
-            base.and_then(|b| b.follower_substate.as_ref()),
-            c.follower_substate.as_ref(),
-            &0,
-        ),
-        follower_locked: overlay_opt(
-            hb,
-            base.and_then(|b| b.follower_locked.as_ref()),
-            c.follower_locked.as_ref(),
-            &false,
-        ),
-        follower_follow: overlay_opt(
-            hb,
-            base.and_then(|b| b.follower_follow.as_ref()),
-            c.follower_follow.as_ref(),
-            &false,
-        ),
-        roam_radius: overlay_opt(
-            hb,
-            base.and_then(|b| b.roam_radius.as_ref()),
-            c.roam_radius.as_ref(),
-            &0.0,
-        ),
-        roam_center: overlay_opt(
-            hb,
-            base.and_then(|b| b.roam_center.as_ref()),
-            c.roam_center.as_ref(),
-            &[0.0; 3],
-        ),
+        stealth: overlay_opt(base.map(|b| b.stealth), c.stealth, 0),
+        items_scaled: overlay_opt(base.map(|b| b.items_scaled), c.items_scaled, false),
+        can_level_up: overlay_opt(base.map(|b| b.can_level_up), c.can_level_up, 0),
+        controllable: overlay_opt(base.map(|b| b.controllable), c.controllable, false),
+        interactive: overlay_opt(base.map(|b| b.interactive), c.interactive, false),
+        trackable: overlay_opt(base.map(|b| b.trackable), c.trackable, false),
+        non_party: overlay_opt(base.map(|b| b.non_party), c.non_party, false),
+        follower_substate: overlay_opt(base.map(|b| b.follower_substate), c.follower_substate, 0),
+        follower_locked: overlay_opt(base.map(|b| b.follower_locked), c.follower_locked, false),
+        follower_follow: overlay_opt(base.map(|b| b.follower_follow), c.follower_follow, false),
+        roam_radius: overlay_opt(base.map(|b| b.roam_radius), c.roam_radius, 0.0),
+        roam_center: overlay_opt(base.map(|b| b.roam_center), c.roam_center, [0.0; 3]),
         pool_name: overlay_str(hb, base.and_then(|b| b.pool_name.as_ref()), c.pool_name.as_ref()),
         pool_available: c.pool_available,
         has_stats: c.has_stats,
@@ -492,24 +359,9 @@ fn overlay_creature(
         ),
         quickslots: c.quickslots.clone(),
         has_quickbar: c.has_quickbar,
-        current_quickbar: overlay_opt(
-            hb,
-            base.and_then(|b| b.current_quickbar.as_ref()),
-            c.current_quickbar.as_ref(),
-            &0,
-        ),
-        quickbar_locked: overlay_opt(
-            hb,
-            base.and_then(|b| b.quickbar_locked.as_ref()),
-            c.quickbar_locked.as_ref(),
-            &false,
-        ),
-        auto_level_up: overlay_opt(
-            hb,
-            base.and_then(|b| b.auto_level_up.as_ref()),
-            c.auto_level_up.as_ref(),
-            &0,
-        ),
+        current_quickbar: overlay_opt(base.map(|b| b.current_quickbar), c.current_quickbar, 0),
+        quickbar_locked: overlay_opt(base.map(|b| b.quickbar_locked), c.quickbar_locked, false),
+        auto_level_up: overlay_opt(base.map(|b| b.auto_level_up), c.auto_level_up, 0),
         module_names: overlay_str(hb, base.and_then(|b| b.module_names.as_ref()), c.module_names.as_ref()),
         module_overrides: overlay_str(
             hb,
@@ -517,12 +369,7 @@ fn overlay_creature(
             c.module_overrides.as_ref(),
         ),
         appearance,
-        equipment_set: overlay_opt(
-            hb,
-            base.and_then(|b| b.equipment_set.as_ref()),
-            c.equipment_set.as_ref(),
-            &0,
-        ),
+        equipment_set: overlay_opt(base.map(|b| b.equipment_set), c.equipment_set, 0),
         equipment: overlay_opt_items(hb, base.and_then(|b| b.equipment.as_ref()), c.equipment.as_ref(), alloc),
         backpack: overlay_opt_items(hb, base.and_then(|b| b.backpack.as_ref()), c.backpack.as_ref(), alloc),
         plot_items: overlay_opt_items(
@@ -531,7 +378,7 @@ fn overlay_creature(
             c.plot_items.as_ref(),
             alloc,
         ),
-        money: overlay_opt(hb, base.and_then(|b| b.money.as_ref()), c.money.as_ref(), &0),
+        money: overlay_opt(base.map(|b| b.money), c.money, 0),
         effects: overlay_effects(&c.effects, base.map_or(&[], |b| b.effects.as_slice())),
         vars: c.vars.clone(),
         morph: c.morph.clone(),
@@ -617,11 +464,11 @@ fn overlay_party(p: &SavedParty, base: Option<&SavedParty>, alloc: &mut IdAlloc)
             p.plot_items.as_ref(),
             alloc,
         ),
-        money: overlay_opt(hb, base.and_then(|b| b.money.as_ref()), p.money.as_ref(), &0),
+        money: overlay_opt(base.map(|b| b.money), p.money, 0),
         max_items: p.max_items,
         recipes: overlay_opt_vec(hb, base.and_then(|b| b.recipes.as_ref()), p.recipes.as_ref()),
         selected,
-        leader: overlay_opt(hb, base.and_then(|b| b.leader.as_ref()), p.leader.as_ref(), &0),
+        leader: overlay_opt(base.map(|b| b.leader), p.leader, 0),
         approval: p.approval.clone(),
         approval_desc,
         picker_gui_status: p.picker_gui_status,
@@ -629,18 +476,8 @@ fn overlay_party(p: &SavedParty, base: Option<&SavedParty>, alloc: &mut IdAlloc)
         run_in_drive_mode: p.run_in_drive_mode,
         quickbar_locked: p.quickbar_locked,
         auto_level_default: p.auto_level_default,
-        backpack_sort: overlay_opt(
-            hb,
-            base.and_then(|b| b.backpack_sort.as_ref()),
-            p.backpack_sort.as_ref(),
-            &0,
-        ),
-        quickbar_expand: overlay_opt(
-            hb,
-            base.and_then(|b| b.quickbar_expand.as_ref()),
-            p.quickbar_expand.as_ref(),
-            &0.0,
-        ),
+        backpack_sort: overlay_opt(base.map(|b| b.backpack_sort), p.backpack_sort, 0),
+        quickbar_expand: overlay_opt(base.map(|b| b.quickbar_expand), p.quickbar_expand, 0.0),
         stored_items: p.stored_items.clone(),
         new_items: p.new_items.clone(),
         plots: p.plots.clone(),
@@ -652,57 +489,32 @@ fn overlay_party(p: &SavedParty, base: Option<&SavedParty>, alloc: &mut IdAlloc)
 fn overlay_placeable(p: &SavedPlaceable, base: Option<&SavedPlaceable>, alloc: &mut IdAlloc) -> SavedPlaceable {
     let hb = base.is_some();
     SavedPlaceable {
-        plot_giver: overlay_opt(
-            hb,
-            base.and_then(|b| b.plot_giver.as_ref()),
-            p.plot_giver.as_ref(),
-            &false,
-        ),
+        plot_giver: overlay_opt(base.map(|b| b.plot_giver), p.plot_giver, false),
         id: overlay_id(hb, base.and_then(|b| b.id), p.id, alloc, true),
         template: overlay_str(hb, base.and_then(|b| b.template.as_ref()), p.template.as_ref()),
         tag: overlay_str(hb, base.and_then(|b| b.tag.as_ref()), p.tag.as_ref()),
-        position: overlay_opt(
-            hb,
-            base.and_then(|b| b.position.as_ref()),
-            p.position.as_ref(),
-            &[0.0; 3],
-        ),
-        orientation: overlay_opt(
-            hb,
-            base.and_then(|b| b.orientation.as_ref()),
-            p.orientation.as_ref(),
-            &IDENTITY,
-        ),
-        state: overlay_opt(hb, base.and_then(|b| b.state.as_ref()), p.state.as_ref(), &0),
-        useable: overlay_opt(hb, base.and_then(|b| b.useable.as_ref()), p.useable.as_ref(), &false),
-        active: overlay_opt(hb, base.and_then(|b| b.active.as_ref()), p.active.as_ref(), &false),
-        immortal: overlay_opt(hb, base.and_then(|b| b.immortal.as_ref()), p.immortal.as_ref(), &false),
-        plot: overlay_opt(hb, base.and_then(|b| b.plot.as_ref()), p.plot.as_ref(), &false),
-        health: overlay_opt(hb, base.and_then(|b| b.health.as_ref()), p.health.as_ref(), &0),
-        max_health: overlay_opt(hb, base.and_then(|b| b.max_health.as_ref()), p.max_health.as_ref(), &0),
+        position: overlay_opt(base.map(|b| b.position), p.position, [0.0; 3]),
+        orientation: overlay_opt(base.map(|b| b.orientation), p.orientation, IDENTITY),
+        state: overlay_opt(base.map(|b| b.state), p.state, 0),
+        useable: overlay_opt(base.map(|b| b.useable), p.useable, false),
+        active: overlay_opt(base.map(|b| b.active), p.active, false),
+        immortal: overlay_opt(base.map(|b| b.immortal), p.immortal, false),
+        plot: overlay_opt(base.map(|b| b.plot), p.plot, false),
+        health: overlay_opt(base.map(|b| b.health), p.health, 0),
+        max_health: overlay_opt(base.map(|b| b.max_health), p.max_health, 0),
         event_script: overlay_str(hb, base.and_then(|b| b.event_script.as_ref()), p.event_script.as_ref()),
         items: overlay_items(&p.items, base.map_or(&[], |b| b.items.as_slice()), alloc),
         max_items: p.max_items,
-        treasure_group: overlay_opt(
-            hb,
-            base.and_then(|b| b.treasure_group.as_ref()),
-            p.treasure_group.as_ref(),
-            &0,
-        ),
-        rank: overlay_opt(hb, base.and_then(|b| b.rank.as_ref()), p.rank.as_ref(), &0),
-        team: overlay_opt(hb, base.and_then(|b| b.team.as_ref()), p.team.as_ref(), &NO_TEAM),
-        pick_lock: overlay_opt(hb, base.and_then(|b| b.pick_lock.as_ref()), p.pick_lock.as_ref(), &0),
-        trap_detected: overlay_opt(
-            hb,
-            base.and_then(|b| b.trap_detected.as_ref()),
-            p.trap_detected.as_ref(),
-            &false,
-        ),
+        treasure_group: overlay_opt(base.map(|b| b.treasure_group), p.treasure_group, 0),
+        rank: overlay_opt(base.map(|b| b.rank), p.rank, 0),
+        team: overlay_opt(base.map(|b| b.team), p.team, NO_TEAM),
+        pick_lock: overlay_opt(base.map(|b| b.pick_lock), p.pick_lock, 0),
+        trap_detected: overlay_opt(base.map(|b| b.trap_detected), p.trap_detected, false),
         detect_check: p.detect_check,
         disarm_check: p.disarm_check,
         name_strref: overlay_no_strref(base.and_then(|b| b.name_strref), p.name_strref),
         name_text: p.name_text.as_ref().filter(|t| !t.is_empty()).cloned(),
-        body_bag: overlay_opt(hb, base.and_then(|b| b.body_bag.as_ref()), p.body_bag.as_ref(), &false),
+        body_bag: overlay_opt(base.map(|b| b.body_bag), p.body_bag, false),
         lootable_object: overlay_no_object(hb, base.and_then(|b| b.lootable_object), p.lootable_object),
         lootable_appearance: p.lootable_appearance,
         interaction_radius: p.interaction_radius,
@@ -716,29 +528,11 @@ fn overlay_placeable(p: &SavedPlaceable, base: Option<&SavedPlaceable>, alloc: &
 }
 
 fn overlay_music(m: Option<&SavedMusic>, base: Option<&SavedMusic>) -> Option<SavedMusic> {
-    m.map(|m| {
-        let hb = base.is_some();
-        SavedMusic {
-            enter_state: overlay_opt(
-                hb,
-                base.and_then(|b| b.enter_state.as_ref()),
-                m.enter_state.as_ref(),
-                &0,
-            ),
-            exit_state: overlay_opt(hb, base.and_then(|b| b.exit_state.as_ref()), m.exit_state.as_ref(), &0),
-            enter_delay_s: overlay_opt(
-                hb,
-                base.and_then(|b| b.enter_delay_s.as_ref()),
-                m.enter_delay_s.as_ref(),
-                &0.0,
-            ),
-            exit_delay_s: overlay_opt(
-                hb,
-                base.and_then(|b| b.exit_delay_s.as_ref()),
-                m.exit_delay_s.as_ref(),
-                &0.0,
-            ),
-        }
+    m.map(|m| SavedMusic {
+        enter_state: overlay_opt(base.map(|b| b.enter_state), m.enter_state, 0),
+        exit_state: overlay_opt(base.map(|b| b.exit_state), m.exit_state, 0),
+        enter_delay_s: overlay_opt(base.map(|b| b.enter_delay_s), m.enter_delay_s, 0.0),
+        exit_delay_s: overlay_opt(base.map(|b| b.exit_delay_s), m.exit_delay_s, 0.0),
     })
 }
 
@@ -754,19 +548,9 @@ fn overlay_trigger(t: &SavedTrigger, base: Option<&SavedTrigger>, whole: bool, a
         kind: t.kind.clone(),
         template: overlay_str(hb, base.and_then(|b| b.template.as_ref()), t.template.as_ref()),
         tag: overlay_str(hb, base.and_then(|b| b.tag.as_ref()), t.tag.as_ref()),
-        position: overlay_opt(
-            hb,
-            base.and_then(|b| b.position.as_ref()),
-            t.position.as_ref(),
-            &[0.0; 3],
-        ),
-        orientation: overlay_opt(
-            hb,
-            base.and_then(|b| b.orientation.as_ref()),
-            t.orientation.as_ref(),
-            &IDENTITY,
-        ),
-        active: overlay_opt(hb, base.and_then(|b| b.active.as_ref()), t.active.as_ref(), &false),
+        position: overlay_opt(base.map(|b| b.position), t.position, [0.0; 3]),
+        orientation: overlay_opt(base.map(|b| b.orientation), t.orientation, IDENTITY),
+        active: overlay_opt(base.map(|b| b.active), t.active, false),
         event_script: overlay_str(hb, base.and_then(|b| b.event_script.as_ref()), t.event_script.as_ref()),
         geometry: if whole {
             t.geometry.clone()
@@ -800,47 +584,22 @@ fn overlay_aoe(e: &SavedAoe, base: Option<&SavedAoe>, alloc: &mut IdAlloc) -> Sa
     };
     SavedAoe {
         id,
-        position: overlay_opt(
-            hb,
-            base.and_then(|b| b.position.as_ref()),
-            e.position.as_ref(),
-            &[0.0; 3],
-        ),
-        orientation: overlay_opt(
-            hb,
-            base.and_then(|b| b.orientation.as_ref()),
-            e.orientation.as_ref(),
-            &IDENTITY,
-        ),
+        position: overlay_opt(base.map(|b| b.position), e.position, [0.0; 3]),
+        orientation: overlay_opt(base.map(|b| b.orientation), e.orientation, IDENTITY),
         event_script: overlay_str(hb, base.and_then(|b| b.event_script.as_ref()), e.event_script.as_ref()),
         tag: overlay_str(hb, base.and_then(|b| b.tag.as_ref()), e.tag.as_ref()),
-        row: overlay_opt(hb, base.and_then(|b| b.row.as_ref()), e.row.as_ref(), &0),
-        shape: overlay_opt(hb, base.and_then(|b| b.shape.as_ref()), e.shape.as_ref(), &0),
-        radius: overlay_opt(hb, base.and_then(|b| b.radius.as_ref()), e.radius.as_ref(), &0.0),
-        width: overlay_opt(hb, base.and_then(|b| b.width.as_ref()), e.width.as_ref(), &0.0),
-        length: overlay_opt(hb, base.and_then(|b| b.length.as_ref()), e.length.as_ref(), &0.0),
+        row: overlay_opt(base.map(|b| b.row), e.row, 0),
+        shape: overlay_opt(base.map(|b| b.shape), e.shape, 0),
+        radius: overlay_opt(base.map(|b| b.radius), e.radius, 0.0),
+        width: overlay_opt(base.map(|b| b.width), e.width, 0.0),
+        length: overlay_opt(base.map(|b| b.length), e.length, 0.0),
         creator: overlay_no_object(hb, base.and_then(|b| b.creator), e.creator),
-        duration_ms: overlay_opt(
-            hb,
-            base.and_then(|b| b.duration_ms.as_ref()),
-            e.duration_ms.as_ref(),
-            &0,
-        ),
-        duration_type: overlay_opt(
-            hb,
-            base.and_then(|b| b.duration_type.as_ref()),
-            e.duration_type.as_ref(),
-            &0,
-        ),
-        linked: overlay_opt(hb, base.and_then(|b| b.linked.as_ref()), e.linked.as_ref(), &false),
-        ability: overlay_opt(hb, base.and_then(|b| b.ability.as_ref()), e.ability.as_ref(), &0),
+        duration_ms: overlay_opt(base.map(|b| b.duration_ms), e.duration_ms, 0),
+        duration_type: overlay_opt(base.map(|b| b.duration_type), e.duration_type, 0),
+        linked: overlay_opt(base.map(|b| b.linked), e.linked, false),
+        ability: overlay_opt(base.map(|b| b.ability), e.ability, 0),
         flags,
-        stationary: overlay_opt(
-            hb,
-            base.and_then(|b| b.stationary.as_ref()),
-            e.stationary.as_ref(),
-            &false,
-        ),
+        stationary: overlay_opt(base.map(|b| b.stationary), e.stationary, false),
     }
 }
 
@@ -861,21 +620,11 @@ fn overlay_waypoint(w: &SavedWaypoint, base: Option<&SavedWaypoint>) -> SavedWay
         }
     });
     SavedWaypoint {
-        id: overlay_opt(hb, base.and_then(|b| b.id.as_ref()), w.id.as_ref(), &0),
+        id: overlay_opt(base.map(|b| b.id), w.id, 0),
         tag: overlay_str(hb, base.and_then(|b| b.tag.as_ref()), w.tag.as_ref()),
-        position: overlay_opt(
-            hb,
-            base.and_then(|b| b.position.as_ref()),
-            w.position.as_ref(),
-            &[0.0; 3],
-        ),
-        orientation: overlay_opt(
-            hb,
-            base.and_then(|b| b.orientation.as_ref()),
-            w.orientation.as_ref(),
-            &IDENTITY,
-        ),
-        active: overlay_opt(hb, base.and_then(|b| b.active.as_ref()), w.active.as_ref(), &false),
+        position: overlay_opt(base.map(|b| b.position), w.position, [0.0; 3]),
+        orientation: overlay_opt(base.map(|b| b.orientation), w.orientation, IDENTITY),
+        active: overlay_opt(base.map(|b| b.active), w.active, false),
         map_note,
     }
 }
@@ -883,15 +632,10 @@ fn overlay_waypoint(w: &SavedWaypoint, base: Option<&SavedWaypoint>) -> SavedWay
 fn overlay_store(s: &SavedStore, base: Option<&SavedStore>, alloc: &mut IdAlloc) -> SavedStore {
     let hb = base.is_some();
     SavedStore {
-        id: overlay_opt(hb, base.and_then(|b| b.id.as_ref()), s.id.as_ref(), &0),
+        id: overlay_opt(base.map(|b| b.id), s.id, 0),
         template: overlay_str(hb, base.and_then(|b| b.template.as_ref()), s.template.as_ref()),
         tag: overlay_str(hb, base.and_then(|b| b.tag.as_ref()), s.tag.as_ref()),
-        position: overlay_opt(
-            hb,
-            base.and_then(|b| b.position.as_ref()),
-            s.position.as_ref(),
-            &[0.0; 3],
-        ),
+        position: overlay_opt(base.map(|b| b.position), s.position, [0.0; 3]),
         event_script: overlay_str(hb, base.and_then(|b| b.event_script.as_ref()), s.event_script.as_ref()),
         markup: s.markup,
         markdown: s.markdown,
@@ -1285,6 +1029,22 @@ mod tests {
 
     fn make_save(hero: SavedCreature, areas: Vec<SavedArea>) -> Save {
         Save::from_parts(SavedCampaign::default(), hero, SavedParty::default(), areas, 0, 0)
+    }
+
+    #[test]
+    fn scalar_overlay_distinguishes_missing_objects_and_missing_fields() {
+        for (base, unchanged, explicit_default) in [
+            (None, None, Some(1)),
+            (Some(None), None, None),
+            (Some(Some(5)), Some(5), Some(1)),
+        ] {
+            assert_eq!(overlay_opt(base, None, 1), unchanged);
+            assert_eq!(overlay_opt(base, Some(1), 1), explicit_default);
+            assert_eq!(overlay_opt(base, Some(7), 1), Some(7));
+        }
+        assert_eq!(overlay_opt(Some(None), Some(-0.0_f32), 0.0), None);
+        assert!(overlay_opt(Some(None), Some(f32::NAN), 0.0).unwrap().is_nan());
+        assert_eq!(overlay_opt(Some(None), Some(IDENTITY), IDENTITY), None);
     }
 
     #[test]

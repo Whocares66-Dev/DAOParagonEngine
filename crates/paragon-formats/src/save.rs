@@ -229,11 +229,7 @@ impl Save {
                 .map_or_default(|c| campaign::SavedCampaign::read(&c)),
             hero: player.hero,
             party: top.child(labels::PARTY_LIST).map(|p| party::SavedParty::read(&p)),
-            areas: top
-                .structs(labels::AREA_LIST)
-                .iter()
-                .map(area::SavedArea::read)
-                .collect(),
+            areas: top.map_structs(labels::AREA_LIST, area::SavedArea::read),
             seconds_played: player.seconds_played,
             version: top.child(labels::VERSION).map_or_default(|v| meta::Version::read(&v)),
             map_zoom: player.map_zoom,

@@ -114,11 +114,9 @@ impl StoryItem {
             slot: dword(s, l::SSF_EQUIPMENT_SLOT_ID),
             resref: text(s, l::SSF_EQUIPMENT_RESREF),
             stack: int(s, l::SSF_EQUIPMENT_STACK_SIZE),
-            properties: s
-                .structs(l::SSF_ITEM_DATA)
-                .iter()
-                .map(|p| (dword(p, l::SSF_ITEM_PROPERTY), dword(p, l::SSF_ITEM_POWER)))
-                .collect(),
+            properties: s.map_structs(l::SSF_ITEM_DATA, |p| {
+                (dword(p, l::SSF_ITEM_PROPERTY), dword(p, l::SSF_ITEM_POWER))
+            }),
         }
     }
 }
@@ -140,12 +138,10 @@ impl StoryLevelUp {
             spells: s.numbers(l::SSF_SPELL_LIST),
             talents: s.numbers(l::SSF_TALENT_LIST),
             skills: s.numbers(l::SSF_SKILL_LIST),
-            attributes: s
-                .structs(l::SSF_ATTRIBUTE_LIST)
-                .iter()
-                .map(|a| (int(a, l::SSF_ATTRIBUTE_BASE), int(a, l::SSF_ATTRIBUTE_MODIFIER)))
-                .collect(),
-            equipment: s.structs(l::SSF_EQUIPMENT_LIST).iter().map(StoryItem::read).collect(),
+            attributes: s.map_structs(l::SSF_ATTRIBUTE_LIST, |a| {
+                (int(a, l::SSF_ATTRIBUTE_BASE), int(a, l::SSF_ATTRIBUTE_MODIFIER))
+            }),
+            equipment: s.map_structs(l::SSF_EQUIPMENT_LIST, StoryItem::read),
         }
     }
 }
@@ -155,8 +151,8 @@ impl StorySoFar {
     /// answers no struct, and nothing is recorded into it).
     pub fn read(top: &Struct<'_>) -> Self {
         top.child(l::STORY_SO_FAR).map_or_else(Self::default, |s| Self {
-            events: s.structs(l::SSF_EVENT_LIST).iter().map(StoryEvent::read).collect(),
-            level_ups: s.structs(l::SSF_LEVEL_UP_LIST).iter().map(StoryLevelUp::read).collect(),
+            events: s.map_structs(l::SSF_EVENT_LIST, StoryEvent::read),
+            level_ups: s.map_structs(l::SSF_LEVEL_UP_LIST, StoryLevelUp::read),
         })
     }
 }

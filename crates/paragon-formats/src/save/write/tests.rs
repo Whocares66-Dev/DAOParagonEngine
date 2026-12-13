@@ -655,6 +655,19 @@ fn full_save_round_trips() {
         }
     }
     assert_eq!(parsed, save);
+
+    // Force serialization and verify that only the two edited words change in this fixture.
+    let mut changed = save;
+    changed.seconds_played += 1;
+    changed.hero.as_mut().unwrap().money = Some(12345);
+    let rewritten = changed.write_original(&bytes).unwrap().bytes;
+    assert_ne!(rewritten, bytes);
+    assert_eq!(rewritten, write_save(&changed));
+    let mut expected = bytes;
+    expected[9820..9824].copy_from_slice(&3601u32.to_le_bytes()); // Seconds played
+    expected[12268..12272].copy_from_slice(&12345i32.to_le_bytes()); // Hero money
+    assert_eq!(rewritten, expected);
+    assert_eq!(Save::parse(&rewritten).unwrap().hero.unwrap().money, Some(12345));
 }
 
 #[test]
