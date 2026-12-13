@@ -7,7 +7,7 @@
 //! ([`GuiTaken::took_press`], #253), and only the explore and combat modes take the world's clicks.
 //!
 //! - The act button's press: `PreMoveCharacterToLocationMessage` (0x0070AAF0) arms the move; its release:
-//!   `PerformPrimaryActionOnTargetUnderCursorMessage` (0x007132B0) on the cursor's object, and
+//!   the primary action (0x007132B0) or, with Shift, the secondary (0x00713300) on the cursor's object, and
 //!   `MoveCharacterToLocationMessage` (0x0070C9A0), the walk to the ground under the cursor (walk.rs `click_route`).
 //! - The select button's release: `SelectPartyMemberUnderCursorMessage` (0x0070C0B0, `1` with Shift adding),
 //!   `SelectHostileUnderCursorMessage` (0x00712DE0); its double click: `CenterOnObjectUnderCursorMessage` (0x0070C100).
@@ -33,7 +33,9 @@ pub struct ClickMessages;
 /// Which button's release a message comes from, for the interface's first refusal.
 fn released_by(message: KeyMessage, buttons: MouseButtons) -> Option<MouseButton> {
     match message {
-        KeyMessage::MoveCharacterToLocation | KeyMessage::PerformPrimaryActionUnderCursor => Some(buttons.act),
+        KeyMessage::MoveCharacterToLocation
+        | KeyMessage::PerformPrimaryActionUnderCursor
+        | KeyMessage::PerformSecondaryActionUnderCursor => Some(buttons.act),
         KeyMessage::SelectPartyMemberUnderCursor { .. }
         | KeyMessage::SelectHostileUnderCursor
         | KeyMessage::PerformAbilityOnTargetUnderCursor => Some(buttons.select),
@@ -78,6 +80,7 @@ pub(crate) fn handle(
             KeyMessage::PreMoveCharacterToLocation
                 | KeyMessage::MoveCharacterToLocation
                 | KeyMessage::PerformPrimaryActionUnderCursor
+                | KeyMessage::PerformSecondaryActionUnderCursor
                 | KeyMessage::SelectPartyMemberUnderCursor { .. }
                 | KeyMessage::SelectHostileUnderCursor
                 | KeyMessage::CenterOnObjectUnderCursor
@@ -117,12 +120,9 @@ fn apply_click(world: &mut World, message: KeyMessage, under: UnderCursor, portr
                 MoveClick::Nothing => {}
             }
         }
-        KeyMessage::PerformPrimaryActionUnderCursor => {
+        KeyMessage::PerformPrimaryActionUnderCursor | KeyMessage::PerformSecondaryActionUnderCursor => {
             if let Some(target) = object {
-                let talkers = paragon_core::conversation::asking::with_conversation(RulesWorld::from_ecs(world));
-                rules::with_scripts(world, |rules, install, cache, talks| {
-                    crate::input::controls::act_on(rules, install, cache, talks, target, talkers);
-                });
+                crate::input::controls::act_on(world, target, message == KeyMessage::PerformSecondaryActionUnderCursor);
             }
         }
         KeyMessage::SelectPartyMemberUnderCursor { inclusive } => {

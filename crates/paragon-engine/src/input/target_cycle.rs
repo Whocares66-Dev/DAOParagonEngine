@@ -208,72 +208,33 @@ pub fn select_cycled(In(selected): In<Option<Option<u32>>>, mut input: ResMut<In
     }
 }
 
-/// The explore mode's action messages on a target, and the pad's target modes:
-/// `PerformSecondaryActionOnTargetUnderCursorMessage` (0x00713300, Shift and the act button's release) on the object
-/// under the cursor, and `PerformDefaultActionOnTargetMessage` (0x00713350) and `PerformSecondaryActionOnTargetMessage`
-/// (0x00713390) on the target the cycling messages selected (`g_selectedTarget`): the object's primary or secondary
-/// kind, carried out as a click does (core `gui/explore_actions.rs`). An object gone does nothing.
-pub fn perform_actions(frame: Option<ActionFrame>, object_table: Option<Res<Objects>>, mut commands: Commands) {
-    let (Some(mut f), Some(_)) = (frame, object_table) else {
+/// The pad's targeting modes and actions on the target selected by cycling (`g_selectedTarget`).
+/// Mouse releases use the pick from before the cursor update in [`super::clicks`].
+pub fn perform_actions(
+    mut messages: MessageReader<KeyMessage>,
+    object_table: Option<Res<Objects>>,
+    mut commands: Commands,
+) {
+    if object_table.is_none() {
         return;
-    };
-    let under = *f.under;
-    for &message in f.messages.read() {
+    }
+    for &message in messages.read() {
         match message {
             KeyMessage::Other("ActivateLinearTargetModeMessage" | "ActivateAnalogTargetModeMessage") => {
                 commands.run_system_cached(activate_target_mode);
             }
-            KeyMessage::PerformSecondaryActionUnderCursor
-            | KeyMessage::Other("PerformDefaultActionOnTargetMessage" | "PerformSecondaryActionOnTargetMessage") => {
+            KeyMessage::Other("PerformDefaultActionOnTargetMessage" | "PerformSecondaryActionOnTargetMessage") => {
                 // Resolve the selection when each command runs: the previous message's script may change it.
                 commands.queue(move |world: &mut World| {
-                    let (target, secondary) = match message {
-                        KeyMessage::PerformSecondaryActionUnderCursor => (under.object(), true),
-                        _ => (
-                            world.resource::<InputState>().explore.selected_target,
-                            message == KeyMessage::Other("PerformSecondaryActionOnTargetMessage"),
-                        ),
-                    };
-                    let Some(target) = target.filter(|&id| {
-                        world
-                            .resource::<Objects>()
-                            .entity(id)
-                            .is_some_and(|e| world.get::<Object>(e).is_some())
-                    }) else {
-                        return;
-                    };
-                    rules::with_scripts(world, |rules, install, cache, talks| {
-                        let talkers = paragon_core::conversation::asking::with_conversation(rules);
-                        let host = crate::input::controls::ClickHost::new(install, talkers);
-                        crate::scripting::with_world_functions(rules, install, cache, talks, |f| {
-                            if secondary {
-                                paragon_core::gui::explore_actions::perform_secondary_action(
-                                    &mut f.game,
-                                    &host,
-                                    target,
-                                );
-                            } else {
-                                paragon_core::gui::explore_actions::perform_primary_action(&mut f.game, &host, target);
-                            }
-                        });
-                        info!(
-                            "{} action on {}",
-                            if secondary { "secondary" } else { "primary" },
-                            rules.get(target).map_or("?", |o| o.tag.as_str())
-                        );
-                    });
+                    if let Some(target) = world.resource::<InputState>().explore.selected_target {
+                        let secondary = message == KeyMessage::Other("PerformSecondaryActionOnTargetMessage");
+                        crate::input::controls::act_on(world, target, secondary);
+                    }
                 });
             }
             _ => {}
         }
     }
-}
-
-/// What the explore mode's action messages read of the app: the messages and the pick.
-#[derive(bevy::ecs::system::SystemParam)]
-pub struct ActionFrame<'w, 's> {
-    messages: MessageReader<'w, 's, KeyMessage>,
-    under: Res<'w, crate::input::controls::UnderCursor>,
 }
 
 #[cfg(test)]
