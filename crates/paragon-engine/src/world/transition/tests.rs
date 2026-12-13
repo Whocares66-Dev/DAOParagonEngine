@@ -102,6 +102,64 @@ fn minimal_loading_app(with_load_screen: bool) -> App {
     app
 }
 
+#[test]
+fn opened_save_precedes_a_pending_slot_and_reuses_the_active_campaign() {
+    use crate::save::savegame::{LoadedGame, loading::ActiveCampaign};
+    use paragon_formats::save::{Save, SavedCampaign};
+
+    let mut app = minimal_loading_app(false);
+    let world = app.world_mut();
+    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+    world.insert_resource(Install(
+        paragon_assets::Index::build(&empty, None, None).unwrap().into(),
+    ));
+    world.init_resource::<ActiveCampaign>();
+    let campaign = SavedCampaign {
+        resource: "Single Player".into(),
+        entry_area: "missing".into(),
+        ..default()
+    };
+    world.insert_resource(PendingLoad(Some(LoadedGame {
+        name: "opened".into(),
+        save: Save::from_parts(campaign, default(), default(), vec![], 0, 0).into(),
+        story: default(),
+        raw: None,
+    })));
+    world.insert_resource(PendingSaveName(Some("later".into())));
+    let id = world
+        .resource_mut::<LoadTracker>()
+        .queue("opened".into(), "missing".into());
+    begin_save_load(world);
+    assert!(world.resource::<PendingLoad>().0.is_none());
+    assert_eq!(world.resource::<PendingSaveName>().0.as_deref(), Some("later"));
+    assert!(matches!(&world.resource::<ActiveLoad>().job,
+        LoadJob::GameLoad { name, request_id: Some(request), loaded: Some(_), .. } if name == "opened" && *request == id));
+    // An unchanged campaign returns Ok(false). The next phase must still start.
+    step_active_load(world, true);
+    assert_eq!(world.resource::<ActiveLoad>().stage(), LoadStage::BackgroundPrep);
+    assert_eq!(
+        world.resource::<LoadTracker>().latest().unwrap().outcome,
+        LoadOutcome::InProgress
+    );
+}
+
+#[test]
+fn preparation_failure_takes_precedence_over_missing_save_state() {
+    let mut app = minimal_loading_app(false);
+    let world = app.world_mut();
+    let id = world.resource_mut::<LoadTracker>().queue("slot".into(), "area".into());
+    world.resource_mut::<LoadTracker>().take_pending();
+    finish_save_load_job(world, Some(id), "slot", None, None, Err("grid failed".into()));
+    assert_eq!(world.resource::<Interface>().loading_error, FAIL_LOAD_AREA);
+    assert_eq!(
+        world.resource::<LoadTracker>().latest().unwrap().outcome,
+        LoadOutcome::Failed {
+            code: FAIL_LOAD_AREA,
+            error: "grid failed".into()
+        }
+    );
+}
+
 fn enter_loading(app: &mut App) {
     let rules_world = rules::rules_mut(app.world_mut());
     let switch = rules_world

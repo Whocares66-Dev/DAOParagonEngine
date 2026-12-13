@@ -299,23 +299,12 @@ fn begin_save_load(world: &mut World) {
     let request_id = world
         .get_resource_mut::<LoadTracker>()
         .and_then(|mut t| t.take_pending());
-    if let Some(loaded) = world.get_resource_mut::<PendingLoad>().and_then(|mut p| p.0.take()) {
-        set_screen_next(world, LoadScreenKind::Town);
-        let name = loaded.name.clone();
-        let cosave_path = crate::save::savegame::save_path(&name);
-        insert_active_load(
-            world,
-            LoadJob::GameLoad {
-                request_id,
-                name,
-                cosave_path,
-                loaded: Some(loaded),
-            },
-            LoadStep::WaitForScreen { rendered_frames: 0 },
-        );
-        return;
-    }
-    if let Some(name) = world.get_resource_mut::<PendingSaveName>().and_then(|mut p| p.0.take()) {
+    let loaded = world.get_resource_mut::<PendingLoad>().and_then(|mut p| p.0.take());
+    let name = loaded
+        .as_ref()
+        .map(|game| game.name.clone())
+        .or_else(|| world.get_resource_mut::<PendingSaveName>().and_then(|mut p| p.0.take()));
+    if let Some(name) = name {
         set_screen_next(world, LoadScreenKind::Town);
         let cosave_path = crate::save::savegame::save_path(&name);
         insert_active_load(
@@ -324,7 +313,7 @@ fn begin_save_load(world: &mut World) {
                 request_id,
                 name,
                 cosave_path,
-                loaded: None,
+                loaded,
             },
             LoadStep::WaitForScreen { rendered_frames: 0 },
         );
@@ -375,6 +364,27 @@ fn step_active_load(world: &mut World, sync: bool) {
     }
 }
 
+/// Both a rebuilt install and a reused one allow preparation to proceed.
+fn switch_save_campaign(world: &mut World, request_id: Option<u64>, name: &str, campaign: &str) -> bool {
+    if let Err(e) = switch_campaign_if_needed(world, campaign, false) {
+        let failure = fail_game_load(world, FAIL_LOAD_AREA);
+        LoadTracker::finish_in(
+            world,
+            request_id,
+            LoadOutcome::Failed {
+                error: e.clone(),
+                code: FAIL_LOAD_AREA,
+            },
+        );
+        error!(
+            "load {name}: campaign switch to {campaign} failed: {e} ({:?})",
+            failure.reason
+        );
+        return false;
+    }
+    true
+}
+
 fn advance_load_step(world: &mut World, job: &mut LoadJob, step: &mut LoadStep, sync: bool) -> StepOutcome {
     match step {
         LoadStep::WaitForScreen { rendered_frames } => {
@@ -403,21 +413,7 @@ fn advance_load_step(world: &mut World, job: &mut LoadJob, step: &mut LoadStep, 
                         };
                         return StepOutcome::Continue;
                     };
-                    let campaign = loaded.save.campaign.resource.clone();
-                    if let Err(e) = switch_campaign_if_needed(world, &campaign, false) {
-                        let failure = fail_game_load(world, FAIL_LOAD_AREA);
-                        LoadTracker::finish_in(
-                            world,
-                            *request_id,
-                            LoadOutcome::Failed {
-                                error: e.clone(),
-                                code: FAIL_LOAD_AREA,
-                            },
-                        );
-                        error!(
-                            "load {name}: campaign switch to {campaign} failed: {e} ({:?})",
-                            failure.reason
-                        );
+                    if !switch_save_campaign(world, *request_id, name, &loaded.save.campaign.resource) {
                         return StepOutcome::Finished;
                     }
                     *step = LoadStep::BackgroundPrep {
@@ -497,21 +493,7 @@ fn advance_load_step(world: &mut World, job: &mut LoadJob, step: &mut LoadStep, 
                 error!("save screen: loading {name}: {e}");
                 return StepOutcome::Finished;
             }
-            let campaign = opened.save.campaign.resource.clone();
-            if let Err(e) = switch_campaign_if_needed(world, &campaign, false) {
-                let failure = fail_game_load(world, FAIL_LOAD_AREA);
-                LoadTracker::finish_in(
-                    world,
-                    *request_id,
-                    LoadOutcome::Failed {
-                        error: e.clone(),
-                        code: FAIL_LOAD_AREA,
-                    },
-                );
-                error!(
-                    "load {name}: campaign switch to {campaign} failed: {e} ({:?})",
-                    failure.reason
-                );
+            if !switch_save_campaign(world, *request_id, name, &opened.save.campaign.resource) {
                 return StepOutcome::Finished;
             }
             // Flip `front_end = 2` only after `.das` parsing, module validation, and campaign switch succeed.
@@ -716,19 +698,13 @@ fn finish_save_load_job(
         return;
     };
     // Run the ECS teardown and save rebuild atomically in one tick once off-thread prep finishes.
-    if let Err(e) = teardown_and_level_from_save(world, loaded, prepared.area, prepared.grade, prepared.level_assets) {
-        fail(world, FAIL_LOAD_AREA, e);
-        return;
-    }
-    let area = match install_area(world, prepared.walk_grid, prepared.area_assets) {
-        Ok(area) => area,
-        Err(e) => {
-            fail(world, FAIL_LOAD_AREA, e);
-            return;
-        }
+    let install = |world: &mut World| {
+        teardown_and_level_from_save(world, loaded, prepared.area, prepared.grade, prepared.level_assets)?;
+        let area = install_area(world, prepared.walk_grid, prepared.area_assets)?;
+        area_contents::finish_arrival(world, area);
+        finish_save_load(world, name, cosave_path)
     };
-    area_contents::finish_arrival(world, area);
-    if let Err(e) = finish_save_load(world, name, cosave_path) {
+    if let Err(e) = install(world) {
         fail(world, FAIL_LOAD_AREA, e);
         return;
     }

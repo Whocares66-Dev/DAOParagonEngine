@@ -1,7 +1,7 @@
 //! Capsule steps and writes to the rules' place or a walker's standalone drawing.
 
 use crate::movement::ground::Ground;
-use crate::vector::{ToCore, ToGlam, yaw_rotation};
+use crate::vector::{ToCore, ToGlam};
 use crate::world::level::Walker;
 use bevy::prelude::*;
 use paragon_core::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR};
@@ -9,59 +9,8 @@ use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
 use paragon_core::world::game::Data;
 use paragon_core::world::placement::{self, Controller, Placed, SafeProbe};
 use paragon_core::world::state::object::place::Place;
-use paragon_core::world::state::object_table::Objects;
-
-/// What the walk leaves of a walker: its creature's place in the rules, put at `translation` and turned to
-/// `orientation` where each is given (`UpdateController` 0x006B6880 sets +0x120, `CCObject::SetOrientation` 0x00694CE0
-/// +0x130: [`paragon_core::world::World::move_place`], marked changed only where it moves), which its drawing follows
-/// (scripting/performer/places.rs `draw_places`); a walker with no creature (a level shown alone), its drawing, which
-/// is all it has.
-pub(crate) fn leave(
-    objects: Option<&Objects>,
-    places: &mut Query<&mut Place>,
-    transforms: &mut Query<&mut Transform>,
-    entity: Entity,
-    object: Option<u32>,
-    translation: Option<Vec3>,
-    orientation: Option<CoreVec3>,
-) {
-    if let Some(o) = object {
-        if let Some(objects) = objects {
-            super::leave_object(objects, places, o, translation, orientation);
-        }
-        return;
-    }
-    if let Ok(mut drawn) = transforms.get_mut(entity) {
-        if let Some(translation) = translation
-            && drawn.translation != translation
-        {
-            drawn.translation = translation;
-        }
-        if let Some(orientation) = orientation {
-            let rotation = yaw_rotation(orientation);
-            if drawn.rotation != rotation {
-                drawn.rotation = rotation;
-            }
-        }
-    }
-}
 
 /// Write only the object's place, preserving its change tick when neither value changes.
-pub(crate) fn leave_object(
-    objects: &Objects,
-    places: &mut Query<&mut Place>,
-    object: u32,
-    translation: Option<Vec3>,
-    orientation: Option<CoreVec3>,
-) {
-    let Some(entity) = objects.entity(object) else {
-        return;
-    };
-    if let Ok(place) = places.get_mut(entity) {
-        write_place(place, translation, orientation);
-    }
-}
-
 pub(crate) fn write_place(mut place: Mut<Place>, translation: Option<Vec3>, orientation: Option<CoreVec3>) {
     if let Some(position) = translation.map(ToCore::core)
         && place.position != position
@@ -452,68 +401,5 @@ mod physics_tests {
             "must lift embedded creature to ground height {GROUND_Z}, got {placed:?}"
         );
         assert!(walker.capsule.is_none(), "reconciled creature clears detached capsule");
-    }
-
-    #[test]
-    fn leave_preserves_standalone_transform_change_tick_when_unchanged() {
-        use bevy::ecs::system::RunSystemOnce;
-
-        let mut world = World::new();
-        let translation = Vec3::new(1.0, 2.0, 3.0);
-        let orientation = CoreVec3::Y;
-        let entity = world
-            .spawn(Transform {
-                translation,
-                rotation: yaw_rotation(orientation),
-                ..Default::default()
-            })
-            .id();
-        world.clear_trackers();
-        world
-            .run_system_once(
-                move |mut places: Query<&mut Place>, mut transforms: Query<&mut Transform>| {
-                    leave(
-                        None,
-                        &mut places,
-                        &mut transforms,
-                        entity,
-                        None,
-                        Some(translation),
-                        Some(orientation),
-                    );
-                },
-            )
-            .unwrap();
-        assert_eq!(
-            world
-                .query_filtered::<Entity, Changed<Transform>>()
-                .iter(&world)
-                .count(),
-            0,
-            "unchanged standalone transform is not dirtied"
-        );
-        world
-            .run_system_once(
-                move |mut places: Query<&mut Place>, mut transforms: Query<&mut Transform>| {
-                    leave(
-                        None,
-                        &mut places,
-                        &mut transforms,
-                        entity,
-                        None,
-                        Some(translation + Vec3::X),
-                        Some(orientation),
-                    );
-                },
-            )
-            .unwrap();
-        assert_eq!(
-            world
-                .query_filtered::<Entity, Changed<Transform>>()
-                .iter(&world)
-                .count(),
-            1,
-            "changed standalone transform is dirtied"
-        );
     }
 }
