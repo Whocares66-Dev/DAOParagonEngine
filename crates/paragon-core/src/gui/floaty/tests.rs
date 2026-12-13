@@ -3864,6 +3864,104 @@ fn update_0x0063e5b0_sends_the_groups_in_order_and_only_with_something() {
     );
 }
 
+#[test]
+fn queued_frames_append_every_field_and_only_emit_groups_with_ids() {
+    use BatchArray::{Numbers, Strings};
+
+    fn frame(offset: u8) -> Batch {
+        let id = u32::from(offset);
+        let value = i32::from(offset);
+        let fraction = f32::from(offset);
+        Batch {
+            create_ids: vec![id + 1],
+            create_symbols: vec![value - 2],
+            destroy_ids: vec![id + 3],
+            show_ids: vec![id + 4],
+            hide_ids: vec![id + 5],
+            update_ids: vec![id + 6],
+            update_values: vec![fraction + 7.25],
+            update_offsets: vec![value + 8],
+            message_ids: vec![id + 9],
+            message_strings: vec![format!("message{offset}")],
+            message_styles: vec![value + 11],
+            message_colours: vec![u32::MAX - id],
+            message_durations: vec![fraction + 13.5],
+            stats_ids: vec![id + 14],
+            stats_flags: vec![value + 15],
+            stats_names: vec![format!("name{offset}")],
+            stats_current: vec![value + 17],
+            stats_total: vec![value + 18],
+            stats_ranks: vec![value + 19],
+            icon_ids: vec![id + 20],
+            icon_names: vec![format!("icon{offset}")],
+            offscreen_ids: vec![id + 22],
+            offscreen_types: vec![value + 23],
+            offscreen_xs: vec![value + 24],
+            offscreen_ys: vec![value + 25],
+            status: vec![(format!("status{offset}"), id)],
+            bars: vec![(id, fraction, offset != 0)],
+        }
+    }
+
+    let mut batch = frame(0);
+    batch.append(frame(100));
+    assert_eq!(batch.status, [("status0".into(), 0), ("status100".into(), 100)]);
+    assert_eq!(batch.bars, [(0, 0.0, false), (100, 100.0, true)]);
+    let pair = |v| Numbers(vec![v, v + 100.0]);
+    let text = |s: &str| Strings(vec![format!("{s}0"), format!("{s}100")]);
+    let colours = Numbers(vec![f64::from(u32::MAX), f64::from(u32::MAX - 100)]);
+    let expected = [
+        ("FloatyLayer.BatchCreateIDs", pair(1.0)),
+        ("FloatyLayer.BatchCreateSymbolIDs", pair(-2.0)),
+        ("FloatyLayer.BatchDestroyIDs", pair(3.0)),
+        ("FloatyLayer.BatchShowIDs", pair(4.0)),
+        ("FloatyLayer.BatchHideIDs", pair(5.0)),
+        ("FloatyLayer.BatchUpdateIDs", pair(6.0)),
+        ("FloatyLayer.BatchUpdatePositionsScalesAlphas", pair(7.25)),
+        ("FloatyLayer.BatchUpdateOffsets", pair(8.0)),
+        ("FloatyLayer.BatchUpdateMessageIDs", pair(9.0)),
+        ("FloatyLayer.BatchUpdateMessageStrings", text("message")),
+        ("FloatyLayer.BatchUpdateMessageStyles", pair(11.0)),
+        ("FloatyLayer.BatchUpdateMessageColours", colours),
+        ("FloatyLayer.BatchUpdateMessageDurations", pair(13.5)),
+        ("FloatyLayer.BatchUpdateStatsIDs", pair(14.0)),
+        ("FloatyLayer.BatchUpdateStatsFlags", pair(15.0)),
+        ("FloatyLayer.BatchUpdateStatsNames", text("name")),
+        ("FloatyLayer.BatchUpdateStatsCurrentHealths", pair(17.0)),
+        ("FloatyLayer.BatchUpdateStatsTotalHealths", pair(18.0)),
+        ("FloatyLayer.BatchUpdateStatsRanks", pair(19.0)),
+        ("FloatyLayer.BatchUpdateIconIDs", pair(20.0)),
+        ("FloatyLayer.BatchUpdateIconNames", text("icon")),
+        ("FloatyLayer.BatchUpdateOffscreenIDs", pair(22.0)),
+        ("FloatyLayer.BatchUpdateOffscreenTypes", pair(23.0)),
+        ("FloatyLayer.BatchUpdateOffscreenXs", pair(24.0)),
+        ("FloatyLayer.BatchUpdateOffscreenYs", pair(25.0)),
+    ];
+    assert_eq!(batch.arrays(), expected);
+    batch.create_ids.clear();
+    assert_eq!(batch.arrays(), expected[2..]);
+    batch.destroy_ids.clear();
+    assert_eq!(batch.arrays(), expected[3..]);
+    batch.show_ids.clear();
+    assert_eq!(batch.arrays(), expected[4..]);
+    batch.hide_ids.clear();
+    assert_eq!(batch.arrays(), expected[5..]);
+    batch.update_ids.clear();
+    assert_eq!(batch.arrays(), expected[8..]);
+    batch.message_ids.clear();
+    assert_eq!(batch.arrays(), expected[13..]);
+    batch.stats_ids.clear();
+    assert_eq!(batch.arrays(), expected[19..]);
+    batch.icon_ids.clear();
+    assert_eq!(batch.arrays(), expected[21..]);
+    batch.offscreen_ids.clear();
+    assert!(batch.arrays().is_empty());
+
+    let mut queued = Batch::default();
+    queued.append(batch.clone());
+    assert_eq!(queued, batch, "append must retain payloads even without IDs");
+}
+
 /// 0x0063F967: `ProcessBatchUpdates` follows when any array was set; with no array (nothing queued, or only the
 /// direct calls: a status line, an action bar) there is none to set and no call.
 #[test]

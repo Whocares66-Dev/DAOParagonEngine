@@ -36,6 +36,45 @@ pub struct Batch {
     pub bars: Vec<(u32, f32, bool)>,
 }
 
+fn append_list<T>(to: &mut Vec<T>, from: &mut Vec<T>) {
+    if to.is_empty() && to.capacity() < from.capacity() {
+        std::mem::swap(to, from);
+    } else {
+        to.append(from);
+    }
+}
+
+fn numbers<T: Copy + Into<f64>>(v: &[T]) -> BatchArray {
+    BatchArray::Numbers(v.iter().map(|&x| x.into()).collect())
+}
+
+fn strings(v: &[String]) -> BatchArray {
+    BatchArray::Strings(v.to_vec())
+}
+
+// Every movie array is queued, even when its group's ID list is empty. Only delivery checks the IDs.
+macro_rules! batch_groups {
+    ($($ids:ident => [$(($path:literal, $convert:ident, $field:ident)),+ $(,)?]),+ $(,)?) => {
+        /// Keep the next frame after anything queued while the movie was unavailable (0x0063E5DB).
+        pub fn append(&mut self, mut other: Self) {
+            $($(append_list(&mut self.$field, &mut other.$field);)+)+
+            append_list(&mut self.status, &mut other.status);
+            append_list(&mut self.bars, &mut other.bars);
+        }
+
+        /// SetArray (movie view +0x34) in engine order. The host calls ProcessBatchUpdates once if any
+        /// arrays were set (0x0063F96B).
+        pub fn arrays(&self) -> Vec<(&'static str, BatchArray)> {
+            let lengths = [$(if self.$ids.is_empty() { 0 } else { [$($path),+].len() }),+];
+            let mut out = Vec::with_capacity(lengths.into_iter().sum());
+            $(if !self.$ids.is_empty() {
+                out.extend([$(($path, $convert(&self.$field))),+]);
+            })+
+            out
+        }
+    };
+}
+
 impl Batch {
     pub(super) fn queue_destroy(&mut self, id: u32) {
         self.hide_ids.push(id);
@@ -46,108 +85,44 @@ impl Batch {
         *self == Self::default()
     }
 
-    /// Another frame's lists after these: what was queued while the movie could not take it is kept (0x0063E5DB).
-    pub fn append(&mut self, mut other: Self) {
-        fn append_list<T>(to: &mut Vec<T>, from: &mut Vec<T>) {
-            if to.is_empty() && to.capacity() < from.capacity() {
-                std::mem::swap(to, from);
-            } else {
-                to.append(from);
-            }
-        }
-        macro_rules! all {
-            ($($f:ident),*) => { $(append_list(&mut self.$f, &mut other.$f);)* };
-        }
-        all!(
-            create_ids,
-            create_symbols,
-            destroy_ids,
-            show_ids,
-            hide_ids,
-            update_ids,
-            update_values,
-            update_offsets,
-            message_ids,
-            message_strings,
-            message_styles,
-            message_colours,
-            message_durations,
-            stats_ids,
-            stats_flags,
-            stats_names,
-            stats_current,
-            stats_total,
-            stats_ranks,
-            icon_ids,
-            icon_names,
-            offscreen_ids,
-            offscreen_types,
-            offscreen_xs,
-            offscreen_ys,
-            status,
-            bars
-        );
-    }
-
-    /// The arrays as the movie is given them (`SetArray` through the movie view's +0x34), each group only when its
-    /// first list has something, in the engine's order. The host gives each to the movie, then
-    /// `FloatyLayer.ProcessBatchUpdates()` once if any was set (0x0063F96B).
-    pub fn arrays(&self) -> Vec<(&'static str, BatchArray)> {
-        fn ints<T: Copy + Into<f64>>(v: &[T]) -> BatchArray {
-            BatchArray::Numbers(v.iter().map(|&x| x.into()).collect())
-        }
-        fn strings(v: &[String]) -> BatchArray {
-            BatchArray::Strings(v.to_vec())
-        }
-        macro_rules! groups {
-            ($($ids:ident => [$(($path:literal, $convert:ident, $field:ident)),+ $(,)?]),+ $(,)?) => {{
-                let lengths = [$(if self.$ids.is_empty() { 0 } else { [$($path),+].len() }),+];
-                let mut out = Vec::with_capacity(lengths.into_iter().sum());
-                $(if !self.$ids.is_empty() {
-                    out.extend([$(($path, $convert(&self.$field))),+]);
-                })+
-                out
-            }};
-        }
-        groups!(
-            create_ids => [
-                ("FloatyLayer.BatchCreateIDs", ints, create_ids),
-                ("FloatyLayer.BatchCreateSymbolIDs", ints, create_symbols),
-            ],
-            destroy_ids => [("FloatyLayer.BatchDestroyIDs", ints, destroy_ids)],
-            show_ids => [("FloatyLayer.BatchShowIDs", ints, show_ids)],
-            hide_ids => [("FloatyLayer.BatchHideIDs", ints, hide_ids)],
-            update_ids => [
-                ("FloatyLayer.BatchUpdateIDs", ints, update_ids),
-                ("FloatyLayer.BatchUpdatePositionsScalesAlphas", ints, update_values),
-                ("FloatyLayer.BatchUpdateOffsets", ints, update_offsets),
-            ],
-            message_ids => [
-                ("FloatyLayer.BatchUpdateMessageIDs", ints, message_ids),
-                ("FloatyLayer.BatchUpdateMessageStrings", strings, message_strings),
-                ("FloatyLayer.BatchUpdateMessageStyles", ints, message_styles),
-                ("FloatyLayer.BatchUpdateMessageColours", ints, message_colours),
-                ("FloatyLayer.BatchUpdateMessageDurations", ints, message_durations),
-            ],
-            stats_ids => [
-                ("FloatyLayer.BatchUpdateStatsIDs", ints, stats_ids),
-                ("FloatyLayer.BatchUpdateStatsFlags", ints, stats_flags),
-                ("FloatyLayer.BatchUpdateStatsNames", strings, stats_names),
-                ("FloatyLayer.BatchUpdateStatsCurrentHealths", ints, stats_current),
-                ("FloatyLayer.BatchUpdateStatsTotalHealths", ints, stats_total),
-                ("FloatyLayer.BatchUpdateStatsRanks", ints, stats_ranks),
-            ],
-            icon_ids => [
-                ("FloatyLayer.BatchUpdateIconIDs", ints, icon_ids),
-                ("FloatyLayer.BatchUpdateIconNames", strings, icon_names),
-            ],
-            offscreen_ids => [
-                ("FloatyLayer.BatchUpdateOffscreenIDs", ints, offscreen_ids),
-                ("FloatyLayer.BatchUpdateOffscreenTypes", ints, offscreen_types),
-                ("FloatyLayer.BatchUpdateOffscreenXs", ints, offscreen_xs),
-                ("FloatyLayer.BatchUpdateOffscreenYs", ints, offscreen_ys),
-            ],
-        )
+    batch_groups! {
+        create_ids => [
+            ("FloatyLayer.BatchCreateIDs", numbers, create_ids),
+            ("FloatyLayer.BatchCreateSymbolIDs", numbers, create_symbols),
+        ],
+        destroy_ids => [("FloatyLayer.BatchDestroyIDs", numbers, destroy_ids)],
+        show_ids => [("FloatyLayer.BatchShowIDs", numbers, show_ids)],
+        hide_ids => [("FloatyLayer.BatchHideIDs", numbers, hide_ids)],
+        update_ids => [
+            ("FloatyLayer.BatchUpdateIDs", numbers, update_ids),
+            ("FloatyLayer.BatchUpdatePositionsScalesAlphas", numbers, update_values),
+            ("FloatyLayer.BatchUpdateOffsets", numbers, update_offsets),
+        ],
+        message_ids => [
+            ("FloatyLayer.BatchUpdateMessageIDs", numbers, message_ids),
+            ("FloatyLayer.BatchUpdateMessageStrings", strings, message_strings),
+            ("FloatyLayer.BatchUpdateMessageStyles", numbers, message_styles),
+            ("FloatyLayer.BatchUpdateMessageColours", numbers, message_colours),
+            ("FloatyLayer.BatchUpdateMessageDurations", numbers, message_durations),
+        ],
+        stats_ids => [
+            ("FloatyLayer.BatchUpdateStatsIDs", numbers, stats_ids),
+            ("FloatyLayer.BatchUpdateStatsFlags", numbers, stats_flags),
+            ("FloatyLayer.BatchUpdateStatsNames", strings, stats_names),
+            ("FloatyLayer.BatchUpdateStatsCurrentHealths", numbers, stats_current),
+            ("FloatyLayer.BatchUpdateStatsTotalHealths", numbers, stats_total),
+            ("FloatyLayer.BatchUpdateStatsRanks", numbers, stats_ranks),
+        ],
+        icon_ids => [
+            ("FloatyLayer.BatchUpdateIconIDs", numbers, icon_ids),
+            ("FloatyLayer.BatchUpdateIconNames", strings, icon_names),
+        ],
+        offscreen_ids => [
+            ("FloatyLayer.BatchUpdateOffscreenIDs", numbers, offscreen_ids),
+            ("FloatyLayer.BatchUpdateOffscreenTypes", numbers, offscreen_types),
+            ("FloatyLayer.BatchUpdateOffscreenXs", numbers, offscreen_xs),
+            ("FloatyLayer.BatchUpdateOffscreenYs", numbers, offscreen_ys),
+        ],
     }
 }
 
