@@ -25,7 +25,7 @@ pub fn put_with_snap(world: &mut World, tables: &dyn Data, object: u32, at: Vec3
 /// script's SetPosition 0x006554B0, a release 0x007F2948, a deathblow's end 0x00747360): without `force` nothing where
 /// `p` equals the object's place already (`Vector3::NotEquals` 0x004D4EF0 at 0x0069555E: exact float equality of x, y
 /// and z, a NaN unequal); else the place stored and OnPositionChanged (vtable +0x7C, 0x006955A7) run with the place it
-/// left and the flag 0: for a creature the snap (0x006B1790, [`snap_placement`]) for a move over 0.05 m (0xAF70B0)
+/// left and the flag 0: for a creature the snap (0x006B1790, [`snap_placement`]) for a squared displacement over 0.05 m² (0xAF70B0)
 /// outside the loading mode (0x006B5F76), else the place as given, and its regions refreshed; kept for
 /// the host to move. The ground cache the store clears (+0x1C4, 0x006955A0) is not kept: the ground is asked afresh.
 pub(crate) fn set_position(world: &mut World, tables: &dyn Data, object: u32, p: Vec3, force: bool) {
@@ -36,6 +36,35 @@ pub(crate) fn set_position(world: &mut World, tables: &dyn Data, object: u32, p:
     if let Some(position) = position_to_set(place, p, force, mode, |p| snap_placement(world, tables, object, p)) {
         apply_position(world, object, position);
     }
+}
+
+/// SetPosition for an undrawn walk. A short step leaves the capsule where it was, so the
+/// next step compares against the same feet until the accumulated displacement warrants a snap.
+/// A jump or other external placement invalidates the previous pair of (creature, capsule).
+pub(crate) fn set_undrawn_position(
+    world: &mut World,
+    tables: &dyn Data,
+    object: u32,
+    to: Vec3,
+    capsule: &mut Option<(Vec3, Vec3)>,
+) {
+    let Some(place) = world.place(object) else { return };
+    if to == place.position {
+        return;
+    }
+    let feet = capsule
+        .take()
+        .filter(|(was, _)| *was == place.position)
+        .map_or(place.position, |(_, feet)| feet);
+    let position = if place.placement.manual || world.game_mode_controller().mode() == GameMode::Loading {
+        to
+    } else if should_snap(place, feet, to, false) {
+        snap_placement(world, tables, object, to)
+    } else {
+        *capsule = Some((to, feet));
+        to
+    };
+    apply_position(world, object, position);
 }
 
 /// The position to write for a SetPosition request, using the caller's ground snap for eligible moves.
@@ -162,11 +191,9 @@ pub fn snap_ground(
 /// through no SetPosition, so it is never set here); then the new place is more than
 /// [`crate::world::objects::script_commands::SNAP_MOVE_SQUARED`] squared from the controller's (its position less the
 /// +0x784 lift, 0x006B5F36: the creature's place before the move, as each OnPositionChanged leaves the controller), or
-/// `force` (the call's flag, 0x006B5F61). The exe measures from the capsule's feet, not from the place the creature
-/// left: core keeps one place for both, so a run of moves each under the threshold, which in the exe add up at the
-/// capsule left behind until one snaps, never snaps here (the host's walker keeps a capsule apart only after a step
-/// that found no ground). The squared distance is `DistanceSquared` (0x0045B080): x, y and z summed as a float; a NaN
-/// goes to the flag.
+/// `force` (the call's flag, 0x006B5F61). Undrawn walks keep the capsule's feet separately so short moves accumulate
+/// against the same threshold (see `set_undrawn_position`). The squared distance is `DistanceSquared`
+/// (0x0045B080) with x, y and z summed as a float. A NaN goes to the flag.
 pub(crate) fn on_position_changed(
     world: &World,
     tables: &dyn Data,

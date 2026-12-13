@@ -47,7 +47,7 @@ pub use controller::{
 pub use position::{
     NEAREST_FREE_REACH, SNAP_REACH, position_to_set, put_with_snap, snap_ground, snap_placement, snap_placement_forced,
 };
-pub(crate) use position::{on_position_changed, set_position};
+pub(crate) use position::{on_position_changed, set_position, set_undrawn_position};
 pub(crate) use safety::movement_radius;
 pub use safety::{
     Disc, RAY_LIFT, SafeProbe, SafeSearch, capsule_overlaps, placement_overlaps, safe_probe, safe_probe_at,

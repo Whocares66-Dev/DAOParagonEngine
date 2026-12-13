@@ -314,7 +314,7 @@ impl<N> MovementController<N> {
     /// The move update's own step of a creature that is not drawn (0x007A9130, 0x007A94EC to 0x007A9521): its movement
     /// controller is updated here, on the creature's own timer step (the frame's +0x30 from `ObjectTimer` +8, 0x007A9499),
     /// and the creature is put where the controller says (`CCObject::SetPosition` with no capsule step, 0x007A9516, which
-    /// snaps a move over 0.05 m to the ground) and faced as the controller faces (`CCObject::SetOrientation` 0x00694CE0,
+    /// snaps a squared displacement over 0.05 m² to the ground) and faced as the controller faces (`CCObject::SetOrientation` 0x00694CE0,
     /// the call at 0x007A9521). A creature that is drawn is stepped by its own update in the client pass, not here. What
     /// the snap's search reads of a mover (`World::moving`, `World::move_direction`) is kept as the walk system keeps it
     /// for a creature drawn.
@@ -361,7 +361,7 @@ impl<N> MovementController<N> {
             if stepped.length_squared() > MOVED_SQUARED {
                 world.insert_move_direction(object, stepped);
             }
-            placement::set_position(game.world, game.tables, object, to, false);
+            placement::set_undrawn_position(game.world, game.tables, object, to, &mut self.capsule);
         }
         if let Some(o) = game.world.place_mut(object) {
             o.orientation = facing;

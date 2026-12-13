@@ -255,3 +255,30 @@ fn refresh_ground_cache_0x006954c0_level_normal_leaves_the_step_whole() {
         assert_eq!(crate::ai::movement::slope_factor(Vec3::new(0.0, 0.0, 1.0), facing), 1.0);
     }
 }
+
+#[test]
+fn undrawn_walk_accumulates_short_steps_from_the_capsule_on_a_slope() {
+    let mut world = World::default();
+    let c = lone(&mut world);
+    let mut capsule = None;
+    for step in 1..=301 {
+        let was = world.place(c).unwrap().position;
+        let x = step as f32 * 0.02;
+        super::set_undrawn_position(&mut world, &Slope, c, Vec3::new(x, 0.0, was.z), &mut capsule);
+        let z = world.place(c).unwrap().position.z;
+        if step <= 11 {
+            assert_eq!(z, 0.0, "keep the threshold until squared displacement exceeds 0.05");
+        }
+        // Eleven steps are 0.22 m horizontally, or 0.11 m vertically on this slope.
+        // The twelfth step passes the squared distance threshold and refreshes the height.
+        let snapped_steps = step - step % 12;
+        assert!(
+            (z - snapped_steps as f32 * 0.01).abs() < 1e-5,
+            "step {step} at height {z}"
+        );
+    }
+    // An external placement between updates invalidates the previous capsule.
+    world.place_mut(c).unwrap().position = Vec3::X;
+    super::set_undrawn_position(&mut world, &Slope, c, Vec3::new(1.02, 0.0, 0.0), &mut capsule);
+    assert_eq!(world.place(c).unwrap().position.z, 0.0);
+}
