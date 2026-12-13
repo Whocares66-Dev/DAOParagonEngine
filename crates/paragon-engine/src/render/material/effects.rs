@@ -114,39 +114,12 @@ pub struct DaoVfxBindings {
     scene_fog: Handle<ShaderBuffer>,
 }
 
-impl AsBindGroup for DaoVfx {
-    type Data = Draw;
-    type Param = <DaoVfxBindings as AsBindGroup>::Param;
-
-    fn label() -> &'static str {
-        "DaoVfx"
-    }
-
-    fn bind_group_data(&self) -> Draw {
-        self.state
-    }
-
-    fn build_bind_group(
-        &self,
-        layout: &BindGroupLayout,
-        render_device: &RenderDevice,
-        param: &mut SystemParamItem<'_, '_, Self::Param>,
-        force_no_bindless: bool,
-        output: &mut BindGroupBuilder,
-    ) -> Result<(), AsBindGroupError> {
-        DaoVfxBindings {
-            params: self.params,
-            decal: self.decal.clone(),
-            volume: self.volume.clone(),
-            scene_fog: SCENE_FOG,
-        }
-        .build_bind_group(layout, render_device, param, force_no_bindless, output)
-    }
-
-    fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
-        DaoVfxBindings::bind_group_layout_entries(render_device, force_no_bindless)
-    }
-}
+delegate_draw_bindings!(DaoVfx, DaoVfxBindings, |m| DaoVfxBindings {
+    params: m.params,
+    decal: m.decal.clone(),
+    volume: m.volume.clone(),
+    scene_fog: SCENE_FOG,
+});
 
 draw_state!(DaoVfx);
 
@@ -241,38 +214,11 @@ pub struct DaoVfxMeshBindings {
     scene_fog: Handle<ShaderBuffer>,
 }
 
-impl AsBindGroup for DaoVfxMesh {
-    type Data = Draw;
-    type Param = <DaoVfxMeshBindings as AsBindGroup>::Param;
-
-    fn label() -> &'static str {
-        "DaoVfxMesh"
-    }
-
-    fn bind_group_data(&self) -> Draw {
-        self.state
-    }
-
-    fn build_bind_group(
-        &self,
-        layout: &BindGroupLayout,
-        render_device: &RenderDevice,
-        param: &mut SystemParamItem<'_, '_, Self::Param>,
-        force_no_bindless: bool,
-        output: &mut BindGroupBuilder,
-    ) -> Result<(), AsBindGroupError> {
-        DaoVfxMeshBindings {
-            params: self.params,
-            decal: self.decal.clone(),
-            scene_fog: SCENE_FOG,
-        }
-        .build_bind_group(layout, render_device, param, force_no_bindless, output)
-    }
-
-    fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
-        DaoVfxMeshBindings::bind_group_layout_entries(render_device, force_no_bindless)
-    }
-}
+delegate_draw_bindings!(DaoVfxMesh, DaoVfxMeshBindings, |m| DaoVfxMeshBindings {
+    params: m.params,
+    decal: m.decal.clone(),
+    scene_fog: SCENE_FOG,
+});
 
 draw_state!(DaoVfxMesh);
 

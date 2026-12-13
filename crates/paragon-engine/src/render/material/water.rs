@@ -72,40 +72,13 @@ pub struct DaoWaterBindings {
     scene_fog: Handle<ShaderBuffer>,
 }
 
-impl AsBindGroup for DaoWater {
-    type Data = Draw;
-    type Param = <DaoWaterBindings as AsBindGroup>::Param;
-
-    fn label() -> &'static str {
-        "DaoWater"
-    }
-
-    fn bind_group_data(&self) -> Draw {
-        self.state
-    }
-
-    fn build_bind_group(
-        &self,
-        layout: &BindGroupLayout,
-        render_device: &RenderDevice,
-        param: &mut SystemParamItem<'_, '_, Self::Param>,
-        force_no_bindless: bool,
-        output: &mut BindGroupBuilder,
-    ) -> Result<(), AsBindGroupError> {
-        DaoWaterBindings {
-            params: self.params,
-            normal_map: self.normal_map.clone(),
-            reflection: self.reflection.clone(),
-            ssr_scene: WATER_SSR_SCENE_IMAGE.clone(),
-            scene_fog: SCENE_FOG,
-        }
-        .build_bind_group(layout, render_device, param, force_no_bindless, output)
-    }
-
-    fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
-        DaoWaterBindings::bind_group_layout_entries(render_device, force_no_bindless)
-    }
-}
+delegate_draw_bindings!(DaoWater, DaoWaterBindings, |m| DaoWaterBindings {
+    params: m.params,
+    normal_map: m.normal_map.clone(),
+    reflection: m.reflection.clone(),
+    ssr_scene: WATER_SSR_SCENE_IMAGE.clone(),
+    scene_fog: SCENE_FOG,
+});
 
 draw_state!(DaoWater);
 
@@ -186,42 +159,15 @@ pub struct DaoFlowingWaterBindings {
     scene_fog: Handle<ShaderBuffer>,
 }
 
-impl AsBindGroup for DaoFlowingWater {
-    type Data = Draw;
-    type Param = <DaoFlowingWaterBindings as AsBindGroup>::Param;
-
-    fn label() -> &'static str {
-        "DaoFlowingWater"
-    }
-
-    fn bind_group_data(&self) -> Draw {
-        self.state
-    }
-
-    fn build_bind_group(
-        &self,
-        layout: &BindGroupLayout,
-        render_device: &RenderDevice,
-        param: &mut SystemParamItem<'_, '_, Self::Param>,
-        force_no_bindless: bool,
-        output: &mut BindGroupBuilder,
-    ) -> Result<(), AsBindGroupError> {
-        DaoFlowingWaterBindings {
-            params: self.params,
-            normal_map: self.normal_map.clone(),
-            reflection: self.reflection.clone(),
-            decal: self.decal.clone(),
-            water_mask: self.water_mask.clone(),
-            ssr_scene: WATER_SSR_SCENE_IMAGE.clone(),
-            scene_fog: SCENE_FOG,
-        }
-        .build_bind_group(layout, render_device, param, force_no_bindless, output)
-    }
-
-    fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
-        DaoFlowingWaterBindings::bind_group_layout_entries(render_device, force_no_bindless)
-    }
-}
+delegate_draw_bindings!(DaoFlowingWater, DaoFlowingWaterBindings, |m| DaoFlowingWaterBindings {
+    params: m.params,
+    normal_map: m.normal_map.clone(),
+    reflection: m.reflection.clone(),
+    decal: m.decal.clone(),
+    water_mask: m.water_mask.clone(),
+    ssr_scene: WATER_SSR_SCENE_IMAGE.clone(),
+    scene_fog: SCENE_FOG,
+});
 
 draw_state!(DaoFlowingWater);
 

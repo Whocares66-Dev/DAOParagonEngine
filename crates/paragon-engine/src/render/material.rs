@@ -38,6 +38,41 @@ macro_rules! draw_state {
     };
 }
 
+/// Delegate the layout and binding machinery to the derived bindings, keeping Draw as the pipeline key.
+macro_rules! delegate_draw_bindings {
+    ($material:ident, $bindings:ident, |$m:ident| $build:expr) => {
+        impl AsBindGroup for $material {
+            type Data = Draw;
+            type Param = <$bindings as AsBindGroup>::Param;
+
+            fn label() -> &'static str {
+                stringify!($material)
+            }
+
+            fn bind_group_data(&self) -> Draw {
+                self.state
+            }
+
+            fn build_bind_group(
+                &self,
+                layout: &BindGroupLayout,
+                render_device: &RenderDevice,
+                param: &mut SystemParamItem<'_, '_, Self::Param>,
+                force_no_bindless: bool,
+                output: &mut BindGroupBuilder,
+            ) -> Result<(), AsBindGroupError> {
+                let $m = self;
+                let bindings: $bindings = $build;
+                bindings.build_bind_group(layout, render_device, param, force_no_bindless, output)
+            }
+
+            fn bind_group_layout_entries(device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
+                $bindings::bind_group_layout_entries(device, force_no_bindless)
+            }
+        }
+    };
+}
+
 /// A family's `specialize`, its pass's render state applied (`state::apply`), and its `alpha_mode` the state's: written
 /// in the family's `impl Material`, `(specialize)` for a family whose alpha mode is its own.
 macro_rules! state_pipeline {
@@ -605,6 +640,33 @@ pub fn pass_draw(definitions: &paragon_assets::Materials, file: &str) -> Draw {
 #[cfg(test)]
 mod shader_tests {
     use std::path::PathBuf;
+
+    #[test]
+    #[ignore = "requires a graphics adapter for material layouts"]
+    fn delegated_draw_layouts_match_derived_bindings() {
+        use super::{effects::*, terrain::*, water::*};
+        use bevy::render::{
+            render_resource::AsBindGroup,
+            renderer::{RenderDevice, initialize_renderer},
+            settings::Backends,
+        };
+
+        fn compare<M: AsBindGroup<Data = super::Draw>, B: AsBindGroup>(device: &RenderDevice) {
+            for force in [false, true] {
+                assert_eq!(
+                    M::bind_group_layout_entries(device, force),
+                    B::bind_group_layout_entries(device, force)
+                );
+            }
+        }
+        let device = bevy::tasks::block_on(initialize_renderer(Backends::all(), None, &Default::default())).0;
+        compare::<DaoVfx, DaoVfxBindings>(&device);
+        compare::<DaoVfxMesh, DaoVfxMeshBindings>(&device);
+        compare::<DaoTerrain, DaoTerrainBindings>(&device);
+        compare::<DaoVista, DaoVistaBindings>(&device);
+        compare::<DaoWater, DaoWaterBindings>(&device);
+        compare::<DaoFlowingWater, DaoFlowingWaterBindings>(&device);
+    }
 
     /// Our shaders (src/render/shaders/*.wesl): each one's path and text.
     fn shaders() -> Vec<(PathBuf, String)> {

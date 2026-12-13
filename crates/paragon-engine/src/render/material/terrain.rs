@@ -81,45 +81,18 @@ pub struct DaoTerrainBindings {
     scene_fog: Handle<ShaderBuffer>,
 }
 
-impl AsBindGroup for DaoTerrain {
-    type Data = Draw;
-    type Param = <DaoTerrainBindings as AsBindGroup>::Param;
-
-    fn label() -> &'static str {
-        "DaoTerrain"
-    }
-
-    fn bind_group_data(&self) -> Draw {
-        self.state
-    }
-
-    fn build_bind_group(
-        &self,
-        layout: &BindGroupLayout,
-        render_device: &RenderDevice,
-        param: &mut SystemParamItem<'_, '_, Self::Param>,
-        force_no_bindless: bool,
-        output: &mut BindGroupBuilder,
-    ) -> Result<(), AsBindGroupError> {
-        DaoTerrainBindings {
-            params: self.params.clone(),
-            palette: self.palette.clone(),
-            lightmap: self.lightmap.clone(),
-            mask_v: self.mask_v.clone(),
-            mask_a: self.mask_a.clone(),
-            mask_a2: self.mask_a2.clone(),
-            normal_palette: self.normal_palette.clone(),
-            reflection: self.reflection.clone(),
-            dynamic_lights: DYNAMIC_LIGHTS,
-            scene_fog: SCENE_FOG,
-        }
-        .build_bind_group(layout, render_device, param, force_no_bindless, output)
-    }
-
-    fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
-        DaoTerrainBindings::bind_group_layout_entries(render_device, force_no_bindless)
-    }
-}
+delegate_draw_bindings!(DaoTerrain, DaoTerrainBindings, |m| DaoTerrainBindings {
+    params: m.params.clone(),
+    palette: m.palette.clone(),
+    lightmap: m.lightmap.clone(),
+    mask_v: m.mask_v.clone(),
+    mask_a: m.mask_a.clone(),
+    mask_a2: m.mask_a2.clone(),
+    normal_palette: m.normal_palette.clone(),
+    reflection: m.reflection.clone(),
+    dynamic_lights: DYNAMIC_LIGHTS,
+    scene_fog: SCENE_FOG,
+});
 
 draw_state!(DaoTerrain);
 
@@ -170,39 +143,12 @@ pub struct DaoVistaBindings {
     scene_fog: Handle<ShaderBuffer>,
 }
 
-impl AsBindGroup for DaoVista {
-    type Data = Draw;
-    type Param = <DaoVistaBindings as AsBindGroup>::Param;
-
-    fn label() -> &'static str {
-        "DaoVista"
-    }
-
-    fn bind_group_data(&self) -> Draw {
-        self.state
-    }
-
-    fn build_bind_group(
-        &self,
-        layout: &BindGroupLayout,
-        render_device: &RenderDevice,
-        param: &mut SystemParamItem<'_, '_, Self::Param>,
-        force_no_bindless: bool,
-        output: &mut BindGroupBuilder,
-    ) -> Result<(), AsBindGroupError> {
-        DaoVistaBindings {
-            params: self.params.clone(),
-            diffuse: self.diffuse.clone(),
-            lightmap: self.lightmap.clone(),
-            scene_fog: SCENE_FOG,
-        }
-        .build_bind_group(layout, render_device, param, force_no_bindless, output)
-    }
-
-    fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
-        DaoVistaBindings::bind_group_layout_entries(render_device, force_no_bindless)
-    }
-}
+delegate_draw_bindings!(DaoVista, DaoVistaBindings, |m| DaoVistaBindings {
+    params: m.params.clone(),
+    diffuse: m.diffuse.clone(),
+    lightmap: m.lightmap.clone(),
+    scene_fog: SCENE_FOG,
+});
 
 draw_state!(DaoVista);
 
