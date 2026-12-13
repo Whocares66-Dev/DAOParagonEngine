@@ -175,6 +175,28 @@ fn journal_preserves_groups_completion_and_party() {
     assert_eq!(report["party"][0]["id"], hero);
 }
 
+#[cfg(feature = "gui")]
+#[test]
+fn watchdog_reports_an_empty_gui_until_its_last_panel_finishes_the_mode() {
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::gui::GameMode;
+
+    let mut world = World::new();
+    let w = RulesWorld::install(&mut world);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Gui);
+    let empty_gui = |world: &mut World| {
+        let report = world.run_system_once_with(super::watchdog, None).unwrap().unwrap();
+        report["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["kind"] == "empty_gui")
+    };
+    assert!(empty_gui(&mut world));
+    assert!(RulesWorld::from_ecs_mut(&mut world).finish_gui_mode());
+    assert!(!empty_gui(&mut world));
+}
+
 #[test]
 fn watchdog_checks_ground_only_for_active_creatures() {
     use bevy::ecs::system::RunSystemOnce;

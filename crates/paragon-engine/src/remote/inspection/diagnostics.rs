@@ -247,6 +247,8 @@ pub(in crate::remote) fn watchdog(
     }
     #[cfg(feature = "gui")]
     if mode == GameMode::Gui
+        // Closing the last panel finishes GUI now. The controller leaves it on the next update.
+        && !w.mode_finished()
         && world
             .get_resource::<crate::ui::gui::SharedTree>()
             .is_none_or(|tree| tree.lock().full_screens.is_empty())
