@@ -992,3 +992,50 @@ fn forward_impact(delayed: bool) {
     let expected = if delayed { "override" } else { "receiver" };
     assert_eq!((forwarded, ran(&done)), (payload, vec![(expected, b, 1066)]));
 }
+
+#[test]
+#[ignore = "VM #3: command completion still reads raw object storage for JumpToLocation"]
+fn jump_completion_reports_its_area_to_scripts_and_mods() {
+    use crate::game::NO_TABLES;
+    use crate::game::carry_out::tests::{Bare, step_with_tables};
+    use crate::game::commands::{CLEARED, COMMAND_COMPLETE, Location, SUCCESSFUL, script_commands::location_value};
+    use crate::scripting::commands::names::{
+        ADD_COMMAND, COMMAND_JUMP_TO_LOCATION, GET_COMMAND_OBJECT, GET_PREVIOUS_COMMAND,
+    };
+    use crate::scripting::events::end_finished_command;
+
+    let targets = [SUCCESSFUL, CLEARED].map(|status| {
+        let mut w = world();
+        let area = area(&mut w);
+        let c = object_in(&mut w, area, ObjectType::Creature, "jumper", "");
+        w.activity_mut(c).unwrap().active = true;
+        crate::test_support::set_health(&mut w, c, 10.0);
+        let loc = location_value(Location {
+            area,
+            position: Vec3::X,
+            ..Location::empty()
+        });
+        let jump = one(&call(&mut w, c, COMMAND_JUMP_TO_LOCATION, &[loc])).clone();
+        assert_eq!(one(&call(&mut w, c, ADD_COMMAND, &[O(c), jump, I(0), I(0)])), &I(1));
+        step_with_tables(&mut w, &mut Bare::default(), c, 0.0, None);
+        assert_eq!(w.place(c).unwrap().position, Vec3::X);
+        if status == SUCCESSFUL {
+            end_finished_command(&mut w, &NO_TABLES, c);
+        } else {
+            assert!(w.clear_current_command(&NO_TABLES, c, true, false));
+        }
+        let previous = one(&call(&mut w, c, GET_PREVIOUS_COMMAND, &[O(c)])).clone();
+        assert_eq!(one(&call(&mut w, c, GET_COMMAND_OBJECT, &[previous, I(0)])), &O(area));
+        let event = std::iter::from_fn(|| w.next_given())
+            .find(|q| q.event.kind == COMMAND_COMPLETE)
+            .unwrap()
+            .event;
+        assert_eq!(event.data.ints()[1], status);
+        let ended = w.mod_core_events_mut().take_command_ended();
+        assert_eq!(ended.len(), 1);
+        (area, event.data.objects()[1], ended[0].target)
+    });
+    for (area, script, plugin) in targets {
+        assert_eq!((script, plugin), (area, area));
+    }
+}

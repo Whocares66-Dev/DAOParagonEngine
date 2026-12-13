@@ -2,11 +2,12 @@
 //! table context.
 
 use bevy::prelude::*;
-use paragon_core::game::commands::{self, COMMAND_COMPLETE, CommandData, Location, SUCCESSFUL};
+use paragon_core::game::commands::{self, CommandData, Location};
 use paragon_core::game::effects::remove_effects_where;
 use paragon_core::game::party::selection;
 use paragon_core::gui::FloatyRequest;
 use paragon_core::gui::tutorials::user_set_paused;
+use paragon_core::scripting::event_types::command_complete;
 use paragon_core::scripting::events::EventData;
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::World as RulesWorld;
@@ -66,9 +67,7 @@ fn apply_action_with_scripts(f: &mut paragon_core::scripting::commands::Function
             selection::select(&mut f.game, *creature, false);
         }
         ModAction::PokeAi { creature } => {
-            let mut ev = EventData::new(COMMAND_COMPLETE);
-            ev.creator = *creature;
-            ev.data.set_ints(vec![commands::WAIT, SUCCESSFUL]);
+            let ev = command_complete::successful_wait(*creature);
             f.game.world.deliver_now(*creature, ev, None);
         }
         ModAction::QueueAttack { attacker, target } => {
@@ -263,4 +262,54 @@ fn face_target_creature(world: &mut RulesWorld, creature: u32, target: u32) {
             place.set_facing((-dx).atan2(dy).to_degrees());
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn plugin_poke_exposes_the_command_owner() {
+    use crate::scripting::ScriptCache;
+    use crate::world::level::Install;
+    use paragon_core::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_OBJECT, SET_LOCAL_OBJECT};
+    use paragon_core::scripting::machine::{Op, Script};
+    use paragon_core::scripting::value::Value;
+    use paragon_core::world::state::object::ObjectType;
+    use std::sync::Arc;
+
+    let mut w = RulesWorld::default();
+    let id = w.add(ObjectType::Creature, "npc", "npc", w.module(), Default::default());
+    let state = w.script_state_mut(id).unwrap();
+    state.script = "report".into();
+    state.locals.objects.declare("owner".into(), 0);
+    let cache = ScriptCache::holding(Script::assemble(
+        "report",
+        vec![
+            Op::Const(Value::Int(0)),
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_OBJECT,
+                args: 2,
+            },
+            Op::Const(Value::String("owner".into())),
+            Op::SelfObject,
+            Op::Action {
+                command: SET_LOCAL_OBJECT,
+                args: 3,
+            },
+            Op::Retn,
+        ],
+    ));
+    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+    let install = paragon_assets::Index::build(&empty, None, None).unwrap();
+    let ecs = w.ecs_mut();
+    ecs.insert_resource(Install(Arc::new(install)));
+    ecs.insert_resource(cache);
+    crate::scripting::refresh_script_host_now(ecs);
+    let mut actions = ModActions::default();
+    actions.poke_ai(id);
+    ecs.insert_resource(actions);
+    flush_pre_tick_mod_actions(ecs);
+    assert_eq!(w.script_state(id).unwrap().locals.objects.get("owner"), Some(&id));
 }

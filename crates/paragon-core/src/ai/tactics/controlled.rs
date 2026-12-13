@@ -19,10 +19,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ai::tactics::party_tactics::PartyTactics;
 use crate::game::Game;
-use crate::game::commands::{COMMAND_COMPLETE, PATH_ACTION_REQUIRED, SUCCESSFUL, WAIT};
+use crate::game::commands::{COMMAND_COMPLETE, PATH_ACTION_REQUIRED};
 use crate::game::party::{membership, selection};
 use crate::gui::GameMode;
-use crate::scripting::events::{Dispatched, EventData, run_event_now};
+use crate::scripting::event_types::command_complete;
+use crate::scripting::events::{Dispatched, run_event_now};
 use crate::world::World;
 
 /// Minimum interval (world ms) between synthetic idle pokes for the same creature so disabled/stunned
@@ -207,9 +208,7 @@ pub(crate) fn poke_if_idle(game: &mut Game<'_>, creature: u32, done: &mut Dispat
         state.last_poke_ms.insert(creature, now);
     }
 
-    let mut ev = EventData::new(COMMAND_COMPLETE);
-    ev.creator = creature;
-    ev.data.set_ints(vec![WAIT, SUCCESSFUL]);
+    let ev = command_complete::successful_wait(creature);
     if let Some(scripts) = game.scripts.as_deref_mut() {
         run_event_now(game.world, scripts, game.tables, done, creature, ev);
     } else if game.world.has_script_host() {
@@ -239,11 +238,11 @@ mod tests {
     use crate::ai::tactics::party_tactics::PartyTactics;
     use crate::frame::{OpenHost, update_creatures};
     use crate::game::carry_out::{Entry, SubAction, SubActionList};
-    use crate::game::commands::{ATTACK, CommandData, DRIVE, MOVE_TO_LOCATION};
+    use crate::game::commands::{ATTACK, CommandData, DRIVE, MOVE_TO_LOCATION, SUCCESSFUL, WAIT};
     use crate::game::party::membership::ACTIVE;
     use crate::math::Vec3;
     use crate::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_TYPE, IS_CONTROLLED, SET_LOCAL_INT};
-    use crate::scripting::events::Scripts;
+    use crate::scripting::events::{EventData, Scripts};
     use crate::scripting::machine::{Op, Script};
     use crate::scripting::value::{OBJECT_INVALID, Value};
     use crate::world::game::NO_TABLES;
@@ -471,6 +470,66 @@ mod tests {
                 .ran
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn idle_poke_exposes_the_same_owner_as_a_successful_wait() {
+        use crate::scripting::commands::names::{GET_EVENT_OBJECT, SET_LOCAL_OBJECT};
+        let (mut w, hero, _) = combat_fixture();
+        w.script_state_mut(hero)
+            .unwrap()
+            .locals
+            .objects
+            .declare("owner".into(), 0);
+        let script = Arc::new(Script::assemble(
+            "rules_core",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_OBJECT,
+                    args: 2,
+                },
+                Op::Const(Value::String("owner".into())),
+                Op::SelfObject,
+                Op::Action {
+                    command: SET_LOCAL_OBJECT,
+                    args: 3,
+                },
+                Op::Retn,
+            ],
+        ));
+        let owner = |w: &World| w.script_state(hero).unwrap().locals.objects.get("owner").copied();
+        w.command_ended(
+            &NO_TABLES,
+            hero,
+            &CommandData {
+                kind: WAIT,
+                ..CommandData::default()
+            },
+            SUCCESSFUL,
+            true,
+        );
+        let wait = w
+            .take_raised_now()
+            .into_iter()
+            .find(|(_, e)| e.kind == COMMAND_COMPLETE)
+            .unwrap()
+            .1;
+        run_event_on(&mut w, script.clone(), hero, wait);
+        assert_eq!(owner(&w), Some(hero));
+        w.script_state_mut(hero)
+            .unwrap()
+            .locals
+            .objects
+            .insert("owner".into(), 0);
+        w.set_controlled_tactics(true);
+        let done = run_creature_update(&mut w, script, hero, 50);
+        assert_eq!(done.ran.len(), 1);
+        assert_eq!(owner(&w), Some(hero));
     }
 
     #[test]

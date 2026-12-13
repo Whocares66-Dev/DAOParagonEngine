@@ -1,7 +1,9 @@
 //! script.ldf's `EVENT_TYPE_COMMAND_COMPLETE`: a command finished or was cleared (`EndShared` 0x00746900).
 
+use crate::game::commands::{SUCCESSFUL, WAIT};
 use crate::game::data_arrays::{Int, Object};
 use crate::scripting::events::EventData;
+use crate::scripting::value::OBJECT_INVALID;
 
 /// Its type number.
 pub const KIND: i32 = 36;
@@ -32,4 +34,9 @@ pub fn end_shared(object: u32, kind: i32, status: i32, extra: i32, first_object:
     e.data.set(FIRST_OBJECT, first_object);
     e.data.set(BLOCKER, third_object);
     e
+}
+
+/// Wake an idle AI with the same payload as a completed WAIT without a target.
+pub fn successful_wait(owner: u32) -> EventData {
+    end_shared(owner, WAIT, SUCCESSFUL, 0, OBJECT_INVALID, OBJECT_INVALID)
 }
