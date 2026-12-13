@@ -28,7 +28,7 @@ pub struct GroundScene {
     pub(super) room_masks: std::collections::HashMap<i32, RoomMasks>,
     /// Each room's EnvRoomConnectivityList, for the rooms that have one (rooms.rs).
     pub(super) connects: HashMap<i32, Vec<i32>>,
-    /// A creature's room as last cast, with the position it was cast at.
+    /// Last room by object ID, keyed by the effective probe position including object height.
     pub(super) rooms: Mutex<HashMap<u32, (CoreVec3, i32)>>,
     /// The install, for the tables an object's `GetHeight` reads (its room's ray, [`Ground::room_of`]); none in a test.
     pub(super) install: Option<Arc<Index>>,

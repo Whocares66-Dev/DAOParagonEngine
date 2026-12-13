@@ -320,3 +320,30 @@ fn update_0x0074da40_a_placeable_with_no_room_is_given_one_and_keeps_it() {
     assert_eq!(g.room_of(&w, placeable), room, "none yet: found");
     assert_eq!(g.room_of(&w, placeable), room, "it has one: kept");
 }
+
+#[test]
+fn stationary_resize_invalidates_both_room_lookups() {
+    let Some((_, g)) = tower() else { return };
+    let [x, y] = TOWER_FLOOR;
+    let z = where_a_raise_of(&g, 1.0);
+    let (mut w, id, _) = creature_and_waypoint([x, y, z - 1.0]);
+    let parts = |w: &World| {
+        g.room_of_parts(
+            id,
+            w.get(id).unwrap(),
+            w.place(id).unwrap(),
+            true,
+            w.model_state(id),
+            w.creature(id),
+        )
+    };
+    let low = Some(g.room_at([x, y, z]));
+    let high = Some(g.room_at([x, y, z + 1.0]));
+    assert_ne!(low, high);
+    w.creature_mut(id).unwrap().appearance_height = Some(1.0);
+    assert_eq!(g.room_of(&w, id), low);
+    w.creature_mut(id).unwrap().appearance_height = Some(2.0);
+    assert_eq!(parts(&w), high);
+    w.creature_mut(id).unwrap().appearance_height = Some(1.0);
+    assert_eq!(g.room_of(&w, id), low);
+}

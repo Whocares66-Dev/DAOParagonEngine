@@ -43,7 +43,7 @@ impl RoomLookup<'_, '_> {
 }
 
 impl Ground {
-    /// The room a creature stands in (see the module), cast once while it stays where it is; none for an object in no
+    /// The room a creature stands in (see the module), cast once while its probe stays in place; none for an object in no
     /// area. The ray starts the object's `GetHeight(0)` above it (`UpdateRoom` 0x00695DA5,
     /// [`paragon_core::world::objects::get_height`]: a placeable has a model where its type names one, as the level
     /// draws it). `CCObject::UpdateRoom` (0x00695D70) casts it only for an object in an area (its slot 0xA0,
@@ -53,75 +53,55 @@ impl Ground {
         let o = world.get(id)?;
         let place = world.place(id)?;
         // 0x00695D8C `TEST EDI, EDI`: no area, no room.
-        world
-            .get(place.area)
-            .filter(|a| a.kind == paragon_core::world::state::object::ObjectType::Area)?;
-        let at = place.position;
-        let mut kept = self.0.rooms.lock().ok()?;
-        if let Some(&(was, room)) = kept.get(&id)
-            && was == at
-        {
-            return Some(room);
-        }
+        world.get(place.area).filter(|a| a.kind == ObjectType::Area)?;
         let height = self.0.install.as_deref().map_or(0.0, |install| {
             let data = InstallData::new(install, None);
-            let has_model = o.kind != paragon_core::world::state::object::ObjectType::Placeable
-                || crate::world::area::placeable_model(install, &o.resref).is_some();
+            let has_model =
+                o.kind != ObjectType::Placeable || crate::world::area::placeable_model(install, &o.resref).is_some();
             paragon_core::world::objects::get_height(world, &data, id, has_model)
         });
-        let CoreVec3 { x, y, z } = at;
-        let room = self.room_at([x, y, z + height]);
-        kept.insert(id, (at, room));
-        Some(room)
+        self.cached_room(id, place.position, height)
     }
 
     /// Typed-ECS counterpart to [`Self::room_of`] so systems do not need a whole-`World` barrier.
     pub fn room_of_parts(
         &self,
         id: u32,
-        object: &paragon_core::world::state::object::Object,
-        place: &paragon_core::world::state::object::place::Place,
+        object: &Object,
+        place: &Place,
         area_valid: bool,
-        model: Option<&paragon_core::world::state::object::model_state::ModelState>,
-        creature: Option<&paragon_core::game::combat::CreatureData>,
+        model: Option<&ModelState>,
+        creature: Option<&CreatureData>,
     ) -> Option<i32> {
-        use paragon_core::world::state::object::ObjectType;
-
         if !area_valid {
             return None;
         }
-        let at = place.position;
+        let height = self.0.install.as_deref().map_or(0.0, |install| {
+            let data = InstallData::new(install, None);
+            let has_model = object.kind != ObjectType::Placeable
+                || crate::world::area::placeable_model(install, &object.resref).is_some();
+            let height =
+                paragon_core::world::objects::object_height(&data, object, Some(place), model, creature, has_model);
+            // Keep the typed visibility probe above the floor even for floor-snapped body bags.
+            if object.kind == ObjectType::Placeable && model.is_some() {
+                height.max(0.25)
+            } else {
+                height
+            }
+        });
+        self.cached_room(id, place.position, height)
+    }
+
+    fn cached_room(&self, id: u32, mut probe: CoreVec3, height: f32) -> Option<i32> {
+        probe.z += height;
         let mut kept = self.0.rooms.lock().ok()?;
         if let Some(&(was, room)) = kept.get(&id)
-            && was == at
+            && was == probe
         {
             return Some(room);
         }
-        let height = self.0.install.as_deref().map_or(0.0, |install| {
-            let data = InstallData::new(install, None);
-            let Some(model) = model else { return 0.0 };
-            match object.kind {
-                ObjectType::Creature => creature.and_then(|c| c.appearance_height).unwrap_or_else(|| {
-                    let gender = paragon_core::world::creature::appearance::gender(creature);
-                    paragon_core::world::area::apr_base_height(&data, model.appearance, gender)
-                }),
-                ObjectType::Placeable => {
-                    let h = if crate::world::area::placeable_model(install, &object.resref).is_some() {
-                        let table = paragon_core::tables::placeable_types::height(&data, model.appearance);
-                        paragon_core::world::objects::placeables::model_top_height(table, None, place.position.z)
-                    } else {
-                        0.0
-                    };
-                    // Keep the room probe safely above the floor plane so floor-snapped decayed body
-                    // bags (`gen_ip_bodybag`, empty `ModelName`) never miss the floor triangle by epsilon.
-                    h.max(0.25)
-                }
-                _ => 0.0,
-            }
-        });
-        let CoreVec3 { x, y, z } = at;
-        let room = self.room_at([x, y, z + height]);
-        kept.insert(id, (at, room));
+        let room = self.room_at(probe.to_array());
+        kept.insert(id, (probe, room));
         Some(room)
     }
 
