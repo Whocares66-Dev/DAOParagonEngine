@@ -178,17 +178,18 @@ impl AreaReverb {
     /// entered in the area's order, then those no longer holding it are left in the order they held it.
     pub fn update_at_listener(&mut self, at: Vec2, groups: &mut ReverbGroups) {
         let before = std::mem::take(&mut self.holding);
-        self.holding = self.regions.iter().filter(|r| r.holds(at)).map(|r| r.id).collect();
-        for id in self.holding.clone() {
+        let current: Vec<_> = self.regions.iter().filter(|r| r.holds(at)).map(|r| r.id).collect();
+        for &id in &current {
             if !before.contains(&id) {
                 self.enter(id, groups);
             }
         }
         for id in before {
-            if !self.holding.contains(&id) {
+            if !current.contains(&id) {
                 self.leave(id, groups);
             }
         }
+        self.holding = current;
     }
 
     /// The preset of a point (`GetReverbPresetAtPoint` 0x0067DCB0): the smallest region holding it, else the area's
@@ -209,8 +210,7 @@ impl AreaReverb {
 
     /// `CCTriggerAudioReverb::OnEnter` (0x0079B3D0): the region's preset is cross-faded in and its id pushed.
     fn enter(&mut self, id: u32, groups: &mut ReverbGroups) {
-        let preset = self.preset_of(id);
-        groups.set_reverb(&preset, CROSS_FADE);
+        groups.set_reverb(self.preset_of(id), CROSS_FADE);
         self.stack.push(id);
     }
 
@@ -218,18 +218,15 @@ impl AreaReverb {
     /// stack gives its preset, else the area's own (`ApplyReverbPreset(-1)`), cross-faded in.
     fn leave(&mut self, id: u32, groups: &mut ReverbGroups) {
         self.stack.retain(|&r| r != id);
-        let preset = match self.stack.last() {
-            Some(&newest) => self.preset_of(newest),
-            None => self.own.clone(),
-        };
-        groups.set_reverb(&preset, CROSS_FADE);
+        let preset = self.stack.last().map_or(self.own.as_str(), |&id| self.preset_of(id));
+        groups.set_reverb(preset, CROSS_FADE);
     }
 
-    fn preset_of(&self, id: u32) -> String {
+    fn preset_of(&self, id: u32) -> &str {
         self.regions
             .iter()
             .find(|r| r.id == id)
-            .map_or_default(|r| r.preset.clone())
+            .map_or("", |r| r.preset.as_str())
     }
 }
 

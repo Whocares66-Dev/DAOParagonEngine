@@ -269,6 +269,12 @@ struct KeyedEntry<T> {
     value: T,
 }
 
+fn insert_keyed<T>(entries: &mut Vec<KeyedEntry<T>>, id: String, priority: i32, value: T) {
+    entries.retain(|e| e.id != id);
+    entries.push(KeyedEntry { id, priority, value });
+    entries.sort_by_key(|e| e.priority);
+}
+
 struct PatchEntry {
     id: String,
     target_movie: Option<String>,
@@ -520,16 +526,18 @@ impl ModScaleform {
         self.lock().patches.iter().any(|e| e.applies_to(movie_name))
     }
 
-    /// Applies all registered SWF bytecode patchers matching `movie_name` in priority order.
-    pub fn apply_movie_patches(&self, movie_name: &str, mut swf: Vec<u8>) -> Vec<u8> {
-        let patches: Vec<MoviePatchFn> = self
-            .lock()
+    fn matching_patches(&self, movie_name: &str) -> Vec<MoviePatchFn> {
+        self.lock()
             .patches
             .iter()
             .filter(|e| e.applies_to(movie_name))
             .map(|e| e.value.clone())
-            .collect();
-        for patch in patches {
+            .collect()
+    }
+
+    /// Applies all registered SWF bytecode patchers matching `movie_name` in priority order.
+    pub fn apply_movie_patches(&self, movie_name: &str, mut swf: Vec<u8>) -> Vec<u8> {
+        for patch in self.matching_patches(movie_name) {
             swf = patch(movie_name, swf);
         }
         swf
@@ -538,13 +546,7 @@ impl ModScaleform {
     /// Applies matching SWF patchers to `base`, returning `Arc::clone(base)` without cloning bytes when no patch
     /// targets `movie_name`.
     pub fn apply_movie_patches_shared(&self, movie_name: &str, base: &Arc<Vec<u8>>) -> Arc<Vec<u8>> {
-        let patches: Vec<MoviePatchFn> = self
-            .lock()
-            .patches
-            .iter()
-            .filter(|e| e.applies_to(movie_name))
-            .map(|e| e.value.clone())
-            .collect();
+        let patches = self.matching_patches(movie_name);
         if patches.is_empty() {
             return Arc::clone(base);
         }
@@ -558,73 +560,37 @@ impl ModScaleform {
     /// Registers a composable `ExternalInterface.call` handler.
     pub fn add_external_handler(&self, id: impl Into<String>, priority: i32, handler: ExternalHandlerFn) {
         let id = id.into();
-        let mut s = self.lock();
-        s.external_handlers.retain(|e| e.id != id);
-        s.external_handlers.push(KeyedEntry {
-            id,
-            priority,
-            value: handler,
-        });
-        s.external_handlers.sort_by_key(|e| e.priority);
+        insert_keyed(&mut self.lock().external_handlers, id, priority, handler);
     }
 
     /// Evaluates registered `ExternalInterface.call` handlers in priority order.
     pub fn handle_external(&self, movie: &str, name: &str, args: &[ScaleformValue]) -> Option<ScaleformValue> {
         let handlers: Vec<ExternalHandlerFn> = self.lock().external_handlers.iter().map(|e| e.value.clone()).collect();
-        for handler in handlers {
-            if let Some(value) = handler(movie, name, args) {
-                return Some(value);
-            }
-        }
-        None
+        handlers.into_iter().find_map(|handler| handler(movie, name, args))
     }
 
     /// Registers a composable `fscommand` handler.
     pub fn add_fscommand_handler(&self, id: impl Into<String>, priority: i32, handler: FsCommandHandlerFn) {
         let id = id.into();
-        let mut s = self.lock();
-        s.fscommand_handlers.retain(|e| e.id != id);
-        s.fscommand_handlers.push(KeyedEntry {
-            id,
-            priority,
-            value: handler,
-        });
-        s.fscommand_handlers.sort_by_key(|e| e.priority);
+        insert_keyed(&mut self.lock().fscommand_handlers, id, priority, handler);
     }
 
     /// Evaluates registered `fscommand` handlers in priority order.
     pub fn handle_fscommand(&self, movie: &str, name: &str, args: &str) -> Option<Option<ScaleformReply>> {
         let handlers: Vec<FsCommandHandlerFn> =
             self.lock().fscommand_handlers.iter().map(|e| e.value.clone()).collect();
-        for handler in handlers {
-            if let Some(reply) = handler(movie, name, args) {
-                return Some(reply);
-            }
-        }
-        None
+        handlers.into_iter().find_map(|handler| handler(movie, name, args))
     }
 
     /// Registers a composable `img://` texture provider.
     pub fn add_image_provider(&self, id: impl Into<String>, priority: i32, provider: ImageProviderFn) {
         let id = id.into();
-        let mut s = self.lock();
-        s.image_providers.retain(|e| e.id != id);
-        s.image_providers.push(KeyedEntry {
-            id,
-            priority,
-            value: provider,
-        });
-        s.image_providers.sort_by_key(|e| e.priority);
+        insert_keyed(&mut self.lock().image_providers, id, priority, provider);
     }
 
     /// Resolves an `img://` picture name across registered mod providers.
     pub fn resolve_image(&self, name: &str) -> Option<GuiImage> {
         let providers: Vec<ImageProviderFn> = self.lock().image_providers.iter().map(|e| e.value.clone()).collect();
-        for provider in providers {
-            if let Some(image) = provider(name) {
-                return Some(image);
-            }
-        }
-        None
+        providers.into_iter().find_map(|provider| provider(name))
     }
 }

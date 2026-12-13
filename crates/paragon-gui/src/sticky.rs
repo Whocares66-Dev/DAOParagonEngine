@@ -48,37 +48,29 @@ impl SetType {
 /// the text before it (less a trailing '/', 0x0093392A) is the path and the text after it the name. A path with neither
 /// but a '/' is a path with no name; with none of the three there is no split (false, both empty).
 pub fn split_path(full: &str) -> Option<(String, String)> {
-    let at = full.find(':').or_else(|| full.rfind('.'));
-    match at {
-        Some(at) => {
-            let mut end = at;
-            if end > 0 && full.as_bytes()[end - 1] == b'/' {
-                end -= 1;
-            }
-            Some((full[..end].to_owned(), full[at + 1..].to_owned()))
-        }
-        None if full.contains('/') => Some((full.to_owned(), String::new())),
-        None => None,
+    split_path_ref(full).map(|(path, name)| (path.to_owned(), name.to_owned()))
+}
+
+pub(crate) fn split_path_ref(full: &str) -> Option<(&str, &str)> {
+    if let Some((path, name)) = full.split_once(':').or_else(|| full.rsplit_once('.')) {
+        return Some((path.strip_suffix('/').unwrap_or(path), name));
     }
+    full.contains('/').then_some((full, ""))
 }
 
 /// `FUN_00958090`'s key: the path and name a variable is kept under, or none when nothing is kept (0x009580EE: no split
 /// and so an empty name).
 pub fn sticky_key(full: &str) -> Option<(String, String)> {
-    let Some((mut path, name)) = split_path(full) else {
-        // 0x009580E4 not taken: the name is empty, nothing is stored.
-        return None;
+    let (path, name) = split_path_ref(full)?;
+    // 0x0095812D compares just the five bytes of "_root", even in a longer name.
+    let path = if let Some(rest) = path.strip_prefix("_root") {
+        format!("_level0{rest}")
+    } else if path.starts_with("_level") {
+        path.to_owned()
+    } else {
+        format!("_level0.{path}")
     };
-    // 0x0095812D, 0x009581AD: a path of 5 bytes or more starting "_root" is "_level0" and the rest after those 5 bytes.
-    // The five bytes of "_root" (0x00958090: `MOV EAX, 0x5` at 0x00958125, `PUSH 0x5` at 0x009581C3).
-    if path.len() >= 5 && path.as_bytes().starts_with(b"_root") {
-        path = format!("_level0{}", &path[5..]);
-    }
-    // 0x009582AD: no "_level" at the front (a path under 5 bytes is not tested, 0x0095812D) puts "_level0." there.
-    if !path.as_bytes().starts_with(b"_level") {
-        path = format!("_level0.{path}");
-    }
-    Some((path, name))
+    Some((path, name.to_owned()))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -198,10 +190,7 @@ pub fn set_variable<V: Clone>(
     resolves: impl FnOnce(&str) -> bool,
     set: impl FnOnce(&str, &V),
 ) -> SetResult {
-    let took = match split_path(path) {
-        Some((target, _)) if needs_clip(path) => resolves(&target),
-        _ => true,
-    };
+    let took = split_path_ref(path).is_none_or(|(target, _)| resolves(target));
     let mut log = None;
     if took {
         set(path, &value);

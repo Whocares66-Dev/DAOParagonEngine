@@ -47,6 +47,17 @@ pub struct ActionKeys {
     active_keymaps: BTreeSet<String>,
 }
 
+// ReadIniString (0x0089571F) treats an empty value as missing. Only an explicit unassignment clears a default.
+fn read_binding_slot(ini: &str, name: &str, slot: usize) -> Option<InputWord> {
+    let label = format!("{name}_{slot}");
+    let value = ini_value(ini, INI_SECTION, &label).filter(|v| !v.is_empty())?;
+    Some(if value == UNASSIGNED {
+        InputWord::NONE
+    } else {
+        parse(value)
+    })
+}
+
 impl ActionKeys {
     /// The keys as the game starts with them: `ResetKeys` (called at 0x006418B2 by `GameModeController::Initialize`),
     /// then `LoadKeyBindings` (whose CALL of `LoadFromConfig` is 0x006EA947). `keymap` is keymap.gda's rows in table
@@ -206,17 +217,9 @@ impl ActionKeys {
         for action in Action::ALL.iter().copied().filter(|a| !a.flags().1) {
             let mut missing = 0;
             for slot in 0..2 {
-                let label = format!("{}_{slot}", action.name());
-                // An empty value is no value (`ReadIniString` returns false for a zero length, 0x0089571F): the key
-                // stays as the defaults and the keymap left it.
-                let Some(value) = ini_value(ini, INI_SECTION, &label).filter(|v| !v.is_empty()) else {
+                let Some(key) = read_binding_slot(ini, action.name(), slot) else {
                     missing |= 1 << slot;
                     continue;
-                };
-                let key = if value == UNASSIGNED {
-                    InputWord::NONE
-                } else {
-                    parse(value)
                 };
                 self.take_key(key);
                 self.set(action, slot, key);
@@ -228,15 +231,9 @@ impl ActionKeys {
             let keymap = self.custom[idx].spec.keymap.clone();
             let mut missing = 0;
             for slot in 0..2 {
-                let label = format!("{name}_{slot}");
-                let Some(value) = ini_value(ini, INI_SECTION, &label).filter(|v| !v.is_empty()) else {
+                let Some(key) = read_binding_slot(ini, &name, slot) else {
                     missing |= 1 << slot;
                     continue;
-                };
-                let key = if value == UNASSIGNED {
-                    InputWord::NONE
-                } else {
-                    parse(value)
                 };
                 if keymap.is_none() {
                     self.take_key(key);
@@ -255,27 +252,28 @@ impl ActionKeys {
     /// write preserves the pending changes for a retry.
     pub fn format_for_config(&self, ini: &str) -> String {
         let mut text = ini.to_owned();
+        let mut write_slots = |name: &str, changed: u8, keys: [InputWord; 2]| {
+            for (slot, word) in keys.into_iter().enumerate() {
+                if changed & (1 << slot) != 0 {
+                    let label = format!("{name}_{slot}");
+                    let value = ini_text(word);
+                    let value = if value.is_empty() { UNASSIGNED } else { &value };
+                    text = write_ini_value(&text, INI_SECTION, &label, value);
+                }
+            }
+        };
         for action in Action::ALL.iter().copied().filter(|a| !a.flags().1) {
             let changed = self.changed.get(&action).copied().unwrap_or(0);
-            for slot in 0..2 {
-                if changed & (1 << slot) != 0 {
-                    let label = format!("{}_{slot}", action.name());
-                    let value = ini_text(self.get(action, slot));
-                    let value = if value.is_empty() { UNASSIGNED.to_owned() } else { value };
-                    text = write_ini_value(&text, INI_SECTION, &label, &value);
-                }
+            if changed != 0 {
+                write_slots(
+                    action.name(),
+                    changed,
+                    self.keys.get(&action).copied().unwrap_or_default(),
+                );
             }
         }
         for custom in &self.custom {
-            let changed = custom.changed;
-            for slot in 0..2 {
-                if changed & (1 << slot) != 0 {
-                    let label = format!("{}_{slot}", custom.spec.name);
-                    let value = ini_text(custom.keys[slot]);
-                    let value = if value.is_empty() { UNASSIGNED.to_owned() } else { value };
-                    text = write_ini_value(&text, INI_SECTION, &label, &value);
-                }
-            }
+            write_slots(&custom.spec.name, custom.changed, custom.keys);
         }
         text
     }

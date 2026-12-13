@@ -895,3 +895,42 @@ fn load_takes_the_keymap_over_the_defaults_and_the_ini_over_both() {
     );
     assert_eq!(with_ini.get(Action::ToggleJournal, 1), InputWord::NONE);
 }
+
+#[test]
+fn load_from_config_separates_global_and_modal_conflicts() {
+    let [f1, f2, f3] = ini_keys();
+    let mut keys = ActionKeys::default();
+    for (name, map) in [
+        ("Global", None),
+        ("Pan", Some("camera")),
+        ("Zoom", Some("camera")),
+        ("Other", Some("menu")),
+    ] {
+        keys.register_custom_action(CustomActionSpec {
+            name: name.into(),
+            label: name.into(),
+            section: String::new(),
+            defaults: [InputWord::NONE, f3],
+            allowed_groups: vec![],
+            keymap: map.map(str::to_owned),
+        });
+    }
+    keys.load_from_config(
+        "[Key Bindings]\nToggleJournal_0=Keyboard::Button_F1\nToggleJournal_1=Keyboard::Button_F2\n\
+        Global_0=Keyboard::Button_F1\nGlobal_1=\nPan_0=Keyboard::Button_F1\nPan_1=(UNASSIGNED)\n\
+        Zoom_0=Keyboard::Button_F1\nZoom_1=Keyboard::Button_F2\nOther_0=Keyboard::Button_F1\n",
+    );
+    assert_eq!(keys.get(Action::ToggleJournal, 0), InputWord::NONE);
+    assert_eq!(keys.get(Action::ToggleJournal, 1), f2);
+    for name in ["Global", "Zoom", "Other"] {
+        assert_eq!(keys.get_custom(name, 0), f1);
+    }
+    assert_eq!(keys.get_custom("Global", 1), f3);
+    assert_eq!(keys.get_custom("Pan", 0), InputWord::NONE);
+    assert_eq!(keys.get_custom("Pan", 1), InputWord::NONE);
+    assert_eq!(keys.get_custom("Zoom", 1), f2);
+    let saved = keys.format_for_config("");
+    assert_eq!(ini_value(&saved, INI_SECTION, "Pan_0"), Some(UNASSIGNED));
+    assert_eq!(ini_value(&saved, INI_SECTION, "Pan_1"), None);
+    assert_eq!(keys.format_for_config(""), saved);
+}

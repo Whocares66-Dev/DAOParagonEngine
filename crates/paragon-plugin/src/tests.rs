@@ -436,6 +436,17 @@ fn mod_options_registry_roundtrips_ini_and_dirty_flag() {
             shift: false,
         })
     );
+
+    let mut bindings = paragon_input::bindings::ActionKeys::default();
+    let spec = reg2.custom_action_specs().pop().unwrap();
+    let expected = paragon_input::word::InputWord::key(0x12).with(paragon_input::word::Modifiers::CTRL);
+    assert_eq!(spec.defaults[0], expected);
+    bindings.register_custom_action(spec);
+    bindings.load_from_config("");
+    let saved = bindings.save_to_config("");
+    bindings.set_custom_key("end_turn", 0, paragon_input::word::InputWord::NONE);
+    bindings.load_from_config(&saved);
+    assert_eq!(bindings.get_custom("end_turn", 0), expected);
 }
 
 #[test]
@@ -744,4 +755,64 @@ fn mod_scaleform_revision_and_targeted_patches_avoid_cloning() {
     assert!(std::sync::Arc::ptr_eq(&base, &same));
     let patched = sf.apply_movie_patches_shared("optionsmenu", &base);
     assert_eq!(&*patched, &[10, 20, 9]);
+}
+
+#[test]
+fn key_chords_round_trip_direct_input_rows_and_aliases() {
+    use paragon_input::word::InputWord;
+    for (first, row) in [
+        (0x01, "Escape 1 2 3 4 5 6 7 8 9 0"),
+        (0x0E, "Backspace Tab Q W E R T Y U I O P"),
+        (0x1C, "Enter"),
+        (0x1E, "A S D F G H J K L"),
+        (0x2C, "Z X C V B N M"),
+        (0x39, "Space"),
+        (0x3B, "F1 F2 F3 F4 F5 F6 F7 F8 F9 F10"),
+        (0x57, "F11 F12"),
+    ] {
+        for (dik, name) in (first..).zip(row.split_whitespace()) {
+            let chord = KeyChord::parse(name);
+            assert_eq!(chord.to_input_word(), InputWord::key(dik), "{name}");
+            assert_eq!(chord.display(), name);
+            assert_eq!(KeyChord::parse(&chord.display()), chord);
+        }
+    }
+    assert_eq!(KeyChord::parse("a+EsC"), KeyChord::key(KeyCode::Escape));
+    assert_eq!(
+        KeyChord::parse("shift+control+alt+Return").display(),
+        "Ctrl+Alt+Shift+Enter"
+    );
+    assert_eq!(KeyChord::parse("A+unknown"), KeyChord::NONE);
+    assert_eq!(KeyChord::NONE.display(), "None");
+    assert_eq!(KeyChord::NONE.to_input_word(), InputWord::NONE);
+    let unsupported = KeyChord::key(KeyCode::F13);
+    assert_eq!(unsupported.display(), "Other");
+    assert_eq!(unsupported.to_input_word(), InputWord::NONE);
+}
+
+#[test]
+fn fscommand_replacement_and_reentrant_registration_use_one_snapshot() {
+    use std::sync::Arc;
+    let sf = crate::gui::ModScaleform::default();
+    sf.add_fscommand_handler("last", 0, Arc::new(|_, _, _| panic!("replaced")));
+    let registry = sf.clone();
+    sf.add_fscommand_handler(
+        "first",
+        0,
+        Arc::new(move |_, _, _| {
+            registry.add_fscommand_handler("first", 0, Arc::new(|_, _, _| panic!("already handled")));
+            None
+        }),
+    );
+    sf.add_fscommand_handler("last", 0, Arc::new(|_, _, _| Some(None)));
+    assert_eq!(
+        sf.fscommand_handler_descriptors(),
+        [("first".into(), 0), ("last".into(), 0)]
+    );
+    assert_eq!(sf.handle_fscommand("hud", "test", ""), Some(None));
+    assert_eq!(
+        sf.fscommand_handler_descriptors(),
+        [("last".into(), 0), ("first".into(), 0)]
+    );
+    assert_eq!(sf.handle_fscommand("hud", "test", ""), Some(None));
 }

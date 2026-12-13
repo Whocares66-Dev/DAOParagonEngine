@@ -7,26 +7,6 @@ use paragon_core::gui::tokens::{self, Pending};
 use paragon_core::gui::tree::observer::Walk;
 use ruffle_core::external::Value;
 
-/// Borrowed target-clip slice for `SetVariable` (`FUN_00933870` + `sticky::needs_clip`), avoiding the owned `String`
-/// allocations of `sticky::split_path` on the hot path.
-fn clip_target(path: &str) -> Option<&str> {
-    if !sticky::needs_clip(path) {
-        return None;
-    }
-    match path.find(':').or_else(|| path.rfind('.')) {
-        Some(at) => {
-            let end = if at > 0 && path.as_bytes()[at - 1] == b'/' {
-                at - 1
-            } else {
-                at
-            };
-            Some(&path[..end])
-        }
-        None if path.contains('/') => Some(path),
-        None => None,
-    }
-}
-
 /// The token's value now: a missing path or blank string is the engine's empty string (as `ECString::Empty` in
 /// Scaleform's `BatchTokenReplacementValues`), which Ruffle SWF 8 would turn into the 4-character string `"null"` if
 /// passed unmarked (`bridge.as` `daoSet` strips a leading character 1 so ActionScript receives `""`). Leaving `None`
@@ -237,7 +217,7 @@ impl Gui {
     /// path"), and kept for the clip's making when `setType` is pending or permanent; a permanent set is kept whether
     /// it took or not (0x0095A4AE, 0x0095A4B3).
     pub fn set_variable_typed(&mut self, path: &str, value: Value, set_type: SetType) -> bool {
-        let took = clip_target(path).is_none_or(|target| self.resolves(target));
+        let took = sticky::split_path_ref(path).is_none_or(|(target, _)| self.resolves(target));
         let kept = sticky::keeps(took, set_type);
         if took {
             if kept {
