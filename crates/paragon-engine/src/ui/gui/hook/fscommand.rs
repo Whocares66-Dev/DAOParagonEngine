@@ -213,7 +213,7 @@ impl Hook {
                     .and_then(|tail| tail.strip_prefix('.'))
                 {
                     self.lend.with(|lent| {
-                        crate::ui::tactics::set_value(&mut self.tree.lock(), &mut lent.world, rest, &value)
+                        crate::ui::tactics::set_value(&mut self.tree.lock(), &mut lent.world, rest, &value);
                     });
                     return None;
                 }

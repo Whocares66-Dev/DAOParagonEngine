@@ -16,7 +16,6 @@ use crate::scripting::rules;
 use bevy::prelude::*;
 use paragon_core::game::party::{PartyData, selection::controlled};
 use paragon_core::gui::{Interface, system::bar_value_of};
-use paragon_core::input::InputState;
 use paragon_core::world::ActiveHero;
 use paragon_core::world::properties::{is_dead_creature, set::CreatureProperties};
 use paragon_core::world::state::object::{Object, place::Place};
@@ -83,7 +82,7 @@ pub(crate) fn register(app: &mut App) {
             Update,
             (
                 // The quickslot keys' messages are handled as the input is dispatched (0x00412EB0).
-                (drop_stale_selection, quickbar_key.pipe(quickbar_keys))
+                (drop_stale_selection, quickbar_keys)
                     .chain()
                     .in_set(crate::frame::InputDispatchSet),
                 center_on_party,
@@ -245,73 +244,48 @@ pub fn center_on_object(world: &mut paragon_core::world::World, id: u32) -> crat
     crate::camera::CameraTarget::Snap
 }
 
-struct QuickbarUse {
-    ability: i32,
-    caster: u32,
-    item: u32,
-    force_self: bool,
-    selected: Option<u32>,
-}
-
 /// `ActivateQuickslot1..10` (1 to 0 by default): the quickbar's abilities used. The key sends `InvokeCallbackMessage
 /// Quickbar Quickbar.ActivateQuickslot <n>` (`Input::RegisterActions` 0x006E30D0), whose movie function presses the
 /// slot (Quickbar.as `ActivateQuickslot`: the slot's `UseAbility`), which sends `PerformAbilityMessage` as a click on
 /// the slot does: aim.rs `perform_ability`. Let through by the explore and combat modes (`RegisterInputMessages`
-/// 0x006DC900). The read is piped into [`quickbar_keys`], whose ability use runs the rules whole.
-fn quickbar_key(
+/// 0x006DC900). Each order resolves its own caster, bar and target
+/// when it runs, after any scripts from earlier activations in the same dispatch.
+fn quickbar_keys(
     mut messages: MessageReader<crate::input::KeyMessage>,
     inputs: Res<crate::input::Inputs>,
-    install: Option<Res<crate::world::level::Install>>,
-    object_table: Option<Res<Objects>>,
-    party: Res<PartyData>,
-    interface: Res<Interface>,
-    input: Res<InputState>,
-) -> Option<QuickbarUse> {
-    if install.is_none() || object_table.is_none() {
-        return None;
+    mut commands: Commands,
+) {
+    let force_self = inputs.is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget);
+    for &message in messages.read() {
+        if let crate::input::KeyMessage::ActivateQuickslot(n) = message {
+            let slot = i32::from(n.saturating_sub(1));
+            commands.queue(move |world: &mut World| {
+                rules::with_scripts(world, |w, install, cache, talks| {
+                    let Some(talks) = talks else { return };
+                    let caster = controlled(w.party_state());
+                    let Some(bar) = w.interface().quickbars.get(&caster) else {
+                        return;
+                    };
+                    let Some(entry) = bar.slots.get(&(bar.current, slot)).filter(|e| e.ability != 0) else {
+                        return;
+                    };
+                    let (ability, item) = (entry.ability, entry.item);
+                    let selected = w.input().explore.selected_target;
+                    crate::input::aim::perform_ability(
+                        w,
+                        install,
+                        cache,
+                        Some(talks),
+                        ability,
+                        caster,
+                        item,
+                        force_self,
+                        selected,
+                    );
+                });
+            });
+        }
     }
-    let n = messages.read().find_map(|m| match *m {
-        crate::input::KeyMessage::ActivateQuickslot(n) => Some(n),
-        _ => None,
-    })?;
-    let caster = controlled(&party);
-    let bar = interface.quickbars.get(&caster)?;
-    let slot = i32::from(n.saturating_sub(1));
-    let entry = bar.slots.get(&(bar.current, slot)).filter(|entry| entry.ability != 0)?;
-    Some(QuickbarUse {
-        ability: entry.ability,
-        caster,
-        item: entry.item,
-        force_self: inputs.is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget),
-        selected: input.explore.selected_target,
-    })
-}
-
-fn quickbar_keys(In(asked): In<Option<QuickbarUse>>, world: &mut World) {
-    let Some(QuickbarUse {
-        ability,
-        caster,
-        item,
-        force_self,
-        selected,
-    }) = asked
-    else {
-        return;
-    };
-    rules::with_scripts(world, |w, install, cache, talks| {
-        let Some(talks) = talks else { return };
-        crate::input::aim::perform_ability(
-            w,
-            install,
-            cache,
-            Some(talks),
-            ability,
-            caster,
-            item,
-            force_self,
-            selected,
-        );
-    });
 }
 
 /// Names are rebuilt when the displayed slots, install or talk tables change. The table identity also follows
@@ -482,5 +456,69 @@ mod selection_tests {
             .add_systems(Update, drop_stale_selection);
         app.update();
         assert_eq!(app.world().resource::<Selected>().0, None);
+    }
+}
+
+#[test]
+fn quickslot_burst_skips_empty_slots_and_activates_the_third_in_frame() {
+    use crate::input::KeyMessage;
+    use paragon_core::gui::explore_targeting::{Order, PerformAbility, handle_message_perform_ability_message};
+    use paragon_core::gui::quickbar::QuickSlot as Entry;
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let mut app = App::new();
+    let mut w = paragon_core::world::World::default();
+    let hero = w.hero();
+    paragon_core::game::party::selection::set_selection(&mut w, hero, false);
+    w.game_mode_controller_mut()
+        .set_mode_for_test(paragon_core::gui::GameMode::Explore);
+    w.interface_mut().target_required = false;
+    rules::rules_into(app.world_mut(), w);
+    app.insert_resource(crate::world::level::Install(install))
+        .init_resource::<crate::scripting::ScriptCache>()
+        .init_resource::<crate::conversation::dialogue::talks::Talks>()
+        .init_resource::<crate::input::Inputs>()
+        .add_message::<KeyMessage>()
+        .add_systems(Update, quickbar_keys);
+    let abilities = rules::with_game(app.world_mut(), |f| {
+        let tables = f.game.tables;
+        paragon_core::tables::abi_base::ordered_ids(tables)
+            .filter(|&id| {
+                matches!(
+                    handle_message_perform_ability_message(&mut f.game, id, hero, u32::MAX, false, None),
+                    PerformAbility::Allowed {
+                        order: Order::Begin,
+                        ..
+                    }
+                )
+            })
+            .take(2)
+            .collect::<Vec<_>>()
+    })
+    .unwrap();
+    assert_eq!(abilities.len(), 2);
+    let bar = rules::rules_mut(app.world_mut())
+        .interface_mut()
+        .quickbars
+        .entry(hero)
+        .or_default();
+    bar.slots.clear();
+    bar.slots.insert((bar.current, 2), Entry::ability(abilities[0]));
+    bar.slots.insert((bar.current, 3), Entry::ability(abilities[1]));
+    for (slots, generation) in [(&[3][..], 1), (&[1, 2, 3], 2), (&[4, 3], 4)] {
+        rules::rules_mut(app.world_mut()).input_mut().aim.end();
+        for &slot in slots {
+            app.world_mut().write_message(KeyMessage::ActivateQuickslot(slot));
+        }
+        for _ in 0..3 {
+            app.update();
+            let aim = rules::rules(app.world())
+                .input()
+                .aim
+                .aim()
+                .expect("aim in dispatch frame");
+            assert_eq!((aim.ability, aim.generation), (abilities[0], generation));
+        }
     }
 }
