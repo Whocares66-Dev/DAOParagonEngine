@@ -213,15 +213,27 @@ pub(in crate::remote) fn watchdog(
             // Noninteractive ambient actors can be staged on scenery outside
             // the walk grid, e.g. the Ostagar wall patrol above the ravine.
             // Keep the measurement, but don't treat the ravine as their floor.
-            let ambient = !member
-                && !hostile
-                && w.standing(id).is_some_and(|s| !s.interaction.interactive)
+            let off_grid = w.standing(id).is_some_and(|s| !s.interaction.interactive)
                 && w.orders(id)
                     .is_none_or(|q| q.current.is_none() && q.commands.is_empty())
                 && grid.is_some_and(|g| {
                     let (row, col) = g.cell_of(pos.xy());
                     !g.walkable(row, col)
                 });
+            // Perched wildlife can be interactive above walkable ground. Only
+            // exempt an ambient pose explicitly detached from floor physics.
+            let perched = pos.z > z
+                && !o.dialog.is_set()
+                && paragon_core::game::creature_update::ambient_branch(w, id)
+                && w.script_state(id)
+                    .is_some_and(|s| s.locals.ints.get(paragon_core::gui::PHYSICS_DISABLED) == Some(&1))
+                && w.orders(id).is_none_or(|q| {
+                    q.current
+                        .iter()
+                        .chain(&q.commands)
+                        .all(|c| c.kind == paragon_core::game::commands::PLAY_ANIMATION)
+                });
+            let ambient = !member && !hostile && (off_grid || perched);
             let report =
                 json!({"kind":"off_ground","id":id,"tag":o.tag,"position":pos.to_array(),"ground":z,"delta":pos.z-z});
             if ambient {

@@ -257,6 +257,49 @@ fn watchdog_separates_off_grid_scenery_from_interactive_actors() {
 }
 
 #[test]
+fn watchdog_keeps_perched_ambient_actors_in_scenery_only_while_physics_is_disabled() {
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::{gui::PHYSICS_DISABLED, math::Vec3 as Position};
+    let mut world = World::new();
+    world.insert_resource(crate::movement::ground::Ground::test_slope(0.0));
+    let w = RulesWorld::install(&mut world);
+    let area = w.add(ObjectType::Area, "keep", "", w.module(), Position::ZERO);
+    w.put_in_area(w.hero(), area);
+    let bird = w.add(ObjectType::Creature, "perched", "", area, Position::new(1., 1., 5.));
+    w.standing_mut(bird).unwrap().interaction.interactive = true;
+    for (enabled, disabled, z, scenery) in [
+        (83, 1, 5., true),
+        (83, 0, 5., false),
+        (0, 1, 5., false),
+        // Below the floor but still within the ground ray's three-metre lift.
+        (83, 1, -2., false),
+    ] {
+        let w = RulesWorld::from_ecs_mut(&mut world);
+        w.place_mut(bird).unwrap().position.z = z;
+        let locals = &mut w.script_state_mut(bird).unwrap().locals.ints;
+        locals.insert("AMBIENT_SYSTEM_STATE".into(), enabled);
+        locals.insert(PHYSICS_DISABLED.into(), disabled);
+        let report = world.run_system_once_with(super::watchdog, None).unwrap().unwrap();
+        let contains = |rows: &serde_json::Value| {
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["kind"] == "off_ground" && i["id"] == bird)
+        };
+        assert_eq!(
+            contains(&report["summary"]["scenery"]),
+            scenery,
+            "{enabled} {disabled} {z}: {report}"
+        );
+        assert_eq!(
+            contains(&report["issues"]),
+            !scenery,
+            "{enabled} {disabled} {z}: {report}"
+        );
+    }
+}
+
+#[test]
 fn watchdog_requires_corpse_shapes_in_visible_rooms_within_draw_distance() {
     use bevy::ecs::system::RunSystemOnce;
     use paragon_core::world::objects::scene::Scene;
