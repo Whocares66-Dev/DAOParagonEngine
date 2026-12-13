@@ -966,3 +966,6 @@ fn legacy_zero_object_links_heal_on_load_and_allow_body_bag_spawning() {
     assert_eq!(raw_healed.areas[0].placeables[0].lootable_object, Some(fmt::NO_OBJECT));
     assert_eq!(raw_healed.areas[0].aoe_objects[0].creator, Some(fmt::NO_OBJECT));
 }
+
+#[path = "round_trip_tests.rs"]
+mod round_trip_tests;

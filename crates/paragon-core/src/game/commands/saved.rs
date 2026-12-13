@@ -15,6 +15,7 @@ use super::{
     ATTACK, CommandData, FLY, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_POINTS, PLAY_ANIMATION, Subaction,
     TURN, USE_ABILITY, WAIT,
 };
+use crate::game::combat::modal::TREE_KIND_INT;
 use crate::game::data_arrays::{DataArrays, Lists};
 use crate::math::Vec3;
 use crate::world::World;
@@ -61,12 +62,19 @@ impl CommandData {
             kind,
             ints: match kind {
                 WAIT => Vec::new(),
-                PLAY_ANIMATION => vec![
-                    int(0),
-                    int(2),
-                    i32::from(flag(4)),
-                    i32::from(int(7) != BLEND_CODE_INSTANT),
-                ],
+                PLAY_ANIMATION => {
+                    let mut ints = vec![
+                        int(0),
+                        int(2),
+                        i32::from(flag(4)),
+                        i32::from(int(7) != BLEND_CODE_INSTANT),
+                    ];
+                    if d.strings().first().is_some_and(|name| !name.is_empty()) {
+                        // Tree changes use the extended animation layout, with the kind after next and lead.
+                        ints.extend([int(4), int(5), int(1)]);
+                    }
+                    ints
+                }
                 ATTACK => vec![int(2)],
                 USE_ABILITY if d.ints().is_empty() => vec![0],
                 MOVE_TO_LOCATION => vec![i32::from(flag(1))],
@@ -142,7 +150,16 @@ impl CommandData {
                 } else {
                     0
                 };
-                read(&[self.int(0), 0, self.int(1), 0, self.int(4), self.int(5), 0, blend])
+                read(&[
+                    self.int(0),
+                    self.int(TREE_KIND_INT),
+                    self.int(1),
+                    0,
+                    self.int(4),
+                    self.int(5),
+                    0,
+                    blend,
+                ])
             }
             ATTACK => read(&[0, 0, self.int(0)]),
             USE_ABILITY if self.ints.is_empty() => read(&[0]),

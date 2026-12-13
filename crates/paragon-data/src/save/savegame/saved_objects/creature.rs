@@ -121,7 +121,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         non_party,           // through AddNonPartyFollower below
         pool_name,           // the area's pool it joins (SetLocation 0x006B6E0B, CCArea::AddPooledObject)
         pool_available,      // the pool reference's available byte (0x405F)
-        money: _,            // the party's purse, restored with the party
+        money: _,            // restored with the personal inventory
         class_ranks,         // each entry through SetClassRank (CALL 0x006BEF48 in 0x006BE980), below
         morph: _,            // the hero's head, embedded by the caller
         portrait: _,         // the hero's portrait camera, read by the portrait screen
@@ -304,7 +304,7 @@ fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
             }
             // TimeSinceDeath (0x4061) under the same test as NoPermDeath's (CCCreature.cpp:13546).
             if let Some(time_since_death) = c.time_since_death {
-                cd.decay.dead_ms = f64::from(time_since_death.max(0));
+                cd.decay.dead_ms = f64::from(time_since_death);
             }
             // ItemsScaled (+0xCC4), as the creature's load 0x006BEDE5 restores it (DAOLib dev/ITEMS.md).
             cd.items_scaled = c.items_scaled.unwrap_or(false);
@@ -413,6 +413,9 @@ fn restore_inventory(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
         cd.slot_looks.load_from_struct(&heraldry);
     }
     if !membership::in_pool(game.world, id) && id != game.world.hero() {
+        if let Some(held) = game.world.holdings_mut(id) {
+            held.purse.money = c.money.unwrap_or(0);
+        }
         for item in c
             .backpack
             .as_deref()

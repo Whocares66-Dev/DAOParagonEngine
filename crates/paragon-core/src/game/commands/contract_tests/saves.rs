@@ -999,3 +999,59 @@ fn queued_ability_timeout_survives_save_restore() {
     assert_eq!(defaults.floats, [-1.0]);
     assert_eq!(defaults.objects, [c, OBJECT_INVALID]);
 }
+
+#[test]
+fn restored_attack_binds_area_enemy_after_spawn() {
+    use crate::game::party::membership;
+    use crate::gui::explore_target_marker::update_selected_target_marker;
+    use crate::scripting::commands::names::GET_ATTACK_TARGET;
+
+    let (mut original, attacker, enemy) = duel();
+    let attack = original.cmd(attacker, COMMAND_ATTACK, &[O(enemy), I(1)]).remove(0);
+    original.give(attacker, &attack);
+    original.frames(2);
+    let (queue, current, steps) = original.w.saved_commands(attacker, &|_, _| None);
+    assert!(
+        steps
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|step| step.kind == SUBACTION_APPROACH_MELEE)
+    );
+
+    for present in [false, true] {
+        let mut loaded = Stage::new();
+        let hero = loaded.w.hero();
+        crate::test_support::set_health(&mut loaded.w, hero, 10.0);
+        membership::set_follower_state(&mut loaded.w, hero, membership::ACTIVE);
+        loaded.w.load_commands(hero, current.as_ref(), &queue, steps.clone());
+        let before = loaded.w.saved_commands(hero, &|_, _| None);
+        assert_eq!(
+            loaded.w.orders(hero).unwrap().current.as_ref().unwrap().object(0),
+            enemy
+        );
+        assert_eq!(loaded.w.creature(hero).unwrap().combat.attack_target(), None);
+        loaded.w.hold_for_game_load(Vec::new(), hero);
+        let area = loaded.area;
+        if present {
+            assert_eq!(
+                loaded
+                    .w
+                    .add_as(Some(enemy), ObjectType::Creature, "enemy", "enemy", area, Vec3::X),
+                enemy
+            );
+        }
+        loaded
+            .w
+            .place_party_after_load(area, |w| membership::adopt_party(w, area));
+        assert_eq!(loaded.w.saved_commands(hero, &|_, _| None), before);
+        let expected = present.then_some(enemy);
+        assert_eq!(loaded.w.creature(hero).unwrap().combat.attack_target(), expected);
+        assert_eq!(
+            loaded.cmd(hero, GET_ATTACK_TARGET, &[O(hero)]),
+            [O(expected.unwrap_or(OBJECT_INVALID))]
+        );
+        update_selected_target_marker(&mut loaded.w, &crate::game::NO_TABLES);
+        assert_eq!(loaded.w.interface().marked_target, expected);
+    }
+}

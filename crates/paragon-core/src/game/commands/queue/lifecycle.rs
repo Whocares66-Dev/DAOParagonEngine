@@ -14,6 +14,17 @@ use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 use std::collections::VecDeque;
 
+fn modal_enter_tree(command: &CommandData) -> Option<&str> {
+    if command.is_static
+        && command.kind == crate::game::commands::PLAY_ANIMATION
+        && command.int(0) == modal::ANIM_MODAL_ENTER
+    {
+        command.strings.first().map(String::as_str).filter(|s| !s.is_empty())
+    } else {
+        None
+    }
+}
+
 impl World {
     /// The object's current command, its queue's first taken as current if it had none: what
     /// the host is to carry out. None while the current command's sub-actions are done
@@ -76,15 +87,9 @@ impl World {
         // start (0x00745770, its byte +0x421 set after the sub-actions are added), so it answers
         // inactive while it walks (Activity::is_active).
         let pending = next.kind == MOVE_TO_LOCATION && next.flag(FLAG_DEACTIVATE);
-        // An attack's start (0x00742FD0) writes its target at the creature's combat data +4 (GetAttackTarget)
-        // before anything is queued; only for a creature, and a target that names an object.
-        let target = (next.kind == ATTACK).then(|| next.objects.first().copied()).flatten();
-        let target = target.filter(|&t| self.get(t).is_some());
         self.get(object)?;
-        if let Some(t) = target
-            && let Some(c) = self.creature_mut(object)
-        {
-            c.combat.set_attack_target(Some(t));
+        if next.kind == ATTACK {
+            self.bind_attack_target(object, next.object(0));
         }
         if let Some(a) = self.activity_mut(object) {
             a.deactivating |= pending;
@@ -232,7 +237,6 @@ impl World {
         }
         let Some(o) = self.orders_mut(object) else { return false };
         o.current = current;
-        o.commands = commands;
         // The list read as the command's steps ([`crate::game::carry_out::sub_actions::loaded`]); a command saved with
         // no sub-action left (its own finished one, or one whose last answered 1 before the save) has an empty list and
         // is ended by the object's first step, as StepCommands' head ends it (0x0073D360).
@@ -243,18 +247,44 @@ impl World {
             _ => Vec::new(),
         };
         o.sub_actions = crate::game::carry_out::SubActionList::of(list);
-        // An attack's start writes its target (0x00742FD0), which the resumed command does not run.
-        let target = o
-            .current
-            .as_ref()
-            .filter(|c| c.kind == ATTACK)
-            .and_then(|c| c.objects.first().copied());
-        if let Some(t) = target.filter(|&t| self.get(t).is_some())
-            && let Some(o) = self.creature_mut(object)
-        {
-            o.combat.set_attack_target(Some(t));
+        // Loading the active modes already queued quiet, static applications at the front.
+        // Keep them there without running add behaviour over the resumed command. A pending
+        // saved application (including APPLY_FIRST) takes precedence over reconstruction.
+        for command in o.commands.drain(..).rev() {
+            if let Some(tree) = modal_enter_tree(&command)
+                && command.int(modal::TREE_KIND_INT) == crate::animation::trees::APPLY
+                && !commands.iter().any(|c| modal_enter_tree(c) == Some(tree))
+                && !o.sub_actions.entries().iter().any(|step| {
+                    matches!(
+                        &step.action,
+                        sub_actions::SubAction::ApplyTree(crate::world::properties::TreeOrder::Apply { kind, name })
+                            if *kind != crate::animation::trees::REMOVE && name == tree
+                    )
+                })
+            {
+                commands.push_front(command);
+            }
         }
+        o.commands = commands;
+        self.bind_restored_attack(object);
         true
+    }
+
+    /// AttackStart's target write (0x00742FD0), also needed by a resumed attack whose start is skipped.
+    fn bind_attack_target(&mut self, object: u32, target: u32) {
+        if self.get(target).is_some()
+            && let Some(c) = self.creature_mut(object)
+        {
+            c.combat.set_attack_target(Some(target));
+        }
+    }
+
+    pub(crate) fn bind_restored_attack(&mut self, object: u32) {
+        if let Some(c) = self.orders(object).and_then(|o| o.current.as_ref())
+            && c.kind == ATTACK
+        {
+            self.bind_attack_target(object, c.object(0));
+        }
     }
 
     /// Whether an object is doing nothing and has nothing queued.

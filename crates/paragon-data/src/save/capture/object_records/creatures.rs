@@ -176,7 +176,7 @@ pub(in crate::save::capture) fn creature_of(
         backpack: Some(backpack),
         // A plot item of a creature (a key it carries) is in its plot list, as the party's are.
         plot_items: Some(plot_items),
-        money: Some(0),
+        money: Some(if pooled { 0 } else { held.purse.money }),
         effects: effects_of(effects),
         vars: script_variable_table_write_to_save(&state.locals), // CALL 0x006980E8
         morph: Vec::new(),
