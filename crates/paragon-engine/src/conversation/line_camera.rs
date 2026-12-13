@@ -68,7 +68,6 @@ pub(crate) fn dialogue_view(
     mut commands: Commands,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
-    followed: Option<Res<crate::conversation::cutscene::FollowedLine>>,
     objects: Query<(Entity, &Transform), Without<crate::render::render_path::PathCamera>>,
     index: crate::scripting::ObjectDrawings,
     binds: Query<&crate::world::level::EyeBind>,
@@ -88,8 +87,7 @@ pub(crate) fn dialogue_view(
             .map(|(e, t)| (e, t.translation, t.rotation * Vec3::Y))
     };
     let partner_place = |id: u32| place(id).map(|(e, at, _)| (e, at));
-    let cut_pending = crate::conversation::cutscene::FollowedLine::cut_pending(followed.as_deref(), &dialogue);
-    let no_cut_line = cutscenes.playing.is_none() && dialogue.is_playing() && !cut_pending;
+    let no_cut_line = cutscenes.playing.is_none() && dialogue.is_playing() && !dialogue.mode.plays_cut();
     let speaking = no_cut_line.then(|| dialogue.speaker()).flatten().and_then(place);
     // No partner (none drawn): the close-up is 0.9 m along the speaker's facing (0x0068D4B0).
     let partner = partner_place(partner_id);

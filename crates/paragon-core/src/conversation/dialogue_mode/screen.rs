@@ -1,4 +1,4 @@
-use super::{DialogueMode, Reply, Screen};
+use super::{DialogueMode, LineCut, LinePresentation, Reply, Screen};
 use crate::conversation::file::FileLine;
 use crate::conversation::line_rules::continue_waits_for_click;
 use crate::conversation::participants::enters_dialogue;
@@ -31,6 +31,7 @@ impl Screen {
         self.replies.clear();
         *self = Self {
             forced,
+            presentation: self.presentation,
             cancel_fade,
             entry_acts,
             replies: std::mem::take(&mut self.replies),
@@ -96,7 +97,7 @@ pub(in crate::conversation) fn begin_conversation(
 /// staged line (not a slideshow's) with no cut: the speaker and the camera partner made participants, the marked
 /// participants removed and every one released (0x0068E3F1 to 0x0068E43F), and, for a speaker that is a creature, event
 /// 86 delivered at once to the module (0x0068E7E7). A line's cut writes its run time to the timer once the host has
-/// made it ([`DialogueMode::cut_line_shown`]); until then the timer stands at 0. The voice, the gesture and the camera
+/// made it ([`DialogueMode::resolve_line_cut`]); until then the timer stands at 0. The voice, the gesture and the camera
 /// are the host's ([`DialogueMode::take_line_to_voice`]).
 pub(in crate::conversation) fn show_line(
     screen: &mut Screen,
@@ -109,7 +110,13 @@ pub(in crate::conversation) fn show_line(
     let has_cut = conversation.file().line(line).is_some_and(|l| l.cutscene && !l.skip);
     let name = speaker_name_strref(talk.world, speaker);
     talk.world.plots_mut().journal.add_conversation_line(name, text);
+    screen.presentation.0 = screen.presentation.0.wrapping_add(1);
     screen.shown = Some(line);
+    screen.cut = if has_cut && !screen.forced {
+        LineCut::Pending
+    } else {
+        LineCut::Ordinary
+    };
     screen.speaker = speaker;
     screen.unvoiced = true;
     screen.timer_pending = true;
@@ -134,6 +141,10 @@ impl DialogueMode {
     /// The line shown (+0x174).
     pub fn shown_line(&self) -> Option<u32> {
         self.conversation.as_ref().and(self.screen.shown)
+    }
+
+    pub fn presentation(&self) -> Option<LinePresentation> {
+        self.shown_line().map(|_| self.screen.presentation)
     }
 
     /// The speaker of the line shown (+0x16C).
@@ -165,15 +176,15 @@ impl DialogueMode {
         !self.screen.forced
     }
 
-    /// The line shown plays its cut: staged, with a cut, and not a Skip line's.
+    /// A pending or loaded cut owns the line. A failed load leaves it to ordinary dialogue.
     pub fn plays_cut(&self) -> bool {
-        self.stages_line() && self.shown_file_line().is_some_and(|l| l.cutscene && !l.skip)
+        self.shown_line().is_some() && self.screen.cut != LineCut::Ordinary
     }
 
     /// The line shown sets its speaker's and the camera partner's look-ats on each other (0x0068E678, 0x0068E6BC): a
     /// staged line with no cut.
     pub fn sets_look_ats(&self) -> bool {
-        self.stages_line() && self.shown_file_line().is_some_and(|l| !l.cutscene)
+        self.stages_line() && self.shown_line().is_some() && !self.plays_cut()
     }
 
     fn shown_file_line(&self) -> Option<&FileLine> {
@@ -245,16 +256,16 @@ impl DialogueMode {
     }
 
     /// A line cut's voice started for the line shown: it ends then.
-    pub fn cut_voice_until(&mut self, line: u32, until: f32) {
-        if self.shown_line() == Some(line) {
+    pub fn cut_voice_until(&mut self, line: LinePresentation, until: f32) {
+        if self.presentation() == Some(line) {
             self.screen.voice_until = Some(until);
         }
     }
 
     /// A line cut with no voice of its own, its speak-line actions being all the voice it has: the line is not voiced
     /// after all.
-    pub fn cut_is_silent(&mut self, line: u32, now: f32) {
-        if self.shown_line() == Some(line) && self.screen.has_voice {
+    pub fn cut_is_silent(&mut self, line: LinePresentation, now: f32) {
+        if self.presentation() == Some(line) && self.screen.has_voice {
             self.screen.has_voice = false;
             self.screen.voice_until = Some(now);
         }
@@ -265,11 +276,21 @@ impl DialogueMode {
         self.screen.voice_until.is_some_and(|t| now < t)
     }
 
-    /// The line `line`'s cut was made: `ShowLine`'s cut branch writes its length to the timer, less the lead
-    /// (0x0068E5BE-0x0068E5FF, then the tail).
-    pub fn cut_line_shown(&mut self, line: u32, length: f32) {
-        if self.shown_line() == Some(line) && std::mem::take(&mut self.screen.timer_pending) {
-            self.screen.timer.show(Some(length));
+    /// Resolve the pending load once. A loaded cut supplies its length (0x0068E5BE) and
+    /// can have voice only through its speak-line actions.
+    /// On failure the ordinary voice pass still owns the pending timer.
+    pub fn resolve_line_cut(&mut self, cut: Option<(f32, bool)>) {
+        if self.screen.cut != LineCut::Pending {
+            return;
+        }
+        if let Some((length, has_voice_action)) = cut {
+            self.screen.cut = LineCut::Playing;
+            self.screen.has_voice = has_voice_action;
+            if std::mem::take(&mut self.screen.timer_pending) {
+                self.screen.timer.show(Some(length));
+            }
+        } else {
+            self.screen.cut = LineCut::Ordinary;
         }
     }
 

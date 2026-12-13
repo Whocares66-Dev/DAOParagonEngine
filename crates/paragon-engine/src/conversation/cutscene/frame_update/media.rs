@@ -94,13 +94,13 @@ pub(super) fn play_media(
             // A line cut's voice: in the conversation's slot, started in the call of its action's first run
             // (0x007CF9E9, or by the speaker's face), and ending the line's voice then (LineFinished once the voice
             // has played out).
-            if let Some(key) = playing.line.as_ref() {
+            if let Some(line) = playing.line {
                 if playing.no_voice {
                     continue;
                 }
                 let now = f.time.elapsed_secs();
                 let Some(clip) = f.voices.voice(&bank, text, female) else {
-                    dialogue.cut_is_silent(&key.0, key.1, now);
+                    dialogue.mode.cut_is_silent(line, now);
                     continue;
                 };
                 debug!(
@@ -112,7 +112,7 @@ pub(super) fn play_media(
                 );
                 // Pending until it sounds: the speaker's face starts it (creature/face.rs), a speaker with none at
                 // once.
-                dialogue.cut_voice_until(&key.0, key.1, f32::INFINITY);
+                dialogue.mode.cut_voice_until(line, f32::INFINITY);
                 f.speak.write(crate::audio::Speak {
                     slot: crate::audio::VoiceSlot::Conversation,
                     clip,

@@ -267,7 +267,8 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
         return None;
     };
     let l = file.line(line)?;
-    let speaks = mode.stages_line() && !l.cutscene && s.table.entity(speaker).is_some_and(|e| s.objects.contains(e));
+    let by_cut = mode.plays_cut();
+    let speaks = mode.stages_line() && !by_cut && s.table.entity(speaker).is_some_and(|e| s.objects.contains(e));
     if speaks {
         if let Some(row) = l.animation {
             out.gesture = Some(PlayRow {
@@ -279,8 +280,8 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
             *s.revert = Some(speaker);
         }
     }
-    let by_cut = mode.plays_cut();
-    let voice = (by_cut || speaks)
+    // A matching dialogue clip alone cannot voice a cut without a speak-line action.
+    let voice = (speaks || (by_cut && mode.has_voice()))
         .then(|| {
             if l.no_vo_in_game {
                 return None;

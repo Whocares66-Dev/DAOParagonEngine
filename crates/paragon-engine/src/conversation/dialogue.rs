@@ -118,6 +118,7 @@ impl Plugin for DialoguePlugin {
                 (
                     choose,
                     voice_began,
+                    crate::conversation::cutscene::line_following::follow_dialogue_after_choice,
                     voice_line,
                     shown_text.pipe(show).run_if(not(resource_exists::<RealConversation>)),
                     bark_on,

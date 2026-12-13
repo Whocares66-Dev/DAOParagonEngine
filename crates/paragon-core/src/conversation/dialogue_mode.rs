@@ -43,6 +43,18 @@ use crate::game_modes::staging::{CancelFade, EntryStep, LineTimer, Lockout};
 use crate::gui::ConversationRequest;
 use crate::world::World;
 
+/// Identifies one ShowLine call, including consecutive visits to the same file and line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LinePresentation(u64);
+
+#[derive(Debug, Default, PartialEq, Eq)]
+enum LineCut {
+    #[default]
+    Ordinary,
+    Pending,
+    Playing,
+}
+
 /// The dialogue mode's line on screen: `GameModeDialog`'s fields but its conversation.
 #[derive(Debug, Default)]
 pub struct Screen {
@@ -50,6 +62,8 @@ pub struct Screen {
     forced: bool,
     /// The line shown (+0x174) and its speaker (+0x16C).
     shown: Option<u32>,
+    presentation: LinePresentation,
+    cut: LineCut,
     /// The NPC line last played (+0x2C0), shown or passed over: `PlayLine`'s tail writes it for every line of a
     /// dialogue (0x007F2197), and the offers of a Skip (0x0068DCE4), a finished cut (0x0068DE90) and the timer
     /// (0x0068E209) are of its replies. After a shown line's continue walks through lines passed over, it is the last

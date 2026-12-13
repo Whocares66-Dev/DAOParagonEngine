@@ -18,7 +18,7 @@ pub(super) const IDENTITY_TURN: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
 /// Fixture: a conversation's line for a line's cut, of no conversation the tests read.
 pub(super) fn a_line() -> LineKey {
-    ("c".into(), 1)
+    LineKey::default()
 }
 
 /// Fixture: a script's cut played on no stage (the world's frame).

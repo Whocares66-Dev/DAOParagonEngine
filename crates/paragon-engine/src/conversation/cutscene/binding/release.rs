@@ -25,6 +25,8 @@ pub(in super::super) fn release(
     mut participants: Option<&mut Participants>,
     release_from_scene: Option<&mut dyn FnMut(&mut paragon_core::world::World, u32, Option<i32>)>,
 ) {
+    // Restore every link before any temporary parent can recursively despawn a mapped drawing.
+    playing.unlink(&mut Commands::new(queue, world.ecs()), |_| false);
     // Each sound action's destructor (0x007D91A0): stopped where the player's +0x1B4 byte is set (0x007D9209), else
     // pinned to play out.
     let stop = playing.shows_continue();

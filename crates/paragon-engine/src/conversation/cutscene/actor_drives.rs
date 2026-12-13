@@ -1,6 +1,6 @@
 //! What a playing cutscene drives on its actors each frame: gore, cloth, links to other actors, weapons.
 
-use crate::conversation::cutscene::{Cutscenes, SET_GORE};
+use crate::conversation::cutscene::{Cutscenes, Playing, SET_GORE};
 use crate::scripting::ObjectDrawings;
 use crate::vector::ToGlam;
 use bevy::ecs::system::SystemParam;
@@ -146,7 +146,7 @@ const WEAPON_PARTS: i32 = 91;
 /// (0x007D3EAA..0x007D3F90, its test at 0x007D3EEF), never runs: the player enters state 5 only behind +0x99 bit 4
 /// (0x007E3FA3), which none of its writers sets.
 pub(super) fn drive_links(
-    cutscenes: Res<Cutscenes>,
+    mut cutscenes: ResMut<Cutscenes>,
     install: Res<crate::world::level::Install>,
     mut commands: Commands,
     children: Query<&Children>,
@@ -154,60 +154,51 @@ pub(super) fn drive_links(
     hooks: Query<&crate::creature::model_parts::CrustHook>,
     parents: Query<&ChildOf>,
     mut transforms: Query<&mut Transform>,
-    mut active: Local<std::collections::HashMap<Entity, (Option<Entity>, Entity)>>,
     mut wanted: Local<Vec<(Entity, Entity, Option<(paragon_core::math::Vec3, CoreQuat)>)>>,
     mut teleports: MessageWriter<crate::render::vfx::PlaceTeleport>,
 ) {
+    let Some(playing) = cutscenes.bypass_change_detection().playing.as_mut() else {
+        return;
+    };
     wanted.clear();
-    if let Some(playing) = cutscenes.playing.as_ref() {
-        for acted in &playing.actors {
-            let (Some(entity), Some(link)) = (acted.entity, acted.link) else {
-                continue;
-            };
-            let Some(target) = playing
-                .cut
-                .actors
-                .iter()
-                .position(|a| i32::try_from(a.id).unwrap_or(-1) == link.target)
-                .and_then(|i| playing.actors.get(i))
-                .and_then(|t| t.entity)
-                .filter(|t| *t != entity)
-            else {
-                continue;
-            };
-            let node = link_node(
-                &link,
-                target,
-                children.iter_descendants(target),
-                |e| hooks.get(e).ok().map(|h| i32::from(h.0)),
-                |e, name| names.get(e).is_ok_and(|n| n.as_str().eq_ignore_ascii_case(name)),
-                |row| {
-                    let Ok(Cell::Text(mut name)) = install.0.worksheet_cell(WEAPON_PARTS, row, "AttachNode") else {
-                        return String::new();
-                    };
-                    name.truncate(name.trim_end().len());
-                    name.drain(..name.len() - name.trim_start().len());
-                    name
-                },
-            );
-            if let Some(node) = node {
-                wanted.push((entity, node, link.offset));
-            }
+    for acted in &playing.actors {
+        let (Some(entity), Some(link)) = (acted.entity, acted.link) else {
+            continue;
+        };
+        let Some(target) = playing
+            .cut
+            .actors
+            .iter()
+            .position(|a| i32::try_from(a.id).unwrap_or(-1) == link.target)
+            .and_then(|i| playing.actors.get(i))
+            .and_then(|t| t.entity)
+            .filter(|t| *t != entity)
+        else {
+            continue;
+        };
+        let node = link_node(
+            &link,
+            target,
+            children.iter_descendants(target),
+            |e| hooks.get(e).ok().map(|h| i32::from(h.0)),
+            |e, name| names.get(e).is_ok_and(|n| n.as_str().eq_ignore_ascii_case(name)),
+            |row| {
+                let Ok(Cell::Text(mut name)) = install.0.worksheet_cell(WEAPON_PARTS, row, "AttachNode") else {
+                    return String::new();
+                };
+                name.truncate(name.trim_end().len());
+                name.drain(..name.len() - name.trim_start().len());
+                name
+            },
+        );
+        if let Some(node) = node {
+            wanted.push((entity, node, link.offset));
         }
     }
-    active.retain(|&entity, &mut (prev, _)| {
-        if wanted.iter().any(|w| w.0 == entity) {
-            return true;
-        }
-        match prev {
-            Some(parent) => commands.entity(entity).try_insert(ChildOf(parent)),
-            None => commands.entity(entity).try_remove::<ChildOf>(),
-        };
-        false
-    });
+    playing.unlink(&mut commands, |entity| wanted.iter().any(|w| w.0 == entity));
     for &(entity, node, offset) in &*wanted {
         let parent = parents.get(entity).ok().map(ChildOf::parent);
-        let (attachment, place) = attach_to_object_node(&mut active, entity, node, parent, offset);
+        let (attachment, place) = attach_to_object_node(&mut playing.links, entity, node, parent, offset);
         if attachment != Attachment::Kept {
             commands.entity(entity).try_insert(ChildOf(node));
         }
@@ -224,6 +215,18 @@ pub(super) fn drive_links(
                 at.translation = translation;
                 at.rotation = rotation;
             }
+        }
+    }
+}
+
+impl Playing {
+    /// Restore the hierarchy when a track ends or the whole cut is released.
+    pub(super) fn unlink(&mut self, commands: &mut Commands, linked: impl Fn(Entity) -> bool) {
+        for (entity, parent) in rules::player::action_link_to_actor_unlink(&mut self.links, linked) {
+            match parent {
+                Some(parent) => commands.entity(entity).try_insert(ChildOf(parent)),
+                None => commands.entity(entity).try_remove::<ChildOf>(),
+            };
         }
     }
 }

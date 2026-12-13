@@ -105,11 +105,14 @@ fn update_with(world: &mut World, playing: &mut Playing, later: &mut CommandQueu
     if sought {
         // A jump ran every actor's `StopActions` and cleared the speaking count (+0xE8, 0x007E4337, 0x007E4377).
         // It cuts short the voice and face (0x007CE660), sound (0x007CD2D0) and movie (0x007CE880).
-        world.write_message(crate::audio::Hush(if playing.line.is_some() {
+        let slot = if let Some(line) = playing.line {
+            let now = world.resource::<Time>().elapsed_secs();
+            world.resource_mut::<Dialogue>().mode.cut_voice_until(line, now);
             crate::audio::VoiceSlot::Conversation
         } else {
             crate::audio::VoiceSlot::Cutscene
-        }));
+        };
+        world.write_message(crate::audio::Hush(slot));
         world.write_message(CutsceneSound::StopAll);
         info!("cutscene {} skipped to {:.2} s", playing.name, playing.player.time());
     }

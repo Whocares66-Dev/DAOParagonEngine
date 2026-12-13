@@ -1,7 +1,7 @@
 use super::{CutsceneSound, Cutscenes, FollowedLine};
 use crate::conversation::cutscene::actor_drives::{drive_cloth_physics, drive_gore, drive_links, drive_weapons};
 use crate::conversation::cutscene::frame_update::{settle, skip, update};
-use crate::conversation::cutscene::line_following::{follow_dialogue, follow_dialogue_after_choice, hold_replies};
+use crate::conversation::cutscene::line_following::{follow_dialogue, hold_replies};
 use crate::conversation::cutscene::loading::{load, prepare};
 use crate::conversation::cutscene::picture::{
     drive_camera, drive_frame_effects, drive_render_state, set_fog_override, setup_subtitle, show_subtitle,
@@ -57,7 +57,8 @@ impl Plugin for CutscenePlugin {
                     // What a bind does to the bodies, in the frame the creature is bound (`BindLookAt` 0x007F2460).
                     crate::scripting::performer::combat_moves::bound_to_cut,
                     prepare.run_if(cutscene_active),
-                    skip.run_if(cutscene_active),
+                    // Drain this frame’s keys even while idle, before a choice can bind the next cut.
+                    skip,
                     update.run_if(cutscene_active),
                     drive_links.run_if(cutscene_active),
                     drive_weapons.run_if(cutscene_or_dialogue),
@@ -74,7 +75,6 @@ impl Plugin for CutscenePlugin {
             .add_systems(
                 Update,
                 (
-                    follow_dialogue_after_choice,
                     drive_render_state.run_if(cutscene_active),
                     set_fog_override.run_if(cutscene_active),
                 )

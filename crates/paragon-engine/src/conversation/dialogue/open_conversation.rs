@@ -137,37 +137,11 @@ impl Dialogue {
         result
     }
 
-    /// The line `file` `line`'s cut was made, `length` its timer's: the cut is made the pass after the line is shown
-    /// (cutscene.rs `follow_dialogue`), where the exe makes it inside `ShowLine`.
-    pub fn cut_line_shown(&mut self, file: &str, line: u32, length: f32) {
-        if self.is_file(file) {
-            self.mode.cut_line_shown(line, length);
-        }
-    }
-
-    fn is_file(&self, file: &str) -> bool {
-        self.mode.file().is_some_and(|f| f.name == file)
-    }
-
     /// The line's cut has finished (`CutscenePlayer::IsFinished` 0x007CD290), as `GameModeDialog::Update` sees it: the
     /// replies offered over the app's rules' world, as a Skip's are ([`Dialogue::cut_skipped`]).
     pub fn cut_finished(&mut self, world: &mut World, shows_continue: bool) {
         let mode = &mut self.mode;
         talk(world, |talk| mode.cut_finished(talk, shows_continue));
-    }
-
-    /// A line cut's voice started, for the line `file` `line`: it ends then.
-    pub fn cut_voice_until(&mut self, file: &str, line: u32, until: f32) {
-        if self.is_file(file) {
-            self.mode.cut_voice_until(line, until);
-        }
-    }
-
-    /// A line cut with no voice of its own, for the line `file` `line`.
-    pub fn cut_is_silent(&mut self, file: &str, line: u32, now: f32) {
-        if self.is_file(file) {
-            self.mode.cut_is_silent(line, now);
-        }
     }
 
     /// The conversation's camera offset (+0x80): what the last line's cut left, which the next one begins with.
@@ -329,4 +303,11 @@ pub fn let_go_requests(world: &mut World) {
         .resource_mut::<OpenAt>()
         .map_unchanged(|open| &mut open.0)
         .set_if_neq(None);
+}
+
+#[cfg(test)]
+impl Dialogue {
+    pub(in crate::conversation) fn set_source_for_test(&mut self, source: Conversation) {
+        self.source = Some((self.mode.file().unwrap().name.clone(), source));
+    }
 }

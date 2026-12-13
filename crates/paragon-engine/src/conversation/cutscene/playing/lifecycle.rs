@@ -123,6 +123,7 @@ impl Playing {
             line,
             continued: false,
             actors,
+            links: Default::default(),
             froze: Vec::new(),
             henchman: None,
             henchmen: Default::default(),

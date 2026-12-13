@@ -232,7 +232,6 @@ pub(super) fn drive_render_state(
 /// (`list_dialogue_dof`, `ShowLine` 0x0068E250).
 pub(super) fn drive_frame_effects(
     cutscenes: Res<Cutscenes>,
-    followed: Option<Res<crate::conversation::cutscene::FollowedLine>>,
     dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
     install: Res<crate::world::level::Install>,
     mut effects: ResMut<paragon_core::rendering::frame_effects::FrameEffects>,
@@ -240,8 +239,7 @@ pub(super) fn drive_frame_effects(
     let playing = cutscenes.playing.as_ref();
     let mut files = crate::render::frame::InstallFiles(&install.0);
     effects.update_cut_actions(playing.map_or(&[], |p| p.frame_effects.as_slice()), &mut files);
-    let cut_pending = crate::conversation::cutscene::FollowedLine::cut_pending(followed.as_deref(), &dialogue);
-    effects.list_dialogue_dof(playing.is_none() && dialogue.is_playing() && !cut_pending);
+    effects.list_dialogue_dof(playing.is_none() && dialogue.is_playing() && !dialogue.mode.plays_cut());
 }
 
 #[cfg(test)]

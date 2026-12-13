@@ -24,7 +24,7 @@ fn a_line_cut_leaves_a_creature_a_script_moved() {
         };
         bound.iter().map(placed).collect::<Vec<_>>()
     };
-    let line = release_with(Some(("arl110cr_teagan".into(), 173)));
+    let line = release_with(Some(a_line()));
     assert_eq!(line[0], (JUMPED, JUMPED.core()));
     assert_eq!(line[1], (FINAL_AT, FINAL_AT.core()));
     let script = release_with(None);
@@ -77,7 +77,7 @@ fn a_line_cut_goes_with_its_conversation_in_the_same_call() {
         (held, placed, ecs.get::<Transform>(entity).unwrap().translation)
     };
     assert_eq!(
-        run(Some(("arl100cr_alistair_origin".into(), 52))),
+        run(Some(a_line())),
         (false, FINAL_AT.core(), FINAL_AT),
         "let go at once, the creature at its stage end place"
     );

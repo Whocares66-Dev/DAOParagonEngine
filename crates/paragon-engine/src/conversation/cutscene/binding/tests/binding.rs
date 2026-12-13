@@ -251,7 +251,7 @@ fn consecutive_line_cuts_preserve_pre_cut_lod_across_rebinds() {
                 }],
             ),
             (Vec3::ZERO, Quat::IDENTITY),
-            Some(("conv".to_owned(), line)),
+            Some(a_line()),
         )
     };
 
@@ -425,7 +425,7 @@ fn rebinding_a_released_actor_in_the_same_frame_clears_released() {
             format!("line {line}"),
             cut_of(1.0, actors),
             (Vec3::ZERO, Quat::IDENTITY),
-            Some(("conv".to_owned(), line)),
+            Some(a_line()),
         )
     };
 
