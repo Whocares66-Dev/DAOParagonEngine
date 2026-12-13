@@ -118,27 +118,20 @@ pub(super) fn start_death(
         // The death's time: AnimationStepLength of the row (0x006957A0, the sub-action's timer at
         // 0x007AB1D4), its chain of lengths to the first loop, or a clip with the event 0x1F or 0x20 (a
         // sync death's) its length with the killer's row's added.
-        let mut at = shown;
-        let lengths: [_; 6] = std::array::from_fn(|_| {
-            let entry = (at, clip_of(&mut performer, at).map(|clip| (clip.1 * 1000.0) as i32));
-            at = row_transition(data, at);
-            entry
-        });
-        let length_ms = |row| {
-            lengths
-                .iter()
-                .rev()
-                .find_map(|&(r, ms)| (r == row).then_some(ms).flatten())
-        };
         let (step_ms, controller_off_ms) = {
-            let row_event_ms = clip_event_times(install, || {
-                let (_, _, tree) = figure?;
-                row_file(install, *tree, &performer, shown).map(|(file, _)| file)
-            });
+            let file = figure.and_then(|(_, _, tree)| row_file(install, *tree, &performer, shown));
+            let row_event_ms = clip_event_times(install, || file.as_ref().map(|(file, _)| file.clone()));
+            // StepRows asks for lengths through Fn, but resolving a new clip populates the graph.
+            // Let the timing rule request exactly the rows it needs, including off-chain merges.
+            let resolve = std::cell::RefCell::new(|r| clip_of(&mut performer, r));
+            let length_ms = |r| {
+                let node = if r == shown { clip } else { resolve.borrow_mut()(r) };
+                paragon_core::animation::animation_time_ms(node.map(|(_, seconds)| seconds))
+            };
             let step_ms = animation_step_length(
                 &StepRows {
-                    length_ms: &|r| length_ms(r).unwrap_or(0),
-                    has_node: &|r| length_ms(r).is_some(),
+                    length_ms: &length_ms,
+                    has_node: &|r| r == shown && clip.is_some(),
                     loops: &|r| body_animation_loops(data, Some(recorded.trees()), r),
                     transition_to: &|r| row_transition(data, r),
                     event_ms: &|r, id| (r == shown).then(|| row_event_ms(id as u32)).flatten(),
@@ -438,4 +431,118 @@ mod tests {
             assert_eq!(world.sync_align(object), Some(&alignment));
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn deathblow_merge_counts_off_chain_row() {
+    use crate::creature::clipset::{ClipSet, PAUSE_ROW};
+    use crate::scripting::{
+        objects::spawn_drawing,
+        rules::{rules, rules_mut},
+    };
+    use crate::world::level::{ClipRest, ClipTree, Install, Walker};
+    use paragon_core::animation::playing::PlayingRows;
+    use paragon_core::frame::{OpenHost, update_creatures, update_out_of_turn};
+    use paragon_core::game::{
+        Game,
+        combat::{
+            combat_data::WeaponSet,
+            deathblow::{DeathblowHost, deathblow_start},
+        },
+    };
+
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let data = InstallData::new(&install, None);
+    let mut world = paragon_core::world::World::default();
+    let area = world.add(ObjectType::Area, "area", "", world.module(), default());
+    let attacker = world.hero();
+    world.put_in_area(attacker, area);
+    world.model_state_mut(attacker).unwrap().appearance = 1;
+    world
+        .creature_mut(attacker)
+        .unwrap()
+        .combat
+        .set_weapon_set(WeaponSet::OneWeapon);
+    let victim = world.add(ObjectType::Creature, "broodmother", "", area, default());
+    let mut rows = PlayingRows::default();
+    rows.trees_mut().apply(0, "c_broodmoma_cbt", None);
+    rows.play(PAUSE_ROW, Some(&data));
+    let mut performer = Performer::new(AnimationNodeIndex::new(0), default());
+    performer.clips.follow(rows.trees(), |_, _| None);
+    let mut app = App::new();
+    world.move_into(app.world_mut());
+    app.insert_resource(Install(install.clone()))
+        .init_resource::<Assets<AnimationClip>>()
+        .init_resource::<Assets<AnimationGraph>>()
+        .init_resource::<crate::audio::creature_sound::ClipNames>()
+        .init_resource::<crate::creature::anim::ClipCache>()
+        .add_systems(Update, super::die);
+    let graph = app
+        .world_mut()
+        .resource_mut::<Assets<AnimationGraph>>()
+        .add(AnimationGraph::new());
+    spawn_drawing(
+        app.world_mut(),
+        victim,
+        (
+            performer,
+            rows,
+            AnimationPlayer::default(),
+            ClipSet::new(),
+            Walker::default(),
+            Transform::IDENTITY,
+            AnimationGraphHandle(graph),
+            ClipRest(default(), Vec3::ONE, default()),
+            ClipTree {
+                appearance: 0,
+                gender: 3,
+            },
+        ),
+    );
+    let tick = |app: &mut App, now| {
+        let mut game = Game::bare(rules_mut(app.world_mut()));
+        game.tables = &data;
+        game.world.clock_mut().now = now;
+        update_out_of_turn(game.world, victim);
+        update_creatures(&mut game, 16.0, false, &OpenHost, &mut |_, _| {});
+        game.world.mod_core_events_mut().take_creature_died().len()
+    };
+    let mut game = Game::bare(rules_mut(app.world_mut()));
+    game.tables = &data;
+    assert_eq!(game.world.playing(victim), Some(PAUSE_ROW));
+    let started = deathblow_start(
+        &mut game,
+        attacker,
+        victim,
+        19,
+        DeathblowHost {
+            gore: true,
+            standin: None,
+            attacker_look: None,
+            target_look: None,
+            target_playing: Some(PAUSE_ROW),
+            rand: &mut || 0,
+        },
+    );
+    assert_eq!(
+        death::death_shown(game.world, victim),
+        Some((351, false)),
+        "{started:?}"
+    );
+    assert_eq!(death::killer_rows(game.world, victim).unwrap().1, 364);
+    let now = game.world.clock().now;
+    assert_eq!(tick(&mut app, now), 0);
+    app.update();
+    let w = rules(app.world());
+    assert_eq!(w.playing(victim), Some(351));
+    let due = w.deaths().dying[0].due.unwrap();
+    let events = [2.30, 6.14, 6.30].map(|elapsed| tick(&mut app, now + elapsed));
+    assert!(
+        (due - now - 6.133).abs() < 0.001,
+        "deadline {due}, start {now}, events {events:?}"
+    );
+    assert_eq!(events, [0, 1, 0]);
 }
