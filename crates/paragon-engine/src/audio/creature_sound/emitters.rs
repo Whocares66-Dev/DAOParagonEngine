@@ -9,6 +9,8 @@ use paragon_core::game::combat::CreatureData;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object::{Object, ObjectType};
+#[cfg(feature = "gui")]
+use paragon_core::world::state::object_table::Objects;
 
 use crate::audio::mixer::{Mixer, VoiceId};
 use crate::coords::to_game;
@@ -247,8 +249,10 @@ pub(super) fn compute_emitter_places(
 /// ([`crate::transforms::world_transform`]: this runs in `Update`, before the frame's propagation); the main hand's
 /// model is read as the graphics last placed it (`GetPlace` 0x0054F6F0). The preset asked is of the place core's turn
 /// gave (the body's emitter as the turn found it). The asks are read every frame.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn update_sound_emitters(
     objects: Query<(&Object, Option<&ModelState>, Option<&CreatureData>, Has<Place>)>,
+    #[cfg(feature = "gui")] table: Option<Res<Objects>>,
     install: Option<Res<Install>>,
     mut asked: MessageReader<EmitterReverb>,
     drawings: crate::scripting::objects::ObjectDrawings,
@@ -256,11 +260,17 @@ pub(super) fn update_sound_emitters(
     mut mixer: ResMut<Mixer>,
     mut voices: ResMut<Voices>,
     creatures: Query<Option<&Draws>, (Drawing, With<GlobalTransform>)>,
+    #[cfg(feature = "gui")] picker_clones: Query<&crate::ui::picker_stage::PickerClone, With<GlobalTransform>>,
     transforms: bevy::transform::helper::TransformHelper,
     weapons: crate::creature::figure::Figured<'_, '_, &'static crate::world::level::creature_spawn::Weapons>,
     models: Query<&GlobalTransform>,
 ) {
     let _phase = paragon_assets::profile::phase("sys creature_sound::update_sound_emitters");
+    #[cfg(feature = "gui")]
+    voices
+        .0
+        .retain(|e, _| creatures.contains(*e) || picker_clones.contains(*e));
+    #[cfg(not(feature = "gui"))]
     voices.0.retain(|e, _| creatures.contains(*e));
     if let Some(install) = install {
         let data = InstallData::new(&install.0, None);
@@ -270,10 +280,24 @@ pub(super) fn update_sound_emitters(
                 state.places = None;
                 continue;
             }
-            let Ok(Some(draws)) = creatures.get(entity) else {
+            #[cfg(feature = "gui")]
+            let (object_entity, is_picker_clone) = if let Ok(Some(draws)) = creatures.get(entity) {
+                (draws.0, false)
+            } else if let Ok(clone) = picker_clones.get(entity)
+                && let Some(entity) = table.as_deref().and_then(|t| t.entity(clone.0))
+            {
+                (entity, true)
+            } else {
                 continue;
             };
-            let Ok((object, model, creature, placed)) = objects.get(draws.0) else {
+            #[cfg(not(feature = "gui"))]
+            let (object_entity, is_picker_clone) = {
+                let Ok(Some(draws)) = creatures.get(entity) else {
+                    continue;
+                };
+                (draws.0, false)
+            };
+            let Ok((object, model, creature, placed)) = objects.get(object_entity) else {
                 continue;
             };
             if object.kind != ObjectType::Creature {
@@ -282,8 +306,16 @@ pub(super) fn update_sound_emitters(
             let Some(g) = crate::transforms::world_transform(&transforms, entity) else {
                 continue;
             };
-            let (body, weapon) =
-                compute_emitter_places(entity, game_at(&g), model, creature, placed, &data, &weapons, &models);
+            let (body, weapon) = compute_emitter_places(
+                entity,
+                game_at(&g),
+                model,
+                creature,
+                placed || is_picker_clone,
+                &data,
+                &weapons,
+                &models,
+            );
             state.places = Some((body, weapon));
             for v in state.held_by_body() {
                 mixer.set_at(v, body);

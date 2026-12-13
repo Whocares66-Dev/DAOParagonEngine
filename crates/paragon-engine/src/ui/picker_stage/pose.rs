@@ -87,6 +87,10 @@ pub(super) struct PickerPose {
     /// By clip node: the seconds of its animation event 8 whose string is not 0 (`CCCreature::OnAnimationEvent`
     /// 0x006C0BF0 files the string's integer at the creature's +0xCF4).
     crust_events: std::collections::HashMap<bevy::animation::graph::AnimationNodeIndex, Vec<f32>>,
+    /// By clip node: its sound events (`Event 20` PLAY_SOUND, `Event 14` footsteps/scuffs, `Event 17` foley, etc.),
+    /// swept manually because `PickerPose` drives `AnimationPlayer` via `set_seek_time` with speed 0.
+    sound_events:
+        std::collections::HashMap<bevy::animation::graph::AnimationNodeIndex, crate::audio::creature_sound::ClipSounds>,
     /// +0xCF4 is set: an event 8 has played since the entry's update last took it (0x007658D4).
     crust_flag: bool,
     /// The entry's effect (+0x30): the entity of the placed effect, none for -1.
@@ -140,7 +144,13 @@ impl PickerPose {
         }
     }
 
-    fn tick(&mut self, dt: f32, player: &mut AnimationPlayer) {
+    fn tick(
+        &mut self,
+        dt: f32,
+        entity: Entity,
+        player: &mut AnimationPlayer,
+        out_sounds: &mut Vec<crate::audio::creature_sound::ClipSound>,
+    ) {
         for l in &mut self.layers {
             let before = l.t;
             let step = l.rate * dt;
@@ -158,6 +168,12 @@ impl PickerPose {
                 && at.iter().any(|&e| event_passed(before, l.t, l.len, l.repeat, e))
             {
                 self.crust_flag = true;
+            }
+            if crate::creature::anim::sampling::marks_raised(l.weight)
+                && l.t != before
+                && let Some(sounds) = self.sound_events.get(&l.node)
+            {
+                out_sounds.extend(sounds.crossed(before, l.t).map(|e| sounds.sound(entity, e, l.weight)));
             }
         }
         self.layers.retain(|l| {
@@ -293,6 +309,7 @@ pub(super) fn animate(
         let mut handles = Vec::new();
         let mut rows = Vec::new();
         let mut events8: Vec<Vec<f32>> = Vec::new();
+        let mut clip_sound_lists: Vec<crate::audio::creature_sound::ClipSounds> = Vec::new();
         let mut add = |animation: i32, file: Option<String>| {
             let Some(file) = file else { return };
             let Ok(clip) = paragon_data::animation_clips::read_clip(&install.0, &file) else {
@@ -302,7 +319,7 @@ pub(super) fn animate(
                 .0
                 .table_number("anim_base.gda", animation, "Type")
                 .is_ok_and(|t| t as i32 & 1 != 0);
-            // Its crust events are timed from the file itself (`crust_event_times`), not raised by Bevy's player.
+            // Its crust and sound events are timed from the file itself, not raised by Bevy's player.
             handles.push(crate::creature::anim::figure_clip(
                 &mut clips,
                 &install.0,
@@ -314,6 +331,7 @@ pub(super) fn animate(
             ));
             rows.push((animation, clip.length, repeat));
             events8.push(crust_event_times(&install.0, &file));
+            clip_sound_lists.push(crate::audio::creature_sound::ClipSounds::read(&install.0, &file));
         };
         add(1, install.0.anim_clip(look.appearance, look.gender, 1));
         if !row.blend_tree.is_empty() {
@@ -332,6 +350,7 @@ pub(super) fn animate(
             .zip(events8)
             .filter(|(_, e)| !e.is_empty())
             .collect();
+        let sound_events = nodes.iter().copied().zip(clip_sound_lists).collect();
         // `SetOpeningPoses` (0x00766AB0, core's `set_opening_poses`).
         let data = crate::scripting::install_data::InstallData::new(&install.0, None);
         let opening = paragon_core::game::party::picker_stage::set_opening_poses(
@@ -358,6 +377,7 @@ pub(super) fn animate(
             layers: Vec::new(),
             then: None,
             crust_events,
+            sound_events,
             crust_flag: false,
             effect: None,
             crust_picked: None,
@@ -410,14 +430,17 @@ pub(super) fn poses(
     time: Res<Time<Real>>,
     install: Res<Install>,
     mut sounds: MessageWriter<paragon_core::gui::sound::SoundRequest>,
+    mut clip_sounds: MessageWriter<crate::audio::creature_sound::ClipSound>,
     mut figures: Query<(Entity, &mut PickerPose, &mut AnimationPlayer)>,
     mut last_sound: Local<f64>,
+    mut raised_sounds: Local<Vec<crate::audio::creature_sound::ClipSound>>,
 ) {
     let Some(states) = states else {
         return;
     };
     let dt = time.delta_secs();
     let now = time.elapsed_secs_f64();
+    raised_sounds.clear();
     for (figure, mut pose, mut player) in &mut figures {
         let before = pose.state;
         let state = states.get(&figure).copied().unwrap_or(before);
@@ -459,7 +482,10 @@ pub(super) fn poses(
                 pose.then = Some((next, left - dt));
             }
         }
-        pose.tick(dt, &mut player);
+        pose.tick(dt, figure, &mut player, &mut raised_sounds);
+    }
+    if !raised_sounds.is_empty() {
+        clip_sounds.write_batch(raised_sounds.drain(..));
     }
 }
 
@@ -593,5 +619,68 @@ pub(super) fn crust(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::creature_sound::{ClipSound, ClipSounds};
+    use bevy::animation::graph::AnimationNodeIndex;
+
+    #[test]
+    fn picker_pose_tick_emits_clip_sounds_on_cross_without_double_firing_at_end() {
+        let node = AnimationNodeIndex::new(1);
+        let sounds = ClipSounds::new(
+            "c_dog.pp_rst_p".into(),
+            vec![
+                paragon_assets::ClipEvent {
+                    time: 0.0,
+                    id: 20,
+                    text: "vfx_spells/vfx_new/custom/drum_hit_1".into(),
+                    ..Default::default()
+                },
+                paragon_assets::ClipEvent {
+                    time: 0.07,
+                    id: 20,
+                    text: "glo_dog/dog/ss/ss_new_dog_slow_pant".into(),
+                    ..Default::default()
+                },
+            ],
+        );
+        let mut pose = PickerPose {
+            id: 9697,
+            state: 1,
+            row: Row::default(),
+            clips: [(673, (node, 1.0, false))].into_iter().collect(),
+            layers: Vec::new(),
+            then: None,
+            crust_events: Default::default(),
+            sound_events: [(node, sounds)].into_iter().collect(),
+            crust_flag: false,
+            effect: None,
+            crust_picked: None,
+        };
+        pose.play(673, Blend::Fifth);
+        let mut player = AnimationPlayer::default();
+        let mut out: Vec<ClipSound> = Vec::new();
+
+        // First frame (0.0 -> 0.05): weight rises above 0 and t=0.0 event fires.
+        pose.tick(0.05, Entity::PLACEHOLDER, &mut player, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].id, 20);
+        assert_eq!(out[0].text, "vfx_spells/vfx_new/custom/drum_hit_1");
+
+        // Second frame (0.05 -> 0.10): t=0.07 event fires.
+        out.clear();
+        pose.tick(0.05, Entity::PLACEHOLDER, &mut player, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].text, "glo_dog/dog/ss/ss_new_dog_slow_pant");
+
+        // Advance to end and tick again while clamped at clip end: no duplicate fires.
+        out.clear();
+        pose.tick(2.0, Entity::PLACEHOLDER, &mut player, &mut out);
+        pose.tick(0.05, Entity::PLACEHOLDER, &mut player, &mut out);
+        assert!(out.is_empty());
     }
 }

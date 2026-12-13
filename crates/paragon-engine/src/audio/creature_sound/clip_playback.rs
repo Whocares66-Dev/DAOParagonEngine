@@ -87,11 +87,13 @@ pub(super) struct ClipInputs<'w, 's> {
         's,
         (
             &'static GlobalTransform,
-            &'static Draws,
+            Option<&'static Draws>,
             Option<&'static Name>,
             Option<&'static ModelCentre>,
         ),
     >,
+    #[cfg(feature = "gui")]
+    picker_clones: Query<'w, 's, &'static crate::ui::picker_stage::PickerClone>,
     objects: Query<
         'w,
         's,
@@ -195,11 +197,27 @@ pub(super) fn clip_sounds(
         let Ok((g, draws, name, centre)) = inputs.drawings.get(ev.entity) else {
             continue;
         };
+        #[cfg(feature = "gui")]
+        let picker_clone = inputs.picker_clones.get(ev.entity).ok();
+        #[cfg(feature = "gui")]
+        let (object_entity, is_picker_clone) = match (draws, picker_clone) {
+            (Some(draws), _) => (draws.0, false),
+            (None, Some(clone)) => {
+                let Some(entity) = table.entity(clone.0) else { continue };
+                (entity, true)
+            }
+            (None, None) => continue,
+        };
+        #[cfg(not(feature = "gui"))]
+        let (object_entity, is_picker_clone) = match draws {
+            Some(draws) => (draws.0, false),
+            None => continue,
+        };
         debug!(
             "sound: clip event {} {:?} of {:?} {:?} (weight {:.2})",
             ev.id, ev.text, ev.entity, name, ev.weight
         );
-        let Ok((&ObjectId(object), model, creature, level, movement_state, placed)) = inputs.objects.get(draws.0)
+        let Ok((&ObjectId(object), model, creature, level, movement_state, placed)) = inputs.objects.get(object_entity)
         else {
             continue;
         };
@@ -233,12 +251,18 @@ pub(super) fn clip_sounds(
             continue;
         };
         let is_movement = matches!(ev.id, 14 | 17);
+        let model_level = if is_picker_clone {
+            0
+        } else {
+            level.map_or(NO_MODEL_LEVEL, |l| l.0)
+        };
         // The footsteps and the foley, and the vegetation's rustle, are the movement sounds the gate refuses for a far
         // model.
         if is_movement
-            && !inputs.mode.as_ref().is_some_and(|mode| {
-                should_play_movement_sound(&m.size, level.map_or(NO_MODEL_LEVEL, |l| l.0), mode.mode())
-            })
+            && !inputs
+                .mode
+                .as_ref()
+                .is_some_and(|mode| should_play_movement_sound(&m.size, model_level, mode.mode()))
         {
             continue;
         }
@@ -278,7 +302,7 @@ pub(super) fn clip_sounds(
                 ground,
                 Some(model),
                 Some(creature),
-                placed,
+                placed || is_picker_clone,
                 &data,
                 &inputs.weapons,
                 &inputs.models,

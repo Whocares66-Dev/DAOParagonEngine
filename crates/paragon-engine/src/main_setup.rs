@@ -106,17 +106,26 @@ pub fn build_app(mods: &[&dyn paragon_plugin::ParagonMod]) -> Result<App, String
         .insert_resource({
             let _phase = paragon_assets::profile::phase("Voices::from_env");
             audio::Voices::for_campaign(&game, voice, &initial_campaign, &initial_packages)
-        })
-        .add_systems(
-            Startup,
-            (
-                take_the_load,
-                world::level::layout::spawn_level,
-                world::level::area_contents::spawn_area,
-                spawn_camera,
-            )
-                .chain(),
-        );
+        });
+    if (!initial_packages.is_empty() || !initial_campaign.eq_ignore_ascii_case("single player"))
+        && let Some(mut mixer) = app.world_mut().get_resource_mut::<audio::mixer::Mixer>()
+    {
+        mixer.bank = Arc::new(audio::soundbank::SoundBank::for_campaign(
+            &game,
+            &initial_campaign,
+            &initial_packages,
+        ));
+    }
+    app.add_systems(
+        Startup,
+        (
+            take_the_load,
+            world::level::layout::spawn_level,
+            world::level::area_contents::spawn_area,
+            spawn_camera,
+        )
+            .chain(),
+    );
     insert_start(&mut app, loaded, start.start_menu);
     #[cfg(feature = "gui")]
     if let Some(movies) = start.gui_movies() {

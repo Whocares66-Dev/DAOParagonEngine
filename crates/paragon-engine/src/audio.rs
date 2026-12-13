@@ -193,16 +193,18 @@ pub(crate) fn voice_folders_for_campaign(game: &Path, campaign: &str, packages: 
         format!("module/audio/vo/{voice}/vo"),
         format!("core/audio/vo/{voice}/vo"),
     ];
-    let mut addins: Vec<PathBuf> = std::fs::read_dir(game.join("Addins"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .flat_map(|e| in_addin.iter().map(move |f| e.path().join(f)))
-        .filter(|f| f.is_dir())
-        .collect();
-    addins.sort();
-    for path in addins {
-        push_unique(path);
+    for root in ["Addins", "Offers"] {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(game.join(root))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .flat_map(|e| in_addin.iter().map(move |f| e.path().join(f)))
+            .filter(|f| f.is_dir())
+            .collect();
+        entries.sort();
+        for path in entries {
+            push_unique(path);
+        }
     }
     folders
 }
@@ -227,15 +229,22 @@ impl InstallVoices {
     }
 
     fn bank(&self, folder: &Path, name: &str) -> Option<Arc<Bank>> {
-        let key = format!("{}|{}", folder.display(), name.to_ascii_lowercase());
+        let lower = name.to_ascii_lowercase();
+        let key = format!("{}|{lower}", folder.display());
         let mut banks = self.banks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         banks
             .entry(key)
             .or_insert_with(|| {
-                let path = folder.join(format!("{name}.fsb"));
-                if !path.exists() {
-                    return None;
-                }
+                let lower_path = folder.join(format!("{lower}.fsb"));
+                let path = if lower_path.exists() {
+                    lower_path
+                } else {
+                    let exact = folder.join(format!("{name}.fsb"));
+                    if !exact.exists() {
+                        return None;
+                    }
+                    exact
+                };
                 Bank::open(&path)
                     .map_err(|e| warn!("{}: {e}", path.display()))
                     .ok()

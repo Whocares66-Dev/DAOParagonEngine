@@ -327,16 +327,18 @@ impl SoundBank {
         for rel in ["modules/single player/audio/sound", "packages/core/audio/sound"] {
             push_unique(game.join(rel));
         }
-        let mut addin_sounds: Vec<PathBuf> = std::fs::read_dir(game.join("Addins"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .flat_map(|e| ["module/audio/sound", "core/audio/sound"].map(|f| e.path().join(f)))
-            .filter(|f| f.is_dir())
-            .collect();
-        addin_sounds.sort();
-        for path in addin_sounds {
-            push_unique(path);
+        for root in ["Addins", "Offers"] {
+            let mut entries: Vec<PathBuf> = std::fs::read_dir(game.join(root))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .flat_map(|e| ["module/audio/sound", "core/audio/sound"].map(|f| e.path().join(f)))
+                .filter(|f| f.is_dir())
+                .collect();
+            entries.sort();
+            for path in entries {
+                push_unique(path);
+            }
         }
         // The voice projects (a line's own event, or its project's templates), where the lines' banks are.
         for path in crate::audio::voice_folders_for_campaign(game, campaign, packages) {
@@ -671,6 +673,56 @@ mod tests {
             assert!(
                 !parts(&ev, &[("(distance)", 3.0)]).is_empty(),
                 "{path} must resolve audible parts at 3 m listener distance"
+            );
+        }
+    }
+
+    #[test]
+    fn offers_audio_banks_and_vo_projects_resolve() {
+        let Some(game) = game() else { return };
+        let bank = SoundBank::new(&game);
+        let voices = crate::audio::InstallVoices::new(&game);
+        // Bann Loren's Lands (Offers/dao_prc_ocp_1) ambience & voice bank,
+        // Sulcher's Pass (Offers/dao_prc_ocp_2) Felix voice bank,
+        // Warden's Keep offer (Offers/dao_prc_onrx_1) Levi Dryden voice bank.
+        if game
+            .join("Offers/dao_prc_ocp_1/module/audio/sound/offer_prc_kcc.fev")
+            .is_file()
+        {
+            assert!(
+                bank.event("offer_prc_kcc/area_load_sound/amb_ext_strgcry_sgl")
+                    .is_some(),
+                "Offer SFX bank offer_prc_kcc must resolve"
+            );
+            assert!(
+                bank.project("kco000_elric").is_some(),
+                "Offer VO project kco000_elric must resolve"
+            );
+        }
+        if game
+            .join("Offers/dao_prc_ocp_2/module/audio/vo/en-us/vo/shale100_felix.fev")
+            .is_file()
+        {
+            assert!(
+                bank.project("shale100_felix").is_some(),
+                "Offer VO project shale100_felix must resolve"
+            );
+            assert!(
+                bank.event("shale100_felix/VO/393009_m").is_some(),
+                "Offer VO event shale100_felix/VO/393009_m must resolve"
+            );
+            assert!(
+                crate::audio::VoiceSource::voice(&voices, "shale100_felix", 393009, false).is_some(),
+                "Offer VO clip shale100_felix/393009_m.wav must resolve through InstallVoices"
+            );
+        }
+        if game
+            .join("Offers/dao_prc_onrx_1/module/audio/vo/en-us/vo/spo000_levi.fev")
+            .is_file()
+        {
+            assert!(
+                bank.project("spo000_levi").is_some(),
+                "Offer VO project spo000_levi must resolve"
             );
         }
     }

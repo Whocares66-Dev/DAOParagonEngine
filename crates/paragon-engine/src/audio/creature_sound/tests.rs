@@ -778,3 +778,34 @@ fn unregister_instance_0x005b7ac0_a_dropped_instance_takes_no_later_name() {
     assert_eq!(mixer.place_and_preset(held).expect("alive").1, "cave");
     assert!(mixer.place_and_preset(ENDED).is_none());
 }
+
+#[cfg(feature = "gui")]
+#[test]
+fn picker_clone_keeps_its_emitter_voices_at_the_stage_position() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let (mut app, drawing) = emitter_app(install, false);
+    let creature = crate::scripting::objects::drawn_id(app.world(), drawing).unwrap();
+    let stage_pos = Vec3::new(3000.0, -2.5, 1.0);
+    let clone = app
+        .world_mut()
+        .spawn((
+            crate::ui::picker_stage::PickerClone(creature),
+            Transform::from_translation(crate::coords::to_bevy(stage_pos)),
+            GlobalTransform::from_translation(crate::coords::to_bevy(stage_pos)),
+        ))
+        .id();
+    let body = held_on_body(&mut app, clone);
+    step(&mut app);
+    let voices = app.world().resource::<Voices>();
+    let places = voices
+        .0
+        .get(&clone)
+        .and_then(|v| v.places)
+        .expect("picker clone retained");
+    assert!((places.0.x - stage_pos.x).abs() < 1e-3, "places={places:?}");
+    assert!((places.0.y - stage_pos.y).abs() < 1e-3, "places={places:?}");
+    assert!(places.0.z > stage_pos.z, "raised by half height: {places:?}");
+    assert_eq!(heard_at(&app, body), places.0);
+}
