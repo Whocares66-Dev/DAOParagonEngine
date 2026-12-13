@@ -269,3 +269,44 @@ fn awakening_and_leliana_campaigns_mount_packages_and_build_worlds() {
         "expected Leliana's Song area lists"
     );
 }
+
+#[test]
+fn honnleath_puzzle_uses_the_addin_placeable_types() {
+    use paragon_data::save::area::{placeable_appearance, placeable_model};
+    use paragon_data::tables::Tables;
+
+    let Some(game) = game_dir() else { return };
+    let index = Index::build(&game, None, None).expect("install index");
+    if !index.has("shl200ip_puzzle_tile.utp") {
+        return;
+    }
+    assert_eq!(
+        placeable_model(&index, "shl200ip_puzzle_tile").as_deref(),
+        Some("plc_SHLpuzzle_0")
+    );
+    for template in [
+        "shl200ip_puzzle_tile",
+        "shl200ip_puzzle_start",
+        "shl200ip_puzzle_end",
+        "shl200ip_crystal_01",
+        "shl200ip_barrier_blocker",
+    ] {
+        let appearance = placeable_appearance(&index, template).expect("placeable appearance");
+        let model = index
+            .worksheet_cell(93, appearance, "ModelName")
+            .expect("merged appearance");
+        assert_eq!(
+            paragon_data::placeable_types::base_type(&index, appearance),
+            index
+                .worksheet_cell(93, appearance, "BaseType")
+                .ok()
+                .and_then(|c| c.number())
+                .map(|n| i32::from(n as u8))
+        );
+        assert_eq!(
+            placeable_model(&index, template).as_deref(),
+            model.text(),
+            "{template} appearance {appearance}"
+        );
+    }
+}

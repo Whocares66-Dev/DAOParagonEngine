@@ -10,7 +10,6 @@ use paragon_core::game::combat::attack::line_of_sight::DEFAULT_HEAD;
 use paragon_core::world::objects::placeables::on_model_ready;
 use paragon_core::world::placement::{Controller, SafeProbe};
 use paragon_core::world::state::object::ObjectType;
-use paragon_data::tables::Tables;
 
 /// The walker's personal space and its controller capsule's radius in these tests.
 const WALKER_RADIUS: f32 = 0.35;
@@ -90,9 +89,7 @@ fn add_placeable_shapes(
     let Some(place) = world.place(id) else {
         return;
     };
-    let Some((phy, mmh)) = install
-        .table_cell("placeable_types.gda", appearance, "ModelName")
-        .ok()
+    let Some((phy, mmh)) = paragon_data::placeable_types::cell(install, appearance, "ModelName")
         .and_then(|c| c.text().map(str::to_ascii_lowercase))
         .and_then(|m| crate::movement::ground::model_shapes(install, &m))
     else {

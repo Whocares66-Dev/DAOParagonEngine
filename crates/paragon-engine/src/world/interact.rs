@@ -29,7 +29,6 @@ use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::script_variables::ScriptState;
-use paragon_data::tables::Tables;
 use std::collections::{HashMap, HashSet};
 
 /// A placeable's place, for E.
@@ -345,10 +344,7 @@ fn trigger_report(
                 return false;
             };
             *enabled.entry(model.appearance).or_insert_with(|| {
-                install
-                    .0
-                    .table_cell("placeable_types.gda", model.appearance, "EnableCollisionEvent")
-                    .ok()
+                paragon_data::placeable_types::cell(&install.0, model.appearance, "EnableCollisionEvent")
                     .and_then(|c| c.number())
                     .is_some_and(|n| n != 0.0)
             })

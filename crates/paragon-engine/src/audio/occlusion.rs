@@ -46,8 +46,8 @@ pub(crate) fn register(app: &mut App) {
 /// A placeable's `OcclusionFactor`, none for an appearance without the column.
 fn placeable_factor(install: &paragon_assets::Index, factors: &mut HashMap<i32, f32>, appearance: i32) -> f32 {
     *factors.entry(appearance).or_insert_with(|| {
-        install
-            .table_number("placeable_types.gda", appearance, "OcclusionFactor")
+        paragon_data::placeable_types::cell(install, appearance, "OcclusionFactor")
+            .and_then(|c| c.number())
             .map_or(0.0, |f| f as f32)
     })
 }

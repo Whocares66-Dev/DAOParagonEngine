@@ -1,7 +1,7 @@
 //! Placeable state controllers and use points.
 
 use super::{RowSlots, row_slot};
-use crate::tables::{self, File, Tables};
+use crate::tables::{self, File};
 use paragon_assets::{GdaTables, Index};
 use paragon_core::math::Vec3;
 use paragon_formats::gda;
@@ -92,9 +92,7 @@ pub(super) fn use_points(install: &paragon_assets::Index, appearance: i32) -> Ve
     let cache = install.kept(UsePointsCache::default);
     let slot = row_slot(&cache.0, appearance);
     slot.get_or_init(|| {
-        let Some(name) = install
-            .table_cell("placeable_types.gda", appearance, "ModelName")
-            .ok()
+        let Some(name) = crate::placeable_types::cell(install, appearance, "ModelName")
             .and_then(|c| c.text().map(|m| m.trim().to_ascii_lowercase()))
             .filter(|m| !m.is_empty())
         else {

@@ -1,4 +1,4 @@
-//! A placeable's type: its row of placeable_types.gda, which a placeable names by its Appearance. Read here are what
+//! A placeable's type: its row of the merged placeable_types worksheet, which a placeable names by its Appearance. Read here are what
 //! the rules ask of the row: the state controller table and blend tree it names, the animation that table gives for a
 //! change from one state to another, the walk-grid patches of its model (`<model>_<appearance>.pwk`, one a state), and
 //! its base type (1 a door).
@@ -16,11 +16,17 @@ struct PatchesCache(RowSlots<Option<Arc<Vec<WalkPatch>>>>);
 #[derive(Default)]
 struct GroupsMaskCache(RowSlots<Option<u32>>);
 
+/// Add-ins extend placeable_types in separate files. Resolve all appearance fields through the
+/// same worksheet as the script and state controller lookups, including for base game overrides.
+pub fn cell(install: &Index, appearance: i32, column: &str) -> Option<crate::tables::Cell> {
+    install
+        .worksheet_cell(paragon_core::tables::placeable_types::ID, appearance, column)
+        .ok()
+}
+
 /// A cell of a type's placeable_types row as text, lowercased; none where it is empty.
 fn type_text(install: &Index, appearance: i32, column: &str) -> Option<String> {
-    install
-        .table_cell("placeable_types.gda", appearance, column)
-        .ok()?
+    cell(install, appearance, column)?
         .text()
         .map(str::to_ascii_lowercase)
         .filter(|t| !t.is_empty())
@@ -82,9 +88,8 @@ pub fn patches(pwk: &[u8]) -> paragon_assets::Result<Vec<WalkPatch>> {
 
 /// A placeable's `placeable_types.BaseType`, the byte the exe keeps at +0x638.
 pub fn base_type(install: &Index, appearance: i32) -> Option<i32> {
-    install
-        .table_number("placeable_types.gda", appearance, "BaseType")
-        .ok()
+    cell(install, appearance, "BaseType")?
+        .number()
         .map(|b| i32::from(b as u8)) // the byte +0x638 keeps (`GetPlaceableBaseType` 0x0065EFC0)
 }
 
@@ -98,9 +103,7 @@ pub fn groups_mask(install: &Index, appearance: i32) -> Option<u32> {
     let cache = install.kept(GroupsMaskCache::default);
     let slot = row_slot(&cache.0, appearance);
     *slot.get_or_init(|| {
-        install
-            .table_cell("placeable_types.gda", appearance, "EnableCollisionEvent")
-            .ok()?;
+        cell(install, appearance, "EnableCollisionEvent")?;
         let model = type_text(install, appearance, "ModelName")?;
         let Ok(phy) = install.read(&format!("{model}.phy")) else {
             return Some(0);
@@ -112,9 +115,9 @@ pub fn groups_mask(install: &Index, appearance: i32) -> Option<u32> {
 
 /// `CCPlaceable::IsRemovedWhenDead` (0x0074D1B0): the type's `RemoveWhenDead` set.
 pub fn removed_when_dead(install: &Index, appearance: i32) -> bool {
-    install
-        .table_number("placeable_types.gda", appearance, "RemoveWhenDead")
-        .is_ok_and(|n| n != 0.0)
+    cell(install, appearance, "RemoveWhenDead")
+        .and_then(|c| c.number())
+        .is_some_and(|n| n != 0.0)
 }
 
 /// The install's placeable types as the walk grid's stamps ask them ([`paragon_core::world::objects::walk_patch`]),

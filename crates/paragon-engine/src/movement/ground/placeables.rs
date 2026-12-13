@@ -16,7 +16,6 @@ use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::{ObjectId, Objects};
-use paragon_data::tables::Tables;
 use paragon_formats::collision::{Kind, Pose, Shape, apply, compose, pose_of};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -763,10 +762,7 @@ pub(crate) fn placeable_shapes(
             .or_insert_with(|| {
                 let model_name = match corpse {
                     Some(model) => model.to_ascii_lowercase(),
-                    None => install
-                        .0
-                        .table_cell("placeable_types.gda", appearance, "ModelName")
-                        .ok()?
+                    None => paragon_data::placeable_types::cell(&install.0, appearance, "ModelName")?
                         .text()?
                         .to_ascii_lowercase(),
                 };
@@ -829,9 +825,7 @@ fn shapes_for_placeable(
     let blocks =
         door && paragon_core::world::objects::door::door_blocks_sight(placeable, Some(activity), Some(model), data);
     paragon_core::world::objects::placeables::placeable_shapes(placeable, activity, door, blocks, || {
-        install
-            .table_number("placeable_types.gda", model.appearance, "RemoveWhenDead")
-            .is_ok_and(|n| n != 0.0)
+        paragon_data::placeable_types::removed_when_dead(install, model.appearance)
     })
 }
 

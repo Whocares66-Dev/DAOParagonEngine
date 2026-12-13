@@ -5,7 +5,6 @@
 //! world takes of a template is paragon-data's reading (`crate::templates`); a placeable's
 //! appearance and model are read here.
 
-use crate::tables::Tables;
 use bevy_ecs::resource::Resource;
 use glam::{Quat, Vec2, Vec3};
 use paragon_assets::Index;
@@ -335,10 +334,8 @@ pub fn placeable_appearance(install: &Index, template: &str) -> Option<i32> {
 /// A placeable's model: its template's Appearance, a row of placeable_types.gda, its ModelName.
 pub fn placeable_model(install: &Index, template: &str) -> Option<String> {
     let appearance = placeable_appearance(install, template)?;
-    install
-        .table_cell("placeable_types.gda", appearance, "ModelName")
-        .ok()
-        .and_then(|c| c.text().map(str::to_owned))
+    crate::placeable_types::cell(install, appearance, "ModelName")?
+        .into_text()
         .filter(|m| !m.is_empty())
 }
 
