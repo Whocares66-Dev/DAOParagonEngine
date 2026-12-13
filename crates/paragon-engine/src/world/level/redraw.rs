@@ -40,11 +40,10 @@ pub fn redraw_changed(
 #[derive(Component)]
 pub struct DrawnWorn(Option<i32>);
 
-/// The equipped items (sorted `(slot, item_id)` pairs) a non-player creature's figure was drawn with: any equip,
-/// unequip, or weapon switch changes the model or weapon-style animation trees (`OnItemEquipped` 0x006C16E0), so
-/// `redraw_worn` rebuilds the figure whenever this snapshot differs from `Holdings::equipped`.
+/// Sorted by slot. A shield can change its heraldry without changing its item ID or slot.
+/// Assembly reads the low byte of the heraldry row and ignores items without a template.
 #[derive(Component, PartialEq, Eq, Debug)]
-pub struct DrawnEquipped(Vec<(i32, u32)>);
+pub struct DrawnEquipped(Vec<(i32, u32, Option<u8>)>);
 
 /// A creature to be drawn again where it stands (`redraw_worn`), its entity kept, as a cut holds it: `draw_figures`
 /// dresses it, in these looks.
@@ -54,8 +53,8 @@ pub struct Redress(pub(super) paragon_assets::Look);
 /// A creature other than the hero whose cut or equipment changed what it wears, drawn again in place where that
 /// changes its looks (Actor::Bind's IsDifferentFrom 0x00747EF0, then SetAppearance; `OnItemEquipped` 0x006C16E0 for
 /// armour/robes/weapons). The hero's is `redraw_hero`. Its looks are core's read of the creature's equipment over the
-/// rules' world ([`crate::creature::character::worn_items`]); its writes are commands. A frame in which neither
-/// `Holdings` nor `CreatureData` changed and no drawn creature lacks its initial snapshot is skipped.
+/// rules' world ([`crate::creature::character::worn_items`]); its writes are commands. The initial snapshot is taken once.
+/// Later frames check changes to holdings, equipped items and cut state.
 pub fn redraw_worn(
     mut commands: Commands,
     install: Res<Install>,
@@ -69,12 +68,14 @@ pub fn redraw_worn(
     table: Res<Objects>,
     items: Query<(&Object, &ItemData)>,
     changed: Query<(), Or<(Changed<CreatureData>, Changed<Holdings>)>>,
+    changed_items: Query<(), Changed<ItemData>>,
     untracked: Query<(), (With<DrawnAs>, Without<Player>, Without<DrawnEquipped>)>,
     creatures: Query<(Entity, &Draws, Option<&DrawnWorn>, Option<&DrawnEquipped>), (With<DrawnAs>, Without<Player>)>,
 ) {
     use crate::creature::character::template_look;
     use paragon_core::animation::character::{cut_keeps, wears_otherwise};
-    if changed.is_empty() && untracked.is_empty() {
+    let items_changed = !changed_items.is_empty();
+    if !items_changed && changed.is_empty() && untracked.is_empty() {
         return;
     }
     for (entity, object, drawn, prev_equipped) in &creatures {
@@ -82,7 +83,12 @@ pub fn redraw_worn(
             continue;
         };
         let needs_snapshot = prev_equipped.is_none();
-        let holdings_changed = worn.is_changed();
+        let holdings_changed = worn.is_changed()
+            || (items_changed
+                && worn
+                    .equipped
+                    .values()
+                    .any(|&id| table.entity(id).is_some_and(|e| changed_items.contains(e))));
         let cut_changed = creature.as_ref().is_some_and(DetectChanges::is_changed);
         if !needs_snapshot && !holdings_changed && !cut_changed {
             continue;
@@ -90,11 +96,19 @@ pub fn redraw_worn(
         let now = creature.as_deref().and_then(|c| c.cut_worn);
         let was = drawn.and_then(|d| d.0);
         let equipment_changed = if needs_snapshot || holdings_changed {
-            let mut equipped_now: Vec<(i32, u32)> = worn.equipped.iter().map(|(&slot, &id)| (slot, id)).collect();
+            let mut equipped_now: Vec<_> = worn
+                .equipped
+                .iter()
+                .map(|(&slot, &id)| {
+                    let heraldry = table
+                        .entity(id)
+                        .and_then(|entity| items.get(entity).ok())
+                        .and_then(|(_, item)| (!item.no_template && item.heraldry >= 0).then_some(item.heraldry as u8));
+                    (slot, id, heraldry)
+                })
+                .collect();
             equipped_now.sort_unstable();
             let snapshot = DrawnEquipped(equipped_now);
-            // The first look at a creature records what it was drawn wearing; any change after that is an equip,
-            // unequip, or weapon switch.
             let diff = prev_equipped.is_some_and(|prev| *prev != snapshot);
             if needs_snapshot || diff {
                 commands.entity(entity).insert(snapshot);
@@ -115,21 +129,8 @@ pub fn redraw_worn(
         commands.entity(entity).insert(DrawnWorn(now));
         // Its template in what it has equipped, whatever way it is drawn; a shape taken (no template's looks) is not
         // touched.
-        let equipment = worn
-            .equipped
-            .iter()
-            .filter_map(|(slot, id)| {
-                let (object, item) = items.get(table.entity(*id)?).ok()?;
-                (!item.no_template).then(|| paragon_assets::LookItem {
-                    slot: *slot,
-                    template: object.resref.clone(),
-                    base_item: item.base_item,
-                    variation: item.variation,
-                    material: item.material,
-                    heraldry: item.heraldry,
-                })
-            })
-            .collect();
+        let equipment =
+            crate::creature::character::worn_items_from_parts(Some(&worn), |id| items.get(table.entity(id)?).ok());
         let Some(mut look) = template_look(&install.0, &o.resref, Some(equipment)) else {
             continue;
         };
@@ -456,8 +457,69 @@ mod redraw_worn_tests {
     const DRAWN: i32 = 1;
 
     /// The equipped snapshot a drawn creature's figure was last seen with, none before its first frame.
-    fn equipped(app: &App, entity: Entity) -> Option<&[(i32, u32)]> {
+    fn equipped(app: &App, entity: Entity) -> Option<&[(i32, u32, Option<u8>)]> {
         app.world().get::<DrawnEquipped>(entity).map(|worn| worn.0.as_slice())
+    }
+
+    #[test]
+    fn same_item_heraldry_redresses_npc_once() {
+        use crate::scripting::{install_data::with_install_data, rules::rules_mut};
+        use paragon_core::game::items::{ItemData, ItemTemplate, SLOT_OFFHAND};
+        use paragon_core::scripting::{
+            commands::names::SET_ITEM_HERALDRY,
+            machine::{Machine, Op, Script},
+            value::Value,
+        };
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut app = App::new();
+        app.insert_resource(crate::world::level::Install(install.clone()));
+        let mut rules = paragon_core::world::World::default();
+        let here = rules.place(rules.hero()).unwrap().area;
+        let npc = rules.add(ObjectType::Creature, "guard", "pre100cr_daveth", here, default());
+        let shield = rules.add(ObjectType::Item, "shield", "", here, default());
+        let mut item = ItemData::of(&ItemTemplate {
+            base_item: 6,
+            variation: 2,
+            material: 50,
+            heraldry: 1,
+            ..default()
+        });
+        item.owner = npc;
+        rules.insert_part(shield, item);
+        rules.holdings_mut(npc).unwrap().equipped.insert(SLOT_OFFHAND, shield);
+        rules.move_into(app.world_mut());
+        app.add_systems(Update, redraw_worn);
+        let entity = crate::scripting::objects::spawn_drawing(app.world_mut(), npc, DrawnAs(DRAWN));
+        app.update();
+        assert!(app.world().get::<Redress>(entity).is_none());
+        let script = std::sync::Arc::new(Script::assemble(
+            "heraldry",
+            vec![
+                Op::Const(Value::Int(2)),
+                Op::Const(Value::Object(shield)),
+                Op::Action {
+                    command: SET_ITEM_HERALDRY,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        ));
+        with_install_data(rules_mut(app.world_mut()), &install, |f| {
+            let mut vm = Machine::default();
+            vm.caller = npc;
+            vm.run(&script, f).unwrap();
+            assert_eq!(f.game.world.item(shield).unwrap().heraldry, 2);
+        });
+        app.update();
+        let look = &app.world().get::<Redress>(entity).expect("same shield, new heraldry").0;
+        assert_eq!(look.equipment[0].heraldry, 2);
+        let parts = crate::creature::character::assemble_look(&install, look, None).unwrap();
+        assert_eq!(parts.weapons[0].heraldry.as_deref(), Some("H_TOGWARENa_0.dds"));
+        app.world_mut().entity_mut(entity).remove::<Redress>();
+        app.update();
+        assert!(app.world().get::<Redress>(entity).is_none());
     }
 
     /// When a creature is given another item in its weapon hands or has chest armor unequipped in a frame in which
@@ -486,7 +548,7 @@ mod redraw_worn_tests {
         app.add_systems(Update, redraw_worn);
         let entity = crate::scripting::objects::spawn_drawing(app.world_mut(), creature, DrawnAs(DRAWN));
         app.update();
-        assert_eq!(equipped(&app, entity), Some([(SLOT_CHEST, robe)].as_slice()));
+        assert_eq!(equipped(&app, entity), Some([(SLOT_CHEST, robe, None)].as_slice()));
         assert!(app.world().get::<Redress>(entity).is_none());
 
         // Unequip the robe (leaving no equipment at all): must trigger a Redress with empty equipment.
@@ -515,7 +577,7 @@ mod redraw_worn_tests {
             .equipped
             .insert(SLOT_MAIN, sword);
         app.update();
-        assert_eq!(equipped(&app, entity), Some([(SLOT_MAIN, sword)].as_slice()));
+        assert_eq!(equipped(&app, entity), Some([(SLOT_MAIN, sword, None)].as_slice()));
         assert!(app.world().get::<Redress>(entity).is_some());
     }
 }
