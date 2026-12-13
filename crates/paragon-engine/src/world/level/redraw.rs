@@ -1,10 +1,13 @@
 //! A creature drawn again where it stands: an appearance changed, a cut's clothes, the hero's looks.
 
+use crate::creature::clipset::{ClipSet, PAUSE_ROW};
 use crate::scripting::objects::Draws;
+use crate::scripting::performer::{Performer, Stance};
 use crate::world::level::Install;
 use crate::world::level::creature_spawn::{ClipTree, DrawnAs};
 use crate::world::level::hero::{Player, Walker, spawn_character};
 use bevy::prelude::*;
+use paragon_core::animation::{playing::PlayingRows, trees::TreeSet};
 use paragon_core::game::combat::CreatureData;
 use paragon_core::game::items::ItemData;
 use paragon_core::game::items::list_item_location::Holdings;
@@ -152,21 +155,41 @@ pub fn redraw_worn(
     }
 }
 
+pub(super) fn restore_stance(performer: &mut Performer) -> Option<Stance> {
+    let stance = performer.fighting.filter(|_| performer.in_combat())?;
+    performer.pause = stance.pause;
+    if performer.walk.is_some() {
+        performer.walk = stance.walk;
+        performer.run = stance.run;
+    }
+    Some(stance)
+}
+
+/// The new body starts in pause with the trees the retained performer uses (AnimBase::AnimBase, 0x00A60B50).
+pub(super) fn paused_body(
+    mut transitions: ClipSet,
+    trees: TreeSet,
+    pause: AnimationNodeIndex,
+) -> (AnimationPlayer, ClipSet, PlayingRows) {
+    let mut player = AnimationPlayer::default();
+    let mut rows = PlayingRows::default();
+    *rows.trees_mut() = trees;
+    transitions
+        .play(&mut rows, &mut player, PAUSE_ROW, pause, std::time::Duration::ZERO)
+        .repeat();
+    (player, transitions, rows)
+}
+
 /// A creature drawn again with a performer and walker already made for the new figure (`animate_creature`): the old
 /// ones take the new figure's clips and cycles (`refigure`), keeping its commands, its walk and its combat stance, and
 /// its new player starts in the pause it should be in.
-pub(super) fn keep_through_redress(
-    world: &mut World,
-    entity: Entity,
-    old: crate::scripting::performer::Performer,
-    old_walk: Walker,
-) {
+pub(super) fn keep_through_redress(world: &mut World, entity: Entity, old: Performer, old_walk: Walker) {
     let install = world.get_resource::<Install>().cloned();
     let Ok(mut e) = world.get_entity_mut(entity) else {
         return;
     };
     let tree = e.get::<ClipTree>().copied();
-    let Some(mut performer) = e.get_mut::<crate::scripting::performer::Performer>() else {
+    let Some(mut performer) = e.get_mut::<Performer>() else {
         return;
     };
     let new = std::mem::replace(&mut *performer, old);
@@ -177,15 +200,8 @@ pub(super) fn keep_through_redress(
             .zip(tree.as_ref())
             .and_then(|(i, t)| crate::scripting::performer::clips::tree_file(&i.0, *t, set, row))
     });
-    let stance = performer.in_combat().then_some(performer.fighting).flatten();
-    if let Some(to) = stance {
-        performer.pause = to.pause;
-        if performer.walk.is_some() {
-            performer.walk = to.walk;
-            performer.run = to.run;
-        }
-    }
-    let mut pause = performer.pause;
+    let stance = restore_stance(&mut performer);
+    let pause = performer.pause;
     // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): the controller takes the model's level now.
     let level = e
         .get::<Draws>()
@@ -203,25 +219,13 @@ pub(super) fn keep_through_redress(
         });
     if let Some(mut walker) = e.get_mut::<Walker>() {
         let new = std::mem::replace(&mut *walker, old_walk);
-        walker.refigure(new);
+        walker.refigure(new, stance);
         walker.model_lod = level;
-        if let Some(to) = stance {
-            pause = to.pause;
-            walker.walk = to.walk.map(|(node, _)| node);
-            walker.run = to.run.map(|(node, _)| node);
-            walker.pause = Some(to.pause);
-            walker.walk_speed = to.speed;
-            walker.clip_speed = to.clip_speed;
-            walker.run_speed = to.run_speed;
-            walker.run_clip_speed = to.run_clip_speed;
-        }
     }
     // A new appearance row stops the movement controller hard (`SetAppearanceType` 0x00A63D10 → `HardStop` 0x00A63AF0);
     // a cut's clothes or other weapons keep the row, and the walk goes on.
     if shape_changed {
-        if let Ok((_, mut walker)) =
-            e.get_components_mut::<(&mut crate::scripting::performer::Performer, &mut Walker)>()
-        {
+        if let Ok((_, mut walker)) = e.get_components_mut::<(&mut Performer, &mut Walker)>() {
             crate::scripting::performer::stops::stop_controller_hard(&mut walker);
         }
         let entity = e.id();
@@ -233,28 +237,11 @@ pub(super) fn keep_through_redress(
             );
         });
     }
-    let mut player = AnimationPlayer::default();
-    let mut transitions = install
+    let transitions = install
         .as_ref()
-        .map_or_else(crate::creature::clipset::ClipSet::new, |i| {
-            crate::creature::clipset::ClipSet::of_install(&i.0)
-        });
-    // The new figure's body begins its rows (`AnimBase::AnimBase` 0x00A60B50), with the trees the performer's clips are
-    // found in (the set it kept, or the new figure's), which the set brings to the creature's object.
-    let mut rows = paragon_core::animation::playing::PlayingRows::default();
-    if let Some(performer) = e.get::<crate::scripting::performer::Performer>() {
-        *rows.trees_mut() = performer.clips.trees().clone();
-    }
-    transitions
-        .play(
-            &mut rows,
-            &mut player,
-            crate::creature::clipset::PAUSE_ROW,
-            pause,
-            std::time::Duration::ZERO,
-        )
-        .repeat();
-    e.insert((player, transitions, rows));
+        .map_or_else(ClipSet::new, |i| ClipSet::of_install(&i.0));
+    let trees = e.get::<Performer>().map_or_default(|p| p.clips.trees().clone());
+    e.insert(paused_body(transitions, trees, pause));
 }
 
 /// The hero redrawn where it stands when its looks change: its appearance (a shape taken) or what

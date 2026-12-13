@@ -12,7 +12,7 @@ use super::redraw::Redraw;
 use super::{Install, LevelRoot, MaterialDefinitions};
 use crate::render::material::DefaultTextures;
 use crate::render::render_path::{AreaLight, AreaLook};
-use crate::scripting::performer::Performer;
+use crate::scripting::performer::{Performer, Stance};
 use bevy::ecs::system::SystemParam;
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
@@ -105,7 +105,7 @@ impl Walker {
 
     /// A figure drawn again (`redraw_hero`): the new figure's cycles and their speeds, the walk under way kept (its
     /// path, its facing, its speed now); a transition clip of the old graph's is dropped.
-    pub(super) fn refigure(&mut self, figure: Self) {
+    pub(super) fn refigure(&mut self, figure: Self, stance: Option<Stance>) {
         self.walk = figure.walk;
         self.pause = figure.pause;
         self.walk_speed = figure.walk_speed;
@@ -119,6 +119,15 @@ impl Walker {
         // turn to the pause.
         self.anim.let_go();
         self.anim.lean_mut().reset();
+        if let Some(to) = stance {
+            self.walk = to.walk.map(|(node, _)| node);
+            self.run = to.run.map(|(node, _)| node);
+            self.pause = Some(to.pause);
+            self.walk_speed = to.speed;
+            self.clip_speed = to.clip_speed;
+            self.run_speed = to.run_speed;
+            self.run_clip_speed = to.run_clip_speed;
+        }
     }
 }
 

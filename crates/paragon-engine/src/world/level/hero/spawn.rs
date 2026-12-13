@@ -184,18 +184,9 @@ pub fn spawn_character(
         let orientation = state.orientation;
         match kept_walker {
             Some(mut kept) => {
-                kept.refigure(state);
+                kept.refigure(state, kept_stance);
                 // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): the controller takes the model's level now.
                 kept.model_lod = Some(model_lod);
-                if let Some(to) = kept_stance {
-                    kept.walk = to.walk.map(|(node, _)| node);
-                    kept.run = to.run.map(|(node, _)| node);
-                    kept.pause = Some(to.pause);
-                    kept.walk_speed = to.speed;
-                    kept.clip_speed = to.clip_speed;
-                    kept.run_speed = to.run_speed;
-                    kept.run_clip_speed = to.run_clip_speed;
-                }
                 // A new appearance row stops the movement controller hard (`SetAppearanceType` 0x00A63D10 → `HardStop`
                 // 0x00A63AF0): a shape taken ends the walk; a new figure of the same row walks on.
                 if shape_changed {

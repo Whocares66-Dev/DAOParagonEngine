@@ -1,6 +1,6 @@
 //! Draws objects and standalone models that enter a level after load.
 
-use super::{DrawAssets, Drawing, object_lighting};
+use super::{DrawAssets, DrawBatch, object_lighting};
 use crate::render::material::DefaultTextures;
 use crate::render::render_path::{AreaLight, AreaLook};
 use crate::scripting::objects::Drawings;
@@ -49,7 +49,7 @@ fn corpse_appearance(placeable: Option<&paragon_core::world::objects::placeable:
 pub fn draw_made(
     install: Option<Res<Install>>,
     mut tried: Local<TriedModels>,
-    mut params: ParamSet<(Option<MadeRead>, Option<MadeDraw>)>,
+    mut params: ParamSet<(Option<MadeRead>, Option<DrawBatch>)>,
 ) {
     let Some(install) = install else {
         tried.corpse_models.clear();
@@ -192,23 +192,9 @@ pub fn draw_made(
     if gone.is_empty() && made.is_empty() {
         return;
     }
-    let Some(MadeDraw {
-        mut commands,
-        definitions,
-        defaults,
-        light,
-        look,
-        level_lights,
-        mut assets,
-        mut bindposes,
-        mut clips,
-        mut graphs,
-    }) = params.p1()
-    else {
-        return;
-    };
+    let Some(mut batch) = params.p1() else { return };
     for entity in gone.drain(..) {
-        commands.entity(entity).despawn();
+        batch.commands.entity(entity).despawn();
     }
     if made.is_empty() {
         return;
@@ -216,29 +202,25 @@ pub fn draw_made(
     // OnModelReady can deliver scripts. Queue it after all of this pass's drawings and their bindings.
     let mut modelled = Vec::new();
     {
-        let fills_from = lighting.refresh(level_lights.as_deref());
+        let fills_from = lighting.refresh(batch.figures.level_lights.as_deref());
         let (lamps, probes) = lighting.take();
-        let mut loader = assets.loader_with_lights(install, &definitions.0, &defaults, *look, lamps, probes);
+        let mut loader = batch.assets.loader_with_lights(
+            install,
+            &batch.definitions.0,
+            &batch.defaults,
+            *batch.look,
+            lamps,
+            probes,
+        );
         // Each creature's files made ready on the pool while those before it are drawn.
         loader.prepare_creatures(
             made.iter()
                 .filter(|object| object.creature)
                 .map(|object| (object.template.clone(), object.look.clone())),
         );
-        let mut d = Drawing {
-            loader: &mut loader,
-            commands: &mut commands,
-            bindposes: &mut bindposes,
-            clips: &mut clips.assets,
-            names: &mut clips.names,
-            graphs: &mut graphs,
-            cache: &mut clips.cache,
-            lights: level_lights.as_deref(),
-            ambient: light.ambient,
-            fills_from,
-            root,
-            made_clips: Vec::new(),
-        };
+        let mut d = batch
+            .figures
+            .drawing(&mut loader, &mut batch.commands, root, fills_from);
         for MadeObject {
             id,
             template,
@@ -278,7 +260,7 @@ pub fn draw_made(
     }
     if !modelled.is_empty() {
         let install = install.clone();
-        commands.queue(move |world: &mut World| {
+        batch.commands.queue(move |world: &mut World| {
             crate::scripting::install_data::with_install_data(
                 paragon_core::world::World::from_ecs_mut(world),
                 &install,
@@ -328,21 +310,6 @@ pub struct MadeRead<'w, 's> {
     changed_objects:
         Query<'w, 's, (Entity, &'static ObjectId), Or<(Added<Object>, Changed<Place>, Changed<Placeable>)>>,
     removed_drawings: RemovedComponents<'w, 's, Drawings>,
-}
-
-/// What [`draw_made`] draws with: the commands, the install's materials, the level's light and the asset stores.
-#[derive(SystemParam)]
-pub struct MadeDraw<'w, 's> {
-    commands: Commands<'w, 's>,
-    definitions: Res<'w, MaterialDefinitions>,
-    defaults: Res<'w, DefaultTextures>,
-    light: Res<'w, AreaLight>,
-    look: Res<'w, AreaLook>,
-    level_lights: Option<Res<'w, LevelLights>>,
-    assets: DrawAssets<'w>,
-    bindposes: ResMut<'w, Assets<SkinnedMeshInverseBindposes>>,
-    clips: crate::audio::creature_sound::NamedClips<'w>,
-    graphs: ResMut<'w, Assets<AnimationGraph>>,
 }
 
 /// A model drawn whole under its entity once it is added, lit as an object at `at` (the game's space): an arrow's

@@ -2,11 +2,11 @@
 //! sitter.
 
 use crate::render::material::DefaultTextures;
-use crate::render::render_path::{AreaLight, AreaLook};
+use crate::render::render_path::AreaLook;
 use crate::world::level::creature_spawn::{ClipRest, ClipTree, spawn_creature};
-use crate::world::level::drawing::{DrawAssets, Drawing};
+use crate::world::level::drawing::{DrawAssets, DrawBatch};
 use crate::world::level::hero::Walker;
-use crate::world::level::lights::{LevelLights, LevelProbe, ObjectLighting};
+use crate::world::level::lights::{LevelProbe, ObjectLighting};
 use crate::world::level::redraw::{Redress, keep_through_redress};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
@@ -17,20 +17,9 @@ use paragon_core::world::state::{activity::Activity, object::Object};
 /// their own entities, each from its template assembled and animated as an area's creature is, or as
 /// its model alone; no object of the script world's.
 pub fn draw_figures(
-    mut commands: Commands,
+    mut batch: DrawBatch,
     install: Res<Install>,
-    definitions: Res<MaterialDefinitions>,
-    defaults: Res<DefaultTextures>,
-    light: Res<AreaLight>,
-    look: Res<AreaLook>,
-    level_lights: Option<Res<LevelLights>>,
     roots: Query<Entity, With<LevelRoot>>,
-    mut assets: DrawAssets,
-    (mut bindposes, mut clips, mut graphs): (
-        ResMut<Assets<SkinnedMeshInverseBindposes>>,
-        crate::audio::creature_sound::NamedClips,
-        ResMut<Assets<AnimationGraph>>,
-    ),
     mut figures: Query<(Entity, &mut crate::conversation::cutscene::Figure)>,
     redressed: Query<(Entity, &Redress, &Transform, &crate::scripting::Draws)>,
     mut doing: Query<(&mut crate::scripting::performer::Performer, &mut Walker), With<Redress>>,
@@ -40,21 +29,16 @@ pub fn draw_figures(
     if figures.iter().all(|(_, f)| f.drawn) && redressed.is_empty() {
         return;
     }
-    let (mut loader, fills_from) = assets.loader(&install.0, &definitions.0, &defaults, *look, level_lights.as_deref());
-    let mut d = Drawing {
-        loader: &mut loader,
-        commands: &mut commands,
-        bindposes: &mut bindposes,
-        clips: &mut clips.assets,
-        names: &mut clips.names,
-        graphs: &mut graphs,
-        cache: &mut clips.cache,
-        lights: level_lights.as_deref(),
-        ambient: light.ambient,
-        fills_from,
-        root,
-        made_clips: Vec::new(),
-    };
+    let (mut loader, fills_from) = batch.assets.loader(
+        &install.0,
+        &batch.definitions.0,
+        &batch.defaults,
+        *batch.look,
+        batch.figures.level_lights.as_deref(),
+    );
+    let mut d = batch
+        .figures
+        .drawing(&mut loader, &mut batch.commands, root, fills_from);
     for (entity, mut figure) in &mut figures {
         if figure.drawn {
             continue;
@@ -142,41 +126,25 @@ pub fn draw_figures(
 /// changing race/gender/class/appearance never leaves a 1-frame empty stage between despawning the old figure and
 /// building the replacement.
 pub fn draw_paperdolls(
-    mut commands: Commands,
+    mut batch: DrawBatch,
     install: Res<Install>,
-    definitions: Res<MaterialDefinitions>,
-    defaults: Res<DefaultTextures>,
-    light: Res<AreaLight>,
-    look: Res<AreaLook>,
-    level_lights: Option<Res<LevelLights>>,
     roots: Query<Entity, With<LevelRoot>>,
-    mut assets: DrawAssets,
-    (mut bindposes, mut clips, mut graphs): (
-        ResMut<Assets<SkinnedMeshInverseBindposes>>,
-        crate::audio::creature_sound::NamedClips,
-        ResMut<Assets<AnimationGraph>>,
-    ),
     mut paperdolls: Query<(Entity, &mut Paperdoll)>,
 ) {
     let Ok(root) = roots.single() else { return };
     if paperdolls.iter().all(|(_, p)| p.drawn) {
         return;
     }
-    let (mut loader, fills_from) = assets.loader(&install.0, &definitions.0, &defaults, *look, level_lights.as_deref());
-    let mut d = Drawing {
-        loader: &mut loader,
-        commands: &mut commands,
-        bindposes: &mut bindposes,
-        clips: &mut clips.assets,
-        names: &mut clips.names,
-        graphs: &mut graphs,
-        cache: &mut clips.cache,
-        lights: level_lights.as_deref(),
-        ambient: light.ambient,
-        fills_from,
-        root,
-        made_clips: Vec::new(),
-    };
+    let (mut loader, fills_from) = batch.assets.loader(
+        &install.0,
+        &batch.definitions.0,
+        &batch.defaults,
+        *batch.look,
+        batch.figures.level_lights.as_deref(),
+    );
+    let mut d = batch
+        .figures
+        .drawing(&mut loader, &mut batch.commands, root, fills_from);
     // The character creation stage's paperdoll: the hero's looks as the scripts have them, standing in its pause. It
     // has no look-at (the paperdoll's own update never runs one, lib-agent-2's reading of 0x007B4BB0).
     for (entity, mut paper) in &mut paperdolls {

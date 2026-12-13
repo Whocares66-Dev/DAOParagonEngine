@@ -1,17 +1,12 @@
 //! Draw the shown area and attach its rules objects after they are created.
 
-use crate::render::material::DefaultTextures;
-use crate::render::render_path::{AreaLight, AreaLook};
 use crate::save::savegame::SavedObject;
 use crate::world::area::Area;
-use crate::world::level::MaterialDefinitions;
 use crate::world::level::creature_spawn::Creature;
-use crate::world::level::drawing::{DrawAssets, Drawing};
-use crate::world::level::lights::LevelLights;
+use crate::world::level::drawing::{DrawBatch, Drawing};
 use crate::world::level::prepared::ModelChunkFlags;
 use bevy::ecs::system::SystemParam;
 use bevy::ecs::world::CommandQueue;
-use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
 use paragon_assets::Index;
 use paragon_core::world::state::object::Object;
@@ -21,16 +16,7 @@ use std::sync::Arc;
 /// What the area's load draws with: the commands, the install's materials, the level's light and the asset stores.
 #[derive(SystemParam)]
 pub struct AreaDraw<'w, 's> {
-    commands: Commands<'w, 's>,
-    definitions: Res<'w, MaterialDefinitions>,
-    defaults: Res<'w, DefaultTextures>,
-    light: Res<'w, AreaLight>,
-    look: Res<'w, AreaLook>,
-    level_lights: Option<Res<'w, LevelLights>>,
-    assets: DrawAssets<'w>,
-    bindposes: ResMut<'w, Assets<SkinnedMeshInverseBindposes>>,
-    clips: crate::audio::creature_sound::NamedClips<'w>,
-    graphs: ResMut<'w, Assets<AnimationGraph>>,
+    batch: DrawBatch<'w, 's>,
     settings: Option<Res<'w, crate::settings::Settings>>,
 }
 
@@ -61,16 +47,17 @@ impl Pen {
         mut params: AreaDraw,
     ) -> Self {
         // The list's clips made anew: the cache's are let go with the areas whose figures held them.
-        params.clips.cache.clear();
-        params.clips.names.retain_live(&params.clips.assets);
-        let (lamps, fills_from, probes) = params.level_lights.as_ref().map_or_else(
+        let clips = &mut params.batch.figures.clips;
+        clips.cache.clear();
+        clips.names.retain_live(&clips.assets);
+        let (lamps, fills_from, probes) = params.batch.figures.level_lights.as_ref().map_or_else(
             || (Vec::new(), 0, Vec::new()),
             |lights| {
                 let (lamps, fills_from) = lights.lamps_and_fills();
                 (lamps, fills_from, lights.probes.clone())
             },
         );
-        let definitions = params.definitions.0.clone();
+        let definitions = params.batch.definitions.0.clone();
         let load_sync = params.settings.as_ref().is_some_and(|s| s.load_sync);
         let mut pen = Self {
             root,
@@ -120,39 +107,19 @@ impl Pen {
         last: bool,
         call: impl FnOnce(&mut Drawing<'_, '_, '_, '_>) -> T,
     ) -> T {
-        let AreaDraw {
-            commands,
-            definitions,
-            defaults,
-            light,
-            look,
-            level_lights,
-            mut assets,
-            mut bindposes,
-            mut clips,
-            mut graphs,
-            settings: _,
-        } = params;
-        let mut commands = commands.rebound_to(&mut self.queue);
-        let (mut loader, _) = assets.loader(install, &definitions.0, &defaults, *look, None);
+        let mut batch = params.batch;
+        let mut commands = batch.commands.rebound_to(&mut self.queue);
+        let (mut loader, _) = batch
+            .assets
+            .loader(install, &batch.definitions.0, &batch.defaults, *batch.look, None);
         loader.stream_async = true;
         loader.lamps = std::mem::take(&mut self.lamps);
         loader.probes = std::mem::take(&mut self.probes);
         loader.pending = std::mem::take(&mut self.pending);
-        let mut d = Drawing {
-            loader: &mut loader,
-            commands: &mut commands,
-            bindposes: &mut bindposes,
-            clips: &mut clips.assets,
-            names: &mut clips.names,
-            graphs: &mut graphs,
-            cache: &mut clips.cache,
-            lights: level_lights.as_deref(),
-            ambient: light.ambient,
-            fills_from: self.fills_from,
-            root: self.root,
-            made_clips: std::mem::take(&mut self.made_clips),
-        };
+        let mut d = batch
+            .figures
+            .drawing(&mut loader, &mut commands, self.root, self.fills_from);
+        d.made_clips = std::mem::take(&mut self.made_clips);
         let answer = call(&mut d);
         if !last {
             self.made_clips = std::mem::take(&mut d.made_clips);
@@ -302,4 +269,73 @@ fn finish_area(d: &mut Drawing, area: &Area, drawn: AreaDrawn, finish: Vec<Finis
             }
         }
     }
+}
+
+#[test]
+fn pen_retains_work_across_turns_and_defers_commands_until_the_list_is_built() {
+    use crate::audio::creature_sound::ClipNames;
+    use crate::creature::anim::ClipCache;
+    use crate::render::render_path::{AreaLight, AreaLook};
+    use crate::world::level::material_object::resolve_material_object_tests::loader_world;
+    use crate::world::level::pictures::{Pending, Work};
+    use bevy::ecs::system::SystemState;
+    use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
+
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let definitions = Arc::new(paragon_assets::Materials::open(&crate::test_support::game().unwrap()).unwrap());
+    let mut world = loader_world(install.clone(), definitions);
+    world.init_resource::<AreaLight>();
+    world.init_resource::<AreaLook>();
+    world.init_resource::<Assets<SkinnedMeshInverseBindposes>>();
+    world.init_resource::<Assets<AnimationClip>>();
+    world.init_resource::<Assets<AnimationGraph>>();
+    world.init_resource::<ClipNames>();
+    world.init_resource::<ClipCache>();
+    let root = world.spawn(crate::world::level::LevelRoot).id();
+    world.clear_trackers();
+    world
+        .run_system_cached(crate::world::level::figures::draw_figures)
+        .unwrap();
+    assert!(!world.is_resource_changed::<Assets<AnimationClip>>());
+    assert!(!world.is_resource_changed::<Assets<AnimationGraph>>());
+    assert!(!world.is_resource_changed::<ClipNames>());
+    assert!(!world.is_resource_changed::<ClipCache>());
+
+    let mut pen = world
+        .run_system_cached_with(Pen::begin, (root, &Area::default(), &[][..], &[][..]))
+        .unwrap();
+    assert!(world.is_resource_changed::<Assets<AnimationClip>>());
+    assert!(world.is_resource_changed::<Assets<AnimationGraph>>());
+    assert!(world.is_resource_changed::<ClipNames>());
+    assert!(world.is_resource_changed::<ClipCache>());
+    let mut state = SystemState::<AreaDraw>::new(&mut world);
+    let (entity, image, clip) = pen.turn(state.get_mut(&mut world).unwrap(), &install, false, |d| {
+        let entity = d.commands.spawn(Name::new("first")).id();
+        let image = d.loader.images.reserve_handle();
+        d.loader.pending.push(Pending {
+            handles: vec![image.clone()],
+            cache_key: None,
+            task: Work::Done(Ok(vec![Image::default()])),
+        });
+        let clip = d.clips.reserve_handle();
+        d.made_clips
+            .push((clip.clone(), crate::world::pool::spawn(AnimationClip::default)));
+        (entity, image, clip)
+    });
+    pen.turn(state.get_mut(&mut world).unwrap(), &install, false, |d| {
+        assert_eq!(d.made_clips[0].0, clip);
+        assert_eq!(d.loader.pending[0].handles[0], image);
+        d.commands.entity(entity).insert(Name::new("second"));
+    });
+    state.apply(&mut world);
+    assert!(!world.resource::<Assets<Image>>().contains(&image));
+    assert!(!world.resource::<Assets<AnimationClip>>().contains(&clip));
+    world.run_system_cached_with(Pen::finish, &mut pen).unwrap();
+    assert!(world.resource::<Assets<Image>>().contains(&image));
+    assert!(world.resource::<Assets<AnimationClip>>().contains(&clip));
+    assert!(world.get::<Name>(entity).is_none());
+    pen.into_commands().apply(&mut world);
+    assert_eq!(world.get::<Name>(entity).unwrap().as_str(), "second");
 }

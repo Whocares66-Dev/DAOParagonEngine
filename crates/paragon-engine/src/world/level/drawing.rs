@@ -1,11 +1,12 @@
 //! The drawing of placed objects: a placeable's model and a creature's figure where they are placed, a creature's
 //! clips, and what the scripts make after the load.
 
+use super::MaterialDefinitions;
 use crate::render::material::{
     DefaultTextures,
     static_mesh::{DaoStatic, SceneLights, StaticInstances},
 };
-use crate::render::render_path::AreaLook;
+use crate::render::render_path::{AreaLight, AreaLook};
 use crate::world::level::creature_spawn::{Creature, DrawnAs};
 use crate::world::level::lights::{LevelLamp, LevelLights, LevelProbe, ObjectLighting};
 use crate::world::level::loader::{AreaRenderCache, Loader};
@@ -18,6 +19,52 @@ mod animation;
 mod runtime;
 
 pub use runtime::{DrawModel, corpse_model_of, draw_made, draw_models};
+
+/// The stores shared by area, runtime, cutscene and paperdoll drawing.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct DrawBatch<'w, 's> {
+    pub(super) commands: Commands<'w, 's>,
+    pub(super) definitions: Res<'w, MaterialDefinitions>,
+    pub(super) defaults: Res<'w, DefaultTextures>,
+    pub(super) look: Res<'w, AreaLook>,
+    pub(super) assets: DrawAssets<'w>,
+    pub(super) figures: FigureAssets<'w>,
+}
+
+/// Separate from DrawAssets so the loader and the drawing can borrow their stores together.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct FigureAssets<'w> {
+    light: Res<'w, AreaLight>,
+    pub(super) level_lights: Option<Res<'w, LevelLights>>,
+    bindposes: ResMut<'w, Assets<SkinnedMeshInverseBindposes>>,
+    pub(super) clips: crate::audio::creature_sound::NamedClips<'w>,
+    graphs: ResMut<'w, Assets<AnimationGraph>>,
+}
+
+impl FigureAssets<'_> {
+    pub(super) fn drawing<'l, 'a, 'w, 's>(
+        &'l mut self,
+        loader: &'l mut Loader<'a>,
+        commands: &'l mut Commands<'w, 's>,
+        root: Entity,
+        fills_from: usize,
+    ) -> Drawing<'l, 'a, 'w, 's> {
+        Drawing {
+            loader,
+            commands,
+            root,
+            fills_from,
+            bindposes: &mut self.bindposes,
+            clips: &mut self.clips.assets,
+            names: &mut self.clips.names,
+            graphs: &mut self.graphs,
+            cache: &mut self.clips.cache,
+            lights: self.level_lights.as_deref(),
+            ambient: self.light.ambient,
+            made_clips: Vec::new(),
+        }
+    }
+}
 
 /// What drawing a placed object takes: the loader, the commands and assets, the creatures' clips
 /// made so far, the level's lights and the root (spawn_area at an area's load, draw_made after).
