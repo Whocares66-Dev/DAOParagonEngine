@@ -4,7 +4,7 @@ use super::{FigureLit, figure_light_colour, light_colour};
 use crate::creature::figure::FigureOf;
 use crate::render::material::character::{CharacterLightData, CharacterLights, DaoCharacter};
 use crate::render::material::static_mesh::{DaoStatic, SceneLight, StaticInstances};
-use crate::render::render_path::{PathMaterials, Vanilla};
+use crate::render::render_path::{PathMaterials, Vanilla, material_handles};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::lights::{LevelLights, SceneLights};
 use crate::world::level::{LevelRoot, creature_spawn::DrawnAs, hero::Player};
@@ -623,14 +623,6 @@ pub(super) fn fill_figures(
         }
     }
     moving_lights
-}
-
-/// A material override may still be bound while the mesh's path material changes.
-fn material_handles<'a, M: bevy::pbr::Material>(
-    path: &'a Handle<M>,
-    bound: Option<&'a MeshMaterial3d<M>>,
-) -> impl Iterator<Item = &'a Handle<M>> {
-    std::iter::once(path).chain(bound.map(|bound| &bound.0).filter(|&handle| handle != path))
 }
 
 /// The irradiance of a state with no probe: `Math::Matrix4x4f::GetZero`'s (0x004D33C0) zero matrix, thrice

@@ -530,9 +530,7 @@ pub(super) fn make(
                 {
                     material.state = material.state.apply_state(PORTRAIT_SCENE_KEEPS_ALPHA);
                     let own = characters.add(material);
-                    entity.insert(crate::render::render_path::PathMaterials::private_character(
-                        own.clone(),
-                    ));
+                    crate::render::render_path::PathMaterials::bind_private_character(&mut entity, &own);
                     current.materials.push(own);
                 }
             }
@@ -815,6 +813,65 @@ mod tests {
             .init_resource::<PortraitNames>()
             .add_systems(Update, ask);
         (app, dir)
+    }
+
+    #[test]
+    fn portrait_face_heads_updates_bound_material_on_dress() {
+        use crate::render::material::character::{FaceHead, base_character};
+        use bevy::ecs::system::RunSystemOnce;
+
+        let (mut app, dir) = ask_test_app("face");
+        app.init_resource::<Registered>()
+            .init_resource::<Compiling>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<DaoCharacter>>()
+            .insert_resource(PortraitRig {
+                lights: default(),
+                cube: String::new(),
+            });
+        let world = app.world_mut();
+        let scene = world.spawn(Transform::IDENTITY).id();
+        let sitter = world.spawn((Transform::IDENTITY, ChildOf(scene))).id();
+        let head = world.spawn((Transform::IDENTITY, ChildOf(sitter))).id();
+        let original = world.resource_mut::<Assets<DaoCharacter>>().add(base_character());
+        let mesh = world
+            .spawn((
+                ChildOf(sitter),
+                Mesh3d::default(),
+                MeshMaterial3d(original.clone()),
+                FaceHead {
+                    head,
+                    material: original.clone(),
+                },
+            ))
+            .id();
+        world.resource_mut::<Studio>().current = Some(Current {
+            member: 1,
+            name: String::new(),
+            camera: Entity::PLACEHOLDER,
+            scene,
+            sitter,
+            pose: Pose::DEFAULT,
+            light: Entity::PLACEHOLDER,
+            bones: default(),
+            materials: Vec::new(),
+            dressed: false,
+            clip: None,
+            image: default(),
+            size: PORTRAIT_SIZE,
+            frames: 0,
+            age: 0,
+            quiet: 0,
+            read: false,
+            lit: None,
+        });
+        world.run_system_once_with(make, None).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+        let bound = &world.get::<MeshMaterial3d<DaoCharacter>>(mesh).unwrap().0;
+        assert_ne!(bound, &original);
+        let face = world.get::<FaceHead>(mesh).unwrap();
+        assert_eq!(face.head, head);
+        assert_eq!(&face.material, bound);
     }
 
     #[test]

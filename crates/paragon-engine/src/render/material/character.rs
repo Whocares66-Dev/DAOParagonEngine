@@ -400,36 +400,37 @@ impl Material for DaoCharacter {
 }
 
 #[cfg(test)]
+pub(crate) fn base_character() -> DaoCharacter {
+    DaoCharacter {
+        params: DaoCharacterParams::default(),
+        decal: Handle::default(),
+        tint_mask: Handle::default(),
+        normal_map: Handle::default(),
+        specular_mask: Handle::default(),
+        noise: Handle::default(),
+        reflection: Handle::default(),
+        emissive: Handle::default(),
+        emotions_mask0: Handle::default(),
+        emotions_mask1: Handle::default(),
+        emotions_normal: Handle::default(),
+        age_normal: Handle::default(),
+        brow_stubble: Handle::default(),
+        brow_stubble_normal: Handle::default(),
+        gore: Handle::default(),
+        remote_decal: Handle::default(),
+        state: Draw::opaque(),
+        order: 0.0,
+        orders: default(),
+        after_opaque: false,
+        origin: default(),
+    }
+}
+
+#[cfg(test)]
 mod prepass_tests {
     use super::*;
     use crate::render::state::AlphaTest;
     use bevy::render::render_resource::BlendState;
-
-    fn base_character() -> DaoCharacter {
-        DaoCharacter {
-            params: DaoCharacterParams::default(),
-            decal: Handle::default(),
-            tint_mask: Handle::default(),
-            normal_map: Handle::default(),
-            specular_mask: Handle::default(),
-            noise: Handle::default(),
-            reflection: Handle::default(),
-            emissive: Handle::default(),
-            emotions_mask0: Handle::default(),
-            emotions_mask1: Handle::default(),
-            emotions_normal: Handle::default(),
-            age_normal: Handle::default(),
-            brow_stubble: Handle::default(),
-            brow_stubble_normal: Handle::default(),
-            gore: Handle::default(),
-            remote_decal: Handle::default(),
-            state: Draw::opaque(),
-            order: 0.0,
-            orders: default(),
-            after_opaque: false,
-            origin: default(),
-        }
-    }
 
     #[test]
     fn character_prepass_is_enabled_and_routes_hair_cutouts_and_blends() {

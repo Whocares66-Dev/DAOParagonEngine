@@ -228,7 +228,7 @@ fn atmosphere_sets(
 /// ([`SceneFogs`](crate::render::material::scene_fog::SceneFogs)), which the level's static, terrain, vista, tree,
 /// character, water and VFX materials read, so none of them is touched (#597: a script animating the atmosphere or
 /// tactical zoom fog scaling had every one of them modified each tick); and, when a cutscene gives or ends an
-/// override, or the area's look comes or is made again ([`SkyRedraw`]), the sky dome's colour, cap and zenith.
+/// override, or the area's look comes or is made again ([`SkyRedraw`]), the colour, cap and zenith of both the sky dome and the clouds.
 fn update_sky(
     mut asked: MessageReader<SetFogOverride>,
     mut over: ResMut<FogOverride>,
@@ -237,6 +237,7 @@ fn update_sky(
     mut redraw: ResMut<SkyRedraw>,
     mut fogs: ResMut<crate::render::material::scene_fog::SceneFogs>,
     mut skies: ResMut<Assets<DaoSky>>,
+    mut clouds: ResMut<Assets<DaoClouds>>,
 ) {
     let blend = split_blend.map_or(0.0, |b| b.0);
     // A new area's look matters only while an override stands (the sky dome is made with the area's own otherwise).
@@ -269,10 +270,16 @@ fn update_sky(
         let zenith = over
             .0
             .map_or_else(|| look.sky.map_or(0.0, |s| s.fog.z), |f| f.zenith.to_radians());
+        let apply = |sky: &mut DaoSkyParams| {
+            sky.fog_colour = colour.extend(1.0);
+            sky.fog.x = 1.0 - cap;
+            sky.fog.z = zenith;
+        };
         for (_, m) in skies.iter_mut() {
-            m.params.fog_colour = colour.extend(1.0);
-            m.params.fog.x = 1.0 - cap;
-            m.params.fog.z = zenith;
+            apply(&mut m.params);
+        }
+        for (_, m) in clouds.iter_mut() {
+            apply(&mut m.params.sky);
         }
     }
 }
@@ -306,6 +313,14 @@ pub struct PathMaterials {
     pub(crate) override_state: Option<Box<crate::render::material_fade::MaterialOverride>>,
 }
 
+/// A material override may still be bound while the mesh's path material changes.
+pub(super) fn material_handles<'a, M: bevy::pbr::Material>(
+    path: &'a Handle<M>,
+    bound: Option<&'a MeshMaterial3d<M>>,
+) -> impl Iterator<Item = &'a Handle<M>> {
+    std::iter::once(path).chain(bound.map(|bound| &bound.0).filter(|&handle| handle != path))
+}
+
 impl PathMaterials {
     pub(crate) fn new(vanilla: Vanilla, instance: Option<u32>) -> Self {
         Self {
@@ -315,11 +330,17 @@ impl PathMaterials {
         }
     }
 
-    pub(crate) fn private_character(handle: Handle<DaoCharacter>) -> (Self, MeshMaterial3d<DaoCharacter>) {
-        (
+    /// A sitter owns its material permanently. Keep any face data local to that same copy.
+    #[cfg(feature = "gui")]
+    pub(crate) fn bind_private_character(entity: &mut EntityCommands, handle: &Handle<DaoCharacter>) {
+        entity.insert((
             Self::new(Vanilla::Character(handle.clone()), None),
-            MeshMaterial3d(handle),
-        )
+            MeshMaterial3d(handle.clone()),
+        ));
+        let own = handle.clone();
+        entity
+            .entry::<crate::render::material::character::FaceHead>()
+            .and_modify(move |mut face| face.material = own);
     }
 
     /// The authored character material before any active fade or glow/darkness override cloned it, when the mesh is
@@ -600,9 +621,71 @@ mod tests {
         .init_resource::<SkyRedraw>()
         .add_message::<SetFogOverride>()
         .init_resource::<crate::render::material::scene_fog::SceneFogs>()
+        .init_resource::<Assets<DaoClouds>>()
         .insert_resource(Assets::<DaoSky>::default())
         .add_systems(Update, update_sky);
         app
+    }
+
+    #[test]
+    fn cloud_fog_tracks_override_redraw_and_reset() {
+        use crate::render::state::Draw;
+        let mut app = atmosphere();
+        let area = DaoSkyParams {
+            fog: Vec4::new(1.0 - AREA_CAP, 0.0, 0.7, 2000.0),
+            fog_colour: Vec3::X.extend(1.0),
+            ..default()
+        };
+        app.world_mut().resource_mut::<AreaLook>().sky = Some(area);
+        let sky = app.world_mut().resource_mut::<Assets<DaoSky>>().add(DaoSky {
+            params: area,
+            disc: default(),
+            order: 0.0,
+            state: Draw::opaque(),
+        });
+        let cloud = app.world_mut().resource_mut::<Assets<DaoClouds>>().add(DaoClouds {
+            params: DaoCloudsParams {
+                sky: area,
+                opacity: Vec4::X * 0.4,
+                ..default()
+            },
+            texture_a: default(),
+            texture_b: default(),
+            perlin: default(),
+            order: 0.0,
+            state: Draw::opaque(),
+        });
+        let check = |app: &App, expected: DaoSkyParams| {
+            let dome = app.world().resource::<Assets<DaoSky>>().get(&sky).unwrap();
+            let clouds = app.world().resource::<Assets<DaoClouds>>().get(&cloud).unwrap();
+            assert_eq!(dome.params, expected);
+            assert_eq!(clouds.params.sky, expected);
+            assert_eq!(clouds.params.opacity, Vec4::X * 0.4);
+        };
+        let cutscene = DaoSkyParams {
+            fog_colour: Vec3::Y.extend(1.0),
+            fog: Vec4::new(1.0 - RECORD_CAP, 0.0, RECORD_ZENITH.to_radians(), area.fog.w),
+            ..area
+        };
+        ask(&mut app, Some(record()));
+        check(&app, cutscene);
+        // A live atmosphere redraw replaces both sky blocks before update_sky.
+        app.world_mut()
+            .resource_mut::<Assets<DaoClouds>>()
+            .get_mut(&cloud)
+            .unwrap()
+            .params
+            .sky = area;
+        app.world_mut()
+            .resource_mut::<Assets<DaoSky>>()
+            .get_mut(&sky)
+            .unwrap()
+            .params = area;
+        app.world_mut().resource_mut::<SkyRedraw>().0 = true;
+        app.update();
+        check(&app, cutscene);
+        ask(&mut app, None);
+        check(&app, area);
     }
 
     /// Asks for an override (or none, the null) and lets the atmosphere take it.
@@ -801,6 +884,7 @@ mod tests {
             .init_asset::<DaoVfx>()
             .init_asset::<DaoVfxMesh>()
             .init_asset::<DaoSky>()
+            .init_asset::<DaoClouds>()
             .insert_resource(AreaLook {
                 fog: Some((Vec3::X, AREA_INTENSITY, AREA_CAP)),
                 fog_tactical_multiplier: Some(0.5),
@@ -997,6 +1081,7 @@ mod tests {
     fn apply_materials_attaches_mesh_material_same_frame_after_update_spawn() {
         let mut app = App::new();
         app.add_plugins(RenderPathPlugin)
+            .init_resource::<Assets<DaoClouds>>()
             .insert_resource(Assets::<DaoSky>::default())
             .insert_resource(Assets::<DaoClouds>::default());
         let spawned = std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -1024,6 +1109,7 @@ mod tests {
     fn apply_materials_updates_mesh_material_when_swapped_on_spawn_frame() {
         let mut app = App::new();
         app.add_plugins(RenderPathPlugin)
+            .init_resource::<Assets<DaoClouds>>()
             .insert_resource(Assets::<DaoSky>::default())
             .insert_resource(Assets::<DaoClouds>::default());
         let first = Handle::<DaoCharacter>::default();

@@ -464,7 +464,9 @@ fn sync_character_lights_inner(
     if !materials_changed && !lights.full_rebuild && both_exist {
         if has_dirty_materials {
             let mut needs_rebuild = false;
-            let compact_limit = lights.slots.len().max(1024).saturating_mul(16);
+            // Reclaim abandoned ranges before asking Bevy to grow the storage buffer.
+            let capacity = buffers.get(&CHARACTER_LIGHTS).unwrap().buffer_size() as usize / CharacterLightData::BYTES;
+            let compact_limit = lights.slots.len().max(1024).saturating_mul(16).min(capacity);
             let mut idx = 0;
             while idx < lights.dirty_materials.len() {
                 let id = lights.dirty_materials[idx];
@@ -698,40 +700,39 @@ pub(in crate::render::material) fn write_character_lights(
     mut last_rows: Local<Option<(BufferId, u64)>>,
     mut last_slices: Local<Option<(BufferId, u64)>>,
 ) {
-    if let Some(gpu_lights) = buffers.get(CHARACTER_LIGHTS.id()) {
-        let current = (gpu_lights.buffer.id(), lights.rows_revision);
-        let lights_src = lights.rows.as_flattened();
-        if *last_rows != Some(current)
-            && !lights_src.is_empty()
-            && (lights_src.len() as u64) <= gpu_lights.buffer.size()
-        {
-            write_incremental_ranges(
-                &queue,
-                &gpu_lights.buffer,
-                lights_src,
-                lights.rows_revision,
-                &lights.last_rows_upload,
-                *last_rows,
-            );
-            *last_rows = Some(current);
-        }
+    let (Some(rows), Some(slices)) = (
+        buffers.get(CHARACTER_LIGHTS.id()),
+        buffers.get(CHARACTER_LIGHT_SLICES.id()),
+    ) else {
+        return;
+    };
+    let row_bytes = lights.rows.as_flattened();
+    let slice_bytes = lights.slices.as_flattened();
+    // A late resize reaches PrepareAssets after extraction. Keep the previous pair
+    // intact until both allocations fit, including when compaction moved old rows.
+    if row_bytes.len() as u64 > rows.buffer.size() || slice_bytes.len() as u64 > slices.buffer.size() {
+        return;
     }
-    if let Some(gpu_slices) = buffers.get(CHARACTER_LIGHT_SLICES.id()) {
-        let current = (gpu_slices.buffer.id(), lights.slices_revision);
-        let slices_src = lights.slices.as_flattened();
-        if *last_slices != Some(current)
-            && !slices_src.is_empty()
-            && (slices_src.len() as u64) <= gpu_slices.buffer.size()
-        {
-            write_incremental_ranges(
-                &queue,
-                &gpu_slices.buffer,
-                slices_src,
-                lights.slices_revision,
-                &lights.last_slices_upload,
-                *last_slices,
-            );
-            *last_slices = Some(current);
+    for (gpu, bytes, revision, ranges, last) in [
+        (
+            rows,
+            row_bytes,
+            lights.rows_revision,
+            &lights.last_rows_upload,
+            &mut *last_rows,
+        ),
+        (
+            slices,
+            slice_bytes,
+            lights.slices_revision,
+            &lights.last_slices_upload,
+            &mut *last_slices,
+        ),
+    ] {
+        let current = (gpu.buffer.id(), revision);
+        if *last != Some(current) {
+            write_incremental_ranges(&queue, &gpu.buffer, bytes, revision, ranges, *last);
+            *last = Some(current);
         }
     }
 }
@@ -739,8 +740,8 @@ pub(in crate::render::material) fn write_character_lights(
 #[cfg(test)]
 mod light_tests {
     use super::super::DaoCharacterUniform;
+    use super::super::base_character;
     use super::*;
-    use crate::render::state::Draw;
     use bevy::render::render_resource::ShaderType;
 
     fn read_slice(buffers: &Assets<ShaderBuffer>, slot: u32) -> [u32; 4] {
@@ -779,6 +780,44 @@ mod light_tests {
     }
 
     #[test]
+    fn face_heads_updates_bound_private_material_slot() {
+        use super::super::{FaceHead, face_heads};
+        use crate::render::render_path::{PathMaterials, Vanilla};
+
+        let mut app = App::new();
+        app.init_resource::<CharacterLights>()
+            .init_resource::<Assets<DaoCharacter>>()
+            .init_resource::<Assets<ShaderBuffer>>()
+            .add_systems(
+                PostUpdate,
+                (sync_character_lights, face_heads, flush_character_lights_after_lights).chain(),
+            );
+        let mut materials = app.world_mut().resource_mut::<Assets<DaoCharacter>>();
+        let original = materials.add(base_character());
+        let cloned = materials.get(&original).unwrap().clone();
+        let bound = materials.add(cloned.clone());
+        let pending = materials.add(cloned);
+        let at = Vec3::new(2.0, 3.0, 4.0);
+        let head = app.world_mut().spawn(GlobalTransform::from_translation(at)).id();
+        // A pending override can precede the deferred MeshMaterial3d replacement.
+        app.world_mut().spawn((
+            FaceHead {
+                head,
+                material: original.clone(),
+            },
+            ViewVisibility::VISIBLE,
+            MeshMaterial3d(bound.clone()),
+            PathMaterials::new(Vanilla::Character(pending.clone()), None),
+        ));
+        app.update();
+        let lights = app.world().resource::<CharacterLights>();
+        let buffers = app.world().resource::<Assets<ShaderBuffer>>();
+        for handle in [original, bound, pending] {
+            assert_eq!(read_face(buffers, lights.slots[&handle.id()]).0, at.extend(1.0));
+        }
+    }
+
+    #[test]
     fn packs_unbounded_and_legacy_character_lights_with_stable_slots() {
         let mut app = App::new();
         app.init_resource::<CharacterLights>()
@@ -812,27 +851,8 @@ mod light_tests {
         let mut params = DaoCharacterParams::default();
         params.set_lights(&inputs);
         let material = DaoCharacter {
-            origin: None,
             params,
-            decal: default(),
-            tint_mask: default(),
-            normal_map: default(),
-            specular_mask: default(),
-            noise: default(),
-            reflection: default(),
-            emissive: default(),
-            emotions_mask0: default(),
-            emotions_mask1: default(),
-            emotions_normal: default(),
-            age_normal: default(),
-            brow_stubble: default(),
-            brow_stubble_normal: default(),
-            gore: default(),
-            remote_decal: default(),
-            state: Draw::opaque(),
-            order: 0.0,
-            orders: default(),
-            after_opaque: false,
+            ..base_character()
         };
         let mut legacy = material.clone();
         legacy.params.misc.z = 4.0;
@@ -994,29 +1014,7 @@ mod light_tests {
             .init_resource::<Assets<ShaderBuffer>>()
             .add_systems(PostUpdate, sync_character_lights);
 
-        let blank = DaoCharacter {
-            origin: None,
-            params: DaoCharacterParams::default(),
-            decal: default(),
-            tint_mask: default(),
-            normal_map: default(),
-            specular_mask: default(),
-            noise: default(),
-            reflection: default(),
-            emissive: default(),
-            emotions_mask0: default(),
-            emotions_mask1: default(),
-            emotions_normal: default(),
-            age_normal: default(),
-            brow_stubble: default(),
-            brow_stubble_normal: default(),
-            gore: default(),
-            remote_decal: default(),
-            state: Draw::opaque(),
-            order: 0.0,
-            orders: default(),
-            after_opaque: false,
-        };
+        let blank = base_character();
         let handles: Vec<_> = {
             let mut materials = app.world_mut().resource_mut::<Assets<DaoCharacter>>();
             (0..64).map(|_| materials.add(blank.clone())).collect()
@@ -1042,5 +1040,160 @@ mod light_tests {
         ];
         expected.sort_unstable_by_key(|r| r.start);
         assert_eq!(lights.last_slices_upload, expected);
+    }
+}
+
+#[cfg(test)]
+mod growth_tests {
+    use super::super::base_character;
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::render::{
+        MainWorld,
+        render_resource::{BufferDescriptor, BufferUsages, CommandEncoderDescriptor, MapMode, PollType},
+        renderer::{RenderDevice, initialize_renderer},
+        settings::Backends,
+    };
+
+    fn full_table() -> (MainWorld, Vec<Handle<DaoCharacter>>) {
+        let mut world = MainWorld::default();
+        world.init_resource::<Assets<ShaderBuffer>>();
+        world.init_resource::<CharacterLights>();
+        world.init_resource::<Assets<DaoCharacter>>();
+        let mut materials = world.resource_mut::<Assets<DaoCharacter>>();
+        let mut material = base_character();
+        material.params.set_character_lights(
+            &[CharacterLightData {
+                pos_reach: Vec4::ONE,
+                color: Vec4::ONE,
+            }; 8],
+        );
+        let handles = (0..512).map(|_| materials.add(material.clone())).collect();
+        world.run_system_once(sync_character_lights).unwrap();
+        assert_eq!(world.resource::<CharacterLights>().rows.len(), INITIAL_LIGHT_ROWS);
+        (world, handles)
+    }
+
+    fn resize_slot(world: &mut World, handle: &Handle<DaoCharacter>, count: usize) {
+        world
+            .resource_mut::<Assets<DaoCharacter>>()
+            .bypass_change_detection()
+            .get_mut_untracked(handle.id())
+            .unwrap()
+            .params
+            .set_character_lights(&vec![
+                CharacterLightData {
+                    pos_reach: Vec4::X,
+                    color: Vec4::Y
+                };
+                count
+            ]);
+        world.resource_mut::<CharacterLights>().mark_material_dirty(handle.id());
+        world.run_system_once(flush_character_lights_after_lights).unwrap();
+    }
+
+    #[test]
+    fn late_light_growth_compacts_before_reallocating() {
+        let (mut world, handles) = full_table();
+        resize_slot(&mut world, &handles[1], 7);
+        resize_slot(&mut world, &handles[0], 9);
+        assert_eq!(
+            world
+                .resource::<Assets<ShaderBuffer>>()
+                .get(&CHARACTER_LIGHTS)
+                .unwrap()
+                .buffer_size(),
+            (INITIAL_LIGHT_ROWS * CharacterLightData::BYTES) as u64
+        );
+    }
+
+    fn gpu_buffer(device: &RenderDevice, size: usize) -> GpuShaderBuffer {
+        let buffer_usage = BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC;
+        let buffer = device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: size as u64,
+            usage: buffer_usage,
+            mapped_at_creation: false,
+        });
+        GpuShaderBuffer {
+            buffer,
+            label: "character light test".into(),
+            buffer_usage,
+            had_data: true,
+        }
+    }
+
+    fn published_count(render: &App, device: &RenderDevice) -> usize {
+        let buffers = render.world().resource::<RenderAssets<GpuShaderBuffer>>();
+        let rows = buffers.get(CHARACTER_LIGHTS.id()).unwrap();
+        let slices = &buffers.get(CHARACTER_LIGHT_SLICES.id()).unwrap().buffer;
+        let size = slices.size();
+        let queue = render.world().resource::<RenderQueue>();
+        let readback = device.create_buffer(&BufferDescriptor {
+            label: None,
+            size,
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
+        encoder.copy_buffer_to_buffer(slices, 0, &readback, 0, size);
+        let submission = queue.submit([encoder.finish()]);
+        let slice = readback.slice(..);
+        let (send, receive) = std::sync::mpsc::channel();
+        slice.map_async(MapMode::Read, move |result| send.send(result).unwrap());
+        device
+            .poll(PollType::Wait {
+                submission_index: Some(submission),
+                timeout: None,
+            })
+            .unwrap();
+        receive.recv().unwrap().unwrap();
+        let capacity = rows.buffer.size() as usize / CharacterLightData::BYTES;
+        slice
+            .get_mapped_range()
+            .unwrap()
+            .chunks_exact(SLOT_BYTES)
+            .map(|slot| {
+                let start = u32::from_ne_bytes(slot[..4].try_into().unwrap()) as usize;
+                let count = u32::from_ne_bytes(slot[4..8].try_into().unwrap()) as usize;
+                assert!(
+                    count == 0 || start + count <= capacity,
+                    "{start} + {count} exceeds {capacity} GPU rows"
+                );
+                count
+            })
+            .sum()
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter for buffer readback"]
+    fn late_light_growth_never_publishes_unavailable_rows() {
+        let (world, handles) = full_table();
+        let gpu = bevy::tasks::block_on(initialize_renderer(Backends::all(), None, &default()));
+        let device = gpu.0;
+        let mut buffers = RenderAssets::<GpuShaderBuffer>::default();
+        let bytes = INITIAL_LIGHT_ROWS * CharacterLightData::BYTES;
+        buffers.insert(CHARACTER_LIGHTS.id(), gpu_buffer(&device, bytes));
+        buffers.insert(
+            CHARACTER_LIGHT_SLICES.id(),
+            gpu_buffer(&device, (handles.len() + 1) * SLOT_BYTES),
+        );
+        let mut render = App::new();
+        render
+            .insert_resource(world)
+            .insert_resource(gpu.1)
+            .insert_resource(buffers)
+            .add_systems(Update, write_character_lights);
+        render.update();
+        assert_eq!(published_count(&render, &device), INITIAL_LIGHT_ROWS);
+        resize_slot(&mut render.world_mut().resource_mut::<MainWorld>(), &handles[0], 9);
+        render.update();
+        assert_eq!(published_count(&render, &device), INITIAL_LIGHT_ROWS);
+        render
+            .world_mut()
+            .resource_mut::<RenderAssets<GpuShaderBuffer>>()
+            .insert(CHARACTER_LIGHTS.id(), gpu_buffer(&device, bytes * 2));
+        render.update();
+        assert_eq!(published_count(&render, &device), INITIAL_LIGHT_ROWS + 1);
     }
 }

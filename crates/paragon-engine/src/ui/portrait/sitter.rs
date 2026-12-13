@@ -1,7 +1,7 @@
 //! Preparing a portrait's subject and posing the offscreen figure.
 
 use super::{LAYER, PAPERDOLL, Rig};
-use crate::render::material::character::DaoCharacter;
+use crate::render::material::character::{DaoCharacter, FaceHead};
 use crate::world::level::figures::Paperdoll;
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
@@ -112,6 +112,7 @@ pub(crate) fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut
             Mesh3d,
             bevy::mesh::skinning::SkinnedMesh,
             MeshMaterial3d<DaoCharacter>,
+            FaceHead,
             MeshMaterial3d<StandardMaterial>,
             crate::world::level::live_material::LiveMaterial,
             crate::render::render_path::PathMaterials,
@@ -121,6 +122,16 @@ pub(crate) fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut
         )>();
         let mut cloner = builder.finish();
         cloner.clone_entity_mapped(world, root, &mut map);
+        // The head bone can be visited after the face, so use the completed entity map.
+        for &copy in map.values() {
+            if let Some(mut face) = world.get_mut::<FaceHead>(copy) {
+                if let Some(&head) = map.get(&face.head) {
+                    face.head = head;
+                } else {
+                    world.entity_mut(copy).remove::<FaceHead>();
+                }
+            }
+        }
         if let Ok(mut entity) = world.get_entity_mut(clone) {
             entity.insert((
                 Transform {

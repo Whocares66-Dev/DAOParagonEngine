@@ -69,9 +69,7 @@ pub(super) fn dress(
             && let Some(material) = characters.get(handle).cloned()
         {
             let made = characters.add(own(material));
-            entity.insert(crate::render::render_path::PathMaterials::private_character(
-                made.clone(),
-            ));
+            crate::render::render_path::PathMaterials::bind_private_character(&mut entity, &made);
             materials.push(made);
         }
     }

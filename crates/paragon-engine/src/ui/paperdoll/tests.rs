@@ -168,8 +168,18 @@ fn collect_bones_keeps_skeleton_root_when_equipment_parts_have_duplicate_root_no
 /// on `descendants(copy) < descendants(root)` or misaligning skinned joints.
 #[test]
 fn copy_of_and_dress_succeed_when_source_gains_children_before_dressing() {
+    dressed_copy(false);
+}
+
+#[test]
+fn paperdoll_face_uses_cloned_head_and_private_material() {
+    dressed_copy(true);
+}
+
+fn dressed_copy(with_face: bool) {
     use super::dress::{Pair, Parts, dress};
     use crate::render::material::character::DaoCharacter;
+    use crate::render::material::character::{FaceHead, base_character};
     use crate::ui::portrait::{ClonedFrom, Rig, copy_of};
     use bevy::camera::visibility::RenderLayers;
     use bevy::ecs::system::RunSystemOnce;
@@ -194,6 +204,13 @@ fn copy_of_and_dress_succeed_when_source_gains_children_before_dressing() {
             ChildOf(source),
         ))
         .id();
+
+    if with_face {
+        let material = world.resource_mut::<Assets<DaoCharacter>>().add(base_character());
+        world
+            .entity_mut(mesh)
+            .insert((MeshMaterial3d(material.clone()), FaceHead { head: bone, material }));
+    }
 
     let copy = world
         .run_system_once(
@@ -241,5 +258,14 @@ fn copy_of_and_dress_succeed_when_source_gains_children_before_dressing() {
 
     assert_eq!(world.get::<SkinnedMesh>(cloned_mesh).unwrap().joints, vec![cloned_bone]);
     assert_eq!(world.get::<RenderLayers>(cloned_mesh), Some(&RenderLayers::layer(2)));
+    if with_face {
+        let face = world.get::<FaceHead>(cloned_mesh).expect("copied Face0");
+        assert_eq!(face.head, cloned_bone);
+        assert_eq!(
+            face.material,
+            world.get::<MeshMaterial3d<DaoCharacter>>(cloned_mesh).unwrap().0
+        );
+        assert_ne!(face.material, world.get::<FaceHead>(mesh).unwrap().material);
+    }
     assert!(world.get::<ClonedFrom>(copy).is_none());
 }
