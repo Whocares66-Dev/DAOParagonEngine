@@ -183,10 +183,7 @@ impl TreeSet {
         if let (Some(from), Some(to)) = (self.index_of(tree), self.index_of(before))
             && to < from
         {
-            let names = self.names_mut();
-            let name = names.remove(from);
-            names.insert(to, name);
-            self.restamp();
+            self.relocate(from, to);
         }
     }
 
@@ -211,24 +208,22 @@ impl TreeSet {
         let Some(from) = self.names.iter().position(|n| n == wanted) else {
             return;
         };
-        let moved = match to {
-            0 => from != 0,
-            LAST => from + 1 != self.names.len(),
-            _ => usize::try_from(to).is_ok_and(|to| to != from),
-        };
-        if !moved {
+        let destination = if to == LAST {
+            self.names.len() - 1
+        } else if let Ok(index) = usize::try_from(to) {
+            index
+        } else {
             return;
+        };
+        if destination != from {
+            self.relocate(from, destination);
         }
+    }
+
+    fn relocate(&mut self, from: usize, to: usize) {
         let names = self.names_mut();
         let tree = names.remove(from);
-        match to {
-            0 => names.insert(0, tree),
-            LAST => names.push(tree),
-            _ => {
-                let to = usize::try_from(to).unwrap_or(0).min(names.len());
-                names.insert(to, tree);
-            }
-        }
+        names.insert(to.min(names.len()), tree);
         self.restamp();
     }
 

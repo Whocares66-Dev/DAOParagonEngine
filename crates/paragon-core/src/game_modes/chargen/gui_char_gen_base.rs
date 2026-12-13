@@ -345,44 +345,39 @@ pub fn handle_message_char_gen_end_message(
     save_game: bool,
     paperdoll: bool,
 ) -> Vec<CharGenEndStep> {
-    let mut steps = Vec::new();
+    use CharGenEndStep::*;
+
     let module = world.module();
-    if world.get(module).is_some() {
-        let creation = message.mode == 0;
-        let hero = world.hero();
-        let heros_end = message.creature == hero && message.exit == CHAR_GEN_END_HERO_EXIT;
-        if creation {
-            steps.push(CharGenEndStep::SetGameModeLoading);
-        } else if heros_end {
-            steps.push(CharGenEndStep::SendOnlineTelemetry);
-        }
-        steps.push(CharGenEndStep::DeliverNow(Box::new(module_event(
-            module,
-            crate::gui::levelup::CHARGEN_END,
-            vec![message.creature],
-            vec![message.mode, message.exit],
-        ))));
-        let hero_creature = world
-            .get(hero)
-            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
-        if save_game && hero_creature {
-            if creation {
-                // 0x007FCCB2: with the flag clear and the hero's own end (0x007FCC97 taken) or not (0x007FCCAC's mode
-                // 0).
-                steps.push(CharGenEndStep::RecordStorySoFarLevelUp);
-                if paperdoll {
-                    steps.push(CharGenEndStep::UpdateCharacterPortrait);
-                    steps.push(CharGenEndStep::WriteHeroStatsXml);
-                }
-            } else if heros_end && !world.interface().can_level_up.contains(&hero) {
-                // 0x007FCC99: then to 0x007FCD12, whose drain a level-up's mode skips.
-                steps.push(CharGenEndStep::RecordStorySoFarLevelUp);
-            }
-        }
-        if creation {
-            steps.push(CharGenEndStep::AiMasterUpdate);
+    if world.get(module).is_none() {
+        return vec![ClearCharGenCreature];
+    }
+    let mut steps = Vec::new();
+    let creation = message.mode == 0;
+    let hero = world.hero();
+    let heros_end = message.creature == hero && message.exit == CHAR_GEN_END_HERO_EXIT;
+    if creation {
+        steps.push(SetGameModeLoading);
+    } else if heros_end {
+        steps.push(SendOnlineTelemetry);
+    }
+    steps.push(DeliverNow(Box::new(module_event(
+        module,
+        crate::gui::levelup::CHARGEN_END,
+        vec![message.creature],
+        vec![message.mode, message.exit],
+    ))));
+    let hero_creature = world
+        .get(hero)
+        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
+    if save_game && hero_creature && (creation || (heros_end && !world.interface().can_level_up.contains(&hero))) {
+        steps.push(RecordStorySoFarLevelUp);
+        if creation && paperdoll {
+            steps.extend([UpdateCharacterPortrait, WriteHeroStatsXml]);
         }
     }
-    steps.push(CharGenEndStep::ClearCharGenCreature);
+    if creation {
+        steps.push(AiMasterUpdate);
+    }
+    steps.push(ClearCharGenCreature);
     steps
 }

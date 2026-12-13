@@ -211,6 +211,33 @@ fn a_spoken_line_is_recorded_by_its_visibility() {
     }
 }
 
+#[test]
+fn a_failed_shown_line_keeps_its_record_and_the_previous_lines_replies() {
+    use crate::conversation::{dialogue_mode::Screen, walk::Played};
+
+    let mut file = line_reply_line();
+    let line = file.lines[2].as_mut().unwrap();
+    line.action = script("missing");
+    line.visibility = 2;
+    let mut s = Stage::new(file);
+    s.book.fails.insert("missing");
+    let mut conversation = Conversation::open(s.library.open("talk").unwrap(), s.owner, OBJECT_INVALID);
+    let mut screen = Screen::default();
+    s.with(|_, barks, talk| {
+        assert!(conversation.start(talk, barks));
+        assert_eq!(
+            conversation.play_start_line(talk, Some(&mut screen), barks),
+            Played::GoesOn
+        );
+        conversation.offer_replies(talk, 0, Some(&mut screen));
+        assert_eq!(conversation.play(talk, 2, Some(&mut screen), barks), Played::Ends);
+    });
+    assert_eq!(s.book.ran("missing")[0].seen, [12]);
+    assert_eq!(s.world.conversation_state().lines_spoken, [12]);
+    assert_eq!(conversation.current_line(), Some(2));
+    assert_eq!(screen.reply_state(), (Some(0), [Reply::Line(1)].as_slice()));
+}
+
 /// When a line is played or a reply taken, the conversation shall immediately record it seen before its action runs,
 /// the record kept where the action cannot be run. [PlayLine 0x007F1EF0: 0x007F215A; Advance 0x007F1910: 0x007F1983,
 /// 0x007F1996, 0x007F199B]

@@ -8,6 +8,11 @@ use crate::game_modes::staging::{self, EntryStep, LineTimer, Lockout};
 use crate::scripting::value::OBJECT_INVALID;
 
 impl Screen {
+    #[cfg(test)]
+    pub(in crate::conversation) fn reply_state(&self) -> (Option<u32>, &[Reply]) {
+        (self.npc_line, &self.replies)
+    }
+
     /// `ShowResponses` (0x00690B70): the replies offered, an empty list until the line's time is up.
     pub(in crate::conversation) fn offer(&mut self, replies: Vec<u32>) {
         self.replies.clear();

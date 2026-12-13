@@ -11,7 +11,6 @@ use crate::conversation::line_rules::{
 use crate::conversation::participants::release_effects;
 use crate::conversation::{Scripts, tags};
 use crate::world::World;
-use std::collections::HashSet;
 
 /// What `OfferReplies` (0x007F1A40, [`Conversation::offer_replies`]) did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,24 +33,26 @@ pub enum Answer {
     ByItself,
 }
 
-/// The tail every played line ends with (0x007F215A): marked seen (once a game, then once a conversation), made the
-/// current line (+0x38), its action run with DialogIsAmbient the conversation's kind; false where the action cannot
-/// run.
-fn finish_line(
-    talk: &mut Talk<'_>,
-    owner: u32,
-    kind: Kind,
-    used: &mut HashSet<u32>,
-    current: &mut Option<u32>,
-    line: u32,
-    l: &FileLine,
-) -> bool {
-    spoken(talk.world, used, line, l);
-    *current = Some(line);
-    run_action(talk.world, talk.scripts, owner, &l.action, kind == Kind::Bark)
-}
-
 impl Conversation {
+    /// The tail of `PlayLine` (0x007F215A) records the line before its action. Only a successful action
+    /// makes it the NPC line whose replies the dialogue mode offers (0x007F2197).
+    fn finish_line(&mut self, talk: &mut Talk<'_>, line: u32, screen: Option<&mut Screen>) -> Played {
+        let Some(l) = self.file.line(line) else {
+            return Played::Ends;
+        };
+        spoken(talk.world, &mut self.spoken.used, line, l);
+        self.current = Some(line);
+        if !run_action(talk.world, talk.scripts, self.owner, &l.action, self.kind == Kind::Bark) {
+            return Played::Ends;
+        }
+        if self.kind == Kind::Dialogue
+            && let Some(screen) = screen
+        {
+            screen.played(line);
+        }
+        Played::GoesOn
+    }
+
     /// `PlayStartLine` (0x007F2370): the player's side is the party's leader (party +0x1E8), the owner and then the
     /// player become participants, and the start line is played; with none it ends.
     pub(in crate::conversation) fn play_start_line(
@@ -134,25 +135,7 @@ impl Conversation {
                 return (Played::GoesOn, false);
             }
             self.spoken.passed += 1;
-            let played = if finish_line(
-                talk,
-                self.owner,
-                self.kind,
-                &mut self.spoken.used,
-                &mut self.current,
-                line,
-                l,
-            ) {
-                if self.kind == Kind::Dialogue
-                    && let Some(screen) = screen
-                {
-                    screen.played(line);
-                }
-                Played::GoesOn
-            } else {
-                Played::Ends
-            };
-            return (played, true);
+            return (self.finish_line(talk, line, screen), true);
         }
         switch(talk.world, talk.scripts, self.owner, l, true);
         let speaker = tags::speaker_of(talk.world, self.owner, &l.speaker);
@@ -178,43 +161,19 @@ impl Conversation {
         let passed = passed_over(talk.files.shows_no_text(l.text), l);
         if passed {
             self.spoken.passed += 1;
-            if !finish_line(
-                talk,
-                self.owner,
-                self.kind,
-                &mut self.spoken.used,
-                &mut self.current,
-                line,
-                l,
-            ) {
-                return (Played::Ends, true);
+        } else {
+            if !self.begun {
+                self.begun = true;
+                dialogue_mode::begin_conversation(screen, talk, self);
             }
-            screen.played(line);
-            return (Played::GoesOn, true);
+            dialogue_mode::show_line(screen, talk, self, speaker, line);
+            self.spoken.passed = 0;
         }
-        if !self.begun {
-            self.begun = true;
-            dialogue_mode::begin_conversation(screen, talk, self);
+        let played = self.finish_line(talk, line, Some(screen));
+        if played == Played::GoesOn && !passed {
+            screen.offer(Vec::new());
         }
-        dialogue_mode::show_line(screen, talk, self, speaker, line);
-        self.spoken.passed = 0;
-        let Some(l) = self.file.line(line) else {
-            return (Played::Ends, false);
-        };
-        if !finish_line(
-            talk,
-            self.owner,
-            self.kind,
-            &mut self.spoken.used,
-            &mut self.current,
-            line,
-            l,
-        ) {
-            return (Played::Ends, false);
-        }
-        screen.played(line);
-        screen.offer(Vec::new());
-        (Played::GoesOn, false)
+        (played, passed)
     }
 
     /// The ambient branch of `PlayLine` from 0x007F206E, the conversation the bark manager's: a line whose text is
@@ -241,19 +200,7 @@ impl Conversation {
             }
             self.spoken.passed = 0;
         }
-        if finish_line(
-            talk,
-            self.owner,
-            self.kind,
-            &mut self.spoken.used,
-            &mut self.current,
-            line,
-            l,
-        ) {
-            Played::GoesOn
-        } else {
-            Played::Ends
-        }
+        self.finish_line(talk, line, None)
     }
 
     /// `OfferReplies` (0x007F1A40) for the NPC line `npc` of a dialogue. Each of its children that is a reply and

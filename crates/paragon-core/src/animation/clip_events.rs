@@ -129,75 +129,57 @@ pub enum ClipEventKind {
     Other(u32),
 }
 
-impl ClipEventKind {
-    /// The kind of a clip file's event number.
-    pub fn of(id: u32) -> Self {
-        match id {
-            1 => Self::AttackImpact,
-            2 => Self::AttackImpactReaction,
-            3..=6 => Self::WeaponMoves(id),
-            7 => Self::AbilityImpact,
-            8 => Self::StoredNumber,
-            9 => Self::ProjectileLoad,
-            10 => Self::ProjectileLaunch,
-            11 => Self::BlendStart,
-            13 => Self::AnimationDone,
-            16 => Self::DetonateEmitter,
-            21 => Self::WeaponBlocked,
-            23 => Self::MovementLock,
-            24 => Self::MovementUnlock,
-            25 => Self::MovementSetTransition,
-            26 => Self::MovementSetOffset,
-            28 => Self::Decapitate,
-            29 => Self::DecapitateBlood,
-            30 => Self::DeathblowDamage,
-            31 => Self::DeathblowAttack,
-            32 => Self::DeathblowDieMerge,
-            33 => Self::GameSpeed,
-            34 => Self::VictimAttach,
-            35 => Self::ControllerOff,
-            36 => Self::ControllerOn,
-            37 => Self::AttackerAttach,
-            38 => Self::VfxInstant,
-            39 => Self::HideNode,
-            40 => Self::ShowNode,
-            other => Self::Other(other),
-        }
-    }
+macro_rules! clip_event_ids {
+    ($($id:literal => $kind:ident),+ $(,)?) => {
+        impl ClipEventKind {
+            /// The kind of a clip file's event number.
+            pub fn of(id: u32) -> Self {
+                match id {
+                    $($id => Self::$kind,)+
+                    3..=6 => Self::WeaponMoves(id),
+                    other => Self::Other(other),
+                }
+            }
 
-    /// The clip file's number for the kind.
-    pub fn id(self) -> u32 {
-        match self {
-            Self::AttackImpact => 1,
-            Self::AttackImpactReaction => 2,
-            Self::WeaponMoves(id) | Self::Other(id) => id,
-            Self::AbilityImpact => 7,
-            Self::StoredNumber => 8,
-            Self::ProjectileLoad => 9,
-            Self::ProjectileLaunch => 10,
-            Self::BlendStart => 11,
-            Self::AnimationDone => 13,
-            Self::DetonateEmitter => 16,
-            Self::WeaponBlocked => 21,
-            Self::MovementLock => 23,
-            Self::MovementUnlock => 24,
-            Self::MovementSetTransition => 25,
-            Self::MovementSetOffset => 26,
-            Self::Decapitate => 28,
-            Self::DecapitateBlood => 29,
-            Self::DeathblowDamage => 30,
-            Self::DeathblowAttack => 31,
-            Self::DeathblowDieMerge => 32,
-            Self::GameSpeed => 33,
-            Self::VictimAttach => 34,
-            Self::ControllerOff => 35,
-            Self::ControllerOn => 36,
-            Self::AttackerAttach => 37,
-            Self::VfxInstant => 38,
-            Self::HideNode => 39,
-            Self::ShowNode => 40,
+            /// The clip file's number for the kind.
+            pub fn id(self) -> u32 {
+                match self {
+                    $(Self::$kind => $id,)+
+                    Self::WeaponMoves(id) | Self::Other(id) => id,
+                }
+            }
         }
-    }
+    };
+}
+
+clip_event_ids! {
+    1 => AttackImpact,
+    2 => AttackImpactReaction,
+    7 => AbilityImpact,
+    8 => StoredNumber,
+    9 => ProjectileLoad,
+    10 => ProjectileLaunch,
+    11 => BlendStart,
+    13 => AnimationDone,
+    16 => DetonateEmitter,
+    21 => WeaponBlocked,
+    23 => MovementLock,
+    24 => MovementUnlock,
+    25 => MovementSetTransition,
+    26 => MovementSetOffset,
+    28 => Decapitate,
+    29 => DecapitateBlood,
+    30 => DeathblowDamage,
+    31 => DeathblowAttack,
+    32 => DeathblowDieMerge,
+    33 => GameSpeed,
+    34 => VictimAttach,
+    35 => ControllerOff,
+    36 => ControllerOn,
+    37 => AttackerAttach,
+    38 => VfxInstant,
+    39 => HideNode,
+    40 => ShowNode,
 }
 
 /// One mark crossed by a playhead (the exe's `AnimationEvent` record: its id at +0, its owner at +0x14, the clip's
@@ -511,6 +493,47 @@ mod tests {
                     .contains(&SyncRequest::ResetRootMotion(c))
             );
         }
+    }
+
+    #[test]
+    fn fixed_clip_event_numbers_match_their_kinds() {
+        use ClipEventKind::*;
+
+        let cases = [
+            (1, AttackImpact),
+            (2, AttackImpactReaction),
+            (7, AbilityImpact),
+            (8, StoredNumber),
+            (9, ProjectileLoad),
+            (10, ProjectileLaunch),
+            (11, BlendStart),
+            (13, AnimationDone),
+            (16, DetonateEmitter),
+            (21, WeaponBlocked),
+            (23, MovementLock),
+            (24, MovementUnlock),
+            (25, MovementSetTransition),
+            (26, MovementSetOffset),
+            (28, Decapitate),
+            (29, DecapitateBlood),
+            (30, DeathblowDamage),
+            (31, DeathblowAttack),
+            (32, DeathblowDieMerge),
+            (33, GameSpeed),
+            (34, VictimAttach),
+            (35, ControllerOff),
+            (36, ControllerOn),
+            (37, AttackerAttach),
+            (38, VfxInstant),
+            (39, HideNode),
+            (40, ShowNode),
+        ];
+        for (number, kind) in cases {
+            assert_eq!(ClipEventKind::of(number), kind);
+            assert_eq!(kind.id(), number);
+        }
+        assert_eq!(WeaponMoves(u32::MAX).id(), u32::MAX);
+        assert_eq!(Other(1).id(), 1);
     }
 
     /// A clip file's number is a kind as it is raised and the same number again for the body's readers.

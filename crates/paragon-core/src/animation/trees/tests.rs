@@ -130,6 +130,27 @@ fn move_tree_to_position_0x00a60810_another_position_is_the_index() {
     assert_eq!(s.stamp(), stamp);
 }
 
+#[test]
+fn move_tree_detaches_shared_names_only_when_the_destination_requires_a_move() {
+    let original = set(&["a", "b", "c"]);
+    let mut copy = original.clone();
+    let shared = |s: &TreeSet| std::ptr::eq(s.names().next().unwrap(), original.names().next().unwrap());
+    copy.move_tree("b", -1);
+    copy.move_tree("c", LAST);
+    assert!(shared(&copy));
+    assert_eq!(copy, original);
+
+    // An explicit oversized position is clamped only after removal, even for the last tree.
+    copy.move_tree("c", 99);
+    assert!(!shared(&copy));
+    assert_eq!(copy, original);
+
+    let mut copy = original.clone();
+    copy.move_tree("b", 99);
+    assert_eq!(copy, set(&["a", "c", "b"]));
+    assert_eq!(original, set(&["a", "b", "c"]));
+}
+
 /// A move changes only the order: the same names, each once, before and after.
 #[test]
 fn move_tree_to_position_0x00a60810_keeps_the_names() {
