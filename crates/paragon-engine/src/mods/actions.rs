@@ -115,14 +115,16 @@ fn apply_action_with_scripts(f: &mut paragon_core::scripting::commands::Function
             };
             commands::queue::queue_new_command(&mut f.game, *creature, cmd, -1, true);
         }
-        ModAction::DisplayFloaty { target, text, color } => {
-            f.game.world.interface_mut().floaties.push(FloatyRequest::Message {
-                object: *target,
-                text: text.clone(),
-                style: 0,
-                colour: *color,
-                duration: 2.0,
-            });
+        ModAction::DisplayFloaty { .. }
+        | ModAction::SetCooldown { .. }
+        | ModAction::SetAnimationFrozen { .. }
+        | ModAction::FaceTarget { .. }
+        | ModAction::SetPaused { by_player: false, .. } => apply_action_world_only(f.game.world, action),
+        ModAction::SetPaused {
+            paused,
+            by_player: true,
+        } => {
+            user_set_paused(&mut f.game, *paused);
         }
         ModAction::SignalModuleEvent {
             event_id,
@@ -139,34 +141,9 @@ fn apply_action_with_scripts(f: &mut paragon_core::scripting::commands::Function
             }
             f.game.world.deliver_now(module, ev, None);
         }
-        ModAction::SetCooldown {
-            creature,
-            ability,
-            item_tag,
-            remaining_secs,
-            total_secs,
-        } => {
-            if let Some(ab) = f.game.world.abilities_mut(*creature) {
-                ab.cooldowns_mut()
-                    .set_exact(*ability, item_tag, *remaining_secs, *total_secs);
-            }
-        }
         ModAction::RemoveEffectType { creature, effect_type } => {
             let kind = *effect_type;
             remove_effects_where(&mut f.game, *creature, |e| e.kind == kind);
-        }
-        ModAction::SetAnimationFrozen { creature, frozen } => {
-            set_animation_paused(f.game.world, *creature, *frozen);
-        }
-        ModAction::SetPaused { paused, by_player } => {
-            if *by_player {
-                user_set_paused(&mut f.game, *paused);
-            } else {
-                f.game.world.set_paused(*paused);
-            }
-        }
-        ModAction::FaceTarget { creature, target } => {
-            face_target_creature(f.game.world, *creature, *target);
         }
         ModAction::SpawnVfx {
             target,
@@ -312,4 +289,66 @@ fn plugin_poke_exposes_the_command_owner() {
     ecs.insert_resource(actions);
     flush_pre_tick_mod_actions(ecs);
     assert_eq!(w.script_state(id).unwrap().locals.objects.get("owner"), Some(&id));
+}
+
+#[test]
+fn world_actions_with_and_without_scripts_preserve_effects_and_pause_source() {
+    use paragon_core::world::state::object::ObjectType;
+
+    use paragon_core::game::abilities::giving::{Acquisition, add_ability};
+    struct ItemAbility;
+    impl paragon_core::world::game::Data for ItemAbility {
+        fn m2da_int(&self, _: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (row == 7 && column == "AbilityType").then_some(4)
+        }
+    }
+
+    for scripted in [false, true] {
+        for by_player in [false, true] {
+            let mut w = RulesWorld::default();
+            let id = w.add(ObjectType::Creature, "npc", "", w.module(), default());
+            let target = w.add(ObjectType::Creature, "target", "", w.module(), default());
+            w.place_mut(target).unwrap().position.x = -1.0;
+            // SetCooldown updates the timer created when a creature acquires the ability.
+            let item = w.add(ObjectType::Item, "item", "", w.module(), default());
+            let mut f = paragon_core::scripting::delivery::functions(&mut w);
+            f.game.tables = &ItemAbility;
+            assert!(add_ability(&mut f.game, id, 7, Some(item), Acquisition::FromSave));
+            let ecs = w.ecs_mut();
+            if scripted {
+                let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+                let install = paragon_assets::Index::build(&empty, None, None).unwrap();
+                ecs.insert_resource(crate::world::level::Install(install.into()));
+                ecs.init_resource::<crate::scripting::ScriptCache>();
+            }
+            let mut actions = ModActions::default();
+            actions.display_floaty(id, "test", 42);
+            actions.set_cooldown(id, 7, "item", 1.5, 3.0);
+            actions.set_animation_frozen(id, true);
+            actions.face_target(id, target);
+            actions.set_paused(true, by_player);
+            ecs.insert_resource(actions);
+            flush_pre_tick_mod_actions(ecs);
+
+            assert_eq!(
+                w.interface().floaties,
+                [FloatyRequest::Message {
+                    object: id,
+                    text: "test".into(),
+                    style: 0,
+                    colour: 42,
+                    duration: 2.0,
+                }]
+            );
+            let cd = &w.abilities(id).unwrap().cooldowns().entries()[0];
+            assert_eq!(
+                (cd.ability(), cd.tag(), cd.left(), cd.duration()),
+                (7, "item", 1.5, 3.0)
+            );
+            assert!(w.creature(id).unwrap().animation_paused);
+            assert!((w.place(id).unwrap().facing() - 90.0).abs() < 0.001);
+            assert!(w.paused());
+            assert_eq!(w.user_paused(), scripted && by_player);
+        }
+    }
 }

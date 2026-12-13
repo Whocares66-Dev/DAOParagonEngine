@@ -370,11 +370,13 @@ pub(crate) fn sync_native_options_and_keys(
 mod tests {
     use super::*;
     use crate::mods::gameplay_options::{self, GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS};
+    use crate::render::enhancements::{self, GraphicsEnhancements};
+    #[cfg(feature = "gui")]
     use crate::render::enhancements::{
-        self, AoMode, BloomMode, GRAPHICS_MOD_ID, GraphicsEnhancements, KEY_AO, KEY_BLOOM, KEY_LOD_DISTANCE, KEY_SMAA,
-        LodDistanceMode,
+        AoMode, BloomMode, GRAPHICS_MOD_ID, KEY_AO, KEY_BLOOM, KEY_LOD_DISTANCE, KEY_SMAA, LodDistanceMode,
     };
     use crate::ui::stats_overlay::{self, DEBUG_MOD_ID, KEY_SHOW_STATS};
+    #[cfg(feature = "gui")]
     use crate::ui::ui_scale::{self, KEY_UI_SCALE, UI_MOD_ID};
     use paragon_plugin::options::{KeyChord, ModOptionEntry, ModOptionSection, ModOptionsTab};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -425,6 +427,7 @@ mod tests {
                     gameplay_options::register_options,
                     enhancements::register_graphics_options,
                     stats_overlay::register_options,
+                    #[cfg(feature = "gui")]
                     ui_scale::register_options,
                 )
                     .chain(),
@@ -433,6 +436,7 @@ mod tests {
         app
     }
 
+    #[cfg(feature = "gui")]
     #[test]
     fn paragon_ini_roundtrips_all_four_builtin_sections() {
         let dir = TempSettingsDir::new("roundtrip");
@@ -510,6 +514,7 @@ ui_scale = Large (115%)
         assert_eq!(reg2.get_choice(UI_MOD_ID, KEY_UI_SCALE), Some(3));
     }
 
+    #[cfg(feature = "gui")]
     #[test]
     fn legacy_mods_paragon_ini_files_migrate_on_load_and_save_into_paragon_ini() {
         let dir = TempSettingsDir::new("legacy-migration");

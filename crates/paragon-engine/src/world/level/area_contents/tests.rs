@@ -178,3 +178,34 @@ fn kept_trigger_swap_does_not_cross_stationary_npc() {
     assert_eq!(visit(a), (vec![trigger], vec![8]));
     assert_eq!([visit(b), visit(a)], [(vec![trigger], vec![]), (vec![trigger], vec![])]);
 }
+
+#[test]
+fn changed_placement_counts_keep_geometry_but_rebuild_looks_and_models() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let mut area = Area::read(&install, ESTATE).unwrap();
+    let door = area.placeables.iter().find(|p| p.tag == KITCHEN_DOOR).unwrap().clone();
+    area.placeables = vec![door];
+    area.creatures.truncate(1);
+    assert_eq!(area.creatures.len(), 1);
+    let models = placeable_models(&install, &area);
+    let model = models[0].clone().unwrap();
+    for (creatures, placeables) in [(0, 1), (1, 0)] {
+        let mut world = World::new();
+        world.init_resource::<AreaRenderCache>();
+        world.insert_resource(PreparsedAreaAssets {
+            area_tag: area.tag.to_ascii_uppercase(),
+            creature_looks: vec![None; creatures],
+            placeable_models: vec![None; placeables],
+            placeables_batch: prepare_model_batch(&install, None, [(model.clone(), ModelChunkFlags::PLAIN)], true),
+            creatures_batch: default(),
+        });
+        let (looks, rebuilt) = placement_assets(&mut world, &install, &area);
+        assert_eq!(looks, [None]);
+        assert_eq!(rebuilt, models);
+        let prepared = &world.resource::<AreaRenderCache>().cache.prepared;
+        assert!(prepared.models[&model.to_ascii_lowercase()].is_ok());
+        assert!(!prepared.meshes.is_empty());
+    }
+}

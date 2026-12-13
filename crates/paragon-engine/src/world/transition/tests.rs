@@ -6,6 +6,7 @@ fn level_teardown_removes_hero_drawings_paperdolls_and_orphaned_vfx_before_next_
     let root = world.spawn(LevelRoot).id();
     let attached_hero = world.spawn((Player, ChildOf(root))).id();
     let detached_hero = world.spawn(Player).id();
+    #[cfg(feature = "gui")]
     let paperdoll = world
         .spawn(crate::world::level::Paperdoll {
             look: None,
@@ -37,6 +38,7 @@ fn level_teardown_removes_hero_drawings_paperdolls_and_orphaned_vfx_before_next_
     assert!(world.get_entity(root).is_err());
     assert!(world.get_entity(attached_hero).is_err());
     assert!(world.get_entity(detached_hero).is_err());
+    #[cfg(feature = "gui")]
     assert!(world.get_entity(paperdoll).is_err());
     assert!(world.get_entity(overlay).is_err());
     assert!(world.get_entity(orphaned_vfx).is_err());

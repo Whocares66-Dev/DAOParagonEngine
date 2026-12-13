@@ -8,6 +8,7 @@ use crate::save::savegame::{LoadedGame, SaveTree};
 use crate::scripting::rules;
 use crate::world::area::Area;
 use crate::world::level::{GameDir, ShownArea};
+use crate::world::transition::PreparedAreaLoad;
 use bevy::prelude::*;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::game_modes::game_mode_loading::LoadingRequest;
@@ -514,7 +515,7 @@ pub(crate) fn new_game_area_list_and_finish(world: &mut World) {
 pub(crate) fn spawn_save_background_prep(
     world: &World,
     loaded: &LoadedGame,
-) -> bevy::tasks::Task<Result<crate::world::transition::PreparedAreaLoad, String>> {
+) -> bevy::tasks::Task<Result<PreparedAreaLoad, String>> {
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let definitions = world
         .get_resource::<crate::world::level::MaterialDefinitions>()
@@ -534,31 +535,17 @@ pub(crate) fn spawn_save_background_prep(
             } else {
                 area.select_creatures(detail);
             }
-            let grade = area
-                .area_id
-                .and_then(|id| crate::render::grade::of_area(&install, id).ok());
-            let level_lower = area.layout.to_ascii_lowercase();
-            let walk_grid =
-                crate::movement::walk::grid_overlay::prepare_grid(&install, &level_lower, collision_enabled)?;
-            let level_assets = definitions
-                .as_deref()
-                .map(|defs| crate::world::level::layout::prepare_level_off_thread(&install, defs, &level_lower));
-            let area_assets = definitions.as_deref().map(|defs| {
+            let mut prepared =
+                PreparedAreaLoad::prepare_level(&install, definitions.as_deref(), area, collision_enabled)?;
+            prepared.area_assets = definitions.as_deref().map(|defs| {
                 crate::world::level::area_contents::prepare_area_assets_off_thread(
                     &install,
                     defs,
                     hero_morphs.as_ref(),
-                    &area,
-                    true,
+                    &prepared.area,
                 )
             });
-            Ok(crate::world::transition::PreparedAreaLoad {
-                area,
-                grade,
-                walk_grid,
-                level_assets,
-                area_assets,
-            })
+            Ok(prepared)
         })
     })
 }

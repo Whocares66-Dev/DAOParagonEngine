@@ -2,7 +2,7 @@
 //! and animation clip builds spawned on [`crate::world::pool`].
 //!
 //! Instead of blocking the main thread in `Loader::drop` or `Drawing::drop`, spawned tasks are
-//! parked here with a generation tag and polled non-blockingly each `Update` frame while the
+//! parked here and polled non-blockingly each `Update` frame while the
 //! loading screen (or gameplay) keeps animating at full frame rate.
 
 use crate::world::level::pictures::{Pending, PictureStats, put_pictures};
@@ -20,31 +20,26 @@ const POLL_MAX_CLIPS_PER_FRAME: usize = 96;
 /// In-flight background asset builds owned by the world across frames.
 #[derive(Resource, Default)]
 pub(crate) struct PendingAssets {
-    generation: u64,
-    pictures: Vec<(u64, Pending)>,
-    clips: Vec<(u64, Handle<AnimationClip>, Waiting<AnimationClip>)>,
+    pictures: Vec<Pending>,
+    clips: Vec<(Handle<AnimationClip>, Waiting<AnimationClip>)>,
 }
 
 impl PendingAssets {
-    /// Enqueue background texture/bake/cube tasks under the current generation.
+    /// Enqueue background texture/bake/cube tasks.
     pub(super) fn push_pictures(&mut self, items: impl IntoIterator<Item = Pending>) {
-        let generation = self.generation;
-        self.pictures.extend(items.into_iter().map(|item| (generation, item)));
+        self.pictures.extend(items);
     }
 
-    /// Enqueue background animation clip builds under the current generation.
+    /// Enqueue background animation clip builds.
     pub(super) fn push_clips(
         &mut self,
         items: impl IntoIterator<Item = (Handle<AnimationClip>, Waiting<AnimationClip>)>,
     ) {
-        let generation = self.generation;
-        self.clips
-            .extend(items.into_iter().map(|(handle, waiting)| (generation, handle, waiting)));
+        self.clips.extend(items);
     }
 
-    /// Advance the generation and discard stale in-flight tasks from torn-down levels.
+    /// Drop all pending handles when the level is torn down.
     pub(crate) fn advance_generation(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
         self.pictures.clear();
         self.clips.clear();
     }
@@ -72,19 +67,14 @@ impl PendingAssets {
         clips: &mut Assets<AnimationClip>,
     ) {
         let started = Instant::now();
-        let current_gen = self.generation;
         let mut drained_images = 0usize;
         let mut i = 0;
         while i < self.pictures.len() {
-            if self.pictures[i].0 != current_gen {
-                self.pictures.swap_remove(i);
-                continue;
-            }
             if drained_images >= POLL_MAX_IMAGES_PER_FRAME || (drained_images > 0 && started.elapsed() >= POLL_BUDGET) {
                 break;
             }
-            if let Some(made) = self.pictures[i].1.task.try_take() {
-                let (_, pending) = self.pictures.swap_remove(i);
+            if let Some(made) = self.pictures[i].task.try_take() {
+                let pending = self.pictures.swap_remove(i);
                 put_pictures(images, picture_stats, &pending.handles, pending.cache_key, made);
                 drained_images += 1;
             } else {
@@ -95,18 +85,14 @@ impl PendingAssets {
         let mut drained_clips = 0usize;
         let mut j = 0;
         while j < self.clips.len() {
-            if self.clips[j].0 != current_gen {
-                self.clips.swap_remove(j);
-                continue;
-            }
             if drained_clips >= POLL_MAX_CLIPS_PER_FRAME
                 || ((drained_images > 0 || drained_clips > 0) && started.elapsed() >= POLL_BUDGET)
             {
                 break;
             }
-            match self.clips[j].2.try_take() {
+            match self.clips[j].1.try_take() {
                 Poll::Ready(clip) => {
-                    let (_, handle, _) = self.clips.swap_remove(j);
+                    let (handle, _) = self.clips.swap_remove(j);
                     let _ = clips.insert(handle.id(), clip);
                     drained_clips += 1;
                 }
@@ -185,9 +171,12 @@ mod tests {
             cache_key: None,
             task: Work::Done(Ok(vec![Image::default()])),
         }]);
+        let stale_clip = clips.reserve_handle();
+        pending.push_clips([(stale_clip.clone(), crate::world::pool::spawn(AnimationClip::default))]);
         pending.advance_generation();
         assert!(pending.is_empty());
         pending.poll(&mut images, &mut stats, &mut clips);
         assert!(images.get(&stale_handle).is_none());
+        assert!(clips.get(&stale_clip).is_none());
     }
 }

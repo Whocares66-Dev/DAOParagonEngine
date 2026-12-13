@@ -35,8 +35,8 @@ use paragon_core::rendering::frame_effects::FrameEffects;
 use paragon_core::save::marks::SaveMarks;
 use paragon_core::world::objects::trigger::{RetainedTriggerOutline, TriggerOutline};
 use paragon_core::world::resources::PendingGameLoad;
+use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::place::Place;
-use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::{World as RulesWorld, area as core_area};
 use std::sync::Arc;
@@ -46,9 +46,6 @@ use std::sync::Arc;
 #[derive(Resource)]
 pub(crate) struct PreparsedAreaAssets {
     area_tag: String,
-    exact_match_allowed: bool,
-    creature_count: usize,
-    placeable_count: usize,
     creature_looks: Vec<Option<paragon_assets::Look>>,
     placeable_models: Vec<Option<String>>,
     placeables_batch: PreparedBatch,
@@ -62,7 +59,6 @@ pub(crate) fn prepare_area_assets_off_thread(
     definitions: &paragon_assets::Materials,
     morphs: Option<&crate::creature::character::HeroMorphs>,
     area: &Area,
-    exact_match_allowed: bool,
 ) -> PreparsedAreaAssets {
     let creature_looks = creature_looks_of(install, area);
     let placeable_models = placeable_models(install, area);
@@ -87,14 +83,32 @@ pub(crate) fn prepare_area_assets_off_thread(
     );
     PreparsedAreaAssets {
         area_tag: area.tag.clone(),
-        exact_match_allowed,
-        creature_count: area.creatures.len(),
-        placeable_count: area.placeables.len(),
         creature_looks,
         placeable_models,
         placeables_batch,
         creatures_batch,
     }
+}
+
+fn placement_assets(
+    world: &mut World,
+    install: &Index,
+    area: &Area,
+) -> (Vec<Option<paragon_assets::Look>>, Vec<Option<String>>) {
+    if let Some(pre) = world
+        .remove_resource::<PreparsedAreaAssets>()
+        .filter(|p| p.area_tag.eq_ignore_ascii_case(&area.tag))
+    {
+        // Prepared geometry remains usable even when the placement lists have changed.
+        if let Some(mut cache) = world.get_resource_mut::<AreaRenderCache>() {
+            cache.cache.prepared.ingest_batch(pre.placeables_batch);
+            cache.cache.prepared.ingest_creatures_batch(pre.creatures_batch);
+        }
+        if pre.creature_looks.len() == area.creatures.len() && pre.placeable_models.len() == area.placeables.len() {
+            return (pre.creature_looks, pre.placeable_models);
+        }
+    }
+    (creature_looks_of(install, area), placeable_models(install, area))
 }
 
 /// The resources needed to load an area. Validate them before any scripts run or objects are made.
@@ -170,17 +184,10 @@ pub(crate) fn build_area(load: Option<AreaLoad>, mut commands: Commands) -> bool
         let _phase = paragon_assets::profile::phase("waiting for the warm-up");
         let _ = handle.join();
     }
-    // Match in object ID order, as the area lookup did before the load.
     let kept = load
-        .objects
-        .iter()
-        .find(|&(_, entity)| {
-            load.base_objects
-                .get(entity)
-                .is_ok_and(|object| object.kind == ObjectType::Area && object.tag.eq_ignore_ascii_case(&area.tag))
-        })
-        .map(|(id, _)| id)
-        .filter(|id| load.kept.0.contains_key(id));
+        .kept
+        .find(&load.objects, &area.tag, |e| load.base_objects.get(e).ok())
+        .map(|(id, _)| id);
     let install = load.install.0.clone();
     load.shown_area.0 = None;
     let cache = load.cache.clone();
@@ -240,26 +247,7 @@ fn load_area(
         // Each creature's looks, a save's where a save keeps it (`character::saved_look`), and its files alongside
         // the area's unique placeable models made ready on the pool; the list's clips made anew: the cache's are let
         // go with the areas whose figures held them (`anim::ClipCache`).
-        let pre = world
-            .ecs_mut()
-            .remove_resource::<PreparsedAreaAssets>()
-            .filter(|p| p.area_tag.eq_ignore_ascii_case(&area.tag));
-        let (creature_looks, models) = if let Some(pre) = pre {
-            if let Some(mut cache) = world.ecs_mut().get_resource_mut::<AreaRenderCache>() {
-                cache.cache.prepared.ingest_batch(pre.placeables_batch);
-                cache.cache.prepared.ingest_creatures_batch(pre.creatures_batch);
-            }
-            let exact = pre.exact_match_allowed
-                && pre.creature_count == area.creatures.len()
-                && pre.placeable_count == area.placeables.len();
-            if exact {
-                (pre.creature_looks, pre.placeable_models)
-            } else {
-                (creature_looks_of(install, area), placeable_models(install, area))
-            }
-        } else {
-            (creature_looks_of(install, area), placeable_models(install, area))
-        };
+        let (creature_looks, models) = placement_assets(world.ecs_mut(), install, area);
         let Ok(mut pen) = world
             .ecs_mut()
             .run_system_cached_with(Pen::begin, (root, area, creature_looks.as_slice(), models.as_slice()))

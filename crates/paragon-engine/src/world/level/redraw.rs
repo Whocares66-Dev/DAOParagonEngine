@@ -294,27 +294,9 @@ pub fn redraw_hero(
         .and_then(|(_, creature, model, holdings)| {
             let creature = creature?;
             let appearance = model?.appearance;
-            let equipment = match (table.as_deref(), holdings) {
-                (Some(table), Some(held)) => held
-                    .equipped
-                    .iter()
-                    .filter_map(|(&slot, &id)| {
-                        let (object, item) = items.get(table.entity(id)?).ok()?;
-                        if item.no_template {
-                            return None;
-                        }
-                        Some(paragon_assets::LookItem {
-                            slot,
-                            template: object.resref.clone(),
-                            base_item: item.base_item,
-                            variation: item.variation,
-                            material: item.material,
-                            heraldry: item.heraldry,
-                        })
-                    })
-                    .collect(),
-                _ => Vec::new(),
-            };
+            let equipment = crate::creature::character::worn_items_from_parts(holdings, |id| {
+                items.get(table.as_deref()?.entity(id)?).ok()
+            });
             crate::creature::character::hero_look_from_parts(creature, appearance, equipment, hero_morphs.as_deref())
         });
     if !hero_needs_redraw(drawn.and_then(|d| d.0.as_ref()), look.as_ref()) {
@@ -627,6 +609,7 @@ mod hero_made_again_tests {
 
     /// While `Stage::is_open()` (character creation is up), `redraw_hero` skips rebuilding the off-camera `Player`
     /// figure and resumes once the stage closes.
+    #[cfg(feature = "gui")]
     #[test]
     fn redraw_hero_skips_figure_rebuild_while_stage_is_open() {
         let mut app = App::new();

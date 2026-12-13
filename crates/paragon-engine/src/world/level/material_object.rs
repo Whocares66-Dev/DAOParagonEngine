@@ -627,7 +627,7 @@ mod texture_sampler_tests {
 }
 
 #[cfg(test)]
-mod resolve_material_object_tests {
+pub(super) mod resolve_material_object_tests {
     use super::{MISSING_OBJECT, MaterialObject, object_key, resolve_material_object, shared_material_cache};
     use crate::render::material::{
         DefaultTextures,
@@ -652,7 +652,10 @@ mod resolve_material_object_tests {
         missing: Vec<String>,
     }
 
-    fn loader_world(install: Arc<paragon_assets::Index>, definitions: Arc<paragon_assets::Materials>) -> World {
+    pub(in crate::world::level) fn loader_world(
+        install: Arc<paragon_assets::Index>,
+        definitions: Arc<paragon_assets::Materials>,
+    ) -> World {
         let mut world = World::new();
         macro_rules! assets {
             ($($asset:ty),+) => { $(world.init_resource::<Assets<$asset>>();)+ };

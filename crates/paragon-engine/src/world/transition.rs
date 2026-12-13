@@ -585,6 +585,30 @@ fn wait_for_screen(world: &World, rendered_frames: &mut u8, sync: bool) -> bool 
     true
 }
 
+impl PreparedAreaLoad {
+    pub(crate) fn prepare_level(
+        install: &std::sync::Arc<paragon_assets::Index>,
+        definitions: Option<&paragon_assets::Materials>,
+        area: crate::world::area::Area,
+        collision_enabled: bool,
+    ) -> Result<Self, String> {
+        let grade = area
+            .area_id
+            .and_then(|id| crate::render::grade::of_area(install, id).ok());
+        let level = area.layout.to_ascii_lowercase();
+        let walk_grid = crate::movement::walk::grid_overlay::prepare_grid(install, &level, collision_enabled)?;
+        let level_assets =
+            definitions.map(|defs| crate::world::level::layout::prepare_level_off_thread(install, defs, &level));
+        Ok(Self {
+            area,
+            grade,
+            walk_grid,
+            level_assets,
+            area_assets: None,
+        })
+    }
+}
+
 fn spawn_area_background_prep(world: &World, tag: &str) -> Task<Result<PreparedAreaLoad, String>> {
     let install = world.resource::<Install>().0.clone();
     let definitions = world
@@ -596,22 +620,8 @@ fn spawn_area_background_prep(world: &World, tag: &str) -> Task<Result<PreparedA
         .map_or(0, |ui| ui.graphics_detail_level);
     let has_kept_area = world
         .get_resource::<paragon_core::world::state::object_table::Objects>()
-        .is_some_and(|table| {
-            let Some(kept) = world.get_resource::<crate::world::area::KeptAreas>() else {
-                return false;
-            };
-            table
-                .iter()
-                .find(|&(_, entity)| {
-                    world
-                        .get::<paragon_core::world::state::object::Object>(entity)
-                        .is_some_and(|obj| {
-                            obj.kind == paragon_core::world::state::object::ObjectType::Area
-                                && obj.tag.eq_ignore_ascii_case(tag)
-                        })
-                })
-                .is_some_and(|(id, _)| kept.0.contains_key(&id))
-        });
+        .zip(world.get_resource::<crate::world::area::KeptAreas>())
+        .is_some_and(|(table, kept)| kept.find(table, tag, |e| world.get(e)).is_some());
     let saved_area = if has_kept_area {
         None
     } else {
@@ -624,42 +634,24 @@ fn spawn_area_background_prep(world: &World, tag: &str) -> Task<Result<PreparedA
     ComputeTaskPool::get_or_init(Default::default).spawn(async move {
         paragon_assets::profile::on_pool(move || {
             let area = crate::world::area::Area::read(&install, &tag)?;
-            let grade = area
-                .area_id
-                .and_then(|id| crate::render::grade::of_area(&install, id).ok());
-            let level_lower = area.layout.to_ascii_lowercase();
-            let walk_grid =
-                crate::movement::walk::grid_overlay::prepare_grid(&install, &level_lower, collision_enabled)?;
-            let level_assets = definitions
-                .as_deref()
-                .map(|defs| crate::world::level::layout::prepare_level_off_thread(&install, defs, &level_lower));
-            // Same-list returns (`has_kept_area`) reuse kept ECS objects and never consume `PreparsedAreaAssets`.
-            let area_assets = if has_kept_area {
-                None
-            } else {
-                definitions.as_deref().map(|defs| {
-                    let mut preview = area.clone();
-                    if let Some(saved) = saved_area.as_ref() {
-                        crate::save::savegame::area_overlay::overlay_area(&mut preview, saved, detail);
-                    } else {
-                        preview.select_creatures(detail);
-                    }
-                    crate::world::level::area_contents::prepare_area_assets_off_thread(
-                        &install,
-                        defs,
-                        hero_morphs.as_ref(),
-                        &preview,
-                        true,
-                    )
-                })
-            };
-            Ok(PreparedAreaLoad {
-                area,
-                grade,
-                walk_grid,
-                level_assets,
-                area_assets,
-            })
+            let mut prepared =
+                PreparedAreaLoad::prepare_level(&install, definitions.as_deref(), area, collision_enabled)?;
+            // Same-list returns reuse kept ECS objects. Arrival still needs the original, unmodified area.
+            if !has_kept_area && let Some(defs) = definitions.as_deref() {
+                let mut preview = prepared.area.clone();
+                if let Some(saved) = saved_area.as_ref() {
+                    crate::save::savegame::area_overlay::overlay_area(&mut preview, saved, detail);
+                } else {
+                    preview.select_creatures(detail);
+                }
+                prepared.area_assets = Some(area_contents::prepare_area_assets_off_thread(
+                    &install,
+                    defs,
+                    hero_morphs.as_ref(),
+                    &preview,
+                ));
+            }
+            Ok(prepared)
         })
     })
 }

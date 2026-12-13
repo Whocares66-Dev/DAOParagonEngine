@@ -58,6 +58,7 @@ impl<T: Send + 'static> PendingWork<T> {
     }
 }
 
+type CreatureKey = (String, Option<paragon_assets::Look>);
 type CreatureParts = Option<Result<crate::creature::character::CharacterParts, String>>;
 
 /// What the rooms, placeables, and creatures about to be drawn read and build from the install that is theirs alone
@@ -70,9 +71,9 @@ pub(super) struct Prepared {
     /// Pending deduplicated creature batches (assembled parts + shared model/mesh/chunk batch) on the pool.
     creature_batches: Vec<PendingWork<PreparedCreaturesBatch>>,
     /// Assembled creature parts from completed batches, keyed by `(file, look)`.
-    parts: HashMap<(String, Option<paragon_assets::Look>), CreatureParts>,
+    parts: HashMap<CreatureKey, CreatureParts>,
     /// Creature keys already queued or materialized in `parts`, preventing duplicate assembly work.
-    asked_creatures: HashSet<(String, Option<paragon_assets::Look>)>,
+    asked_creatures: HashSet<CreatureKey>,
     /// Asynchronous model batches (e.g. area placeables prepared in parallel with creatures).
     batches: Vec<PendingWork<PreparedBatch>>,
     /// By the keys of [`Cache::models`] and [`Cache::meshes`], and of [`Cache::chunks`] with whether it takes colours.
@@ -114,7 +115,7 @@ pub(crate) struct PreparedBatch {
 /// Deduplicated result of preparing a batch of creatures: each creature's assembled parts plus one shared model batch.
 #[derive(Default)]
 pub(crate) struct PreparedCreaturesBatch {
-    parts: Vec<((String, Option<paragon_assets::Look>), CreatureParts)>,
+    parts: Vec<(CreatureKey, CreatureParts)>,
     batch: PreparedBatch,
 }
 
@@ -123,10 +124,10 @@ pub(super) fn prepare_creatures_batch(
     install: &Index,
     definitions: Option<&Materials>,
     morphs: Option<&crate::creature::character::HeroMorphs>,
-    creatures: impl IntoIterator<Item = (String, Option<paragon_assets::Look>)>,
+    creatures: impl IntoIterator<Item = CreatureKey>,
     sync: bool,
 ) -> PreparedCreaturesBatch {
-    let mut seen: HashSet<(String, Option<paragon_assets::Look>)> = HashSet::default();
+    let mut seen: HashSet<CreatureKey> = HashSet::default();
     let mut unique = Vec::new();
     for key in creatures {
         if seen.insert(key.clone()) {
@@ -136,6 +137,16 @@ pub(super) fn prepare_creatures_batch(
     if unique.is_empty() {
         return PreparedCreaturesBatch::default();
     }
+    assemble_unique_creatures(install, definitions, morphs, unique, sync)
+}
+
+fn assemble_unique_creatures(
+    install: &Index,
+    definitions: Option<&Materials>,
+    morphs: Option<&crate::creature::character::HeroMorphs>,
+    unique: Vec<CreatureKey>,
+    sync: bool,
+) -> PreparedCreaturesBatch {
     let assembled = map_batch(unique, sync, |(file, look)| {
         let (parts, names) = assemble_creature_models(install, &file, look.as_ref(), morphs);
         ((file, look), parts, names)
@@ -370,9 +381,10 @@ fn assemble_creature_models(
         Some(Ok(p)) => &p.lod_undrawn,
         _ => &no_undrawn,
     };
-    for at0 in names.clone() {
+    for index in 0..names.len() {
         for lod in [2, 3] {
-            names.extend(crate::creature::character::lod_file(install, undrawn, &at0, lod));
+            let extra = crate::creature::character::lod_file(install, undrawn, &names[index], lod);
+            names.extend(extra);
         }
     }
     (parts, names)
@@ -423,10 +435,7 @@ impl Loader<'_> {
 
     /// The creatures about to be drawn (each its template or model and its looks, as `spawn_creature` is given them)
     /// made ready on the pool in one deduplicated batch across all creatures not asked for already.
-    pub(super) fn prepare_creatures(
-        &mut self,
-        creatures: impl IntoIterator<Item = (String, Option<paragon_assets::Look>)>,
-    ) {
+    pub(super) fn prepare_creatures(&mut self, creatures: impl IntoIterator<Item = CreatureKey>) {
         self.prepare_creatures_with(None, false, creatures);
     }
 
@@ -437,7 +446,7 @@ impl Loader<'_> {
         &mut self,
         definitions: Option<&Arc<Materials>>,
         sync: bool,
-        creatures: impl IntoIterator<Item = (String, Option<paragon_assets::Look>)>,
+        creatures: impl IntoIterator<Item = CreatureKey>,
     ) {
         let mut unique = Vec::new();
         for key in creatures {
@@ -453,20 +462,7 @@ impl Loader<'_> {
         let morphs = self.hero_morphs.cloned();
         let work = PendingWork::start(sync, move || {
             let _phase = paragon_assets::profile::phase("prepare creatures (pool)");
-            let assembled = map_batch(unique, sync, |(file, look)| {
-                let (parts, names) = assemble_creature_models(&install, &file, look.as_ref(), morphs.as_ref());
-                ((file, look), parts, names)
-            });
-            let mut parts = Vec::with_capacity(assembled.len());
-            let mut model_requests = Vec::new();
-            for (key, creature_parts, names) in assembled {
-                parts.push((key, creature_parts));
-                for name in names {
-                    model_requests.push((name, ModelChunkFlags::PLAIN));
-                }
-            }
-            let batch = prepare_model_batch(&install, definitions.as_deref(), model_requests, sync);
-            PreparedCreaturesBatch { parts, batch }
+            assemble_unique_creatures(&install, definitions.as_deref(), morphs.as_ref(), unique, sync)
         });
         self.cache.prepared.creature_batches.push(work);
     }
@@ -519,6 +515,51 @@ mod tests {
                 ("pr_wall_01".into(), ModelChunkFlags::ROOM),
             ]
         );
+    }
+
+    #[test]
+    fn creature_batches_preserve_first_keys_and_lod_order_across_loaders() {
+        use crate::render::material::DefaultTextures;
+        use crate::world::level::drawing::DrawAssets;
+        use crate::world::level::material_object::resolve_material_object_tests::loader_world;
+        use bevy::ecs::system::SystemState;
+
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let definitions = Arc::new(Materials::open(&crate::test_support::game().unwrap()).unwrap());
+        let mut world = loader_world(install.clone(), definitions.clone());
+        let mut state = SystemState::<(DrawAssets, Res<DefaultTextures>)>::new(&mut world);
+        let (mut assets, defaults) = state.get_mut(&mut world).unwrap();
+        let mut loader = assets.scene_loader(&install, &definitions, &defaults, default());
+        let base = install
+            .names()
+            .filter_map(|file| file.strip_suffix("_0.mmh").map(str::to_owned))
+            .find(|stem| install.has(&format!("{stem}_2.mmh")) && install.has(&format!("{stem}_3.mmh")))
+            .unwrap();
+        let first = (format!("{base}_0"), None);
+        let second = ("other_model_0".to_owned(), None);
+        let keys = [first.clone(), second.clone(), first.clone()];
+        let background = prepare_creatures_batch(&install, None, None, keys.clone(), false);
+        loader.prepare_creatures_with(None, true, keys.clone());
+        loader.prepare_creatures_with(None, true, keys);
+        assert_eq!(loader.cache.prepared.creature_batches.len(), 1);
+        let PendingWork::Done(runtime) = &loader.cache.prepared.creature_batches[0] else {
+            panic!("synchronous batch")
+        };
+        for batch in [&background, runtime] {
+            assert_eq!(
+                batch.parts.iter().map(|(key, _)| key).collect::<Vec<_>>(),
+                [&first, &second]
+            );
+            assert_eq!(
+                batch.batch.models.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+                [&first.0, &format!("{base}_2"), &format!("{base}_3"), &second.0]
+            );
+        }
+        assert!(loader.prepared_parts(&first.0, None).is_some());
+        assert!(!loader.cache.prepared.asked_creatures.contains(&first));
+        assert!(loader.cache.prepared.asked_creatures.contains(&second));
     }
 
     #[test]
