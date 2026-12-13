@@ -37,7 +37,6 @@ pub(crate) use animation::{DEAD, ENGINE_INT_UNSYNC, get_death_animation};
 pub use animation::{DeathPlay, death_placement, death_shown, death_step, execute_effect_holds_dead, killer_rows};
 
 use super::life::Notify;
-use super::manager::{EffectFilter, Test};
 use super::{
     DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, EffectData, EffectList, TYPE_DEATH, TYPE_VISUAL_EFFECT,
 };
@@ -363,10 +362,7 @@ fn is_valid_death_effect(effect: &EffectData) -> bool {
 /// is made again, 0x007A00A0). The apply reads the holder's events byte (+4, [`Notify`]) as any apply does: a quiet
 /// removal's (0x007A16F0) leaves it off for the walk too.
 pub(super) fn restart_innate_visuals(game: &mut Game<'_>, holder: u32, notify: Notify) {
-    let filter = EffectFilter::default()
-        .require(Test::DurationType(DURATION_INNATE))
-        .require(Test::Type(TYPE_VISUAL_EFFECT))
-        .require(Test::Invalid(false));
+    let filter = |e: &EffectData| e.duration_type == DURATION_INNATE && e.kind == TYPE_VISUAL_EFFECT && !e.invalid;
     super::manager::for_each_matching_effect(game, holder, &filter, super::manager::Callback::Apply, notify);
 }
 
@@ -439,8 +435,7 @@ pub fn spawn_dead(game: &mut Game<'_>, o: u32) -> bool {
         }
         -1 => {
             crate::world::creature::life::remove_death_effects(game, o); // slot 0x54, CALL at 0x006BF83A
-            let filter = EffectFilter::default().require(Test::Type(TYPE_SIMULATE_DEATH));
-            super::life::remove_matching_effects(game, o, filter, true); // CALL 0x007A0C90 at 0x006BF85D
+            super::life::remove_matching_effects(game, o, &|e| e.kind == TYPE_SIMULATE_DEATH, true); // CALL 0x007A0C90 at 0x006BF85D
         }
         _ => {}
     }

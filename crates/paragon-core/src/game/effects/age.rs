@@ -39,7 +39,7 @@
 //! `CCArea::UpdateTimerAndEffects` 0x0067A050), with `EffectsManager::AgeEffect` 0x007A0B10 as the callback of its walk
 //! and `CGameEffect::AddElapsed` 0x0079F2A0 as its step of time.
 
-use super::manager::{Callback, EffectFilter, Walked, effect_at};
+use super::manager::{Callback, Walked, effect_at};
 use super::shimmer::{self, TYPE_INTERACTIVE_MARKER};
 use super::{DURATION_INSTANT, DURATION_TEMPORARY, EffectData};
 use crate::game::Game;
@@ -120,7 +120,7 @@ fn age_listed(game: &mut Game<'_>, holder: u32) {
         effects.set_changed();
     }
     if let Some(at) = next {
-        super::manager::walk_from(game, holder, at, &EffectFilter::default(), Callback::Age, Notify::Told);
+        super::manager::walk_from(game, holder, at, &|_| true, Callback::Age, Notify::Told);
     }
     game.world.effect_clock_mut().end_holder_effect_step(holder);
 }

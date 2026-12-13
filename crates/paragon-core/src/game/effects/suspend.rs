@@ -29,7 +29,7 @@
 //! actor's hide and show and a conversation's abort are handed the [`Game`], whose tables an apply reads.
 
 use super::life::{Applying, Notify};
-use super::manager::{Callback, EffectFilter};
+use super::manager::Callback;
 use crate::game::Game;
 
 /// Runs `walk` with the holder's immediate byte (+5) set to 1, then 0 (not what it was):
@@ -48,13 +48,7 @@ pub(super) fn keeping(game: &mut Game<'_>, holder: u32, walk: impl FnOnce(&mut G
 /// (`CallVisualSlot6`, `reapply_hand_item_effects`).
 pub(crate) fn remove_all_effects_keep(game: &mut Game<'_>, holder: u32) {
     keeping(game, holder, |game| {
-        super::manager::for_each_matching_effect(
-            game,
-            holder,
-            &EffectFilter::default(),
-            Callback::RemoveKeep,
-            Notify::Quiet,
-        );
+        super::manager::for_each_matching_effect(game, holder, &|_| true, Callback::RemoveKeep, Notify::Quiet);
     });
 }
 
@@ -68,7 +62,7 @@ pub(crate) fn remove_all_effects_and_drop_quiet(game: &mut crate::game::Game<'_>
     crate::game::effects::manager::for_each_matching_effect(
         game,
         holder,
-        &EffectFilter::default(),
+        &|_| true,
         Callback::RemoveAndDrop,
         Notify::Quiet,
     );
@@ -91,7 +85,7 @@ pub(crate) fn remove_all_effects_and_drop_quiet(game: &mut crate::game::Game<'_>
 /// items follow ([`set_equipped_items_effects_active`]); a cutscene actor shown ([`set_effects_active`]); a loaded
 /// object's placement.
 pub(crate) fn apply_all_effects(game: &mut Game<'_>, holder: u32, notify: Notify) {
-    super::manager::for_each_matching_effect(game, holder, &EffectFilter::default(), Callback::Apply, notify);
+    super::manager::for_each_matching_effect(game, holder, &|_| true, Callback::Apply, notify);
     // the holder's slot 0x34 (CALL EAX at 0x007A16C5)
     crate::game::creature_update::mark_effects_dirty(game.world, holder);
 }

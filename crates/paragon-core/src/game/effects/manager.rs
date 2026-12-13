@@ -3,8 +3,7 @@
 //! Ending the effects a script names, emptying a holder, applying or removing every effect of a holder made active or
 //! suspended, and a holder's update are all the same walk with a different thing done at each effect. This module holds
 //! the walk ([`for_each_matching_effect`]), what can be done at each effect ([`Callback`]), what that answers
-//! ([`Walked`]: the effect leaves the list now, or stays), and the filter that picks the effects ([`EffectFilter`], a
-//! list of [`Test`]s that must all pass).
+//! ([`Walked`]: the effect leaves the list now, or stays), and the predicate that picks the effects ([`EffectPredicate`]).
 //!
 //! What happens, in order: the walk takes the holder's list as it stands when it begins; each effect still listed when
 //! its turn comes is tested as earlier steps have left it; the callback runs on one that passes; an effect the callback
@@ -23,76 +22,8 @@ use crate::game::effects::life::Notify;
 use crate::world::World;
 use std::collections::HashMap;
 
-/// One test of an effect, the exe's `EffectMatcher::*` (the function `0x00651810` and its kin).
-#[derive(Clone, Copy)]
-pub(crate) enum Test<'a> {
-    /// `EffectMatcher::TypeIs` (0x00651810), the type word +0x24.
-    Type(i32),
-    /// `EffectMatcher::DurationTypeIs` (0x00695400), +0x28.
-    DurationType(i32),
-    /// `EffectMatcher::IdIs` (0x006517B0), +0x20.
-    Id(i32),
-    /// `EffectMatcher::InvalidWordIs` (0x006953E0), +0x48: true for an invalid effect.
-    Invalid(bool),
-    /// Anything else a caller asks (the script's creator and ability matchers, 0x006517D0 and 0x006517F0).
-    When(&'a dyn Fn(&EffectData) -> bool),
-}
-
-impl Test<'_> {
-    fn holds(&self, e: &EffectData) -> bool {
-        match *self {
-            Test::Type(t) => e.kind == t,
-            Test::DurationType(t) => e.duration_type == t,
-            Test::Id(id) => e.id == id,
-            Test::Invalid(invalid) => e.invalid == invalid,
-            Test::When(f) => f(e),
-        }
-    }
-}
-
-/// A list of matchers ANDed (`EffectMatcherVector`: its constructor 0x00670B20, `PushBack` 0x00670A80, `Insert`
-/// 0x006709D0 and `PushBackMatcher` 0x00672E70 are `default`, `require` and `exclude`, and
-/// `ScriptBackend::MakeEffectFilter` 0x006741E0 a filter of one; `CGameEffect::MatchesAll` 0x00A64770): each entry is a
-/// test and the answer that rejects the effect (its expected byte), and an effect matches when no entry's test answers
-/// what rejects it. The empty filter matches every effect, which is how the walk removes all of them.
-#[derive(Clone, Default)]
-pub(crate) struct EffectFilter<'a> {
-    // A predicate, a validity check, and the three protected durations fit inline.
-    tests: [Option<(Test<'a>, bool)>; 5],
-    extra: Vec<(Test<'a>, bool)>,
-}
-
-impl<'a> EffectFilter<'a> {
-    /// The effect must pass the test (expected byte 0: it is rejected when the test fails).
-    pub(crate) fn require(mut self, test: Test<'a>) -> Self {
-        self.push(test, false);
-        self
-    }
-
-    /// The effect must fail the test (expected byte 1: rejected when it passes).
-    pub(crate) fn exclude(mut self, test: Test<'a>) -> Self {
-        self.push(test, true);
-        self
-    }
-
-    fn push(&mut self, test: Test<'a>, rejects: bool) {
-        if let Some(slot) = self.tests.iter_mut().find(|slot| slot.is_none()) {
-            *slot = Some((test, rejects));
-        } else {
-            self.extra.push((test, rejects));
-        }
-    }
-
-    /// `CGameEffect::MatchesAll` (0x00A64770): false at the first entry whose answer is the one that rejects.
-    pub(crate) fn matches_all(&self, e: &EffectData) -> bool {
-        !self
-            .tests
-            .iter()
-            .flatten()
-            .chain(&self.extra)
-            .any(|(test, rejects)| test.holds(e) == *rejects)
-    }
-}
+/// The caller's `CGameEffect::MatchesAll` test (0x00A64770), evaluated when the walk reaches each effect.
+pub(crate) type EffectPredicate<'a> = &'a dyn Fn(&EffectData) -> bool;
 
 /// What a walk's callback tells it of the effect it was given (the exe's return: 1 and 3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,7 +70,7 @@ pub(crate) enum Callback {
 pub(crate) fn for_each_matching_effect(
     game: &mut crate::game::Game<'_>,
     holder: u32,
-    filter: &EffectFilter<'_>,
+    filter: EffectPredicate<'_>,
     callback: Callback,
     notify: Notify,
 ) {
@@ -160,19 +91,13 @@ pub(super) fn walk_from(
     game: &mut Game<'_>,
     holder: u32,
     mut next: usize,
-    filter: &EffectFilter<'_>,
+    filter: EffectPredicate<'_>,
     callback: Callback,
     notify: Notify,
 ) {
     let mut dropped = false;
     while let Some(listed) = game.world.effects(holder) {
-        let Some((at, e)) = listed
-            .list
-            .iter()
-            .enumerate()
-            .skip(next)
-            .find(|(_, e)| filter.matches_all(e))
-        else {
+        let Some((at, e)) = listed.list.iter().enumerate().skip(next).find(|(_, e)| filter(e)) else {
             break;
         };
         let (id, invalid) = (e.id, e.invalid);
@@ -219,7 +144,7 @@ fn walk_with_snapshot(
     game: &mut Game<'_>,
     holder: u32,
     first: usize,
-    filter: &EffectFilter<'_>,
+    filter: EffectPredicate<'_>,
     callback: Callback,
     notify: Notify,
 ) -> bool {
@@ -244,7 +169,7 @@ fn walk_snapshot(
     game: &mut Game<'_>,
     holder: u32,
     first: usize,
-    filter: &EffectFilter<'_>,
+    filter: EffectPredicate<'_>,
     callback: Callback,
     notify: Notify,
     scratch: &mut WalkScratch,
@@ -263,7 +188,7 @@ fn walk_snapshot(
         let Some((at, e)) = game.world.effects(holder).and_then(|listed| nth_of(listed, id, nth)) else {
             continue;
         };
-        if n != first && !filter.matches_all(e) {
+        if n != first && !filter(e) {
             continue;
         }
         let may_change_list = may_change_list(game.world, holder, e, callback);

@@ -24,7 +24,6 @@
 //! The item's virtual slot +0x64 that `ApplyProperty`, `ApplyProperties` and the removals end with is a bare `RET` for
 //! a `CCItem` (its vftable 0x00B1C61C holds `Stub::NoOp`, 0x005BDCF0, at +0x64): nothing is left to do here.
 
-use super::manager::{EffectFilter, Test};
 use super::{DURATION_EQUIPPED, DURATION_PERMANENT, TYPE_VISUAL_EFFECT};
 use crate::game::Game;
 use crate::scripting::value::OBJECT_INVALID;
@@ -180,11 +179,8 @@ pub(crate) fn remove_property_vfx(game: &mut Game<'_>, item: u32, outer: u32) {
     if shown == NO_PROPERTY_VFX {
         return;
     }
-    let mine = move |e: &super::EffectData| e.creator == outer && e.ability == shown;
-    let filter = EffectFilter::default()
-        .require(Test::DurationType(DURATION_EQUIPPED))
-        .require(Test::When(&mine));
-    super::life::remove_matching_effects(game, outer, filter, true);
+    let mine = |e: &super::EffectData| e.duration_type == DURATION_EQUIPPED && e.creator == outer && e.ability == shown;
+    super::life::remove_matching_effects(game, outer, &mine, true);
     // The index is looked up with `item`'s own shown property (this+0x6D8), as the exe does: a rune's is its own.
     if let Some(at) = game.world.item(item).and_then(|i| {
         i.props
@@ -212,8 +208,7 @@ pub(crate) fn remove_property_effects(game: &mut Game<'_>, item: u32, creature: 
         .item(item)
         .and_then(|i| i.props.property_effects.get(index).copied())
         .unwrap_or(-1);
-    let filter = EffectFilter::default().require(Test::Id(effect));
-    super::life::remove_matching_effects(game, creature, filter, true);
+    super::life::remove_matching_effects(game, creature, &|e| e.id == effect, true);
     if let Some(slot) = game
         .world
         .item_mut(item)
@@ -223,8 +218,7 @@ pub(crate) fn remove_property_effects(game: &mut Game<'_>, item: u32, creature: 
     }
     let id = property_vfx_id(game.world, item, index);
     super::suspend::keeping(game, item, |game| {
-        let filter = EffectFilter::default().require(Test::Id(id));
-        super::life::remove_matching_effects(game, item, filter, true);
+        super::life::remove_matching_effects(game, item, &|e| e.id == id, true);
     });
     set_property_vfx_id(game.world, item, index, -1);
     let property = crate::game::items::item_props::item_properties(game.world, item)
@@ -242,11 +236,8 @@ pub(crate) fn remove_property_effects(game: &mut Game<'_>, item: u32, creature: 
 /// its creator made there (duration type 4: its own visuals, the stealth and ghost ones too) come off, the shown
 /// property is let go, and the ids of its properties' visuals are forgotten (`ClearPropertyEffectIds` 0x00753BE0).
 pub(crate) fn remove_created_item_vfx(game: &mut Game<'_>, item: u32, creator: u32) {
-    let made = move |e: &super::EffectData| e.creator == creator;
-    let filter = EffectFilter::default()
-        .require(Test::DurationType(DURATION_EQUIPPED))
-        .require(Test::When(&made));
-    super::life::remove_matching_effects(game, item, filter, true);
+    let made = |e: &super::EffectData| e.duration_type == DURATION_EQUIPPED && e.creator == creator;
+    super::life::remove_matching_effects(game, item, &made, true);
     remove_property_vfx(game, item, item);
     if let Some(i) = game.world.item_mut(item) {
         i.property_vfx.effects.fill(-1);

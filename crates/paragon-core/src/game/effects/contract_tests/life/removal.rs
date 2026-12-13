@@ -3,7 +3,7 @@
 use super::*;
 use crate::game::effects::DURATION_EQUIPPED;
 use crate::game::effects::life::Notify;
-use crate::game::effects::manager::{Callback, EffectFilter, Test};
+use crate::game::effects::manager::Callback;
 
 /// When a rule removes an effect by its id, the effects manager shall immediately end the valid effect of that id,
 /// duration types 4, 5 and 6 spared, leaving it listed invalid. [`RemoveMatchingEffects` 0x007A0C90 with `IdIs`
@@ -132,7 +132,7 @@ fn a_kept_removal_stops_the_visual_of_each_copy() {
         crate::game::effects::manager::for_each_matching_effect(
             &mut f.game,
             c,
-            &EffectFilter::default(),
+            &|_| true,
             Callback::RemoveKeep,
             Notify::Told,
         );
@@ -147,8 +147,46 @@ fn a_kept_removal_stops_the_visual_of_each_copy() {
     assert_eq!(got, [(true, false), (true, false)]);
 }
 
-/// The filter of a row, built when the row runs.
-type Filter = fn() -> EffectFilter<'static>;
+#[test]
+fn removal_tests_each_valid_effect_once_in_order_across_the_snapshot() {
+    let (mut w, c) = holder("");
+    let invalid = EffectData {
+        invalid: true,
+        ..fx(2, BARE, DURATION_TEMPORARY)
+    };
+    *w.effects_mut(c).unwrap() = vec![
+        fx(1, 1, DURATION_TEMPORARY),
+        invalid,
+        fx(3, BARE, DURATION_EQUIPPED),
+        fx(4, BARE, DURATION_TEMPORARY), // This scripted removal starts the snapshot walk.
+        fx(5, BARE, DURATION_INNATE),
+        fx(6, BARE, DURATION_DEATH),
+        fx(7, BARE, DURATION_PERMANENT),
+    ]
+    .into();
+    let calls = std::cell::RefCell::new(Vec::new());
+    rule(&mut w, None, |f| {
+        crate::game::effects::life::remove_effects_where(&mut f.game, c, |e| {
+            calls.borrow_mut().push(e.id);
+            true
+        });
+    });
+    assert_eq!(calls.into_inner(), [1, 3, 4, 5, 6, 7]);
+    assert_eq!(
+        ids_valid(&w, c),
+        [
+            (1, false),
+            (2, false),
+            (3, true),
+            (4, false),
+            (5, true),
+            (6, true),
+            (7, false)
+        ]
+    );
+}
+
+type Filter = fn(&EffectData) -> bool;
 
 /// When a rule removes the effects a filter picks, the effects manager shall immediately end each valid effect that
 /// passes every test of the filter, sparing duration types 4, 5 and 6 unless asked. [`RemoveMatchingEffects`
@@ -165,17 +203,13 @@ fn a_filtered_removal_ends_each_valid_effect_every_test_passes() {
     }
 
     const T: i32 = DURATION_TEMPORARY;
-    let id_2: Filter = || EffectFilter::default().require(Test::Id(2));
-    let id_7: Filter = || EffectFilter::default().require(Test::Id(7));
-    let type_1014: Filter = || EffectFilter::default().require(Test::Type(1014));
-    let not_1014: Filter = || EffectFilter::default().exclude(Test::Type(1014));
-    let temporary: Filter = || EffectFilter::default().require(Test::DurationType(T));
-    let neither: Filter = || {
-        EffectFilter::default()
-            .exclude(Test::DurationType(DURATION_INSTANT))
-            .exclude(Test::DurationType(DURATION_PERMANENT))
-    };
-    let all: Filter = EffectFilter::default;
+    let id_2: Filter = |e| e.id == 2;
+    let id_7: Filter = |e| e.id == 7;
+    let type_1014: Filter = |e| e.kind == 1014;
+    let not_1014: Filter = |e| e.kind != 1014;
+    let temporary: Filter = |e| e.duration_type == T;
+    let neither: Filter = |e| !matches!(e.duration_type, DURATION_INSTANT | DURATION_PERMANENT);
+    let all: Filter = |_| true;
     #[rustfmt::skip]
     let cases: [Case; 11] = [
         Case { case: "the id asked", held_effects: &[(1, 1013, T), (2, 1013, T)], filter: id_2, include_protected: false, ended: &[2] },
@@ -202,7 +236,7 @@ fn a_filtered_removal_ends_each_valid_effect_every_test_passes() {
         let list: Vec<EffectData> = held_effects.iter().map(|&(id, kind, dt)| fx(id, kind, dt)).collect();
         *w.effects_mut(c).unwrap() = list.into();
         rule(&mut w, None, |f| {
-            crate::game::effects::life::remove_matching_effects(&mut f.game, c, filter(), include_protected);
+            crate::game::effects::life::remove_matching_effects(&mut f.game, c, &filter, include_protected);
         });
         let after: Vec<(i32, bool)> = held_effects
             .iter()
@@ -231,11 +265,11 @@ struct Walk {
 #[test]
 fn the_walk_drops_each_match_its_step_is_done_with() {
     use Callback::{Apply, RemoveAndDrop, RemoveKeep};
-    let all: Filter = EffectFilter::default;
-    let not_2: Filter = || EffectFilter::default().exclude(Test::Id(2));
-    let id_9: Filter = || EffectFilter::default().require(Test::Id(9));
-    let ended: Filter = || EffectFilter::default().require(Test::Invalid(true));
-    let valid: Filter = || EffectFilter::default().require(Test::Invalid(false));
+    let all: Filter = |_| true;
+    let not_2: Filter = |e| e.id != 2;
+    let id_9: Filter = |e| e.id == 9;
+    let ended: Filter = |e| e.invalid;
+    let valid: Filter = |e| !e.invalid;
     #[rustfmt::skip]
     let cases = [
         Walk { case: "a valid one is ended and dropped", validity: &[true], filter: all, step: RemoveAndDrop, after: &[], fade: 1.0, changed: Some(true) },
@@ -261,7 +295,7 @@ fn the_walk_drops_each_match_its_step_is_done_with() {
     {
         let (mut w, c) = alphas(validity);
         rule(&mut w, None, |f| {
-            crate::game::effects::manager::for_each_matching_effect(&mut f.game, c, &filter(), step, Notify::Told);
+            crate::game::effects::manager::for_each_matching_effect(&mut f.game, c, &filter, step, Notify::Told);
         });
         assert_eq!(ids_valid(&w, c), after, "{case}");
         assert_eq!(w.model_state(c).unwrap().fade_scale, fade, "{case}: the fade");
@@ -300,12 +334,11 @@ fn the_walk_tests_each_effect_when_it_reaches_it() {
     };
     *w.effects_mut(c).unwrap() = vec![death, crust].into();
     let stopped = |e: &EffectData| e.kind == TYPE_DEATH || !e.visual.is_made();
-    let filter = EffectFilter::default().require(Test::When(&stopped));
     rule(&mut w, None, |f| {
         crate::game::effects::manager::for_each_matching_effect(
             &mut f.game,
             c,
-            &filter,
+            &stopped,
             Callback::RemoveAndDrop,
             Notify::Quiet,
         );

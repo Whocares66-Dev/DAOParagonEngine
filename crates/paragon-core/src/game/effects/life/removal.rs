@@ -1,6 +1,6 @@
 //! Ending and removing listed effects, with their remove handlers.
 
-use super::super::manager::{Callback, EffectFilter, Test, Walked, effect_at, effect_at_mut, place_of};
+use super::super::manager::{Callback, EffectPredicate, Walked, effect_at, effect_at_mut, place_of};
 use super::super::totals::{self, Change};
 use super::super::{DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, EffectData, TYPE_UPKEEP, sync_pair, visuals};
 use super::{CAMERA_FOLLOWS_MARK, EngineType, Notify, is_lone_simulated_death, raise_effect_event};
@@ -19,11 +19,7 @@ pub(crate) fn remove_effect(game: &mut Game<'_>, holder: u32, id: i32) {
 /// Ends the effects of a holder that a test picks: never one already ended, nor an equipped, innate or death
 /// effect.
 pub fn remove_effects_where(game: &mut Game<'_>, holder: u32, pick: impl Fn(&EffectData) -> bool) {
-    let pick = |e: &EffectData| pick(e);
-    let filter = EffectFilter::default()
-        .require(Test::Invalid(false))
-        .require(Test::When(&pick));
-    remove_matching_effects(game, holder, filter, false);
+    remove_matching_effects(game, holder, &|e| !e.invalid && pick(e), false);
 }
 
 /// Ends the effects of a holder that a filter matches (`EffectsHolder::RemoveMatchingEffects` 0x007A0C90, the
@@ -32,16 +28,12 @@ pub fn remove_effects_where(game: &mut Game<'_>, holder: u32, pick: impl Fn(&Eff
 pub(crate) fn remove_matching_effects(
     game: &mut Game<'_>,
     holder: u32,
-    filter: EffectFilter<'_>,
+    pick: EffectPredicate<'_>,
     include_protected: bool,
 ) {
-    let filter = if include_protected {
-        filter
-    } else {
-        filter
-            .exclude(Test::DurationType(DURATION_DEATH))
-            .exclude(Test::DurationType(DURATION_INNATE))
-            .exclude(Test::DurationType(DURATION_EQUIPPED))
+    let filter = |e: &EffectData| {
+        pick(e)
+            && (include_protected || !matches!(e.duration_type, DURATION_DEATH | DURATION_INNATE | DURATION_EQUIPPED))
     };
     super::super::manager::for_each_matching_effect(game, holder, &filter, Callback::End, Notify::Told);
 }
@@ -256,5 +248,5 @@ pub(crate) fn drop_ended_effect(world: &mut World, holder: u32, id: i32) {
 /// Ends a holder's effect of an id unless it is equipped, innate or the death's (`SEffectsHolder::RemoveEffectById`
 /// 0x007A1740: `RemoveMatchingEffects` with the id and the protected durations spared, 0x007A179C).
 pub(crate) fn remove_effect_by_id(game: &mut Game<'_>, holder: u32, id: i32) {
-    remove_matching_effects(game, holder, EffectFilter::default().require(Test::Id(id)), false);
+    remove_matching_effects(game, holder, &|e| e.id == id, false);
 }

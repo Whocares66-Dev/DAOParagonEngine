@@ -20,7 +20,6 @@
 //! `ClearHandItemStealth`): effects/property_vfx.rs.
 //!
 
-use super::manager::{EffectFilter, Test};
 use super::{DURATION_EQUIPPED, TYPE_VISUAL_EFFECT};
 use crate::game::Game;
 use crate::game::effects::life::Notify;
@@ -57,11 +56,8 @@ fn add_hand_item_effect(game: &mut Game<'_>, item: u32, row: i32, ability: i32) 
 /// The effects of duration type 4 and an ability taken off an item, protected ones too (`RemoveItemStealthEffect`,
 /// `RemoveItemGhostEffect`: `RemoveMatchingEffects(.., true)`).
 fn remove_hand_item_effect(game: &mut Game<'_>, item: u32, ability: i32) {
-    let pick = move |e: &super::EffectData| e.ability == ability;
-    let filter = EffectFilter::default()
-        .require(Test::DurationType(DURATION_EQUIPPED))
-        .require(Test::When(&pick));
-    super::life::remove_matching_effects(game, item, filter, true);
+    let pick = |e: &super::EffectData| e.duration_type == DURATION_EQUIPPED && e.ability == ability;
+    super::life::remove_matching_effects(game, item, &pick, true);
 }
 
 /// `ApplyHandItemStealth` (0x006BC360).
