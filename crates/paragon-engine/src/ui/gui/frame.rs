@@ -610,13 +610,23 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn test_device() -> Option<(RenderDevice, wgpu::Queue)> {
+        let device = movie_device()?;
+        Some((RenderDevice::new(device.device), device.queue))
+    }
+
+    pub(in crate::ui::gui) fn movie_device() -> Option<Device> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let Ok(adapter) = block_on(instance.request_adapter(&Default::default())) else {
             eprintln!("Skipping GPU assertions because wgpu found no adapter");
             return None;
         };
         let (device, queue) = block_on(adapter.request_device(&Default::default())).unwrap();
-        Some((RenderDevice::new(device), queue))
+        Some(Device {
+            instance,
+            adapter,
+            device,
+            queue,
+        })
     }
 
     pub(crate) fn submit(device: &RenderDevice, queue: &wgpu::Queue, mut schedule: Schedule) -> World {

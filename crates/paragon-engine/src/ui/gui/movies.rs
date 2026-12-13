@@ -437,6 +437,69 @@ impl Movies {
     }
 }
 
+fn movie_size(
+    window: Option<&Window>,
+    resolution: Option<&crate::render::render_scale::RenderResolution>,
+) -> (u32, u32) {
+    window.map_or((1024, 768), |w| {
+        resolution.map_or_else(
+            || (w.physical_width(), w.physical_height()),
+            |res| res.effective_size(w),
+        )
+    })
+}
+
+impl Movie {
+    fn spawn(
+        commands: &mut Commands,
+        i: usize,
+        name: String,
+        mod_movie: Option<paragon_plugin::gui::ModMovieSpec>,
+        size: (u32, u32),
+        image_node: ImageNode,
+    ) -> Self {
+        let node = commands
+            .spawn((
+                MovieNode(name.clone()),
+                image_node,
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: Val::Percent(100.0),
+                    height: Val::Percent(100.0),
+                    ..default()
+                },
+                // Over the frame, in the order the movies are named.
+                GlobalZIndex(1000 + i as i32),
+            ))
+            .id();
+        Self {
+            name,
+            node,
+            image: None,
+            gui: None,
+            size,
+            scale: 1.0,
+            own: size,
+            elapsed: 0.0,
+            time_scale: Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE)),
+            advances: Arc::default(),
+            started: false,
+            last_press: [None; 3],
+            double: [false; 3],
+            held: [false; 3],
+            picture_bound: false,
+            drawn: false,
+            drawn_over: false,
+            outro_played: false,
+            finished: false,
+            hid: false,
+            over: false,
+            last_hit: None,
+            mod_movie,
+        }
+    }
+}
+
 #[expect(clippy::too_many_arguments, reason = "Bevy system parameters")]
 pub(super) fn spawn_nodes(
     mut commands: Commands,
@@ -448,12 +511,7 @@ pub(super) fn spawn_nodes(
     windows: Query<&Window, With<PrimaryWindow>>,
     render_resolution: Option<Res<crate::render::render_scale::RenderResolution>>,
 ) {
-    let size = windows.single().map_or((1024, 768), |w| {
-        render_resolution.as_deref().map_or_else(
-            || (w.physical_width(), w.physical_height()),
-            |res| res.effective_size(w),
-        )
-    });
+    let size = movie_size(windows.single().ok(), render_resolution.as_deref());
     commands.init_resource::<InterfaceFrame>();
     let mut entries: Vec<(String, Option<paragon_plugin::gui::ModMovieSpec>)> =
         names.0.iter().cloned().map(|n| (n, None)).collect();
@@ -479,45 +537,14 @@ pub(super) fn spawn_nodes(
     shared.0.frames.lock().unwrap().resize(entries.len(), None);
     let placeholder = movies.placeholder(&mut images);
     for (i, (name, mod_movie)) in entries.into_iter().enumerate() {
-        let node = commands
-            .spawn((
-                MovieNode(name.clone()),
-                ImageNode::new(placeholder.clone()),
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: Val::Percent(100.0),
-                    height: Val::Percent(100.0),
-                    ..default()
-                },
-                // Over the frame, in the order the movies are named.
-                GlobalZIndex(1000 + i as i32),
-            ))
-            .id();
-        movies.list.push(Movie {
+        movies.list.push(Movie::spawn(
+            &mut commands,
+            i,
             name,
-            node,
-            image: None,
-            gui: None,
-            size,
-            scale: 1.0,
-            own: size,
-            elapsed: 0.0,
-            time_scale: Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE)),
-            advances: Arc::default(),
-            started: false,
-            last_press: [None; 3],
-            double: [false; 3],
-            held: [false; 3],
-            picture_bound: false,
-            drawn: false,
-            drawn_over: false,
-            outro_played: false,
-            finished: false,
-            hid: false,
-            over: false,
-            last_hit: None,
             mod_movie,
-        });
+            size,
+            ImageNode::new(placeholder.clone()),
+        ));
     }
 }
 
@@ -547,12 +574,7 @@ pub(super) fn sync_mod_movies(
     if specs.is_empty() {
         return;
     }
-    let size = windows.single().map_or((1024, 768), |w| {
-        render_resolution.as_deref().map_or_else(
-            || (w.physical_width(), w.physical_height()),
-            |res| res.effective_size(w),
-        )
-    });
+    let size = movie_size(windows.single().ok(), render_resolution.as_deref());
     let placeholder = movies.placeholder(&mut images);
     let mut frames_resized = false;
     for spec in specs {
@@ -574,44 +596,14 @@ pub(super) fn sync_mod_movies(
         if frame.on {
             image_node.color = Color::NONE;
         }
-        let node = commands
-            .spawn((
-                MovieNode(spec.name.clone()),
-                image_node,
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: Val::Percent(100.0),
-                    height: Val::Percent(100.0),
-                    ..default()
-                },
-                GlobalZIndex(1000 + idx as i32),
-            ))
-            .id();
-        movies.list.push(Movie {
-            name: spec.name.clone(),
-            node,
-            image: None,
-            gui: None,
+        movies.list.push(Movie::spawn(
+            &mut commands,
+            idx,
+            spec.name.clone(),
+            Some(spec),
             size,
-            scale: 1.0,
-            own: size,
-            elapsed: 0.0,
-            time_scale: Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE)),
-            advances: Arc::default(),
-            started: false,
-            last_press: [None; 3],
-            double: [false; 3],
-            held: [false; 3],
-            picture_bound: false,
-            drawn: false,
-            drawn_over: false,
-            outro_played: false,
-            finished: false,
-            hid: false,
-            over: false,
-            last_hit: None,
-            mod_movie: Some(spec),
-        });
+            image_node,
+        ));
         frames_resized = true;
     }
     if frames_resized {
@@ -706,6 +698,22 @@ mod playback {
     }
 
     impl Movie {
+        fn hide_once(&mut self) {
+            let Some(gui) = self.gui.as_mut() else { return };
+            if self.hid {
+                return;
+            }
+            self.held = [false; 3];
+            self.last_hit = None;
+            for call in pointer::hide_movie(true) {
+                match call {
+                    HideCall::Move(to) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
+                    HideCall::Step(seconds) => gui.tick(std::time::Duration::from_secs_f32(seconds).as_millis() as f64),
+                    HideCall::Inactive => self.hid = true,
+                }
+            }
+        }
+
         #[expect(clippy::too_many_arguments, reason = "matches drive_movies frame state")]
         pub(in crate::ui::gui) fn scene(
             &mut self,
@@ -725,20 +733,7 @@ mod playback {
             if let Some(open) = mod_visible {
                 if !open {
                     if movie.gui.is_some() {
-                        if !movie.hid {
-                            movie.held = [false; 3];
-                            movie.last_hit = None;
-                            for call in pointer::hide_movie(true) {
-                                match (call, movie.gui.as_mut()) {
-                                    (HideCall::Move(to), Some(gui)) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
-                                    (HideCall::Step(seconds), Some(gui)) => {
-                                        gui.tick(std::time::Duration::from_secs_f32(seconds).as_millis() as f64);
-                                    }
-                                    (HideCall::Inactive, _) => movie.hid = true,
-                                    (HideCall::Move(_) | HideCall::Step(_), None) => {}
-                                }
-                            }
-                        }
+                        movie.hide_once();
                         shared.0.frames.lock().unwrap()[i] = None;
                     }
                     return Scene::Hidden;
@@ -779,21 +774,7 @@ mod playback {
             // `CloseHud` closed the HUD's seven: their movies are dropped, made again when the HUD is shown.
             let hud_closed = is_hud_movie(&movie.name) && hud_was_closed;
             if (forced_hud_hidden || (!open && !hud_closed && hidden_not_closed(&movie.name))) && movie.gui.is_some() {
-                if !movie.hid {
-                    movie.held = [false; 3];
-                    movie.last_hit = None;
-                    for call in pointer::hide_movie(movie.gui.is_some()) {
-                        match (call, movie.gui.as_mut()) {
-                            (HideCall::Move(to), Some(gui)) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
-                            // The player's step is in milliseconds.
-                            (HideCall::Step(seconds), Some(gui)) => {
-                                gui.tick(std::time::Duration::from_secs_f32(seconds).as_millis() as f64);
-                            }
-                            (HideCall::Inactive, _) => movie.hid = true,
-                            (HideCall::Move(_) | HideCall::Step(_), None) => {}
-                        }
-                    }
-                }
+                movie.hide_once();
                 // A hidden movie is still given its tokens (`DeliverTokens` 0x00519B00 has no test of the record's
                 // active byte, and the observers' tick is the whole game's): its callbacks run while it is frozen.
                 if pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name))
@@ -1140,30 +1121,65 @@ mod tests {
     }
 
     fn test_movie(name: &str, started: bool) -> Movie {
-        Movie {
-            name: name.to_owned(),
-            node: Entity::PLACEHOLDER,
-            image: None,
-            gui: None,
-            size: (1280, 720),
-            scale: 1.0,
-            own: (1024, 768),
-            elapsed: 1.0,
-            time_scale: Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE)),
-            advances: Arc::default(),
-            started,
-            last_press: [None; 3],
-            double: [false; 3],
-            held: [false; 3],
-            picture_bound: false,
-            drawn: false,
-            drawn_over: false,
-            outro_played: false,
-            finished: false,
-            hid: false,
-            over: false,
-            last_hit: None,
-            mod_movie: None,
+        let mut world = World::new();
+        let mut movie = Movie::spawn(
+            &mut world.commands(),
+            0,
+            name.to_owned(),
+            None,
+            (1280, 720),
+            ImageNode::default(),
+        );
+        movie.started = started;
+        movie.own = (1024, 768);
+        movie.elapsed = 1.0;
+        movie
+    }
+
+    #[test]
+    fn a_live_player_hides_once_per_close_and_reopens_without_restarting() {
+        let Some(device) = crate::ui::gui::frame::tests::movie_device() else {
+            return;
+        };
+        let shared = crate::ui::gui::Shared::default();
+        shared.0.frames.lock().unwrap().push(None);
+        let tree = crate::ui::gui::SharedTree::default();
+        let image = paragon_assets::atlas::Image {
+            width: 1,
+            height: 1,
+            rgba: vec![255; 4],
+        };
+        let swf = paragon_gui::smooth::image_as_swf(&image, 32, 32);
+        let mut movie = test_movie("floatylayer", true);
+        movie.gui = Some(
+            Gui::on_device(
+                device,
+                &swf,
+                &movie.name,
+                (32, 32),
+                Box::new(|_| None),
+                None,
+                &[],
+                (shared.0.layers.clone(), 0),
+            )
+            .unwrap(),
+        );
+        let scene = |movie: &mut Movie, visible| {
+            movie.scene(&[], &tree, &shared, 0, (0, 0), false, false, 0.016, visible, false)
+        };
+        tree.lock().hud = paragon_core::gui::tree::Hud::Panel;
+        tree.lock().front_end = 2;
+        for hidden in [None, Some(false)] {
+            movie.held = [true; 3];
+            movie.last_hit = Some(((2, 3), true));
+            assert_eq!(scene(&mut movie, hidden), Scene::Hidden);
+            assert!(movie.hid && movie.gui.is_some());
+            assert_eq!((movie.held, movie.last_hit), ([false; 3], None));
+            movie.held[0] = true;
+            assert_eq!(scene(&mut movie, hidden), Scene::Hidden);
+            assert!(movie.held[0]);
+            assert_eq!(scene(&mut movie, Some(true)), Scene::Open);
+            assert!(movie.started && !movie.hid && movie.gui.is_some());
         }
     }
 

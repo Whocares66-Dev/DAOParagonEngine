@@ -111,6 +111,22 @@ pub(super) fn refresh(
     let talks_gen = cache.talks_generation;
     refresh_container(tree, w, text, &mut view, &mut cache.container, hero, talks_gen, fake);
 
+    let mut refresh_cached = |items: &mut Vec<ItemView>, ids: &[u32], category, sort, previous| {
+        let sig = list_fingerprint(w, ids.iter().copied(), hero, category, sort, recipes, talks_gen);
+        if previous != Some(sig) {
+            items.clear();
+            items.extend(ids.iter().copied().filter_map(&mut view));
+            *items = item_list::refresh(
+                std::mem::take(items),
+                ItemFilter::from_key(category),
+                recipes,
+                sort,
+                false,
+            );
+        }
+        sig
+    };
+
     // Party.BackpackSize and BackpackMaxSize (0x0063AEA8, 0x0063AF2B) exclude the plot and copper locations.
     tree.backpack = (
         w.backpack_entries(w.party()),
@@ -123,27 +139,13 @@ pub(super) fn refresh(
             tree.backpack_items.clone_from(&FAKE_BACKPACK);
         }
     } else if inventory_up || tree.full_screens.base() == Screen::Store {
-        let sig = list_fingerprint(
-            w,
-            w.party_backpack(),
-            hero,
+        cache.backpack = Some(refresh_cached(
+            &mut tree.backpack_items,
+            &w.party_backpack(),
             tree.category,
             tree.sort,
-            recipes,
-            talks_gen,
-        );
-        if cache.backpack != Some(sig) {
-            // The inventory and store's backpack views use the backpack location alone (0x00731330, 0x007296B0).
-            refresh_list(
-                &mut tree.backpack_items,
-                w.party_backpack(),
-                &mut view,
-                ItemFilter::from_key(tree.category),
-                recipes,
-                tree.sort,
-            );
-            cache.backpack = Some(sig);
-        }
+            cache.backpack,
+        ));
     } else {
         cache.backpack = None;
         tree.backpack_items.clear();
@@ -151,18 +153,13 @@ pub(super) fn refresh(
     // The inventory's plot location (0x007313A2) has no tab filter and keeps its constructor's sort.
     if inventory_up && !fake {
         let sort = paragon_core::gui::panels::item_order::SORT_BY_TYPE;
-        let sig = list_fingerprint(w, w.party_plot_items(), hero, 0, sort, recipes, talks_gen);
-        if cache.plot != Some(sig) {
-            refresh_list(
-                &mut tree.plot_items,
-                w.party_plot_items(),
-                &mut view,
-                ItemFilter::All,
-                recipes,
-                sort,
-            );
-            cache.plot = Some(sig);
-        }
+        cache.plot = Some(refresh_cached(
+            &mut tree.plot_items,
+            &w.party_plot_items(),
+            item_list::ALL_ITEMS_KEY,
+            sort,
+            cache.plot,
+        ));
     } else {
         cache.plot = None;
         tree.plot_items.clear();
@@ -178,26 +175,9 @@ pub(super) fn refresh(
         replace_text(&mut shown.name, text.resolve(&object.name));
         shown.markup = markup;
         shown.markdown = markdown;
-        let sig = list_fingerprint(
-            w,
-            w.backpack(store).iter().copied(),
-            hero,
-            tree.category,
-            0,
-            recipes,
-            talks_gen,
-        );
-        if cache.store != Some((store, sig)) {
-            refresh_list(
-                &mut shown.items,
-                w.backpack(store).iter().copied(),
-                &mut view,
-                ItemFilter::from_key(tree.category),
-                recipes,
-                0,
-            );
-            cache.store = Some((store, sig));
-        }
+        let previous = cache.store.and_then(|(id, sig)| (id == store).then_some(sig));
+        let sig = refresh_cached(&mut shown.items, w.backpack(store), tree.category, 0, previous);
+        cache.store = Some((store, sig));
     } else {
         cache.store = None;
         tree.store = None;
@@ -328,19 +308,6 @@ fn refresh_container(
     *cached = Some((id, sig));
 }
 
-fn refresh_list(
-    items: &mut Vec<ItemView>,
-    ids: impl IntoIterator<Item = u32>,
-    view: &mut impl FnMut(u32) -> Option<ItemView>,
-    filter: ItemFilter,
-    recipes: &[i32],
-    sort: i32,
-) {
-    items.clear();
-    items.extend(ids.into_iter().filter_map(view));
-    *items = item_list::refresh(std::mem::take(items), filter, recipes, sort, false);
-}
-
 static FAKE_CONTAINER: LazyLock<ContainerView> = LazyLock::new(|| {
     let item = |id, name: &str, icon: &str| ItemView {
         id,
@@ -420,4 +387,79 @@ pub(in crate::ui::gui) fn write_back_newly_acquired(
             item.map_unchanged(|item| &mut item.newly_acquired).set_if_neq(true);
         }
     }
+}
+
+#[test]
+fn cached_lists_follow_items_sort_screens_and_store_identity() {
+    use paragon_core::world::state::object::ObjectType;
+    let install =
+        paragon_assets::Index::build(&std::env::temp_dir().join("paragon-inventory-cache"), None, None).unwrap();
+    let talks = Talks::from_tables(default());
+    let mut cache = InventoryCache::default();
+    let mut text = TalkStrings::default();
+    let mut names = ItemCache::default();
+    let mut update = |tree: &mut Tree, w: &paragon_core::world::World, fake| {
+        refresh(tree, w, &install, &talks, &mut text, &mut names, &mut cache, fake);
+    };
+    let mut w = paragon_core::world::World::default();
+    let party = w.party();
+    let [a, b, plot] = ["A", "B", "Quest"].map(|tag| w.add(ObjectType::Item, tag, "", party, default()));
+    for id in [a, b, plot] {
+        let mut data = paragon_core::game::items::ItemData::of(&default());
+        data.owner = party;
+        data.plot = id == plot;
+        w.insert_part(id, data);
+    }
+    w.holdings_mut(party).unwrap().inventory = vec![a, b, plot];
+    let mut tree = Tree::default();
+    tree.full_screens.show_only(Screen::Inventory);
+    tree.sort = 2;
+    let ids = |tree: &Tree| tree.backpack_items.iter().map(|i| i.id).collect::<Vec<_>>();
+    update(&mut tree, &w, false);
+    assert_eq!(ids(&tree), [b, a]);
+    assert_eq!(tree.plot_items[0].id, plot);
+    // A hit leaves the existing views in place.
+    tree.backpack_items[0].name.clear();
+    tree.plot_items[0].name.clear();
+    update(&mut tree, &w, false);
+    assert!(tree.backpack_items[0].name.is_empty() && tree.plot_items[0].name.is_empty());
+    w.item_mut(b).unwrap().stack = 3;
+    update(&mut tree, &w, false);
+    assert_eq!(tree.backpack_items[0].stack, 3);
+    tree.sort = paragon_core::gui::panels::item_order::SORT_BY_NAME;
+    update(&mut tree, &w, false);
+    assert_eq!(ids(&tree), [a, b]);
+    update(&mut tree, &w, true);
+    assert_eq!(tree.backpack_items, *FAKE_BACKPACK);
+    update(&mut tree, &w, false);
+    assert_eq!(ids(&tree), [a, b]);
+    assert_eq!(tree.plot_items[0].name, "Quest");
+    tree.full_screens.pop_all();
+    update(&mut tree, &w, false);
+    assert!(tree.backpack_items.is_empty() && tree.plot_items.is_empty());
+    tree.full_screens.show_only(Screen::Inventory);
+    update(&mut tree, &w, false);
+    assert_eq!(ids(&tree), [a, b]);
+    assert_eq!(tree.plot_items[0].id, plot);
+
+    tree.full_screens.show_only(Screen::Store);
+    let [first, second] = ["first", "second"].map(|tag| w.add(ObjectType::Store, tag, "", w.module(), default()));
+    w.interface_mut().store = Some(first);
+    update(&mut tree, &w, false);
+    // Identical empty inventories, but only the same store can reuse its views.
+    tree.store.as_mut().unwrap().items.push(default());
+    w.get_mut(first).unwrap().name.text = Some("Renamed".into());
+    w.store_mut(first).unwrap().set_markup(120);
+    w.store_mut(first).unwrap().set_markdown(75);
+    update(&mut tree, &w, false);
+    let store = tree.store.as_ref().unwrap();
+    assert_eq!(
+        (store.name.as_str(), store.markup, store.markdown, store.items.len()),
+        ("Renamed", 120, 75, 1)
+    );
+    w.interface_mut().store = Some(second);
+    update(&mut tree, &w, false);
+    let store = tree.store.as_ref().unwrap();
+    assert_eq!(store.id, second);
+    assert!(store.items.is_empty());
 }
