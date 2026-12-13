@@ -371,8 +371,8 @@ mod tests {
     use super::*;
     use crate::mods::gameplay_options::{self, GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS};
     use crate::render::enhancements::{
-        self, AoMode, BloomMode, DofMode, GRAPHICS_MOD_ID, GraphicsEnhancements, KEY_AO, KEY_BLOOM, KEY_DOF,
-        KEY_LOD_DISTANCE, KEY_SMAA, LodDistanceMode,
+        self, AoMode, BloomMode, GRAPHICS_MOD_ID, GraphicsEnhancements, KEY_AO, KEY_BLOOM, KEY_LOD_DISTANCE, KEY_SMAA,
+        LodDistanceMode,
     };
     use crate::ui::stats_overlay::{self, DEBUG_MOD_ID, KEY_SHOW_STATS};
     use crate::ui::ui_scale::{self, KEY_UI_SCALE, UI_MOD_ID};
@@ -451,7 +451,6 @@ mod tests {
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE, LodDistanceMode::Max.to_choice()));
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_AO, AoMode::High.to_choice()));
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_BLOOM, BloomMode::Highlights.to_choice()));
-            assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_DOF, DofMode::Gaussian.to_choice()));
             assert!(reg.set_bool(DEBUG_MOD_ID, KEY_SHOW_STATS, true));
             assert!(reg.set_choice(UI_MOD_ID, KEY_UI_SCALE, 3)); // Large (115%)
         }
@@ -482,8 +481,6 @@ LodDistance = Max
 EnhancedAo = High
 # Glow around bright lights and effects.
 EnhancedBloom = Highlights
-# Background blur in conversations and cutscenes.
-EnhancedDof = Gaussian
 
 [Debug]
 # Show performance stats, e.g. FPS
@@ -508,10 +505,6 @@ ui_scale = Large (115%)
         assert_eq!(
             reg2.get_choice(GRAPHICS_MOD_ID, KEY_BLOOM),
             Some(BloomMode::Highlights.to_choice())
-        );
-        assert_eq!(
-            reg2.get_choice(GRAPHICS_MOD_ID, KEY_DOF),
-            Some(DofMode::Gaussian.to_choice())
         );
         assert_eq!(reg2.get_bool(DEBUG_MOD_ID, KEY_SHOW_STATS), Some(true));
         assert_eq!(reg2.get_choice(UI_MOD_ID, KEY_UI_SCALE), Some(3));

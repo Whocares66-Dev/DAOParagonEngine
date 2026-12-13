@@ -1108,18 +1108,13 @@ mod tests {
                 label: "SMAA anti-aliasing".to_owned(),
                 tooltip: String::new(),
             }],
-            choices: vec![
-                slider("LodDistance"),
-                slider("EnhancedAo"),
-                slider("EnhancedBloom"),
-                slider("EnhancedDof"),
-            ],
+            choices: vec![slider("LodDistance"), slider("EnhancedAo"), slider("EnhancedBloom")],
             buttons: Vec::new(),
         };
 
         assert_eq!(rows_of(&gameplay), 3);
         assert_eq!(rows_of(&debug), 3);
-        assert_eq!(rows_of(&graphics), 8);
+        assert_eq!(rows_of(&graphics), 7);
 
         let mut remaining = slots;
         let sections = [&gameplay, &debug, &graphics];

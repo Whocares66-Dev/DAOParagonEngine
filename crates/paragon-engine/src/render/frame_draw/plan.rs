@@ -1,7 +1,7 @@
 //! Transfer the current effects and curve into the render world.
 
-use super::{Blend, Family, FramePlan, SEMANTICS};
-use crate::render::enhancements::{BloomMode, DofMode, GraphicsEnhancements};
+use super::{Blend, FramePlan, SEMANTICS};
+use crate::render::enhancements::{BloomMode, GraphicsEnhancements};
 use crate::render::frame::ColourCurves;
 use crate::render::frame_space::srgb_to_linear_scalar;
 use bevy::prelude::*;
@@ -17,33 +17,29 @@ pub(super) fn extract_plan(
     curves: Extract<Option<Res<ColourCurves>>>,
     enhancements: Extract<Option<Res<GraphicsEnhancements>>>,
     mut active: Local<bool>,
-    mut last_modes: Local<Option<(BloomMode, DofMode)>>,
+    mut last_bloom: Local<Option<BloomMode>>,
 ) {
     let (Some(effects), Some(curves)) = (effects.as_ref(), curves.as_ref()) else {
         if *active {
             *active = false;
-            *last_modes = None;
+            *last_bloom = None;
             *plan = FramePlan::default();
         }
         return;
     };
-    let modes = enhancements
-        .as_ref()
-        .map_or((BloomMode::Vanilla, DofMode::Vanilla), |e| (e.bloom, e.dof));
-    if *active && !effects.is_changed() && !curves.is_changed() && *last_modes == Some(modes) && !plan.is_added() {
+    let bloom = enhancements.as_ref().map_or(BloomMode::Vanilla, |e| e.bloom);
+    if *active && !effects.is_changed() && !curves.is_changed() && *last_bloom == Some(bloom) && !plan.is_added() {
         return;
     }
     *active = true;
-    *last_modes = Some(modes);
+    *last_bloom = Some(bloom);
     *plan = FramePlan::of(effects, curves);
-    strip_replaced_effects(&mut plan, modes.0, modes.1);
+    strip_replaced_effects(&mut plan, bloom);
     linearize_bloom_brightness(&mut plan);
 }
 
-pub(super) fn strip_replaced_effects(plan: &mut FramePlan, bloom: BloomMode, dof: DofMode) {
-    let replace_bloom = bloom != BloomMode::Vanilla;
-    let replace_dof = dof != DofMode::Vanilla;
-    if !replace_bloom && !replace_dof {
+pub(super) fn strip_replaced_effects(plan: &mut FramePlan, bloom: BloomMode) {
+    if bloom == BloomMode::Vanilla {
         return;
     }
     plan.steps.retain(|step| {
@@ -51,18 +47,10 @@ pub(super) fn strip_replaced_effects(plan: &mut FramePlan, bloom: BloomMode, dof
             return true;
         };
         let semantic = &SEMANTICS[draw.semantic];
-        if replace_bloom
-            && matches!(
-                semantic.entry,
-                "bloom_mask" | "bloom_hblur" | "bloom_vblur" | "bloom_comp"
-            )
-        {
-            return false;
-        }
-        if replace_dof && semantic.family == Family::Dof {
-            return false;
-        }
-        true
+        !matches!(
+            semantic.entry,
+            "bloom_mask" | "bloom_hblur" | "bloom_vblur" | "bloom_comp"
+        )
     });
     prune_dead_copies_and_targets(plan);
 }

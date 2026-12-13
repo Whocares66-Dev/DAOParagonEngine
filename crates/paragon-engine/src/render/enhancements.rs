@@ -2,7 +2,7 @@
 //!
 //! Provides toggleable upgrades exposed natively on the Paragon tab of Dragon Age's Options menu
 //! (`ModOptionsTab::Paragon`, `Graphics` section) and via environment variables (`PARAGON_LOD`, `PARAGON_AO`,
-//! `PARAGON_AF`, `PARAGON_RELIEF`, `PARAGON_BLOOM`, `PARAGON_DOF`, `PARAGON_SMAA`, `PARAGON_SHARPENING`,
+//! `PARAGON_AF`, `PARAGON_RELIEF`, `PARAGON_BLOOM`, `PARAGON_SMAA`, `PARAGON_SHARPENING`,
 //! `PARAGON_SUN_SHAFTS`) for live A/B comparison against the vanilla 2009 passes:
 //! - **LOD Distance**: Unified distance multiplier (`1x`, `2x`, `4x`, `8x`, `Max`) scaling SpeedTree foliage,
 //!   creatures, and exterior chunk-tile static models uniformly.
@@ -16,15 +16,11 @@
 //!   tangent-space normal-map tilt and widens grazing specular lobes (Tokuyoshi–Kaplanyan 2019).
 //! - **HDR Bloom**: Bevy's energy-conserving mipchain bloom (`Bloom`) running on linear HDR prior
 //!   to DAO's color grading, replacing DAO's 7-tap `DABloom`.
-//! - **Depth of Field**: Bevy's physical hexagonal `Bokeh` or separable `Gaussian` depth of field
-//!   driven by DAO's live conversation/cutscene `da_dof` focus parameters, replacing DAO's
-//!   half-resolution 7-tap `da_dof`.
 //! - **SMAA**: Bevy's post-process Subpixel Morphological Anti-Aliasing (`SmaaPreset::High`) smoothing
 //!   alpha-tested foliage, hair cards, and specular edges after tonemapping.
 //! - **Sharpening (CAS)**: AMD FidelityFX Contrast-Adaptive Sharpening (`ContrastAdaptiveSharpening`)
 //!   bringing out crisp texture detail after anti-aliasing and before Flash UI.
 
-use crate::render::frame_draw::SEMANTICS;
 use crate::render::material::character::DaoCharacter;
 use crate::render::material::static_mesh::DaoStatic;
 use crate::render::material::terrain::{DaoTerrain, DaoVista};
@@ -37,7 +33,6 @@ use bevy::asset::AssetEventSystems;
 use bevy::ecs::system::SystemParam;
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
-use bevy::post_process::dof::{DepthOfField, DepthOfFieldMode};
 use bevy::prelude::*;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_asset::{ExtractedAssets, RenderAssets, prepare_assets};
@@ -45,7 +40,6 @@ use bevy::render::render_resource::TextureDimension;
 use bevy::render::renderer::RenderDevice;
 use bevy::render::texture::GpuImage;
 use bevy::render::{Render, RenderApp, RenderSystems};
-use paragon_core::rendering::frame_effects::FrameEffects;
 use paragon_plugin::options::{ModOptionEntry, ModOptionSection, ModOptionsColumn, ModOptionsRegistry, ModOptionsTab};
 use std::collections::HashMap;
 
@@ -59,13 +53,10 @@ pub const KEY_LOD_DISTANCE: &str = "LodDistance";
 pub const KEY_AO: &str = "EnhancedAo";
 /// Option key for HDR bloom mode.
 pub const KEY_BLOOM: &str = "EnhancedBloom";
-/// Option key for depth of field mode.
-pub const KEY_DOF: &str = "EnhancedDof";
 
 const LOD_DISTANCE_LABELS: &[&str] = &["1x", "2x", "4x", "8x", "Max"];
 const AO_LABELS: &[&str] = &["Off", "Low", "Medium", "High"];
 const BLOOM_LABELS: &[&str] = &["Vanilla", "Natural", "Highlights"];
-const DOF_LABELS: &[&str] = &["Vanilla", "Bokeh", "Gaussian"];
 
 /// Unified distance-based level-of-detail multiplier for SpeedTree foliage, creatures, and exterior
 /// chunk-tile static models.
@@ -424,64 +415,8 @@ impl BloomMode {
     }
 }
 
-/// Depth of field implementation active when dialogue, cutscenes, or mods request DoF.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
-pub enum DofMode {
-    /// DAO's original half-resolution 7-tap `da_dof`.
-    Vanilla,
-    /// Bevy's 2-pass physical hexagonal bokeh depth of field.
-    #[default]
-    Bokeh,
-    /// Bevy's separable Gaussian physical depth of field.
-    Gaussian,
-}
-
-impl DofMode {
-    pub fn from_choice(index: usize) -> Self {
-        match index {
-            0 => Self::Vanilla,
-            2 => Self::Gaussian,
-            _ => Self::Bokeh,
-        }
-    }
-
-    pub fn to_choice(self) -> usize {
-        match self {
-            Self::Vanilla => 0,
-            Self::Bokeh => 1,
-            Self::Gaussian => 2,
-        }
-    }
-
-    pub fn parse_env(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "0" | "off" | "false" | "vanilla" => Some(Self::Vanilla),
-            "1" | "on" | "true" | "bokeh" => Some(Self::Bokeh),
-            "2" | "gaussian" => Some(Self::Gaussian),
-            _ => None,
-        }
-    }
-
-    pub fn bevy_mode(self) -> Option<DepthOfFieldMode> {
-        match self {
-            Self::Vanilla => None,
-            Self::Bokeh => Some(DepthOfFieldMode::Bokeh),
-            Self::Gaussian => Some(DepthOfFieldMode::Gaussian),
-        }
-    }
-}
-
-/// Optional manual depth of field override for mods (e.g. Photo Cam) or inspection.
-#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
-pub struct DofOverride {
-    pub focal_distance: f32,
-    pub aperture_f_stops: f32,
-    pub max_circle_of_confusion_diameter: f32,
-    pub max_depth: f32,
-}
-
 /// Active graphics enhancement configuration shared between main world and render world.
-#[derive(Resource, ExtractResource, Clone, Copy, Debug, PartialEq, Reflect)]
+#[derive(Resource, ExtractResource, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 #[reflect(Resource)]
 #[extract_app(RenderApp)]
 pub struct GraphicsEnhancements {
@@ -490,12 +425,9 @@ pub struct GraphicsEnhancements {
     pub anisotropy: AnisotropyMode,
     pub relief: bool,
     pub bloom: BloomMode,
-    pub dof: DofMode,
     pub smaa: bool,
     pub sharpening: SharpeningMode,
     pub sun_shafts: SunShaftsMode,
-    /// Optional manual DoF override that takes precedence over `da_dof` when [`Self::dof`] is not [`DofMode::Vanilla`].
-    pub dof_override: Option<DofOverride>,
 }
 
 impl Default for GraphicsEnhancements {
@@ -506,11 +438,9 @@ impl Default for GraphicsEnhancements {
             anisotropy: AnisotropyMode::default(),
             relief: true,
             bloom: BloomMode::default(),
-            dof: DofMode::default(),
             smaa: true,
             sharpening: SharpeningMode::default(),
             sun_shafts: SunShaftsMode::default(),
-            dof_override: None,
         }
     }
 }
@@ -524,14 +454,13 @@ fn parse_bool_env(value: &str) -> Option<bool> {
 }
 
 /// Explicit environment variable overrides captured at startup.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct EnvOverrides {
     lod_distance: Option<LodDistanceMode>,
     ao: Option<AoMode>,
     anisotropy: Option<AnisotropyMode>,
     relief: Option<bool>,
     bloom: Option<BloomMode>,
-    dof: Option<DofMode>,
     smaa: Option<bool>,
     sharpening: Option<SharpeningMode>,
     sun_shafts: Option<SunShaftsMode>,
@@ -545,7 +474,6 @@ impl EnvOverrides {
             anisotropy: text("PARAGON_AF").as_deref().and_then(AnisotropyMode::parse_env),
             relief: text("PARAGON_RELIEF").as_deref().and_then(parse_bool_env),
             bloom: text("PARAGON_BLOOM").as_deref().and_then(BloomMode::parse_env),
-            dof: text("PARAGON_DOF").as_deref().and_then(DofMode::parse_env),
             smaa: text("PARAGON_SMAA").as_deref().and_then(parse_bool_env),
             sharpening: text("PARAGON_SHARPENING")
                 .as_deref()
@@ -569,9 +497,6 @@ impl EnvOverrides {
         }
         if let Some(bloom) = self.bloom {
             target.bloom = bloom;
-        }
-        if let Some(dof) = self.dof {
-            target.dof = dof;
         }
         if let Some(smaa) = self.smaa {
             target.smaa = smaa;
@@ -599,13 +524,12 @@ impl Plugin for GraphicsEnhancementsPlugin {
         let mut initial = GraphicsEnhancements::default();
         env_overrides.apply(&mut initial);
         info!(
-            "graphics enhancements: lod={:?}, ao={:?}, af={:?}, relief={}, bloom={:?}, dof={:?}, smaa={}, cas={:?}, sun_shafts={:?}",
+            "graphics enhancements: lod={:?}, ao={:?}, af={:?}, relief={}, bloom={:?}, smaa={}, cas={:?}, sun_shafts={:?}",
             initial.lod_distance,
             initial.ao,
             initial.anisotropy,
             initial.relief,
             initial.bloom,
-            initial.dof,
             initial.smaa,
             initial.sharpening,
             initial.sun_shafts,
@@ -616,8 +540,6 @@ impl Plugin for GraphicsEnhancementsPlugin {
             .register_type::<SharpeningMode>()
             .register_type::<SunShaftsMode>()
             .register_type::<BloomMode>()
-            .register_type::<DofMode>()
-            .register_type::<DofOverride>()
             .register_type::<GraphicsEnhancements>()
             .insert_resource(initial)
             .add_plugins(ExtractResourcePlugin::<GraphicsEnhancements>::default())
@@ -628,12 +550,9 @@ impl Plugin for GraphicsEnhancementsPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (
-                    sync_bevy_dof.after(crate::render::frame::tick),
-                    sync_anisotropy_materials
-                        .after(crate::render::render_path::apply_materials)
-                        .before(AssetEventSystems),
-                ),
+                sync_anisotropy_materials
+                    .after(crate::render::render_path::apply_materials)
+                    .before(AssetEventSystems),
             );
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.init_resource::<TrackedAnisotropySamplers>().add_systems(
@@ -686,13 +605,6 @@ pub(crate) fn register_graphics_options(
                 BLOOM_LABELS.iter().map(|s| (*s).to_owned()).collect(),
                 enhancements.bloom.to_choice(),
             ),
-            ModOptionEntry::choice(
-                KEY_DOF,
-                "Depth of field",
-                "Background blur in conversations and cutscenes.",
-                DOF_LABELS.iter().map(|s| (*s).to_owned()).collect(),
-                enhancements.dof.to_choice(),
-            ),
         ],
     });
 }
@@ -724,9 +636,6 @@ fn sync_graphics_options(
     }
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_BLOOM) {
         next.bloom = BloomMode::from_choice(choice);
-    }
-    if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_DOF) {
-        next.dof = DofMode::from_choice(choice);
     }
     if let Some(settings) = settings {
         settings.graphics.enhancements.apply(&mut next);
@@ -915,191 +824,6 @@ fn sync_bevy_cas(
     }
 }
 
-/// Parameters extracted from an active DAO `da_dof` `ComposeOnScreenDoF` step.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DaoDofParams {
-    pub far_fade: f32,
-    pub focus_distance: f32,
-    pub focal_radius: f32,
-    pub focal_plane: f32,
-    pub max_blur: f32,
-}
-
-/// Converts DAO's authored `da_dof` focus parameters into Bevy's physical [`DepthOfField`] lens model
-/// at a 1080p reference viewport height.
-pub fn dof_from_dao_params(params: DaoDofParams, mode: DepthOfFieldMode, fov_radians: f32) -> Option<DepthOfField> {
-    dof_from_dao_params_for_height(params, mode, fov_radians, 1080.0)
-}
-
-/// Converts DAO's authored `da_dof` focus parameters into Bevy's physical [`DepthOfField`] lens model,
-/// using the active camera's vertical `fov_radians` and physical `viewport_height` (pixels) so
-/// telephoto lenses, wide-zone cutscenes, and HiDPI/Retina displays all get consistent bokeh.
-pub fn dof_from_dao_params_for_height(
-    params: DaoDofParams,
-    mode: DepthOfFieldMode,
-    fov_radians: f32,
-    viewport_height: f32,
-) -> Option<DepthOfField> {
-    // Super 35 cinema sensor (18.66mm), matching Bevy's `DepthOfField` default.
-    const SENSOR_HEIGHT: f32 = 0.01866;
-    const REF_VIEWPORT_HEIGHT: f32 = 1080.0;
-    // Maximum CoC diameter (in 1080p pixels) allowed across the focused subject's head/shoulders.
-    const SUBJECT_EDGE_COC_PX: f32 = 1.5;
-
-    if !params.max_blur.is_finite()
-        || params.max_blur <= 0.001
-        || !params.focus_distance.is_finite()
-        || params.focus_distance <= 0.01
-    {
-        return None;
-    }
-
-    let fov = fov_radians.clamp(0.1, 2.5);
-    let focal_length = 0.5 * SENSOR_HEIGHT / (0.5 * fov).tan();
-
-    let raw_focus = params.focus_distance.max(0.25);
-    let radius = params.focal_radius.max(0.0);
-    let max_blur = params.max_blur.clamp(0.05, 1.0);
-    // Nonlinear ramp so DAO's common dialogue `MaxBlur = 0.5` still yields clear cinematic bokeh.
-    let blur_strength = max_blur.powf(0.75);
-
-    // Anchor focus directly on DAO's authored `fFocusDistance` (the speaker's face in close-ups).
-    let focus = raw_focus;
-    let far_sharp = (raw_focus + radius).max(focus + 0.1);
-    let far_distance = (far_sharp + params.far_fade.max(0.5)).max(focus + 0.5);
-
-    let lens_factor = (focal_length * focal_length / SENSOR_HEIGHT) * REF_VIEWPORT_HEIGHT;
-    let denom_focus = (focus - focal_length).max(0.1);
-
-    // Target visible cinematic bokeh (~11px at MaxBlur=0.5, ~18px at MaxBlur=1.0, at 1080p) at
-    // `far_distance` (`focus + radius + far_fade`). Because `lens_factor` scales as `focal_length²`,
-    // narrow telephoto lenses stop down automatically to maintain the same physical blur envelope.
-    let far_coc_fraction = (far_distance - focus) / (far_distance * denom_focus);
-    let target_far_coc_px = 18.0 * blur_strength;
-    let aperture_for_far = lens_factor * far_coc_fraction / target_far_coc_px;
-
-    // Guard subject sharpness without killing background bokeh: in thin-lens optics, forcing sub-pixel
-    // CoC at `focus - radius` mathematically caps infinity CoC to `(focus - radius) / radius * edge`
-    // (~1.2px on typical DAO conversations where `radius ≈ 0.35 * focus`). For normal focus shots
-    // (`radius <= focus`) we guard the subject's head/shoulders (`±min(0.25 * radius, 0.25 m)`), and
-    // only widen the foreground guard when `radius > focus` (deep-focus / wide-zone shots where the
-    // artist wanted the entire foreground from camera to subject crisp).
-    let base_subject_half = (radius * 0.25).min(0.25);
-    let wide_t = ((radius / focus) - 1.0).clamp(0.0, 1.0);
-    let subject_half = base_subject_half + (focus * 0.45 - base_subject_half).max(0.0) * wide_t;
-    let near_subject = (focus - subject_half).max(focus * 0.55).max(0.35);
-    let near_coc_fraction = (focus - near_subject).max(0.0) / (near_subject * denom_focus);
-    let aperture_for_subject = lens_factor * near_coc_fraction / SUBJECT_EDGE_COC_PX;
-
-    let aperture_f_stops = aperture_for_far.max(aperture_for_subject).clamp(1.4, 128.0);
-    // Bevy's `max_circle_of_confusion_diameter` is in physical framebuffer pixels, so scale with
-    // actual viewport height so HiDPI/Retina displays don't prematurely clip bokeh radius.
-    let height_scale = (viewport_height / REF_VIEWPORT_HEIGHT).max(1.0);
-    let max_coc_diameter = ((24.0 * blur_strength).clamp(8.0, 26.0) * height_scale).min(48.0);
-    let max_depth = if params.focal_plane.is_finite() && params.focal_plane > focus + 1.0 {
-        params.focal_plane.min(200.0)
-    } else {
-        (focus + 60.0).min(200.0)
-    };
-
-    Some(DepthOfField {
-        mode,
-        focal_distance: focus,
-        sensor_height: SENSOR_HEIGHT,
-        aperture_f_stops,
-        max_circle_of_confusion_diameter: max_coc_diameter,
-        max_depth,
-    })
-}
-
-#[derive(Clone, Copy, PartialEq)]
-struct AppliedDofKey {
-    mode: DepthOfFieldMode,
-    focal_distance: u32,
-    sensor_height: u32,
-    aperture_f_stops: u32,
-    max_coc: u32,
-    max_depth: u32,
-}
-
-impl AppliedDofKey {
-    fn of(dof: DepthOfField) -> Self {
-        Self {
-            mode: dof.mode,
-            focal_distance: dof.focal_distance.to_bits(),
-            sensor_height: dof.sensor_height.to_bits(),
-            aperture_f_stops: dof.aperture_f_stops.to_bits(),
-            max_coc: dof.max_circle_of_confusion_diameter.to_bits(),
-            max_depth: dof.max_depth.to_bits(),
-        }
-    }
-}
-
-fn sync_bevy_dof(
-    mut commands: Commands,
-    enhancements: Res<GraphicsEnhancements>,
-    effects: Option<Res<FrameEffects>>,
-    cameras: Query<(Entity, Has<DepthOfField>, Option<&Projection>, Option<&Camera>), With<PathCamera>>,
-    added: Query<Entity, Added<PathCamera>>,
-    mut last_applied: Local<Option<AppliedDofKey>>,
-) {
-    let fov_radians = cameras
-        .iter()
-        .find_map(|(_, _, projection, _)| match projection {
-            Some(Projection::Perspective(p)) => Some(p.fov),
-            _ => None,
-        })
-        .unwrap_or(std::f32::consts::FRAC_PI_4);
-    let viewport_height = cameras
-        .iter()
-        .find_map(|(_, _, _, cam)| cam?.physical_viewport_size().map(|s| s.y as f32))
-        .unwrap_or(1080.0);
-
-    let desired = enhancements.dof.bevy_mode().and_then(|mode| {
-        if let Some(ov) = enhancements.dof_override {
-            Some(DepthOfField {
-                mode,
-                focal_distance: ov.focal_distance.max(0.1),
-                sensor_height: 0.01866,
-                aperture_f_stops: ov.aperture_f_stops.clamp(0.5, 64.0),
-                max_circle_of_confusion_diameter: ov.max_circle_of_confusion_diameter.clamp(4.0, 64.0),
-                max_depth: ov.max_depth.max(1.0),
-            })
-        } else {
-            let [far_fade, focus_distance, focal_radius, focal_plane, max_blur] =
-                effects.as_ref()?.active_semantic_literals::<5>(|semantic| {
-                    SEMANTICS.get(semantic).is_some_and(|s| s.entry == "dof_compose")
-                })?;
-            let params = DaoDofParams {
-                far_fade,
-                focus_distance,
-                focal_radius,
-                focal_plane,
-                max_blur,
-            };
-            dof_from_dao_params_for_height(params, mode, fov_radians, viewport_height)
-        }
-    });
-
-    let key = desired.map(AppliedDofKey::of);
-    if *last_applied == key && added.is_empty() {
-        return;
-    }
-    *last_applied = key;
-
-    for (entity, has_dof, _, _) in &cameras {
-        match desired {
-            Some(dof) => {
-                commands.entity(entity).insert(dof);
-            }
-            None if has_dof => {
-                commands.entity(entity).remove::<DepthOfField>();
-            }
-            None => {}
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1177,11 +901,6 @@ mod tests {
         assert_eq!(BloomMode::parse_env("natural"), Some(BloomMode::Natural));
         assert_eq!(BloomMode::parse_env("highlights"), Some(BloomMode::Highlights));
         assert_eq!(BloomMode::parse_env("unknown"), None);
-
-        assert_eq!(DofMode::parse_env("off"), Some(DofMode::Vanilla));
-        assert_eq!(DofMode::parse_env("bokeh"), Some(DofMode::Bokeh));
-        assert_eq!(DofMode::parse_env("gaussian"), Some(DofMode::Gaussian));
-        assert_eq!(DofMode::parse_env("nope"), None);
     }
 
     #[test]
@@ -1232,91 +951,6 @@ mod tests {
     }
 
     #[test]
-    fn dao_dof_conversion_maps_dialogue_focus_and_ignores_zero_blur() {
-        let inactive = DaoDofParams {
-            far_fade: 4.0,
-            focus_distance: 2.0,
-            focal_radius: 0.5,
-            focal_plane: 100.0,
-            max_blur: 0.0,
-        };
-        assert!(dof_from_dao_params(inactive, DepthOfFieldMode::Bokeh, std::f32::consts::FRAC_PI_4).is_none());
-
-        let dialogue = DaoDofParams {
-            far_fade: 4.0,
-            focus_distance: 2.0,
-            focal_radius: 0.5,
-            focal_plane: 100.0,
-            max_blur: 0.8,
-        };
-        let dof = dof_from_dao_params(dialogue, DepthOfFieldMode::Bokeh, std::f32::consts::FRAC_PI_4)
-            .expect("active dialogue dof");
-        assert_eq!(dof.mode, DepthOfFieldMode::Bokeh);
-        assert_eq!(dof.focal_distance, 2.0);
-        assert!((1.4..=64.0).contains(&dof.aperture_f_stops));
-        assert!((8.0..=26.0).contains(&dof.max_circle_of_confusion_diameter));
-        assert_eq!(dof.max_depth, 100.0);
-
-        // Telephoto cutscene lens stops down proportionally so the sharp zone does not collapse.
-        let tele = dof_from_dao_params(dialogue, DepthOfFieldMode::Bokeh, 0.35).expect("telephoto dof");
-        assert!(tele.aperture_f_stops > dof.aperture_f_stops * 2.0);
-
-        // Real DAO dialogue shot (`morrigan_main.dlg` line 589: 45° horiz / 28.1° vert FOV,
-        // focus=1.93m, radius=0.70m, far_fade=4.73m, max_blur=0.50) must produce genuine visible
-        // background bokeh (~10+ px at 1080p) while keeping Morrigan's face/shoulders crisp, and
-        // scale `max_circle_of_confusion_diameter` on HiDPI/Retina viewports.
-        let morrigan = DaoDofParams {
-            far_fade: 4.727_044,
-            focus_distance: 1.931_761,
-            focal_radius: 0.7,
-            focal_plane: 100.0,
-            max_blur: 0.5,
-        };
-        let morrigan_fov = 28.1_f32.to_radians();
-        let m1080 = dof_from_dao_params_for_height(morrigan, DepthOfFieldMode::Bokeh, morrigan_fov, 1080.0)
-            .expect("morrigan dof");
-        let f_len = 0.5 * m1080.sensor_height / (0.5 * morrigan_fov).tan();
-        let coc_at = |depth: f32| {
-            let scale = f_len * f_len / (m1080.sensor_height * m1080.aperture_f_stops);
-            (scale * (depth - m1080.focal_distance).abs() / (depth * (m1080.focal_distance - f_len))) * 1080.0
-        };
-        assert!(
-            coc_at(20.0) >= 10.0,
-            "background houses at 20m must have clearly visible bokeh (>=10px), got {:.2}px (f/{:.1})",
-            coc_at(20.0),
-            m1080.aperture_f_stops
-        );
-        assert!(
-            coc_at(1.80) <= 2.0 && coc_at(2.08) <= 2.0,
-            "speaker face/shoulders (±15cm) must stay crisp, got {:.2}px / {:.2}px",
-            coc_at(1.80),
-            coc_at(2.08)
-        );
-        let m_retina = dof_from_dao_params_for_height(morrigan, DepthOfFieldMode::Bokeh, morrigan_fov, 1890.0)
-            .expect("morrigan retina dof");
-        assert!(
-            m_retina.max_circle_of_confusion_diameter > m1080.max_circle_of_confusion_diameter * 1.5,
-            "Retina viewport must scale max_coc proportionally ({} vs {})",
-            m_retina.max_circle_of_confusion_diameter,
-            m1080.max_circle_of_confusion_diameter
-        );
-
-        // Wide sharp-zone cutscene (`focus < radius`) stays anchored on the authored focus distance
-        // so close-up foreground NPCs are not shifted behind the focal plane.
-        let wide_zone = DaoDofParams {
-            far_fade: 8.0,
-            focus_distance: 1.0,
-            focal_radius: 4.0,
-            focal_plane: 100.0,
-            max_blur: 0.8,
-        };
-        let wide_dof =
-            dof_from_dao_params(wide_zone, DepthOfFieldMode::Gaussian, std::f32::consts::FRAC_PI_4).expect("wide dof");
-        assert!((wide_dof.focal_distance - 1.0).abs() < 1e-4);
-        assert!(wide_dof.aperture_f_stops > 2.0);
-    }
-
-    #[test]
     fn graphics_options_register_on_paragon_right_sync_live_and_restore_defaults() {
         let mut app = App::new();
         app.init_resource::<ModOptionsRegistry>()
@@ -1340,7 +974,7 @@ mod tests {
         assert_eq!(section.title, "Graphics");
         assert_eq!(section.tab, ModOptionsTab::Paragon);
         assert_eq!(section.column, Some(ModOptionsColumn::Right));
-        assert_eq!(section.entries.len(), 5);
+        assert_eq!(section.entries.len(), 4);
         assert_eq!(
             app.world().resource::<GraphicsEnhancements>().lod_distance,
             LodDistanceMode::X2
@@ -1361,7 +995,6 @@ mod tests {
             reg.set_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE, LodDistanceMode::Max.to_choice());
             reg.set_choice(GRAPHICS_MOD_ID, KEY_BLOOM, BloomMode::Vanilla.to_choice());
             reg.set_choice(GRAPHICS_MOD_ID, KEY_AO, AoMode::High.to_choice());
-            reg.set_choice(GRAPHICS_MOD_ID, KEY_DOF, DofMode::Gaussian.to_choice());
             reg.set_bool(GRAPHICS_MOD_ID, KEY_SMAA, false);
         }
         app.update();
@@ -1369,7 +1002,6 @@ mod tests {
         assert_eq!(enh.lod_distance, LodDistanceMode::Max);
         assert_eq!(enh.bloom, BloomMode::Vanilla);
         assert_eq!(enh.ao, AoMode::High);
-        assert_eq!(enh.dof, DofMode::Gaussian);
         assert_eq!(
             enh.anisotropy,
             AnisotropyMode::X16,
@@ -1416,55 +1048,6 @@ mod tests {
         assert_eq!(
             *app.world().resource::<GraphicsEnhancements>(),
             GraphicsEnhancements::default()
-        );
-    }
-
-    #[test]
-    fn dof_override_attaches_and_removes_depth_of_field_on_camera() {
-        let mut app = App::new();
-        app.insert_resource(GraphicsEnhancements {
-            dof: DofMode::Bokeh,
-            dof_override: Some(DofOverride {
-                focal_distance: 3.5,
-                aperture_f_stops: 2.0,
-                max_circle_of_confusion_diameter: 24.0,
-                max_depth: 80.0,
-            }),
-            ..default()
-        })
-        .add_systems(Update, sync_bevy_dof);
-
-        let cam = app.world_mut().spawn((Camera3d::default(), PathCamera)).id();
-        app.update();
-        let dof = app.world().entity(cam).get::<DepthOfField>().expect("bokeh dof");
-        assert_eq!(dof.mode, DepthOfFieldMode::Bokeh);
-        assert_eq!(dof.focal_distance, 3.5);
-
-        app.world_mut().resource_mut::<GraphicsEnhancements>().dof = DofMode::Vanilla;
-        app.update();
-        assert!(!app.world().entity(cam).contains::<DepthOfField>());
-    }
-
-    #[test]
-    fn dof_from_dao_params_keeps_closeup_telephoto_subject_in_focus() {
-        let params = DaoDofParams {
-            far_fade: 5.0,
-            focus_distance: 1.2,
-            focal_radius: 3.0,
-            focal_plane: 100.0,
-            max_blur: 0.85,
-        };
-        let fov = 13.0_f32.to_radians();
-        let dof = dof_from_dao_params(params, DepthOfFieldMode::Bokeh, fov).expect("active dof");
-        assert!(
-            (dof.focal_distance - 1.2).abs() < 1e-4,
-            "focus should stay anchored on close-up subject, got {}",
-            dof.focal_distance
-        );
-        assert!(
-            dof.aperture_f_stops > 64.0,
-            "telephoto close-up needs high f-stop (> 64) to keep foreground crisp, got {}",
-            dof.aperture_f_stops
         );
     }
 }

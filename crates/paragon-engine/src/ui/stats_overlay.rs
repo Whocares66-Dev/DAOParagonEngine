@@ -905,16 +905,16 @@ Entities: 42"
             .expect("SMAA anti-aliasing toggle placed");
         let lod_slider =
             paragon_gui::patch::find_instance(&patched, "OptLodDistance_mc").expect("LOD distance slider placed");
-        let dof_slider =
-            paragon_gui::patch::find_instance(&patched, "OptEnhancedDof_mc").expect("Depth of field slider placed");
+        let bloom_slider =
+            paragon_gui::patch::find_instance(&patched, "OptEnhancedBloom_mc").expect("Bloom slider placed");
         assert_ne!(
             gameplay.sprite, smaa.sprite,
             "Graphics should live in the opposite (right) Paragon column"
         );
         assert_eq!(smaa.sprite, lod_slider.sprite);
-        assert_eq!(smaa.sprite, dof_slider.sprite);
+        assert_eq!(smaa.sprite, bloom_slider.sprite);
         assert!(
-            lod_slider.y > smaa.y && dof_slider.y > lod_slider.y,
+            lod_slider.y > smaa.y && bloom_slider.y > lod_slider.y,
             "Graphics sliders should stack cleanly beneath the SMAA toggle"
         );
     }

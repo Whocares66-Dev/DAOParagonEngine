@@ -256,9 +256,6 @@ impl LauncherState {
             SettingId::Bloom => {
                 self.draft.paragon.bloom = self.draft.paragon.bloom.cycle(delta);
             }
-            SettingId::Dof => {
-                self.draft.paragon.dof = self.draft.paragon.dof.cycle(delta);
-            }
             SettingId::ControlledTactics => {
                 self.draft.paragon.controlled_tactics = !self.draft.paragon.controlled_tactics;
             }
@@ -285,7 +282,6 @@ impl LauncherState {
             SettingId::Smaa => on_off(self.draft.paragon.smaa).to_owned(),
             SettingId::Ao => self.draft.paragon.ao.label().to_owned(),
             SettingId::Bloom => self.draft.paragon.bloom.label().to_owned(),
-            SettingId::Dof => self.draft.paragon.dof.label().to_owned(),
             SettingId::ControlledTactics => on_off(self.draft.paragon.controlled_tactics).to_owned(),
             SettingId::ShowStats => on_off(self.draft.paragon.show_stats).to_owned(),
         }
@@ -309,7 +305,6 @@ enum SettingId {
     Smaa,
     Ao,
     Bloom,
-    Dof,
     ControlledTactics,
     ShowStats,
 }
@@ -871,7 +866,6 @@ fn spawn_configure_modal(parent: &mut ChildSpawnerCommands) {
                                     ("SMAA Anti-Aliasing", SettingId::Smaa),
                                     ("Ambient Occlusion", SettingId::Ao),
                                     ("Bloom", SettingId::Bloom),
-                                    ("Depth of Field", SettingId::Dof),
                                     ("Controlled Tactics", SettingId::ControlledTactics),
                                     ("Show Stats", SettingId::ShowStats),
                                 ],

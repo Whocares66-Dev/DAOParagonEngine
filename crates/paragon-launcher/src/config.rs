@@ -342,40 +342,6 @@ impl BloomOption {
     }
 }
 
-/// Paragon Depth of Field preset persisted in `[Graphics] EnhancedDof`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum DofOption {
-    Vanilla,
-    #[default]
-    Bokeh,
-    Gaussian,
-}
-
-impl DofOption {
-    const ALL: [Self; 3] = [Self::Vanilla, Self::Bokeh, Self::Gaussian];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Vanilla => "Vanilla",
-            Self::Bokeh => "Bokeh",
-            Self::Gaussian => "Gaussian",
-        }
-    }
-
-    pub fn from_ini(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "0" | "vanilla" | "off" | "false" => Some(Self::Vanilla),
-            "1" | "bokeh" | "on" | "true" => Some(Self::Bokeh),
-            "2" | "gaussian" => Some(Self::Gaussian),
-            _ => None,
-        }
-    }
-
-    pub fn cycle(self, delta: isize) -> Self {
-        cycle_slice(&Self::ALL, self, delta)
-    }
-}
-
 fn cycle_slice<T: Copy + PartialEq>(all: &[T], current: T, delta: isize) -> T {
     let len = all.len() as isize;
     let idx = all.iter().position(|&item| item == current).unwrap_or(0) as isize;
@@ -417,7 +383,6 @@ pub struct ParagonConfig {
     pub smaa: bool,
     pub ao: AoLevel,
     pub bloom: BloomOption,
-    pub dof: DofOption,
     pub controlled_tactics: bool,
     pub show_stats: bool,
 }
@@ -430,7 +395,6 @@ impl Default for ParagonConfig {
             smaa: true,
             ao: AoLevel::default(),
             bloom: BloomOption::default(),
-            dof: DofOption::default(),
             controlled_tactics: false,
             show_stats: false,
         }
@@ -525,11 +489,6 @@ impl LauncherConfig {
                 && let Some(bloom) = BloomOption::from_ini(raw)
             {
                 config.paragon.bloom = bloom;
-            }
-            if let Some(raw) = doc.get("Graphics", "EnhancedDof")
-                && let Some(dof) = DofOption::from_ini(raw)
-            {
-                config.paragon.dof = dof;
             }
             if let Some(raw) = doc.get("Gameplay", "ControlledCharacterTactics")
                 && let Some(enabled) = parse_bool_ini(raw)
@@ -631,7 +590,6 @@ impl LauncherConfig {
         doc.set("Graphics", "LodDistance", self.paragon.lod_distance.label(), true);
         doc.set("Graphics", "EnhancedAo", self.paragon.ao.label(), true);
         doc.set("Graphics", "EnhancedBloom", self.paragon.bloom.label(), true);
-        doc.set("Graphics", "EnhancedDof", self.paragon.dof.label(), true);
         doc.set("Debug", "ShowStats", bool_str(self.paragon.show_stats), true);
         doc.render()
     }
@@ -790,7 +748,6 @@ CustomFlag = enabled
                 smaa: false,
                 ao: AoLevel::High,
                 bloom: BloomOption::Highlights,
-                dof: DofOption::Gaussian,
                 controlled_tactics: true,
                 show_stats: true,
             },
@@ -808,7 +765,6 @@ CustomFlag = enabled
         assert!(rendered.contains("LodDistance = 8x\n"));
         assert!(rendered.contains("EnhancedAo = High\n"));
         assert!(rendered.contains("EnhancedBloom = Highlights\n"));
-        assert!(rendered.contains("EnhancedDof = Gaussian\n"));
         assert!(rendered.contains("ShowStats = true\n"));
 
         let reloaded = LauncherConfig::load_from_texts(None, None, Some(&rendered));
@@ -910,7 +866,6 @@ AntialiasingLevel=4
                 smaa: true,
                 ao: AoLevel::Medium,
                 bloom: BloomOption::Natural,
-                dof: DofOption::Bokeh,
                 controlled_tactics: true,
                 show_stats: false,
             },
