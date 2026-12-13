@@ -3,7 +3,6 @@ use crate::render::material_fade::{FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use crate::scripting::Draws;
 use bevy::ecs::system::SystemParam;
-use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::game::party::PartyData;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
@@ -80,20 +79,50 @@ pub(crate) fn show_doors_for_scene(
     }
 }
 
+/// A new model starts opaque. The component lives with its drawing through all fade transitions.
+#[derive(Component)]
+pub(crate) struct AppliedPlaceableAlpha(f32);
+
+impl Default for AppliedPlaceableAlpha {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
+
+/// Material insertion or attaching a built subtree can introduce opaque meshes under a
+/// faded drawing. Invalidate just that drawing, leaving propagation in the camera fade pass.
+pub(super) fn material_attached(
+    insert: On<Insert<(PathMaterials, ChildOf)>>,
+    parts: Query<(), Or<(With<PathMaterials>, With<Children>)>>,
+    parents: Query<&ChildOf>,
+    mut applied: Query<&mut AppliedPlaceableAlpha>,
+) {
+    if !parts.contains(insert.entity) {
+        return;
+    }
+    for parent in parents.iter_ancestors(insert.entity) {
+        if let Ok(mut alpha) = applied.get_mut(parent) {
+            if alpha.0 != 1.0 {
+                alpha.set_changed();
+            }
+            break;
+        }
+    }
+}
+
 #[derive(SystemParam)]
 pub(crate) struct FadePlaceables<'w, 's> {
     commands: Commands<'w, 's>,
     children: Query<'w, 's, &'static Children>,
     meshes: Query<'w, 's, &'static mut PathMaterials>,
     assets: FadeAssets<'w>,
-    given: Local<'s, HashMap<Entity, f32>>,
 }
 
 /// Each drawn placeable's alpha given to its meshes where it changed.
 pub(crate) fn fade_placeables(
     fade: super::FadePlaceables,
     table: Option<Res<Objects>>,
-    placeables: Query<(Entity, &Draws), With<PlaceableRest>>,
+    mut placeables: Query<(Entity, &Draws, &mut AppliedPlaceableAlpha), With<PlaceableRest>>,
     models: Query<Option<&ModelState>, With<ObjectId>>,
     mut descendants: Local<VecDeque<Entity>>,
 ) {
@@ -105,12 +134,11 @@ pub(crate) fn fade_placeables(
         children,
         mut meshes,
         mut assets,
-        mut given,
     } = fade;
-    for (entity, drawn) in &placeables {
+    for (entity, drawn, mut applied) in &mut placeables {
         let Ok(model) = models.get(drawn.0) else { continue };
         let alpha = model.map_or(1.0, |c| c.scene.alpha() * c.fade_scale);
-        if given.get(&entity).copied().unwrap_or(1.0) == alpha {
+        if applied.0 == alpha && (alpha == 1.0 || !applied.is_changed()) {
             continue;
         }
         crate::world::rooms::for_each_descendant(&children, &mut descendants, entity, |part| {
@@ -118,6 +146,79 @@ pub(crate) fn fade_placeables(
                 assets.set(&mut commands, part, &mut materials, alpha, FadeMode::Model);
             }
         });
-        given.insert(entity, alpha);
+        applied.0 = alpha;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::material::{character::DaoCharacter, static_mesh::DaoStatic};
+    use crate::render::material_fade::CameraFaded;
+    use crate::render::render_path::Vanilla;
+    use paragon_core::world::state::object::ObjectType;
+
+    fn mesh(world: &mut World, parent: Entity) -> Entity {
+        world
+            .spawn((ChildOf(parent), PathMaterials::new(Vanilla::Static(default()), None)))
+            .id()
+    }
+
+    #[test]
+    fn placeable_alpha_tracks_the_drawing_and_late_materials() {
+        let mut app = App::new();
+        app.init_resource::<Assets<DaoStatic>>()
+            .init_resource::<Assets<DaoCharacter>>()
+            .add_observer(material_attached)
+            .add_systems(PostUpdate, fade_placeables);
+        let w = paragon_core::world::World::install(app.world_mut());
+        let id = w.add(ObjectType::Placeable, "door", "door", w.module(), default());
+        let object = w.entity_of(id).unwrap();
+        let drawing = app.world_mut().spawn((Draws(object), PlaceableRest(default()))).id();
+        let part = mesh(app.world_mut(), drawing);
+        let changed = |app: &App| {
+            app.world()
+                .entity(part)
+                .get_ref::<PathMaterials>()
+                .unwrap()
+                .last_changed()
+        };
+        let initial = changed(&app);
+        app.update();
+        assert_eq!(changed(&app), initial);
+        assert!(app.world().get::<CameraFaded>(part).is_none());
+
+        let mut model = app.world_mut().get_mut::<ModelState>(object).unwrap();
+        model.scene.set_alpha(0.5);
+        model.fade_scale = 0.5;
+        app.update();
+        assert_eq!(app.world().get::<AppliedPlaceableAlpha>(drawing).unwrap().0, 0.25);
+        assert!(app.world().get::<CameraFaded>(part).is_some());
+        let faded = changed(&app);
+        app.update();
+        assert_eq!(changed(&app), faded);
+
+        let branch = app.world_mut().spawn(ChildOf(drawing)).id();
+        let late = mesh(app.world_mut(), branch);
+        let subtree = app.world_mut().spawn_empty().id();
+        let attached = mesh(app.world_mut(), subtree);
+        app.world_mut().entity_mut(subtree).insert(ChildOf(branch));
+        app.update();
+        for entity in [late, attached] {
+            assert!(app.world().get::<CameraFaded>(entity).is_some());
+        }
+
+        app.world_mut().despawn(drawing);
+        assert!(app.world().get::<AppliedPlaceableAlpha>(drawing).is_none());
+        let replacement = app.world_mut().spawn((Draws(object), PlaceableRest(default()))).id();
+        let fresh = mesh(app.world_mut(), replacement);
+        app.update();
+        assert!(app.world().get::<CameraFaded>(fresh).is_some());
+        let mut model = app.world_mut().get_mut::<ModelState>(object).unwrap();
+        model.scene.set_alpha(1.0);
+        model.fade_scale = 1.0;
+        app.update();
+        assert!(app.world().get::<CameraFaded>(fresh).is_none());
+        assert_eq!(app.world().get::<AppliedPlaceableAlpha>(replacement).unwrap().0, 1.0);
     }
 }

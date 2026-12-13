@@ -35,7 +35,7 @@
 use crate::render::render_path::PathMaterials;
 use crate::scripting::Draws;
 use bevy::mesh::MeshTag;
-use bevy::platform::collections::{HashMap, HashSet};
+use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use paragon_core::world::creature::gore::{tag, threshold};
 use paragon_core::world::state::object::model_state::ModelState;
@@ -49,6 +49,11 @@ pub fn mesh_tag(threshold: f32) -> MeshTag {
 /// The marker type of a gore [`MeshTag`].
 pub struct GoreTag;
 
+/// Installed on first propagation and retained across figure rebuilds on this drawing.
+#[derive(Component)]
+#[component(storage = "SparseSet")]
+pub struct AppliedGoreThreshold(f32);
+
 /// Writes each creature's gore into the tag of every mesh of its figure the character shader draws: when the creature's
 /// value changes (a script, a cutscene, a load, the option), and for a mesh that has just appeared (a figure drawn
 /// again, a weapon drawn, a level of detail changed), which the game gives the creature's level at its build
@@ -57,12 +62,11 @@ pub fn drive_gore(
     mut commands: Commands,
     models: Query<(&Object, &ModelState)>,
     interface: Res<paragon_core::gui::Interface>,
-    creatures: Query<(Entity, &Draws)>,
+    mut creatures: Query<(Entity, Ref<Draws>, Option<&mut AppliedGoreThreshold>)>,
     fresh: Query<Entity, Added<PathMaterials>>,
     parents: Query<&ChildOf>,
     children: Query<&Children>,
     paths: Query<&PathMaterials>,
-    mut last: Local<HashMap<Entity, f32>>,
     mut dirty: Local<HashSet<Entity>>,
 ) {
     let show = interface.show_gore;
@@ -74,8 +78,7 @@ pub fn drive_gore(
             dirty.insert(owner);
         }
     }
-    last.retain(|e, _| creatures.contains(*e));
-    for (entity, object) in &creatures {
+    for (entity, object, applied) in &mut creatures {
         let Ok((o, model)) = models.get(object.0) else {
             continue;
         };
@@ -83,16 +86,18 @@ pub fn drive_gore(
             continue;
         };
         let wanted = threshold(show, model.gore);
-        let known = last.get(&entity).copied();
-        let is_dirty = !dirty.is_empty() && dirty.contains(&entity);
-        // A creature never touched and clean needs no tag.
-        if known.is_none() && wanted == 0.0 && !is_dirty {
-            continue;
+        let dirty_mesh = !dirty.is_empty() && dirty.contains(&entity);
+        if let Some(mut applied) = applied {
+            if applied.0 == wanted && !dirty_mesh && !object.is_changed() {
+                continue;
+            }
+            applied.0 = wanted;
+        } else {
+            if wanted == 0.0 && !dirty_mesh {
+                continue;
+            }
+            commands.entity(entity).try_insert(AppliedGoreThreshold(wanted));
         }
-        if known == Some(wanted) && !is_dirty {
-            continue;
-        }
-        last.insert(entity, wanted);
         set_model_gore_threshold(&mut commands, entity, wanted, &children, &paths);
     }
 }
@@ -124,4 +129,81 @@ pub(crate) fn register(app: &mut App) {
             .after(crate::camera::CameraSystems::Update)
             .before(TransformSystems::Propagate),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::creature::figure::FigureOf;
+    use crate::render::render_path::Vanilla;
+    use paragon_core::gui::Interface;
+
+    fn character(world: &mut World, parent: Entity) -> Entity {
+        world
+            .spawn((ChildOf(parent), PathMaterials::new(Vanilla::Character(default()), None)))
+            .id()
+    }
+
+    #[test]
+    fn gore_reaches_new_character_meshes_and_resets_with_the_option_and_model() {
+        let mut app = App::new();
+        app.add_systems(PostUpdate, drive_gore);
+        let w = paragon_core::world::World::install(app.world_mut());
+        w.interface_mut().show_gore = true;
+        let id = w.add(ObjectType::Creature, "actor", "actor", w.module(), default());
+        let owner = w.entity_of(id).unwrap();
+        let drawing = app.world_mut().spawn(Draws(owner)).id();
+        app.update();
+        assert!(app.world().get::<AppliedGoreThreshold>(drawing).is_none());
+
+        let figure = app.world_mut().spawn((FigureOf(drawing), ChildOf(drawing))).id();
+        let body = character(app.world_mut(), figure);
+        let other = app
+            .world_mut()
+            .spawn((
+                ChildOf(figure),
+                PathMaterials::new(Vanilla::Static(default()), None),
+                MeshTag::new(77),
+            ))
+            .id();
+        let value = |app: &App, mesh| app.world().get::<MeshTag>(mesh).unwrap().value;
+        app.world_mut().get_mut::<ModelState>(owner).unwrap().gore = 0.2;
+        app.update();
+        assert_eq!(value(&app, body), tag(0.2));
+        assert_eq!(value(&app, other), 77);
+        let late = character(app.world_mut(), figure);
+        app.update();
+        assert_eq!(value(&app, late), tag(0.2));
+        app.world_mut().resource_mut::<Interface>().show_gore = false;
+        app.update();
+        assert_eq!(value(&app, body), tag(0.0));
+        assert_eq!(value(&app, late), tag(0.0));
+        app.world_mut().resource_mut::<Interface>().show_gore = true;
+        app.update();
+        assert_eq!(value(&app, body), tag(0.2));
+
+        app.world_mut().despawn(figure);
+        let replacement = app.world_mut().spawn((FigureOf(drawing), ChildOf(drawing))).id();
+        let fresh = character(app.world_mut(), replacement);
+        app.update();
+        assert_eq!(value(&app, fresh), tag(0.2));
+        app.world_mut().get_mut::<ModelState>(owner).unwrap().gore = 0.0;
+        app.update();
+        assert_eq!(value(&app, fresh), tag(0.0));
+    }
+
+    #[test]
+    fn unbound_actor_keeps_the_cutscenes_own_threshold() {
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut())
+            .interface_mut()
+            .show_gore = false;
+        app.add_systems(PostUpdate, drive_gore);
+        let actor = app.world_mut().spawn_empty().id();
+        let part = character(app.world_mut(), actor);
+        app.world_mut().entity_mut(part).insert(mesh_tag(0.2));
+        app.update();
+        assert_eq!(app.world().get::<MeshTag>(part).unwrap().value, tag(0.2));
+        assert!(app.world().get::<AppliedGoreThreshold>(actor).is_none());
+    }
 }

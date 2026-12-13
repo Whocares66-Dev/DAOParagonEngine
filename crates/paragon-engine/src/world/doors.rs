@@ -23,6 +23,7 @@ pub use interaction::use_spot;
 pub(crate) use visibility::{FadePlaceables, fade_placeables, show_doors_for_scene};
 
 pub(crate) fn register(app: &mut App) {
+    app.add_observer(visibility::material_attached);
     // A state the world pass set is played in its frame (`ForScript_SetPlaceableState` 0x0074F9D0 plays at once).
     app.add_systems(
         Update,
@@ -45,4 +46,5 @@ pub(crate) fn register(app: &mut App) {
 /// A placeable's nodes' rest translations, by name in lower case: what its clips' translations are
 /// offsets from.
 #[derive(Component)]
+#[require(visibility::AppliedPlaceableAlpha)]
 pub struct PlaceableRest(pub HashMap<String, Vec3>);
