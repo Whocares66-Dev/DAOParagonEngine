@@ -214,6 +214,43 @@ pub fn attack_sight_ray(game: &mut Game<'_>, attacker: u32, target: u32) -> Opti
     sight_ray(game.world, attacker, target, None, offset)
 }
 
+/// After reaching a transition, the authored door origin can be buried in a ramp. With no
+/// strike hook the last part of the use ray then passes through the floor. Retry at the
+/// surface on the user's level, keeping the same occlusion test and the original attack ray.
+pub(crate) fn use_sight(game: &mut Game<'_>, user: u32, target: u32, sees: impl Fn(SightRay) -> bool) -> bool {
+    use crate::ai::movement::controller::STEP_OFFSET;
+
+    let Some(ray) = attack_sight_ray(game, user, target) else {
+        return false;
+    };
+    if sees(ray) {
+        return true;
+    }
+    if !has_los_mask(game.world, target)
+        || game
+            .world
+            .model_state(target)
+            .is_some_and(|m| m.posed.crust_nodes.iter().any(|(hook, _)| *hook == 1))
+    {
+        return false;
+    }
+    let Some(feet) = game.world.place(user).map(|p| p.position) else {
+        return false;
+    };
+    let Some(z) = game.tables.ground_height(ray.end.xy().extend(feet.z)) else {
+        return false;
+    };
+    if z <= ray.end.z || z - ray.end.z > 2.0 * STEP_OFFSET || (z - feet.z).abs() > STEP_OFFSET {
+        return false;
+    }
+    let surface = ray.end.xy().extend(z);
+    sees(SightRay {
+        to: surface,
+        end: surface,
+        ..ray
+    })
+}
+
 /// `Combat::LineOfSightToPoint` (0x0067C700, cdecl: creature, point, ignore id): the ray from the creature's place to a
 /// point, both ends raised by 1.8 (the float at 0x00AFEBA0, passed twice to `CCArea::LineOfSightRaised` 0x0067C610 at
 /// 0x0067C73A), under mask 0x24, the point the unraised end a hit near which is let through. None where the creature is

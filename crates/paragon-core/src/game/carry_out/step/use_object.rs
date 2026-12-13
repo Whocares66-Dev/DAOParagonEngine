@@ -149,11 +149,11 @@ pub(super) fn use_placeable<N>(
     target: u32,
     host: Option<&mut dyn CommandHost<N>>,
 ) -> Answer {
-    let ray = line_of_sight::attack_sight_ray(game, user, target);
-    let sees = match &host {
-        Some(body) => body.sees(ray, target),
-        None => ray.is_some_and(|r| r.is_clear(game.tables, target)),
-    };
+    let tables = game.tables;
+    let sees = line_of_sight::use_sight(game, user, target, |ray| match &host {
+        Some(body) => body.sees(Some(ray), target),
+        None => ray.is_clear(tables, target),
+    });
     let answer = match carry_out::use_check(game.world, target, user, sees) {
         Err(failure) => failure,
         Ok(false) => SUCCESSFUL,

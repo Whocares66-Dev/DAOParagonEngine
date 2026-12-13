@@ -224,6 +224,36 @@ fn an_attacks_sight_at_a_placeable_runs_to_its_strike_point_unraised() {
     }
 }
 
+#[test]
+fn a_transition_buried_in_a_ramp_can_be_used_but_not_through_a_wall() {
+    // Fourth platform in arl300ar_fade. The invisible door model has no strike hook.
+    struct Ramp(f32);
+    impl crate::world::game::Data for Ramp {
+        fn ground_height(&self, _: Vec3) -> Option<f32> {
+            Some(self.0)
+        }
+    }
+    let (mut w, area) = world();
+    let me = creature(&mut w, area, 0, Vec3::new(75.1, 45.8, 28.5));
+    let origin = Vec3::new(74.82, 45.27, 27.975);
+    let portal = door(&mut w, area, origin, Some("arl300ar_fade"));
+    let ordinary = door(&mut w, area, origin, None);
+    let floor = Vec3::new(origin.x, origin.y, 28.751);
+    let ramp = Ramp(floor.z);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = &ramp;
+    let visible = |r: crate::game::combat::attack::line_of_sight::SightRay| {
+        r.to == floor && r.end == floor && r.mask == CREATURE_SIGHT_MASK
+    };
+    use crate::game::combat::attack::line_of_sight::use_sight;
+    assert!(use_sight(&mut f.game, me, portal, visible));
+    assert!(!use_sight(&mut f.game, me, portal, |_| false));
+    assert!(!use_sight(&mut f.game, me, ordinary, visible));
+    assert_eq!(attack_sight_ray(&mut f.game, me, portal).unwrap().to, origin);
+    f.game.tables = &Ramp(32.0);
+    assert!(!use_sight(&mut f.game, me, portal, |r| r.to != origin));
+}
+
 /// When a point's sight is asked, the attack command shall immediately cast a ray under mask 0x24 from the creature to
 /// the point, both raised 1.8 in z, the point its end; none from no area. [LineOfSightToPoint 0x0067C700: 0x0067C713,
 /// 0x0067C723, 0x0067C73A; LineOfSightRaised 0x0067C610: 0x0067C64E, 0x0067C67D]
