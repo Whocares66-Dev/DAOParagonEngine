@@ -146,6 +146,7 @@ pub(in crate::remote) fn watchdog(
     let ground = crate::movement::ground::Ground::walk_of(world);
     let grid = w.walk_grid(area);
     let mut hostiles = Vec::new();
+    let mut scenery = Vec::new();
     let mut idle = Vec::new();
     let mut checked = 0;
     let mut held = None;
@@ -204,17 +205,35 @@ pub(in crate::remote) fn watchdog(
                 let (row, col) = g.cell_of(pos.xy());
                 g.index(row, col).map(|_| g.cell_height(pos.xy()))
             });
+        let hostile = is_hostile(w, id);
+        let member = w.party_state().membership.active().contains(&id);
         if let Some(z) = height
             && (pos.z - z).abs() > 0.75
         {
-            issues.push(
-                json!({"kind":"off_ground","id":id,"tag":o.tag,"position":pos.to_array(),"ground":z,"delta":pos.z-z}),
-            );
+            // Noninteractive ambient actors can be staged on scenery outside
+            // the walk grid, e.g. the Ostagar wall patrol above the ravine.
+            // Keep the measurement, but don't treat the ravine as their floor.
+            let ambient = !member
+                && !hostile
+                && w.standing(id).is_some_and(|s| !s.interaction.interactive)
+                && w.orders(id)
+                    .is_none_or(|q| q.current.is_none() && q.commands.is_empty())
+                && grid.is_some_and(|g| {
+                    let (row, col) = g.cell_of(pos.xy());
+                    !g.walkable(row, col)
+                });
+            let report =
+                json!({"kind":"off_ground","id":id,"tag":o.tag,"position":pos.to_array(),"ground":z,"delta":pos.z-z});
+            if ambient {
+                scenery.push(report);
+            } else {
+                issues.push(report);
+            }
         }
-        if is_hostile(w, id) {
+        if hostile {
             hostiles.push((id, pos));
         }
-        if w.party_state().membership.active().contains(&id)
+        if member
             && w.creature(id).is_some_and(|c| c.combat.is_in_combat())
             && w.orders(id).is_none_or(|q| q.current.is_none())
         {
@@ -253,7 +272,7 @@ pub(in crate::remote) fn watchdog(
         .map(|path| recent_log(path).unwrap_or_else(|e| json!({"read_error":e.to_string()})));
     Ok(
         json!({"ok":issues.is_empty(),"issues":issues,"summary":{"mode":super::snapshot::mode_name(mode),
-        "creatures":checked,"hostiles":hostiles.len(),"logs":logs}}),
+        "creatures":checked,"hostiles":hostiles.len(),"scenery":scenery,"logs":logs}}),
     )
 }
 

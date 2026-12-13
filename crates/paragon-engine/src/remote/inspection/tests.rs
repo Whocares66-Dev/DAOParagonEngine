@@ -165,6 +165,41 @@ fn watchdog_checks_ground_only_for_active_creatures() {
 }
 
 #[test]
+fn watchdog_separates_off_grid_scenery_from_interactive_actors() {
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::{
+        ai::pathfinding::{grid::WalkGrid, patch_stamp::WalkPatch},
+        math::Vec3 as Position,
+    };
+    use std::sync::Arc;
+    struct NoTypes;
+    impl paragon_core::world::objects::walk_patch::PlaceableTypes for NoTypes {
+        fn walk_patches(&self, _: i32) -> Option<Arc<Vec<WalkPatch>>> {
+            None
+        }
+        fn removed_when_dead(&self, _: i32) -> bool {
+            false
+        }
+    }
+    let mut world = World::new();
+    world.insert_resource(crate::movement::ground::Ground::test_slope(0.0));
+    let w = RulesWorld::install(&mut world);
+    let area = w.add(ObjectType::Area, "camp", "", w.module(), Position::ZERO);
+    w.put_in_area(w.hero(), area);
+    let at = Position::new(1., 1., 7.);
+    let guard = w.add(ObjectType::Creature, "guard", "", area, at);
+    let merchant = w.add(ObjectType::Creature, "merchant", "", area, at);
+    w.standing_mut(guard).unwrap().interaction.interactive = false;
+    w.standing_mut(merchant).unwrap().interaction.interactive = true;
+    w.set_walk_grid(area, WalkGrid::new(default()), Arc::new(NoTypes));
+    let report = world.run_system_once_with(super::watchdog, None).unwrap().unwrap();
+    assert_eq!(report["summary"]["scenery"][0]["id"], guard);
+    let issues = report["issues"].as_array().unwrap();
+    assert!(!issues.iter().any(|i| i["id"] == guard));
+    assert!(issues.iter().any(|i| i["kind"] == "off_ground" && i["id"] == merchant));
+}
+
+#[test]
 fn watchdog_requires_corpse_shapes_in_visible_rooms_within_draw_distance() {
     use bevy::ecs::system::RunSystemOnce;
     use paragon_core::world::objects::scene::Scene;
