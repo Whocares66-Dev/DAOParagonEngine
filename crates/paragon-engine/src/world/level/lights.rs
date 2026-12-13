@@ -23,9 +23,22 @@ use bevy::prelude::*;
 #[cfg(test)]
 use paragon_core::rendering::lights::sun::SceneLayout;
 
+/// A new manager can reuse all the previous scene's numeric light IDs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct LightSceneId(u64);
+
+impl LightSceneId {
+    pub(super) fn new() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 /// The level's lights, kept for what is placed on it after (an area's objects) and for the frame's choices.
 #[derive(Resource)]
 pub struct LevelLights {
+    pub(crate) id: LightSceneId,
     pub(crate) scene: SceneLights,
     pub(super) lamps: Vec<LevelLamp>,
     pub(crate) probes: Vec<LevelProbe>,
@@ -76,6 +89,7 @@ impl LevelLights {
             light_vis: Default::default(),
         };
         Self {
+            id: LightSceneId::new(),
             scene: SceneLights::new(detail, SceneLayout::None, Vec::new(), rooms),
             lamps,
             probes,

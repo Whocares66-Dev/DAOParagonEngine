@@ -41,7 +41,7 @@ pub(crate) mod remote;
 pub(crate) mod rings;
 pub(crate) mod start;
 
-use crate::audio::effect_sounds::{EffectSounds, effect_sounds};
+use crate::audio::effect_sounds::{DurationStops, effect_sounds};
 use crate::render::vfx::emitter::fill::QuadBudget;
 use crate::render::vfx::emitter::{Lcg, silent_effects, simulate_emitters};
 use crate::render::vfx::lights::light_effects;
@@ -122,7 +122,7 @@ impl Plugin for VfxPlugin {
                     .after(VisibilitySystems::VisibilityPropagate)
                     .before(crate::render::lights::LightApplySet),
             )
-            .init_resource::<EffectSounds>()
+            .init_resource::<DurationStops>()
             .init_resource::<QuadBudget>()
             .init_resource::<crate::render::dynamic_mesh::VertexWrites>();
     }

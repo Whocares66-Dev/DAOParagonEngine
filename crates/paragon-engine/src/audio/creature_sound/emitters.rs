@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use bevy::camera::primitives::Aabb;
-use bevy::platform::collections::HashMap;
+use bevy::ecs::entity_disabling::Disabled;
 use bevy::prelude::*;
 use paragon_core::audio::emitters::{body_emitter_at, weapon_emitter_at};
 use paragon_core::audio::movement_sound_state::EmitterReverb;
@@ -21,8 +21,9 @@ use crate::vector::{ToCore, ToGlam};
 use crate::world::level::Install;
 
 /// Each creature's state for its sounds.
-#[derive(Default)]
-pub(super) struct Voice {
+#[derive(Component, Default)]
+#[component(storage = "SparseSet")]
+pub(crate) struct CreatureEmitter {
     /// The last step of each foot (right, left) and the last foley that played, in the wall clock's milliseconds.
     pub(super) last_foot: [u32; 2],
     pub(super) last_foley: u32,
@@ -42,20 +43,24 @@ pub(super) struct Voice {
     /// and the weapon's (+0x8D0): every clip sound but the footsteps and the foley, which play in the slots above
     /// (`PlayAnimationEventSound` 0x006B6290: ids 14 and 17 go to `PlayMovementSoundInstance` 0x006AA940; ids 1, 3 to
     /// 7, 9, 10 and 19 to the weapon's emitter, the rest to the body's). A spider's step is a new instance the body's
-    /// holds (0x006B6584). [`Voice::held_by_body`] is all the body's emitter holds.
+    /// holds (0x006B6584). [`CreatureEmitter::held_by_body`] is all the body's emitter holds.
     pub(super) body: Vec<VoiceId>,
     pub(super) weapon: Vec<VoiceId>,
     /// Where the two emitters are (+0x8A0 and +0x900), none before the first update has placed them.
     pub(super) places: Option<(Vec3, Vec3)>,
-    /// The reverb preset name the body's emitter holds (its first member, which `SoundEmitter::SetReverbPresetName`
-    /// 0x005B76B0 writes at 0x005B7704 after handing it to the instances): empty until `update_sound_emitters` gives
-    /// one.
-    pub(super) body_reverb_preset: String,
-    /// The place its last position change was heard at ([`super::movement_sound_turns`]), none before its first turn.
-    pub(super) heard_at: Option<paragon_core::math::Vec3>,
 }
 
-impl Voice {
+/// A silent drawing can receive movement turns and reverb updates before it plays a clip.
+#[derive(Component)]
+#[component(storage = "SparseSet")]
+pub(crate) struct HeardAt(pub(super) paragon_core::math::Vec3);
+
+/// Kept by the body for sound-set lines (0x005B7704, 0x0069FF3F), even with no voices.
+#[derive(Component, Default)]
+#[component(storage = "SparseSet")]
+pub(crate) struct BodyReverb(pub(crate) String);
+
+impl CreatureEmitter {
     /// Every sound the body's emitter holds: the movement slots' (attached at `InitMembers` 0x006B4070) and those
     /// `PlayOnEmitter` started on it.
     fn held_by_body(&self) -> impl Iterator<Item = VoiceId> + '_ {
@@ -73,11 +78,10 @@ impl Voice {
     /// +0x870) and the weapon's (CALL 0x006AA796 on +0x8D0): every sound each holds now is given the name
     /// (`SoundEventInstance::SetReverbPresetName` 0x005B69A0, CALL 0x005B76F5), and the body's keeps it (0x005B7704),
     /// whether or not it holds any. The weapon's kept name is not held: nothing reads it.
-    pub(crate) fn set_reverb_preset_name(&mut self, mixer: &mut Mixer, name: &str) {
+    pub(super) fn set_reverb_preset_name(&self, mixer: &mut Mixer, name: &str) {
         for v in self.held_by_body().chain(self.weapon.iter().copied()) {
             mixer.set_reverb_preset_name(v, name);
         }
-        name.clone_into(&mut self.body_reverb_preset);
     }
 
     /// `SoundManager::UnregisterInstance` (0x005B7AC0, from `~SoundEventInstance` 0x005BA350): an instance that has
@@ -98,18 +102,6 @@ impl Voice {
     }
 }
 
-#[derive(Resource, Default)]
-pub(crate) struct Voices(pub(super) HashMap<Entity, Voice>);
-
-impl Voices {
-    /// The reverb preset name a creature's body emitter holds (CCCreature +0x870), which a sound-set line's voice is
-    /// given (`CCCreature::PlaySoundSetVoice` 0x0069FE50, pushed at 0x0069FF3F): empty for a creature whose emitter has
-    /// none.
-    pub(crate) fn body_reverb_preset(&self, creature: Entity) -> &str {
-        self.0.get(&creature).map_or("", |v| v.body_reverb_preset.as_str())
-    }
-}
-
 /// `CCCreature::StopAllSounds` (0x0069E590): the creature's emitters stop every sound they hold
 /// (`SoundEmitter::StopAllInstances` 0x005B95C0: `SoundEventInstance::Stop(instance, 0)` on each, the event's own
 /// fade-out), the movement slots' with the body's.
@@ -120,10 +112,10 @@ pub struct StopAllSounds(pub Entity);
 pub(crate) fn stop_all_sounds(
     mut stops: MessageReader<StopAllSounds>,
     mut mixer: ResMut<Mixer>,
-    mut voices: ResMut<Voices>,
+    mut voices: Query<&mut CreatureEmitter>,
 ) {
     for StopAllSounds(entity) in stops.read() {
-        if let Some(voice) = voices.0.get_mut(entity) {
+        if let Ok(mut voice) = voices.get_mut(*entity) {
             for id in voice.held_by_body().chain(voice.weapon.iter().copied()) {
                 mixer.stop_event(id);
             }
@@ -232,13 +224,28 @@ pub(super) fn compute_emitter_places(
     (body, weapon)
 }
 
+#[cfg(feature = "gui")]
+type NoDrawing = (
+    Without<Draws>,
+    Without<crate::world::level::hero::Player>,
+    Without<crate::ui::picker_stage::PickerClone>,
+);
+#[cfg(not(feature = "gui"))]
+type NoDrawing = (Without<Draws>, Without<crate::world::level::hero::Player>);
+
+/// Losing drawing eligibility discards bookkeeping only. Manager-owned sounds can play on.
+type Detached = (
+    Or<(With<CreatureEmitter>, With<HeardAt>, With<BodyReverb>)>,
+    Or<(With<Disabled>, Without<GlobalTransform>, NoDrawing)>,
+);
+
 /// `CCCreature::UpdateSoundEmitters` (0x006AA4D0), each creature's update: its two emitters placed
 /// ([`paragon_core::audio::emitters`]), the body's at the creature raised by half its height, the weapon's at its main
 /// hand's model; and the reverb preset of the body's place given to every sound either holds where the creature's turn
 /// asked it (core's [`EmitterReverb`], every 0.3 to 0.5 s for a creature in an area that is not the controlled one: the
 /// countdown, its draw and the test are core's, [`super::movement_sound_turns`]).
 ///
-/// Only creatures with active voices in [`Voices`] are transformed and updated each frame; silent creatures compute
+/// Only creatures with active voices in [`CreatureEmitter`] are transformed and updated each frame; silent creatures compute
 /// their initial emitter pose lazily when a clip sound starts ([`super::clip_playback::clip_sounds`]).
 ///
 /// A sound an emitter holds is moved with it: the emitter keeps its place and marks itself changed (+0x1D, 0x006AA65B
@@ -258,7 +265,10 @@ pub(super) fn update_sound_emitters(
     drawings: crate::scripting::objects::ObjectDrawings,
     shown: Res<crate::world::level::AreaToShow>,
     mut mixer: ResMut<Mixer>,
-    mut voices: ResMut<Voices>,
+    mut voices: Query<(Entity, &mut CreatureEmitter)>,
+    mut presets: Query<&mut BodyReverb>,
+    detached: Query<Entity, Detached>,
+    mut commands: Commands,
     creatures: Query<Option<&Draws>, (Drawing, With<GlobalTransform>)>,
     #[cfg(feature = "gui")] picker_clones: Query<&crate::ui::picker_stage::PickerClone, With<GlobalTransform>>,
     transforms: bevy::transform::helper::TransformHelper,
@@ -266,15 +276,14 @@ pub(super) fn update_sound_emitters(
     models: Query<&GlobalTransform>,
 ) {
     let _phase = paragon_assets::profile::phase("sys creature_sound::update_sound_emitters");
-    #[cfg(feature = "gui")]
-    voices
-        .0
-        .retain(|e, _| creatures.contains(*e) || picker_clones.contains(*e));
-    #[cfg(not(feature = "gui"))]
-    voices.0.retain(|e, _| creatures.contains(*e));
+    for entity in &detached {
+        commands
+            .entity(entity)
+            .try_remove::<(CreatureEmitter, HeardAt, BodyReverb)>();
+    }
     if let Some(install) = install {
         let data = InstallData::new(&install.0, None);
-        for (&entity, state) in &mut voices.0 {
+        for (entity, mut state) in &mut voices {
             state.unregister_ended(&mixer);
             if !state.has_active_voices(&mixer) {
                 state.places = None;
@@ -333,10 +342,16 @@ pub(super) fn update_sound_emitters(
         };
         let preset = crate::audio::ambience::area_reverb_preset_at(area, ask.at.glam().truncate());
         // The body's emitter keeps the name, which a sound-set line's voice takes from it (0x0069FF3F).
-        voices
-            .0
-            .entry(entity)
-            .or_default()
-            .set_reverb_preset_name(&mut mixer, preset);
+        if !creatures.contains(entity) {
+            continue;
+        }
+        if let Ok((_, voice)) = voices.get(entity) {
+            voice.set_reverb_preset_name(&mut mixer, preset);
+        }
+        if let Ok(mut kept) = presets.get_mut(entity) {
+            preset.clone_into(&mut kept.0);
+        } else {
+            commands.entity(entity).try_insert(BodyReverb(preset.to_owned()));
+        }
     }
 }

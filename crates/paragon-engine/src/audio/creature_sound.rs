@@ -30,8 +30,8 @@ mod projectiles;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use emitters::{BodyReverb, stop_all_sounds};
 pub use emitters::{ModelCentre, StopAllSounds};
-pub(crate) use emitters::{Voices, stop_all_sounds};
 pub use events::{ClipNames, ClipSound, ClipSounds, NamedClips, add_events, add_placeable_events};
 pub(crate) use movement::{MovementSoundTurns, TurnFrame, movement_sound_turns};
 pub use playback::{play_event, start_event, start_voice};
@@ -50,8 +50,7 @@ pub struct CreatureSoundPlugin;
 
 impl Plugin for CreatureSoundPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Voices>()
-            .init_resource::<ClipNames>()
+        app.init_resource::<ClipNames>()
             .init_resource::<crate::creature::anim::ClipCache>()
             .add_systems(
                 Update,

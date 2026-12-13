@@ -5,8 +5,8 @@
 use crate::render::vfx::playing::{VisualEffect, node_of};
 use crate::vector::ToCore;
 use crate::world::level::LevelRoot;
-use crate::world::level::lights::LevelLights;
-use bevy::platform::collections::HashMap;
+use crate::world::level::lights::{LevelLights, LightSceneId};
+use bevy::ecs::{entity_disabling::Disabled, lifecycle::HookContext, world::DeferredWorld};
 use bevy::prelude::*;
 use paragon_core::rendering::lights::LightId;
 
@@ -19,12 +19,35 @@ use paragon_core::rendering::lights::LightId;
 pub(crate) struct CutLight(pub(crate) paragon_core::conversation::cutscene::step::Light);
 
 /// Each running effect's lights in the scene, in the order of its `lights`.
-#[derive(Default)]
-pub(crate) struct EffectLights(HashMap<Entity, JoinedLights>);
-
-struct JoinedLights {
+#[derive(Component, Default)]
+#[component(on_discard = discard)]
+pub(crate) struct EffectLightHandles {
+    scene: Option<LightSceneId>,
     ids: Vec<LightId>,
-    running: bool,
+}
+
+impl EffectLightHandles {
+    fn clear(&mut self, lights: &mut LevelLights) {
+        if self.scene.take() == Some(lights.id) {
+            lights.scene.manager.remove_model(&self.ids);
+        }
+        self.ids.clear();
+    }
+}
+
+fn discard(mut world: DeferredWorld, context: HookContext) {
+    release(&mut world, context.entity);
+}
+
+pub(super) fn release(world: &mut DeferredWorld, entity: Entity) {
+    if let Some(mut handles) = world.get_mut::<EffectLightHandles>(entity)
+        && handles.scene.is_some()
+    {
+        let mut old = std::mem::take(&mut *handles);
+        if let Some(mut lights) = world.get_resource_mut::<LevelLights>() {
+            old.clear(&mut lights);
+        }
+    }
 }
 
 /// The effects' lights as the scene has them this frame: an effect's lights join as it is first seen (`AddLights`
@@ -34,24 +57,29 @@ struct JoinedLights {
 /// on `effect.root`), and the priority mark once its owner is a cutscene's actor.
 pub(crate) fn light_effects(
     lights: Option<ResMut<LevelLights>>,
-    mut effects: Query<(Entity, &mut VisualEffect)>,
+    mut effects: Query<(&mut VisualEffect, &mut EffectLightHandles), Without<Disabled>>,
     cut: Query<&CutLight>,
     globals: Query<&GlobalTransform>,
     visibility: Query<&InheritedVisibility>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
-    mut joined: Local<EffectLights>,
+    mut disabled: Query<&mut EffectLightHandles, With<Disabled>>,
 ) {
-    let (Some(mut lights), Ok(root)) = (lights, roots.single()) else {
-        joined.0.clear();
-        return;
-    };
-    let manager = &mut lights.scene.manager;
-    let to_level = root.affine().inverse();
-    for (entity, mut effect) in &mut effects {
-        let effect = &mut *effect;
-        if effect.lights.is_empty() {
+    let Some(mut lights) = lights else { return };
+    let lights = &mut *lights;
+    for mut handles in &mut disabled {
+        handles.clear(lights);
+    }
+    let to_level = roots.single().ok().map(|root| root.affine().inverse());
+    // Traverse the effect query itself, in its original order. Each add_model consumes wave RNG.
+    for (mut effect, mut joined) in &mut effects {
+        let Some(to_level) = to_level.filter(|_| !effect.lights.is_empty()) else {
+            if joined.scene.is_some() {
+                joined.clear(lights);
+            }
             continue;
-        }
+        };
+        let effect = &mut *effect;
+        let manager = &mut lights.scene.manager;
         let (nodes, extra) = (&effect.nodes, &effect.extra_nodes);
         let place_of = |item, copy| {
             node_of(nodes, extra, item, copy)
@@ -59,11 +87,10 @@ pub(crate) fn light_effects(
                 .map_or(Vec3::ZERO, |g| to_level.transform_point3(g.translation()))
                 .core()
         };
-        let joined = joined.0.entry(entity).or_insert_with(|| JoinedLights {
-            ids: manager.add_model(effect.lights.iter().map(|l| l.node(place_of(l.item, l.copy)))),
-            running: false,
-        });
-        joined.running = true;
+        if joined.scene != Some(lights.id) {
+            joined.ids = manager.add_model(effect.lights.iter().map(|l| l.node(place_of(l.item, l.copy))));
+            joined.scene = Some(lights.id);
+        }
         let cut = cut.get(effect.cutscene_actor.unwrap_or(effect.owner)).ok();
         let shown = visibility.get(effect.root).map_or(true, |v| v.get())
             && effect
@@ -79,13 +106,6 @@ pub(crate) fn light_effects(
             node.priority |= cut.is_some();
         }
     }
-    joined.0.retain(|_, joined| {
-        let running = std::mem::take(&mut joined.running);
-        if !running {
-            manager.remove_model(&joined.ids);
-        }
-        running
-    });
 }
 
 #[cfg(test)]
@@ -254,5 +274,117 @@ mod tests {
             let id = lights.scene.manager.list(ListKind::LevelDynamic)[0];
             assert!(!lights.scene.manager.light(id).unwrap().shown);
         }
+    }
+
+    fn lamp(radius: f32) -> LightSim {
+        LightSim {
+            item: 0,
+            copy: 0,
+            colour: [1.0; 4],
+            radius,
+            domain: 2,
+            tint: [1.0; 4],
+            wave: (0.5, 0.1, 0.03),
+            intensity: 1.0,
+        }
+    }
+
+    fn scene() -> (App, Entity, [Entity; 2]) {
+        let mut app = App::new();
+        app.insert_resource(LevelLights::of_lamps(vec![], vec![], 3))
+            .add_systems(PostUpdate, light_effects);
+        let root = app.world_mut().spawn((LevelRoot, GlobalTransform::default())).id();
+        let effects = [1.0, 3.0].map(|radius| {
+            let mut effect = VisualEffect::bare(default(), root);
+            effect.lights = vec![lamp(radius), lamp(radius + 1.0)];
+            app.world_mut().spawn(effect).id()
+        });
+        app.update();
+        (app, root, effects)
+    }
+
+    fn registered(app: &App) -> &[LightId] {
+        app.world()
+            .resource::<LevelLights>()
+            .scene
+            .manager
+            .list(ListKind::LevelDynamic)
+    }
+
+    #[test]
+    fn registrations_consume_waves_in_effect_then_node_order_and_survive_steady_frames() {
+        use paragon_core::rendering::lights::manager::LightManager;
+        let (mut app, _, [a, b]) = scene();
+        let mut expected = LightManager::new(3);
+        let ids = expected.add_model((1..=4).map(|i| lamp(i as f32).node(default())));
+        app.update();
+        assert_eq!(registered(&app), ids);
+        assert_eq!(app.world().get::<EffectLightHandles>(a).unwrap().ids, ids[..2]);
+        assert_eq!(app.world().get::<EffectLightHandles>(b).unwrap().ids, ids[2..]);
+        let mut lights = app.world_mut().resource_mut::<LevelLights>();
+        for dt in [0.0, 0.17, 0.09] {
+            expected.advance_flicker(dt);
+            lights.scene.manager.advance_flicker(dt);
+            for &id in &ids {
+                let actual = lights.scene.manager.light(id).unwrap().point().unwrap();
+                let reference = expected.light(id).unwrap().point().unwrap();
+                assert_eq!((actual.radius, actual.flicker), (reference.radius, reference.flicker));
+            }
+        }
+    }
+
+    #[test]
+    fn replacing_scene_does_not_release_or_write_reused_ids() {
+        let (mut app, _, [a, b]) = scene();
+        let mut replacement = LevelLights::of_lamps(vec![], vec![], 3);
+        let unrelated = replacement.scene.manager.add_model([
+            lamp(42.0).node(default()),
+            lamp(43.0).node(default()),
+            lamp(44.0).node(default()),
+        ]);
+        assert_eq!(registered(&app)[..3], unrelated);
+        app.insert_resource(replacement);
+        app.world_mut().despawn(a);
+        app.update();
+        assert_eq!(registered(&app).len(), 5);
+        assert_eq!(
+            app.world()
+                .resource::<LevelLights>()
+                .scene
+                .manager
+                .light(unrelated[2])
+                .unwrap()
+                .point()
+                .unwrap()
+                .radius,
+            44.0
+        );
+        app.world_mut().despawn(b);
+        assert_eq!(registered(&app), unrelated);
+    }
+
+    #[test]
+    fn empty_lights_missing_root_and_simultaneous_disposals_unregister() {
+        let (mut app, root, [a, b]) = scene();
+        app.world_mut().get_mut::<VisualEffect>(a).unwrap().lights.clear();
+        app.update();
+        assert_eq!(registered(&app).len(), 2);
+        app.world_mut().entity_mut(root).remove::<LevelRoot>();
+        app.update();
+        assert!(registered(&app).is_empty());
+        app.world_mut().entity_mut(root).insert(LevelRoot);
+        app.world_mut()
+            .get_mut::<VisualEffect>(a)
+            .unwrap()
+            .lights
+            .push(lamp(5.0));
+        app.update();
+        assert_eq!(registered(&app).len(), 3);
+        app.world_mut().despawn(a);
+        app.world_mut()
+            .entity_mut(b)
+            .insert(VisualEffect::bare(default(), root));
+        app.update();
+        assert!(registered(&app).is_empty());
     }
 }

@@ -283,7 +283,7 @@ fn play_sound_set_request(
     // stop answers: nothing of it, nothing stopped). Unforced, the voice is replaced only by a line
     // that plays, as a `Speak` does. The voice takes the reverb preset name the creature's body
     // emitter holds (+0x870, pushed at 0x0069FF3F).
-    let emitter_reverb = r.emitters.as_ref().map_or("", |e| e.body_reverb_preset(entity));
+    let emitter_reverb = r.emitters.get(entity).map_or("", |preset| preset.0.as_str());
     let voice = paragon_core::audio::sound_set::play_sound_set_voice(
         &set,
         strref,
@@ -401,7 +401,7 @@ pub(super) struct RequestReads<'w, 's> {
     install: Res<'w, crate::world::level::Install>,
     voices: Res<'w, crate::audio::Voices>,
     listener: Res<'w, crate::audio::mixer::Listener>,
-    emitters: Option<Res<'w, crate::audio::creature_sound::Voices>>,
+    emitters: Query<'w, 's, &'static crate::audio::creature_sound::BodyReverb>,
     creatures: Query<'w, 's, Entity, With<GlobalTransform>>,
     transforms: bevy::transform::helper::TransformHelper<'w, 's>,
     objects: crate::scripting::ObjectDrawings<'w, 's>,

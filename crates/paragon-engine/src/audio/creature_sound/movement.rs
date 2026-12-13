@@ -16,7 +16,7 @@ use paragon_core::world::area::apr_base_height;
 use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState, place::Place};
 use paragon_core::world::state::object_table::Objects;
 
-use super::emitters::{Voices, game_at};
+use super::emitters::{HeardAt, game_at};
 use super::play_event;
 use crate::audio::mixer::{Listener, Mixer};
 use crate::scripting::install_data::InstallData;
@@ -43,6 +43,8 @@ pub(crate) struct MovementSoundTurns<'w, 's> {
     rustles: MessageWriter<'w, VegetationSound>,
     reverbs: MessageWriter<'w, EmitterReverb>,
     commands: Commands<'w, 's>,
+    heard: Query<'w, 's, &'static mut HeardAt>,
+    new_places: Local<'s, HashMap<Entity, CoreVec3>>,
     new_states: Local<'s, HashMap<Entity, MovementSoundState>>,
 }
 
@@ -78,7 +80,6 @@ pub(crate) fn movement_sound_turns(
     install: Option<Res<Install>>,
     object_table: Option<Res<Objects>>,
     frame: super::TurnFrame,
-    mut voices: Option<ResMut<Voices>>,
     sound: Option<super::MovementSoundTurns>,
 ) {
     let _phase = paragon_assets::profile::phase("sys creature_sound::movement_sound_turns");
@@ -96,9 +97,11 @@ pub(crate) fn movement_sound_turns(
         };
         let place = game_at(&transform).core();
         let mover_state = frame.walkers.get(drawing).map_or(0, |w| w.sound_state());
-        let moved = voices
-            .as_deref_mut()
-            .is_some_and(|voices| voices.0.entry(drawing).or_default().heard_at.replace(place) != Some(place));
+        let moved = if let Ok(mut heard) = sound.heard.get_mut(drawing) {
+            std::mem::replace(&mut heard.0, place) != place
+        } else {
+            sound.new_places.insert(drawing, place) != Some(place)
+        };
         let Some(entity) = table.entity(id) else { continue };
         let Ok(parts) = sound.creatures.get_mut(entity) else {
             continue;
@@ -171,6 +174,9 @@ pub(crate) fn movement_sound_turns(
         } else {
             sound.new_states.insert(entity, state);
         }
+    }
+    for (drawing, place) in sound.new_places.drain() {
+        sound.commands.entity(drawing).try_insert(HeardAt(place));
     }
     for (entity, state) in sound.new_states.drain() {
         sound.commands.entity(entity).try_insert(state);

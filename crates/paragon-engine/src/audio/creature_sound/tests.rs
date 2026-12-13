@@ -6,7 +6,7 @@ use paragon_core::audio::materials as sound_tables;
 use paragon_core::audio::movement_sound_state::MovementSoundHost;
 use paragon_data::tables::Tables;
 
-use super::emitters::{Voice, cache_model_centres, model_centre, update_sound_emitters};
+use super::emitters::{CreatureEmitter, cache_model_centres, model_centre, update_sound_emitters};
 use super::*;
 use crate::audio::mixer::tests::{spatial, test_mixer, test_spec};
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
@@ -267,7 +267,7 @@ fn the_sound_tables_give_the_events_the_engine_builds() {
 
 /// Five voices at the origin, the first four held by `voice` as its body's, its weapon's, a foot's and a foley
 /// slot's sounds; the fifth held by none.
-fn hold_four(mixer: &mut Mixer, voice: &mut Voice) -> [VoiceId; 5] {
+fn hold_four(mixer: &mut Mixer, voice: &mut CreatureEmitter) -> [VoiceId; 5] {
     let voices = std::array::from_fn(|_| test_voice(mixer, Vec3::ZERO));
     voice.body.push(voices[0]);
     voice.weapon.push(voices[1]);
@@ -295,15 +295,16 @@ fn test_voice(mixer: &mut Mixer, at: Vec3) -> VoiceId {
 #[test]
 fn stop_all_sounds_ends_every_sound_the_creatures_emitters_hold() {
     let mut mixer = test_mixer();
-    let mut mine = Voice::default();
+    let mut mine = CreatureEmitter::default();
     let [body, weapon, foot, foley, other] = hold_four(&mut mixer, &mut mine);
     let mut app = App::new();
     let (a, b) = (app.world_mut().spawn_empty().id(), app.world_mut().spawn_empty().id());
-    let mut voices = Voices::default();
-    voices.0.insert(a, mine);
-    voices.0.entry(b).or_default().body.push(other);
+    app.world_mut().entity_mut(a).insert(mine);
+    app.world_mut().entity_mut(b).insert(CreatureEmitter {
+        body: vec![other],
+        ..default()
+    });
     app.insert_resource(mixer)
-        .insert_resource(voices)
         .add_message::<StopAllSounds>()
         .add_systems(Update, stop_all_sounds);
     app.world_mut().write_message(StopAllSounds(a));
@@ -313,9 +314,9 @@ fn stop_all_sounds_ends_every_sound_the_creatures_emitters_hold() {
         assert!(mixer.is_stopping(v), "{v}");
     }
     assert!(!mixer.is_stopping(other));
-    let voices = &app.world().resource::<Voices>().0;
-    assert!(voices[&a].body.is_empty() && voices[&a].weapon.is_empty());
-    assert_eq!(voices[&b].body, vec![other]);
+    let mine = app.world().get::<CreatureEmitter>(a).unwrap();
+    assert!(mine.body.is_empty() && mine.weapon.is_empty());
+    assert_eq!(app.world().get::<CreatureEmitter>(b).unwrap().body, vec![other]);
 }
 
 /// `SoundEmitter::SetReverbPresetName` (0x005B76B0, CALL 0x005B76F5): every sound the emitters hold is given the
@@ -323,7 +324,7 @@ fn stop_all_sounds_ends_every_sound_the_creatures_emitters_hold() {
 #[test]
 fn set_reverb_preset_name_gives_every_held_sound_the_name() {
     let mut mixer = test_mixer();
-    let mut voice = Voice::default();
+    let mut voice = CreatureEmitter::default();
     let [body, weapon, foot, foley, other] = hold_four(&mut mixer, &mut voice);
     voice.set_reverb_preset_name(&mut mixer, "cave");
     for v in [body, weapon, foot, foley] {
@@ -337,33 +338,19 @@ fn set_reverb_preset_name_gives_every_held_sound_the_name() {
 /// one.
 #[test]
 fn set_reverb_preset_name_keeps_the_name_on_the_body_emitter() {
-    let mut mixer = test_mixer();
-    let mut app = App::new();
-    let (a, b) = (app.world_mut().spawn_empty().id(), app.world_mut().spawn_empty().id());
-    let mut voices = Voices::default();
-    voices.0.entry(b).or_default();
-    let mine = voices.0.entry(a).or_default();
-    mine.body.push(test_voice(&mut mixer, Vec3::ZERO));
-    mine.set_reverb_preset_name(&mut mixer, "cave");
-    assert_eq!(voices.body_reverb_preset(a), "cave");
-    assert_eq!(voices.body_reverb_preset(b), "");
-    voices.0.get_mut(&a).unwrap().set_reverb_preset_name(&mut mixer, "hall");
-    assert_eq!(voices.body_reverb_preset(a), "hall");
-}
-
-/// 0x005B76D1 skips the loop when the emitter holds nothing, but the name is still kept (0x005B7704).
-#[test]
-fn set_reverb_preset_name_keeps_the_name_on_an_empty_emitter() {
-    let mut mixer = test_mixer();
-    let mut app = App::new();
-    let a = app.world_mut().spawn_empty().id();
-    let mut voices = Voices::default();
-    voices
-        .0
-        .entry(a)
-        .or_default()
-        .set_reverb_preset_name(&mut mixer, "cave");
-    assert_eq!(voices.body_reverb_preset(a), "cave");
+    use paragon_core::audio::movement_sound_state::EmitterReverb;
+    let (mut app, entity) = emitter_app(empty_install(), false);
+    let creature = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
+    assert!(app.world().get::<BodyReverb>(entity).is_none());
+    for (x, expected) in [(10.0, "cave"), (100.0, "hall")] {
+        app.world_mut().write_message(EmitterReverb {
+            creature,
+            at: paragon_core::math::Vec3::new(x, 20.0, 0.0),
+        });
+        step(&mut app);
+        assert_eq!(app.world().get::<BodyReverb>(entity).unwrap().0, expected);
+        assert!(app.world().get::<CreatureEmitter>(entity).is_none());
+    }
 }
 
 /// The name is handed out when it is given, not after: a sound the emitter takes on later keeps its own
@@ -372,12 +359,11 @@ fn set_reverb_preset_name_keeps_the_name_on_an_empty_emitter() {
 #[test]
 fn set_reverb_preset_name_does_not_reach_a_sound_held_later() {
     let mut mixer = test_mixer();
-    let mut voice = Voice::default();
+    let mut voice = CreatureEmitter::default();
     voice.set_reverb_preset_name(&mut mixer, "cave");
     let later = test_voice(&mut mixer, Vec3::ZERO);
     voice.body.push(later);
     assert_eq!(mixer.place_and_preset(later).expect("alive").1, "");
-    assert_eq!(voice.body_reverb_preset, "cave");
 }
 
 /// Runs one update of `update_sound_emitters` a frame on.
@@ -391,8 +377,7 @@ fn step(app: &mut App) {
 /// A voice at the origin that `entity`'s body emitter holds.
 fn held_on_body(app: &mut App, entity: Entity) -> VoiceId {
     let body = test_voice(&mut app.world_mut().resource_mut::<Mixer>(), Vec3::ZERO);
-    let mut voices = app.world_mut().resource_mut::<Voices>();
-    voices.0.entry(entity).or_default().body.push(body);
+    emitter(app, entity).body.push(body);
     body
 }
 
@@ -449,7 +434,6 @@ fn emitter_app(install: Arc<Index>, controlled: bool) -> (App, Entity) {
     app.insert_resource(Install(install))
         .insert_resource(crate::world::level::AreaToShow(Some(shown)))
         .insert_resource(test_mixer())
-        .init_resource::<Voices>()
         .init_resource::<Time>()
         .add_systems(Update, update_sound_emitters);
     (app, entity)
@@ -491,15 +475,19 @@ fn the_emitters_are_placed_at_half_the_creatures_height_and_take_their_places_re
     let (mut app, entity) = emitter_app(install, false);
     let mut mixer = app.world_mut().resource_mut::<Mixer>();
     let [body, weapon, foot] = std::array::from_fn(|_| test_voice(&mut mixer, Vec3::ZERO));
-    let mut voices = app.world_mut().resource_mut::<Voices>();
-    let state = voices.0.entry(entity).or_default();
+    let mut state = emitter(&mut app, entity);
     state.body.push(body);
     state.weapon.push(weapon);
     state.feet[1].push(foot);
     turn(&mut app, entity);
     step(&mut app);
     let expected = Vec3::new(10.0, 20.0, height * 0.5);
-    let places = app.world().resource::<Voices>().0[&entity].places.expect("placed");
+    let places = app
+        .world()
+        .get::<CreatureEmitter>(entity)
+        .unwrap()
+        .places
+        .expect("placed");
     assert!((places.0 - expected).length() < 1e-4, "{:?}", places.0);
     assert_eq!(places.1, places.0);
     let mixer = app.world().resource::<Mixer>();
@@ -509,7 +497,7 @@ fn the_emitters_are_placed_at_half_the_creatures_height_and_take_their_places_re
         assert_eq!(preset, "cave", "{v}");
     }
     // SetReverbPresetName 0x005B76B0 keeps the name on the body's emitter (0x005B7704).
-    assert_eq!(app.world().resource::<Voices>().0[&entity].body_reverb_preset, "cave");
+    assert_eq!(app.world().get::<BodyReverb>(entity).unwrap().0, "cave");
 }
 
 /// 0x006AA548..0x006AA580: in a dialog or a cutscene the emitters are placed from the model's place
@@ -528,7 +516,12 @@ fn an_acting_creatures_emitters_follow_its_model_not_its_object() {
     rules::rules_mut(app.world_mut()).place_mut(id).unwrap().position =
         paragon_core::math::Vec3::new(-50.0, -60.0, 0.0);
     step(&mut app);
-    let places = app.world().resource::<Voices>().0[&entity].places.expect("placed");
+    let places = app
+        .world()
+        .get::<CreatureEmitter>(entity)
+        .unwrap()
+        .places
+        .expect("placed");
     let expected = Vec3::new(10.0, 20.0, height * 0.5);
     assert!((places.0 - expected).length() < 1e-4, "{:?}", places.0);
     assert!((heard_at(&app, body) - expected).length() < 1e-4);
@@ -645,8 +638,7 @@ fn flush_transform_to_instances_0x005b7710_every_sound_an_emitter_holds_follows_
     let (mut app, entity) = emitter_app(install, false);
     let mut mixer = app.world_mut().resource_mut::<Mixer>();
     let [left, right, foley_a, foley_b, body, weapon] = std::array::from_fn(|_| test_voice(&mut mixer, Vec3::ZERO));
-    let mut voices = app.world_mut().resource_mut::<Voices>();
-    let state = voices.0.entry(entity).or_default();
+    let mut state = emitter(&mut app, entity);
     state.feet[0].push(left);
     state.feet[1].push(right);
     state.foley[0].push(foley_a);
@@ -660,7 +652,12 @@ fn flush_transform_to_instances_0x005b7710_every_sound_an_emitter_holds_follows_
             30.0, 40.0, 0.0,
         ))));
     step(&mut app);
-    let (at_body, at_weapon) = app.world().resource::<Voices>().0[&entity].places.expect("placed");
+    let (at_body, at_weapon) = app
+        .world()
+        .get::<CreatureEmitter>(entity)
+        .unwrap()
+        .places
+        .expect("placed");
     assert!(
         (at_body.x - 30.0).abs() < 1e-4 && (at_body.y - 40.0).abs() < 1e-4,
         "{at_body:?}"
@@ -684,40 +681,46 @@ fn flush_transform_to_instances_0x005b7710_an_unmoved_emitter_leaves_its_sounds_
     let first = heard_at(&app, body);
     step(&mut app);
     assert_eq!(heard_at(&app, body), first);
-    let places = app.world().resource::<Voices>().0[&entity].places.expect("placed");
+    let places = app
+        .world()
+        .get::<CreatureEmitter>(entity)
+        .unwrap()
+        .places
+        .expect("placed");
     assert_eq!(heard_at(&app, body), places.0);
 }
 
-/// Silent creatures with no active voices are skipped lazily by `update_sound_emitters` (no `Voice` record inserted);
+/// Silent creatures with no active voices are skipped lazily by `update_sound_emitters` (no `CreatureEmitter` record inserted);
 /// once an emitter's held voices end, its cached `places` are cleared so a later clip event computes a fresh pose.
 #[test]
 fn flush_transform_to_instances_0x005b7710_silent_emitter_is_skipped_until_it_sounds() {
-    let Some(install) = crate::test_support::install() else {
-        return;
-    };
-    let (mut app, entity) = emitter_app(install, false);
+    let (mut app, entity) = emitter_app(empty_install(), false);
     step(&mut app);
     assert!(
-        !app.world().resource::<Voices>().0.contains_key(&entity),
-        "silent creature must not allocate a Voice record"
+        app.world().get::<CreatureEmitter>(entity).is_none(),
+        "silent creature must not allocate a CreatureEmitter record"
     );
 
     // An emitter whose voices have all ended unregisters them and clears stale cached places.
     {
-        let mut voices = app.world_mut().resource_mut::<Voices>();
-        let state = voices.0.entry(entity).or_default();
+        let mut state = emitter(&mut app, entity);
         state.body.push(ENDED);
         state.places = Some((Vec3::ZERO, Vec3::ZERO));
     }
     step(&mut app);
-    let state = &app.world().resource::<Voices>().0[&entity];
+    let state = app.world().get::<CreatureEmitter>(entity).unwrap();
     assert!(state.body.is_empty() && state.weapon.is_empty());
     assert!(state.places.is_none(), "stale places cleared once all voices end");
 
     // Once a live voice is held, the emitter is placed and the voice follows it.
     let body = held_on_body(&mut app, entity);
     step(&mut app);
-    let places = app.world().resource::<Voices>().0[&entity].places.expect("placed");
+    let places = app
+        .world()
+        .get::<CreatureEmitter>(entity)
+        .unwrap()
+        .places
+        .expect("placed");
     assert_eq!(heard_at(&app, body), places.0);
 }
 
@@ -731,7 +734,7 @@ fn unregister_instance_0x005b7ac0_every_emitter_drops_the_ended_instance() {
     let mut mixer = test_mixer();
     let [body, weapon] = std::array::from_fn(|_| test_voice(&mut mixer, Vec3::ZERO));
     assert!(!mixer.alive(ENDED));
-    let mut voice = Voice::default();
+    let mut voice = CreatureEmitter::default();
     voice.body.extend([body, ENDED]);
     voice.weapon.extend([ENDED, weapon]);
     voice.unregister_ended(&mixer);
@@ -745,7 +748,7 @@ fn unregister_instance_0x005b7ac0_every_emitter_drops_the_ended_instance() {
 fn unregister_instance_0x005b7ac0_drops_every_copy_and_keeps_the_others_in_order() {
     let mut mixer = test_mixer();
     let [a, b, c] = std::array::from_fn(|_| test_voice(&mut mixer, Vec3::ZERO));
-    let mut voice = Voice::default();
+    let mut voice = CreatureEmitter::default();
     voice.body.extend([a, ENDED, b, ENDED, c]);
     voice.unregister_ended(&mixer);
     assert_eq!(voice.body, vec![a, b, c]);
@@ -757,7 +760,7 @@ fn unregister_instance_0x005b7ac0_drops_every_copy_and_keeps_the_others_in_order
 fn unregister_instance_0x005b7ac0_leaves_an_emitter_without_it_as_it_is() {
     let mut mixer = test_mixer();
     let [a, b] = std::array::from_fn(|_| test_voice(&mut mixer, Vec3::ZERO));
-    let mut voice = Voice::default();
+    let mut voice = CreatureEmitter::default();
     voice.body.extend([b, a]);
     voice.unregister_ended(&mixer);
     assert_eq!(voice.body, vec![b, a]);
@@ -770,7 +773,7 @@ fn unregister_instance_0x005b7ac0_leaves_an_emitter_without_it_as_it_is() {
 fn unregister_instance_0x005b7ac0_a_dropped_instance_takes_no_later_name() {
     let mut mixer = test_mixer();
     let held = test_voice(&mut mixer, Vec3::ZERO);
-    let mut voice = Voice::default();
+    let mut voice = CreatureEmitter::default();
     voice.body.extend([ENDED, held]);
     voice.unregister_ended(&mixer);
     voice.set_reverb_preset_name(&mut mixer, "cave");
@@ -798,14 +801,82 @@ fn picker_clone_keeps_its_emitter_voices_at_the_stage_position() {
         .id();
     let body = held_on_body(&mut app, clone);
     step(&mut app);
-    let voices = app.world().resource::<Voices>();
-    let places = voices
-        .0
-        .get(&clone)
+    assert!(app.world().get::<CreatureEmitter>(drawing).is_none());
+    let places = app
+        .world()
+        .get::<CreatureEmitter>(clone)
         .and_then(|v| v.places)
         .expect("picker clone retained");
     assert!((places.0.x - stage_pos.x).abs() < 1e-3, "places={places:?}");
     assert!((places.0.y - stage_pos.y).abs() < 1e-3, "places={places:?}");
     assert!(places.0.z > stage_pos.z, "raised by half height: {places:?}");
     assert_eq!(heard_at(&app, body), places.0);
+}
+
+fn empty_install() -> Arc<Index> {
+    Arc::new(Index::build(&std::env::temp_dir().join("paragon-empty-emitter-install"), None, None).unwrap())
+}
+
+fn emitter(app: &mut App, entity: Entity) -> Mut<'_, CreatureEmitter> {
+    if app.world().get::<CreatureEmitter>(entity).is_none() {
+        app.world_mut().entity_mut(entity).insert(CreatureEmitter::default());
+    }
+    app.world_mut().get_mut::<CreatureEmitter>(entity).unwrap()
+}
+
+#[test]
+fn first_clip_events_share_state_and_stop_all_sees_them_in_the_same_frame() {
+    let (mut app, entity) = emitter_app(empty_install(), false);
+    crate::audio::effect_sounds::cache_test_sound(app.world().resource::<Mixer>());
+    app.init_resource::<Time<Real>>()
+        .init_resource::<Listener>()
+        .add_message::<ClipSound>()
+        .add_message::<StopAllSounds>()
+        .add_systems(
+            Update,
+            (clip_sounds, stop_all_sounds).chain().after(update_sound_emitters),
+        );
+    for stop in [false, true] {
+        app.world_mut().entity_mut(entity).remove::<CreatureEmitter>();
+        for id in [20, 28] {
+            app.world_mut().write_message(ClipSound {
+                entity,
+                id,
+                clip: "walk".into(),
+                text: "fixture/loop".into(),
+                weight: 1.0,
+            });
+        }
+        if stop {
+            app.world_mut().write_message(StopAllSounds(entity));
+        }
+        step(&mut app);
+        let state = app.world().get::<CreatureEmitter>(entity).unwrap();
+        assert_eq!(state.body.len(), if stop { 0 } else { 2 });
+        assert!(state.places.is_some());
+    }
+}
+
+#[test]
+fn lost_drawing_and_replacement_drop_only_emitter_bookkeeping() {
+    let (mut app, drawing) = emitter_app(empty_install(), false);
+    let creature = crate::scripting::objects::drawn_id(app.world(), drawing).unwrap();
+    let voice = held_on_body(&mut app, drawing);
+    app.world_mut()
+        .entity_mut(drawing)
+        .insert((BodyReverb("hall".into()), super::emitters::HeardAt(default())))
+        .remove::<crate::scripting::Draws>();
+    step(&mut app);
+    assert!(app.world().get::<CreatureEmitter>(drawing).is_none());
+    assert!(app.world().get::<BodyReverb>(drawing).is_none());
+    assert!(app.world().get::<super::emitters::HeardAt>(drawing).is_none());
+    let replacement = crate::scripting::objects::spawn_drawing(app.world_mut(), creature, Transform::IDENTITY);
+    assert!(app.world().get::<CreatureEmitter>(replacement).is_none());
+    let next = held_on_body(&mut app, replacement);
+    app.world_mut().despawn(replacement);
+    step(&mut app);
+    let mixer = app.world().resource::<Mixer>();
+    for id in [voice, next] {
+        assert!(mixer.alive(id) && !mixer.is_stopping(id));
+    }
 }

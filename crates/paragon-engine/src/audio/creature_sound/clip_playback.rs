@@ -20,9 +20,9 @@ use paragon_core::world::game::Data;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object::{Object, ObjectType};
 
-use super::emitters::{compute_emitter_places, game_at};
+use super::emitters::{CreatureEmitter, compute_emitter_places, game_at};
 use super::events::PLACEABLE_SOUND;
-use super::{CLIP_RELEASE_FADE, ClipNames, ClipSound, ModelCentre, Voices, play_event, start_event};
+use super::{CLIP_RELEASE_FADE, ClipNames, ClipSound, ModelCentre, play_event, start_event};
 use crate::audio::mixer::{Listener, Mixer, VoiceId};
 use crate::coords::to_game;
 use crate::creature::clipset::ClipSet;
@@ -41,14 +41,13 @@ fn surface_byte(grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>, at
 /// drops them unstopped (core's `release_clip_attachments`).
 pub(super) fn release_clip_sounds(
     mut mixer: ResMut<Mixer>,
-    mut voices: ResMut<Voices>,
     graphs: Res<Assets<AnimationGraph>>,
     names: Res<ClipNames>,
-    mut sets: Query<(Entity, &mut ClipSet, &AnimationGraphHandle)>,
+    mut sets: Query<(&mut ClipSet, &AnimationGraphHandle, Option<&mut CreatureEmitter>)>,
 ) {
-    for (entity, mut set, graph) in &mut sets {
+    for (mut set, graph, voice) in &mut sets {
         set.with_released(|released| {
-            let (Some(voice), Some(graph)) = (voices.0.get_mut(&entity), graphs.get(&graph.0)) else {
+            let (Some(mut voice), Some(graph)) = (voice, graphs.get(&graph.0)) else {
                 return;
             };
             for &node in released {
@@ -175,7 +174,9 @@ fn hit_sound<'a>(
 /// The creature's sounds for each sound event its clips raised (0x006B6290).
 pub(super) fn clip_sounds(
     mut mixer: ResMut<Mixer>,
-    mut voices: ResMut<Voices>,
+    mut emitters: Query<&mut CreatureEmitter>,
+    mut pending: Local<bevy::ecs::entity::EntityHashMap<CreatureEmitter>>,
+    mut commands: Commands,
     mut events: MessageReader<ClipSound>,
     real: Res<Time<Real>>,
     install: Res<Install>,
@@ -292,7 +293,11 @@ pub(super) fn clip_sounds(
         let surface = sound_tables::surface_of(surface_byte(grid, ground));
         let gait = movement_state.map_or(0.0, |state| state.gait);
         let stealthed = creature.concealment.stealth_mode != 0;
-        let state = voices.0.entry(ev.entity).or_default();
+        // All events on a new drawing share one record until the chain flushes before StopAllSounds.
+        let state = match emitters.get_mut(ev.entity) {
+            Ok(state) => state.into_inner(),
+            Err(_) => pending.entry(ev.entity).or_default(),
+        };
         // The emitter the event's sound plays on: reuse what `update_sound_emitters` placed this frame for an active
         // emitter, or compute lazily for a creature that was silent before this clip event.
         let on_weapon = plays_on_weapon_emitter(ev.id);
@@ -449,5 +454,8 @@ pub(super) fn clip_sounds(
             mixer.stop_event(old);
         }
         state.unregister_ended(&mixer);
+    }
+    for (drawing, emitter) in pending.drain() {
+        commands.entity(drawing).try_insert(emitter);
     }
 }

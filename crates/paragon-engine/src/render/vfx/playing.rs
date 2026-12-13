@@ -16,9 +16,12 @@ pub(crate) use lifetime::{Leaving, clip_of_phase, fitted_duration, kept_life_of,
 pub(crate) use lifetime::{advance_phase, start_held_effect};
 pub(crate) use placement::{end, follow_owners, node_of, spawn_visual};
 
+use super::lights::EffectLightHandles;
+use crate::audio::effect_sounds::EffectAudio;
 use crate::render::vfx::asset::EffectAsset;
 use crate::render::vfx::emitter::EmitterSim;
 use crate::render::vfx::start::BoundShape;
+use bevy::ecs::{lifecycle::HookContext, world::DeferredWorld};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use channels::ChannelBindings;
@@ -39,6 +42,8 @@ pub(crate) struct EffectParts(Vec<Entity>);
 
 /// An effect playing: its asset, its phase and the time in it, the object it is on, its nodes.
 #[derive(Component)]
+#[require(EffectAudio, EffectLightHandles)]
+#[component(on_discard = discard_effect)]
 pub struct VisualEffect {
     pub(crate) asset: Arc<EffectAsset>,
     /// Its phase and what moves it on (core's).
@@ -126,6 +131,13 @@ pub struct VisualEffect {
     pub(crate) cutscene_actor: Option<Entity>,
     /// Cutscene `PlayAnimation` clips parsed and bound against `self.asset.effect`, keyed by `.ani` filename.
     pub(crate) cutscene_clips: HashMap<String, Option<Arc<PhaseClip>>>,
+}
+
+// Required components survive replacement of VisualEffect. Take their old handles here, too.
+// A later discard of either component on despawn then finds empty state.
+fn discard_effect(mut world: DeferredWorld, context: HookContext) {
+    crate::audio::effect_sounds::release(&mut world, context.entity);
+    super::lights::release(&mut world, context.entity);
 }
 
 impl VisualEffect {

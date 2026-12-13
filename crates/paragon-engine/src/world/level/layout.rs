@@ -420,6 +420,7 @@ pub fn spawn_level(
         first: first_scene_light,
     });
     commands.insert_resource(LevelLights {
+        id: super::lights::LightSceneId::new(),
         scene,
         lamps: std::mem::take(&mut loader.lamps),
         probes: std::mem::take(&mut loader.probes),
