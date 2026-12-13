@@ -356,6 +356,50 @@ fn the_start_refuses_a_bad_caster_row_item_or_gate_in_order() {
 }
 
 #[test]
+fn a_refused_spell_finishes_successfully_without_retargeting_or_conjuring() {
+    use crate::game::carrier::recorded::Recorded;
+    use crate::game::carry_out::SubActionList;
+    use crate::game::cast::use_ability::Casting;
+
+    let (mut w, area) = world();
+    let caster = living(&mut w, area);
+    let prior = living(&mut w, area);
+    let friendly = living(&mut w, area);
+    w.creature_data_mut(caster)
+        .combat
+        .ability_target_chosen(caster, Some(prior));
+    using(&mut w, caster, USE_SPELL, friendly);
+    // A pending step makes the release by complete(SUCCESSFUL) observable.
+    w.orders_mut(caster).unwrap().sub_actions = SubActionList::under_way(false);
+    let command = w.under_way(caster).unwrap().clone();
+    let mut host = Recorded::default();
+    let rows = use_rows();
+    let cast = rule_with(&mut w, &rows, |f| {
+        Casting::begin(&mut f.game, &mut host, caster, &command)
+    });
+    assert!(cast.is_none());
+    assert_eq!(
+        host.lines,
+        [
+            format!(
+                "0.00 s: object {caster} begins command {USE_ABILITY} [{USE_SPELL}] [-1.0]: ability {USE_SPELL} at {friendly}"
+            ),
+            format!(
+                "0.00 s: object {caster} may not use ability {USE_SPELL}: -1 (the target is not valid for the ability's target type)"
+            ),
+        ]
+    );
+    assert!(w.finished(caster));
+    assert_eq!(attack_target(&w, caster), Some(prior));
+    assert!(!w.effects(caster).unwrap().iter().any(|e| e.ability == USE_SPELL));
+    crate::scripting::events::end_finished_command(&mut w, &rows, caster);
+    assert_eq!(
+        told_of(&mut w, crate::game::commands::COMMAND_COMPLETE),
+        [(caster, vec![USE_ABILITY, SUCCESSFUL, USE_SPELL])]
+    );
+}
+
+#[test]
 fn a_use_replaced_inside_the_callback_leaves_the_new_commands_steps_alone() {
     use crate::game::carry_out::SubAction;
     use crate::game::carry_out::tests::{Bare, step_with_tables};

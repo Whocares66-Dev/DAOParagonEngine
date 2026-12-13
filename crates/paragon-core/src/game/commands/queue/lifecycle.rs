@@ -8,6 +8,7 @@ use crate::game::commands::{
     Subaction, USE_ABILITY, has_start_handler,
 };
 use crate::game::effects::death;
+use crate::modding::CommandSource;
 use crate::scripting::events;
 use crate::world::World;
 use crate::world::game::Data;
@@ -166,17 +167,8 @@ impl World {
         if self.get(object).is_none() {
             return false;
         }
-        let source = if command.player_issued {
-            crate::modding::CommandSource::Player
-        } else {
-            crate::modding::CommandSource::Script
-        };
-        match self.evaluate_command_gates(&crate::game::NoTables, object, &command, source) {
-            crate::modding::CommandDecision::Allow => {}
-            crate::modding::CommandDecision::Block => return false,
-            crate::modding::CommandDecision::HoldConjure => {
-                self.effect_clock_mut().set_conjure_held(object, true);
-            }
+        if !self.accept_command(&crate::game::NoTables, object, &command, CommandSource::Script) {
+            return false;
         }
         command.id = self.next_command_id();
         // CCObject::QueueCommand (0x0073CD10, 0x0073CD57..0x0073CDD1) raises EVENT_TYPE_PLAYER_COMMAND_ADDED (94) when

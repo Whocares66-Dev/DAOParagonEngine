@@ -21,6 +21,71 @@ const NOT_THERE: u32 = 0x0012_3456;
 /// Fixture: a value left on the stack below a script command's arguments, which the command must not take.
 const BELOW: i32 = 7;
 
+#[test]
+fn a_gate_veto_preserves_each_entry_points_source_and_id_timing() {
+    use crate::game::commands::queue::{queue_new_command, queue_script_command};
+    use crate::modding::{CommandDecision, CommandGate, CommandSource};
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Veto(Mutex<Vec<(CommandSource, u64)>>);
+
+    impl CommandGate for Veto {
+        fn on_command(
+            &self,
+            _: &World,
+            _: &dyn Data,
+            _: u32,
+            command: &CommandData,
+            source: CommandSource,
+        ) -> CommandDecision {
+            self.0.lock().unwrap().push((source, command.id));
+            CommandDecision::Block
+        }
+    }
+
+    let mut world = World::default();
+    let owner = world.hero();
+    let gate = Arc::new(Veto::default());
+    world.mod_hooks_mut().add_command_gate(gate.clone());
+    let mut functions = crate::scripting::delivery::functions(&mut world);
+    let game = &mut functions.game;
+    let command = CommandData {
+        kind: WAIT,
+        id: 77,
+        ..Default::default()
+    };
+
+    assert!(!queue_new_command(game, owner, command.clone(), 0, false));
+    assert_eq!(game.world.next_command_id(), 2);
+    assert!(!queue_player_command(game, owner, command.clone(), false));
+    assert_eq!(game.world.next_command_id(), 4);
+    assert!(!queue_script_command(game, owner, command.clone(), 0, false));
+    assert_eq!(game.world.next_command_id(), 5);
+    assert!(!game.world.add_command(owner, command.clone()));
+    assert_eq!(game.world.next_command_id(), 6);
+
+    let player = CommandData {
+        player_issued: true,
+        ..command
+    };
+    assert!(!queue_script_command(game, owner, player.clone(), 0, false));
+    assert!(!game.world.add_command(owner, player));
+    assert_eq!(game.world.next_command_id(), 7);
+    assert!(game.world.idle(owner));
+    assert_eq!(
+        *gate.0.lock().unwrap(),
+        [
+            (CommandSource::Engine, 1),
+            (CommandSource::Player, 3),
+            (CommandSource::Script, 77),
+            (CommandSource::Script, 77),
+            (CommandSource::Player, 77),
+            (CommandSource::Player, 77)
+        ]
+    );
+}
+
 /// `GetCommandInt(command, 0)`: a wait's whole milliseconds.
 fn int_0(s: &mut Stage, o: u32, command: Value) -> i32 {
     match s.cmd(o, GET_COMMAND_INT, &[command, I(0)])[..] {

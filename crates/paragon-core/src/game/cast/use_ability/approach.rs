@@ -4,7 +4,8 @@ use crate::game::approach::{Approach, Ranged, approach_timeout};
 use crate::game::carrier::turn_to_face;
 use crate::game::carry_out::sub_actions::Answer;
 use crate::game::cast::{sub_action_begin, sub_action_pending_done};
-use crate::game::combat::attack::{line_of_sight, turn_toward};
+use crate::game::combat::ability;
+use crate::game::combat::attack::{line_of_sight, reach, turn_toward};
 use crate::game::combat::melee_ring;
 use crate::game::commands::{CommandData, SUBACTION_PENDING, SUCCESSFUL, USE_ABILITY};
 use crate::game::effects::{animation, engine_adds};
@@ -17,9 +18,9 @@ impl Casting {
     /// The use begun: the checks, then its state; or the command ended at once.
     pub fn begin(game: &mut Game<'_>, host: &mut dyn UseHost, object: u32, command: &CommandData) -> Option<Self> {
         let now = host.now();
-        let ability = command.ints.first().copied().unwrap_or(0);
+        let ability = command.int(0);
         // An object 0 no object answers is a use on the ground at the command's vector 0 (`use_target`).
-        let target = crate::game::combat::ability::use_target(
+        let target = ability::use_target(
             game.world,
             command
                 .objects
@@ -30,11 +31,7 @@ impl Casting {
         let point = command.location.map_or(Vec3::ZERO, |l| l.position);
         // The item an item ability is used from: the command's object 1, else found by its string 0's tag
         // (CommandUseAbility's sAbilitySourceItemTag; the UseAbility step, 0x00743F50).
-        let given = command
-            .objects
-            .get(1)
-            .copied()
-            .unwrap_or(crate::scripting::value::OBJECT_INVALID);
+        let given = command.object(1);
         let tag = command.strings.first().map_or("", String::as_str);
         if tag.is_empty() {
             host.say(format!(
@@ -48,48 +45,18 @@ impl Casting {
             ));
         }
         let checked = (|| {
-            let (mut row, item) = crate::game::combat::ability::check_use_why(game, object, ability, tag, given)?;
+            let (mut row, item) = ability::check_use_why(game, object, ability, tag, given)?;
             // An archer's shot (Flags bit 0) flies the weapon's projectile, any other its own (0x006B71B8).
-            row.projectile = crate::game::combat::attack::reach::ability_projectile(game, object, &row);
+            row.projectile = reach::ability_projectile(game, object, &row);
             // The engine's target test (0x00742E00), for every use (0x00744191-0x007441D4): a neutral target is no
             // hostile ability's, and no target only a ground ability's; the command ends at once with no mana spent.
-            if !crate::game::combat::ability::target_valid(game.world, object, target, row.target_type) {
+            if !ability::target_valid(game.world, object, target, row.target_type) {
                 return Err((-1, "the target is not valid for the ability's target type".to_owned()));
             }
-            let reach = if target == object {
-                None
-            } else if row.range == 0 && game.world.get(target).is_some() {
-                Some(crate::game::combat::attack::reach::reach(
-                    game.world,
-                    game.tables,
-                    object,
-                    target,
-                ))
-            } else if row.range == 0 && target == crate::scripting::value::OBJECT_INVALID && command.location.is_some()
-            {
-                // A Range 0 use at a ground point: sub-action 14 with floats 0 and 1 left 0, so it walks to within 0.05
-                // m of the point (0x00743F50, 0x007A99B0; DAOLib dev/ABILITIES.md, "The ground target" [C]).
-                Some(0.0)
-            } else {
-                Some(
-                    row.reach(game.tables)
-                        .unwrap_or(crate::game::combat::ability::MAX_RANGE),
-                )
-            };
-            let tables = game.tables;
-            let (loops, loop_anim, flight, stance) = (
-                row.conjure_loops(tables),
-                row.conjure_loop_anim(tables),
-                crate::game::combat::ability::Flight::read(tables, row.projectile),
-                crate::game::combat::ability::ability_stance(game.world, tables, object, ability),
-            );
-            // The conjure's loop clip counts only where it loops on the caster (`IsAnimationLooping`, 0x0074462A).
-            let looping = loop_anim.is_some_and(|r| animation::animation_loops(game.world, tables, object, r));
-            let moves = crate::game::combat::ability::use_moves(game.world, game.tables, object, target);
-            Ok((row, item, reach, loops, loop_anim, flight, stance, looping, moves))
+            Ok((row, item))
         })();
-        let (row, item, reach, loops, loop_anim, flight, stance, looping, moves) = match checked {
-            Ok(c) => c,
+        let (row, item) = match checked {
+            Ok(checked) => checked,
             Err((status, why)) => {
                 // A refusal queues no sub-action (`Commands::UseAbilityStart` 0x00743F50), and a command with none ends
                 // in success at the next step (`CCObject::StepCommands` 0x0073D320). Eluvian: Deadly Strike ordered at
@@ -103,6 +70,25 @@ impl Casting {
                 return None;
             }
         };
+        let tables = game.tables;
+        let reach = if target == object {
+            None
+        } else if row.range == 0 && game.world.get(target).is_some() {
+            Some(reach::reach(game.world, tables, object, target))
+        } else if row.range == 0 && target == crate::scripting::value::OBJECT_INVALID && command.location.is_some() {
+            // A Range 0 use at a ground point: sub-action 14 with floats 0 and 1 left 0, so it walks to within 0.05
+            // m of the point (0x00743F50, 0x007A99B0; DAOLib dev/ABILITIES.md, "The ground target" [C]).
+            Some(0.0)
+        } else {
+            Some(row.reach(tables).unwrap_or(ability::MAX_RANGE))
+        };
+        let loops = row.conjure_loops(tables);
+        let loop_anim = row.conjure_loop_anim(tables);
+        let flight = ability::Flight::read(tables, row.projectile);
+        let stance = ability::ability_stance(game.world, tables, object, ability);
+        // The conjure's loop clip counts only where it loops on the caster (`IsAnimationLooping`, 0x0074462A).
+        let looping = loop_anim.is_some_and(|r| animation::animation_loops(game.world, tables, object, r));
+        let moves = ability::use_moves(game.world, tables, object, target);
         // The step's checks passed: it writes the target at the creature's combat data +4 (0x00744204), before the
         // approach.
         let chosen = Some(target).filter(|&t| game.world.get(t).is_some());
@@ -120,9 +106,9 @@ impl Casting {
             .map(|r| host.animation_length(game.world, object, r));
         let command_time = command.floats.first().copied().unwrap_or(-1.0);
         let (conjure, effect, conjure_speed) = if row.conjure_anim > 0 {
-            let seconds = crate::game::combat::ability::conjure_seconds(start, looped, loops, command_time);
-            let speed = crate::game::combat::ability::conjure_speed(start, looped, seconds);
-            let ms = crate::game::combat::ability::conjure_effect_ms(seconds, speed);
+            let seconds = ability::conjure_seconds(start, looped, loops, command_time);
+            let speed = ability::conjure_speed(start, looped, seconds);
+            let ms = ability::conjure_effect_ms(seconds, speed);
             let effect = engine_adds::add_conjure_effect(game, object, row.conjure_vfx, ability, ms);
             (seconds, effect, speed)
         } else {

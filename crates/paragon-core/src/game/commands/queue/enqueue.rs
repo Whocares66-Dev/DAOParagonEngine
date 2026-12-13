@@ -1,6 +1,7 @@
 use crate::game::Game;
 use crate::game::combat::modal;
 use crate::game::commands::{CommandData, USE_ABILITY};
+use crate::modding::{CommandDecision, CommandSource};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -21,6 +22,28 @@ const ADD_BY_TARGET: i32 = 3;
 const OVERRIDE_FROM_TABLE: i32 = -1;
 
 impl World {
+    pub(super) fn accept_command(
+        &mut self,
+        tables: &dyn Data,
+        object: u32,
+        command: &CommandData,
+        fallback: CommandSource,
+    ) -> bool {
+        let source = if command.player_issued {
+            CommandSource::Player
+        } else {
+            fallback
+        };
+        match self.evaluate_command_gates(tables, object, command, source) {
+            CommandDecision::Block => false,
+            CommandDecision::Allow => true,
+            CommandDecision::HoldConjure => {
+                self.effect_clock_mut().set_conjure_held(object, true);
+                true
+            }
+        }
+    }
+
     /// `CCObject::QueueCommand`'s PLAYER_COMMAND_ADDED (0x0073CD10: `RunEventScript` 0x00698960 at 0x0073CDD1) for an
     /// add made with no script machine in hand ([`World::add_command`]): [`player_command_event`] run on the object's
     /// script inside this call ([`World::deliver_now`]).
@@ -123,7 +146,7 @@ pub(crate) fn queue_command_back(world: &mut World, object: u32, command: Comman
 /// where there is no such object.
 pub fn queue_player_command(game: &mut Game<'_>, object: u32, mut command: CommandData, front: bool) -> bool {
     command.player_issued = true;
-    queue_new_command_from(game, object, command, -1, front, crate::modding::CommandSource::Player)
+    queue_new_command(game, object, command, OVERRIDE_FROM_TABLE, front)
 }
 
 /// A test fixture of commands.gda's (table 94) add behaviour columns, the install's 43 rows as Ghilana reads them
@@ -154,28 +177,18 @@ impl crate::world::game::Data for CommandsGda {
 
 /// `CCObject::QueueNewCommand` (0x0073D000): the command made new, with a new id (`player_issued` its fifth argument),
 /// and handed to [`queue_command`]. False where there is no such object.
-pub fn queue_new_command(game: &mut Game<'_>, object: u32, command: CommandData, behaviour: i32, front: bool) -> bool {
-    let source = if command.player_issued {
-        crate::modding::CommandSource::Player
-    } else {
-        crate::modding::CommandSource::Engine
-    };
-    queue_new_command_from(game, object, command, behaviour, front, source)
-}
-
-fn queue_new_command_from(
+pub fn queue_new_command(
     game: &mut Game<'_>,
     object: u32,
     mut command: CommandData,
     behaviour: i32,
     front: bool,
-    source: crate::modding::CommandSource,
 ) -> bool {
     if game.world.get(object).is_none() {
         return false;
     }
     command.id = game.world.next_command_id();
-    enqueue(game, object, command, behaviour, front, source)
+    enqueue(game, object, command, behaviour, front, CommandSource::Engine)
 }
 
 /// `AddCommand` script command entry point: marks non-player commands with [`CommandSource::Script`].
@@ -189,12 +202,7 @@ pub(crate) fn queue_script_command(
     if game.world.get(object).is_none() {
         return false;
     }
-    let source = if command.player_issued {
-        crate::modding::CommandSource::Player
-    } else {
-        crate::modding::CommandSource::Script
-    };
-    enqueue(game, object, command, behaviour, front, source)
+    enqueue(game, object, command, behaviour, front, CommandSource::Script)
 }
 
 fn enqueue(
@@ -203,18 +211,10 @@ fn enqueue(
     command: CommandData,
     behaviour: i32,
     front: bool,
-    source: crate::modding::CommandSource,
+    fallback: CommandSource,
 ) -> bool {
-    let decision = {
-        let tables = game.tables;
-        game.world.evaluate_command_gates(tables, object, &command, source)
-    };
-    match decision {
-        crate::modding::CommandDecision::Allow => {}
-        crate::modding::CommandDecision::Block => return false,
-        crate::modding::CommandDecision::HoldConjure => {
-            game.world.effect_clock_mut().set_conjure_held(object, true);
-        }
+    if !game.world.accept_command(game.tables, object, &command, fallback) {
+        return false;
     }
     if command.player_issued {
         player_command_added(game, object, command.kind);
