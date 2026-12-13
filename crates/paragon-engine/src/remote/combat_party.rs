@@ -9,6 +9,7 @@ use crate::scripting::rules;
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult};
+use paragon_core::ai::tactics::party_tactics::PartyTactics;
 use paragon_core::game::commands::mirror_facing;
 use paragon_core::game::commands::{CommandData, Location, queue::Orders};
 use paragon_core::game::{
@@ -437,9 +438,23 @@ pub(super) fn follower(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 }
 
 /// A party member's tactics (`tag` or `id`) as the script world keeps them, the store its GetTactic* read: the switch,
-/// the preset and each row (counted from 1, as the scripts count them).
-pub(super) fn tactics(In(params): In<Option<Value>>, world: &World) -> BrpResult {
+/// the preset and each row (counted from 1, as the scripts count them). With `preset`, load an offered
+/// predefined preset via the creature script. With `enabled`, set the party AI switch.
+pub(super) fn tactics(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let id = named_object(world, params.as_ref())?.ok_or_else(|| bad("tactics wants a tag or an id"))?;
+    if let Some(preset) = param_i64(params.as_ref(), "preset") {
+        let w = RulesWorld::from_ecs(world);
+        let preset = i32::try_from(preset).map_err(|_| bad("invalid preset"))?;
+        if preset <= 0 || !PartyTactics::of(w, id).is_some_and(|t| t.preset_ids().contains(&preset)) {
+            return Err(bad("preset not offered for this creature"));
+        }
+        game(world, |f| PartyTactics::load_predefined(&mut f.game, id, preset))?;
+    }
+    if let Some(on) = param_bool(params.as_ref(), "enabled") {
+        PartyTactics::ensure(RulesWorld::from_ecs_mut(world), id)
+            .ok_or_else(|| bad("no creature"))?
+            .set_party_ai(on);
+    }
     let Some(t) = object_component::<CreatureData>(world, id).and_then(|c| c.tactics.as_ref()) else {
         return Ok(json!({ "object": id, "tactics": null }));
     };
@@ -455,6 +470,6 @@ pub(super) fn tactics(In(params): In<Option<Value>>, world: &World) -> BrpResult
         .collect();
     Ok(
         json!({ "object": id, "enabled": t.party_ai(), "dirty": t.edited(), "presetType": t.preset().number(),
-        "presetIndex": t.preset_index(), "presets": t.preset_ids(), "rows": rows }),
+        "presetIndex": t.preset_index(), "preset": t.preset_id(), "presets": t.preset_ids(), "rows": rows }),
     )
 }

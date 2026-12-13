@@ -19,7 +19,6 @@ use paragon_core::world::{
         activity::Activity,
         effects_holder::Effects,
         object::{Object, ObjectType, place::Place},
-        object_table::Objects,
         script_variables::ScriptState,
         standing::Standing,
         timer::WorldClock,
@@ -29,7 +28,7 @@ use serde_json::{Value, json};
 
 /// The game mode as Eluvian's snapshot names it (its ModeName over the engine's GameMode, which the scripts' GM_*
 /// number the same).
-fn mode_name(mode: GameMode) -> &'static str {
+pub(in crate::remote) fn mode_name(mode: GameMode) -> &'static str {
     match mode {
         GameMode::Explore => "explore",
         GameMode::Combat => "combat",
@@ -70,14 +69,8 @@ pub(in crate::remote) fn snapshot(In(params): In<Option<Value>>, world: &mut Wor
     let party = world.resource::<PartyData>();
     let hero = world.resource::<ActiveHero>().0;
     let area = object_component::<Place>(world, hero).map_or(OBJECT_INVALID, |h| h.area);
-    let creatures: Vec<_> = world
-        .resource::<Objects>()
-        .iter()
-        .filter_map(|(_, entity)| {
-            let o = world.get::<Object>(entity)?;
-            let place = world.get::<Place>(entity)?;
-            (o.kind == ObjectType::Creature && place.area == area).then_some((o, place, entity))
-        })
+    let creatures: Vec<_> = super::area::objects(world, area)
+        .filter(|(o, _, _)| o.kind == ObjectType::Creature)
         .collect();
     let mut counts: HashMap<(&str, &str), u32> = HashMap::new();
     let keys: HashMap<u32, String> = creatures

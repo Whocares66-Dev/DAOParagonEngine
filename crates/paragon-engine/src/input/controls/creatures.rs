@@ -81,6 +81,30 @@ struct HeldCreature {
 const CREATURE_PICK_BOUND: f32 = 12.0;
 
 impl HeldShapes {
+    /// A corpse is picked by its posed body alone, never by a living selection capsule.
+    #[cfg(feature = "remote")]
+    pub(crate) fn has_valid_body(&self, id: u32) -> bool {
+        self.0.creatures.iter().any(|c| {
+            c.id == id
+                && c.feet.is_finite()
+                && self.0.shapes[c.shapes.clone()].iter().any(|shape| match shape {
+                    PosedBodyShape::Capsule { a, b, radius } => {
+                        a.is_finite() && b.is_finite() && radius.is_finite() && *radius > 0.
+                    }
+                    PosedBodyShape::Box {
+                        center,
+                        rotation,
+                        half_extents,
+                    } => {
+                        center.is_finite()
+                            && rotation.is_normalized()
+                            && half_extents.is_finite()
+                            && half_extents.min_element() > 0.
+                    }
+                })
+        })
+    }
+
     /// The creatures whose shapes the segment from `from` to `to` (the game's coordinates) meets under `mask`, each
     /// with how far along the segment its nearest shape is met, nearest first;
     pub fn object_ids(

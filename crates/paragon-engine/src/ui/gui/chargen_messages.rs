@@ -15,6 +15,26 @@ mod hero_import;
 
 pub(super) use appearance::appearance_head;
 
+/// A campaign chosen explicitly, after any New Game selection screen.
+pub(crate) fn request_module(
+    tree: &mut paragon_core::gui::tree::Tree,
+    game: Option<&crate::world::level::GameDir>,
+    module: &str,
+) -> bool {
+    let opens = match game {
+        Some(game) => paragon_data::save::campaign::module_file_opens(&game.0, module),
+        None => module.eq_ignore_ascii_case(paragon_core::gui::panels::messages::SINGLE_PLAYER_MODULE),
+    };
+    if opens {
+        tree.requested_module = Some(module.to_owned());
+        tree.front_end = 3;
+        tree.module_asked = true;
+        tree.full_screens.pop_all();
+        info!(module, "campaign requested");
+    }
+    opens
+}
+
 /// What character creation has been given so far, by the movie's messages, until its end makes the hero (the engine's
 /// GUICharGen sends each to the module as the CHARGEN_* events; make_character is what those events come to).
 #[derive(Resource, Default)]
@@ -82,7 +102,7 @@ pub(super) fn chargen_message(
         // - Otherwise validates the requested module via `module_file_opens` and schedules the campaign load.
         "LoadModule" => {
             if tree.front_end == 0 {
-                use paragon_core::gui::panels::messages::{LoadModuleStep, SINGLE_PLAYER_MODULE, load_module};
+                use paragon_core::gui::panels::messages::{LoadModuleStep, load_module};
                 let (movie, module) = args.split_once(' ').unwrap_or((args, ""));
                 let addin_enabled = |uid: &str| {
                     let content_enabled = tree
@@ -109,18 +129,8 @@ pub(super) fn chargen_message(
                     }
                     LoadModuleStep::Load(module) => module,
                 };
-                let opens = match world.ecs().get_resource::<crate::world::level::GameDir>() {
-                    Some(game) => paragon_data::save::campaign::module_file_opens(&game.0, &module),
-                    None => module.eq_ignore_ascii_case(SINGLE_PLAYER_MODULE),
-                };
-                if opens {
-                    tree.requested_module = Some(module.clone());
-                    tree.front_end = 3;
-                    tree.module_asked = true;
-                    tree.full_screens.pop_all();
-                    info!("front end: new game, module {module} requested");
-                } else {
-                    warn!("front end: campaign module {module} cannot be opened");
+                if !request_module(&mut tree, world.ecs().get_resource(), &module) {
+                    warn!(module, "campaign cannot be opened");
                 }
             }
         }

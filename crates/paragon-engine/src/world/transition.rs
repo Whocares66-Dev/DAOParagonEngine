@@ -281,7 +281,15 @@ fn begin_area_transition(world: &mut World, tag: &str, waypoint: &str) {
         world.get_resource::<AreaListIndex>(),
         tag,
     );
-    info!("area transition: list {current_list:?} to {next_list:?}");
+    let source = world.resource::<AreaToShow>().0.as_ref().map(|a| a.tag.as_str());
+    info!(
+        source,
+        target = tag,
+        waypoint,
+        ?current_list,
+        ?next_list,
+        "area transition started"
+    );
     set_screen_next(world, next);
     insert_active_load(
         world,
@@ -894,6 +902,15 @@ fn area_spawn_hero_and_finish(world: &mut World, tag: &str, waypoint: &str, same
     world
         .run_system_cached_with(show_arrival, (start, same_list, played))
         .expect("arrival presentation can run");
+    let w = rules::rules(world);
+    let at = w.place(w.hero()).map(|p| p.position);
+    info!(
+        area = tag,
+        x = at.map(|p| p.x),
+        y = at.map(|p| p.y),
+        z = at.map(|p| p.z),
+        "area transition finished"
+    );
     if paragon_assets::profile::enabled() {
         info!(
             "area transition took {:.2} s\n{}",

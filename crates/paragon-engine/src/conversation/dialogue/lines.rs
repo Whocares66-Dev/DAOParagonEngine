@@ -90,7 +90,7 @@ pub(super) fn choose(keys: Option<MessageReader<KeyMessage>>, choice: Option<Cho
             let mut dialogue = world.resource_mut::<Dialogue>();
             dialogue.follow_source(&install);
             if !dialogue.is_playing() {
-                info!("conversation ends");
+                debug!(tag=%dialogue.owner_tag, "dialogue ended");
                 // Its line's cut goes with it, in this call (`GameModeDialog::AbortConversation` 0x0068F470).
                 crate::conversation::cutscene::loading::let_go_line_with_conversation(world);
             }
@@ -132,6 +132,7 @@ pub(crate) fn select_reply(
     index: usize,
 ) -> Result<(), SelectReplyError> {
     let call = mode.select(files, cut_runs_on, index)?;
+    debug!(reply=index+1,speaker=?mode.speaker(),"dialogue reply chosen");
     #[cfg(feature = "gui")]
     if let Some(tree) = world.get_resource::<crate::ui::gui::SharedTree>() {
         tree.lock().invokes.push(call);

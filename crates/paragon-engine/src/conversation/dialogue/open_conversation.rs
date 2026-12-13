@@ -25,7 +25,7 @@ pub struct Dialogue {
     /// The active conversation's file as paragon-formats read it, by name: its lines' cuts, stages and pictures.
     source: Option<(String, Conversation)>,
     /// The owner's tag, as the remote control's view names the speaker of an owner's line.
-    owner_tag: String,
+    pub(super) owner_tag: String,
 }
 
 impl Dialogue {
@@ -49,6 +49,7 @@ impl Dialogue {
         self.follow_source(install);
         if let Some(owner) = self.owner() {
             self.owner_tag = world.get(owner).map_or_default(|o| o.tag.clone());
+            debug!(owner, tag = %self.owner_tag, conversation = self.mode.file().map(|f| f.name.as_str()), "dialogue started");
         }
     }
 

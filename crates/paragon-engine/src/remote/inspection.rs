@@ -1,6 +1,10 @@
 //! The remote control's inspection: the creatures, an object in full, the snapshot, the log, the script trace.
 
+mod area;
 mod creatures;
+mod journal;
+pub(super) use area::area_objects;
+pub(super) use journal::journal;
 mod diagnostics;
 mod mods;
 mod object;
@@ -12,10 +16,10 @@ use bevy::prelude::*;
 use paragon_core::world::state::object_table::Objects;
 
 pub(super) use creatures::creatures;
-pub(super) use diagnostics::{log_lines, trace};
+pub(super) use diagnostics::{log_lines, trace, watchdog};
 pub(super) use mods::mods;
 pub(super) use object::{object, object_json};
-pub(super) use snapshot::snapshot;
+pub(super) use snapshot::{mode_name, snapshot};
 
 /// An object's component, addressed by the id used in remote commands.
 pub(super) fn object_component<T: Component>(world: &World, id: u32) -> Option<&T> {

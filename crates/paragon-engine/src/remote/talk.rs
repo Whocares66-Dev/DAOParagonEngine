@@ -78,13 +78,15 @@ pub(super) fn dialogue(
     talks: Res<Talks>,
     install: Res<Install>,
 ) -> BrpResult {
-    let tags = install.0.kept(|| dialog_tags(&install.0));
+    // Reading a worksheet already takes Index::kept. Holding it around dialog_tags deadlocks.
+    let tags = dialog_tags(&install.0);
     let rules = seam::has_rules(world).then(|| seam::rules(world));
     let shown = |text: String| rules.map_or_else(|| text.clone(), |w| plain_line(&tags, w, &text));
     Ok(match dialogue.view(&talks) {
         Some((speaker, line, replies)) => {
             let replies: Vec<String> = replies.into_iter().map(&shown).collect();
-            json!({ "speaker": speaker, "line": shown(line), "replies": replies })
+            json!({ "speaker": speaker, "line": shown(line), "replies": replies,
+                "lineId": dialogue.mode.shown_line(), "file": dialogue.mode.file().map(|f| &f.name) })
         }
         None => Value::Null,
     })
@@ -363,6 +365,9 @@ mod tests {
         assert!(request(&mut world, 1).unwrap_err().message.contains("lockout"));
 
         update(&mut world, &mut talk, 1.0, 3.1);
+        let view = world.run_system_once_with(super::dialogue, None).unwrap().unwrap();
+        assert_eq!(view["file"], "talk");
+        assert_eq!(view["lineId"], 2);
         world.resource_mut::<RepliesHeld>().0 = true;
         assert!(request(&mut world, 1).unwrap_err().message.contains("offered yet"));
         world.resource_mut::<RepliesHeld>().0 = false;

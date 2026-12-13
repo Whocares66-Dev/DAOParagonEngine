@@ -99,6 +99,17 @@ pub fn level_up(
             .collect();
         (paragon_core::gui::levelup::points(&mut f.game, creature), attributes)
     });
+    let tag = world.get(creature).map(|o| o.tag.as_str());
+    let level = world.property(creature, 15, paragon_core::world::properties::PropertyValue::Total);
+    bevy::log::info!(
+        tag,
+        level,
+        attributes = before.attribute - after.attribute,
+        skills = before.skill - after.skill,
+        talents = before.talent - after.talent,
+        specializations = before.specialization - after.specialization,
+        "level up applied"
+    );
     Ok(LevelUpReport {
         before,
         after,

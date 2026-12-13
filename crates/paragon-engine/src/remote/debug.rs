@@ -225,8 +225,36 @@ pub(super) fn effect(
 
 /// #112, debug: the primary map's pins as `{tag, area, status}`; with `pin` (a tag) and `status` (1 not active, 2
 /// active) that pin's status is set as SetWorldMapLocationStatus sets it (the flash suppressed).
-pub(super) fn pin(In(params): In<Option<Value>>, mut wm: ResMut<WorldMap>) -> BrpResult {
-    if let Some(tag) = param_str(params.as_ref(), "pin") {
+pub(super) fn pin(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let tag = param_str(params.as_ref(), "pin");
+    if param_bool(params.as_ref(), "travel") == Some(true) {
+        if param(params.as_ref(), "status").is_some() {
+            return Err(bad("cannot set pin status during travel"));
+        }
+        let tag = tag.ok_or_else(|| bad("travel wants a pin"))?;
+        let wm = world.resource::<WorldMap>();
+        let (primary, map) = wm.primary().ok_or_else(|| bad("no primary map"))?;
+        if wm.gui_status() == 1 {
+            return Err(bad("the map is read-only"));
+        }
+        if wm.travel_state().number() != 0 {
+            return Err(bad("already travelling"));
+        }
+        let index = wm
+            .pins_of(primary)
+            .position(|(_, p)| p.tag() == tag && p.status() == PinStatus::ACTIVE)
+            .ok_or_else(|| bad(format!("no active pin {tag} on primary map")))?;
+        let from = wm.player_area(map).to_owned();
+        // GameModeController.AreaTransition dispatches this event. The map poll handles subsequent legs.
+        if !game(world, |f| {
+            paragon_core::world::worldmap::journey::world_map_travel(&mut f.game, &from, index)
+        })? {
+            return Err(bad("world map refused travel (open the map in GUI mode first)"));
+        }
+        return Ok(json!({"pin": tag, "from": from, "index": index, "requested": true}));
+    }
+    if let Some(tag) = tag {
+        let mut wm = world.resource_mut::<WorldMap>();
         let status = param_i64(params.as_ref(), "status").unwrap_or(2) as i32;
         let id = wm
             .maps()
@@ -234,6 +262,7 @@ pub(super) fn pin(In(params): In<Option<Value>>, mut wm: ResMut<WorldMap>) -> Br
             .ok_or_else(|| bad(format!("no pin {tag}")))?;
         wm.set_pin_status(id, PinStatus(status), true);
     }
+    let wm = world.resource::<WorldMap>();
     let Some((primary, map)) = wm.primary() else {
         return Ok(json!({ "pins": [], "player": null }));
     };
@@ -242,7 +271,9 @@ pub(super) fn pin(In(params): In<Option<Value>>, mut wm: ResMut<WorldMap>) -> Br
         .map(|(_, p)| json!({ "tag": p.tag(), "area": p.area(), "status": p.status().0, "terrain": p.terrain() }))
         .collect();
     let player = map.player().and_then(|p| wm.pin(p)).map(Pin::tag);
-    Ok(json!({ "pins": pins, "player": player }))
+    Ok(
+        json!({ "pins": pins, "player": player, "gui_status":wm.gui_status(), "travel_state":wm.travel_state().number() }),
+    )
 }
 
 /// sf-valor, debug: a plot's flag read, or with `value` set as a conversation's action sets it (the
@@ -311,4 +342,44 @@ pub(super) fn tutorials(
     Ok(
         json!({ "entries": entries, "enabled": t.enabled, "paused": t.paused, "show": t.show, "trainingMode": training, "worldPaused": world_paused }),
     )
+}
+
+#[cfg(test)]
+#[test]
+fn pin_travel_only_clicks_active_pins_in_gui() {
+    use paragon_core::world::worldmap::maps::{MapDef, PinDef};
+    let mut world = World::new();
+    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
+    world.insert_resource(crate::world::level::Install(std::sync::Arc::new(
+        paragon_assets::Index::build(&empty, None, None).unwrap(),
+    )));
+    world.init_resource::<crate::scripting::ScriptCache>();
+    let w = RulesWorld::install(&mut world);
+    let point = |name: &str, state| PinDef {
+        tag: name.into(),
+        name: 0,
+        tooltip: 0,
+        area: name.into(),
+        waypoint: String::new(),
+        terrain: 0,
+        icon: 0,
+        state,
+        x: 0,
+        y: 0,
+    };
+    w.add_world_maps(vec![MapDef {
+        tag: "main".into(),
+        pins: vec![point("a", 0), point("b", PinStatus::ACTIVE.0)],
+        ..default()
+    }]);
+    let map = w.world_map().map_tagged("main").unwrap();
+    w.set_world_map_primary(map);
+    let request = |name: &str| In(Some(json!({"pin":name,"travel":true})));
+    assert!(pin(request("b"), &mut world).is_err());
+    RulesWorld::from_ecs_mut(&mut world)
+        .game_mode_controller_mut()
+        .set_mode_for_test(paragon_core::gui::GameMode::Gui);
+    assert!(pin(request("a"), &mut world).is_err());
+    pin(request("b"), &mut world).unwrap();
+    assert_eq!(world.resource::<WorldMap>().last_clicked_pin(), 1);
 }

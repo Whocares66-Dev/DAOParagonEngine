@@ -38,7 +38,7 @@ fn loading(world: &paragon_core::world::World, screen: Option<&LoadScreen>, trac
         || screen.is_some_and(LoadScreen::shown)
 }
 
-fn load_record_json(record: &LoadRecord) -> Value {
+pub(super) fn load_record_json(record: &LoadRecord) -> Value {
     match &record.outcome {
         LoadOutcome::Queued => json!({
             "requestId": record.request_id,
@@ -108,7 +108,7 @@ impl StatusFields<'_, '_> {
         let load = self.load.as_deref().and_then(LoadTracker::latest).map(load_record_json);
         json!({
             "seconds": self.time.elapsed_secs_f64(), "paused": self.clock.paused(), "area": area,
-            "conversation": self.dialogue.is_playing(), "gameMode": self.mode.mode() as i32,
+            "mode": crate::remote::inspection::mode_name(self.mode.mode()),"conversation": self.dialogue.is_playing(), "gameMode": self.mode.mode() as i32,
             "frozen": frozen, "cutscene": cutscene, "loading": loading, "interfaceHidden": interface_hidden,
             "load": load
         })

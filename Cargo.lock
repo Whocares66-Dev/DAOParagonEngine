@@ -5181,6 +5181,7 @@ dependencies = [
  "paragon-rendering",
  "paragon-types",
  "paragon-video",
+ "tracing",
 ]
 
 [[package]]

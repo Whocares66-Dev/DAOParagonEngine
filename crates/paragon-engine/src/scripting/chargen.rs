@@ -121,7 +121,22 @@ pub fn end_character(
         let hero = world.hero();
         paragon_core::game::party::names::set_hero(world, &data, hero);
     };
-    char_gen_end(world, install, cache, talks, message, paperdoll, after_event, host)
+    let log = char_gen_end(world, install, cache, talks, message, paperdoll, after_event, host)?;
+    let hero = world.hero();
+    let total = |id| world.property(hero, id, paragon_core::world::properties::PropertyValue::Total);
+    let name = world.get(hero).and_then(|o| o.name.text.as_deref());
+    let race = world.creature(hero).map(|c| c.identity.race);
+    let destination = world.area_transition_asked().map(|a| a.area.as_str());
+    bevy::log::info!(
+        name,
+        race,
+        class = total(27),
+        background = total(37),
+        destination,
+        exit = message.exit,
+        "chargen finished"
+    );
+    Ok(log)
 }
 
 /// `GUICharGenBase::HandleMessage_CharGenEndMessage` (0x007FCA90) on the script world: the steps of

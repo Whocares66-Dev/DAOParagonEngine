@@ -65,3 +65,208 @@ pub(in crate::remote) fn trace(In(params): In<Option<Value>>, trace: Res<ScriptT
         .collect(),
     ))
 }
+
+/// Bound disk and parsing work on the engine thread to the last 256 KiB, even after hours of play.
+fn recent_log(path: &std::path::Path) -> std::io::Result<Value> {
+    use std::io::{BufRead, Seek, SeekFrom};
+    let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
+    let start = file.get_ref().metadata()?.len().saturating_sub(256 * 1024);
+    if start > 0 {
+        file.seek(SeekFrom::Start(start - 1))?;
+        file.skip_until(b'\n')?;
+    }
+    let query = crate::log_json::Query {
+        since: 0,
+        level: Some(bevy::log::Level::WARN),
+        target: None,
+        contains: None,
+        limit: usize::MAX,
+    };
+    let mut counts = std::collections::BTreeMap::new();
+    let (mut warn, mut error) = (0, 0);
+    for line in crate::log_json::query(file, &query)?.lines {
+        let level = line["level"].as_str().unwrap_or_default();
+        if level == "ERROR" {
+            error += 1;
+        } else {
+            warn += 1;
+        }
+        let message = line["message"].as_str().unwrap_or_default();
+        let prefix: String = message
+            .split(": ")
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(96)
+            .collect();
+        *counts.entry((level.to_owned(), prefix)).or_insert(0usize) += 1;
+    }
+    let mut top: Vec<_> = counts.into_iter().collect();
+    top.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    let top: Vec<_> = top
+        .into_iter()
+        .take(15)
+        .map(|((level, prefix), count)| json!({"level":level,"prefix":prefix,"count":count}))
+        .collect();
+    Ok(json!({"warn":warn,"error":error,"top":top}))
+}
+
+pub(in crate::remote) fn watchdog(
+    In(_): In<Option<Value>>,
+    world: &World,
+    shapes: crate::input::controls::CreatureShapes,
+) -> BrpResult {
+    use super::area;
+    use crate::save::savegame::loading::{LoadOutcome, LoadTracker};
+    use paragon_core::{
+        conversation::dialog_participant::Frozen,
+        gui::{GameMode, explore_actions::is_hostile},
+        world::{
+            World as Rules,
+            game::NoTables,
+            state::{
+                object::{Object, ObjectType},
+                object_table::Objects,
+            },
+        },
+    };
+    let w = Rules::from_ecs(world);
+    let mode = w.game_mode_controller().mode();
+    let mut issues = Vec::new();
+    let area = w
+        .place(w.hero())
+        .map(|p| p.area)
+        .or_else(|| {
+            issues.push(json!({"kind":"invalid_position","id":w.hero()}));
+            world.get_resource::<crate::world::level::ShownArea>()?.0
+        })
+        .ok_or_else(|| bad("no active area"))?;
+    let tables = area::tables(world);
+    let data = crate::scripting::install_data::as_data(tables.as_ref()).unwrap_or(&NoTables);
+    let ground = crate::movement::ground::Ground::walk_of(world);
+    let grid = w.walk_grid(area);
+    let mut hostiles = Vec::new();
+    let mut idle = Vec::new();
+    let mut checked = 0;
+    let mut held = None;
+    for (id, entity) in world.resource::<Objects>().iter() {
+        if !matches!(mode, GameMode::Dialog | GameMode::Cutscene) && world.get::<Frozen>(entity).is_some() {
+            issues.push(json!({"kind":"frozen","id":id}));
+        }
+        let Some(o) = world.get::<Object>(entity).filter(|o| o.kind == ObjectType::Creature) else {
+            continue;
+        };
+        let place = w.place(id);
+        if place.is_none() && id == w.hero() {
+            continue;
+        }
+        if place.is_some_and(|p| p.area != area) {
+            continue;
+        }
+        checked += 1;
+        let position = place
+            .map(|p| p.position)
+            .filter(|p| p.to_array().into_iter().all(f32::is_finite));
+        let active = w
+            .activity(id)
+            .is_some_and(paragon_core::world::state::activity::Activity::is_active);
+        if w.is_dead(id) {
+            let loot = area::corpse(w, data, o);
+            if loot.items || loot.sparkle {
+                let collider = active && held.get_or_insert_with(|| shapes.held()).has_valid_body(id);
+                if position.is_none() || !collider {
+                    issues.push(
+                        json!({"kind":"invalid_loot","id":id,"tag":o.tag,"collider":collider,"bag":loot.bag,
+                        "position":position.map(paragon_core::math::Vec3::to_array)}),
+                    );
+                }
+            }
+            continue;
+        }
+        let Some(pos) = position else {
+            issues.push(json!({"kind":"invalid_position","id":id,"tag":o.tag}));
+            continue;
+        };
+        let height = ground
+            .and_then(|g| g.ground_height(pos.to_array()))
+            .map(|h| h.point[2])
+            .or_else(|| {
+                let g = grid?;
+                let (row, col) = g.cell_of(pos.xy());
+                g.index(row, col).map(|_| g.cell_height(pos.xy()))
+            });
+        if let Some(z) = height
+            && (pos.z - z).abs() > 0.75
+        {
+            issues.push(
+                json!({"kind":"off_ground","id":id,"tag":o.tag,"position":pos.to_array(),"ground":z,"delta":pos.z-z}),
+            );
+        }
+        if active && is_hostile(w, id) {
+            hostiles.push((id, pos));
+        }
+        if active
+            && w.party_state().membership.active().contains(&id)
+            && w.creature(id).is_some_and(|c| c.combat.is_in_combat())
+            && w.orders(id).is_none_or(|q| q.current.is_none())
+        {
+            idle.push((id, pos));
+        }
+    }
+    for (id, pos) in idle {
+        if let Some((enemy, _)) = hostiles.iter().find(|(_, at)| pos.distance(*at) <= 25.) {
+            issues.push(json!({"kind":"idle_in_combat","id":id,"enemy":enemy}));
+        }
+    }
+    #[cfg(feature = "gui")]
+    if mode == GameMode::Gui
+        && world
+            .get_resource::<crate::ui::gui::SharedTree>()
+            .is_none_or(|tree| tree.lock().full_screens.is_empty())
+    {
+        issues.push(json!({"kind":"empty_gui"}));
+    }
+    if mode == GameMode::Explore
+        && w.paused()
+        && !w.user_paused()
+        && !w.interface().tutorials.paused
+        && w.interface().training_mode == 0
+    {
+        issues.push(json!({"kind":"unexpected_pause"}));
+    }
+    if let Some(record) = world.get_resource::<LoadTracker>().and_then(LoadTracker::latest)
+        && matches!(record.outcome, LoadOutcome::Failed { .. })
+    {
+        issues.push(json!({"kind":"load_failed","load":crate::remote::status::load_record_json(record)}));
+    }
+    let logs = world
+        .get_resource::<crate::settings::Settings>()
+        .and_then(|s| s.diagnostics.log_json.as_deref())
+        .map(|path| recent_log(path).unwrap_or_else(|e| json!({"read_error":e.to_string()})));
+    Ok(
+        json!({"ok":issues.is_empty(),"issues":issues,"summary":{"mode":super::snapshot::mode_name(mode),
+        "creatures":checked,"hostiles":hostiles.len(),"logs":logs}}),
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn watchdog_counts_complete_warnings_by_prefix() {
+    let file = std::env::temp_dir().join(format!("paragon-watchdog-{}.jsonl", std::process::id()));
+    std::fs::write(
+        &file,
+        concat!(
+            "{\"level\":\"WARN\",\"message\":\"texture: a\"}\n",
+            "{\"level\":\"INFO\",\"message\":\"texture: b\"}\n",
+            "{\"level\":\"WARN\",\"message\":\"texture: c\"}\n",
+            "{\"level\":\"ERROR\",\"message\":\"script\"}\n",
+            "{\"level\":\"ERROR\"}",
+        ),
+    )
+    .unwrap();
+    let found = recent_log(&file).unwrap();
+    std::fs::remove_file(file).unwrap();
+    assert_eq!(found["warn"], 2);
+    assert_eq!(found["error"], 1);
+    assert_eq!(found["top"][0], json!({"level":"WARN","prefix":"texture","count":2}));
+}

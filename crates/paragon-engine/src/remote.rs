@@ -11,11 +11,11 @@ use crate::conversation::dialogue::talks::Talks;
 use crate::remote::combat_party::{command, follower, party, tactics};
 use crate::remote::debug::{effect, immortal, pin, plot, property, set_position, sight, stamps, tutorials};
 use crate::remote::game_control::{
-    chargen, event, pause, quit, run, script_command, select, spawn, travel, use_placeable,
+    campaign, chargen, event, pause, quit, run, script_command, select, spawn, travel, use_placeable,
 };
 #[cfg(feature = "gui")]
 use crate::remote::gui_input::gui;
-use crate::remote::inspection::{creatures, log_lines, mods, object, snapshot, trace};
+use crate::remote::inspection::{area_objects, creatures, journal, log_lines, mods, object, snapshot, trace, watchdog};
 use crate::remote::inventory::{equip, gift, give, levelup, loot, quickbar, store, use_item};
 use crate::remote::save_load::{load, save};
 use crate::remote::status::status;
@@ -52,6 +52,10 @@ impl Plugin for ParagonRemotePlugin {
         info!("remote control on 127.0.0.1:{port}");
         let remote = RemotePlugin::default()
             .with_method_main("paragon/status", status)
+            .with_method_main("paragon/campaign", campaign)
+            .with_method_main("paragon/area_objects", area_objects)
+            .with_method_main("paragon/journal", journal)
+            .with_method_main("paragon/watchdog", watchdog)
             .with_method_main("paragon/quit", quit)
             .with_method_main("paragon/travel", travel)
             .with_method_main("paragon/spawn", spawn)

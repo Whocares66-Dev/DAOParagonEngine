@@ -41,7 +41,7 @@ pub(crate) fn get_creature_body_bag(world: &World, creature: u32) -> u32 {
 /// Whether a creature has anything to loot (`CCCreature::HasLootableItems` `0x006A90D0`, DAOLib dev/COMBAT.md, "Loot"):
 /// money first (the count at +0xBF0), then a droppable item (`CCItem::IsDroppableByte` `0x006A4440`, item +0x4B0) in
 /// the equipment (+0xBE0), then one in the inventory (+0xBF0).
-pub(crate) fn has_loot(world: &World, o: &crate::world::state::object::Object) -> bool {
+pub fn has_loot(world: &World, o: &crate::world::state::object::Object) -> bool {
     let pack = world.pack_of(o.id);
     let holdings = world.holdings(pack);
     let droppable = |&id: &u32| world.item(id).is_some_and(|item| item.droppable);

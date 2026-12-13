@@ -190,6 +190,7 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                     .map(|n| (n, paragon_core::gui::quickbar::quickslot_usable(&mut f.game, o, n)))
                     .collect()
             });
+        let data = crate::scripting::install_data::InstallData::new(install, talks);
         let w = &*script;
         let Some(bar) = w.interface().quickbars.get(&o) else {
             return Ok(json!({ "object": o, "bars": null }));
@@ -205,6 +206,8 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                     "bar": b,
                     "slot": n,
                     "ability": s.ability,
+                    "hostile": paragon_core::tables::abi_base::target_type(&data,s.ability)
+                        .is_some_and(|mask|mask & paragon_core::game::combat::ability::TARGET_HOSTILE != 0),
                     "item": s.item,
                     "item_exists": w.get(s.item).is_some(),
                     "item_tag": copies.map(|c| &c.tag),
@@ -226,7 +229,8 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 
 /// Spends a creature's level-up points as the level-up screen's confirm does (`spending::level_up`): `tag`,
 /// `attributes` [[attribute 1 to 6, points], ...], `abilities` [ids], `specializations` [ids]. With nothing to spend it
-/// answers the points left. Refused whole, with the reason, where any pick is not allowed.
+/// answers the points left. With `options` it also lists learnable chains and unlocked specializations.
+/// Refused whole, with the reason, where any pick is not allowed.
 pub(super) fn levelup(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let creature = tagged(world, params.as_ref(), "levelup")?;
     let spend = paragon_core::gui::levelup::Spending {
@@ -238,7 +242,37 @@ pub(super) fn levelup(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
     scripts(world, |rules, install, cache, talks| {
         if spend.attributes.is_empty() && spend.abilities.is_empty() && spend.specializations.is_empty() {
             let left = crate::scripting::spending::level_up_points(rules, install, cache, talks, creature);
-            return Ok(json!({ "object": creature, "points": points(left) }));
+            let mut report = json!({"object":creature,"points":points(left)});
+            if crate::remote::param_bool(params.as_ref(), "options") == Some(true) {
+                crate::scripting::with_world_functions(rules, install, cache, talks, |f| {
+                    let game = &mut f.game;
+                    let mut choices = Vec::new();
+                    for kind in 1..=3 {
+                        let entries = paragon_core::gui::chains::handle_message_find_ability_chains_message(
+                            game, creature, kind, 2,
+                        );
+                        for e in entries.into_iter().flatten().filter(|e| e.state == 2) {
+                            choices.push(json!({"id":e.id,"kind":kind,"prereq":e.prereq,"depth":e.column}));
+                        }
+                    }
+                    report["abilities"] = Value::Array(choices);
+                    let offered: Vec<_> =
+                        paragon_core::world::properties::open_specialisations(game.world, game.tables, creature)
+                            .collect();
+                    let available: Vec<_> = offered
+                        .into_iter()
+                        .filter(|&ability| {
+                            let spend = paragon_core::gui::levelup::Spending {
+                                specializations: vec![ability],
+                                ..default()
+                            };
+                            paragon_core::gui::levelup::plan(game, creature, &spend).is_ok()
+                        })
+                        .collect();
+                    report["specializations"] = json!(available);
+                });
+            }
+            return Ok(report);
         }
         crate::scripting::spending::level_up(rules, install, cache, talks, creature, &spend)
             .map(|r| {
@@ -257,7 +291,7 @@ pub(super) fn levelup(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
 /// The loot panel's buttons (`paragon_core::game::items::loot::acquire_all_items`, `acquire_item`,
 /// `container_acquire_item`): `{container, item?, into?}`, the container and the receiver `into` ("selected", the
 /// controlled creature, by default, or a tag or id) as a tag or an id. With no `item`: Take All from the container into
-/// the receiver. With one: that item (which the container, when given, must hold) taken into the receiver, or, where
+/// the receiver. For a dead creature the take uses its body bag. With one: that item (which the container, when given, must hold) taken into the receiver, or, where
 /// `into` is a placeable, put into it (`Container.AcquireItem`). Answers the items moved and whether any failed (the
 /// panel's `Inventory.FlashFullOverlay`).
 pub(super) fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -279,6 +313,18 @@ pub(super) fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
     let to = into.unwrap_or(to_default);
     let placeable = object_component::<Object>(world, to).is_some_and(|o| o.kind == ObjectType::Placeable);
     let (taken, tags) = game(world, |f| {
+        // Use the same fill and close operations as the body bag panel for a corpse's Take All.
+        let bag = if let (Some(id), None) = (container, item)
+            && f.game.world.creature(id).is_some()
+        {
+            let bag = paragon_core::game::items::loot::lootable_body_bag(f.game.world, f.game.tables, id)
+                .ok_or_else(|| bad("creature has no lootable body bag"))?;
+            paragon_core::game::items::loot::fill_body_bag(&mut f.game, bag);
+            Some(bag)
+        } else {
+            None
+        };
+        let container = bag.or(container);
         // A merged item is gone after the take, so read its tag first.
         let world = &f.game.world;
         let tags: std::collections::HashMap<u32, String> = container
@@ -304,6 +350,9 @@ pub(super) fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
             }
             (None, None) => Err(bad("loot wants a container or an item")),
         }?;
+        if let Some(bag) = bag {
+            paragon_core::game::items::loot::close_container(&mut f.game, bag);
+        }
         Ok((taken, tags))
     })??;
     let moved: Vec<Value> = taken

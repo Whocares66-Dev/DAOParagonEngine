@@ -31,7 +31,11 @@ pub fn save_original(
     let (base, base_bytes) = match base {
         Some(b) => (Some(b), None),
         None if blank => (None, None),
-        None => (loaded_name(world), loaded_base_bytes(world)),
+        // Keep the overlay from an own save, but never inherit its private destination for a profile write.
+        None => (
+            loaded_name(world).filter(|n| !n.starts_with("own:")),
+            loaded_base_bytes(world),
+        ),
     };
     let meta = prepare(world, &mut save);
     let script = RulesWorld::from_ecs(world);

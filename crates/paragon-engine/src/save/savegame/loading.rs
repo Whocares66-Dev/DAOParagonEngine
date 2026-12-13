@@ -387,7 +387,7 @@ pub(crate) fn switch_campaign_if_needed(
             ));
         }
         world.insert_resource(ActiveCampaign(index_campaign.clone()));
-        info!("campaign switch: mounted {index_campaign} (packages: {packages:?})");
+        info!(module=%index_campaign, ?packages, "campaign mounted");
     }
 
     if rebuild_world {
@@ -652,7 +652,10 @@ pub(crate) fn finish_save_load(
             .map_err(|e| format!("load: character: {e}"))?;
     }
     crate::mods::cosave::load_cosave(world, cosave_path);
-    info!("loaded {name}");
+    let loaded = world.get_resource::<LoadedGame>();
+    let area = loaded.map(|l| l.save.campaign.entry_area.as_str());
+    let bytes = loaded.and_then(|l| l.raw.as_ref()).map(|r| r.bytes.len());
+    info!(slot = name, area, bytes, "save loaded");
     Ok(())
 }
 

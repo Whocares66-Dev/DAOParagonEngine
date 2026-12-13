@@ -10,6 +10,7 @@ pub mod ability;
 pub mod aoe;
 pub mod attack;
 pub(crate) mod body_bag;
+pub use body_bag::has_loot;
 pub mod combat_data;
 pub mod combat_state;
 #[cfg(test)]

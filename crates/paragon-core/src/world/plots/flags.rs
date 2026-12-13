@@ -97,6 +97,9 @@ pub fn set_plot_flag(game: &mut Game<'_>, key: &str, flag: i32, value: bool, own
                 told::point_the_map(game, &plot.guid, &flag_data.assists);
             }
             game.world.plots_mut().manager.store(&guid, flag, value);
+            if old != value {
+                tracing::debug!(plot = %plot.resref, flag, name = %flag_data.name, old, value, owner, "plot flag changed");
+            }
         }
         FlagKind::Defined => {
             if has_script {

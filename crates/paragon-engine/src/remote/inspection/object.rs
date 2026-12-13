@@ -116,6 +116,18 @@ pub(in crate::remote) fn object_json(world: &World, id: u32) -> Value {
     ) else {
         return Value::Null;
     };
+    let tables = super::area::tables(world);
+    let item_view = |&id: &u32| {
+        let mut entry = json!({"id":id,"template":object_component::<Object>(world,id).map(|o|&o.resref)});
+        if let (Some(data), Some(item)) = (&tables, script.item(id)) {
+            entry["slots"] = json!(paragon_core::tables::bitm_base::equippable_slots(data, item.base_item));
+            entry["base"] = json!(item.base_item);
+            entry["value"] = json!(item.value);
+            entry["damaged"] = json!(item.damaged);
+            entry["fixed"] = json!(item.irremovable || item.plot || item.no_template);
+        }
+        entry
+    };
     let pack_owner = script.pack_of(o.id);
     let backpack = if pack_owner == o.id {
         Some(held)
@@ -220,14 +232,14 @@ pub(in crate::remote) fn object_json(world: &World, id: u32) -> Value {
         "equipped": held
             .equipped
             .iter()
-            .map(|(slot, i)| (slot.to_string(), json!({ "id": i, "template": object_component::<Object>(world, *i).map(|i| &i.resref) })))
+            .map(|(slot, i)| (slot.to_string(), item_view(i)))
             .collect::<serde_json::Map<_, _>>(),
         "weaponSets": held.weapon_sets.iter().map(|((set, slot), i)| (set, slot, i)).collect::<Vec<_>>(),
         // A member of the party pool's backpack is the party's (`World::pack_of`), its purse too.
         "inventory": backpack
             .into_iter()
             .flat_map(|pack| &pack.inventory)
-            .map(|i| json!({ "id": i, "template": object_component::<Object>(world, *i).map(|i| &i.resref) }))
+            .map(item_view)
             .collect::<Vec<_>>(),
         "money": backpack.map_or(0, |pack| pack.purse.money),
         // The corpse decay (paragon-core's decay.rs): ms since death, whether the step ran, the fade alpha.

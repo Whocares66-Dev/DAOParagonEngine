@@ -330,25 +330,31 @@ pub fn can_level_up(world: &World, tables: &dyn Data, creature: u32) -> bool {
     if properties.total(SPECIALISATION_POINTS) <= 0.0 {
         return false;
     }
-    let Some(o) = ecs.get::<Abilities>(entity) else {
-        return false;
-    };
-    let class = properties.total(CLASS_PROPERTY) as i32;
-    cla_data::ids(tables).into_iter().flatten().any(|row| {
-        let Some(base) = cla_data::base_class(tables, row) else {
-            return false;
-        };
+    open_specialisations(world, tables, creature).next().is_some()
+}
+
+/// Starting abilities offered by the character sheet for this class and profile.
+pub fn open_specialisations<'a>(
+    world: &'a World,
+    tables: &'a dyn Data,
+    creature: u32,
+) -> impl Iterator<Item = i32> + 'a {
+    let class = world.property(creature, CLASS_PROPERTY, TOTAL) as i32;
+    let known = world.abilities(creature);
+    cla_data::ids(tables).into_iter().flatten().filter_map(move |row| {
+        let base = cla_data::base_class(tables, row)?;
         if base == 0 || base != class {
-            return false;
+            return None;
         }
-        let Some(ability) = cla_data::starting_ability1(tables, row) else {
-            return false;
-        };
-        if o.holds(ability) {
-            return false;
+        let ability = cla_data::starting_ability1(tables, row)?;
+        if known?.holds(ability) {
+            return None;
         }
-        cla_data::achievement(tables, row)
-            .is_some_and(|name| world.interface().has_achievement_by_name(Some(tables), &name))
+        let achievement = cla_data::achievement(tables, row)?;
+        world
+            .interface()
+            .has_achievement_by_name(Some(tables), &achievement)
+            .then_some(ability)
     })
 }
 

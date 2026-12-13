@@ -270,20 +270,10 @@ pub(super) fn event_message(
                 _ => {}
             };
             // Every choice was run as it was made: only the end is left.
-            match crate::scripting::chargen::end_character(world, install, cache, Some(talks), &end, true, host) {
-                Ok(_) => {
-                    let looks = Looks::of_hero(world);
-                    let class = world.property(
-                        world.hero(),
-                        paragon_core::game::abilities::gate::CURRENT_CLASS,
-                        paragon_core::world::properties::PropertyValue::Total,
-                    );
-                    info!(
-                        "front end: the hero made (race {}, class {class}, background {}, exit {})",
-                        looks.race, looks.background, end.exit
-                    );
-                }
-                Err(e) => warn!("front end: {e}"),
+            if let Err(e) =
+                crate::scripting::chargen::end_character(world, install, cache, Some(talks), &end, true, host)
+            {
+                warn!("front end: {e}");
             }
             state.character_portrait_due |= portrait_due;
             state.hero_stats_due |= stats_due;

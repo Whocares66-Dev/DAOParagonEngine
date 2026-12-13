@@ -32,6 +32,30 @@ fn warn_unread(unread: Option<paragon_assets::Error>) {
 }
 
 impl Talks {
+    /// The journal entry exactly as the screen reads it.
+    #[cfg(any(feature = "gui", feature = "remote"))]
+    pub(crate) fn quest(
+        &self,
+        e: &paragon_core::world::plots::journal::JournalEntry,
+    ) -> paragon_core::gui::tree::QuestView {
+        paragon_core::gui::tree::QuestView {
+            resref: e.resref.clone(),
+            parent: e.parent.clone(),
+            group: e.group.clone(),
+            // A plot whose name has no text is named by its resref (`SetPlotFlag` 0x0075F7E0: `name.SetText(resref)` where
+            // the name's text is empty).
+            name: match e.title {
+                Some(t) => self.string(t).unwrap_or_default(),
+                None => e.resref.clone(),
+            },
+            description: e.text.and_then(|t| self.string(t)).unwrap_or_default(),
+            completed: e.completed,
+            updated: e.updated,
+            area: e.area.clone(),
+            offer_id: e.offer_id.clone(),
+        }
+    }
+
     /// The game's tables for the install the index reads, in load order (`CTlkTable::LoadTables` 0x004E5A80) until
     /// `set_gender` reorders them.
     pub fn new(index: Arc<paragon_assets::Index>) -> Self {

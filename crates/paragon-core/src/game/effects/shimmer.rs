@@ -136,8 +136,7 @@ fn glitter_is_off(world: &World) -> bool {
 }
 
 /// Whether an object holds a valid marker effect, innate or not: what the tests of an object's glitter look for.
-#[cfg(test)]
-pub(crate) fn has_marker(world: &World, holder: u32) -> bool {
+pub fn has_marker(world: &World, holder: u32) -> bool {
     markers(world, holder).next().is_some()
 }
 

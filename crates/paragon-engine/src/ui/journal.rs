@@ -34,25 +34,6 @@ pub(crate) fn on_show(tree: &SharedTree, journal: &paragon_core::world::plots::j
     t.journal = view;
 }
 
-fn quest(talks: &Talks, e: &paragon_core::world::plots::journal::JournalEntry) -> QuestView {
-    QuestView {
-        resref: e.resref.clone(),
-        parent: e.parent.clone(),
-        group: e.group.clone(),
-        // A plot whose name has no text is named by its resref (`SetPlotFlag` 0x0075F7E0: `name.SetText(resref)` where
-        // the name's text is empty).
-        name: match e.title {
-            Some(t) => talks.string(t).unwrap_or_default(),
-            None => e.resref.clone(),
-        },
-        description: e.text.and_then(|t| talks.string(t)).unwrap_or_default(),
-        completed: e.completed,
-        updated: e.updated,
-        area: e.area.clone(),
-        offer_id: e.offer_id.clone(),
-    }
-}
-
 /// The journal's close (0x00707CB0): the codex, quest and content id notices cleared and the selection kept.
 pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     cx.tree.lock().journal_scene.close();
@@ -84,8 +65,8 @@ pub fn journal_view(
 
 /// What the screen reads of the journal, as the world has it now.
 fn view_of(j: &paragon_core::world::plots::journal::Journal, talks: &Talks) -> paragon_core::gui::tree::JournalView {
-    let plots_view: Vec<QuestView> = j.in_progress.iter().map(|e| quest(talks, e)).collect();
-    let completed: Vec<QuestView> = j.completed.iter().map(|e| quest(talks, e)).collect();
+    let plots_view: Vec<QuestView> = j.in_progress.iter().map(|e| talks.quest(e)).collect();
+    let completed: Vec<QuestView> = j.completed.iter().map(|e| talks.quest(e)).collect();
     // `Journal.PlotGroups` is the journal's whole list of groups (the attribute `Journal::Journal` 0x006F6350 files
     // under that name), in its order: every heading plot the plots' load found and, last, the group "" it adds for the
     // quests filed under none (`UNSORTED_QUESTS_NAME`, 0x0075E281), whether or not a quest is filed under it yet. Each

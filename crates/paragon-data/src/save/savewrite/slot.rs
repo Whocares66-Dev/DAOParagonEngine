@@ -560,6 +560,7 @@ fn execute_slot_write_with_base(prepared: PreparedSlotWrite, borrowed_base: Opti
     }
 
     let _ = std::fs::remove_dir(&staging_root);
+    tracing::info!(slot, area=%save.campaign.entry_area, bytes=written.bytes.len(), unwritten=written.unwritten, "save written");
     let das = folder.join(&file);
     Ok(Made {
         character,

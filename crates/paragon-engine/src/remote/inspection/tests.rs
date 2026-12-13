@@ -89,3 +89,71 @@ fn snapshot_numbers_duplicate_creatures_in_object_id_order() {
     assert_eq!(answer["creatures"]["duplicate|creature#0"]["id"], 300);
     assert_eq!(answer["creatures"]["duplicate|creature#1"]["id"], 900);
 }
+
+#[test]
+fn area_objects_filter_by_area_kind_and_distance_and_measure_trigger() {
+    use paragon_core::math::{Vec2 as Point, Vec3 as Position};
+    let mut world = World::new();
+    let w = RulesWorld::install(&mut world);
+    let area = w.add(ObjectType::Area, "town", "", w.module(), Position::ZERO);
+    w.put_in_area(w.hero(), area);
+    let t = w.add(ObjectType::Trigger, "gate", "", area, Position::ZERO);
+    w.script_state_mut(t)
+        .unwrap()
+        .locals
+        .strings
+        .insert("TRIGGER_AT_DEST_TAG".into(), "gate_exit".into());
+    w.insert_trigger_outline(t, vec![Point::ZERO, Point::new(3., 0.), Point::new(0., 3.)]);
+    w.add(ObjectType::Trigger, "far", "", area, Position::new(5., 0., 0.));
+    w.add(ObjectType::Trigger, "other", "", w.module(), Position::ZERO);
+    let report = super::area_objects(In(Some(json!({"kind":"triggers","near":[0,0,0],"radius":1}))), &world).unwrap();
+    assert_eq!(report["area"], "town");
+    assert_eq!(report["triggers"].as_array().unwrap().len(), 1);
+    assert_eq!(report["triggers"][0]["centroid"], json!([1.0, 1.0, 0.0]));
+    assert_eq!(report["triggers"][0]["transition_target"]["waypoint"], "gate_exit");
+    assert!(report.get("creatures").is_none());
+    assert!(super::area_objects(In(Some(json!({"radius":-1}))), &world).is_err());
+}
+
+#[test]
+fn journal_preserves_groups_completion_and_party() {
+    use paragon_core::world::plots::journal::{JournalEntry, PlotGroup};
+    let mut world = World::new();
+    let w = RulesWorld::install(&mut world);
+    paragon_core::game::party::membership::join_new_game(w);
+    let hero = w.hero();
+    let j = &mut w.plots_mut().journal;
+    j.groups.push(PlotGroup::new("chapter", 1));
+    j.in_progress.push(JournalEntry {
+        resref: "active".into(),
+        group: "chapter".into(),
+        ..default()
+    });
+    j.completed.push(JournalEntry {
+        resref: "past".into(),
+        completed: true,
+        ..default()
+    });
+    let report = super::journal(In(None), &world).unwrap();
+    assert_eq!(report["active"][0]["group"], "chapter");
+    assert_eq!(report["completed"][0]["title"], "past");
+    assert_eq!(report["party"][0]["id"], hero);
+}
+
+#[test]
+fn watchdog_catches_nonfinite_creatures() {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut world = World::new();
+    let w = RulesWorld::install(&mut world);
+    let hero = w.hero();
+    w.place_mut(hero).unwrap().position.x = f32::NAN;
+    let report = world.run_system_once_with(super::watchdog, None).unwrap().unwrap();
+    assert_eq!(report["ok"], false);
+    assert!(
+        report["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["kind"] == "invalid_position" && i["id"] == hero)
+    );
+}

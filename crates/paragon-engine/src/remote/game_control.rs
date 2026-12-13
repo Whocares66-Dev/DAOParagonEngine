@@ -26,6 +26,45 @@ use paragon_core::world::{
 };
 use serde_json::{Value, json};
 
+/// List openable campaigns or select one from the front end.
+pub(super) fn campaign(In(params): In<Option<Value>>, world: &World) -> BrpResult {
+    let dir = world.get_resource::<crate::world::level::GameDir>();
+    if param_bool(params.as_ref(), "list") == Some(true) {
+        let dir = &dir.ok_or_else(crate::remote::no_game)?.0;
+        // The front end already excludes content-only add-ins that also ship campaign.cif.
+        let mut names =
+            std::collections::BTreeSet::from([paragon_data::save::campaign::SINGLE_PLAYER_MODULE.to_owned()]);
+        if let Some(tree) = world.get_resource::<paragon_plugin::gui::SharedTree>() {
+            let tree = tree.lock();
+            names.extend(tree.module_infos.iter().map(|m| m.name.to_ascii_lowercase()));
+            names.extend(
+                tree.content
+                    .installed
+                    .iter()
+                    .filter(|e| e.kind == 2)
+                    .map(|e| e.uid.to_ascii_lowercase()),
+            );
+        }
+        names.retain(|name| paragon_data::save::campaign::module_file_opens(dir, name));
+        return Ok(json!({"campaigns":names}));
+    }
+    let module = param_str(params.as_ref(), "module")
+        .ok_or_else(|| bad("campaign wants module or list"))?
+        .trim();
+    #[cfg(feature = "gui")]
+    if let Some(shared) = world.get_resource::<crate::ui::gui::SharedTree>() {
+        let mut tree = shared.lock();
+        if tree.front_end != 0 {
+            return Err(bad("campaign requires the start menu"));
+        }
+        if !crate::ui::gui::chargen_messages::request_module(&mut tree, dir, module) {
+            return Err(bad(format!("cannot open campaign {module}")));
+        }
+        return Ok(json!({"module": module, "status": "requested"}));
+    }
+    Err(bad(format!("no front end for campaign {module}")))
+}
+
 /// Quits, as closing the window does.
 #[expect(
     clippy::unnecessary_wraps,
@@ -282,6 +321,14 @@ pub(super) fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         crate::scripting::chargen::make_character(rules, install, cache, talks, &c)
     })?;
     let log = log.map_err(bad)?;
+    // Remote creation can also finish a campaign started with the actual creation screen open.
+    #[cfg(feature = "gui")]
+    if let Some(shared) = world.get_resource::<crate::ui::gui::SharedTree>() {
+        let mut tree = shared.lock();
+        if tree.close_creation() {
+            tree.chargen_creature = None;
+        }
+    }
     let hero = world.resource::<ActiveHero>().0;
     let mut answer = object_json(world, hero);
     answer["log"] = json!(log);
@@ -321,4 +368,32 @@ pub(super) fn use_placeable(In(params): In<Option<Value>>, world: &mut World) ->
         crate::world::interact::use_object(rules, install, cache, talks, object, hero);
     })?;
     Ok(json!({ "object": object }))
+}
+
+#[cfg(all(test, feature = "gui"))]
+#[test]
+fn campaign_requests_only_openable_modules_from_the_menu() {
+    let mut world = World::new();
+    let shared = crate::ui::gui::SharedTree::default();
+    shared.lock().module_infos.push(paragon_core::gui::tree::ModuleInfo {
+        name: "TEST_CAMPAIGN".into(),
+        display_name: String::new(),
+        description: String::new(),
+    });
+    world.insert_resource(shared.clone());
+    let root = std::env::temp_dir().join(format!("paragon-campaign-{}", std::process::id()));
+    let module = root.join("modules/test_campaign");
+    std::fs::create_dir_all(&module).unwrap();
+    std::fs::write(module.join("campaign.cif"), b"GFF ").unwrap();
+    world.insert_resource(crate::world::level::GameDir(root.clone()));
+    let call = |args| campaign(In(Some(args)), &world);
+    let list = call(json!({"list":true})).unwrap();
+    assert!(list["campaigns"].as_array().unwrap().contains(&json!("test_campaign")));
+    assert!(call(json!({"module":"../missing"})).is_err());
+    call(json!({"module":"test_campaign"})).unwrap();
+    let t = shared.lock();
+    assert!(t.module_asked && t.full_screens.is_empty());
+    assert_eq!(t.front_end, 3);
+    assert_eq!(t.requested_module.as_deref(), Some("test_campaign"));
+    std::fs::remove_dir_all(root).unwrap();
 }

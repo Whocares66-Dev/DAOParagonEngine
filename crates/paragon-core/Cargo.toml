@@ -9,6 +9,7 @@ rust-version.workspace = true
 # Bevy's ECS and states alone (no app, renderer, window, assets or time): the game's objects, its one-of state and its
 # messages are the ECS's, so the app reads the rules' own data (#532, the user's decision of 2026-12-05).
 [dependencies]
+tracing = "0.1"
 bevy_ecs = { version = "=0.20.0", default-features = false, features = ["std"] }
 bevy_state = { version = "=0.20.0", default-features = false, features = ["std"] }
 paragon-anim = { workspace = true }
