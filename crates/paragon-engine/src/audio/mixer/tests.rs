@@ -311,7 +311,7 @@ fn an_event_pauses_its_categories_as_it_starts_and_gives_them_back_as_it_ends() 
 }
 
 /// An event of no layers whose parameters are named `names`, in a project of its own.
-fn event_named(path: &str, names: &[&str]) -> EventRef {
+pub(crate) fn event_named(path: &str, names: &[&str]) -> EventRef {
     let event = fev::Event {
         simple: true,
         name: path.rsplit('/').next().unwrap_or(path).into(),
@@ -1663,4 +1663,88 @@ fn repeated_playback_limit_stops_do_not_drain_category_ducking_and_restart_resto
 
     m.end_voice(far);
     assert!(m.category_ducking.sounding().next().is_none());
+}
+
+fn ducking_app(mixer: Mixer) -> App {
+    let mut app = App::new();
+    let mut time = Time::<crate::frame::Frame>::default();
+    time.advance_by(Duration::from_millis(16));
+    app.insert_resource(time)
+        .insert_resource(mixer)
+        .init_resource::<Volumes>()
+        .init_resource::<crate::audio::music::Music>();
+    crate::audio::ducking::register(&mut app);
+    app
+}
+
+#[test]
+fn manager_pause_orders_hold_and_release_categories() {
+    use crate::audio::ducking::Ducking;
+    use paragon_core::audio::ducking::{ON_GAME_LOADING, ON_GAME_PAUSE};
+    let mut held = Vec::new();
+    for path in [ON_GAME_PAUSE, ON_GAME_LOADING] {
+        let mut mixer = test_mixer();
+        mixer.mode = GameMode::Explore;
+        let movement = test_voice(&mut mixer, "movement");
+        mixer
+            .bank
+            .cache_test_project("audio_categories", event_named(path, &["#pause:movement"]).fev);
+        let mut app = ducking_app(mixer);
+        for active in [true, true, false] {
+            if path == ON_GAME_PAUSE {
+                app.world_mut()
+                    .resource_mut::<Ducking>()
+                    .0
+                    .set_paused(active, GameMode::Explore);
+            } else {
+                app.world_mut().resource_mut::<Mixer>().mode =
+                    if active { GameMode::Loading } else { GameMode::Explore };
+            }
+            app.update();
+            held.push(app.world().resource::<Mixer>().is_held(movement));
+        }
+    }
+    assert_eq!(held, [true, true, false, true, true, false]);
+}
+
+#[test]
+fn silent_manager_event_applies_orders_until_stop() {
+    let mut mixer = test_mixer();
+    let movement = test_voice(&mut mixer, "movement");
+    let event = event_named("fx/silent", &["#pause:movement", "#duck:music,1,0,1,-6"]);
+    mixer.play_fev(&event, &[], EventOwner::Manager, false, |_, _| unreachable!());
+    mixer.step_events(2.0, &Listener::default(), &mut Vec::new());
+    let mut app = ducking_app(mixer);
+    let effects = |app: &App| {
+        let m = app.world().resource::<Mixer>();
+        (
+            m.is_held(movement),
+            m.ducks.get("music").is_some_and(|gain| *gain < 0.6),
+        )
+    };
+    app.update();
+    app.update();
+    assert_eq!(effects(&app), (true, true));
+    app.world_mut().resource_mut::<Mixer>().stop_sound("fx/silent");
+    for _ in 0..4 {
+        app.update();
+    }
+    assert_eq!(effects(&app), (false, false));
+}
+
+#[test]
+fn silent_manager_event_releases_orders_at_time_limit() {
+    let mut mixer = test_mixer();
+    let event = event_named("fx/timed", &["Time", "#pause:movement", "#duck:music,1,0,1,-6"]);
+    let id = mixer.play_fev(&event, &[], EventOwner::Manager, false, |_, _| unreachable!())[0];
+    assert!(mixer.category_held("movement"));
+    assert_eq!(mixer.ducking_events()[0].0, id);
+    let mut ended = Vec::new();
+    mixer.step_events(1.0, &Listener::default(), &mut ended);
+    for id in ended {
+        mixer.end_voice(id);
+    }
+    assert!(!mixer.alive(id));
+    assert!(!mixer.category_held("movement"));
+    assert!(mixer.ducking_events().is_empty());
 }

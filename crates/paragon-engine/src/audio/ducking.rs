@@ -29,11 +29,11 @@
 //! (`paragon_core::audio::categories::duck_gain`, 0x005C3A80). The duck's pitch is not kept
 //! (`paragon_core::audio::ducking::parse_duck_order` says why: no event the game plays has one).
 
-use crate::audio::mixer::{Mixer, VoiceId};
+use crate::audio::mixer::{Mixer, VoiceId, pause_orders};
 use crate::audio::soundbank::EventRef;
 use bevy::prelude::*;
-use paragon_core::audio::ducking::DuckOrder;
 use paragon_core::audio::ducking::parse_duck_order;
+use paragon_core::audio::ducking::{DuckOrder, ON_GAME_LOADING, ON_GAME_PAUSE};
 
 /// The `#duck:` orders of an event's parameters (0x005B9750): the fields ×0.001 to seconds, the dB to a gain by
 /// `Audio::DecibelsToGain` (0x005B6110, `paragon_core::audio::event_properties::decibels_to_gain`).
@@ -90,6 +90,7 @@ fn duck(
     mut mixer: ResMut<Mixer>,
     volumes: Res<crate::audio::mixer::Volumes>,
     mut loaded: Local<bool>,
+    mut pauses: Local<Vec<(u32, Vec<String>)>>,
 ) {
     let _phase = paragon_assets::profile::phase("sys ducking::duck");
     let dt = time.delta_secs();
@@ -108,6 +109,16 @@ fn duck(
     ducking
         .0
         .update_ducking(mixer.mode, music.sounding_track(), volumes.music);
+    // Release only on a stop. Category pauses are boolean setters, independent of duck envelopes.
+    pauses.retain(|(id, categories)| {
+        let playing = ducking.0.music.instances.iter().any(|(live, _)| live == id);
+        if !playing {
+            for category in categories {
+                mixer.set_category_paused(category, false);
+            }
+        }
+        playing
+    });
     for &(id, path) in &ducking.0.music.instances {
         on.push((Source::Music(id, path), None));
     }
@@ -127,6 +138,15 @@ fn duck(
             Source::Category(path) => mixer.bank.event(path),
             Source::Event(_) => None,
         });
+        if let (Source::Music(id, ON_GAME_PAUSE | ON_GAME_LOADING), Some(event)) = (source, &event) {
+            let categories = pause_orders(event);
+            if !categories.is_empty() {
+                for category in &categories {
+                    mixer.set_category_paused(category, true);
+                }
+                pauses.push((*id, categories));
+            }
+        }
         // A duck the event already made is restarted by `OnStart`; the orders are made as the instance is.
         let count = ducking
             .0

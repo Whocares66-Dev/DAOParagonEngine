@@ -40,7 +40,7 @@ fn listener_reverb_matches_core_when_regions_overlap_and_cross_in_one_step() {
     }
 }
 
-fn object(tag: &str, trigger: Option<usize>) -> Object {
+pub(super) fn object(tag: &str, trigger: Option<usize>) -> Object {
     Object {
         sound: AreaSound {
             tag: tag.into(),

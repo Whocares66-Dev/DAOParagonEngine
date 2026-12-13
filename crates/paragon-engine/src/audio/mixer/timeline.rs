@@ -311,10 +311,15 @@ impl Mixer {
             }
             ids.push(timeline.add_part(self, part, i, voice, start));
         }
-        self.on_start(&ids, event);
-        if ids.is_empty() && timeline.time_max.is_some() {
+        // An order-only event needs a stoppable instance even without a wave or a Time parameter.
+        if ids.is_empty()
+            && (timeline.time_max.is_some()
+                || super::events::has_duck_orders(event)
+                || !super::pause_orders(event).is_empty())
+        {
             ids.push(self.allocate_id());
         }
+        self.on_start(&ids, event);
         if let Some(&id) = ids.first() {
             self.timelines.insert(id, timeline);
         }
@@ -367,7 +372,11 @@ impl Mixer {
         self.timelines.retain(|id, t| {
             t.elapsed += dt;
             let Some(first) = voices.get(id) else {
-                return t.retain_silent();
+                let keep = t.time_max.is_none() || t.retain_silent();
+                if !keep {
+                    ended.push(*id);
+                }
+                return keep;
             };
             let event = t.event.event();
             let distance = first

@@ -7,7 +7,7 @@ use crate::vector::ToCore;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_assets::AreaSound;
-use paragon_core::audio::event::{MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE, Repeat};
+use paragon_core::audio::event::{self as sound_event, MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE, Repeat};
 use paragon_core::audio::event_properties::EventProperties;
 use paragon_core::audio::sound_object::{InWorldOrder, SoundObjectState};
 use paragon_core::audio::sound_object_pannable::{Pannable, audio_volume_radius};
@@ -296,7 +296,8 @@ fn play(
         let d = at.distance(listener.at);
         // Sounding is the event's, FMOD's: an active object, or one a script played (PlaySoundObject leaves Active
         // alone), within the event's range.
-        let near = (o.sound.active || o.started) && d < range;
+        let max = sound_event::max_distance(event.event().mode, range);
+        let near = (o.sound.active || o.started) && d < max;
         if !near {
             if o.playing() {
                 for v in o.take_voices() {
@@ -367,7 +368,7 @@ fn play(
                 at,
                 // SetEventProperties (0x005BEC30) writes the block's minimum only where it is 0 or more.
                 min: props.min_distance_property(event.event().min_distance),
-                max: range,
+                max,
                 envelope: part.distance_envelope().cloned(),
                 occludable: o.sound.occludable,
                 scale: 1.0,
@@ -387,4 +388,93 @@ fn play(
         }
     }
     ambience.playing = playing;
+}
+
+#[cfg(test)]
+#[test]
+fn ambient_log_rolloff_survives_authored_max_distance() {
+    use crate::audio::mixer::{
+        spatial_gains,
+        tests::{event_named, test_mixer},
+    };
+    use paragon_core::audio::event::MODE_3D;
+    use paragon_formats::fev;
+    let mut mixer = test_mixer();
+    let listener = Listener {
+        at: Vec3::Y * 12.0,
+        placed: true,
+        ..Default::default()
+    };
+    let mut ambience = Ambience::default();
+    for mode in [MODE_3D, MODE_3D | MODE_CUSTOM_ROLLOFF] {
+        let mut event = event_named("ambient/loop", &[]);
+        let project = Arc::make_mut(&mut event.fev);
+        let e = &mut project.events[0].event;
+        e.mode = mode;
+        e.layers.push(fev::Layer {
+            flags: 0,
+            priority: 0,
+            parameter: -1,
+            envelopes: vec![],
+            instances: vec![fev::Instance {
+                definition: 0,
+                start: 0.0,
+                length: 1.0,
+                loop_mode: 0,
+                unknown1: 0,
+                loop_count: -1,
+                unknown2: [0; 4],
+                unknown3: [1.0, -1.0, -1.0],
+                fade_in_curve: 0,
+                fade_out_curve: 0,
+            }],
+        });
+        project.project.templates.push(fev::Template {
+            play_mode: 0,
+            spawn_min: 0,
+            spawn_max: 0,
+            max_spawned: 1,
+            volume: 1.0,
+            unknown1: [0; 3],
+            volume_randomization: 0.0,
+            pitch: 0.0,
+            unknown2: [0; 3],
+            pitch_randomization: 0.0,
+            position_randomization: 0.0,
+        });
+        project.project.definitions.push(fev::SoundDefinition {
+            name: "loop".into(),
+            template: 0,
+            entries: vec![fev::Entry {
+                weight: 1,
+                sound: fev::Sound::Wave {
+                    file: "loop.wav".into(),
+                    bank: "loop".into(),
+                    sample_index: 0,
+                    length_ms: 1000,
+                },
+            }],
+        });
+        let mut obj = super::tests::object("loop", None);
+        obj.sound.max_distance_mult = 1.0;
+        obj.event = Some(event);
+        ambience.objects.push(obj);
+    }
+    play(
+        &mut Default::default(),
+        &mut ambience,
+        &mut mixer,
+        &listener,
+        0.016,
+        GameMode::Explore,
+    );
+    assert!(!ambience.objects[1].playing());
+    assert!(ambience.objects[0].playing());
+    let mut gains = vec![];
+    mixer.each_spatial(&Default::default(), |s, _, gain, _| {
+        let (l, r, _) = spatial_gains(&listener, s);
+        gains.push((l + r) * gain);
+    });
+    assert_eq!(gains.len(), 1);
+    assert!(gains[0] > 0.0);
 }

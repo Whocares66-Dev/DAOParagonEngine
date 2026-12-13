@@ -753,3 +753,16 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+impl SoundBank {
+    pub(super) fn cache_test_project(&self, name: &str, project: Arc<Project>) {
+        self.index()
+            .unwrap()
+            .kept(BankCache::default)
+            .projects
+            .lock()
+            .unwrap()
+            .insert(name.into(), Some(project));
+    }
+}

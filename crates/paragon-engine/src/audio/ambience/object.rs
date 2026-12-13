@@ -131,7 +131,7 @@ impl Object {
         }
     }
 
-    /// The farthest the event is heard, metres.
+    /// Authored range in metres, also used by pannable regions regardless of rolloff.
     pub(super) fn range(&self, event: &EventRef) -> f32 {
         let mult = if self.sound.max_distance_mult > 0.0 {
             self.sound.max_distance_mult

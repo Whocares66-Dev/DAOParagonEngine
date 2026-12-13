@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 /// Whether an event has a `#duck:` order among its parameter names (`ParseEventParameters` 0x005B9750 finds the prefix
 /// anywhere in a name, `paragon_core::audio::mixer::order_rest`).
-fn has_duck_orders(event: &EventRef) -> bool {
+pub(super) fn has_duck_orders(event: &EventRef) -> bool {
     event
         .event()
         .parameters
@@ -95,7 +95,9 @@ impl Mixer {
     /// their ducks are ducking.rs's to hold and release.
     pub fn ducking_events(&mut self) -> &[(VoiceId, EventRef)] {
         let voices = &self.voices;
-        self.ducking.retain(|(v, _)| voices.contains_key(v));
+        let timelines = &self.timelines;
+        self.ducking
+            .retain(|(v, _)| voices.contains_key(v) || timelines.contains_key(v));
         &self.ducking
     }
 
@@ -131,29 +133,26 @@ impl Mixer {
     /// `SoundEventInstance::OnStart` (0x005B9170), the `#pause:` half: each of the event's categories is paused as it
     /// starts (0x005B9235: `SetCategoryPaused(category, true)`), and given back as its instance ends (`OnStop`
     /// 0x005B9250, from 0x005BD880's sweep), the categories its `#pause:` orders name ([`pause_orders`]). The event's
-    /// first voice stands for its instance.
+    /// first voice or silent timeline identifies the instance.
     pub(super) fn begin_pauses(&mut self, voices: &[VoiceId], categories: Vec<String>) {
-        let Some(&first) = voices.first().filter(|v| self.voices.contains_key(v)) else {
+        let Some(&first) = voices.first().filter(|_| !categories.is_empty()) else {
             return;
         };
         for c in &categories {
             self.set_category_paused(c, true);
         }
-        if let Some(entry) = self.voices.get_mut(&first) {
-            entry.pauses = categories;
-        }
+        self.instance_pauses.insert(first, categories);
     }
 
-    /// A voice's instance ends: `SoundEventInstance::OnStop` (0x005B9250) resumes each category its event paused
-    /// (0x005B930F: `SetCategoryPaused(category, false)`), the list is then cleared with the instance. The sweep
-    /// (0x005BD880) gives an instance that ended by itself `OnStop` only where its length is known and above 0; an
-    /// instance here has a wave, so a length. The game's `#pause:` orders are all on `audio_categories`' `OnGamePause`
-    /// and `OnGameloading`, which hold no wave (length 0) and are let go by their stop alone.
+    /// `SoundEventInstance::OnStop` (0x005B9250) resumes each category the instance paused.
+    /// Silent timelines end at their time limit or on an explicit stop.
     pub(super) fn end_voice(&mut self, id: VoiceId) {
-        if let Some(entry) = self.voices.remove(&id) {
-            for category in entry.pauses {
+        if let Some(categories) = self.instance_pauses.remove(&id) {
+            for category in categories {
                 self.set_category_paused(&category, false);
             }
+        }
+        if let Some(entry) = self.voices.remove(&id) {
             // The instance's deletion stops it (`~SoundEventInstance` 0x005BA350 calls `Stop`), which lowers the count
             // only if this voice is still counted active (not already stopped or limited).
             if let Some((category, true)) = entry.counted {
@@ -180,19 +179,22 @@ impl Mixer {
     /// Stops the voice as the game stops an event: by its own fade-out (`Event::stop(e, false)`).
     pub fn stop_event(&mut self, id: VoiceId) {
         self.count_stop(id);
-        let fade = self.voices.get(&id).map(|e| e.spec.fade_out);
-        if let Some(fade) = fade {
-            self.fade_out(id, fade);
-        } else {
-            self.timelines.remove(&id);
-        }
+        let fade = self.voices.get(&id).map_or(0.0, |e| e.spec.fade_out);
+        self.fade_out(id, fade);
     }
 
     /// `ScriptBackend::ForScript_StopSound` (0x005BA100): every instance the manager holds (+0xAC), whoever started it,
     /// whose name is the one asked ([`paragon_core::audio::music_ducks::stop_sound_matches`]) is stopped with its fade
     /// (`Stop(false)`, 0x005BA1D9: [`Mixer::stop_event`]).
     pub fn stop_sound(&mut self, name: &str) {
-        self.timelines.retain(|_, t| !t.stops_silent_path(name));
+        let silent: Vec<_> = self
+            .timelines
+            .iter()
+            .filter_map(|(&id, t)| t.stops_silent_path(name).then_some(id))
+            .collect();
+        for id in silent {
+            self.stop_event(id);
+        }
         for entry in self.voices.values_mut() {
             if entry.event.as_deref().is_some_and(|ev| stop_sound_matches(ev, name)) {
                 if let Some(category) = entry.mark_counted_stop() {

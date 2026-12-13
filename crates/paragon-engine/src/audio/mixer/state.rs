@@ -41,6 +41,8 @@ pub struct Mixer {
     /// The categories the backend holds paused (`EventCategory::setPaused`, asked by 0x005C1A70), lower case: a voice
     /// of one does not move on, whether it began before the pause or after.
     pub(super) paused_categories: HashSet<String>,
+    /// Only instances with pause orders need an entry. A silent timeline also has an instance ID.
+    pub(super) instance_pauses: BTreeMap<VoiceId, Vec<String>>,
     /// The manager's game mode (+0x5C), as `SoundManager::Update` 0x005BD880 is given it each frame.
     pub mode: GameMode,
     /// The events started as instances ([`Mixer::on_start`]) that have `#duck:` orders, each by its first voice, which
@@ -98,6 +100,7 @@ impl Mixer {
             settings: SoundSettings::default(),
             buses: Arc::default(),
             paused_categories: Default::default(),
+            instance_pauses: BTreeMap::new(),
             mode: GameMode::default(),
             ducking: Vec::new(),
             music: Vec::new(),
@@ -288,7 +291,6 @@ impl Mixer {
                     .then(|| spec.category.to_ascii_lowercase()),
                 spec,
                 occlusion: OcclusionState::default(),
-                pauses: Vec::new(),
                 state,
                 modulation: Default::default(),
                 stop_after: None,
@@ -313,8 +315,8 @@ impl Mixer {
     pub fn fade_out(&mut self, id: VoiceId, secs: f32) {
         if let Some(e) = self.voices.get_mut(&id) {
             e.fade_out(secs);
-        } else {
-            self.timelines.remove(&id);
+        } else if self.timelines.remove(&id).is_some() {
+            self.end_voice(id);
         }
     }
 

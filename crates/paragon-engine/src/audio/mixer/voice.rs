@@ -104,9 +104,6 @@ pub(super) struct Entry {
     /// The normalized lookup key for pauses when a caller supplied a mixed-case category.
     pub(super) pause_key: Option<String>,
     pub(super) occlusion: OcclusionState,
-    /// The categories the event pauses while it sounds (its `#pause:` orders, the instance's +0x88), given back as it
-    /// ends.
-    pub(super) pauses: Vec<String>,
     pub(super) state: State,
     /// A fade asked for while it loaded.
     pub(super) stop_after: Option<f32>,

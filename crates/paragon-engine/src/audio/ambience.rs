@@ -3,11 +3,9 @@
 //! lib-agent-2's reading).
 //!
 //! A sound object is an FMOD event placed in the world. The engine starts the event of every active
-//! object as the area is entered and leaves the distance to FMOD (its rolloff, its virtual
-//! voices); with 64 real channels a machine cannot do that and neither need Paragon: an object is
-//! played while the listener is within the event's farthest distance (times the object's
-//! `MaxDistanceMult`) and stopped beyond it, which sounds the same and keeps the voices to the
-//! few near. The object's own fields change the event as the engine changes it when
+//! object as the area is entered and leaves the distance to FMOD. Only custom rolloff ends
+//! at the authored maximum times `MaxDistanceMult`. Logarithmic voices remain audible beyond
+//! that distance. The object's own fields change the event as the engine changes it when
 //! `MaxDistanceMult` is above 0: volume times 10^(Volume/20) (Volume 0 or less), pitch added,
 //! fade-in and fade-out replaced, both distances times the multiplier. A sounds region's sounds
 //! are heard from the listener's own place while it is inside the region and from the nearest
