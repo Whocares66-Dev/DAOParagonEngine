@@ -30,6 +30,13 @@ fn specialize_effect(descriptor: &mut bevy::render::render_resource::RenderPipel
             target.format = AUTHORED_FORMAT;
         }
     }
+    if !universal_soft_particles_enabled_for_draw(draw, soft_particles_env_enabled())
+        && let Some(fragment) = descriptor.fragment.as_mut()
+    {
+        fragment
+            .shader_defs
+            .push(ShaderDefVal::Bool("DISABLE_UNIVERSAL_SOFT_PARTICLES".into(), true));
+    }
 }
 
 /// Parses `PARAGON_SOFT_PARTICLES` (default enabled; `0`/`off`/`false`/`vanilla` disables).
@@ -182,13 +189,6 @@ impl Material for DaoVfx {
         ])?;
         descriptor.vertex.buffers = vec![vertex_layout];
         specialize_effect(descriptor, &key.bind_group_data);
-        if !universal_soft_particles_enabled_for_draw(&key.bind_group_data, soft_particles_env_enabled())
-            && let Some(fragment) = descriptor.fragment.as_mut()
-        {
-            fragment
-                .shader_defs
-                .push(ShaderDefVal::Bool("DISABLE_UNIVERSAL_SOFT_PARTICLES".into(), true));
-        }
         Ok(())
     }
 }
@@ -423,6 +423,44 @@ mod tests {
             assert_eq!(descriptor.multisample.count, 4);
         }
         assert_eq!(portrait.blend.unwrap().alpha.operation, BlendOperation::Max);
+    }
+
+    #[test]
+    fn specialize_effect_enables_soft_depth_fade_for_chunky_vfx_and_disables_for_reticles() {
+        use bevy::render::render_resource::{FragmentState, RenderPipelineDescriptor, TextureFormat};
+
+        let make = |draw: &Draw| {
+            let mut descriptor = RenderPipelineDescriptor {
+                fragment: Some(FragmentState {
+                    targets: vec![Some(TextureFormat::Rgba16Float.into())],
+                    ..default()
+                }),
+                ..default()
+            };
+            specialize_effect(&mut descriptor, draw);
+            descriptor
+                .fragment
+                .unwrap()
+                .shader_defs
+                .contains(&ShaderDefVal::Bool("DISABLE_UNIVERSAL_SOFT_PARTICLES".into(), true))
+        };
+
+        let chunky_addv = Draw {
+            depth_test: true,
+            depth_write: false,
+            blend: Some(BlendState::ALPHA_BLENDING),
+            ..Draw::opaque()
+        };
+        let reticle = Draw {
+            depth_test: false,
+            depth_write: true,
+            blend: Some(BlendState::ALPHA_BLENDING),
+            ..Draw::opaque()
+        };
+
+        assert!(!make(&chunky_addv));
+        assert!(make(&reticle));
+        assert!(make(&Draw::opaque()));
     }
 }
 

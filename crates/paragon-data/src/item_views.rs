@@ -65,7 +65,7 @@ impl ItemCache {
         if self.templates.contains_key(resref) {
             return;
         }
-        let bytes = install.read(&format!("{resref}.uti")).ok();
+        let bytes = install.read_with_campaign_fallback(&format!("{resref}.uti")).ok();
         let file = bytes.as_deref().and_then(|b| Template::parse(b).ok());
         let item = file.as_ref().map(Template::item);
         let texts = TemplateTexts {

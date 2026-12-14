@@ -47,7 +47,7 @@ fn template_fields(
 ) -> Option<TemplateFields> {
     let resref = resref.to_ascii_lowercase();
     let resref = resref.strip_suffix(".uti").unwrap_or(&resref);
-    let bytes = install.read(&format!("{resref}.uti")).ok()?;
+    let bytes = install.read_with_campaign_fallback(&format!("{resref}.uti")).ok()?;
     let g = Template::parse(&bytes).ok()?.item();
     // A LocString the template has is written even where its text comes out empty (`LocString::GetText`
     // 0x004D1EB0 after 0x0075351B, 0x007535BE): only an absent field is `None`.

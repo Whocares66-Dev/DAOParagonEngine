@@ -152,18 +152,40 @@ pub(crate) fn read_exact_at(file: &File, mut offset: u64, mut buf: &mut [u8]) ->
 impl InstallIndex {
     /// Reads the bytes of the first usable copy of `name` (level-specific copies count).
     pub(crate) fn read(&self, name: &str) -> Result<Vec<u8>, ReadFailure> {
-        self.read_inner(name, false)
+        self.read_inner(name, false, false)
+    }
+
+    /// Reads `name` from the active campaign first, falling back to enabled inactive-campaign copies
+    /// (`Unused::Campaign`, e.g. imported base-campaign or DLC `.uti` item templates in standalone DLCs).
+    pub(crate) fn read_with_campaign_fallback(&self, name: &str) -> Result<Vec<u8>, ReadFailure> {
+        match self.read_inner(name, false, false) {
+            Err(ReadFailure::NotFound(_)) => self.read_inner(name, false, true),
+            other => other,
+        }
     }
 
     /// Reads the bytes of the first usable copy of `name`, skipping DAOLib plugin overrides.
     pub(crate) fn read_shipped(&self, name: &str) -> Result<Vec<u8>, ReadFailure> {
-        self.read_inner(name, true)
+        self.read_inner(name, true, false)
     }
 
     /// The bytes of a text's first copy where that copy is the game's or another language's (core's talk-table
     /// `Readable`: a table falls back to en-us's), and readable.
     pub(crate) fn read_text_copy(&self, name: &str) -> Result<Vec<u8>, ReadFailure> {
         let Some(copy) = self.text_copy(name) else {
+            return Err(ReadFailure::NotFound(format!("no readable copy of {name}")));
+        };
+        match self.read_copy(copy) {
+            Ok(Some(bytes)) => Ok(bytes),
+            Ok(None) => Err(ReadFailure::NotFound(format!("no readable copy of {name}"))),
+            Err(msg) => Err(ReadFailure::ReadError(msg)),
+        }
+    }
+
+    /// Like [`Self::read_text_copy`], also accepting readable copies from enabled inactive campaigns
+    /// (`Unused::Campaign`) for fallback talk-table lookups on imported items.
+    pub(crate) fn read_any_campaign_text_copy(&self, name: &str) -> Result<Vec<u8>, ReadFailure> {
+        let Some(copy) = self.any_campaign_text_copy(name) else {
             return Err(ReadFailure::NotFound(format!("no readable copy of {name}")));
         };
         match self.read_copy(copy) {
@@ -185,12 +207,17 @@ impl InstallIndex {
                 .is_some_and(|name| !name.is_empty())
     }
 
-    fn read_inner(&self, name: &str, shipped: bool) -> Result<Vec<u8>, ReadFailure> {
+    fn read_inner(&self, name: &str, shipped: bool, campaign_fallback: bool) -> Result<Vec<u8>, ReadFailure> {
         let Some(copies) = self.find(name) else {
             return Err(ReadFailure::NotFound(format!("no resource {name}")));
         };
         for copy in copies {
-            if !matches!(copy.unused, Unused::No | Unused::Level) {
+            let allowed = if campaign_fallback {
+                matches!(copy.unused, Unused::Campaign)
+            } else {
+                matches!(copy.unused, Unused::No | Unused::Level)
+            };
+            if !allowed {
                 continue;
             }
             if shipped && self.sources[copy.source as usize].kind == SourceKind::Plugin {

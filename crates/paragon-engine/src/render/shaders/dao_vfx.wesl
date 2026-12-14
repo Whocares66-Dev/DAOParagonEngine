@@ -20,7 +20,7 @@
 //
 // Not yet: the alternate decal (vfx0_alt.psh: lerp to a second texture by TEXCOORD0.w).
 
-import paragon_engine::render::shaders::dao_common::{apply_scene_fog, SceneFog, srgb_to_linear_extended, linear_to_srgb_extended, vfx_output};
+import paragon_engine::render::shaders::dao_common::{apply_scene_fog, SceneFog, srgb_to_linear_extended, linear_to_srgb_extended, vfx_output, UNIVERSAL_SOFT_PARTICLE_BIAS, universal_soft_particle_fade, ground_decal_guard};
 import bevy_pbr::prepass::utils as prepass_utils;
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip};
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -85,10 +85,8 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     return out;
 }
 
-// Fade distance (metres) for universal soft particles on non-_DBA translucent and additive sprites
-// (fire, smoke, mist, spell glow), and a wider ramp for large 3D volume smoke/mist clouds
-// (`VolTexBlend` / `VolTexAddv`, e.g. 30 m storm mist billboards in `fxe_rain_heavy_p`).
-const UNIVERSAL_SOFT_PARTICLE_BIAS: f32 = 0.35;
+// Wider fade ramp (metres) for large 3D volume smoke/mist clouds (`VolTexBlend` / `VolTexAddv`,
+// e.g. 30 m storm mist billboards in `fxe_rain_heavy_p`).
 const VOLUME_SOFT_PARTICLE_BIAS: f32 = 2.0;
 
 // vfx0_dba.psh / sm2_vfx0_dba.psh: saturate((scene_depth - particle_depth) / mml_fDepthAlphaBias).
@@ -99,41 +97,6 @@ fn soft_particle_depth_fade(depth_delta: f32, bias: f32) -> f32 {
         return select(0.0, 1.0, depth_delta > 0.0);
     }
     return saturate(depth_delta / bias);
-}
-
-// Smooth Hermite ramp over [0, bias] for universal soft-particle fading so billboard intersections
-// with floors and walls dissolve without a linear knee.
-fn universal_soft_particle_fade(depth_delta: f32, bias: f32) -> f32 {
-    let t = saturate(depth_delta / max(bias, 1e-4));
-    return t * t * (3.0 - 2.0 * t);
-}
-
-// Protects world-locked horizontal ground decals/splats sitting flat on floors from being faded
-// away by the universal soft-particle ramp while keeping camera-facing billboards soft.
-// Normalizes `dwdx` and `dwdy` before taking their cross product so the guard is invariant to
-// camera distance and viewport resolution (unnormalized `|cross(dwdx, dwdy)|^2` scales as
-// `(distance / viewport_px)^4` and previously clipped below `1e-10` on foreground floors).
-fn ground_decal_guard(dwdx: vec3<f32>, dwdy: vec3<f32>, world_pos: vec3<f32>) -> f32 {
-    let dx_len_sq = dot(dwdx, dwdx);
-    let dy_len_sq = dot(dwdy, dwdy);
-    if (dx_len_sq <= 1e-20 || dy_len_sq <= 1e-20) {
-        return 0.0;
-    }
-    let quad_cross = cross(dwdx * inverseSqrt(dx_len_sq), dwdy * inverseSqrt(dy_len_sq));
-    let len_sq = dot(quad_cross, quad_cross);
-    if (len_sq <= 1e-6) {
-        return 0.0;
-    }
-    let quad_n = quad_cross * inverseSqrt(len_sq);
-    let to_eye = view.world_position - world_pos;
-    let eye_len_sq = dot(to_eye, to_eye);
-    if (eye_len_sq <= 1e-10) {
-        return 0.0;
-    }
-    let view_dir = to_eye * inverseSqrt(eye_len_sq);
-    let horizontal = smoothstep(0.92, 0.96, abs(quad_n.y));
-    let non_billboard = 1.0 - smoothstep(0.86, 0.94, abs(dot(quad_n, view_dir)));
-    return horizontal * non_billboard;
 }
 
 @if(DEPTH_PREPASS)
@@ -171,7 +134,7 @@ fn dba_depth_factor(
     }
     let bias = select(UNIVERSAL_SOFT_PARTICLE_BIAS, VOLUME_SOFT_PARTICLE_BIAS, is_volume);
     let fade = universal_soft_particle_fade(depth_delta, bias);
-    let decal_guard = ground_decal_guard(dwdx, dwdy, world_pos);
+    let decal_guard = ground_decal_guard(dwdx, dwdy, world_pos, view.world_position);
     return mix(fade, 1.0, decal_guard);
 }
 

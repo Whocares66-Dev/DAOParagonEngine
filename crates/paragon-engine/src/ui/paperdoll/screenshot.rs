@@ -77,7 +77,7 @@ pub(crate) struct ScreenshotFigures<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     cloned_from: Query<'w, 's, &'static crate::ui::portrait::ClonedFrom>,
     transforms: Query<'w, 's, &'static GlobalTransform>,
-    meshes: Query<'w, 's, (), With<Mesh3d>>,
+    meshes: Query<'w, 's, (), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
     materials: Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
     standards: Query<'w, 's, (), With<MeshMaterial3d<StandardMaterial>>>,
     skins: Query<'w, 's, &'static SkinnedMesh>,

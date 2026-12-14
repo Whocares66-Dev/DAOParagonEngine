@@ -9,7 +9,7 @@ use paragon_core::rendering::model_node::{CLONE_UNAVAILABLE_LEVELS, lod_of_band_
 pub(super) struct Parts<'a, 'w, 's> {
     pub(super) children: &'a Query<'w, 's, &'static Children>,
     pub(super) skins: &'a Query<'w, 's, &'static SkinnedMesh>,
-    pub(super) meshes: &'a Query<'w, 's, (), With<Mesh3d>>,
+    pub(super) meshes: &'a Query<'w, 's, (), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
     pub(super) materials: &'a Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
     pub(super) models: &'a crate::creature::figure::Figured<'w, 's, &'static crate::creature::model_lod::ModelLods>,
 }

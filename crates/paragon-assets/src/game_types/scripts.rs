@@ -12,6 +12,9 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct Strings {
     tables: talk_tables::TalkTables,
+    /// Inactive-campaign and cross-campaign DLC talk tables, consulted only when `tables` has no match
+    /// (e.g. imported base-game/promo/Warden's Keep item names in standalone DLC campaigns).
+    fallback: talk_tables::TalkTables,
 }
 
 impl std::fmt::Debug for Strings {
@@ -55,7 +58,22 @@ impl Strings {
                 },
             );
         }
-        (Self { tables }, errors)
+        let mut fallback = talk_tables::TalkTables::new();
+        for stem in index.fallback_talk_table_stems() {
+            fallback.load_tables(
+                &stem,
+                language,
+                |name| index.has_any_campaign_text_copy(name),
+                |name| {
+                    index
+                        .read_any_campaign_text_copy(name)
+                        .ok()
+                        .and_then(|bytes| tlk::Table::parse(bytes).ok())
+                        .map(Arc::new)
+                },
+            );
+        }
+        (Self { tables, fallback }, errors)
     }
 
     /// Reads the tables in load order (`CTlkTable::LoadTables` 0x004E5A80, before any [`Self::set_gender`] call).
@@ -69,7 +87,10 @@ impl Strings {
 
     /// Wraps an already-loaded [`talk_tables::TalkTables`].
     pub fn from_tables(tables: talk_tables::TalkTables) -> Self {
-        Self { tables }
+        Self {
+            tables,
+            fallback: talk_tables::TalkTables::new(),
+        }
     }
 
     /// Reads the tables and applies one [`Self::set_gender`] call for a hero of this gender.
@@ -83,6 +104,7 @@ impl Strings {
     /// front in reverse order on every call (including repeated calls for the same gender).
     pub fn set_gender(&mut self, female: bool) {
         self.tables.set_gender(female);
+        self.fallback.set_gender(female);
     }
 
     /// The tables read, in the order searched: a file name in lower case ("core_en-us.tlk") and whether it is a `_f`
@@ -97,25 +119,28 @@ impl Strings {
 
     /// An id's text and its table's place in [`Strings::tables`], from the first table of this kind that holds it.
     pub fn lookup_in(&self, id: u32, kind: TableKind) -> Option<(String, usize)> {
-        for (at, entry) in self.tables.entries().iter().enumerate() {
-            let ok = match kind {
-                TableKind::Any => true,
-                TableKind::Plain => !entry.female,
-                TableKind::Female => entry.female,
-            };
-            if !ok {
-                continue;
+        let find_in = |tables: &talk_tables::TalkTables, offset: usize| {
+            for (at, entry) in tables.entries().iter().enumerate() {
+                let ok = match kind {
+                    TableKind::Any => true,
+                    TableKind::Plain => !entry.female,
+                    TableKind::Female => entry.female,
+                };
+                if !ok {
+                    continue;
+                }
+                if let Some(found) = entry.table.find_string(id) {
+                    return Some((found, offset + at));
+                }
             }
-            if let Some(found) = entry.table.find_string(id) {
-                return Some((found, at));
-            }
-        }
-        None
+            None
+        };
+        find_in(&self.tables, 0).or_else(|| find_in(&self.fallback, self.tables.entries().len()))
     }
 
     /// An id's text from the first table that holds it, as the game shows it (`CTlkTable::GetString` 0x004E4990).
     pub fn lookup(&self, id: u32) -> Option<String> {
-        self.tables.get_string(id)
+        self.tables.get_string(id).or_else(|| self.fallback.get_string(id))
     }
 }
 

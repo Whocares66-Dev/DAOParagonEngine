@@ -47,7 +47,12 @@ impl Source for TemplateFields<'_> {
 /// reader reads it ([`TemplateFields`]): what a class's template read walks (`CCObject::ReadFields` 0x0069AAD0 and the
 /// classes' own over it). False, nothing read, where the install has no such file or it is no GFF3 file.
 pub fn with_template_fields(install: &paragon_assets::Index, resref: &str, read: &mut dyn FnMut(&dyn Source)) -> bool {
-    let Ok(bytes) = install.read(resref) else {
+    let bytes = if resref.len() >= 4 && resref[resref.len() - 4..].eq_ignore_ascii_case(".uti") {
+        install.read_with_campaign_fallback(resref)
+    } else {
+        install.read(resref)
+    };
+    let Ok(bytes) = bytes else {
         return false;
     };
     let Ok(file) = gff3::File::parse(&bytes) else {

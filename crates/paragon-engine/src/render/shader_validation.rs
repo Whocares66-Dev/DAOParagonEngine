@@ -513,14 +513,27 @@ fn vfx_meshes_and_soft_particles_validate_in_both_colour_spaces() {
         lang_version: (2, 1),
         ..Default::default()
     };
-    for authored in [false, true] {
-        let defs = [
+    for (authored, depth_prepass, multisampled, disabled) in [
+        (false, false, false, false),
+        (true, false, false, false),
+        (true, true, false, false),
+        (true, true, true, false),
+        (true, true, false, true),
+    ] {
+        let mut defs = vec![
             ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
             ShaderDefVal::Bool(VFX_AUTHORED.into(), authored),
+            ShaderDefVal::Bool("DEPTH_PREPASS".into(), depth_prepass),
+            ShaderDefVal::Bool("MULTISAMPLED".into(), multisampled),
         ];
+        if disabled {
+            defs.push(ShaderDefVal::Bool("DISABLE_UNIVERSAL_SOFT_PARTICLES".into(), true));
+        }
         let wgsl = cache.get(0, mesh_id, &defs).unwrap();
         validate_and_lower_with_msl(
-            &format!("dao_vfx_mesh.wesl (authored={authored})"),
+            &format!(
+                "dao_vfx_mesh.wesl (authored={authored}, depth_prepass={depth_prepass}, msaa={multisampled}, disabled={disabled})"
+            ),
             &wgsl,
             msl_options(),
         );

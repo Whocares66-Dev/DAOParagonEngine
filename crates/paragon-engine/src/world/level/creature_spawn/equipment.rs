@@ -37,7 +37,9 @@ impl Wielded {
 /// The base item of the item in a slot of a creature's equipment (its `.uti`'s BaseItem).
 fn base_item_of(install: &Index, equipment: &[paragon_assets::LookItem], slot: i32) -> Option<i32> {
     let item = equipment.iter().find(|i| i.slot == slot)?;
-    let bytes = install.read(&format!("{}.uti", item.template)).ok()?;
+    let bytes = install
+        .read_with_campaign_fallback(&format!("{}.uti", item.template))
+        .ok()?;
     paragon_formats::template::Template::parse(&bytes)
         .ok()?
         .item()

@@ -85,11 +85,11 @@ pub(crate) fn drawn(frames: u32, quiet: u32) -> bool {
     frames >= FRAMES || (frames >= SETTLE && quiet >= QUIET)
 }
 
-/// Counts the figure's meshes and reports whether all have their materials.
+/// Counts the figure's meshes (excluding attached VFX effect meshes) and reports whether all have their materials.
 pub(crate) fn figure_meshes(
     root: Entity,
     children: &Query<&Children>,
-    meshes: &Query<(), With<Mesh3d>>,
+    meshes: &Query<(), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
     materials: &Query<&MeshMaterial3d<DaoCharacter>>,
     standards: &Query<(), With<MeshMaterial3d<StandardMaterial>>>,
 ) -> (usize, bool) {

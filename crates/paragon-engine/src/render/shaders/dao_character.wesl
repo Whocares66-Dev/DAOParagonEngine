@@ -69,7 +69,7 @@
 // light in [9]/[11] (g_bShaderControlBooleans[0]),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, dao_specular_light_linear, dao_env_fresnel_boost, apply_scene_fog, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_to_linear_signed, authored_relief, dao_relief_factor, dao_calmed_exponent, dao_skin_subsurface, dao_gore_wet_sheen};
+import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, dao_specular_light_linear, dao_env_fresnel_boost, apply_scene_fog, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, iec_linear_to_srgb, iec_to_working_linear, linear_to_srgb_extended, srgb_to_linear_extended, linear_to_authored_signed, authored_to_linear_signed, authored_relief, dao_relief_factor, dao_calmed_exponent, dao_skin_subsurface, dao_gore_wet_sheen};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
@@ -671,7 +671,10 @@ fn remote(colour: vec3<f32>, n: vec3<f32>, v: vec3<f32>, uv: vec2<f32>) -> vec3<
     let x = saturate(abs(dot(n, v) / falloff) - invert);
     let decal = sample_remote_decal(uv);
     let w = abs((1.0 - invert) - x) * decal.a * rmp1.x * rmp0.w;
-    return mix(colour, iec_to_working_linear(decal.rgb) * srgb_to_linear_extended(rmp0.rgb), w);
+    // Match DX9 ch1armtnt.psh (`lrp r2, r0.x, r3, r1`) by interpolating in authored sRGB space;
+    // lerping in linear space over-brightens dark folds/robes under wide-falloff overlays like Fade Shroud.
+    let target_authored = iec_linear_to_srgb(decal.rgb) * rmp0.rgb;
+    return srgb_to_linear_extended(mix(linear_to_srgb_extended(colour), target_authored, w));
 }
 
 // The probe's irradiance (Eye0.vsh's COLOR, as Char1.vsh's but with no rim raise) on the vertex's normal, in the

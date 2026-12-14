@@ -74,7 +74,7 @@ pub(super) struct Figures<'w, 's> {
     named: Query<'w, 's, (&'static Name, &'static GlobalTransform)>,
     bone_nodes: Query<'w, 's, (&'static Name, Has<bevy::animation::AnimationTargetId>)>,
     transforms: Query<'w, 's, &'static GlobalTransform>,
-    meshes: Query<'w, 's, (), With<Mesh3d>>,
+    meshes: Query<'w, 's, (), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
     materials: Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
     standards: Query<'w, 's, (), With<MeshMaterial3d<StandardMaterial>>>,
     skins: Query<'w, 's, &'static SkinnedMesh>,
@@ -218,6 +218,11 @@ pub(super) fn paperdoll(
         }
         return;
     };
+    if view.clone.as_ref().is_some_and(|c| c.member != member)
+        && let Some(c) = view.clone.take()
+    {
+        commands.entity(c.entity).despawn();
+    }
     let (mesh_count, settled) = figure_meshes(root, &children, &meshes, &materials, &standards);
     let mesh_entities: Vec<Entity> = children
         .iter_descendants(root)

@@ -164,6 +164,30 @@ mod tests {
     }
 
     #[test]
+    fn remote_material_lerps_in_authored_space_to_match_dx9_and_preserve_hdr() {
+        let shader = include_str!("shaders/dao_character.wesl");
+        let body = crate::render::shader_fn_body(shader, "remote");
+        assert!(body.contains("let target_authored = iec_linear_to_srgb(decal.rgb) * rmp0.rgb;"));
+        assert!(body.contains("srgb_to_linear_extended(mix(linear_to_srgb_extended(colour), target_authored, w))"));
+
+        // Fade Shroud (fxc_fade_ghost_c: tint=(0.95, 1.00, 0.60), falloff=1.2, alpha=1.0)
+        // at w=0.25 over a dark robe fold (0.10 sRGB) vs lit robe (0.35 sRGB): authored lerp
+        // matches DX9 `lrp` and preserves fold contrast instead of flattening to bright yellow.
+        let fade_tint = Vec3::new(0.95, 1.00, 0.60);
+        let remote_hdr = |colour_lin: Vec3, target_authored: Vec3, w: f32| {
+            srgb_to_linear_rgb(encode_working(colour_lin).lerp(target_authored, w))
+        };
+        for surface_srgb in [Vec3::splat(0.10), Vec3::new(0.18, 0.25, 0.35)] {
+            for w in [0.0, 0.167, 0.25, 0.5, 1.0] {
+                let actual = remote_hdr(srgb_to_linear_rgb(surface_srgb), fade_tint, w);
+                let vanilla = surface_srgb.lerp(fade_tint, w);
+                assert!(encode_working(actual).abs_diff_eq(vanilla, 5e-7), "{w}: {actual}");
+            }
+        }
+        assert!(remote_hdr(Vec3::splat(4.0), fade_tint, 0.25).min_element() > 1.0);
+    }
+
+    #[test]
     fn hdr_hair_decodes_both_authored_specular_intensities() {
         let shader = include_str!("shaders/dao_character.wesl");
         let hair = crate::render::shader_fn_body(shader, "hair");

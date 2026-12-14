@@ -113,6 +113,40 @@ impl InstallIndex {
         stems
     }
 
+    /// Fallback talk-table stems from enabled inactive campaigns and their extending add-ins/offers
+    /// (e.g. `singleplayer`, Warden's Keep, Promo DLCs, Awakening when playing Golems of Amgarrak or Witch Hunt),
+    /// consulted only when a string ID is absent from the active campaign's tables.
+    pub(crate) fn fallback_talk_table_stems(&self) -> Vec<String> {
+        let campaign = &self.options.campaign;
+        if campaign.is_empty() {
+            return Vec::new();
+        }
+        let active: std::collections::HashSet<String> = self.talk_table_stems().into_iter().collect();
+        let mut seen = active;
+        let mut stems = Vec::new();
+        let mut push_unique = |name: &str| {
+            let stem = name.to_ascii_lowercase();
+            if seen.insert(stem.clone()) {
+                stems.push(stem);
+            }
+        };
+        let addins = addin_order(&self.addins, true);
+        let offers = addin_order(&self.offers, false);
+        for item in addins
+            .iter()
+            .map(|&i| &self.addins[i])
+            .chain(offers.iter().map(|&i| &self.offers[i]))
+        {
+            if !item.uid.eq_ignore_ascii_case(campaign) && !item.extends.eq_ignore_ascii_case(campaign) {
+                push_unique(&campaign_file_name(&item.uid));
+            }
+        }
+        if !campaign.eq_ignore_ascii_case("single player") {
+            push_unique(&campaign_file_name("single player"));
+        }
+        stems
+    }
+
     pub(crate) fn language(&self) -> &str {
         &self.options.language
     }
@@ -121,9 +155,19 @@ impl InstallIndex {
         self.text_copy(name).is_some()
     }
 
+    pub(crate) fn has_any_campaign_text_copy(&self, name: &str) -> bool {
+        self.any_campaign_text_copy(name).is_some()
+    }
+
     pub(super) fn text_copy(&self, name: &str) -> Option<&CopyRecord> {
         self.find(name)?
             .iter()
             .find(|copy| matches!(copy.unused, Unused::No | Unused::Language) && self.readable(copy))
+    }
+
+    pub(super) fn any_campaign_text_copy(&self, name: &str) -> Option<&CopyRecord> {
+        self.find(name)?
+            .iter()
+            .find(|copy| matches!(copy.unused, Unused::No | Unused::Language | Unused::Campaign) && self.readable(copy))
     }
 }

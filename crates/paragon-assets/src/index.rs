@@ -454,14 +454,40 @@ impl Index {
         self.read_resource(name).map_err(|e| Error(e.to_string()))
     }
 
+    /// Reads `name` from active campaign/mod overlays first, falling back to enabled inactive-campaign
+    /// copies (`Unused::Campaign`, e.g. imported Origins/DLC `.uti` item templates in standalone DLCs).
+    pub fn read_with_campaign_fallback(&self, name: &str) -> Result<Vec<u8>> {
+        self.read_resource_with_campaign_fallback(name)
+            .map_err(|e| Error(e.to_string()))
+    }
+
     /// Returns no bytes for an absent resource and a named error for a failed read.
     pub(crate) fn read_optional(&self, name: &str) -> Result<Option<Vec<u8>>> {
-        match self.read_resource(name) {
+        Self::optional_result(name, self.read_resource(name))
+    }
+
+    /// Like [`Self::read_optional`], falling back to enabled inactive-campaign copies on `NotFound`.
+    pub(crate) fn read_optional_with_campaign_fallback(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        Self::optional_result(name, self.read_resource_with_campaign_fallback(name))
+    }
+
+    fn optional_result(
+        name: &str,
+        result: std::result::Result<Vec<u8>, install::ReadFailure>,
+    ) -> Result<Option<Vec<u8>>> {
+        match result {
             Ok(bytes) => Ok(Some(bytes)),
             Err(install::ReadFailure::NotFound(_)) => Ok(None),
             Err(install::ReadFailure::ReadError(detail)) => Err(Error(
                 install::ReadFailure::ReadError(format!("{name}: {detail}")).to_string(),
             )),
+        }
+    }
+
+    fn read_resource_with_campaign_fallback(&self, name: &str) -> std::result::Result<Vec<u8>, install::ReadFailure> {
+        match self.read_resource(name) {
+            Err(install::ReadFailure::NotFound(_)) => self.0.read_with_campaign_fallback(name),
+            other => other,
         }
     }
 
@@ -552,6 +578,10 @@ impl Index {
         self.0.talk_table_stems()
     }
 
+    pub(crate) fn fallback_talk_table_stems(&self) -> Vec<String> {
+        self.0.fallback_talk_table_stems()
+    }
+
     pub(crate) fn language(&self) -> &str {
         self.0.language()
     }
@@ -564,6 +594,10 @@ impl Index {
         !overlays.is_empty() && overlays.has(&name.to_ascii_lowercase())
     }
 
+    pub(crate) fn has_any_campaign_text_copy(&self, name: &str) -> bool {
+        self.0.has_any_campaign_text_copy(name)
+    }
+
     pub(crate) fn read_text_copy(&self, name: &str) -> Result<Vec<u8>> {
         if !self.0.has_user_text_override(name) {
             let overlays = self.2.read().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -574,6 +608,12 @@ impl Index {
             }
         }
         self.0.read_text_copy(name).map_err(|e| Error(e.to_string()))
+    }
+
+    pub(crate) fn read_any_campaign_text_copy(&self, name: &str) -> Result<Vec<u8>> {
+        self.0
+            .read_any_campaign_text_copy(name)
+            .map_err(|e| Error(e.to_string()))
     }
 }
 
@@ -753,6 +793,35 @@ mod overlay_tests {
         index.reload_override_folders();
         assert!(index.overlay_generation() > gen2);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn campaign_fallback_reads_inactive_campaign_items_and_strings_below_active_campaign() {
+        let dir = std::env::temp_dir().join(format!("paragon_campaign_fallback_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let game = dir.join("game");
+        std::fs::create_dir_all(game.join("packages/core/data/talktables")).unwrap();
+        std::fs::create_dir_all(game.join("modules/single player/data/talktables")).unwrap();
+        std::fs::create_dir_all(game.join("modules/dlc_mod/data/talktables")).unwrap();
+
+        std::fs::write(game.join("modules/single player/data/sp_only_item.uti"), b"sp_item").unwrap();
+        std::fs::write(game.join("modules/single player/data/shared_item.uti"), b"from_sp").unwrap();
+        std::fs::write(game.join("modules/dlc_mod/data/shared_item.uti"), b"from_dlc").unwrap();
+
+        let index = Index::build_for_campaign(&game, None, None, "dlc_mod").unwrap();
+
+        // Normal read excludes inactive campaign; campaign fallback finds it while active campaign still wins.
+        assert!(index.read("sp_only_item.uti").is_err());
+        assert_eq!(
+            index.read_with_campaign_fallback("sp_only_item.uti").unwrap(),
+            b"sp_item"
+        );
+        assert_eq!(
+            index.read_with_campaign_fallback("shared_item.uti").unwrap(),
+            b"from_dlc"
+        );
+        assert!(index.fallback_talk_table_stems().iter().any(|s| s == "singleplayer"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

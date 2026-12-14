@@ -13,6 +13,11 @@ use bevy::prelude::*;
 use paragon_core::rendering::lights::effect::LightSim;
 use std::sync::Arc;
 
+/// Marks a visual-effect mesh node (`mshh`, drawn with [`crate::render::material::effects::DaoVfxMesh`])
+/// attached beneath a figure so figure-mesh readiness checks and paperdoll/portrait cloning skip it.
+#[derive(Component)]
+pub(crate) struct EffectVisualMesh;
+
 fn spawn_hidden_mesh(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -125,6 +130,7 @@ pub(crate) fn spawn_effect(
             let entity = commands
                 .spawn((
                     Name::new(format!("mesh {}", asset.effect.items[m.item].name)),
+                    EffectVisualMesh,
                     Mesh3d(m.mesh.clone()),
                     MeshMaterial3d(m.material.clone()),
                     Transform::IDENTITY,

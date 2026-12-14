@@ -235,7 +235,7 @@ fn dressed_copy(with_face: bool) {
                   children: Query<&'static Children>,
                   cloned_from: Query<&'static ClonedFrom>,
                   skins: Query<&'static SkinnedMesh>,
-                  meshes: Query<(), With<Mesh3d>>,
+                  meshes: Query<(), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
                   materials: Query<&'static MeshMaterial3d<DaoCharacter>>,
                   models: crate::creature::figure::Figured<&'static crate::creature::model_lod::ModelLods>| {
                 let cloned = cloned_from.get(copy).expect("ClonedFrom present");
@@ -268,4 +268,53 @@ fn dressed_copy(with_face: bool) {
         assert_ne!(face.material, world.get::<FaceHead>(mesh).unwrap().material);
     }
     assert!(world.get::<ClonedFrom>(copy).is_none());
+}
+
+#[test]
+fn attached_effect_visual_mesh_does_not_block_figure_settlement_or_leak_into_paperdoll_clone() {
+    use crate::render::material::character::{DaoCharacter, base_character};
+    use crate::render::vfx::start::EffectVisualMesh;
+    use crate::ui::portrait::{ClonedFrom, copy_of, figure_meshes};
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut world = World::new();
+    let mut characters = Assets::<DaoCharacter>::default();
+    let mat = characters.add(base_character());
+    world.insert_resource(characters);
+
+    let root = world.spawn(Transform::IDENTITY).id();
+    let body = world
+        .spawn((Mesh3d(Handle::default()), MeshMaterial3d(mat), ChildOf(root)))
+        .id();
+    let vfx_mesh = world
+        .spawn((
+            Name::new("mesh NewGeo_2"),
+            EffectVisualMesh,
+            Mesh3d(Handle::default()),
+            ChildOf(root),
+        ))
+        .id();
+
+    let (count, settled) = world
+        .run_system_once(
+            move |children: Query<&'static Children>,
+                  meshes: Query<(), (With<Mesh3d>, Without<EffectVisualMesh>)>,
+                  materials: Query<&'static MeshMaterial3d<DaoCharacter>>,
+                  standards: Query<(), With<MeshMaterial3d<StandardMaterial>>>| {
+                figure_meshes(root, &children, &meshes, &materials, &standards)
+            },
+        )
+        .unwrap();
+    assert_eq!((count, settled), (1, true));
+
+    let copy = world
+        .run_system_once(
+            move |mut commands: Commands, locals: Query<&mut Transform, Without<crate::ui::portrait::Rig>>| {
+                copy_of(&mut commands, root, &locals)
+            },
+        )
+        .unwrap();
+    let cloned_map = world.get::<ClonedFrom>(copy).expect("ClonedFrom attached");
+    assert!(cloned_map.0.contains_key(&body));
+    assert!(!cloned_map.0.contains_key(&vfx_mesh));
 }

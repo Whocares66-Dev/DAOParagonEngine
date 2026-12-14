@@ -197,7 +197,7 @@ pub fn template_look(install: &Index, utc: &str, equipment: Option<Vec<LookItem>
                         }
                         item.template.as_str().clone_into(&mut file);
                         file.push_str(".uti");
-                        match install.read(&file) {
+                        match install.read_with_campaign_fallback(&file) {
                             Ok(_) => return true,
                             Err(e) if e.is_read_error() => return true,
                             Err(_) => {}

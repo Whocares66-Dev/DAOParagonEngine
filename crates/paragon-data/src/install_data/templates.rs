@@ -53,7 +53,7 @@ pub(super) fn item_template(
     resref: &str,
 ) -> Option<paragon_core::game::items::ItemTemplate> {
     let name = format!("{resref}.uti");
-    let bytes = install.read(&name).ok()?;
+    let bytes = install.read_with_campaign_fallback(&name).ok()?;
     let file = Template::parse(&bytes).ok()?;
     let item = file.item();
     // `CCItem::ReadFields` (0x007572D0) reads the on-hit property's id with the default 200000 (`PUSH 0x30d40` at

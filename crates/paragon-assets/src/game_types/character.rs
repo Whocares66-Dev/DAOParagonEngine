@@ -381,7 +381,7 @@ pub struct Resolved {
 
 fn read_item(index: &Index, name: &str) -> Result<Option<Item>> {
     let name = format!("{name}.uti");
-    let Some(bytes) = index.read_optional(&name)? else {
+    let Some(bytes) = index.read_optional_with_campaign_fallback(&name)? else {
         return Ok(None);
     };
     let file = gff3::File::parse(&bytes).map_err(|e| crate::Error(format!("{name}: {e}")))?;

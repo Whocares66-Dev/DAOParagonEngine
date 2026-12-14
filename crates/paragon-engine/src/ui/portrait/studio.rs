@@ -155,7 +155,7 @@ pub(super) fn ask(
     paper: Query<(Entity, &Paperdoll)>,
     models: crate::creature::figure::Figured<&crate::creature::model_lod::ModelLods>,
     children: Query<&Children>,
-    meshes: Query<(), With<Mesh3d>>,
+    meshes: Query<(), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
     mut figures: Local<HashMap<u32, (Entity, Option<Entity>, usize, Option<i32>)>>,
     mut live_figures: Local<HashSet<u32>>,
     (mut last_moves, mut members, mut last_rules_gen): (Local<Vec<(u8, f32)>>, Local<Vec<u32>>, Local<u32>),
@@ -319,7 +319,7 @@ pub(super) struct Figures<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     names: Query<'w, 's, &'static Name>,
     bone_nodes: Query<'w, 's, (&'static Name, Has<bevy::animation::AnimationTargetId>)>,
-    meshes: Query<'w, 's, (), With<Mesh3d>>,
+    meshes: Query<'w, 's, (), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
     characters: ResMut<'w, Assets<DaoCharacter>>,
     /// The figures' local transforms (the pose written), the camera's and its light's, and the places made from the
     /// locals ([`TransformHelper`], which reads every `Transform`): one at a time.

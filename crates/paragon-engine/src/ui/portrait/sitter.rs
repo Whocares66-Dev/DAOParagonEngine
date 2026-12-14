@@ -122,6 +122,24 @@ pub(crate) fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut
         )>();
         let mut cloner = builder.finish();
         cloner.clone_entity_mapped(world, root, &mut map);
+        // Drop any cloned attached VFX effect meshes (e.g. Fade Shield's sphere) whose DaoVfxMesh
+        // material is intentionally excluded from portrait/paperdoll clones.
+        let vfx_copies: Vec<(Entity, Entity)> = map
+            .iter()
+            .filter_map(|(&orig, &copy)| {
+                world
+                    .get_entity(orig)
+                    .ok()
+                    .is_some_and(|e| e.contains::<crate::render::vfx::start::EffectVisualMesh>())
+                    .then_some((orig, copy))
+            })
+            .collect();
+        for (orig, copy) in vfx_copies {
+            map.remove(&orig);
+            if world.get_entity(copy).is_ok() {
+                world.despawn(copy);
+            }
+        }
         // The head bone can be visited after the face, so use the completed entity map.
         for &copy in map.values() {
             if let Some(mut face) = world.get_mut::<FaceHead>(copy) {

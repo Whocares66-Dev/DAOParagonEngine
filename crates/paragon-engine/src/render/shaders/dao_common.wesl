@@ -518,3 +518,46 @@ fn dao_bicubic_lightmap_taps(
     let uv1 = clamp((base + h1) * inv_size, clamp_min, clamp_max);
     return DaoBicubicTaps(uv0, uv1, g0);
 }
+
+// Fade distance (metres) for universal soft-particle / soft-mesh depth fading on non-_DBA
+// translucent and additive VFX (fire, smoke, mist, spell glow, volumetric effect spheres).
+const UNIVERSAL_SOFT_PARTICLE_BIAS: f32 = 0.35;
+
+// Smooth Hermite ramp over [0, bias] so VFX intersections with floors and walls dissolve
+// without a linear knee or hard polygonal cutout.
+fn universal_soft_particle_fade(depth_delta: f32, bias: f32) -> f32 {
+    let t = saturate(depth_delta / max(bias, 1e-4));
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// Protects world-locked horizontal ground decals/splats sitting flat on floors from being faded
+// away by the universal soft-particle ramp while keeping billboards and 3D VFX shells soft.
+// Normalizes `dwdx` and `dwdy` before taking their cross product so the guard is invariant to
+// camera distance and viewport resolution.
+fn ground_decal_guard(
+    dwdx: vec3<f32>,
+    dwdy: vec3<f32>,
+    world_pos: vec3<f32>,
+    view_world_pos: vec3<f32>,
+) -> f32 {
+    let dx_len_sq = dot(dwdx, dwdx);
+    let dy_len_sq = dot(dwdy, dwdy);
+    if (dx_len_sq <= 1e-20 || dy_len_sq <= 1e-20) {
+        return 0.0;
+    }
+    let quad_cross = cross(dwdx * inverseSqrt(dx_len_sq), dwdy * inverseSqrt(dy_len_sq));
+    let len_sq = dot(quad_cross, quad_cross);
+    if (len_sq <= 1e-6) {
+        return 0.0;
+    }
+    let quad_n = quad_cross * inverseSqrt(len_sq);
+    let to_eye = view_world_pos - world_pos;
+    let eye_len_sq = dot(to_eye, to_eye);
+    if (eye_len_sq <= 1e-10) {
+        return 0.0;
+    }
+    let view_dir = to_eye * inverseSqrt(eye_len_sq);
+    let horizontal = smoothstep(0.92, 0.96, abs(quad_n.y));
+    let non_billboard = 1.0 - smoothstep(0.86, 0.94, abs(dot(quad_n, view_dir)));
+    return horizontal * non_billboard;
+}
