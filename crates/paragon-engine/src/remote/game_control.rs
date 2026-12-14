@@ -70,9 +70,48 @@ pub(super) fn campaign(In(params): In<Option<Value>>, world: &World) -> BrpResul
     clippy::unnecessary_wraps,
     reason = "a remote method's handler, registered with Bevy's remote plugin, answers a BrpResult whether or not it can fail"
 )]
-pub(super) fn quit(In(_): In<Option<Value>>, mut exit: MessageWriter<AppExit>) -> BrpResult {
-    exit.write(AppExit::Success);
+pub(super) fn quit(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
+    world.insert_resource(QuitRequested);
     Ok(json!({ "quitting": true }))
+}
+
+/// RemoteLast runs after Last, where pending saves and the profile are
+/// flushed on AppExit. Give those systems the exit message on the next frame.
+#[derive(Resource)]
+pub(super) struct QuitRequested;
+
+pub(super) fn finish_quit(world: &mut World) {
+    if world.remove_resource::<QuitRequested>().is_some() {
+        world.write_message(AppExit::Success);
+    }
+}
+
+#[test]
+fn remote_quit_allows_the_save_worker_to_flush_profile_unlocks() {
+    let mut app = App::new();
+    let dir = std::env::temp_dir().join(format!("paragon-remote-exit-{}", std::process::id()));
+    app.insert_resource(crate::settings::Settings {
+        saves_dir: Some(dir.clone()),
+        ..default()
+    });
+    RulesWorld::install(app.world_mut());
+    app.init_resource::<Time<Real>>();
+    crate::save::saving::register(&mut app);
+    app.add_systems(First, finish_quit);
+    app.update();
+    // A BRP method runs in RemoteLast, after the save worker already ran.
+    app.world_mut()
+        .resource_mut::<Interface>()
+        .unlock_achievement(101, "test_unlock".into());
+    quit(In(None), app.world_mut()).unwrap();
+    assert!(app.should_exit().is_none());
+    app.update();
+    assert_eq!(app.should_exit(), Some(AppExit::Success));
+    let path = dir.join("Profile.json");
+    let profile = crate::save::profile::OwnProfile::read(&path).unwrap();
+    assert!(profile.names.iter().any(|n| n == "test_unlock"));
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }
 
 /// An object made in the area shown, bare (no template read: CreateObject's own work), for trying

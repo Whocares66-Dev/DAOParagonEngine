@@ -131,6 +131,10 @@ impl Plugin for ParagonRemotePlugin {
             .init_resource::<Recording>()
             .init_resource::<input::PendingInput>()
             .init_resource::<status::DeferredRemoteMessages>()
+            .add_systems(
+                First,
+                game_control::finish_quit.run_if(resource_exists::<game_control::QuitRequested>),
+            )
             .add_systems(First, (status::drain_deferred_messages, input::drain_input))
             .add_systems(Last, record_frames);
     }

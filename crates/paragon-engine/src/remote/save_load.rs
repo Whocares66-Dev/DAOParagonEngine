@@ -135,6 +135,7 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
             param_bool(params.as_ref(), "blank").unwrap_or(false),
         )
         .map_err(bad)?;
+        crate::save::profile::write_current(world);
         let w = &made.written;
         return Ok(json!({
             "saved": name, "format": "original", "character": made.character, "slot": made.slot,
@@ -158,6 +159,7 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         replace,
     )
     .map_err(bad)?;
+    crate::save::profile::write_current(world);
     let w = &made.written;
     Ok(json!({
         "saved": name, "character": made.character, "slot": made.slot,

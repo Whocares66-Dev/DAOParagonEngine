@@ -245,7 +245,7 @@ impl LoadGate {
             replay_into_mailbox(&self.sender, &mut deferred.queue);
         }
         if quit {
-            world.write_message(AppExit::Success);
+            world.insert_resource(super::game_control::QuitRequested);
         }
     }
 }

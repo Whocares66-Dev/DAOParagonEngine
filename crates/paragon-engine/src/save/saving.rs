@@ -416,8 +416,7 @@ fn finish_write(
     match result {
         Ok(made) => {
             info!("save: {file} ({asked:?}) to {}", made.das.display());
-            let profile = crate::save::profile::profile_file_in(world);
-            crate::save::profile::write_to(world.resource::<Interface>(), &profile);
+            crate::save::profile::write_current(world);
             // The private loading worker belongs to core. Finish it at the same boundary as the write.
             paragon_core::world::World::from_ecs_mut(world).finish_save();
             let mut saving = world.resource_mut::<Saving>();

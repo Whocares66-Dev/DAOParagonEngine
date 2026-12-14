@@ -12,6 +12,15 @@ pub fn write(interface: &paragon_core::gui::Interface) {
     write_to(interface, &profile_file());
 }
 
+/// Successful direct saves and the save worker both publish profile progress
+/// to Paragon's own settings, regardless of where the .das was written.
+pub(crate) fn write_current(world: &World) {
+    write_to(
+        world.resource::<paragon_core::gui::Interface>(),
+        &profile_file_in(world),
+    );
+}
+
 pub(super) fn write_to(interface: &paragon_core::gui::Interface, path: &Path) {
     if let Err(e) = OwnProfile::of(interface).write(path) {
         warn!("profile: {e}");
