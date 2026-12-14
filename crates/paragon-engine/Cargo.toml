@@ -45,9 +45,7 @@ naga = { version = "30.0.1", features = ["wgsl-in", "spv-out", "msl-out"] }
 wgsl-parse = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGColorSpace"] }
-objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CALayer", "CAMetalLayer", "CATransaction"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_Graphics_Dxgi"] }
