@@ -244,6 +244,19 @@ pub(in crate::remote) fn watchdog(
         if w.is_dead(id) {
             let loot = area::corpse(w, data, o);
             if loot.items || loot.sparkle {
+                // SpawnBodyBag (0x006A91E0) skips area-pool creatures unless forced.
+                // SetActive(false) (0x006B5E9A) returns the slot for reuse with its
+                // purse intact. A recorded bag or a marker still needs a pickup.
+                if !active
+                    && position.is_some()
+                    && !loot.sparkle
+                    && !w.is_hero(id)
+                    && w.get_pool_available(id)
+                    && w.creature(id).is_some_and(|c| c.corpse.body_bag.is_none())
+                {
+                    scenery.push(json!({"kind":"returned_to_pool","id":id}));
+                    continue;
+                }
                 if !active
                     && position.is_some()
                     && !w.is_hero(id)

@@ -428,6 +428,48 @@ fn watchdog_matches_a_staged_corpse_only_to_its_nearby_dialogue_body() {
 }
 
 #[test]
+fn watchdog_checks_hidden_loot_until_the_creature_returns_to_its_area_pool() {
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::{game::combat::HEALTH, math::Vec3 as Position, world::properties::PropertyValue};
+
+    let mut world = World::new();
+    let w = RulesWorld::install(&mut world);
+    let area = w.add(ObjectType::Area, "courtyard", "", w.module(), Position::ZERO);
+    w.put_in_area(w.hero(), area);
+    let corpse = w.add(ObjectType::Creature, "pool_scout0", "scout", area, Position::ZERO);
+    w.store_property(corpse, HEALTH, PropertyValue::Current, 0.);
+    w.set_money(corpse, 9514);
+    w.activity_mut(corpse).unwrap().active = false;
+    let check = |world: &mut World, returned: bool| {
+        let report = world.run_system_once_with(super::watchdog, None).unwrap().unwrap();
+        let contains = |list: &serde_json::Value, kind: &str| {
+            list.as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["kind"] == kind && i["id"] == corpse)
+        };
+        assert_eq!(contains(&report["issues"], "invalid_loot"), !returned, "{report}");
+        assert_eq!(
+            contains(&report["summary"]["scenery"], "returned_to_pool"),
+            returned,
+            "{report}"
+        );
+    };
+    check(&mut world, false);
+    let w = RulesWorld::from_ecs_mut(&mut world);
+    w.ensure_pool_ref(corpse, "scout");
+    w.add_pooled_object(area, corpse);
+    w.set_pool_available(corpse, false);
+    check(&mut world, false);
+    RulesWorld::from_ecs_mut(&mut world).set_pool_available(corpse, true);
+    check(&mut world, true);
+    let w = RulesWorld::from_ecs_mut(&mut world);
+    let bag = w.add(ObjectType::Placeable, "bag", "", area, Position::ZERO);
+    w.creature_mut(corpse).unwrap().corpse.body_bag = Some(bag);
+    check(&mut world, false);
+}
+
+#[test]
 fn only_ignore_hidden_inventory_during_scripted_corpse_removal() {
     use bevy::ecs::system::RunSystemOnce;
     use paragon_core::{game::combat::HEALTH, math::Vec3 as Position, world::properties::PropertyValue};
