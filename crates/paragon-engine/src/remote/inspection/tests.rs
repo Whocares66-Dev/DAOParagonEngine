@@ -375,103 +375,9 @@ fn watchdog_distinguishes_a_downed_followers_shared_pack_from_a_pickup() {
 }
 
 #[test]
-fn watchdog_distinguishes_a_recruited_replacement_from_unrelated_hidden_loot() {
-    use bevy::ecs::system::RunSystemOnce;
-    use paragon_core::{
-        game::{combat::HEALTH, party::membership::set_follower_state},
-        math::Vec3 as Position,
-        world::properties::PropertyValue,
-    };
-    let mut world = World::new();
-    let w = RulesWorld::install(&mut world);
-    let area = w.add(ObjectType::Area, "road", "", w.module(), Position::ZERO);
-    w.put_in_area(w.hero(), area);
-    let corpse = w.add(ObjectType::Creature, "enemy", "enemy", area, Position::ZERO);
-    let recruit = w.add(ObjectType::Creature, "friend", "friend", area, Position::ZERO);
-    for id in [corpse, recruit] {
-        let actor = w.get_mut(id).unwrap();
-        actor.name.text = Some("Scout".into());
-        actor.dialog.conversation = "scout_main".into();
-    }
-    w.store_property(recruit, HEALTH, PropertyValue::Current, 50.);
-    w.store_property(corpse, HEALTH, PropertyValue::Current, 0.);
-    w.set_money(corpse, 5);
-    w.activity_mut(corpse).unwrap().active = false;
-    let check = |world: &mut World, replaced: bool| {
-        let report = world.run_system_once_with(super::watchdog, None).unwrap().unwrap();
-        let invalid = report["issues"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|i| i["kind"] == "invalid_loot" && i["id"] == corpse);
-        assert_eq!(invalid, !replaced, "{report}");
-        if replaced {
-            assert_eq!(report["summary"]["scenery"][0]["replacement"], recruit);
-        }
-    };
-    check(&mut world, false);
-    set_follower_state(RulesWorld::from_ecs_mut(&mut world), recruit, 1);
-    check(&mut world, true);
-    RulesWorld::from_ecs_mut(&mut world)
-        .get_mut(recruit)
-        .unwrap()
-        .dialog
-        .conversation
-        .clear();
-    check(&mut world, false);
-}
-
-#[test]
-fn watchdog_matches_a_staged_corpse_only_to_its_nearby_dialogue_body() {
+fn watchdog_skips_inactive_dead_creatures_and_checks_active_lootable_corpses() {
     use bevy::ecs::system::RunSystemOnce;
     use paragon_core::{game::combat::HEALTH, math::Vec3 as Position, world::properties::PropertyValue};
-    let mut world = World::new();
-    let w = RulesWorld::install(&mut world);
-    let area = w.add(ObjectType::Area, "forest", "", w.module(), Position::ZERO);
-    w.put_in_area(w.hero(), area);
-    let corpse = w.add(ObjectType::Creature, "hunter_dead", "hunter", area, Position::ZERO);
-    let body = w.add(ObjectType::Placeable, "body", "body", area, Position::ZERO);
-    for id in [corpse, body] {
-        w.activity_mut(id).unwrap().active = false;
-        let actor = w.get_mut(id).unwrap();
-        actor.name.text = Some("Scout".into());
-        actor.dialog.conversation = "scout_main".into();
-    }
-    w.store_property(corpse, HEALTH, PropertyValue::Current, 0.);
-    w.set_money(corpse, 5);
-    for (distance, name, dialog, staged) in [
-        (0.34, "Scout", "scout_main", true),
-        (2.0, "Scout", "scout_main", false),
-        (0.34, "Guard", "scout_main", false),
-        (0.34, "Scout", "other", false),
-    ] {
-        let w = RulesWorld::from_ecs_mut(&mut world);
-        w.place_mut(body).unwrap().position.x = distance;
-        let actor = w.get_mut(body).unwrap();
-        actor.name.text = Some(name.into());
-        actor.dialog.conversation = dialog.into();
-        let report = world.run_system_once_with(super::watchdog, None).unwrap().unwrap();
-        let invalid = report["issues"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|i| i["kind"] == "invalid_loot" && i["id"] == corpse);
-        assert_eq!(invalid, !staged, "{report}");
-        if staged {
-            assert_eq!(report["summary"]["scenery"][0]["placeable"], body);
-        }
-    }
-}
-
-#[test]
-fn watchdog_checks_preplaced_loot_when_the_encounter_opens() {
-    use bevy::ecs::system::RunSystemOnce;
-    use paragon_core::{
-        game::{combat::HEALTH, effects::death::SPAWN_DEAD},
-        math::Vec3 as Position,
-        world::properties::PropertyValue,
-    };
-
     let mut world = World::new();
     let w = RulesWorld::install(&mut world);
     let area = w.add(ObjectType::Area, "courtyard", "", w.module(), Position::ZERO);
@@ -482,117 +388,19 @@ fn watchdog_checks_preplaced_loot_when_the_encounter_opens() {
     let model = w.model_state_mut(corpse).unwrap();
     model.shown_in_room = true;
     model.scene = paragon_core::world::objects::scene::Scene::default();
-    for (flag, active, staged) in [(1, false, true), (1, true, false), (0, false, false), (2, false, false)] {
-        let w = RulesWorld::from_ecs_mut(&mut world);
-        w.activity_mut(corpse).unwrap().active = active;
-        w.script_state_mut(corpse)
+    for active in [false, true] {
+        RulesWorld::from_ecs_mut(&mut world)
+            .activity_mut(corpse)
             .unwrap()
-            .locals
-            .ints
-            .insert(SPAWN_DEAD.into(), flag);
+            .active = active;
         let report = world.run_system_once_with(super::watchdog, None).unwrap().unwrap();
         let invalid = report["issues"]
             .as_array()
             .unwrap()
             .iter()
             .any(|i| i["kind"] == "invalid_loot" && i["id"] == corpse);
-        assert_eq!(invalid, !staged, "{report}");
-        if staged {
-            assert_eq!(report["summary"]["scenery"][0]["kind"], "inactive_spawn_dead");
-        }
+        assert_eq!(invalid, active, "{report}");
     }
-}
-
-#[test]
-fn watchdog_checks_hidden_loot_until_the_creature_returns_to_its_area_pool() {
-    use bevy::ecs::system::RunSystemOnce;
-    use paragon_core::{game::combat::HEALTH, math::Vec3 as Position, world::properties::PropertyValue};
-
-    let mut world = World::new();
-    let w = RulesWorld::install(&mut world);
-    let area = w.add(ObjectType::Area, "courtyard", "", w.module(), Position::ZERO);
-    w.put_in_area(w.hero(), area);
-    let corpse = w.add(ObjectType::Creature, "pool_scout0", "scout", area, Position::ZERO);
-    w.store_property(corpse, HEALTH, PropertyValue::Current, 0.);
-    w.set_money(corpse, 9514);
-    w.activity_mut(corpse).unwrap().active = false;
-    let check = |world: &mut World, returned: bool| {
-        let report = world.run_system_once_with(super::watchdog, None).unwrap().unwrap();
-        let contains = |list: &serde_json::Value, kind: &str| {
-            list.as_array()
-                .unwrap()
-                .iter()
-                .any(|i| i["kind"] == kind && i["id"] == corpse)
-        };
-        assert_eq!(contains(&report["issues"], "invalid_loot"), !returned, "{report}");
-        assert_eq!(
-            contains(&report["summary"]["scenery"], "returned_to_pool"),
-            returned,
-            "{report}"
-        );
-    };
-    check(&mut world, false);
-    let w = RulesWorld::from_ecs_mut(&mut world);
-    w.ensure_pool_ref(corpse, "scout");
-    w.add_pooled_object(area, corpse);
-    w.set_pool_available(corpse, false);
-    check(&mut world, false);
-    RulesWorld::from_ecs_mut(&mut world).set_pool_available(corpse, true);
-    check(&mut world, true);
-    // Restoring the corpse can reapply its marker without creating a bag.
-    let w = RulesWorld::from_ecs_mut(&mut world);
-    use paragon_core::game::{Game, effects::shimmer};
-    shimmer::set_object_interactive(&mut Game::bare(w), corpse, true);
-    assert!(shimmer::has_marker(w, corpse));
-    check(&mut world, true);
-    let w = RulesWorld::from_ecs_mut(&mut world);
-    let bag = w.add(ObjectType::Placeable, "bag", "", area, Position::ZERO);
-    w.creature_mut(corpse).unwrap().corpse.body_bag = Some(bag);
-    check(&mut world, false);
-    // creature_core forces a temporary bag, disables it and schedules its removal.
-    let w = RulesWorld::from_ecs_mut(&mut world);
-    w.activity_mut(bag).unwrap().active = false;
-    w.standing_mut(bag).unwrap().interaction.interactive = false;
-    check(&mut world, false);
-    paragon_core::world::destroy::queue(RulesWorld::from_ecs_mut(&mut world), bag, 20000);
-    check(&mut world, true);
-    let w = RulesWorld::from_ecs_mut(&mut world);
-    w.standing_mut(bag).unwrap().removal.destroyable = false;
-    check(&mut world, false);
-    let w = RulesWorld::from_ecs_mut(&mut world);
-    w.destroy(bag).unwrap();
-    assert_eq!(w.creature(corpse).unwrap().corpse.body_bag, Some(bag));
-    check(&mut world, true);
-    RulesWorld::from_ecs_mut(&mut world).set_pool_available(corpse, false);
-    check(&mut world, false);
-}
-
-#[test]
-fn only_ignore_hidden_inventory_during_scripted_corpse_removal() {
-    use bevy::ecs::system::RunSystemOnce;
-    use paragon_core::{game::combat::HEALTH, math::Vec3 as Position, world::properties::PropertyValue};
-    let mut world = World::new();
-    let w = RulesWorld::install(&mut world);
-    let area = w.add(ObjectType::Area, "tower", "", w.module(), Position::ZERO);
-    w.put_in_area(w.hero(), area);
-    let corpse = w.add(ObjectType::Creature, "abomination", "", area, Position::ZERO);
-    w.store_property(corpse, HEALTH, PropertyValue::Current, 0.);
-    w.set_money(corpse, 5);
-    w.activity_mut(corpse).unwrap().active = false;
-    let invalid = |world: &mut World| {
-        let report = world.run_system_once_with(super::watchdog, None).unwrap().unwrap();
-        report["issues"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|i| i["kind"] == "invalid_loot" && i["id"] == corpse)
-    };
-    assert!(invalid(&mut world));
-    paragon_core::world::destroy::queue(RulesWorld::from_ecs_mut(&mut world), corpse, 1500);
-    assert!(!invalid(&mut world));
-    let w = RulesWorld::from_ecs_mut(&mut world);
-    w.standing_mut(corpse).unwrap().removal.destroyable = false;
-    assert!(invalid(&mut world));
 }
 
 #[test]

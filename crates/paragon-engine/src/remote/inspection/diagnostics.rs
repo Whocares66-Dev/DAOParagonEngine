@@ -111,75 +111,6 @@ fn recent_log(path: &std::path::Path) -> std::io::Result<Value> {
     Ok(json!({"warn":warn,"error":error,"top":top}))
 }
 
-/// An encounter can swap an enemy for a living dialogue actor who joins the
-/// party. The retired actor can still have a bag and a marker. Require a
-/// different template and the same named character, not just a shared bark.
-fn living_replacement(
-    w: &paragon_core::world::World,
-    area: u32,
-    corpse: &paragon_core::world::state::object::Object,
-) -> Option<u32> {
-    use crate::conversation::dialogue::open_conversation::Dialogue;
-    use paragon_core::world::state::activity::Activity;
-    if !corpse.dialog.is_set() || corpse.resref.is_empty() || corpse.name == Default::default() {
-        return None;
-    }
-    let owner = w.ecs().get_resource::<Dialogue>().and_then(Dialogue::owner);
-    owner
-        .into_iter()
-        .chain(w.party_state().membership.pool().iter().copied())
-        .find(|&id| {
-            w.creature(id).is_some()
-                && w.activity(id).is_some_and(Activity::is_active)
-                && w.place(id).is_some_and(|p| p.area == area)
-                && !w.is_dead(id)
-                && w.get(id).is_some_and(|live| {
-                    !live.resref.is_empty()
-                        && live.resref != corpse.resref
-                        && live.dialog == corpse.dialog
-                        && super::area::name(w, live) == super::area::name(w, corpse)
-                })
-        })
-}
-
-/// A quest can stage a hidden corpse beside a placeable that handles the
-/// interaction with the body. Both can be dormant while the NPC is alive.
-/// Match the named conversation at the body, even after the NPC leaves.
-fn staged_body(w: &paragon_core::world::World, corpse: &paragon_core::world::state::object::Object) -> Option<u32> {
-    use paragon_core::world::state::object::ObjectType;
-    if !corpse.dialog.is_set() || corpse.name == Default::default() {
-        return None;
-    }
-    let at = w.place(corpse.id)?;
-    w.area_lists(at.area)?.statics().iter().copied().find(|&id| {
-        w.get(id).is_some_and(|o| {
-            o.kind == ObjectType::Placeable
-                && o.dialog == corpse.dialog
-                && o.name != Default::default()
-                && super::area::name(w, o) == super::area::name(w, corpse)
-                && w.place(id).is_some_and(|p| p.position.distance(at.position) <= 0.5)
-        })
-    })
-}
-
-/// A pooled corpse normally has no bag. creature_core can also force a
-/// non-interactive bag, hide it and schedule its destruction. The creature
-/// keeps that id after removal (GetCreatureBodyBag, 0x0065F407).
-fn returned_without_pickup(w: &paragon_core::world::World, id: u32) -> bool {
-    if !w.get_pool_available(id) {
-        return false;
-    }
-    let Some(bag) = w.creature(id).and_then(|c| c.corpse.body_bag) else {
-        return true;
-    };
-    w.get(bag).is_none()
-        || (w.placeable(bag).is_some()
-            && w.activity(bag).is_some_and(|a| !a.is_active())
-            && w.standing(bag).is_some_and(|s| !s.interaction.interactive)
-            && w.destroyable(bag)
-            && paragon_core::world::destroy::due_at(w, bag).is_some())
-}
-
 /// On a step the controller's rounded foot can rest on the upper edge while
 /// the centre ray sees the lower floor. Probe the bottom cap across the
 /// controller's contact margin. A wall beside the cap overlaps both probes.
@@ -260,6 +191,12 @@ pub(in crate::remote) fn watchdog(
             .activity(id)
             .is_some_and(paragon_core::world::state::activity::Activity::is_active);
         if w.is_dead(id) {
+            // Inactive dead creatures (pooled wave actors, preplaced SPAWN_DEAD bodies in disabled
+            // encounters, staged quest corpses, retired recruitment actors, exploding creatures
+            // awaiting DestroyObject) are not active scene pickups.
+            if !active {
+                continue;
+            }
             let loot = area::corpse(w, data, o);
             if loot.items || loot.sparkle {
                 // HasLootableItems reads the shared party pack for a downed
@@ -267,60 +204,12 @@ pub(in crate::remote) fn watchdog(
                 if loot.bag.is_none() && !loot.sparkle && w.pack_of(id) == w.party() {
                     continue;
                 }
-                // OnCreated can restore the innate marker from the slot's
-                // retained inventory even though no body is in the scene.
-                if !active && position.is_some() && !w.is_hero(id) && returned_without_pickup(w, id) {
-                    scenery.push(json!({"kind":"returned_to_pool","id":id}));
-                    continue;
-                }
-                if !active
-                    && position.is_some()
-                    && !w.is_hero(id)
-                    && let Some(replacement) = living_replacement(w, area, o)
-                {
-                    scenery.push(json!({"kind":"retired_actor","id":id,"replacement":replacement,"bag":loot.bag}));
-                    continue;
-                }
-                if !active
-                    && loot.bag.is_none()
-                    && !w.is_hero(id)
-                    && let Some(body) = staged_body(w, o)
-                {
-                    scenery.push(json!({"kind":"staged_body","id":id,"placeable":body}));
-                    continue;
-                }
-                // ApplySpawnDead temporarily activates even a disabled encounter's
-                // preplaced bodies. They can have treasure and a marker before
-                // the encounter opens. Check them normally once active.
-                if !active
-                    && position.is_some()
-                    && loot.bag.is_none()
-                    && !w.is_hero(id)
-                    && w.script_state(id)
-                        .is_some_and(|s| s.locals.ints.get(paragon_core::game::effects::death::SPAWN_DEAD) == Some(&1))
-                {
-                    scenery.push(json!({"kind":"inactive_spawn_dead","id":id}));
-                    continue;
-                }
-                // Exploding creatures (creature_core) hide until DestroyObject fires.
-                // Their inventory never becomes a pickup. A refused destroy leaves
-                // the pending flag set, so require a real event and an eligible target.
-                if !active
-                    && position.is_some()
-                    && !loot.sparkle
-                    && loot.bag.is_none()
-                    && !w.is_hero(id)
-                    && w.destroyable(id)
-                    && paragon_core::world::destroy::due_at(w, id).is_some()
-                {
-                    continue;
-                }
                 // Picking skips hidden drawings. Both room visibility and distance
                 // culling can hide a lootable body (see active_wanted).
                 let shown = paragon_core::world::objects::scene::in_scene(w, id)
                     && paragon_core::world::creature::room_visibility::shown_in_room(w, id);
-                let collider = active && shown && held.get_or_insert_with(|| shapes.held()).has_valid_body(id);
-                if position.is_none() || !active || (shown && !collider) {
+                let collider = shown && held.get_or_insert_with(|| shapes.held()).has_valid_body(id);
+                if position.is_none() || (shown && !collider) {
                     issues.push(
                         json!({"kind":"invalid_loot","id":id,"tag":o.tag,"collider":collider,"bag":loot.bag,
                         "position":position.map(paragon_core::math::Vec3::to_array)}),
