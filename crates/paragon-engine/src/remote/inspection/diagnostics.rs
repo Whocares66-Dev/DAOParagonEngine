@@ -162,6 +162,25 @@ fn staged_body(w: &paragon_core::world::World, corpse: &paragon_core::world::sta
     })
 }
 
+/// On a step the controller's rounded foot can rest on the upper edge while
+/// the centre ray sees the lower floor. Probe the bottom cap across the
+/// controller's contact margin. A wall beside the cap overlaps both probes.
+pub(super) fn supported_on_edge(
+    ground: &crate::movement::ground::Ground,
+    [x, y, z]: [f32; 3],
+    capsule: paragon_core::world::placement::Controller,
+) -> bool {
+    use paragon_core::ai::movement::controller::{MOVE_MASK, SKIN};
+    let centre = z + capsule.above - 0.5 * capsule.height;
+    let radius = capsule.radius + SKIN;
+    ground
+        .with_collision(|scene| {
+            scene.overlaps_sphere([x, y, centre - SKIN], radius, MOVE_MASK)
+                && !scene.overlaps_sphere([x, y, centre + SKIN], radius, MOVE_MASK)
+        })
+        .unwrap_or(false)
+}
+
 pub(in crate::remote) fn watchdog(
     In(_): In<Option<Value>>,
     world: &World,
@@ -289,6 +308,14 @@ pub(in crate::remote) fn watchdog(
         let member = w.party_state().membership.active().contains(&id);
         if let Some(z) = height
             && (pos.z - z).abs() > 0.75
+            && !(pos.z > z
+                && ground.is_some_and(|g| {
+                    supported_on_edge(
+                        g,
+                        pos.to_array(),
+                        paragon_core::world::placement::controller_of(w, data, id),
+                    )
+                }))
         {
             // Noninteractive ambient actors can be staged on scenery outside
             // the walk grid, e.g. the Ostagar wall patrol above the ravine.

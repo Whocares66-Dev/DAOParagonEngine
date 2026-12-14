@@ -198,6 +198,19 @@ fn watchdog_reports_an_empty_gui_until_its_last_panel_finishes_the_mode() {
 }
 
 #[test]
+fn ortan_spirit_can_stand_on_the_edge_beside_the_watchdog_ray() {
+    let ground = crate::movement::ground::Ground::test_slope(0.);
+    let cap = paragon_core::world::placement::Controller::new(1.7, 0.5);
+    // At Ortan the upper step was 0.144 m above the spirit's feet, with
+    // the centre past the edge. The test box ends at y = 10.
+    let supported = |y, z| super::diagnostics::supported_on_edge(&ground, [0., y, z], cap);
+    assert!(supported(10.3, -0.144));
+    assert!(!supported(10.5, -0.144), "clear of the edge");
+    assert!(!supported(10.3, 0.8), "air above the step");
+    assert!(!supported(10.3, -0.7), "beside a vertical wall");
+}
+
+#[test]
 fn watchdog_checks_ground_only_for_active_creatures() {
     use bevy::ecs::system::RunSystemOnce;
     use paragon_core::math::Vec3 as Position;
