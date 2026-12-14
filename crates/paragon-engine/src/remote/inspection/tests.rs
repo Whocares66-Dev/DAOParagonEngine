@@ -339,6 +339,42 @@ fn watchdog_requires_corpse_shapes_in_visible_rooms_within_draw_distance() {
 }
 
 #[test]
+fn watchdog_distinguishes_a_downed_followers_shared_pack_from_a_pickup() {
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::{
+        game::{Game, combat::HEALTH, effects::shimmer, party::membership},
+        math::Vec3 as Position,
+        world::properties::PropertyValue,
+    };
+    let mut world = World::new();
+    let w = RulesWorld::install(&mut world);
+    let area = w.add(ObjectType::Area, "roof", "", w.module(), Position::ZERO);
+    w.put_in_area(w.hero(), area);
+    let ally = w.add(ObjectType::Creature, "ally", "", area, Position::ZERO);
+    membership::set_follower_state(w, ally, membership::ACTIVE);
+    w.set_money(w.party(), 5);
+    w.store_property(ally, HEALTH, PropertyValue::Current, 0.);
+    let model = w.model_state_mut(ally).unwrap();
+    model.shown_in_room = true;
+    model.scene = paragon_core::world::objects::scene::Scene::default();
+    assert!(paragon_core::game::combat::has_loot(w, w.get(ally).unwrap()));
+    let check = |world: &mut World, expected: bool| {
+        let report = world.run_system_once_with(super::watchdog, None).unwrap().unwrap();
+        let flagged = report["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["kind"] == "invalid_loot" && i["id"] == ally);
+        assert_eq!(flagged, expected, "{report}");
+    };
+    check(&mut world, false);
+    let w = RulesWorld::from_ecs_mut(&mut world);
+    shimmer::set_object_interactive(&mut Game::bare(w), ally, true);
+    assert!(shimmer::has_marker(w, ally));
+    check(&mut world, true);
+}
+
+#[test]
 fn watchdog_distinguishes_a_recruited_replacement_from_unrelated_hidden_loot() {
     use bevy::ecs::system::RunSystemOnce;
     use paragon_core::{

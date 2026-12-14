@@ -262,6 +262,11 @@ pub(in crate::remote) fn watchdog(
         if w.is_dead(id) {
             let loot = area::corpse(w, data, o);
             if loot.items || loot.sparkle {
+                // HasLootableItems reads the shared party pack for a downed
+                // follower. Only a bag or marker indicates a pickup here.
+                if loot.bag.is_none() && !loot.sparkle && w.pack_of(id) == w.party() {
+                    continue;
+                }
                 // OnCreated can restore the innate marker from the slot's
                 // retained inventory even though no body is in the scene.
                 if !active && position.is_some() && !w.is_hero(id) && returned_without_pickup(w, id) {
