@@ -10,7 +10,7 @@ use bevy::remote::BrpResult;
 use paragon_core::game::{
     items::{ItemData, list_item_location::Holdings},
     party::{PartyData, selection::controlled},
-    store::Store,
+    store::{Store, trade},
 };
 use paragon_core::world::state::object::{Object, ObjectType};
 use serde_json::{Value, json};
@@ -47,7 +47,7 @@ pub(super) fn give(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
 
 /// A store (`tag`, as `store_camp_bodahn`) as the trade sees it, after what is asked of it, in this order: `markup` and
 /// `markdown` set (SetStoreMarkUp, SetStoreMarkDown), `sell` (an item id the party holds) sold to it, `buy` (an item id
-/// of its stock) bought from it, `count` of each (1), as the store screen's SellItemMessage and BuyItemMessage
+/// of its stock) bought from it, `count` of each (default 1, capped separately to each finite stack), as the store screen's SellItemMessage and BuyItemMessage
 /// (store.rs): a sale is `Store::SellItem` as `HandleMessage_SellItemMessage` calls it (CALL 0x007EC839).
 /// The answer: the store's values, its stock (id, template, stack, infinite), the party's purse and each trade's price
 /// or why it was refused.
@@ -55,7 +55,14 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let store = tagged(world, params.as_ref(), "store")?;
     let id = |name: &str| param_u64(params.as_ref(), name).map(|v| v as u32);
     let (sell, buy) = (id("sell"), id("buy"));
-    let count = param_i64(params.as_ref(), "count").unwrap_or(1) as i32;
+    let count = match param(params.as_ref(), "count") {
+        None => 1,
+        Some(value) => value
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())
+            .filter(|&n| n > 0)
+            .ok_or_else(|| bad("store count must be a positive 32-bit integer"))?,
+    };
     let mark = |name: &str| param_i64(params.as_ref(), name).map(|v| v as i32);
     let (markup, markdown) = (mark("markup"), mark("markdown"));
     let (sold, bought, purse) = game(world, |f| {
@@ -69,16 +76,12 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         }
         let buyer = paragon_core::game::party::selection::controlled(f.game.world.party_state());
         let sold = sell.map(|i| {
-            format!(
-                "{:?}",
-                paragon_core::game::store::trade::sell(&mut f.game, store, buyer, i, count)
-            )
+            let quantity = trade::selectable_count(&f.game, i, count);
+            format!("{:?}", trade::sell(&mut f.game, store, buyer, i, quantity))
         });
         let bought = buy.map(|i| {
-            format!(
-                "{:?}",
-                paragon_core::game::store::trade::buy(&mut f.game, store, buyer, i, count)
-            )
+            let quantity = trade::selectable_count(&f.game, i, count);
+            format!("{:?}", trade::buy(&mut f.game, store, buyer, i, quantity))
         });
         let purse = f.game.world.money(f.game.world.hero());
         (sold, bought, purse)

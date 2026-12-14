@@ -122,6 +122,7 @@ pub(in crate::remote) fn object_json(world: &World, id: u32) -> Value {
         if let (Some(data), Some(item)) = (&tables, script.item(id)) {
             entry["slots"] = json!(paragon_core::tables::bitm_base::equippable_slots(data, item.base_item));
             entry["base"] = json!(item.base_item);
+            entry["stack"] = json!(item.stack);
             entry["value"] = json!(item.value);
             entry["damaged"] = json!(item.damaged);
             entry["fixed"] = json!(item.irremovable || item.plot || item.no_template);

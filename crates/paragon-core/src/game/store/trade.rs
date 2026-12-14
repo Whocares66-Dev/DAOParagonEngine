@@ -85,6 +85,19 @@ impl TradeOutcome {
     }
 }
 
+/// Limit a positive quantity to what the store screen can select. The message handlers price
+/// the requested count even when removal yields a smaller stack. Non-stacking goods instead
+/// walk a group of separate objects, pricing each object individually.
+pub fn selectable_count(game: &Game<'_>, item: u32, requested: i32) -> i32 {
+    if let Some(data) = game.world.item(item)
+        && !data.props.infinite
+        && stacking::stacks(game.world, game.tables, item)
+    {
+        return requested.min(data.stack);
+    }
+    requested
+}
+
 /// The buyer buys `count` of an item from the store (the screen's BuyItemMessage): the units bought, copper paid, and
 /// any refusal that ended the trade.
 pub fn buy(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -> TradeOutcome {

@@ -31,6 +31,34 @@ const PURSE: i32 = 1000;
 /// The size of a backpack, so a pack of this many swords is full.
 const FULL: usize = crate::game::items::loot::BACKPACK_MAX;
 
+#[test]
+fn selectable_counts_price_only_the_units_available_in_each_stack() {
+    let mut s = scene(stock_of(&[("arrows", 3, false)], |_| {}));
+    let (store, hero) = (s.store, s.hero);
+    let stock = s.b.w.backpack(store)[0];
+    let held = s.b.give(hero, "arrows", 1);
+    let sword = s.b.give(hero, "sword", 1);
+    s.b.with(|f| {
+        assert_eq!(trade::selectable_count(&f.game, sword, 2), 2);
+        assert_eq!(trade::selectable_count(&f.game, stock, 2), 2);
+        let sale = trade::selectable_count(&f.game, held, 99);
+        assert_eq!(
+            trade::sell(&mut f.game, store, hero, held, sale),
+            trade::TradeOutcome::completed(1, 2)
+        );
+        let purchase = trade::selectable_count(&f.game, stock, 99);
+        assert_eq!(
+            trade::buy(&mut f.game, store, hero, stock, purchase),
+            trade::TradeOutcome::completed(3, 3 * ARROW_CHARGED)
+        );
+    });
+    assert_eq!(s.purse(), PURSE + 2 - 3 * ARROW_CHARGED);
+
+    let mut s = scene(stock_of(&[("arrows", 1, true)], |_| {}));
+    let endless = s.b.w.backpack(s.store)[0];
+    s.b.with(|f| assert_eq!(trade::selectable_count(&f.game, endless, 99), 99));
+}
+
 fn mark(s: &Scene, item: u32) -> StoreMark {
     mark_of(&s.b.w, item)
 }
