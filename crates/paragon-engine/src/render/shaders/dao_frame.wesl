@@ -198,6 +198,22 @@ fn tonemap_linear(linear: vec3<f32>, white_lin: vec3<f32>) -> vec3<f32> {
     return clamp(AGX_OUTSET * rolled, vec3<f32>(0.0), vec3<f32>(1.0)) * scale;
 }
 
+// Preserve the SDR result through scene white, including the authored curve and its hue
+// rotation. The LUT cannot carry super-white values. Restore highlight energy AFTER it,
+// using the pre-AgX linear maximum and a single gain for all three graded channels.
+// The extra gain and its derivative vanish at the knee. The CPU supplies d = peak - 1.
+fn hdr_highlight(sdr: vec3<f32>, scene: vec3<f32>, d: f32) -> vec3<f32> {
+    if d == 0.0 {
+        return sdr;
+    }
+    let x = max(max(scene.r, scene.g), scene.b) - 1.0;
+    if x <= 0.0 {
+        return sdr;
+    }
+    let gain = 1.0 + d * x * x / (x * x + d * (x + 0.25));
+    return sdr * gain;
+}
+
 // HSLMatrix.psh (da_hsvmatrix), from elgara-agent's decompilation (DAOElgaraShaders,
 // build/scratch/hlsl-work/hslmatrix.psh.fxo.hlsl): linear tonemapping runs in pure γ=2.2 working
 // linear before the HSL/curve lookup, and the curve texture is uploaded as Rgba8UnormSrgb so
@@ -211,7 +227,7 @@ fn grade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.g, 0.5), 0.0).g,
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.b, 0.5), 0.0).b,
     );
-    return vec4<f32>(curve, input.a);
+    return vec4<f32>(hdr_highlight(curve, input.rgb, values.v[5].w), input.a);
 }
 
 // LinearFade.psh (fDeltaT, fTimeToFade, vStartColour, vEndColour; its fxc listing): the start colour to the end, by the
@@ -231,5 +247,5 @@ fn color_fade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 fn highlight_shoulder(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let colour = textureLoad(source, vec2<i32>(in.position.xy), 0);
     let display_srgb = linear_to_srgb_extended(tonemap_linear(colour.rgb, vec3<f32>(1.0)));
-    return vec4<f32>(iec_srgb_to_linear(display_srgb), colour.a);
+    return vec4<f32>(hdr_highlight(iec_srgb_to_linear(display_srgb), colour.rgb, values.v[5].w), colour.a);
 }

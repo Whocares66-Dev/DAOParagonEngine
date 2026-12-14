@@ -55,6 +55,7 @@ pub(crate) struct FramePipelines {
     vertex: bevy::render::render_resource::VertexState,
     pub(super) ids: HashMap<PipelineKey, CachedRenderPipelineId>,
     prepared: HashSet<(TextureFormat, bool)>,
+    pub(super) shoulder_values: bevy::render::render_resource::UniformBuffer<PassValues>,
     pub(super) shoulder_layout: BindGroupLayoutDescriptor,
     pub(super) shoulder: Option<CachedRenderPipelineId>,
     pub(super) values: DynamicUniformBuffer<PassValues>,
@@ -166,9 +167,12 @@ pub(super) fn init_pipelines(
         .create_view(&TextureViewDescriptor::default());
     let shoulder_layout = BindGroupLayoutDescriptor::new(
         "dao_frame_shoulder_layout",
-        &BindGroupLayoutEntries::single(
+        &BindGroupLayoutEntries::with_indices(
             ShaderStages::FRAGMENT,
-            texture_2d(TextureSampleType::Float { filterable: false }),
+            (
+                (0, texture_2d(TextureSampleType::Float { filterable: false })),
+                (4, uniform_buffer::<PassValues>(false)),
+            ),
         ),
     );
     commands.insert_resource(FramePipelines {
@@ -187,6 +191,7 @@ pub(super) fn init_pipelines(
         vertex: fullscreen.to_vertex_state(),
         ids: HashMap::new(),
         prepared: HashSet::new(),
+        shoulder_values: default(),
         shoulder_layout,
         shoulder: None,
         values: DynamicUniformBuffer::default(),

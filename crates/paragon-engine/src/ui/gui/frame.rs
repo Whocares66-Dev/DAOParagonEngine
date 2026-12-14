@@ -277,6 +277,8 @@ pub(crate) fn interface_over_frame(
     mut encode: Local<Option<SrgbBlit>>,
     mut copy_opaque: Local<Option<SrgbBlit>>,
     mut decode: Local<Option<SrgbBlit>>,
+    mut overlay: Local<Option<SrgbBlit>>,
+    output: Res<crate::render::hdr_output::HdrOutputState>,
     mut picture_view: Local<Option<(wgpu::Texture, wgpu::TextureView)>>,
 ) {
     let target = view.into_inner();
@@ -309,15 +311,23 @@ pub(crate) fn interface_over_frame(
     // The interface's rectangle of the frame: all of it unless pillarboxed (0x005273B0).
     let mut place = frame.as_image_copy();
     place.origin.x = over.origin;
-    if over.blank {
+    // Keep the scene out of Ruffle's 8-bit target on HDR. Only the premultiplied
+    // movie layer goes through sRGB decoding. White is 1 in this shared linear space.
+    // DisplayGamma applies the output reference white once, after this blend.
+    let hdr = encoding == FrameEncoding::LinearHdr && output.is_active() && !over.blank;
+    if over.blank || hdr {
         ctx.command_encoder().begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("paragon interface: black under the loading screen"),
+            label: Some("paragon interface: clear movie backdrop"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: cached_picture_view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    load: wgpu::LoadOp::Clear(if hdr {
+                        wgpu::Color::TRANSPARENT
+                    } else {
+                        wgpu::Color::BLACK
+                    }),
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -388,20 +398,23 @@ pub(crate) fn interface_over_frame(
                 .copy_texture_to_texture(over.picture.as_image_copy(), place, size);
         }
         FrameEncoding::LinearHdr => {
-            decode
-                .get_or_insert_with(|| SrgbBlit::decode(ctx.render_device()))
-                .draw(
-                    &mut ctx,
-                    cached_picture_view,
-                    target.main_texture_view(),
-                    over.origin,
-                    size,
-                );
+            let blit = if hdr {
+                overlay.get_or_insert_with(|| SrgbBlit::new(ctx.render_device(), BlitMode::Overlay))
+            } else {
+                decode.get_or_insert_with(|| SrgbBlit::decode(ctx.render_device()))
+            };
+            blit.draw(
+                &mut ctx,
+                cached_picture_view,
+                target.main_texture_view(),
+                over.origin,
+                size,
+            );
         }
     }
 }
 
-const SRGB_BLIT_SHADER: &str = r"
+pub(crate) const SRGB_BLIT_SHADER: &str = r"
 @group(0) @binding(0) var source: texture_2d<f32>;
 
 struct VertexOutput {
@@ -430,13 +443,22 @@ fn copy_opaque(in: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(value.rgb, 1.0);
 }
 
+fn linear_rgb(rgb: vec3<f32>) -> vec3<f32> {
+    return select(pow((rgb + 0.055) / 1.055, vec3<f32>(2.4)), rgb / 12.92,
+                  rgb <= vec3<f32>(0.04045));
+}
+
+@fragment
+fn overlay(in: VertexOutput) -> @location(0) vec4<f32> {
+    let value = textureLoad(source, vec2<i32>(in.position.xy) - vec2<i32>(in.origin_x, 0), 0);
+    let rgb = saturate(value.rgb / max(value.a, 1.0 / 255.0));
+    return vec4<f32>(linear_rgb(rgb) * value.a, value.a);
+}
+
 @fragment
 fn decode(in: VertexOutput) -> @location(0) vec4<f32> {
     let value = textureLoad(source, vec2<i32>(in.position.xy) - vec2<i32>(in.origin_x, 0), 0);
-    let rgb = value.rgb;
-    let linear = select(pow((rgb + 0.055) / 1.055, vec3<f32>(2.4)), rgb / 12.92,
-                        rgb <= vec3<f32>(0.04045));
-    return vec4<f32>(linear, 1.0);
+    return vec4<f32>(linear_rgb(value.rgb), 1.0);
 }
 ";
 
@@ -445,6 +467,7 @@ enum BlitMode {
     Encode,
     CopyOpaque,
     Decode,
+    Overlay,
 }
 
 /// Transfers between the post-tonemap frame and the opaque gamma backdrop used by Ruffle and save pictures.
@@ -498,6 +521,7 @@ impl SrgbBlit {
         let (entry_point, format) = match mode {
             BlitMode::Encode => ("encode", wgpu::TextureFormat::Rgba8Unorm),
             BlitMode::CopyOpaque => ("copy_opaque", wgpu::TextureFormat::Rgba8Unorm),
+            BlitMode::Overlay => ("overlay", wgpu::TextureFormat::Rgba16Float),
             BlitMode::Decode => ("decode", wgpu::TextureFormat::Rgba16Float),
         };
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -513,7 +537,11 @@ impl SrgbBlit {
                 module: &module,
                 entry_point: Some(entry_point),
                 compilation_options: Default::default(),
-                targets: &[Some(format.into())],
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: (mode == BlitMode::Overlay).then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
             }),
             primitive: Default::default(),
             depth_stencil: None,
@@ -563,7 +591,7 @@ impl SrgbBlit {
             index
         };
         let group = &self.cached_groups[slot].as_ref().expect("bind group cached").1;
-        let is_decode = self.mode == BlitMode::Decode;
+        let is_decode = matches!(self.mode, BlitMode::Decode | BlitMode::Overlay);
         let mut pass = ctx.command_encoder().begin_render_pass(&wgpu::RenderPassDescriptor {
             label,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -657,6 +685,60 @@ pub(crate) mod tests {
                 | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         })
+    }
+
+    #[test]
+    fn hdr_overlay_preserves_transparent_highlights_and_decodes_reference_white() {
+        let Some((device, queue)) = test_device() else { return };
+        let frame = texture(&device, wgpu::TextureFormat::Rgba16Float, 4);
+        let movie = texture(&device, wgpu::TextureFormat::Rgba8Unorm, 4);
+        let scene: Vec<_> = [0x4200u16, 0x4000, 0x3c00, 0x3c00]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        queue.write_texture(frame.as_image_copy(), &scene.repeat(4), default(), frame.size());
+        queue.write_texture(
+            movie.as_image_copy(),
+            &[0, 0, 0, 0, 255, 255, 255, 255, 128, 128, 128, 255, 64, 64, 64, 128],
+            default(),
+            movie.size(),
+        );
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 32,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let buffer = readback.clone();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(move |mut ctx: RenderContext| {
+            let mut overlay = SrgbBlit::new(ctx.render_device(), BlitMode::Overlay);
+            overlay.draw(
+                &mut ctx,
+                &movie.create_view(&default()),
+                &frame.create_view(&default()),
+                0,
+                frame.size(),
+            );
+            ctx.command_encoder().copy_texture_to_buffer(
+                frame.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: default(),
+                },
+                frame.size(),
+            );
+        });
+        submit(&device, &queue, schedule);
+        let slice = readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |result| result.unwrap());
+        device.wgpu_device().poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let pixels = slice.get_mapped_range().unwrap();
+        let red = |i: usize| half::f16::from_le_bytes([pixels[i * 8], pixels[i * 8 + 1]]).to_f32();
+        assert_eq!(red(0), 3.0);
+        assert_eq!(red(1), 1.0);
+        assert!((red(2) - 0.21586).abs() < 0.001);
+        assert!((red(3) - (3.0 * 127.0 + 0.21404 * 128.0) / 255.0).abs() < 0.002);
     }
 
     #[test]

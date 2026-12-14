@@ -332,7 +332,7 @@ fn grade_uses_the_area_white_in_linear_hdr() {
     let source = include_str!("../shaders/dao_frame.wesl");
     let grade = crate::render::shader_fn_body(source, "grade");
     assert!(grade.contains("hsl(linear_to_srgb_extended(tonemap_linear(input.rgb, values.v[5].xyz)))"));
-    assert!(grade.contains("return vec4<f32>(curve, input.a);"));
+    assert!(grade.contains("return vec4<f32>(hdr_highlight(curve, input.rgb, values.v[5].w), input.a);"));
     assert_eq!(grade.matches("textureSampleLevel(extra").count(), 3);
 }
 
@@ -442,7 +442,13 @@ fn linked_frame_shader_validates_for_vulkan_and_metal() {
     for (handle, global) in module.global_variables.iter() {
         assert_eq!(
             !info.get_entry_point(shoulder)[handle].is_empty(),
-            global.binding == Some(naga::ResourceBinding { group: 0, binding: 0 })
+            matches!(
+                global.binding,
+                Some(naga::ResourceBinding {
+                    group: 0,
+                    binding: 0 | 4
+                })
+            )
         );
     }
     spv::write_vec(&module, &info, &spv::Options::default(), None).expect("Vulkan SPIR-V");
@@ -470,5 +476,50 @@ fn the_rows_fit() {
             "{}",
             semantic.name
         );
+    }
+}
+
+#[test]
+fn hdr_shoulder_is_c1_monotone_and_preserves_graded_hue() {
+    let shader = include_str!("../shaders/dao_frame.wesl");
+    let shoulder = crate::render::shader_fn_body(shader, "hdr_highlight");
+    assert!(shoulder.contains("if d == 0.0"));
+    assert!(shoulder.contains("1.0 + d * x * x / (x * x + d * (x + 0.25))"));
+    assert!(shoulder.contains("return sdr * gain;"));
+    assert!(crate::render::shader_fn_body(shader, "highlight_shoulder").contains("hdr_highlight("));
+
+    // 'sdr' includes the existing AgX, HSL and curve lookup. The new shoulder must
+    // preserve that result (including its colour ratios), even for a non-neutral grade.
+    let map = |sdr: Vec3, scene: Vec3, peak: f32| {
+        let x = scene.max_element() - 1.0;
+        if peak <= 1.0 || x <= 0.0 {
+            return sdr;
+        }
+        let d = peak - 1.0;
+        sdr * (1.0 + d * x * x / (x * x + d * (x + 0.25)))
+    };
+    let fire = Vec3::new(1.0, 0.55, 0.08);
+    let blue = Vec3::new(0.1, 0.5, 1.0);
+    for peak in [1.0, 1.01, 1.5, 2.0, 4.0] {
+        for sdr in [fire, blue, Vec3::ONE, Vec3::ZERO] {
+            for value in [0.0, 0.18, 0.5, 0.99, 1.0] {
+                assert_eq!(map(sdr, fire * value, peak), sdr);
+            }
+            let h = 0.001;
+            let slope = (map(sdr, blue * (1.0 + h), peak) - sdr) / h;
+            assert!(slope.abs().max_element() < 0.005);
+            let mut last = sdr;
+            for i in 1..=4096 {
+                let rgb = map(sdr, blue * (1.0 + i as f32 / 64.0), peak);
+                assert!(rgb.cmpge(last - 1e-6).all() && rgb.max_element() <= peak);
+                assert!(rgb.cross(sdr).abs().max_element() < 1e-6);
+                if peak == 1.0 {
+                    assert_eq!(rgb, sdr);
+                }
+                last = rgb;
+            }
+            let limit = map(sdr, Vec3::splat(65504.0), peak);
+            assert!(limit.abs_diff_eq(sdr * peak, 0.0002));
+        }
     }
 }

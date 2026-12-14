@@ -3,7 +3,7 @@
 //! Provides toggleable upgrades exposed natively on the Paragon tab of Dragon Age's Options menu
 //! (`ModOptionsTab::Paragon`, `Graphics` section) and via environment variables (`PARAGON_LOD`, `PARAGON_AO`,
 //! `PARAGON_AF`, `PARAGON_RELIEF`, `PARAGON_BLOOM`, `PARAGON_SMAA`, `PARAGON_SHARPENING`,
-//! `PARAGON_SUN_SHAFTS`) for live A/B comparison against the vanilla 2009 passes:
+//! `PARAGON_SUN_SHAFTS`, `PARAGON_HDR_OUTPUT`) for live A/B comparison against the vanilla 2009 passes:
 //! - **LOD Distance**: Unified distance multiplier (`1x`, `2x`, `4x`, `8x`, `Max`) scaling SpeedTree foliage,
 //!   creatures, and exterior chunk-tile static models uniformly.
 //! - **Ambient Occlusion (XeGTAO)**: Multi-pass cosine-weighted horizon-based ambient occlusion running
@@ -21,6 +21,7 @@
 //! - **Sharpening (CAS)**: AMD FidelityFX Contrast-Adaptive Sharpening (`ContrastAdaptiveSharpening`)
 //!   bringing out crisp texture detail after anti-aliasing and before Flash UI.
 
+use crate::render::hdr_output::HdrOutputPreference;
 use crate::render::material::character::DaoCharacter;
 use crate::render::material::static_mesh::DaoStatic;
 use crate::render::material::terrain::{DaoTerrain, DaoVista};
@@ -53,6 +54,9 @@ pub const KEY_LOD_DISTANCE: &str = "LodDistance";
 pub const KEY_AO: &str = "EnhancedAo";
 /// Option key for HDR bloom mode.
 pub const KEY_BLOOM: &str = "EnhancedBloom";
+
+/// Display output independent of the in-engine bloom and grading path.
+pub const KEY_HDR_OUTPUT: &str = "HdrOutput";
 
 const LOD_DISTANCE_LABELS: &[&str] = &["1x", "2x", "4x", "8x", "Max"];
 const AO_LABELS: &[&str] = &["Off", "Low", "Medium", "High"];
@@ -425,6 +429,7 @@ pub struct GraphicsEnhancements {
     pub anisotropy: AnisotropyMode,
     pub relief: bool,
     pub bloom: BloomMode,
+    pub hdr_output: HdrOutputPreference,
     pub smaa: bool,
     pub sharpening: SharpeningMode,
     pub sun_shafts: SunShaftsMode,
@@ -438,6 +443,7 @@ impl Default for GraphicsEnhancements {
             anisotropy: AnisotropyMode::default(),
             relief: true,
             bloom: BloomMode::default(),
+            hdr_output: HdrOutputPreference::default(),
             smaa: true,
             sharpening: SharpeningMode::default(),
             sun_shafts: SunShaftsMode::default(),
@@ -461,6 +467,7 @@ pub(crate) struct EnvOverrides {
     anisotropy: Option<AnisotropyMode>,
     relief: Option<bool>,
     bloom: Option<BloomMode>,
+    pub(crate) hdr_output: Option<HdrOutputPreference>,
     smaa: Option<bool>,
     sharpening: Option<SharpeningMode>,
     sun_shafts: Option<SunShaftsMode>,
@@ -473,6 +480,10 @@ impl EnvOverrides {
             ao: text("PARAGON_AO").as_deref().and_then(AoMode::parse_env),
             anisotropy: text("PARAGON_AF").as_deref().and_then(AnisotropyMode::parse_env),
             relief: text("PARAGON_RELIEF").as_deref().and_then(parse_bool_env),
+            hdr_output: text("PARAGON_HDR_OUTPUT")
+                .or_else(|| text("PARAGON_MACOS_EDR"))
+                .as_deref()
+                .and_then(HdrOutputPreference::parse_env),
             bloom: text("PARAGON_BLOOM").as_deref().and_then(BloomMode::parse_env),
             smaa: text("PARAGON_SMAA").as_deref().and_then(parse_bool_env),
             sharpening: text("PARAGON_SHARPENING")
@@ -494,6 +505,9 @@ impl EnvOverrides {
         }
         if let Some(relief) = self.relief {
             target.relief = relief;
+        }
+        if let Some(preference) = self.hdr_output {
+            target.hdr_output = preference;
         }
         if let Some(bloom) = self.bloom {
             target.bloom = bloom;
@@ -540,13 +554,20 @@ impl Plugin for GraphicsEnhancementsPlugin {
             .register_type::<SharpeningMode>()
             .register_type::<SunShaftsMode>()
             .register_type::<BloomMode>()
+            .register_type::<HdrOutputPreference>()
             .register_type::<GraphicsEnhancements>()
             .insert_resource(initial)
             .add_plugins(ExtractResourcePlugin::<GraphicsEnhancements>::default())
             .add_systems(Startup, register_graphics_options)
             .add_systems(
                 Update,
-                (sync_graphics_options, sync_bevy_bloom, sync_bevy_smaa, sync_bevy_cas).chain(),
+                (
+                    sync_graphics_options.after(crate::mods::native_options::load_and_persist_mod_options),
+                    sync_bevy_bloom,
+                    sync_bevy_smaa,
+                    sync_bevy_cas,
+                )
+                    .chain(),
             )
             .add_systems(
                 PostUpdate,
@@ -605,11 +626,19 @@ pub(crate) fn register_graphics_options(
                 BLOOM_LABELS.iter().map(|s| (*s).to_owned()).collect(),
                 enhancements.bloom.to_choice(),
             ),
+            ModOptionEntry::choice(
+                KEY_HDR_OUTPUT,
+                "HDR output",
+                "Use HDR when the current display supports it.",
+                vec!["Auto".to_owned(), "Off".to_owned()],
+                // Environment overrides affect rendering only, never the saved preference.
+                HdrOutputPreference::default().to_choice(),
+            ),
         ],
     });
 }
 
-fn sync_graphics_options(
+pub(super) fn sync_graphics_options(
     registry: Option<Res<ModOptionsRegistry>>,
     settings: Option<Res<crate::settings::Settings>>,
     mut enhancements: ResMut<GraphicsEnhancements>,
@@ -636,6 +665,9 @@ fn sync_graphics_options(
     }
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_BLOOM) {
         next.bloom = BloomMode::from_choice(choice);
+    }
+    if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT) {
+        next.hdr_output = HdrOutputPreference::from_choice(choice);
     }
     if let Some(settings) = settings {
         settings.graphics.enhancements.apply(&mut next);
@@ -951,6 +983,38 @@ mod tests {
     }
 
     #[test]
+    fn hdr_env_override_does_not_change_the_saved_selection() {
+        for (value, saved, expected) in [
+            ("auto", HdrOutputPreference::Off, HdrOutputPreference::Auto),
+            ("off", HdrOutputPreference::Auto, HdrOutputPreference::Off),
+        ] {
+            let mut app = App::new();
+            let mut settings = crate::settings::Settings::default();
+            settings.graphics.enhancements =
+                EnvOverrides::from_lookup(|key| (key == "PARAGON_HDR_OUTPUT").then(|| value.to_owned()));
+            app.init_resource::<ModOptionsRegistry>()
+                .init_resource::<GraphicsEnhancements>()
+                .insert_resource(settings)
+                .add_systems(Startup, register_graphics_options)
+                .add_systems(Update, sync_graphics_options);
+            app.update();
+            app.world_mut().resource_mut::<ModOptionsRegistry>().set_choice(
+                GRAPHICS_MOD_ID,
+                KEY_HDR_OUTPUT,
+                saved.to_choice(),
+            );
+            app.update();
+            assert_eq!(app.world().resource::<GraphicsEnhancements>().hdr_output, expected);
+            assert_eq!(
+                app.world()
+                    .resource::<ModOptionsRegistry>()
+                    .get_choice(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT),
+                Some(saved.to_choice())
+            );
+        }
+    }
+
+    #[test]
     fn graphics_options_register_on_paragon_right_sync_live_and_restore_defaults() {
         let mut app = App::new();
         app.init_resource::<ModOptionsRegistry>()
@@ -974,7 +1038,7 @@ mod tests {
         assert_eq!(section.title, "Graphics");
         assert_eq!(section.tab, ModOptionsTab::Paragon);
         assert_eq!(section.column, Some(ModOptionsColumn::Right));
-        assert_eq!(section.entries.len(), 4);
+        assert_eq!(section.entries.len(), 5);
         assert_eq!(
             app.world().resource::<GraphicsEnhancements>().lod_distance,
             LodDistanceMode::X2
@@ -995,6 +1059,7 @@ mod tests {
             reg.set_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE, LodDistanceMode::Max.to_choice());
             reg.set_choice(GRAPHICS_MOD_ID, KEY_BLOOM, BloomMode::Vanilla.to_choice());
             reg.set_choice(GRAPHICS_MOD_ID, KEY_AO, AoMode::High.to_choice());
+            reg.set_choice(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT, HdrOutputPreference::Off.to_choice());
             reg.set_bool(GRAPHICS_MOD_ID, KEY_SMAA, false);
         }
         app.update();
@@ -1002,6 +1067,7 @@ mod tests {
         assert_eq!(enh.lod_distance, LodDistanceMode::Max);
         assert_eq!(enh.bloom, BloomMode::Vanilla);
         assert_eq!(enh.ao, AoMode::High);
+        assert_eq!(enh.hdr_output, HdrOutputPreference::Off);
         assert_eq!(
             enh.anisotropy,
             AnisotropyMode::X16,

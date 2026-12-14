@@ -195,6 +195,7 @@ struct PreparedTargets {
 /// The targets this frame's effects name, and each draw's values.
 fn prepare_frame(
     plan: Res<FramePlan>,
+    output_state: Res<super::hdr_output::HdrOutputState>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     mut targets: ResMut<FrameTargets>,
@@ -212,7 +213,7 @@ fn prepare_frame(
         previous.output = Some(output);
         previous.definitions.clone_from(&plan.targets);
     }
-    pipelines.prepare_values(&plan, &targets, size, &device, &queue);
+    pipelines.prepare_values(&plan, &targets, size, &device, &queue, output_state.effective_peak());
 }
 
 #[path = "frame/dispatch.rs"]

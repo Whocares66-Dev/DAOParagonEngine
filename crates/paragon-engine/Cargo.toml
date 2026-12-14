@@ -19,6 +19,8 @@ trace = ["bevy/trace"]
 
 [dependencies]
 bevy.workspace = true
+# Use the same surface API and backend features as Bevy.
+wgpu = { version = "30.0.1", default-features = false }
 # The audio output kept alive across device changes (audio_device.rs, #221): the version and features Bevy's audio has.
 rodio = { version = "0.22", default-features = false, features = ["playback"] }
 serde = { version = "1", features = ["derive"] }
@@ -41,6 +43,9 @@ half = "2"
 naga = { version = "30.0.1", features = ["wgsl-in", "spv-out", "msl-out"] }
 # Parses the embedded shaders (render/material.rs's shader_tests): the same parser Bevy's WESL support compiles them with.
 wgsl-parse = "0.6"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGColorSpace"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_Graphics_Dxgi"] }

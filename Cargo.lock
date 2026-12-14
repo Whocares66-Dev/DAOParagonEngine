@@ -5210,6 +5210,7 @@ dependencies = [
  "half",
  "indexmap",
  "naga",
+ "objc2-core-graphics",
  "paragon-assets",
  "paragon-convert",
  "paragon-core",
@@ -5220,6 +5221,7 @@ dependencies = [
  "rodio",
  "serde",
  "serde_json",
+ "wgpu",
  "wgsl-parse",
  "windows",
 ]

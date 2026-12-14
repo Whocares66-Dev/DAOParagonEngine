@@ -245,6 +245,20 @@ fn all_shader_files_are_embedded_in_paragon() {
     );
 }
 
+#[cfg(feature = "gui")]
+#[test]
+fn scaleform_transfers_validate_for_vulkan_and_metal() {
+    // The blit vertex entry uses instance_index, unavailable in Naga's default MSL 1.0.
+    validate_and_lower_with_msl(
+        "Scaleform sRGB blits",
+        crate::ui::gui::frame::SRGB_BLIT_SHADER,
+        msl::Options {
+            lang_version: (2, 1),
+            ..msl::Options::default()
+        },
+    );
+}
+
 #[test]
 fn fullscreen_transfers_validate_for_single_and_msaa_samples() {
     use bevy::asset::Assets;
@@ -269,6 +283,14 @@ fn fullscreen_transfers_validate_for_single_and_msaa_samples() {
         "embedded://paragon_engine/render/shaders/dao_common.wesl",
     );
     cache.set_shader(shaders.add(library.clone()).id(), library);
+    let gamma = Shader::from_wesl(
+        include_str!("shaders/dao_display_gamma.wesl"),
+        "embedded://paragon_engine/render/shaders/dao_display_gamma.wesl",
+    );
+    let gamma_id = shaders.add(gamma.clone()).id();
+    cache.set_shader(gamma_id, gamma);
+    validate_and_lower("dao_display_gamma.wesl", &cache.get(0, gamma_id, &[]).unwrap());
+
     let transfer = Shader::from_wesl(
         include_str!("shaders/dao_vfx_composite.wesl"),
         "embedded://paragon_engine/render/shaders/dao_vfx_composite.wesl",

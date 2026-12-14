@@ -7,8 +7,8 @@
 //!
 //! The option's slider value x (VideoOptions.Gamma, 0 to 1, 0.5 by default) is the gamma `GetGamma` gives: x + 0.5
 //! where x is under 0.5 (0x00AE7104), else (x - 0.5) * 4 + 1 (0x00AF0C88, 0x00AE70F8, 0x00ADE218). At the default that
-//! is 1, a ramp that is the identity, and the camera has no [`DisplayGamma`] then, so no pass is made: the picture is
-//! the same as without this.
+//! is 1. SDR skips this pass at the default. HDR bypasses the byte lookup at the default
+//! and bounds any overshoot from sharpening and dithering before presenting the float frame.
 //!
 //! Here (frame_space.rs has the whole order of the frame): after Bevy's UI pass (the Bink movies and the stand-ins are
 //! its nodes), after the interface's movies (gui.rs, which orders itself between them) and before the blit to the
@@ -16,6 +16,7 @@
 //! the shader does what the device does: byte `i` becomes `ramp[i] >> 8`. On the linear path the pass encodes RGB
 //! before the ramp lookup and decodes the result for the final blit.
 
+use crate::render::hdr_output::HdrOutputState;
 use crate::render::render_path::PathCamera;
 use bevy::core_pipeline::fullscreen_material::{FullscreenMaterial, FullscreenMaterialPlugin};
 use bevy::core_pipeline::upscaling::upscaling;
@@ -39,13 +40,17 @@ impl Default for GammaOption {
     }
 }
 
-/// The ramp on a camera, present only while the gamma is not 1.
-#[derive(Component, ExtractComponent, Clone, Copy, PartialEq, Eq, ShaderType, Debug)]
+/// The final display pass, present for a non-default ramp or an HDR drawable.
+#[derive(Component, ExtractComponent, Clone, Copy, PartialEq, ShaderType, Debug)]
 #[extract_app(RenderApp)]
 pub struct DisplayGamma {
     /// The ramp's entries four to a vector (a uniform array's elements are 16 bytes apart): entry i is `ramp[i / 4][i %
     /// 4]`.
     pub ramp: [UVec4; RAMP_LEN / 4],
+    peak: f32,
+    apply_ramp: u32,
+    reference_white: f32,
+    hdr: u32,
 }
 
 impl DisplayGamma {
@@ -53,6 +58,10 @@ impl DisplayGamma {
     pub fn of_gamma(gamma: f32) -> Self {
         let entries = apply_brightness_contrast_gamma(gamma);
         Self {
+            peak: 1.0,
+            reference_white: 1.0,
+            hdr: 0,
+            apply_ramp: u32::from((gamma - 1.0).abs() > 1e-6),
             ramp: std::array::from_fn(|i| UVec4::from_array(std::array::from_fn(|j| u32::from(entries[i * 4 + j])))),
         }
     }
@@ -83,6 +92,7 @@ impl Plugin for DisplayGammaPlugin {
     fn build(&self, app: &mut App) {
         bevy::asset::embedded_asset!(app, "shaders/dao_display_gamma.wesl");
         app.init_resource::<GammaOption>()
+            .init_resource::<HdrOutputState>()
             .add_plugins(FullscreenMaterialPlugin::<DisplayGamma>::default())
             .add_systems(Update, give_cameras_the_ramp);
     }
@@ -92,14 +102,21 @@ impl Plugin for DisplayGammaPlugin {
 /// the device, which keeps it on the whole presented picture until it is set again; with no camera (no device) nothing.
 pub fn give_cameras_the_ramp(
     option: Res<GammaOption>,
+    output: Res<HdrOutputState>,
     cameras: Query<(Entity, Option<&DisplayGamma>), With<PathCamera>>,
     added_cameras: Query<(), Added<PathCamera>>,
     mut commands: Commands,
 ) {
-    if !option.is_changed() && added_cameras.is_empty() {
+    if !option.is_changed() && added_cameras.is_empty() && !output.is_changed() {
         return;
     }
-    let want = ((option.0 - 1.0).abs() > 1e-6 && option.0 > 0.0).then(|| DisplayGamma::of_gamma(option.0));
+    let ramp = (option.0 - 1.0).abs() > 1e-6 && option.0 > 0.0;
+    let want = (ramp || output.is_active()).then(|| DisplayGamma {
+        peak: output.effective_peak(),
+        reference_white: output.sdr_reference_white(),
+        hdr: u32::from(output.is_active()),
+        ..DisplayGamma::of_gamma(if ramp { option.0 } else { 1.0 })
+    });
     for (camera, have) in &cameras {
         match (want, have.copied()) {
             (Some(want), have) if have != Some(want) => {
@@ -132,6 +149,7 @@ mod tests {
     fn a_changed_gamma_option_is_applied_in_the_frame_and_gamma_one_leaves_the_picture() {
         let mut app = App::new();
         app.init_resource::<GammaOption>()
+            .init_resource::<HdrOutputState>()
             .add_systems(Update, give_cameras_the_ramp);
         let camera = app.world_mut().spawn(PathCamera).id();
         // The default: gamma 1, no ramp.
@@ -150,10 +168,31 @@ mod tests {
     }
 
     #[test]
+    fn hdr_at_default_gamma_skips_the_byte_ramp_and_tracks_headroom() {
+        let mut app = App::new();
+        app.init_resource::<GammaOption>()
+            .insert_resource(crate::render::hdr_output::tests::hdr_state(3.0, 200.0))
+            .add_systems(Update, give_cameras_the_ramp);
+        let camera = app.world_mut().spawn(PathCamera).id();
+        let pass = ramp_after_a_frame(&mut app, camera).unwrap();
+        assert_eq!(
+            (pass.peak, pass.apply_ramp, pass.reference_white, pass.hdr),
+            (3.0, 0, 2.5, 1)
+        );
+        app.insert_resource(GammaOption(1.4));
+        let pass = ramp_after_a_frame(&mut app, camera).unwrap();
+        assert_eq!((pass.apply_ramp, pass.reference_white, pass.hdr), (1, 2.5, 1));
+        app.insert_resource(GammaOption::default());
+        app.insert_resource(HdrOutputState::default());
+        assert_eq!(ramp_after_a_frame(&mut app, camera), None);
+    }
+
+    #[test]
     fn with_no_device_nothing_is_set() {
         // SetGammaRamp: device at +0x100 null skips the call.
         let mut world = World::new();
         world.insert_resource(GammaOption(2.0));
+        world.init_resource::<HdrOutputState>();
         world.spawn_empty();
         world.run_system_once(give_cameras_the_ramp).unwrap();
         assert_eq!(world.query::<&DisplayGamma>().iter(&world).count(), 0);

@@ -373,7 +373,8 @@ mod tests {
     use crate::render::enhancements::{self, GraphicsEnhancements};
     #[cfg(feature = "gui")]
     use crate::render::enhancements::{
-        AoMode, BloomMode, GRAPHICS_MOD_ID, KEY_AO, KEY_BLOOM, KEY_LOD_DISTANCE, KEY_SMAA, LodDistanceMode,
+        AoMode, BloomMode, GRAPHICS_MOD_ID, KEY_AO, KEY_BLOOM, KEY_HDR_OUTPUT, KEY_LOD_DISTANCE, KEY_SMAA,
+        LodDistanceMode,
     };
     use crate::ui::stats_overlay::{self, DEBUG_MOD_ID, KEY_SHOW_STATS};
     #[cfg(feature = "gui")]
@@ -455,6 +456,7 @@ mod tests {
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE, LodDistanceMode::Max.to_choice()));
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_AO, AoMode::High.to_choice()));
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_BLOOM, BloomMode::Highlights.to_choice()));
+            assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT, 1));
             assert!(reg.set_bool(DEBUG_MOD_ID, KEY_SHOW_STATS, true));
             assert!(reg.set_choice(UI_MOD_ID, KEY_UI_SCALE, 3)); // Large (115%)
         }
@@ -485,6 +487,8 @@ LodDistance = Max
 EnhancedAo = High
 # Glow around bright lights and effects.
 EnhancedBloom = Highlights
+# Use HDR when the current display supports it.
+HdrOutput = Off
 
 [Debug]
 # Show performance stats, e.g. FPS
@@ -510,6 +514,7 @@ ui_scale = Large (115%)
             reg2.get_choice(GRAPHICS_MOD_ID, KEY_BLOOM),
             Some(BloomMode::Highlights.to_choice())
         );
+        assert_eq!(reg2.get_choice(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT), Some(1));
         assert_eq!(reg2.get_bool(DEBUG_MOD_ID, KEY_SHOW_STATS), Some(true));
         assert_eq!(reg2.get_choice(UI_MOD_ID, KEY_UI_SCALE), Some(3));
     }

@@ -3,11 +3,12 @@
 //! When the window's physical size exceeds the player's selected resolution class (for example, maximizing
 //! an HD-configured window onto a 4K/5K macOS Retina display), the main 3D game camera and Scaleform/Ruffle
 //! interface render at an aspect-preserving resolution in the selected class (`effective_render_size`), and
-//! a lightweight `PresentCamera` upscales the finished sRGB frame linearly onto the primary window swapchain.
+//! a lightweight `PresentCamera` upscales the finished frame linearly onto the primary window swapchain.
 //! When the window fits within the selected resolution class, the game camera renders 1:1 directly to the
 //! primary window with zero offscreen target or extra pass.
 
 use crate::render::frame::GameFrameEffects;
+use crate::render::hdr_output::HdrOutputState;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::{CameraUpdateSystems, ImageRenderTarget, RenderTarget};
 use bevy::image::ImageSampler;
@@ -91,12 +92,13 @@ struct ScaledPresentNode;
 #[derive(Resource, Default)]
 struct ScaledPresentState {
     image: Option<(UVec2, Handle<Image>)>,
+    hdr: bool,
     camera: Option<Entity>,
     node: Option<Entity>,
     last_logged: Option<(UVec2, UVec2)>,
 }
 
-fn create_scaled_target(images: &mut Assets<Image>, size: UVec2) -> Handle<Image> {
+fn create_scaled_target(images: &mut Assets<Image>, size: UVec2, output: HdrOutputState) -> Handle<Image> {
     let mut image = Image::new_uninit(
         Extent3d {
             width: size.x.max(1),
@@ -104,7 +106,11 @@ fn create_scaled_target(images: &mut Assets<Image>, size: UVec2) -> Handle<Image
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        TextureFormat::Rgba8UnormSrgb,
+        if output.is_active() {
+            output.surface_format()
+        } else {
+            TextureFormat::Rgba8UnormSrgb
+        },
         RenderAssetUsages::RENDER_WORLD,
     );
     image.texture_descriptor.usage |=
@@ -117,6 +123,7 @@ fn create_scaled_target(images: &mut Assets<Image>, size: UVec2) -> Handle<Image
 fn sync_scaled_render_target(
     mut commands: Commands,
     resolution: Res<RenderResolution>,
+    output: Res<HdrOutputState>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut game_cameras: Query<(&mut Camera, &mut RenderTarget), (With<GameFrameEffects>, Without<ScaledPresentCamera>)>,
     mut present_cameras: Query<&mut Camera, With<ScaledPresentCamera>>,
@@ -133,6 +140,7 @@ fn sync_scaled_render_target(
     }
     let (eff_w, eff_h) = resolution.effective_size(window);
     let eff = UVec2::new(eff_w, eff_h);
+    let hdr = output.is_active();
     let scaled = eff != win_phys;
 
     if state.last_logged != Some((eff, win_phys)) {
@@ -179,12 +187,13 @@ fn sync_scaled_render_target(
         return;
     }
 
-    let image_replaced = !state.image.as_ref().is_some_and(|(size, _)| *size == eff);
+    let image_replaced = state.hdr != hdr || !state.image.as_ref().is_some_and(|(size, _)| *size == eff);
     let handle = if image_replaced {
         if let Some((_, old)) = state.image.take() {
             images.remove(&old);
         }
-        let next = create_scaled_target(&mut images, eff);
+        let next = create_scaled_target(&mut images, eff, *output);
+        state.hdr = hdr;
         state.image = Some((eff, next.clone()));
         next
     } else {
@@ -213,6 +222,9 @@ fn sync_scaled_render_target(
         {
             present_cam.is_active = true;
         }
+        if image_replaced {
+            set_present_hdr(&mut commands, camera_entity, hdr);
+        }
         if image_replaced && let Ok(mut img_node) = present_nodes.get_mut(node_entity) {
             img_node.image = handle;
         }
@@ -229,6 +241,7 @@ fn sync_scaled_render_target(
                 },
             ))
             .id();
+        set_present_hdr(&mut commands, camera_entity, hdr);
         let node_entity = commands
             .spawn((
                 ScaledPresentNode,
@@ -250,8 +263,19 @@ fn sync_scaled_render_target(
     }
 }
 
+fn set_present_hdr(commands: &mut Commands, camera: Entity, hdr: bool) {
+    if hdr {
+        commands
+            .entity(camera)
+            .insert((bevy::camera::Hdr, bevy::render::view::Tonemapping::None));
+    } else {
+        commands.entity(camera).remove::<bevy::camera::Hdr>();
+    }
+}
+
 pub(super) fn register(app: &mut App) {
     app.init_resource::<RenderResolution>()
+        .init_resource::<HdrOutputState>()
         .init_resource::<ScaledPresentState>()
         .add_systems(PostUpdate, sync_scaled_render_target.before(CameraUpdateSystems));
 }
@@ -268,6 +292,7 @@ mod tests {
                 selected,
                 explicit_scale: None,
             })
+            .init_resource::<HdrOutputState>()
             .init_resource::<ScaledPresentState>()
             .add_systems(Update, sync_scaled_render_target);
         let mut resolution = WindowResolution::new(window_phys.x, window_phys.y);
@@ -291,6 +316,52 @@ mod tests {
             ))
             .id();
         (app, window, game_cam)
+    }
+
+    #[test]
+    fn hdr_uses_float_through_present_and_returns_to_sdr_at_reference_white() {
+        let size = UVec2::new(1280, 720);
+        let (mut app, _, game) = test_app(UVec2::new(960, 540), size, 1.0);
+        app.insert_resource(crate::render::hdr_output::tests::hdr_state(2.0, 80.0));
+        app.update();
+        let state = app.world().resource::<ScaledPresentState>();
+        let present = state.camera.unwrap();
+        let image = &state.image.as_ref().unwrap().1;
+        assert_eq!(
+            app.world()
+                .resource::<Assets<Image>>()
+                .get(image)
+                .unwrap()
+                .texture_descriptor
+                .format,
+            TextureFormat::Rgba16Float
+        );
+        assert!(app.world().get::<bevy::camera::Hdr>(present).is_some());
+        assert_eq!(
+            app.world().get::<bevy::render::view::Tonemapping>(present),
+            Some(&bevy::render::view::Tonemapping::None)
+        );
+        app.insert_resource(HdrOutputState::default());
+        app.update();
+        assert!(app.world().get::<bevy::camera::Hdr>(present).is_none());
+        let RenderTarget::Image(target) = app.world().get::<RenderTarget>(game).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            app.world()
+                .resource::<Assets<Image>>()
+                .get(&target.handle)
+                .unwrap()
+                .texture_descriptor
+                .format,
+            TextureFormat::Rgba8UnormSrgb
+        );
+        app.world_mut().resource_mut::<RenderResolution>().set_selected(size);
+        app.update();
+        assert!(matches!(
+            app.world().get::<RenderTarget>(game),
+            Some(RenderTarget::Window(WindowRef::Primary))
+        ));
     }
 
     #[test]

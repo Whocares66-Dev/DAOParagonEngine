@@ -1,0 +1,136 @@
+//! Bevy's primary-window screenshot pass requires its private SurfaceData. Read the actual
+//! drawable after the camera submissions, before present, including the HUD and display ramp.
+use super::{HdrOutputState, surface::Presentation};
+use bevy::asset::RenderAssetUsages;
+use bevy::camera::RenderTarget;
+use bevy::prelude::*;
+use bevy::render::renderer::{RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue};
+use bevy::render::view::ExtractedWindow;
+use bevy::render::view::screenshot::{Captured, Capturing, Screenshot, ScreenshotCaptured};
+use bevy::render::{Extract, ExtractSchedule, RenderApp};
+use bevy::window::{PrimaryWindow, WindowRef};
+use std::sync::{Arc, Mutex};
+
+#[derive(Resource, Default)]
+pub(super) struct Pending(pub(super) Vec<Entity>);
+
+#[derive(Resource, Clone, Default)]
+struct Completed(Arc<Mutex<Vec<ScreenshotCaptured>>>);
+
+pub(super) fn register(app: &mut App) {
+    let completed = Completed::default();
+    app.insert_resource(completed.clone())
+        .add_systems(Last, intercept)
+        .add_systems(Update, deliver);
+    app.sub_app_mut(RenderApp)
+        .insert_resource(completed)
+        .init_resource::<Pending>()
+        .add_systems(ExtractSchedule, extract)
+        .add_systems(RenderGraph, capture.in_set(RenderGraphSystems::Finish));
+}
+
+// Mark requests after display selection, including shots queued during startup
+// or in the same frame as the graphics option changed.
+fn intercept(
+    shots: Query<(Entity, &Screenshot), Without<Capturing>>,
+    primary: Query<Entity, With<PrimaryWindow>>,
+    output: Res<Presentation>,
+    mut commands: Commands,
+) {
+    if !output.managed() {
+        return;
+    }
+    let Ok(id) = primary.single() else { return };
+    for (entity, shot) in &shots {
+        if let RenderTarget::Window(window) = shot.0
+            && window.normalize(Some(id)) == WindowRef::Primary.normalize(Some(id))
+        {
+            commands.entity(entity).insert((Capturing, DrawableCapture));
+        }
+    }
+}
+
+#[derive(Component)]
+struct DrawableCapture;
+
+fn extract(mut pending: ResMut<Pending>, shots: Extract<Query<Entity, Added<DrawableCapture>>>) {
+    pending.0.extend(shots.iter());
+}
+
+fn deliver(completed: Res<Completed>, mut commands: Commands) {
+    for shot in completed.0.lock().unwrap().drain(..) {
+        commands.entity(shot.entity).insert(Captured);
+        commands.trigger(shot);
+    }
+}
+
+fn capture(
+    mut pending: ResMut<Pending>,
+    output: Res<HdrOutputState>,
+    windows: Query<&ExtractedWindow, With<PrimaryWindow>>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+    completed: Res<Completed>,
+) {
+    if pending.0.is_empty() {
+        return;
+    }
+    let Ok(window) = windows.single() else { return };
+    let Some(frame) = &window.swap_chain_texture else {
+        return;
+    };
+    let texture = &frame.texture;
+    let size = texture.size();
+    let format = output.surface_format();
+    debug_assert_eq!(texture.format(), format);
+    let width = size.width as usize * format.block_copy_size(None).expect("color drawable") as usize;
+    let stride = RenderDevice::align_copy_bytes_per_row(width);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("HDR drawable capture"),
+        size: stride as u64 * u64::from(size.height),
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                bytes_per_row: Some(stride as u32),
+                ..default()
+            },
+        },
+        size,
+    );
+    queue.submit([encoder.finish()]);
+    let done = completed.0.clone();
+    let entities = std::mem::take(&mut pending.0);
+    let mapped = buffer.clone();
+    buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
+        if let Err(error) = result {
+            warn!("HDR screenshot failed: {error}");
+            return;
+        }
+        let bytes = mapped.slice(..).get_mapped_range().unwrap();
+        let data = bytes
+            .chunks_exact(stride)
+            .flat_map(|row| &row[..width])
+            .copied()
+            .collect();
+        let image = Image::new(
+            size,
+            wgpu::TextureDimension::D2,
+            data,
+            format,
+            RenderAssetUsages::MAIN_WORLD,
+        );
+        let mut shots = done.lock().unwrap();
+        for entity in entities {
+            shots.push(ScreenshotCaptured {
+                entity,
+                image: image.clone(),
+            });
+        }
+    });
+}

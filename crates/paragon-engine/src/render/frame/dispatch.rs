@@ -177,7 +177,7 @@ fn apply_shoulder_cached(
         ctx.render_device().create_bind_group(
             "dao_highlight_shoulder",
             &effects.cache.get_bind_group_layout(&effects.pipelines.shoulder_layout),
-            &BindGroupEntries::single(output.source),
+            &BindGroupEntries::with_indices(((0, output.source), (4, &effects.pipelines.shoulder_values))),
         )
     });
     draw_fullscreen(

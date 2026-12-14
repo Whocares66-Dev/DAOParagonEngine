@@ -82,6 +82,7 @@ pub(super) fn add_engine_plugins(app: &mut App) {
         is_touch_enabled: false,
     })
     .insert_resource(bevy::ui::picking_backend::UiPickingSettings { require_markers: true });
+    app.add_plugins(render::hdr_output::HdrOutputPlugin);
     if gpu_diagnostics {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }

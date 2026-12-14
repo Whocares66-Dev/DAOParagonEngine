@@ -913,6 +913,9 @@ Entities: 42"
         );
         assert_eq!(smaa.sprite, lod_slider.sprite);
         assert_eq!(smaa.sprite, bloom_slider.sprite);
+        let hdr = paragon_gui::patch::find_instance(&patched, "OptHdrOutput_mc").expect("HDR output placed");
+        assert_eq!(hdr.sprite, bloom_slider.sprite);
+        assert!(hdr.y > bloom_slider.y);
         assert!(
             lod_slider.y > smaa.y && bloom_slider.y > lod_slider.y,
             "Graphics sliders should stack cleanly beneath the SMAA toggle"
