@@ -116,9 +116,7 @@ impl Driver {
     ///   1, "gave up part way": the count at the path's +0x48, its flag at +1). A last leg that falls short ends it
     ///   too. A leg that gets to its end resets the count. The leg after a failed one is searched with the cell
     ///   penalties off.
-    /// - A leg whose path holds a cell of kind 7 is the answer 6, the barred cell the one nearest its end (see the
-    ///   comment in the leg: 0x00A54EF0 keeps only that cell as the path and 0x00A4D1F0 answers 6 for it); it clears
-    ///   the active byte.
+    /// - A leg crossing a shut door answers 6 with the last cell of the first doorway and clears the active byte.
     /// - **The corner commit** (0x00A4D4A5 to 0x00A4D4CB, 0x00A4C140, 0x00A4BAA0): a leg that reached its entrance with
     ///   another leg to follow past it commits only part of its path when the turn there is sharp (the squared
     ///   difference of the unit directions leg start to entrance, entrance to next entrance, 1.0 or more): the run of
@@ -261,12 +259,12 @@ impl Driver {
             self.active = false;
             return Slice::NoPath;
         };
-        // The fine search ends by building its path (0x00A54EF0) from the goal or the kept node back to the start, and
-        // then looks along it from that end for a cell the environment calls the barred kind (MapSearchEnvironment's
-        // slot 3, 0x00A45570: kind 7): the first it finds replaces the whole path (the path is that one cell), which
-        // 0x00A4D1F0 then sees is kind 7 and answers 6 with, clearing the active byte. So a shut door's cell anywhere
-        // on a leg's path, the start's included, bars the walk, the cell the one nearest the leg's end.
-        if let Some(&barred) = path.iter().rev().find(|&&(r, c)| grid.is_door_cell(r, c)) {
+        // BuildPath (0x00A54EF0) keeps the goal-side cell of a shut door. Limit that
+        // choice to the first contiguous crossing. A later door can itself block
+        // both approaches to its use spots while an earlier door is still shut
+        // (Fort Drakon, second floor), leaving UseObject retrying forever.
+        let door = |&&(r, c): &&(i32, i32)| grid.is_door_cell(r, c);
+        if let Some(&barred) = path.iter().skip_while(|cell| !door(cell)).take_while(door).last() {
             self.active = false;
             return Slice::Barred(barred);
         }
@@ -422,7 +420,7 @@ pub struct Found {
     pub cells: Vec<(i32, i32)>,
     /// Whether the goal was reached.
     pub complete: bool,
-    /// The answer 6: the kind 7 cell (a shut door's) nearest the end of a stretch's path, no path then.
+    /// The answer 6: the last kind 7 cell of the first door crossing. No path then.
     pub barred: Option<(i32, i32)>,
     /// The driver's calls (0x00A4E1B0's counter, +0x24) up to the answer: for the answer 6 the call of the leg that
     /// gave it (0x00A4D1F0, one leg a call), the setup's calls before it (the super A* the first where there is one,

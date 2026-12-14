@@ -27,10 +27,8 @@ pub struct Route {
     /// Where the creature is to be put (SetPosition 0x00695540) before it walks: only a NearestFree
     /// hit for a start that was not free moves it; a fan search's hit changes the path's start alone.
     pub moved_start: Option<Vec2>,
-    /// The engine's answer 6 (`PATH_ACTION_REQUIRED`): a stretch of the search has a cell of kind 7, a shut
-    /// door's, on its path, which RequestPath refuses: the fine search's path builder (0x00A54EF0) looks along
-    /// the path from its end for such a cell and keeps only it, and 0x00A4D1F0 answers 6 and notes the cell for it
-    /// (a cell of kind 7 first on the path). The cell's middle, the one nearest the stretch's end; `points` is then
+    /// The engine's answer 6 (`PATH_ACTION_REQUIRED`): the middle of the last cell of the first shut door
+    /// crossed by this leg (kind 7). `points` is then
     /// empty, as the engine's path is cleared. The creature's PathBlocker (0x006A7E10) names the placeable over it
     /// (`crate::ai::move_update::path_blocker`), the object the scripts are then told to use.
     pub barred: Option<Vec2>,

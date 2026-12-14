@@ -489,6 +489,32 @@ fn a_door_on_a_leg_is_answered_6_on_that_legs_call_at_the_cell_nearest_its_end()
     );
 }
 
+/// Fort Drakon's second floor detour crosses two shut doors on one leg.
+/// Approaching the second through the first must identify the nearer blocker.
+#[test]
+fn a_walk_through_two_doors_requests_the_first_door_in_travel_order() {
+    let mut grid = open_of(24);
+    for row in 0..24 {
+        for column in [6, 7, 16] {
+            grid.set_kind(row, column, if (9..=13).contains(&row) { DOOR } else { WALL });
+        }
+    }
+    let blocker = |grid: &WalkGrid, start, goal| {
+        grid.find_route(centre(grid, 11, start), centre(grid, 11, goal), Mover::default())
+            .expect("a route")
+            .barred
+            .map(|p| grid.cell_of(p).1)
+    };
+    // Keep the end-most cell of a single thick door.
+    assert_eq!(blocker(&grid, 2, 21), Some(7));
+    assert_eq!(blocker(&grid, 21, 2), Some(16));
+    for row in 9..=13 {
+        grid.set_kind(row, 6, OPENED);
+        grid.set_kind(row, 7, OPENED);
+    }
+    assert_eq!(blocker(&grid, 2, 21), Some(16));
+}
+
 /// When a path is asked for, the search shall start from the cell `RowOfPoint` and `ColumnOfPoint` give the start (the
 /// grid's padding taken off, the quotient rounded), which on a grid whose padding is not half a cell is not the cell
 /// the point lies over. [Pathfinder::Setup 0x00A4D8E0; RowOfPoint 0x00A49410, ColumnOfPoint 0x00A49440]
