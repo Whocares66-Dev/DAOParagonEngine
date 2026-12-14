@@ -79,11 +79,13 @@ pub(crate) struct ScreenshotFigures<'w, 's> {
     transforms: Query<'w, 's, &'static GlobalTransform>,
     meshes: Query<'w, 's, (), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
     materials: Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
+    path_materials: Query<'w, 's, &'static crate::render::render_path::PathMaterials>,
     standards: Query<'w, 's, (), With<MeshMaterial3d<StandardMaterial>>>,
     skins: Query<'w, 's, &'static SkinnedMesh>,
     models: crate::creature::figure::Figured<'w, 's, &'static crate::creature::model_lod::ModelLods>,
     locals: Query<'w, 's, &'static mut Transform, Without<Rig>>,
     rig: Option<Res<'w, crate::ui::portrait::PortraitRig>>,
+    defaults: Option<Res<'w, crate::render::material::DefaultTextures>>,
 }
 
 /// The screenshot's target, read back, written as the picture its path's extension names (a JPG: no alpha, so the
@@ -162,11 +164,13 @@ pub(crate) fn char_gen_screenshot(
         transforms,
         meshes,
         materials,
+        path_materials,
         standards,
         skins,
         models,
         locals,
         rig,
+        defaults,
     } = figures;
     if stage.screenshot.is_none()
         && (screenshot.figure.is_some() || screenshot.made.is_some() || screenshot.copy.is_some())
@@ -278,7 +282,9 @@ pub(crate) fn char_gen_screenshot(
                     skins: &skins,
                     meshes: &meshes,
                     materials: &materials,
+                    path_materials: &path_materials,
                     models: &models,
+                    default_white: defaults.as_deref().map(|d| &d.white),
                 };
                 let pair = Pair {
                     root: copy.source,

@@ -237,6 +237,7 @@ fn dressed_copy(with_face: bool) {
                   skins: Query<&'static SkinnedMesh>,
                   meshes: Query<(), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
                   materials: Query<&'static MeshMaterial3d<DaoCharacter>>,
+                  path_materials: Query<&'static crate::render::render_path::PathMaterials>,
                   models: crate::creature::figure::Figured<&'static crate::creature::model_lod::ModelLods>| {
                 let cloned = cloned_from.get(copy).expect("ClonedFrom present");
                 let parts = Parts {
@@ -244,7 +245,9 @@ fn dressed_copy(with_face: bool) {
                     skins: &skins,
                     meshes: &meshes,
                     materials: &materials,
+                    path_materials: &path_materials,
                     models: &models,
+                    default_white: None,
                 };
                 let pair = Pair {
                     root: source,
@@ -317,4 +320,123 @@ fn attached_effect_visual_mesh_does_not_block_figure_settlement_or_leak_into_pap
     let cloned_map = world.get::<ClonedFrom>(copy).expect("ClonedFrom attached");
     assert!(cloned_map.0.contains_key(&body));
     assert!(!cloned_map.0.contains_key(&vfx_mesh));
+}
+
+#[test]
+fn paperdoll_dress_strips_world_vfx_remote_material_fade_and_glow_overrides() {
+    use super::dress::{Pair, Parts, dress};
+    use crate::render::material::character::{DaoCharacter, base_character, provide_remote_material_params};
+    use crate::render::material_fade::{ActiveFade, FadeMode, MaterialOverride};
+    use crate::render::render_path::{PathMaterials, Vanilla};
+    use crate::ui::portrait::{ClonedFrom, Rig, copy_of};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::mesh::skinning::SkinnedMesh;
+    use bevy::render::render_resource::BlendState;
+
+    let mut world = World::new();
+    let mut images = Assets::<Image>::default();
+    let white = images.add(Image::default());
+    let crust_decal = images.add(Image::default());
+    world.insert_resource(images);
+
+    let rmp_active = [Vec4::new(0.8, 0.9, 0.3, 1.0), Vec4::new(0.9, 1.5, 0.0, 1.0)];
+    let mut authored = base_character();
+    authored.params.misc.x = 1.0;
+    authored.params.tint = Vec4::ZERO;
+    authored.params.rmp = rmp_active;
+    authored.remote_decal = crust_decal.clone();
+    let authored_state = authored.state;
+    let authored_order = authored.order;
+
+    let mut faded = authored.clone();
+    faded.params.misc.x = 0.35;
+    faded.params.tint = Vec4::new(0.4, 0.3, 0.1, 0.0);
+    faded.state.depth_write = false;
+    faded.state.blend = Some(BlendState::ALPHA_BLENDING);
+    faded.order = -2.0;
+
+    let mut characters = Assets::<DaoCharacter>::default();
+    let orig_handle = characters.add(authored);
+    let faded_handle = characters.add(faded);
+    world.insert_resource(characters);
+
+    let source = world.spawn(Transform::IDENTITY).id();
+    let mut pm = PathMaterials::new(Vanilla::Character(faded_handle.clone()), None);
+    pm.override_state = Some(Box::new(MaterialOverride {
+        original: Vanilla::Character(orig_handle.clone()),
+        own: Vanilla::Character(faded_handle.clone()),
+        fade: Some(ActiveFade {
+            mode: FadeMode::Model,
+            snapshot_tint: None,
+        }),
+        tint: None,
+        keep_own: false,
+    }));
+    let mesh = world
+        .spawn((
+            Mesh3d(Handle::default()),
+            MeshMaterial3d(faded_handle.clone()),
+            pm,
+            ChildOf(source),
+        ))
+        .id();
+
+    let copy = world
+        .run_system_once(
+            move |mut commands: Commands, locals: Query<&mut Transform, Without<Rig>>| {
+                copy_of(&mut commands, source, &locals)
+            },
+        )
+        .unwrap();
+    let cloned_mesh = *world.get::<ClonedFrom>(copy).unwrap().0.get(&mesh).unwrap();
+    let white_for_dress = white.clone();
+
+    world
+        .run_system_once(
+            move |mut commands: Commands,
+                  mut characters: ResMut<Assets<DaoCharacter>>,
+                  children: Query<&'static Children>,
+                  cloned_from: Query<&'static ClonedFrom>,
+                  skins: Query<&'static SkinnedMesh>,
+                  meshes: Query<(), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
+                  materials: Query<&'static MeshMaterial3d<DaoCharacter>>,
+                  path_materials: Query<&'static PathMaterials>,
+                  models: crate::creature::figure::Figured<&'static crate::creature::model_lod::ModelLods>| {
+                let cloned = cloned_from.get(copy).expect("ClonedFrom present");
+                let parts = Parts {
+                    children: &children,
+                    skins: &skins,
+                    meshes: &meshes,
+                    materials: &materials,
+                    path_materials: &path_materials,
+                    models: &models,
+                    default_white: Some(&white_for_dress),
+                };
+                let pair = Pair {
+                    root: source,
+                    copy,
+                    layer: 2,
+                };
+                dress(&mut commands, &parts, &mut characters, &pair, &cloned.0, |m| m);
+            },
+        )
+        .unwrap();
+
+    let paper_handle = &world.get::<MeshMaterial3d<DaoCharacter>>(cloned_mesh).unwrap().0;
+    assert_ne!(paper_handle, &faded_handle);
+    assert_ne!(paper_handle, &orig_handle);
+    let characters = world.resource::<Assets<DaoCharacter>>();
+    let paper = characters.get(paper_handle).unwrap();
+    assert_eq!(paper.params.misc.x, 1.0);
+    assert_eq!(paper.params.tint, Vec4::ZERO);
+    assert_eq!(paper.state, authored_state);
+    assert_eq!(paper.order, authored_order);
+    assert_eq!(paper.params.rmp, provide_remote_material_params(None, None));
+    assert_eq!(paper.remote_decal, white);
+
+    // The live world figure retains its active Fade Shroud / remote material state untouched.
+    let world_mat = characters.get(&faded_handle).unwrap();
+    assert_eq!(world_mat.params.misc.x, 0.35);
+    assert_eq!(world_mat.params.rmp, rmp_active);
+    assert_eq!(world_mat.remote_decal, crust_decal);
 }

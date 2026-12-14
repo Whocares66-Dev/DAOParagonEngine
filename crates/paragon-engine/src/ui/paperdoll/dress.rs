@@ -1,4 +1,5 @@
-use crate::render::material::character::DaoCharacter;
+use crate::render::material::character::{DaoCharacter, provide_remote_material_params};
+use crate::render::render_path::PathMaterials;
 use bevy::camera::visibility::RenderLayers;
 use bevy::ecs::entity::EntityHashMap;
 use bevy::mesh::skinning::SkinnedMesh;
@@ -11,7 +12,9 @@ pub(super) struct Parts<'a, 'w, 's> {
     pub(super) skins: &'a Query<'w, 's, &'static SkinnedMesh>,
     pub(super) meshes: &'a Query<'w, 's, (), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
     pub(super) materials: &'a Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
+    pub(super) path_materials: &'a Query<'w, 's, &'static PathMaterials>,
     pub(super) models: &'a crate::creature::figure::Figured<'w, 's, &'static crate::creature::model_lod::ModelLods>,
+    pub(super) default_white: Option<&'a Handle<Image>>,
 }
 
 /// A figure's creature, the copy made of it (`copy_of`) and the render layer the copy is drawn on.
@@ -65,11 +68,25 @@ pub(super) fn dress(
         }
         let mut entity = commands.entity(d);
         entity.insert(RenderLayers::layer(pair.layer));
-        if let Ok(MeshMaterial3d(handle)) = parts.materials.get(d)
-            && let Some(material) = characters.get(handle).cloned()
+        // Clone from the pre-override authored material when an active fade (e.g. Fade Shroud,
+        // stealth, camera cutoff) or hover/glow tint replaced `MeshMaterial3d`, and strip any
+        // live VFX remote material (`rmp` / `remote_decal`) so world spell VFX do not carry into
+        // the paperdoll.
+        let source_handle = parts
+            .path_materials
+            .get(d)
+            .ok()
+            .and_then(PathMaterials::original_character)
+            .or_else(|| parts.materials.get(d).ok().map(|m| &m.0));
+        if let Some(handle) = source_handle
+            && let Some(mut material) = characters.get(handle).cloned()
         {
+            material.params.rmp = provide_remote_material_params(None, None);
+            if let Some(white) = parts.default_white {
+                material.remote_decal = white.clone();
+            }
             let made = characters.add(own(material));
-            crate::render::render_path::PathMaterials::bind_private_character(&mut entity, &made);
+            PathMaterials::bind_private_character(&mut entity, &made);
             materials.push(made);
         }
     }
