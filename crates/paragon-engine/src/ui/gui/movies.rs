@@ -1086,8 +1086,9 @@ mod tests {
             paragon_gui::patch::remove_timeline_instance(&swf, "Black_mc").is_none(),
             "Black_mc should already be stripped from converted chargen.gfx"
         );
+        // The scaled background is placed inside a sprite. The removal helper scans only the main timeline.
         assert!(
-            paragon_gui::patch::remove_timeline_instance(&swf, "blackbackground_mc").is_some(),
+            paragon_gui::patch::find_instance(&swf, "blackbackground_mc").is_some(),
             "screen-scaled blackbackground_mc must remain intact"
         );
     }

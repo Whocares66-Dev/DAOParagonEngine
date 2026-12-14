@@ -149,8 +149,10 @@ fn alistair_chest_template_failure_reaches_both_assembly_paths() {
         Some("hm_arm_medd_0")
     );
 
-    // Keep an indexed override in place while making its stored extent unreadable.
-    std::fs::write(&path, []).unwrap();
+    // Loose overrides are read at their current length. An empty file is a successful read.
+    // A directory at the indexed path forces an I/O error even when running as root.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
     let mut look = template_look(&install, UTC, None).unwrap();
     for error in [
         assemble(&install, UTC).unwrap_err(),
@@ -159,7 +161,8 @@ fn alistair_chest_template_failure_reaches_both_assembly_paths() {
         assert!(error.contains("read error") && error.contains(&chest_file), "{error}");
     }
 
-    std::fs::write(&live_chest, []).unwrap();
+    std::fs::remove_file(&live_chest).unwrap();
+    std::fs::create_dir(&live_chest).unwrap();
     let live = vec![LookItem::of_template(4, "live_525_chest")];
     let live = template_look(&install, UTC, Some(live)).unwrap();
     let error = assemble_look(&install, &live, None).unwrap_err();
@@ -169,6 +172,7 @@ fn alistair_chest_template_failure_reaches_both_assembly_paths() {
     );
 
     // A complete read of corrupt bytes is a parse failure with the same resource name.
+    std::fs::remove_dir(&path).unwrap();
     std::fs::write(&path, vec![0; bytes.len()]).unwrap();
     let error = assemble(&install, UTC).unwrap_err();
     assert!(error.contains(&chest_file) && !error.contains("read error"), "{error}");

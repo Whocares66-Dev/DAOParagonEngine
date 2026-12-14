@@ -758,6 +758,10 @@ pub(super) mod resolve_material_object_tests {
 
         // Detail-level keying: detail 0 and detail 3 occupy distinct cache entries and stay in parity with Loader.
         definitions.set_detail(0);
+        // Match live_material::rebind, which invalidates the area cache but keeps the shared detail-keyed cache.
+        world
+            .resource_mut::<crate::world::level::loader::AreaRenderCache>()
+            .clear_for_rebind();
         let detail0 = resolve_material_object(&install, &definitions, "anvil_01").expect("anvil_01 detail 0");
         let loaded_detail0 = world
             .run_system_once_with(probe_loader_object, "anvil_01".to_owned())
