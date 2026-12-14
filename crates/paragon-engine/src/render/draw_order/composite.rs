@@ -1,7 +1,7 @@
 //! Attachment transitions inside DAO's forward draw sequence. Keep the original depth
 //! and per-sample colour through world -> rings -> figures and every transparent run.
 use super::opaque::{CharacterOpaque3d, GuiOpaque3d};
-use crate::render::material::effects::AUTHORED_FORMAT;
+use crate::render::material::effects::{AUTHORED_FORMAT, VFX_AUTHORED};
 use bevy::camera::{MainPassResolutionOverride, Viewport};
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::core_3d::{
@@ -119,9 +119,7 @@ fn uses_authored_target(pipeline: &RenderPipelineDescriptor) -> bool {
     pipeline
         .fragment
         .as_ref()
-        .and_then(|fragment| fragment.targets.first())
-        .and_then(Option::as_ref)
-        .is_some_and(|target| target.format == AUTHORED_FORMAT)
+        .is_some_and(|fragment| fragment.shader_defs.contains(&VFX_AUTHORED.into()))
 }
 
 fn prepare(
@@ -470,15 +468,18 @@ fn transparent_runs_never_move_a_draw_across_a_domain_boundary() {
 
 #[test]
 fn retained_draws_follow_their_pipeline_even_without_a_material_instance() {
-    let pipeline = |format: TextureFormat| RenderPipelineDescriptor {
+    let pipeline = |shader_defs| RenderPipelineDescriptor {
         fragment: Some(FragmentState {
-            targets: vec![Some(format.into())],
+            targets: vec![Some(TextureFormat::Rgba16Float.into())],
+            shader_defs,
             ..default()
         }),
         ..default()
     };
-    let hdr = pipeline(TextureFormat::Rgba16Float);
-    let effect = pipeline(AUTHORED_FORMAT);
+    let hdr = pipeline(vec![]);
+    let effect = pipeline(vec![VFX_AUTHORED.into()]);
+    let disabled = pipeline(vec![ShaderDefVal::Bool(VFX_AUTHORED.into(), false)]);
+    assert!(!uses_authored_target(&disabled));
     assert_eq!(
         runs([&hdr, &effect, &hdr].into_iter().map(uses_authored_target)),
         [(false, 0..1), (true, 1..2), (false, 2..3)]

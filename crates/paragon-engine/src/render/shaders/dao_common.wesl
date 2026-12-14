@@ -60,12 +60,22 @@ fn srgb_to_linear_extended(c: vec3<f32>) -> vec3<f32> {
     return pow(max(c, vec3<f32>(0.0)), vec3<f32>(WORKING_GAMMA));
 }
 
-// Only an opaque depth-writing effect bypasses authored-space blending.
+// Reject NaN and infinity per channel before blending. Check the exponent bits
+// directly so this also works with fast floating-point comparisons.
+fn vfx_finite(c: vec4<f32>) -> vec4<f32> {
+    let exponent = vec4<u32>(0x7f800000u);
+    return select(c, vec4<f32>(0.0), (bitcast<vec4<u32>>(c) & exponent) == exponent);
+}
+
+// Sprite, Chunky and both reticle paths share this output. Preserve over-white
+// tints, but keep even malformed inputs finite in half precision (128^2.2 < 65504).
 fn vfx_output(rgb: vec3<f32>, alpha: f32) -> vec4<f32> {
-    @if(VFX_OPAQUE)
-    return vec4<f32>(srgb_to_linear_extended(rgb), saturate(alpha));
+    let c = vfx_finite(vec4<f32>(rgb, alpha));
+    let colour = clamp(c.rgb, vec3<f32>(0.0), vec3<f32>(128.0));
+    @if(VFX_AUTHORED)
+    return vec4<f32>(colour, saturate(c.a));
     @else
-    return vec4<f32>(rgb, saturate(alpha));
+    return vec4<f32>(srgb_to_linear_extended(colour), saturate(c.a));
 }
 
 // Converts a hardware *Srgb-sampled RGB value (IEC 61966-2-1 linear) into pure γ=2.2 working linear.

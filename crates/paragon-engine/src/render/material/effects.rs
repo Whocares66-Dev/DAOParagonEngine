@@ -12,20 +12,22 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::{ShaderDefVal, ShaderRef};
 use std::sync::OnceLock;
 
-/// The DAO back buffer is UNORM. Its blend factors, separate portrait alpha and write
-/// masks are installed unchanged. Only opaque depth writers stay on the linear target.
+/// Keep DAO's authored-space blend factors and portrait alpha, with room above white.
 pub(in crate::render) const AUTHORED_FORMAT: bevy::render::render_resource::TextureFormat =
-    bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+    bevy::render::render_resource::TextureFormat::Rgba16Float;
+
+/// The linear scene can use the same format. The shader variant also identifies
+/// authored draws in the sorted phase, even after their material is gone.
+pub(in crate::render) const VFX_AUTHORED: &str = "VFX_AUTHORED";
 
 fn specialize_effect(descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor, draw: &Draw) {
     crate::render::state::apply(descriptor, draw);
-    if let Some(fragment) = descriptor.fragment.as_mut() {
-        if draw.alpha_mode() == AlphaMode::Opaque {
-            fragment.shader_defs.push("VFX_OPAQUE".into());
-        } else {
-            for target in fragment.targets.iter_mut().flatten() {
-                target.format = AUTHORED_FORMAT;
-            }
+    if draw.alpha_mode() != AlphaMode::Opaque
+        && let Some(fragment) = descriptor.fragment.as_mut()
+    {
+        fragment.shader_defs.push(VFX_AUTHORED.into());
+        for target in fragment.targets.iter_mut().flatten() {
+            target.format = AUTHORED_FORMAT;
         }
     }
 }
@@ -391,7 +393,7 @@ mod tests {
         use bevy::render::render_resource::{
             BlendOperation, ColorWrites, FragmentState, RenderPipelineDescriptor, TextureFormat,
         };
-        let hdr = TextureFormat::Rgba16Float;
+        let scene = TextureFormat::Bgra8UnormSrgb;
         let portrait = Draw {
             blend: Some(BlendState::ALPHA_BLENDING),
             depth_write: false,
@@ -399,17 +401,19 @@ mod tests {
             ..Draw::opaque()
         }
         .apply_state(true);
-        for (draw, format) in [(portrait, AUTHORED_FORMAT), (Draw::opaque(), hdr)] {
+        for (draw, format) in [(portrait, AUTHORED_FORMAT), (Draw::opaque(), scene)] {
             let mut descriptor = RenderPipelineDescriptor {
                 fragment: Some(FragmentState {
-                    targets: vec![Some(hdr.into())],
+                    targets: vec![Some(scene.into())],
                     ..default()
                 }),
                 ..default()
             };
             descriptor.multisample.count = 4;
             specialize_effect(&mut descriptor, &draw);
-            let target = descriptor.fragment.as_ref().unwrap().targets[0].as_ref().unwrap();
+            let fragment = descriptor.fragment.as_ref().unwrap();
+            assert_eq!(fragment.shader_defs.contains(&VFX_AUTHORED.into()), draw == portrait);
+            let target = fragment.targets[0].as_ref().unwrap();
             assert_eq!(target.format, format);
             assert_eq!(target.blend, draw.blend);
             assert_eq!(
@@ -420,53 +424,7 @@ mod tests {
         }
         assert_eq!(portrait.blend.unwrap().alpha.operation, BlendOperation::Max);
     }
-
-    // Reference the two actual blend factors and UNORM conversion at each draw.
-    fn composite(scene: Vec3, layers: &[(Vec3, f32, bevy::render::render_resource::BlendFactor)]) -> Vec3 {
-        use crate::render::frame_space::{WORKING_GAMMA, srgb_to_linear_rgb};
-        use bevy::render::render_resource::BlendFactor;
-        let unorm = |v: Vec3| (v.clamp(Vec3::ZERO, Vec3::ONE) * 255.).round() / 255.;
-        let before = unorm(scene.map(|c| c.max(0.).powf(WORKING_GAMMA.recip())));
-        let mut dst = before;
-        for &(src, a, factor) in layers {
-            let keep = match factor {
-                BlendFactor::One => 1.,
-                BlendFactor::OneMinusSrcAlpha => 1. - a,
-                _ => panic!("unexpected DAO blend"),
-            };
-            dst = unorm(src * a + dst * keep);
-        }
-        if dst == before { scene } else { srgb_to_linear_rgb(dst) }
-    }
-
-    #[test]
-    fn authored_layers_match_dx9_over_rock_daylight_smoke_and_hdr() {
-        use crate::render::frame_space::{WORKING_GAMMA, srgb_to_linear_rgb};
-        use bevy::render::render_resource::BlendFactor::{One, OneMinusSrcAlpha};
-        let show = |rgb: Vec3| rgb.map(|v| v.powf(WORKING_GAMMA.recip())) * 255.;
-        let ground = |v| srgb_to_linear_rgb(Vec3::splat(v / 255.));
-        let tint = Vec3::new(76., 127., 255.) / 255.;
-        for (background, mask, expected) in [
-            (10., 118., [27., 40., 73.]),
-            (180., 118., [153., 166., 199.]),
-            (10., 22., [13., 16., 23.]),
-        ] {
-            let plane = (tint, mask / 255. * 0.3, OneMinusSrcAlpha);
-            let actual = show(composite(ground(background), &[plane; 2]));
-            assert!(actual.abs_diff_eq(Vec3::from_array(expected), 1.1), "{actual}");
-        }
-        let shield = (Vec3::splat(74. / 255.), 0.13, One);
-        for background in [0., 180.] {
-            let red = show(composite(ground(background), &[shield])).x;
-            assert!((red - background - 9.62).abs() < 0.51);
-        }
-        let smoke = (Vec3::ZERO, 0.5, OneMinusSrcAlpha);
-        assert!(show(composite(Vec3::ONE, &[smoke])).abs_diff_eq(Vec3::splat(128.), 0.01));
-        assert!(show(composite(Vec3::ONE, &[shield, smoke])).abs_diff_eq(Vec3::splat(128.), 0.01));
-        assert!(show(composite(Vec3::ONE, &[smoke, shield])).abs_diff_eq(Vec3::splat(138.), 0.01));
-        assert_eq!(composite(ground(240.), &[shield; 3]), Vec3::ONE);
-        let hdr = Vec3::new(4., 0.01234, 1.5);
-        assert_eq!(composite(hdr, &[]), hdr);
-        assert_eq!(composite(hdr, &[(tint, 0., OneMinusSrcAlpha)]), hdr);
-    }
 }
+
+#[cfg(test)]
+mod composite_tests;

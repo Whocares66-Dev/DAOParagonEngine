@@ -411,7 +411,8 @@ fn water_and_flowing_water_ssr_shaders_link_and_validate() {
 }
 
 #[test]
-fn vfx_universal_soft_particles_validates_enabled_and_disabled() {
+fn vfx_meshes_and_soft_particles_validate_in_both_colour_spaces() {
+    use crate::render::material::effects::VFX_AUTHORED;
     use bevy::asset::Assets;
     use bevy::shader::{Shader, ShaderCache, ShaderCacheSource, ShaderDefVal};
 
@@ -441,6 +442,9 @@ fn vfx_universal_soft_particles_validates_enabled_and_disabled() {
             }
             fn mesh_position_local_to_clip(world_from_local: mat4x4<f32>, vertex_position: vec4<f32>) -> vec4<f32> {
                 return world_from_local * vertex_position;
+            }
+            fn mesh_normal_local_to_world(normal: vec3<f32>, instance_index: u32) -> vec3<f32> {
+                return normal;
             }"#,
         ),
         (
@@ -477,6 +481,29 @@ fn vfx_universal_soft_particles_validates_enabled_and_disabled() {
     let vfx_id = shaders.add(vfx.clone()).id();
     cache.set_shader(vfx_id, vfx);
 
+    let mesh = Shader::from_wesl(
+        include_str!("shaders/dao_vfx_mesh.wesl"),
+        "embedded://paragon_engine/render/shaders/dao_vfx_mesh.wesl",
+    );
+    let mesh_id = shaders.add(mesh.clone()).id();
+    cache.set_shader(mesh_id, mesh);
+    let msl_options = || msl::Options {
+        lang_version: (2, 1),
+        ..Default::default()
+    };
+    for authored in [false, true] {
+        let defs = [
+            ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
+            ShaderDefVal::Bool(VFX_AUTHORED.into(), authored),
+        ];
+        let wgsl = cache.get(0, mesh_id, &defs).unwrap();
+        validate_and_lower_with_msl(
+            &format!("dao_vfx_mesh.wesl (authored={authored})"),
+            &wgsl,
+            msl_options(),
+        );
+    }
+
     for (depth_prepass, multisampled, disabled) in [
         (false, false, false),
         (true, false, false),
@@ -492,18 +519,15 @@ fn vfx_universal_soft_particles_validates_enabled_and_disabled() {
         if disabled {
             defs.push(ShaderDefVal::Bool("DISABLE_UNIVERSAL_SOFT_PARTICLES".into(), true));
         }
-        for opaque in [false, true] {
-            defs.push(ShaderDefVal::Bool("VFX_OPAQUE".into(), opaque));
+        for authored in [false, true] {
+            defs.push(ShaderDefVal::Bool(VFX_AUTHORED.into(), authored));
             let wgsl = cache.get(0, vfx_id, &defs).unwrap();
             validate_and_lower_with_msl(
                 &format!(
-                    "dao_vfx.wesl (prepass={depth_prepass}, msaa={multisampled}, disabled={disabled}, opaque={opaque})"
+                    "dao_vfx.wesl (prepass={depth_prepass}, msaa={multisampled}, disabled={disabled}, authored={authored})"
                 ),
                 &wgsl,
-                msl::Options {
-                    lang_version: (2, 1),
-                    ..Default::default()
-                },
+                msl_options(),
             );
             defs.pop();
         }
@@ -743,16 +767,32 @@ fn dao_terrain_samples_all_atlas_layers_with_explicit_gradients() {
     );
 }
 
-// Let Naga evaluate the actual projection and sampling expressions with constant fixture inputs.
-// This keeps the viewport regressions runnable on builders without a graphics adapter.
+// Let Naga evaluate the actual shader expressions with constant fixture inputs.
+// This keeps the numerical regressions runnable on builders without a graphics adapter.
 fn shader_section<'a>(shader: &'a str, start: &str, end: &str) -> &'a str {
     let from = shader.find(start).unwrap();
     shader[from..].split_once(end).unwrap().0
 }
 
-fn check_coordinates(source: &str) {
+fn check_constants(source: &str) {
     let wgsl = source.replace("let ", "const ");
     naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
+}
+
+#[test]
+fn vfx_shoulder_preserves_ldr_and_attenuated_highlights_and_bounds_stacks() {
+    let shader = include_str!("shaders/dao_vfx_composite.wesl");
+    let shoulder = shader_section(shader, "let knee =", "\n}").replace("return ", "let result = ");
+    check_constants(&format!(
+        "
+        const reference = vec3f(0.1, 2.5, 0.0);
+        const colour = vec3f(0.75, 2.125, 8.0);
+        {shoulder}
+        const_assert result.x == colour.x;
+        const_assert result.y == colour.y;
+        const_assert abs(result.z - 1.98995) < 0.00001;
+        "
+    ));
 }
 
 fn pillarboxed_view() -> (
@@ -802,7 +842,7 @@ fn gtao_reconstructs_viewport_local_positions() {
     let contact = shader_section(shader, "let sample_uv =", "if (sample_uv");
     let lookup =
         shader_section(shader, "let scene_z = linear_depth_uv(", "let depth_diff").replace("linear_depth_uv(", "(");
-    check_coordinates(
+    check_constants(
         &format!(
             "
         const viewport = {};
@@ -863,7 +903,7 @@ fn sun_shafts_project_into_pillarboxed_viewport() {
         format!("{march} {delta} const_assert abs(delta.x) < 0.00001;"),
         format!("{uv} {ray} const_assert abs(view_dir.x - {:?}) < 0.00001;", to_sun.x),
     ] {
-        check_coordinates(
+        check_constants(
             &format!("{inputs} {check}")
                 .replace("in.uv", "target_uv")
                 .replace("u.", ""),
@@ -878,7 +918,7 @@ fn water_refraction_stays_inside_viewport() {
     // Cleared prepass depth leaves sample_uv at refr_uv, even for an outward ripple.
     let ripple = shader_section(shader, "let uv_offset = clamp(", "let refr_raw =");
     for (edge, direction) in [(320.5, -1.0), (2239.5, 1.0)] {
-        check_coordinates(
+        check_constants(
             &format!(
                 "
             const WATER_REFRACTION_MAX_UV = 0.018f;
