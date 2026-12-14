@@ -65,6 +65,46 @@ mod tests {
     }
 
     #[test]
+    fn character_highlight_and_probe_mip_follow_dx9() {
+        let shader = include_str!("shaders/dao_character.wesl");
+        let body = crate::render::shader_fn_body(shader, "fragment");
+        assert!(body.contains("srgb_to_linear_extended(authored_diffuse + authored_specular)"));
+        assert!(body.contains("let lod = (1.0 - authored_exponent / 255.0) * 9.0"));
+        assert!(body.contains("dao_env_fresnel_boost(n, v, authored_exponent)"));
+        assert!(
+            body.contains(
+                "blinn_phong_light(n, v, l, linear_to_authored_signed(mat_sun_color().rgb), direct_exponent)"
+            )
+        );
+        assert!(body.contains("let authored_exponent = mask.a * 255.0 + 1.0"));
+        assert!(body.contains("let direct_exponent = dao_calmed_exponent(authored_exponent, n)"));
+        for (shader, variant) in [("armtnt", 0), ("notnt", 1), ("", 5)] {
+            for lod in [1, 2] {
+                let pixel = format!("ch{lod}{shader}.psh");
+                assert_eq!(
+                    paragon_core::rendering::material_instance::character_variant(&pixel),
+                    Some(variant)
+                );
+            }
+        }
+        let diffuse = 0.3;
+        let specular = 0.05;
+        let combined = srgb_to_linear_scalar(diffuse + specular);
+        assert!((combined.powf(WORKING_GAMMA.recip()) - diffuse - specular).abs() < 1e-6);
+        assert!(combined > srgb_to_linear_scalar(diffuse) + srgb_to_linear_scalar(specular));
+        for alpha in [32_u8, 43] {
+            let gloss = f32::from(alpha) / 255.0 * 255.0 + 1.0;
+            for variance in [0., 0.03, 0.18] {
+                let direct = 2.0 / (2.0 / (gloss + 2.) + variance) - 2.;
+                assert_eq!(1_f32.powf(direct), 1.);
+                let lod = (1.0 - gloss / 255.0) * 9.;
+                let expected = if alpha == 43 { 7.447059 } else { 7.835294 };
+                assert!((lod - expected).abs() < 1e-5);
+            }
+        }
+    }
+
+    #[test]
     fn srgb_decode_uses_pure_power_law_preserving_shadow_products_and_headroom() {
         assert_eq!(srgb_to_linear_rgb(Vec3::ZERO), Vec3::ZERO);
         assert_eq!(srgb_to_linear_rgb(Vec3::ONE), Vec3::ONE);

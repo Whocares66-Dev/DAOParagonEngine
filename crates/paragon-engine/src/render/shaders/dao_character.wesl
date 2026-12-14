@@ -69,7 +69,7 @@
 // light in [9]/[11] (g_bShaderControlBooleans[0]),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, Lit, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, apply_scene_fog, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_to_linear_signed, authored_relief, dao_relief_factor, dao_calmed_exponent, dao_skin_subsurface, dao_gore_wet_sheen};
+import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, dao_specular_light_linear, dao_env_fresnel_boost, apply_scene_fog, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_to_linear_signed, authored_relief, dao_relief_factor, dao_calmed_exponent, dao_skin_subsurface, dao_gore_wet_sheen};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
@@ -908,7 +908,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let n = select(normalize(normal.z * geometric + normal.x * t + normal.y * b), lower, family.x > 0.5 || cloth);
 
     let mask = sample_specular(in.uv);
-    let exponent = dao_calmed_exponent(mask.a * 255.0 + 1.0, n);
+    // The mask selects a probe mip. Only direct lights see the screen-space AA filter.
+    let authored_exponent = mask.a * 255.0 + 1.0;
+    let direct_exponent = dao_calmed_exponent(authored_exponent, n);
 
     var diffuse_authored = vec3<f32>(0.0);
     var specular_authored = vec3<f32>(0.0);
@@ -921,11 +923,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, light.pos_reach.w) * point_light_shadow(p, geometric, light.pos_reach.xyz);
         if (light.color.w >= 0.5) {
-            let lit = dao_specular_light_linear(n, v, to_light / d, light.color.rgb, exponent);
+            let lit = dao_specular_light_linear(n, v, to_light / d, light.color.rgb, direct_exponent);
             diffuse_linear += fall * lit.diffuse;
             specular_linear += fall * lit.specular;
         } else {
-            let lit = dao_specular_light_authored(n, v, to_light / d, linear_to_authored_signed(light.color.rgb), exponent);
+            let lit = blinn_phong_light(n, v, to_light / d, linear_to_authored_signed(light.color.rgb), direct_exponent);
             diffuse_authored += fall * lit.diffuse;
             specular_authored += fall * lit.specular;
         }
@@ -936,14 +938,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let to_light = dyn0.xyz - p;
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, dyn0.w);
-        let lit = dao_specular_light_authored(n, v, to_light / d, linear_to_authored_signed(mat_dynamic_light(1u).rgb), exponent);
+        let lit = blinn_phong_light(n, v, to_light / d, linear_to_authored_signed(mat_dynamic_light(1u).rgb), direct_exponent);
         diffuse_authored += fall * lit.diffuse;
         specular_authored += fall * lit.specular;
     }
     let sun_dir = mat_sun_direction();
     if (sun_dir.w > 0.0) {
         let l = -sun_dir.xyz;
-        let lit = dao_specular_light_authored(n, v, l, linear_to_authored_signed(mat_sun_color().rgb), exponent);
+        let lit = blinn_phong_light(n, v, l, linear_to_authored_signed(mat_sun_color().rgb), direct_exponent);
         var sun_sh = 1.0;
         if (dot(n, l) > 0.0) {
             sun_sh = character_sun_shadow(p, geometric, sun_shadow_to_light());
@@ -983,58 +985,54 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             }
         }
     }
-    var colour_of = iec_to_working_linear(decal.rgb);
-    var highlight_of = iec_to_working_linear(mask.rgb);
+    let decal_srgb = iec_linear_to_srgb(decal.rgb);
+    let mask_srgb = iec_linear_to_srgb(mask.rgb);
+    var albedo_authored = decal_srgb;
+    var highlight_authored = mask_srgb;
     if (variant.x < 0.5) {
         // Ch1ArmTnt: composite authored sRGB albedo & tint colours (including .tnt values > 1.0 scaled by w^2),
-        // then decode the resulting albedo and highlight once into linear HDR space for lighting.
+        // keeping the scalar tint weights and highlight in the same domain as the DX9 lighting.
         let tm = mat_tint_mask();
         let tint = sample_tint(in.uv);
-        let decal_srgb = iec_linear_to_srgb(decal.rgb);
-        let mask_srgb = iec_linear_to_srgb(mask.rgb);
         let w = tint * tm[0];                                   // r6
         let skin = (tm[8].rgb - vec3<f32>(1.0)) * w.a + vec3<f32>(1.0);
         let skinned = decal_srgb * skin;                        // r9
         let tinted = tm[2].rgb * w.r + tm[4].rgb * w.g + tm[6].rgb * w.b;
-        colour_of = srgb_to_linear_extended(max(
+        albedo_authored = max(
             skinned + (w.r + w.g + w.b) * (tinted - skinned),
             vec3<f32>(0.0),
-        ));
+        );
         let s = tint.rgb * tm[1].rgb;                           // r5
         let tinted_highlight = tm[3].rgb * s.r + tm[5].rgb * s.g + tm[7].rgb * s.b;
-        highlight_of = srgb_to_linear_extended(max(
+        highlight_authored = max(
             mix(mask_srgb, tinted_highlight, s.r + s.g + s.b),
             vec3<f32>(0.0),
-        ));
+        );
     } else if (variant.x > 9.5) {
         // Ch1MulTnt.psh (variant 10; ch1multnt.psh from the install, read against ch1notnt.psh and ch1.psh): the skin and
         // the three tinted colours of Ch1ArmTnt, but multiplied on the texture, decal x skin x ((tinted - 1) x (w.r + w.g
         // + w.b) + 1), and Ch1's highlight over all four channels.
         let tm = mat_tint_mask();
         let tint = sample_tint(in.uv);
-        let decal_srgb = iec_linear_to_srgb(decal.rgb);
-        let mask_srgb = iec_linear_to_srgb(mask.rgb);
         let w = tint * tm[0];
         let skin = (tm[8].rgb - vec3<f32>(1.0)) * w.a + vec3<f32>(1.0);
         let tinted = tm[2].rgb * w.r + tm[4].rgb * w.g + tm[6].rgb * w.b;
-        colour_of = srgb_to_linear_extended(max(
+        albedo_authored = max(
             decal_srgb * skin * ((tinted - vec3<f32>(1.0)) * (w.r + w.g + w.b) + vec3<f32>(1.0)),
             vec3<f32>(0.0),
-        ));
+        );
         let s = tint * tm[1];
         let tinted_highlight = tm[3].rgb * s.r + tm[5].rgb * s.g + tm[7].rgb * s.b + tm[9].rgb * s.a;
-        highlight_of = srgb_to_linear_extended(max(
+        highlight_authored = max(
             mix(mask_srgb, tinted_highlight, s.r + s.g + s.b + s.a),
             vec3<f32>(0.0),
-        ));
+        );
     } else if (variant.x > 4.5) {
         // Ch1 (LerpedTint, and Cloth1.psh's, the same lines; ch1.psh.asm lines 219-232): the mask's alpha is a fourth tint like the others (C8, C9),
         // its colour put in the texture's place by the four channels' sum rather than multiplying it as
         // Ch1ArmTnt's skin does: the helmets' and weapons' metal (DAOLib dev/CHARACTERS.md, "Skin on a body part").
         let tm = mat_tint_mask();
         let tint = sample_tint(in.uv);
-        let decal_srgb = iec_linear_to_srgb(decal.rgb);
-        let mask_srgb = iec_linear_to_srgb(mask.rgb);
         let w = tint * tm[0];                                   // r6
         let tinted = tm[2].rgb * w.r + tm[4].rgb * w.g + tm[6].rgb * w.b + tm[8].rgb * w.a;
         var colour_srgb = mix(decal_srgb, tinted, w.r + w.g + w.b + w.a);
@@ -1049,8 +1047,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             colour_srgb = mix(iec_linear_to_srgb(heraldry.rgb), colour_srgb, heraldry.a);
             highlight_srgb = highlight_srgb * heraldry.a;
         }
-        colour_of = srgb_to_linear_extended(max(colour_srgb, vec3<f32>(0.0)));
-        highlight_of = srgb_to_linear_extended(max(highlight_srgb, vec3<f32>(0.0)));
+        albedo_authored = max(colour_srgb, vec3<f32>(0.0));
+        highlight_authored = max(highlight_srgb, vec3<f32>(0.0));
     }
 
     // The room probe's cube, by the reflection of the eye about the normal in the level's axes (z
@@ -1059,11 +1057,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let n_game = game_axes(n);
     let v_game = game_axes(v);
     let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
-    let lod = (1.0 - exponent / 255.0) * 9.0;
-    let reflection_authored = iec_linear_to_srgb(sample_reflection_level(r_game, lod).rgb) * misc.y * dao_env_fresnel_boost(n, v, exponent);
-    let total_specular = max(srgb_to_linear_extended(specular_authored * 3.0 + reflection_authored) + specular_linear * 1.5, vec3<f32>(0.0));
+    let lod = (1.0 - authored_exponent / 255.0) * 9.0;
+    let reflection_authored = iec_linear_to_srgb(sample_reflection_level(r_game, lod).rgb) * misc.y * dao_env_fresnel_boost(n, v, authored_exponent);
+    // Ch1ArmTnt / Ch1 / Ch1NoTnt add the masked highlight before the framebuffer transfer.
+    let authored_diffuse = (ambient_authored + diffuse_authored) * albedo_authored;
+    let authored_specular = (3.0 * specular_authored + reflection_authored) * highlight_authored * falloff;
+    let colour_of = srgb_to_linear_extended(albedo_authored);
+    var colour = srgb_to_linear_extended(authored_diffuse + authored_specular);
+    colour += diffuse_linear * colour_of;
+    colour += specular_linear * 1.5 * srgb_to_linear_extended(highlight_authored) * falloff;
     let irradiance = max(srgb_to_linear_extended(ambient_authored + diffuse_authored) + diffuse_linear, vec3<f32>(0.0));
-    var colour = irradiance * colour_of + total_specular * highlight_of * falloff;
     var active_irradiance = irradiance;
     if (face) {
         // Face0.psh: the baked diffuse's alpha is the highlight's strength (convert.rs).

@@ -255,6 +255,19 @@ mod tint_block_tests {
     use bevy::prelude::*;
 
     #[test]
+    fn installed_iron_and_silverite_preserve_specular_weights_and_overbright_colours() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let tint = |file| {
+            let authored = crate::convert::tint(&install.read(file).unwrap()).unwrap();
+            equipment_tint_mask([Vec4::ZERO; 10], Some(authored), None)
+        };
+        assert!((tint("t3_arm_irn.tnt")[1].x - 1.35).abs() < 1e-5);
+        assert!((tint("t3_arm_hst.tnt")[3].z - 5.22).abs() < 1e-5);
+    }
+
+    #[test]
     fn equipment_tint_preserves_authored_srgb_colours_including_overbright_tnt_values() {
         let colour = Vec4::new(1.9462, 1.4728, 1.2624, -0.0);
         let authored = [colour; 10];

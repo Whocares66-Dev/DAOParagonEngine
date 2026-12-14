@@ -523,3 +523,89 @@ impl Loader<'_> {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::material::DefaultTextures;
+    use crate::world::level::drawing::DrawAssets;
+    use crate::world::level::lights::LevelProbe;
+    use crate::world::level::material_object::resolve_material_object_tests::loader_world;
+    use crate::world::level::{Install, MaterialDefinitions};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::render::render_resource::{TextureFormat, TextureViewDimension};
+    use std::sync::Arc;
+
+    #[test]
+    fn oghren_heavy_dwarven_armour_binds_the_authored_material_and_probe() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let definitions = Arc::new(paragon_assets::Materials::open(&crate::test_support::game().unwrap()).unwrap());
+        definitions.set_detail(3);
+        let mut world = loader_world(install, definitions);
+        world.insert_resource(crate::world::level::pictures::PictureStats::new(Some(0), true));
+        world
+            .run_system_once(
+                |install: Res<Install>,
+                 definitions: Res<MaterialDefinitions>,
+                 defaults: Res<DefaultTextures>,
+                 mut assets: DrawAssets| {
+                    let mut loader = assets.scene_loader(&install.0, &definitions.0, &defaults, default());
+                    let model = paragon_assets::Model::parse(&install.0.read("dm_arm_hvyd_0.mmh").unwrap()).unwrap();
+                    let mesh = model
+                        .nodes()
+                        .into_iter()
+                        .filter_map(|node| node.mesh)
+                        .find(|mesh| mesh.material.eq_ignore_ascii_case("pm_arm_hvyd"))
+                        .expect("heavy dwarven chest");
+                    let object = loader.object(&mesh.material).unwrap();
+                    assert_eq!(object.pixel_shader, "ch1armtnt.psh");
+                    assert_eq!(
+                        object
+                            .texture("mml_tspecularmask")
+                            .unwrap()
+                            .to_ascii_lowercase()
+                            .trim_end_matches(".dds"),
+                        "pm_arm_hvyd_0s"
+                    );
+                    let mask =
+                        paragon_formats::dds::decode(&install.0.read("pm_arm_hvyd_0s.dds").unwrap(), 512).unwrap();
+                    let shoulder = (437 * mask.width as usize + 264) * 4;
+                    assert_eq!(mask.rgba[shoulder + 3], 43);
+                    let probe = "brc100d_probe_7e";
+                    let cube = paragon_assets::Cube::decode(&install.0.read(&format!("{probe}.dds")).unwrap()).unwrap();
+                    let image = convert::cube_image(&cube, true);
+                    assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8UnormSrgb);
+                    assert_eq!(image.texture_descriptor.size.depth_or_array_layers, 6);
+                    assert_eq!(image.texture_descriptor.mip_level_count, 9);
+                    assert_eq!(
+                        image.texture_view_descriptor.unwrap().dimension,
+                        Some(TextureViewDimension::Cube)
+                    );
+                    let pixels = image.data.unwrap();
+                    assert!(pixels.chunks_exact(4).any(|p| p[0] != 0));
+                    assert!(pixels.iter().eq(cube.faces.iter().flatten().flatten()));
+                    loader.probes.push(LevelProbe {
+                        at: Vec3::ZERO,
+                        irradiance: [0.; 48],
+                        cube: probe.to_owned(),
+                        room: None,
+                    });
+                    for index in [None, Some(0)] {
+                        let lighting = ObjectLighting {
+                            probe: index,
+                            ..default()
+                        };
+                        let handle = loader.character_material(&mesh.material, &object, &lighting);
+                        let material = loader.characters.get(&handle).unwrap();
+                        assert_eq!(material.params.variant.x, 0.);
+                        assert_eq!(material.params.misc.y, 1.);
+                        assert_eq!(material.params.falloff, Vec4::new(0.6, 11., 1.5, 1.5));
+                        assert_eq!(material.reflection == defaults.black_cube, index.is_none());
+                    }
+                },
+            )
+            .unwrap();
+    }
+}
