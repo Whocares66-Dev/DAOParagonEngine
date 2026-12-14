@@ -72,9 +72,9 @@ const CRATE: i32 = 40;
 fn arriving(timeout: Option<f32>, material: Option<i32>) -> Cells {
     let prj = TABLE_PROJECTILES.to_string();
     let mut t = Cells::default()
-        .int("materialtypes", CHEST_MATERIAL, "Sound_MatType", CHAIN)
-        .text("sound_item_materials", CHAIN, "Label", "Armor-Chain")
-        .text("sound_item_materials", SOUND_MATERIAL, "Label", "Arrow")
+        .int("89", CHEST_MATERIAL, "Sound_MatType", CHAIN)
+        .text("153", CHAIN, "Label", "Armor-Chain")
+        .text("153", SOUND_MATERIAL, "Label", "Arrow")
         .text("sound_weapon_hits", SOUND_MATERIAL, "Armor-Chain", "hits/arrow/chain")
         .text("sound_weapon_hits", SOUND_MATERIAL, "Unknown", "hits/arrow/unknown")
         .text("placeable_types", CRATE, "Arrow", "crate/arrow");

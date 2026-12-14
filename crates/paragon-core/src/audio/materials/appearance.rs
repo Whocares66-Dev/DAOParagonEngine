@@ -46,7 +46,7 @@ fn get_slot_sound_mat_type(data: &dyn Data, base_item: u16, variation: u8) -> Op
     let sheet = if variation as i8 == -1 || base_item == NO_BASE_ITEM {
         DEFAULT_VARIATION_SHEET
     } else {
-        bitm_base::variation_worksheet_by_file(data, i32::from(base_item))?
+        bitm_base::variation_worksheet(data, i32::from(base_item))?
     };
     item_variations::sound_mat_type(data, sheet, i32::from(variation))
 }

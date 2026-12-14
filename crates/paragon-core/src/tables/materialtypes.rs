@@ -10,5 +10,5 @@ table! { materialtypes = 89 {
     /// So it answers none, and each reader's port holds its own.
     material: Int "Material" 0x56BCE3D9, absent by reader;
     /// `SetSoundMaterials` 0x006A0910 keeps the appearance material. `PlayImpactSound` 0x006A0220 keeps the chest material.
-    sound_mat_type: Int "Sound_MatType" 0xBB8AD13B via file, absent by reader;
+    sound_mat_type: Int "Sound_MatType" 0xBB8AD13B, absent by reader;
 } }

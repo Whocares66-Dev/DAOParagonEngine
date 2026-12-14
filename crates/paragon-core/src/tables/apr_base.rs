@@ -80,17 +80,17 @@ table! { apr_base = 2 {
     /// `AppearanceEntry::Load` (0x00748370) leaves the overlay tree name empty when the cell is absent.
     overlay_tree: Text "OverlayTree" 0x4375DAC6, absent "";
     /// `SetSoundMaterials` 0x006A0910 starts with the footstep label Unknown.
-    sound_footstep_type: Text "Sound_Footstep_Type" via file, absent "Unknown";
+    sound_footstep_type: Text "Sound_Footstep_Type", absent "Unknown";
     /// `SetSoundMaterials` 0x006A0910 starts with the size label Unknown.
-    sound_monster_size: Text "Sound_Monster_Size" via file, absent "Unknown";
+    sound_monster_size: Text "Sound_Monster_Size", absent "Unknown";
     /// `SetSoundMaterials` 0x006A0910 starts each hand's sound material at -1.
-    sound_unarmed: Int "Sound_Unarmed" via file, absent -1;
+    sound_unarmed: Int "Sound_Unarmed", absent -1;
     /// Use unarmed sounds for held weapons when set. `SetSoundMaterials` 0x006A0910 defaults to false.
-    disabled_weapon_sounds: Bool "Disabled_Weapon_Sounds" via file, absent false;
+    disabled_weapon_sounds: Bool "Disabled_Weapon_Sounds", absent false;
     /// Use the appearance's default armour sound when set. `SetSoundMaterials` 0x006A0910 defaults to false.
-    disabled_armor_sounds: Bool "Disabled_Armor_Sounds" via file, absent false;
+    disabled_armor_sounds: Bool "Disabled_Armor_Sounds", absent false;
     /// `SetSoundMaterials` 0x006A0910 starts the armour sound material at 0.
-    sound_default_armor: Int "Sound_Default_Armor" via file, absent 0;
+    sound_default_armor: Int "Sound_Default_Armor", absent 0;
     /// Whether the appearance can bleed; 1 where absent (`CCCreature::CanBleed` 0x006A3A30).
     b_can_bleed: Int "BCanBleed" 0x423AD260, absent 1;
     /// Whether the appearance has turn attacks; false where absent (`CCCreature::GetAppearanceHasTurnAttacks`

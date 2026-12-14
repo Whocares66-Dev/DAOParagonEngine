@@ -78,10 +78,5 @@ table! { bitm_base = 6 {
     /// The weapon overlay animation tree, empty where absent.
     wield_model_overlay: Text "WieldModelOverlay", absent "";
     /// `SetSoundMaterials` 0x006A0910 uses -1 for a weapon without a sound material (0x006A0BF3).
-    inv_sound_type: Int "InvSoundType" 0x7E0505A1 via file, absent -1;
+    inv_sound_type: Int "InvSoundType" 0x7E0505A1, absent -1;
 } }
-
-/// The audio reader selects the individual base file for the variation worksheet.
-pub fn variation_worksheet_by_file(tables: &dyn crate::world::game::Data, row: i32) -> Option<i32> {
-    tables.m2da_int(-1, "Variation_Worksheet", row, "bitm_base")
-}

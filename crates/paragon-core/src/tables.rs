@@ -77,9 +77,9 @@
 //! `GetM2DARowIdFromRowIndex` and `GetM2DAColumns` read a column a script names at run time. They go through
 //! [`by_script`], the only module that takes a column from outside a declaration.
 //!
-//! **The trait under it.** The getters read through the [`Data`] trait's by-name readers by default, so every fixture
-//! that answers today answers the same. A declaration can use `via file` to read an individual file, `via hash` /
-//! `via HashedInt` for a hashed lookup, or `via Float` for a float-stored boolean.
+//! **The trait under it.** The getters read through the [`Data`] trait's merged worksheet readers by ID (`ID`), so
+//! every expansion and DLC extension table is merged automatically. A declaration can use `via hash` / `via HashedInt`
+//! for a hashed lookup, or `via Float` for a float-stored boolean.
 
 use crate::world::game::Data;
 
@@ -493,15 +493,6 @@ macro_rules! table {
     };
     (@read Bool $tables:ident, $name:literal, $row:ident, $file:ident, Float) => {
         $tables.m2da_float(ID, $name, $row, "").map(|v| v != 0.0)
-    };
-    (@read Int $tables:ident, $name:literal, $row:ident, $file:ident, file) => {
-        $tables.m2da_int(-1, $name, $row, stringify!($file))
-    };
-    (@read Text $tables:ident, $name:literal, $row:ident, $file:ident, file) => {
-        $tables.m2da_string(-1, $name, $row, stringify!($file))
-    };
-    (@read Bool $tables:ident, $name:literal, $row:ident, $file:ident, file) => {
-        $tables.m2da_int(-1, $name, $row, stringify!($file)).map(|v| v != 0)
     };
     (@read Int $tables:ident, $name:literal, $row:ident, $file:ident, hash) => {
         $tables.m2da_int_hashed(ID, $crate::tables::column_hash($name) as i32, $row)

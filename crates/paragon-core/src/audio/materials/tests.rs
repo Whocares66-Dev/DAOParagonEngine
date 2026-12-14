@@ -96,13 +96,13 @@ fn fixture_model() -> ModelState {
 
 fn tables() -> Cells {
     Cells::default()
-        .text("apr_base", APPEARANCE, "Sound_Footstep_Type", " Humanoid_Large ")
-        .int("apr_base", APPEARANCE, "Sound_Unarmed", 9)
-        .int("apr_base", APPEARANCE, "Sound_Default_Armor", 17)
-        .int("bitm_base", i32::from(SWORD), "InvSoundType", 1)
-        .int("materialtypes", CHAIN_MATERIAL, "Sound_MatType", 12)
-        .text("sound_item_materials", 12, "Label", "Armor-Chain")
-        .text("sound_item_materials", 0, "Label", "INVALID")
+        .text("2", APPEARANCE, "Sound_Footstep_Type", " Humanoid_Large ")
+        .int("2", APPEARANCE, "Sound_Unarmed", 9)
+        .int("2", APPEARANCE, "Sound_Default_Armor", 17)
+        .int("6", i32::from(SWORD), "InvSoundType", 1)
+        .int("89", CHAIN_MATERIAL, "Sound_MatType", 12)
+        .text("153", 12, "Label", "Armor-Chain")
+        .text("153", 0, "Label", "INVALID")
         .text("sound_weapon_hits", 1, "Armor-Chain", "hits/sword/chain")
         .text("sound_weapon_hits", 1, "Unknown", "hits/sword/unknown")
 }
@@ -139,7 +139,7 @@ fn set_sound_materials_leaves_a_hand_at_minus_one_where_its_cell_is_missing() {
 /// 0x006A0AFC: with the weapons' sounds disabled both hands are the unarmed material, whatever they hold.
 #[test]
 fn set_sound_materials_reads_unarmed_for_both_hands_where_weapon_sounds_are_disabled() {
-    let t = tables().int("apr_base", APPEARANCE, "Disabled_Weapon_Sounds", 1);
+    let t = tables().int("2", APPEARANCE, "Disabled_Weapon_Sounds", 1);
     let m = materials(&t, &creature(Some(SWORD), 0, 0xFF));
     assert_eq!((m.right, m.left), (9, 9));
 }
@@ -148,17 +148,17 @@ fn set_sound_materials_reads_unarmed_for_both_hands_where_weapon_sounds_are_disa
 /// no row and the armour is Flesh, not the appearance's default; and Disabled_Armor_Sounds keeps the default.
 #[test]
 fn set_sound_materials_takes_the_materials_sound_type_whatever_its_value() {
-    let zero = tables().int("materialtypes", CHAIN_MATERIAL, "Sound_MatType", 0);
+    let zero = tables().int("89", CHAIN_MATERIAL, "Sound_MatType", 0);
     let m = materials(&zero, &creature(None, CHAIN_MATERIAL, 0xFF));
     assert_eq!(m.armour, 16, "not the default armour's 17");
-    let silent = tables().int("apr_base", APPEARANCE, "Disabled_Armor_Sounds", 1);
+    let silent = tables().int("2", APPEARANCE, "Disabled_Armor_Sounds", 1);
     assert_eq!(materials(&silent, &creature(None, CHAIN_MATERIAL, 0xFF)).armour, 17);
 }
 
 /// 0x006A096E and 0x006A0A00: a label the row lacks is "Unknown"; one it holds is read as it is.
 #[test]
 fn set_sound_materials_reads_the_footstep_type_and_size_or_unknown() {
-    let t = tables().text("apr_base", APPEARANCE, "Sound_Monster_Size", "Large");
+    let t = tables().text("2", APPEARANCE, "Sound_Monster_Size", "Large");
     let m = materials(&t, &creature(None, 0, 0xFF));
     assert_eq!((m.footstep.as_str(), m.size.as_str()), ("Humanoid_Large", "Large"));
     let bare = materials(&Cells::default(), &creature(None, 0, 0xFF));
@@ -173,8 +173,8 @@ fn set_sound_materials_reads_the_footstep_type_and_size_or_unknown() {
 #[test]
 fn set_sound_materials_trims_only_spaces_and_tabs_from_the_labels() {
     let t = tables()
-        .text("apr_base", APPEARANCE, "Sound_Footstep_Type", "\t Humanoid Large \t")
-        .text("apr_base", APPEARANCE, "Sound_Monster_Size", " Large\n");
+        .text("2", APPEARANCE, "Sound_Footstep_Type", "\t Humanoid Large \t")
+        .text("2", APPEARANCE, "Sound_Monster_Size", " Large\n");
     let m = materials(&t, &creature(None, 0, 0xFF));
     assert_eq!(m.footstep, "Humanoid Large");
     assert_eq!(m.size, "Large\n");
@@ -185,7 +185,7 @@ fn set_sound_materials_trims_only_spaces_and_tabs_from_the_labels() {
 #[test]
 fn a_held_items_hand_takes_its_inventory_sound_type_or_minus_one() {
     const SHIELD: u16 = 8;
-    let t = tables().int("bitm_base", i32::from(SHIELD), "InvSoundType", 4);
+    let t = tables().int("6", i32::from(SHIELD), "InvSoundType", 4);
     let mut o = creature(Some(SWORD), 0, 0xFF);
     o.slot_looks.base_item[usize::from(slot_of_inventory_slot(SLOT_OFFHAND))] = SHIELD;
     let m = materials(&t, &o);
@@ -210,9 +210,12 @@ fn an_empty_hand_takes_the_unarmed_sound_or_minus_one() {
 /// is missing: the hands stay -1.
 #[test]
 fn disabled_weapon_sounds_read_no_inventory_sound_type() {
-    let t = Cells::default()
-        .int("apr_base", APPEARANCE, "Disabled_Weapon_Sounds", 1)
-        .int("bitm_base", i32::from(SWORD), "InvSoundType", 1);
+    let t = Cells::default().int("2", APPEARANCE, "Disabled_Weapon_Sounds", 1).int(
+        "6",
+        i32::from(SWORD),
+        "InvSoundType",
+        1,
+    );
     let m = materials(&t, &creature(Some(SWORD), 0, 0xFF));
     assert_eq!((m.right, m.left), (NO_HAND_MATERIAL, NO_HAND_MATERIAL));
 }
@@ -220,7 +223,7 @@ fn disabled_weapon_sounds_read_no_inventory_sound_type() {
 /// 0x006A0C0D and 0x006A0C29: the armour is Sound_Default_Armor where the row has it, else 0 (which is Flesh).
 #[test]
 fn the_armour_starts_at_the_default_armour_or_zero() {
-    let t = tables().int("apr_base", APPEARANCE, "Sound_Default_Armor", 11);
+    let t = tables().int("2", APPEARANCE, "Sound_Default_Armor", 11);
     assert_eq!(materials(&t, &creature(None, 0, 0xFF)).armour, 11);
     assert_eq!(materials(&Cells::default(), &creature(None, 0, 0xFF)).armour, 16);
 }
@@ -230,9 +233,9 @@ fn the_armour_starts_at_the_default_armour_or_zero() {
 fn a_chest_material_not_above_zero_keeps_the_default_armour() {
     const SHEET: i32 = 400;
     let t = tables()
-        .int("materialtypes", -1, "Sound_MatType", 12)
-        .int("materialtypes", 0, "Sound_MatType", 12)
-        .int("bitm_base", i32::from(CHEST), "Variation_Worksheet", SHEET)
+        .int("89", -1, "Sound_MatType", 12)
+        .int("89", 0, "Sound_MatType", 12)
+        .int("6", i32::from(CHEST), "Variation_Worksheet", SHEET)
         .int(&SHEET.to_string(), 3, "SoundMatType", 23);
     for material in [0, -1] {
         assert_eq!(materials(&t, &creature(None, material, 3)).armour, 17);
@@ -257,7 +260,7 @@ fn an_armour_outside_the_sound_tables_rows_is_flesh() {
         (26, 16),
         (-5, 16),
     ] {
-        let t = Cells::default().int("apr_base", APPEARANCE, "Sound_Default_Armor", default);
+        let t = Cells::default().int("2", APPEARANCE, "Sound_Default_Armor", default);
         assert_eq!(materials(&t, &creature(None, 0, 0xFF)).armour, armour, "{default}");
     }
 }
@@ -285,7 +288,7 @@ fn armour_by_sheet(t: Cells, base_item: u16, variation: u8) -> i32 {
 }
 
 fn with_sheet() -> Cells {
-    tables().int("bitm_base", i32::from(CHEST), "Variation_Worksheet", SHEET)
+    tables().int("6", i32::from(CHEST), "Variation_Worksheet", SHEET)
 }
 
 /// `EquipmentVariationTable` (0x00748550) chooses the worksheet the chest's armour is read from, a row each:
@@ -299,7 +302,7 @@ fn with_sheet() -> Cells {
 /// - 0x0074859F: a worksheet number the store has no table for reads nothing: the materialtypes' value stands.
 #[test]
 fn equipment_variation_table_0x00748550_chooses_the_chests_worksheet() {
-    let no_table = tables().int("bitm_base", i32::from(CHEST), "Variation_Worksheet", 999);
+    let no_table = tables().int("6", i32::from(CHEST), "Variation_Worksheet", 999);
     for (t, base_item, variation, armour) in [
         (with_sheet(), CHEST, 0xFF, 24),
         (with_sheet(), NO_BASE_ITEM, VARIATION, 24),
@@ -403,9 +406,9 @@ fn the_impact_label_is_the_chest_materials_label_trimmed_or_unknown() {
         (34, " INVALID"),
         (35, " \t "),
     ];
-    let t = labels.iter().fold(tables(), |t, &(row, label)| {
-        t.text("sound_item_materials", row, "Label", label)
-    });
+    let t = labels
+        .iter()
+        .fold(tables(), |t, &(row, label)| t.text("153", row, "Label", label));
     let mut o = creature(None, CHAIN_MATERIAL, 0xFF);
     o.slot_looks.material[1] = 13;
     assert_eq!(impact_armour_label(&t, &o).as_deref(), Some("Armor-Chain"));
@@ -430,7 +433,7 @@ fn the_impact_label_is_the_chest_materials_label_trimmed_or_unknown() {
 /// 0x006A0397 to 0x006A040A: the label is lowercased into sound_weapon_hits' column, the row the weapon's material.
 #[test]
 fn the_impact_is_the_weapons_row_under_the_label_ignoring_case() {
-    let t = tables().text("sound_item_materials", 30, "Label", "ARMOR-chain");
+    let t = tables().text("153", 30, "Label", "ARMOR-chain");
     assert_eq!(impact_on(&t, 30).as_deref(), Some("hits/sword/chain"));
     assert_eq!(impact_on(&t, CHAIN_MATERIAL).as_deref(), Some("hits/sword/chain"));
     assert_eq!(
@@ -443,7 +446,7 @@ fn the_impact_is_the_weapons_row_under_the_label_ignoring_case() {
 /// 0x006A040C: no cell at the weapon's material and the label plays nothing.
 #[test]
 fn an_impact_the_hits_table_lacks_plays_nothing() {
-    let t = tables().text("sound_item_materials", 30, "Label", "Armor-Leather");
+    let t = tables().text("153", 30, "Label", "Armor-Leather");
     assert_eq!(impact_on(&t, 30), None);
 }
 
@@ -488,9 +491,9 @@ fn play_weapon_hit_sound_plays_the_hits_cell_at_the_material_under_the_surfaces_
         (1, "Sand", ""),
         (-1, "Armor-Chain", "hits/negative"),
     ];
-    let t = surfaces.iter().fold(tables(), |t, &(row, label)| {
-        t.text("sound_geometry_mat_types", row, "Label", label)
-    });
+    let t = surfaces
+        .iter()
+        .fold(tables(), |t, &(row, label)| t.text("156", row, "Label", label));
     let t = hits.iter().fold(t, |t, &(row, column, event)| {
         t.text("sound_weapon_hits", row, column, event)
     });
@@ -531,7 +534,7 @@ fn the_grounds_sound_byte_holds_the_surface_low_and_the_vegetation_high() {
 fn a_clips_sound_events_name_their_tables_rows_and_columns() {
     let t = tables()
         .text("sound_movement_footsteps", 5, "Humanoid_Large", "fs/large/stone")
-        .text("sound_movement_scuffing", 5, "ScuffingSound", "fs/scuff/stone")
+        .text("149", 5, "ScuffingSound", "fs/scuff/stone")
         .text("sound_movement_foley", 12, "Run", "foley/chain/run")
         .text("sound_bodyfall_creat_size", 5, "Unknown", "fall/unknown/stone")
         .text("sound_bodyfall_foley", 5, "Armor-Chain", "fall/chain/stone")
@@ -592,7 +595,7 @@ fn a_placeables_sound_is_its_placeable_types_row_under_the_column_the_text_names
 #[test]
 fn only_a_spider_footstep_type_takes_a_new_instance_each_step() {
     let with_type = |label: &str| {
-        let t = Cells::default().text("apr_base", APPEARANCE, "Sound_Footstep_Type", label);
+        let t = Cells::default().text("2", APPEARANCE, "Sound_Footstep_Type", label);
         materials(&t, &creature(None, 0, 0xFF))
     };
     assert!(steps_take_new_instances(&with_type(SPIDER_FOOTSTEP_TYPE)));
@@ -624,7 +627,7 @@ fn the_hash_the_handler_compares_the_footstep_type_with_is_spiders() {
 fn build_foot_down_sound_key_scuffs_where_the_text_holds_the_mark() {
     let t = tables()
         .text("sound_movement_footsteps", 5, "Humanoid_Large", "fs/large/stone")
-        .text("sound_movement_scuffing", 5, "ScuffingSound", "fs/scuff/stone");
+        .text("149", 5, "ScuffingSound", "fs/scuff/stone");
     let m = materials(&t, &creature(Some(SWORD), CHAIN_MATERIAL, 0xFF));
     assert_eq!(footstep(&t, &m, 5, "Left|Scuff").as_deref(), Some("fs/scuff/stone"));
     assert_eq!(footstep(&t, &m, 5, "|Scuff|Right").as_deref(), Some("fs/scuff/stone"));
@@ -661,8 +664,8 @@ const FUR: i32 = 17;
 /// The hit tables: a sword (material 1) against chain, fur and material 0, and against a crate.
 fn hit_tables() -> Cells {
     tables()
-        .text("sound_item_materials", FUR, "Label", "Fur")
-        .text("sound_item_materials", 1, "Label", "Sword")
+        .text("153", FUR, "Label", "Fur")
+        .text("153", 1, "Label", "Sword")
         .text("sound_weapon_hits", 1, "Fur", "hits/sword/fur")
         .text("sound_weapon_hits", 1, "INVALID", "hits/sword/nothing")
         .text("placeable_types", 40, "Sword", "crate/hit")
@@ -764,7 +767,7 @@ fn impact_on_kind(t: &Cells, kind: ObjectType) -> Option<String> {
 fn placeable_impact(label: Option<&str>, column: &str, event: &str) -> Option<String> {
     let mut t = Cells::default().text("placeable_types", CRATE, column, event);
     if let Some(label) = label {
-        t = t.text("sound_item_materials", WOOD, "Label", label);
+        t = t.text("153", WOOD, "Label", label);
     }
     impact_on_kind(&t, ObjectType::Placeable)
 }
@@ -774,8 +777,8 @@ fn placeable_impact(label: Option<&str>, column: &str, event: &str) -> Option<St
 #[test]
 fn play_impact_sound_0x0074c110_plays_the_appearance_rows_cell_under_the_materials_label() {
     let t = Cells::default()
-        .text("sound_item_materials", WOOD, "Label", "Wood")
-        .text("sound_item_materials", 4, "Label", "Stone")
+        .text("153", WOOD, "Label", "Wood")
+        .text("153", 4, "Label", "Stone")
         .text("placeable_types", CRATE, "Wood", "crate/wood")
         .text("placeable_types", CRATE, "Stone", "crate/stone")
         .text("placeable_types", 41, "Wood", "barrel/wood");
@@ -823,9 +826,10 @@ fn play_impact_sound_0x0074c110_plays_the_cell_under_the_trimmed_label_in_any_ca
             "{label:?} {column:?}"
         );
     }
-    let t = Cells::default()
-        .text("sound_item_materials", WOOD, "Label", "Wood")
-        .text("placeable_types", CRATE + 1, "Wood", "barrel/wood");
+    let t =
+        Cells::default()
+            .text("153", WOOD, "Label", "Wood")
+            .text("placeable_types", CRATE + 1, "Wood", "barrel/wood");
     assert_eq!(impact_on_kind(&t, ObjectType::Placeable), None);
 }
 
@@ -834,7 +838,7 @@ fn play_impact_sound_0x0074c110_plays_the_cell_under_the_trimmed_label_in_any_ca
 #[test]
 fn play_impact_sound_0x0074c110_is_the_placeables_alone() {
     let t = Cells::default()
-        .text("sound_item_materials", WOOD, "Label", "Wood")
+        .text("153", WOOD, "Label", "Wood")
         .text("placeable_types", CRATE, "Wood", "crate/wood")
         .text("sound_weapon_hits", WOOD, "Wood", "hits/wood");
     assert_eq!(impact_on_kind(&t, ObjectType::Placeable).as_deref(), Some("crate/wood"));
