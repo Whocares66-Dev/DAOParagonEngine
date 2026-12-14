@@ -14,7 +14,7 @@ use paragon_core::game::commands::mirror_facing;
 use paragon_core::game::commands::{CommandData, Location, queue::Orders};
 use paragon_core::game::{
     combat::CreatureData,
-    party::{PartyData, selection::controlled},
+    party::{PartyData, membership, selection::controlled},
 };
 use paragon_core::world::World as RulesWorld;
 use paragon_core::world::state::{
@@ -439,7 +439,7 @@ pub(super) fn follower(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 
 /// A party member's tactics (`tag` or `id`) as the script world keeps them, the store its GetTactic* read: the switch,
 /// the preset and each row (counted from 1, as the scripts count them). With `preset`, load an offered
-/// predefined preset via the creature script. With `enabled`, set the party AI switch.
+/// predefined preset via the active party member's script. With `enabled`, set the party AI switch.
 pub(super) fn tactics(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let id = named_object(world, params.as_ref())?.ok_or_else(|| bad("tactics wants a tag or an id"))?;
     if let Some(preset) = param_i64(params.as_ref(), "preset") {
@@ -447,6 +447,13 @@ pub(super) fn tactics(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         let preset = i32::try_from(preset).map_err(|_| bad("invalid preset"))?;
         if preset <= 0 || !PartyTactics::of(w, id).is_some_and(|t| t.preset_ids().contains(&preset)) {
             return Err(bad("preset not offered for this creature"));
+        }
+        // Benched followers retain their preset IDs, but their camp script does not
+        // populate rows on event 83. Loading would clear their saved tactics first.
+        if !membership::in_party(w, id) {
+            return Err(bad(
+                "add the companion to the active party before loading a tactics preset",
+            ));
         }
         game(world, |f| PartyTactics::load_predefined(&mut f.game, id, preset))?;
     }
@@ -472,4 +479,37 @@ pub(super) fn tactics(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         json!({ "object": id, "enabled": t.party_ai(), "dirty": t.edited(), "presetType": t.preset().number(),
         "presetIndex": t.preset_index(), "preset": t.preset_id(), "presets": t.preset_ids(), "rows": rows }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_benched_follower_keeps_tactics_when_a_preset_is_requested() {
+        let mut world = World::new();
+        let rules = RulesWorld::install(&mut world);
+        let id = rules.add(
+            ObjectType::Creature,
+            "archer",
+            "archer",
+            rules.hero(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        membership::set_follower_state(rules, id, 2);
+        assert!(membership::in_pool(rules, id));
+        let tactics_data = PartyTactics::ensure(rules, id).unwrap();
+        tactics_data.add_preset_id(3);
+        tactics_data.switch_off();
+
+        let read = || In(Some(json!({"id": id})));
+        let before = tactics(read(), &mut world).unwrap();
+        let request = In(Some(json!({"id": id, "preset": 3, "enabled": true})));
+        let err = tactics(request, &mut world).unwrap_err();
+        assert!(err.message.contains("active party"));
+        assert_eq!(tactics(read(), &mut world).unwrap(), before);
+
+        let toggle = In(Some(json!({"id": id, "enabled": true})));
+        assert_eq!(tactics(toggle, &mut world).unwrap()["enabled"], true);
+    }
 }
