@@ -27,17 +27,7 @@ fn clock() -> Clock {
 /// Reads the walk grid of a level's layout (`<level>.arl`), distinguishing a legitimate gridless cinematic
 /// layout (`Ok(None)`, e.g. `den510c`) from a corrupt or unreadable `.arl` (`Err`).
 pub fn read_optional(arl: &[u8]) -> paragon_assets::Result<Option<WalkGrid>> {
-    Ok(read_optional_with_collision(arl)?.map(|(grid, _)| grid))
-}
-
-/// Reads the walk grid and embedded static-collision bytes (`EnvStatPhysData`) of a level's layout (`<level>.arl`) in
-/// a single parse, distinguishing a legitimate gridless cinematic layout (`Ok(None)`) from a corrupt `.arl` (`Err`).
-pub(crate) fn read_optional_with_collision(arl: &[u8]) -> paragon_assets::Result<Option<(WalkGrid, Vec<u8>)>> {
-    let Some(mut grid) = paragon_assets::Grid::parse_optional(arl)? else {
-        return Ok(None);
-    };
-    let collision = std::mem::take(&mut grid.collision);
-    Ok(Some((from_assets_grid(grid), collision)))
+    Ok(paragon_assets::Grid::parse_optional(arl)?.map(from_assets_grid))
 }
 
 /// The grid of a level's layout (`<level>.arl`), read by DAOLib's `navigation::GridOf`.
@@ -46,7 +36,7 @@ pub fn read(arl: &[u8]) -> paragon_assets::Result<WalkGrid> {
     Ok(from_assets_grid(grid))
 }
 
-fn from_assets_grid(grid: paragon_assets::Grid) -> WalkGrid {
+pub(crate) fn from_assets_grid(grid: paragon_assets::Grid) -> WalkGrid {
     let [x, y, z] = grid.base;
     let levels = grid
         .levels

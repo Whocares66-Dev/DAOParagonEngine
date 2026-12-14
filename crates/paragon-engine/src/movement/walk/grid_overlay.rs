@@ -62,19 +62,18 @@ pub(crate) fn prepare_grid(
     let name = format!("{level}.arl");
     let error = |e| format!("walk grid {name}: {e}");
     let arl = install.read(&name).map_err(error)?;
-    let parsed = crate::movement::walkgrid::read_optional_with_collision(&arl).map_err(error)?;
-    let (grid, collision) = parsed.unzip();
+    let parsed = paragon_assets::Grid::parse_optional(&arl).map_err(error)?;
     let ground = crate::movement::ground::Ground::prepare_with_collision_arl(
         install,
         level,
         collision_enabled,
         Some(&arl),
-        collision.as_deref(),
+        parsed.as_ref(),
     );
     Ok(PreparedWalkGrid {
         level: level.to_owned(),
         ground,
-        grid,
+        grid: parsed.map(crate::movement::walkgrid::from_assets_grid),
     })
 }
 

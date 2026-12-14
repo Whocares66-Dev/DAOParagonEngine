@@ -30,6 +30,7 @@ namespace
 {
 
 thread_local std::string lastError;
+constexpr float kRayEpsilon = 1e-4F;
 
 void Fail(const char *what) noexcept
 {
@@ -151,6 +152,7 @@ struct Solid
     Pose localPose;
     std::int32_t room = -1;
     std::int32_t sound = 0;
+    std::optional<float> clutterTop = std::nullopt;
 };
 
 struct LazyBounds
@@ -497,7 +499,6 @@ uint32_t CastAll(const dl_collision *c, const float from[3], const float to[3], 
             if (!(length > 0.0F) || !std::isfinite(length))
                 return 0;
             const Point unit{d[0] / length, d[1] / length, d[2] / length};
-            constexpr float kLeast = 1e-4F;
 
             struct RankedHit
             {
@@ -536,7 +537,7 @@ uint32_t CastAll(const dl_collision *c, const float from[3], const float to[3], 
                         continue;
                     const std::int32_t snd = sound(entry.sound);
                     entry.mesh->RayAll(
-                        a, unit, kLeast, length, frontOnly,
+                        a, unit, kRayEpsilon, length, frontOnly,
                         [&](const physics::RayHit &h, std::uint32_t sub) {
                             record(h, b, entry.room, snd, prop, nullptr, 0, i, sub);
                         },
@@ -550,7 +551,7 @@ uint32_t CastAll(const dl_collision *c, const float from[3], const float to[3], 
                         if (!physics::Meets(b, mask))
                             return true;
                         const std::int32_t snd = sound(shape.sound);
-                        physics::RayAll(a, unit, kLeast, length, frontOnly, shape.kind, shape.dimensions, shape.radius,
+                        physics::RayAll(a, unit, kRayEpsilon, length, frontOnly, shape.kind, shape.dimensions, shape.radius,
                                         shape.height, shape.pose, [&](const physics::RayHit &h, std::uint32_t sub) {
                                             record(h, b, shape.room, snd, prop, &shape, 1, at, sub);
                                         });
@@ -631,6 +632,7 @@ extern "C"
                     Fail("null meshes pointer");
                     return -1;
                 }
+                std::vector<size_t> openFootprints;
                 int64_t added = 0;
                 for (size_t i = 0; i < shape_count; ++i)
                 {
@@ -650,6 +652,8 @@ extern "C"
                     }
                     else if (PrimitiveKind(kind))
                     {
+                        if (s.open_footprint)
+                            openFootprints.push_back(c->solids.size());
                         c->solids.push_back({s.bits0, kind, {s.dimensions[0], s.dimensions[1], s.dimensions[2]},
                                              s.radius, s.height, pose, Pose{}, s.room, s.sound});
                         ++added;
@@ -657,6 +661,19 @@ extern "C"
                 }
                 c->level.Build();
                 c->solidIndex = c->solids.empty() ? nullptr : SolidIndex(c->solids);
+                // Require a walkable floor intersecting the box, independently of actor order.
+                // Keep its absolute top for the CCT only. Other queries see the original mask.
+                for (const auto index : openFootprints)
+                {
+                    auto &s = c->solids[index];
+                    const auto bounds = physics::BoundsOf(s.kind, s.dimensions, s.radius, s.height, s.pose);
+                    Point from = s.pose.translation;
+                    from[2] = bounds[1][2];
+                    dl_collision_hit floor{};
+                    if (NearestHit(*c, from, {0, 0, -1}, physics::kWalkable, kRayEpsilon,
+                                   from[2] - bounds[0][2] + kRayEpsilon, floor) && floor.prop < 0)
+                        s.clutterTop = from[2];
+                }
                 c->controllerScene.reset();
                 return added;
             },
@@ -982,7 +999,7 @@ extern "C"
                 if (!(length > 0.0F) || !std::isfinite(length))
                     return 0;
                 const Point unit{d[0] / length, d[1] / length, d[2] / length};
-                return NearestHit(*c, a, unit, mask, 1e-4F, length, *hit) ? 1 : 0;
+                return NearestHit(*c, a, unit, mask, kRayEpsilon, length, *hit) ? 1 : 0;
             },
             0);
     }
@@ -1252,7 +1269,7 @@ extern "C"
                 for (const auto &mesh : c->level.entries)
                     scene->Add(*mesh.mesh, mesh.bits0, mesh.pose);
                 for (const auto &s : c->solids)
-                    scene->Add(s.kind, s.dimensions, s.radius, s.height, s.pose, s.bits0);
+                    scene->Add(s.kind, s.dimensions, s.radius, s.height, s.pose, s.bits0, false, true, s.clutterTop);
                 for (auto &prop : c->props)
                     AttachPropToControllerScene(*scene, prop);
                 c->controllerScene = std::move(scene);
@@ -1274,7 +1291,6 @@ extern "C"
                     return 0;
                 const Point from{at[0], at[1], at[2] + 2.0F};
                 const Point down{0.0F, 0.0F, -1.0F};
-                constexpr float kLeast = 1e-4F;
                 constexpr float kMost = 1e5F;
                 // Only level shapes carry a room id; props always have room == -1 and are skipped outright.
                 auto isRoomShape = [](std::uint32_t bits0, std::int32_t room) {
@@ -1294,14 +1310,14 @@ extern "C"
                     };
                     for (const auto &entry : c->level.entries)
                         if (isRoomShape(entry.bits0, entry.room))
-                            keep(entry.mesh->Ray(from, down, kLeast, best, entry.pose), entry.room);
+                            keep(entry.mesh->Ray(from, down, kRayEpsilon, best, entry.pose), entry.room);
                     if (c->solidIndex)
                     {
                         c->solidIndex->Ray(from, down, best, [&](std::uint32_t idx, float &maxDist) -> bool {
                             const auto &s = c->solids[idx];
                             if (isRoomShape(s.bits0, s.room))
                             {
-                                keep(physics::Ray(from, down, kLeast, best, s.kind, s.dimensions, s.radius, s.height,
+                                keep(physics::Ray(from, down, kRayEpsilon, best, s.kind, s.dimensions, s.radius, s.height,
                                                   s.pose),
                                      s.room);
                                 if (best < maxDist)
@@ -1330,7 +1346,7 @@ extern "C"
                     if (!isRoomShape(entry.bits0, entry.room))
                         continue;
                     entry.mesh->RayAll(
-                        from, down, kLeast, kMost, false,
+                        from, down, kRayEpsilon, kMost, false,
                         [&](const physics::RayHit &h, std::uint32_t sub) {
                             hits.push_back({h.distance, entry.room, 0, i, sub});
                         },
@@ -1342,7 +1358,7 @@ extern "C"
                         const auto &s = c->solids[idx];
                         if (!isRoomShape(s.bits0, s.room))
                             return true;
-                        physics::RayAll(from, down, kLeast, kMost, false, s.kind, s.dimensions, s.radius, s.height,
+                        physics::RayAll(from, down, kRayEpsilon, kMost, false, s.kind, s.dimensions, s.radius, s.height,
                                         s.pose, [&](const physics::RayHit &h, std::uint32_t sub) {
                                             hits.push_back({h.distance, s.room, 1, idx, sub});
                                         });

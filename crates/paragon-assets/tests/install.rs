@@ -1935,6 +1935,103 @@ fn ost100d_chunk_tiles_pair_fine_only_placements_and_shipped_states_carry_stenci
     assert_eq!(coarse_only, 0);
 }
 
+fn level_controller(centre: [f32; 3], dx: f32, dy: f32) -> paragon_assets::ControllerMove {
+    paragon_assets::ControllerMove {
+        centre,
+        radius: 0.21,
+        height: 0.98,
+        motion: [dx, dy, -9.81],
+        step_offset: 0.5,
+        contact_offset: 0.1,
+        slope_limit: 0.500_001_7,
+        min_distance: 0.001,
+        elapsed: dx.hypot(dy) / 5.0,
+        mask: paragon_formats::collision::PLACEMENT_MASK,
+    }
+}
+
+fn installed_collision(level: &str) -> Option<paragon_assets::Collision> {
+    let index = index()?;
+    let grid = paragon_assets::Grid::parse(&index.read(&format!("{level}.arl")).unwrap()).unwrap();
+    let mut scene = paragon_assets::Collision::new();
+    let opf = index.read(&format!("{level}.opf")).ok();
+    grid.add_collision(&mut scene, opf.as_deref().unwrap_or(&grid.collision))
+        .unwrap();
+    Some(scene)
+}
+
+#[test]
+fn ortan_floor_clutter_crosses_in_both_directions_without_stalling() {
+    let Some(mut scene) = installed_collision("orz702d") else {
+        return;
+    };
+    for (actor, x, y, floor, ux, uy) in [
+        (427, 1.25181, -61.73307, -19.97176, 0.42262, 0.90631),
+        (433, 41.995, -86.08183, -20.03276, -0.92388, 0.38268),
+    ] {
+        for sign in [-1., 1.] {
+            let (dx, dy) = (sign * ux, sign * uy);
+            for pace in [0.025_f32, 0.05, 0.1, 0.2] {
+                let z = floor + 0.8;
+                let mut centre = [x - dx * 0.8, y - dy * 0.8, z];
+                let mut peak = z;
+                for _ in 0..(1.6 / pace).round() as usize {
+                    let prev = centre;
+                    centre = scene
+                        .move_controller(level_controller(centre, dx * pace, dy * pace), &[])
+                        .unwrap()
+                        .centre;
+                    let progress = (centre[0] - prev[0]) * dx + (centre[1] - prev[1]) * dy;
+                    assert!(progress > pace * 0.5, "{actor} {sign} {pace}: {prev:?} -> {centre:?}");
+                    peak = peak.max(centre[2]);
+                }
+                assert!(
+                    (centre[0] - x) * dx + (centre[1] - y) * dy > 0.6
+                        && (centre[2] - z).abs() < 0.04
+                        && peak > z + 0.2
+                        && peak < z + 0.5,
+                    "{actor} {sign} {pace}: {centre:?} peak {peak}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn tavern_hearth_tables_and_spit_block_the_controller_but_allow_sliding() {
+    let Some(mut scene) = installed_collision("lak103d") else {
+        return;
+    };
+    let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+    for (actor, x, y, dx, dy) in [
+        // Approach the exposed left half of the hearth, clear of adjacent props.
+        (40, 16.8674 - 0.5, -4.9164 - 0.5, diagonal, -diagonal),
+        (76, 13.4975, -4.959, 0., -1.),
+        (77, 11.7598, -2.1073, 0., 1.),
+        (151, 1.3632, -15.4932, -diagonal, -diagonal),
+    ] {
+        let z = 0.03533 + 0.8;
+        let mut centre = [x - dx * 1.2, y - dy * 1.2, z];
+        for i in 0..24 {
+            let lateral = if i < 12 { 0. } else { 0.02 };
+            centre = scene
+                .move_controller(
+                    level_controller(centre, dx * 0.06 - dy * lateral, dy * 0.06 + dx * lateral),
+                    &[],
+                )
+                .unwrap()
+                .centre;
+            let remaining = (x - centre[0]) * dx + (y - centre[1]) * dy;
+            assert!(
+                remaining > 0.5 && (centre[2] - z).abs() < 0.06,
+                "actor {actor} step {i}: {centre:?}"
+            );
+        }
+        let slide = (x - centre[0]) * dy - (y - centre[1]) * dx;
+        assert!(slide > 0.1, "{actor}: {centre:?} slide {slide}");
+    }
+}
+
 /// The last tread below the villagers in Wilhelm's cellar has a raised lip on the walkable floor.
 #[test]
 fn the_honnleath_cellar_stair_reaches_the_landing() {
@@ -1942,32 +2039,12 @@ fn the_honnleath_cellar_stair_reaches_the_landing() {
     if !index.has("shl100d.arl") {
         return;
     }
-    let bytes = index.read("shl100d.opf").unwrap_or_else(|_| {
-        paragon_assets::Grid::parse(&index.read("shl100d.arl").expect("arl"))
-            .expect("grid")
-            .collision
-    });
-    let mut scene = paragon_assets::Collision::new();
-    scene.add_level(&bytes).expect("cellar physics");
+    let mut scene = installed_collision("shl100d").expect("cellar physics");
     for pace in [0.05, 0.1, 0.2] {
         let mut centre = [-24.47, 54.415, -4.392 + 0.8];
         for _ in 0..40 {
             centre = scene
-                .move_controller(
-                    paragon_assets::ControllerMove {
-                        centre,
-                        radius: 0.21,
-                        height: 0.98,
-                        motion: [0.0, -pace, -9.81],
-                        step_offset: 0.5,
-                        contact_offset: 0.1,
-                        slope_limit: 0.500_001_7,
-                        min_distance: 0.001,
-                        elapsed: pace / 5.0,
-                        mask: 0x0201_1134,
-                    },
-                    &[],
-                )
+                .move_controller(level_controller(centre, 0., -pace), &[])
                 .expect("controller step")
                 .centre;
             if centre[1] < 53.0 {

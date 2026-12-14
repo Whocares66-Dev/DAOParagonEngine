@@ -22,7 +22,6 @@ const RAY2_HITS: usize = SOUND_RAY_HITS;
 /// The mask of the creature's capsule controller's moves.
 pub(super) const WALK_MASK: u32 = controller::MOVE_MASK;
 
-const STEP_OFFSET: f32 = 0.5;
 const FALL: f32 = 9.81;
 /// The controller's slope limit, 60 degrees (0x008E6020, read as a cosine; lib-agent-2): a capsule
 /// moved a horizontal distance d climbs a slope it may stand on by up to d * tan 60.
@@ -48,7 +47,7 @@ impl Ground {
         if floor <= z + LIFT || hit.bits0 & WALKABLE == 0 || hit.bits0 & 0x20 == 0 {
             return None;
         }
-        self.first_hit([x, y, z + LIFT], [x, y, z - REACH], SIGHT_MASK)
+        self.first_cast([x, y, z + LIFT], [x, y, z - REACH], SIGHT_MASK)
             .is_none()
             .then_some(floor)
     }
@@ -126,7 +125,7 @@ impl Ground {
         for i in 1..=pieces as u32 {
             let t = i as f32 / pieces;
             let (x, y) = (from[0] + dx * t, from[1] + dy * t);
-            let top = z + STEP_OFFSET + piece * SLOPE_TAN;
+            let top = z + controller::STEP_OFFSET + piece * SLOPE_TAN;
             if let Some(hit) = c.cast([x, y, top], [x, y, z - FALL], WALK_MASK) {
                 z = hit.point[2];
             }

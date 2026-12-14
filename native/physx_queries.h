@@ -126,6 +126,8 @@ class Mesh
 // A scene owned by the SDK CCT backend. Shared cooked meshes remain in Mesh;
 // SDK shapes retain their mesh references. Access requires the collision write lock; across scenes, each one's
 // making, use and release take one process-wide lock (see ControllerLock in physx_queries.cpp).
+inline constexpr std::uint32_t kWalkable = 0x02000000U;
+
 class ControllerScene
 {
   public:
@@ -137,7 +139,8 @@ class ControllerScene
     // A solid; a kinematic one (a .phy cobj of MMHNodeCollisionObjType 1, which PhysicsActor::Create makes with
     // NX_BF_KINEMATIC) is a kinematic actor that SetPose moves. Its actor's number, none for a solid with no geometry.
     std::optional<std::size_t> Add(Kind kind, const Point &dimensions, float radius, float height, const Pose &pose,
-                                   std::uint32_t mask, bool kinematic = false, bool enabled = true);
+                                   std::uint32_t mask, bool kinematic = false, bool enabled = true,
+                                   std::optional<float> clutterTop = std::nullopt);
     // Updates an actor's query mask or scene membership in place without rebuilding the scene.
     void SetMask(std::size_t actor, std::uint32_t mask);
     void SetEnabled(std::size_t actor, bool enabled);

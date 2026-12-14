@@ -1,5 +1,6 @@
 #include "physx_queries.h"
 
+#include <bit>
 #include <PxPhysicsAPI.h>
 #include <characterkinematic/PxCapsuleController.h>
 #include <characterkinematic/PxControllerManager.h>
@@ -565,7 +566,7 @@ struct ControllerScene::Impl
     }
 
     std::size_t Add(const physx::PxGeometry &geometry, const physx::PxTransform &pose, std::uint32_t mask,
-                    bool kinematic = false, bool enabled = true)
+                    bool kinematic = false, bool enabled = true, std::optional<float> clutterTop = std::nullopt)
     {
         auto &physics = runtime->Physics();
         physx::PxRigidActor *actor = nullptr;
@@ -586,7 +587,9 @@ struct ControllerScene::Impl
             actor->release();
             throw std::runtime_error("PhysX query shape creation failed");
         }
-        shape->setQueryFilterData(physx::PxFilterData(mask, 0, 0, 0));
+        // Only word0 participates in mask filtering. The CCT hit report owns the other words.
+        shape->setQueryFilterData(physx::PxFilterData(mask, clutterTop.has_value(),
+                                                      std::bit_cast<std::uint32_t>(clutterTop.value_or(0)), 0));
         actor->attachShape(*shape);
         shape->release();
         if (enabled)
@@ -597,10 +600,10 @@ struct ControllerScene::Impl
 
     // DAO collision mask bits (paragon-formats/src/collision.rs).
     static constexpr std::uint32_t kNonWalkable = 0x01000000U;
-    static constexpr std::uint32_t kWalkable = 0x02000000U;
 
     struct HitReport : physx::PxUserControllerHitReport
     {
+        float stepLimit = 0.0F;
         double lowEdgeLimit = 0.0;
         bool nonWalkableSupport = false;
         bool walkableSupport = false;
@@ -621,7 +624,10 @@ struct ControllerScene::Impl
         {
             if (hit.worldNormal.z <= 0.05F || !hit.shape)
                 return;
-            const auto bits = hit.shape->getQueryFilterData().word0;
+            const auto data = hit.shape->getQueryFilterData();
+            if (data.word1 && std::bit_cast<float>(data.word2) <= stepLimit)
+                return;
+            const auto bits = data.word0;
             if ((bits & kNonWalkable) != 0 && (bits & kWalkable) == 0)
             {
                 // A low box edge across the floor (e.g. stair trim) can support a step.
@@ -701,13 +707,14 @@ std::size_t ControllerScene::Add(const Mesh &mesh, std::uint32_t mask, const Pos
 }
 
 std::optional<std::size_t> ControllerScene::Add(Kind kind, const Point &dimensions, float radius, float height,
-                                                const Pose &pose, std::uint32_t mask, bool kinematic, bool enabled)
+                                                const Pose &pose, std::uint32_t mask, bool kinematic, bool enabled,
+                                                std::optional<float> clutterTop)
 {
     const auto primitive = PrimitiveOf(kind, dimensions, radius, height, pose);
     if (!primitive)
         return std::nullopt;
     const std::lock_guard lock(ControllerLock());
-    return impl_->Add(primitive->geometry.any(), primitive->pose, mask, kinematic, enabled);
+    return impl_->Add(primitive->geometry.any(), primitive->pose, mask, kinematic, enabled, clutterTop);
 }
 
 void ControllerScene::SetMask(std::size_t actor, std::uint32_t mask)
@@ -829,6 +836,7 @@ std::uint32_t ControllerScene::Move(const Point &centre, float radius, float hei
     // Compare contact height to the starting feet, independent of the length of a frame.
     // Keep the exception within the bottom hemisphere and half the allowed step height.
     const float feet = centre[2] - height * 0.5F - radius - skin;
+    impl_->hitReport.stepLimit = feet + step;
     impl_->hitReport.lowEdgeLimit = feet + std::min(radius, step * 0.5F);
     const auto climbedNonWalkable = [&](const physx::PxExtendedVec3 &pos) {
         return static_cast<float>(pos.z) > centre[2] + 0.005F && impl_->hitReport.nonWalkableSupport &&

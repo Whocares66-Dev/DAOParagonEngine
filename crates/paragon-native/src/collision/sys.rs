@@ -83,6 +83,7 @@ impl DlParsedMesh {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct DlParsedLevelShape {
+    pub open_footprint: u32,
     pub kind: u32,
     pub bits0: u32,
     pub room: i32,

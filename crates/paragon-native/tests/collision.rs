@@ -53,6 +53,13 @@ fn level(meshes: &str, shapes: &str, pose: &str) -> Collision {
 }
 
 fn level_with_record(meshes: &str, shapes: &str, pose: &str, record: Option<[i32; 4]>) -> Collision {
+    let bytes = level_bytes(meshes, shapes, pose, record);
+    let mut scene = Collision::new();
+    assert!(scene.add_level(&bytes).expect("synthetic .opf") > 0);
+    scene
+}
+
+fn level_bytes(meshes: &str, shapes: &str, pose: &str, record: Option<[i32; 4]>) -> Vec<u8> {
     let xml = format!(
         r#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103">
         {meshes}<NxSceneDesc><NxActorDesc hasBody="false" userProperties="0">
@@ -71,9 +78,7 @@ fn level_with_record(meshes: &str, shapes: &str, pose: &str, record: Option<[i32
     bytes.extend_from_slice(&0u32.to_le_bytes());
     let total = (bytes.len() as u32).to_le_bytes();
     bytes[..4].copy_from_slice(&total);
-    let mut scene = Collision::new();
-    assert!(scene.add_level(&bytes).expect("synthetic .opf") > 0);
-    scene
+    bytes
 }
 
 const IDENTITY: &str = "1 0 0 0 1 0 0 0 1 0 0 0";
@@ -173,6 +178,7 @@ fn sdk_controller_does_not_climb_low_nonwalkable_props_but_still_climbs_walkable
             "controller climbed onto low NONWALKABLE prop: {moved:?}"
         );
     }
+    assert!(centre[0] < 1.0, "passed through blocked box: {centre:?}");
     assert!(centre[1] > 0.5, "should still slide along the obstacle: {centre:?}");
 
     // Same 0.32 m step marked STATIC_GEOMETRY | WALKABLE (0x0200_0020 = 33554464):
@@ -836,5 +842,60 @@ fn a_low_square_lip_across_a_walkable_floor_does_not_trap_small_steps() {
             centre[0] > 1.7 && (centre[2] - 0.8).abs() < 0.02,
             "pace {pace} ended at {centre:?}"
         );
+    }
+}
+
+#[test]
+fn controller_crosses_only_supported_open_floor_clutter_within_step_budget() {
+    for (top, open, support, step, crosses) in [
+        (0.225, true, true, 0.5, true),
+        (0.290, true, true, 0.5, true),
+        (0.288, false, true, 0.5, false),
+        (0.290, true, false, 0.5, false),
+        (0.290, true, true, 0.2, false),
+    ] {
+        let half = top * 0.5;
+        let floor = if support { 33554464 } else { 32 };
+        let shapes = format!(
+            r#"
+            <NxBoxShapeDesc dimensions="0.25 1 {half}"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 1 0 {half}</localPose><NxGroupsMask bits0="16777248"/></NxShapeDesc></NxBoxShapeDesc>
+            <NxBoxShapeDesc dimensions="20 20 0.5"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 0 0 -0.5</localPose><NxGroupsMask bits0="{floor}"/></NxShapeDesc></NxBoxShapeDesc>"#
+        );
+        let mut scene = Collision::new();
+        scene
+            .add_level_with_navigation(&level_bytes("", &shapes, IDENTITY, None), |_, y| open || y < 0.4)
+            .unwrap();
+        let hit = scene.cast([1., 0., 2.], [1., 0., -1.], 32).unwrap();
+        assert_eq!(hit.bits0, 0x0100_0020);
+        let mut centre = [0., 0., 0.8];
+        let mut peak = centre[2];
+        for _ in 0..40 {
+            centre = scene
+                .move_controller(
+                    ControllerMove {
+                        centre,
+                        radius: 0.21,
+                        height: 0.98,
+                        step_offset: step,
+                        ..controller_move([0.05, 0., -9.81])
+                    },
+                    &[],
+                )
+                .unwrap()
+                .centre;
+            peak = peak.max(centre[2]);
+        }
+        assert!((centre[2] - 0.8).abs() < 0.03, "{centre:?}");
+        if crosses {
+            assert!(
+                centre[0] > 1.9 && (peak - 0.8 - top).abs() < 0.03,
+                "{centre:?}, peak {peak}"
+            );
+        } else {
+            assert!(
+                centre[0] < 0.75 && peak < 0.83,
+                "{centre:?}, peak {peak}, {top}, {support}, {step}"
+            );
+        }
     }
 }

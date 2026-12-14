@@ -183,6 +183,7 @@ extern "C"
     // One static level shape with its already-composed world pose (actor.globalPose * shape.localPose).
     typedef struct dl_parsed_level_shape
     {
+        uint32_t open_footprint; // static box on open navigation cells
         uint32_t kind;        // 1 sphere, 2 box, 3 capsule, 5 mesh
         uint32_t bits0;       // shape groupsMask[0]
         int32_t room;         // actor's EnvRoomID, -1 for none

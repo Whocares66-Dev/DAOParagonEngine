@@ -107,15 +107,15 @@ impl Ground {
     }
 
     /// Same as [`Self::prepare_with_collision`], reusing already-read `<level>.arl` bytes and optionally its already
-    /// parsed `EnvStatPhysData` collision bytes so `.arl` is not read or parsed twice.
+    /// parsed navigation grid and `EnvStatPhysData` so `.arl` is not read or parsed twice.
     pub(crate) fn prepare_with_collision_arl(
         install: &Arc<Index>,
         level: &str,
         collision_enabled: bool,
         arl_bytes: Option<&[u8]>,
-        arl_collision: Option<&[u8]>,
+        grid: Option<&paragon_assets::Grid>,
     ) -> Self {
-        Self::scene_with_collision_arl(install, level, collision_enabled, arl_bytes, arl_collision)
+        Self::scene_with_collision_arl(install, level, collision_enabled, arl_bytes, grid)
     }
 
     /// Publishes this scene as [`current`].
@@ -173,7 +173,7 @@ impl Ground {
         level: &str,
         collision_enabled: bool,
         arl_bytes: Option<&[u8]>,
-        arl_collision: Option<&[u8]>,
+        grid: Option<&paragon_assets::Grid>,
     ) -> Self {
         let _phase = paragon_assets::profile::phase("Ground::read");
         // The .opf's XML where there is one, else the .arl's EnvStatPhysData, the same collection in
@@ -185,35 +185,27 @@ impl Ground {
             owned_arl = install.read(&format!("{level}.arl")).ok();
             owned_arl.as_deref()
         };
-        let physics = install
-            .read(&format!("{level}.opf"))
-            .map_err(|e| e.to_string())
-            .or_else(|_| {
-                if let Some(c) = arl_collision {
-                    if c.is_empty() {
-                        Err("no static physics in its .opf or .arl".to_string())
-                    } else {
-                        Ok(c.to_vec())
-                    }
-                } else {
-                    arl.ok_or_else(|| format!("missing {level}.arl"))
-                        .and_then(|bytes| paragon_assets::Grid::parse(bytes).map_err(|e| e.to_string()))
-                        .map(|grid| grid.collision)
-                        .and_then(|c| {
-                            if c.is_empty() {
-                                Err("no static physics in its .opf or .arl".to_string())
-                            } else {
-                                Ok(c)
-                            }
-                        })
-                }
-            });
+        let parsed;
+        let grid = if arl_bytes.is_none() {
+            parsed = arl.and_then(|bytes| paragon_assets::Grid::parse(bytes).ok());
+            parsed.as_ref()
+        } else {
+            grid
+        };
+        let opf = install.read(&format!("{level}.opf")).ok();
+        let physics = opf
+            .as_deref()
+            .or_else(|| grid.map(|g| g.collision.as_slice()).filter(|c| !c.is_empty()))
+            .ok_or_else(|| "no static physics in its .opf or .arl".to_string());
         let ground = physics.and_then(|bytes| {
             if !collision_enabled {
                 return Err("PARAGON_NO_GROUND".to_string());
             }
             let mut collision = Collision::new();
-            let shapes = collision.add_level(&bytes).map_err(|e| e.to_string())?;
+            let shapes = match grid {
+                Some(g) => g.add_collision(&mut collision, bytes).map_err(|e| e.to_string())?,
+                None => collision.add_level(bytes).map_err(|e| e.to_string())?,
+            };
             info!(
                 "{level}: collision of {shapes} shapes, {} triangles",
                 collision.triangle_count()
