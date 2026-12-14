@@ -11,6 +11,12 @@ pub fn show_popup_layer(written: &mut HashMap<String, String>, data: &PopupData)
     write_popup_layer(written, Some(data), POPUP_FILTER);
 }
 
+/// Reset all `GUIPopupLayer.*` written attributes to their `ResetPopup` (0x00708C70) defaults so stale
+/// dialog state never leaks across screen teardown, save loads, or campaign switches.
+pub fn reset_popup_layer(written: &mut HashMap<String, String>) {
+    write_popup_layer(written, None, "0");
+}
+
 macro_rules! layer_attributes {
     ($(($name:literal, $value:literal)),+ $(,)?) => {
         /// The attributes `ResetPopup` (0x00708C70) sets, each with the value it gives.

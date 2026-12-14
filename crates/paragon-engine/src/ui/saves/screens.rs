@@ -68,7 +68,16 @@ fn clear_screens(
             states.as_deref_mut().expect("GUI mode has mode state").finish_gui();
         }
         interface.popup_up = false;
+        interface.popup_pending = None;
         tree.popup = false;
+        paragon_core::gui::panels::popup::reset_popup_layer(&mut tree.written);
+        let popup_movie = Screen::PopupLayer.movie();
+        tree.invokes.retain(|call| call.movie != popup_movie);
+        tree.invokes.push(paragon_core::gui::tree::Invoke::new(
+            popup_movie,
+            "PopupLayer",
+            "HideAllPopups",
+        ));
         tree.saves.mode = 0;
         tree.container = None;
         tree.store = None;
@@ -77,5 +86,70 @@ fn clear_screens(
     }
     if enter_game {
         tree.front_end = 2;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::gui::Popup;
+    use paragon_core::gui::panels::popup::{PopupData, show_popup_layer};
+    use paragon_core::gui::tree::Invoke;
+    use paragon_core::world::World as Rules;
+
+    #[test]
+    fn clear_screens_resets_stale_popup_layer_state() {
+        let mut world = World::new();
+        let mut rules = Rules::default();
+        rules.interface_mut().popup_up = true;
+        rules.interface_mut().popup_pending = Some(Popup {
+            message: 1,
+            kind: 2,
+            owner: 0,
+            input: true,
+            default_input: 0,
+            notice: None,
+            argument: None,
+        });
+        rules.move_into(&mut world);
+
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.popup = true;
+            show_popup_layer(
+                &mut t.written,
+                &PopupData {
+                    message: "Please enter a name for the dog:".into(),
+                    labels: ["Confirm".into(), String::new(), String::new(), String::new()],
+                    callbacks: Default::default(),
+                    input: true,
+                    input_text: "Dog".into(),
+                },
+            );
+            t.invokes
+                .push(Invoke::new("popuplayer", "PopupLayer", "ShowDialogBoxFromGame"));
+        }
+        world.insert_resource(tree.clone());
+
+        close_screens(&mut world);
+
+        let t = tree.lock();
+        assert!(!t.popup);
+        assert_eq!(
+            t.written.get("GUIPopupLayer.DialogBoxText").map(String::as_str),
+            Some("")
+        );
+        assert_eq!(t.written.get("GUIPopupLayer.NumButtons").map(String::as_str), Some("0"));
+        assert_eq!(t.written.get("GUIPopupLayer.InputBox").map(String::as_str), Some("0"));
+        assert_eq!(t.written.get("GUIPopupLayer.InputText").map(String::as_str), Some(""));
+        assert!(t.invokes.iter().all(|c| c.method != "ShowDialogBoxFromGame"));
+        assert!(
+            t.invokes
+                .iter()
+                .any(|c| c.movie == "popuplayer" && c.method == "HideAllPopups")
+        );
+        assert!(!world.resource::<Interface>().popup_up);
+        assert!(world.resource::<Interface>().popup_pending.is_none());
     }
 }

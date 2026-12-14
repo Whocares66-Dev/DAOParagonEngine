@@ -9,7 +9,7 @@ pub use callbacks::{
     BUTTON_COLUMNS, OWNER_ARG, POPUPS_TABLE, gui_dialog_result, handle_message_gui_dialog_result_message,
     script_dialog_result, show_popup_buttons,
 };
-pub use layer::{ATTRIBUTES, PopupData, show_popup_layer, unset};
+pub use layer::{ATTRIBUTES, PopupData, reset_popup_layer, show_popup_layer, unset};
 
 use crate::gui::{GameMode, Interface, Popup};
 
