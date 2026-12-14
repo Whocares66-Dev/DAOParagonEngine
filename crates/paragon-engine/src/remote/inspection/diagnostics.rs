@@ -162,6 +162,24 @@ fn staged_body(w: &paragon_core::world::World, corpse: &paragon_core::world::sta
     })
 }
 
+/// A pooled corpse normally has no bag. creature_core can also force a
+/// non-interactive bag, hide it and schedule its destruction. The creature
+/// keeps that id after removal (GetCreatureBodyBag, 0x0065F407).
+fn returned_without_pickup(w: &paragon_core::world::World, id: u32) -> bool {
+    if !w.get_pool_available(id) {
+        return false;
+    }
+    let Some(bag) = w.creature(id).and_then(|c| c.corpse.body_bag) else {
+        return true;
+    };
+    w.get(bag).is_none()
+        || (w.placeable(bag).is_some()
+            && w.activity(bag).is_some_and(|a| !a.is_active())
+            && w.standing(bag).is_some_and(|s| !s.interaction.interactive)
+            && w.destroyable(bag)
+            && paragon_core::world::destroy::due_at(w, bag).is_some())
+}
+
 /// On a step the controller's rounded foot can rest on the upper edge while
 /// the centre ray sees the lower floor. Probe the bottom cap across the
 /// controller's contact margin. A wall beside the cap overlaps both probes.
@@ -244,16 +262,9 @@ pub(in crate::remote) fn watchdog(
         if w.is_dead(id) {
             let loot = area::corpse(w, data, o);
             if loot.items || loot.sparkle {
-                // SpawnBodyBag (0x006A91E0) skips area-pool creatures unless forced.
-                // SetActive(false) (0x006B5E9A) returns the slot for reuse with its
-                // purse intact. A recorded bag or a marker still needs a pickup.
-                if !active
-                    && position.is_some()
-                    && !loot.sparkle
-                    && !w.is_hero(id)
-                    && w.get_pool_available(id)
-                    && w.creature(id).is_some_and(|c| c.corpse.body_bag.is_none())
-                {
+                // OnCreated can restore the innate marker from the slot's
+                // retained inventory even though no body is in the scene.
+                if !active && position.is_some() && !w.is_hero(id) && returned_without_pickup(w, id) {
                     scenery.push(json!({"kind":"returned_to_pool","id":id}));
                     continue;
                 }

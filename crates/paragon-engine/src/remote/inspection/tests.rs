@@ -463,9 +463,31 @@ fn watchdog_checks_hidden_loot_until_the_creature_returns_to_its_area_pool() {
     check(&mut world, false);
     RulesWorld::from_ecs_mut(&mut world).set_pool_available(corpse, true);
     check(&mut world, true);
+    // Restoring the corpse can reapply its marker without creating a bag.
+    let w = RulesWorld::from_ecs_mut(&mut world);
+    use paragon_core::game::{Game, effects::shimmer};
+    shimmer::set_object_interactive(&mut Game::bare(w), corpse, true);
+    assert!(shimmer::has_marker(w, corpse));
+    check(&mut world, true);
     let w = RulesWorld::from_ecs_mut(&mut world);
     let bag = w.add(ObjectType::Placeable, "bag", "", area, Position::ZERO);
     w.creature_mut(corpse).unwrap().corpse.body_bag = Some(bag);
+    check(&mut world, false);
+    // creature_core forces a temporary bag, disables it and schedules its removal.
+    let w = RulesWorld::from_ecs_mut(&mut world);
+    w.activity_mut(bag).unwrap().active = false;
+    w.standing_mut(bag).unwrap().interaction.interactive = false;
+    check(&mut world, false);
+    paragon_core::world::destroy::queue(RulesWorld::from_ecs_mut(&mut world), bag, 20000);
+    check(&mut world, true);
+    let w = RulesWorld::from_ecs_mut(&mut world);
+    w.standing_mut(bag).unwrap().removal.destroyable = false;
+    check(&mut world, false);
+    let w = RulesWorld::from_ecs_mut(&mut world);
+    w.destroy(bag).unwrap();
+    assert_eq!(w.creature(corpse).unwrap().corpse.body_bag, Some(bag));
+    check(&mut world, true);
+    RulesWorld::from_ecs_mut(&mut world).set_pool_available(corpse, false);
     check(&mut world, false);
 }
 
