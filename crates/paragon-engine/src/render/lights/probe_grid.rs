@@ -1,23 +1,17 @@
-//! Sliding 3D dynamic irradiance probe grid for outdoor characters.
+//! Local canopy shade for outdoor character irradiance.
 //!
-//! Outdoor DAO levels (such as Brecilian Forest `brc100d`) often author only a single sunlit SH
-//! probe for the entire map, while Paragon adds real-time SpeedTree and architectural shadows.
-//! Instead of relying on that single sparse probe (or a per-pixel ray offset hack in the shader),
-//! this module maintains a toroidal `16×16×4` grid (`40 m × 40 m × 10 m` at `2.5 m` spacing)
-//! centered on the controlled character / camera. Each probe casts hemisphere rays against the
-//! level's PhysX static geometry and SpeedTree leaf canopies (`TreeCanopies`), modulates the
-//! level's authored SH irradiance by the resulting directional visibility, and projects the result
-//! back into BioWare's exact 3×4×4 Ramamoorthi-Hanrahan SH matrix (`[Vec4; 12]`) so characters
-//! sample smooth, directionally accurate local shade with zero shader hacks.
+//! A sliding 16×16×4 grid samples SpeedTree crowns above each probe. Only the sky contribution
+//! to authored SH irradiance is attenuated. Ground bounce and character fill lights keep their
+//! authored strength. The cosine-weighted result is fit back to DAO's three 4×4 SH matrices.
+//! Levels without canopies use their authored probes directly.
 
-use crate::movement::ground::{SIGHT_MASK, walk_scene};
+use crate::render::frame_space::WORKING_GAMMA;
 use crate::render::render_path::{AreaLook, PathCamera};
 use crate::render::trees::TreeCanopies;
 use crate::vector::ToCore;
 use crate::world::level::LevelRoot;
 use crate::world::level::lights::LevelLights;
 use bevy::prelude::*;
-use paragon_core::input::pick::NONWALKABLE;
 use paragon_core::rendering::lights::node::Body;
 use std::sync::LazyLock;
 use std::time::Instant;
@@ -30,19 +24,12 @@ const TOTAL_PROBES: usize = NX * NY * NZ;
 const STEP_XY: f32 = 1.5;
 const STEP_Z: f32 = 2.0;
 const MAX_SKY_RAY: f32 = 24.0;
-const MAX_SUN_RAY: f32 = 45.0;
 const RAY_START_BIAS: f32 = 0.15;
-const SOLID_BOUNCE_VIS: f32 = 0.12;
 const CANOPY_SKY_EXTINCTION: f32 = 0.38;
 const CANOPY_SKY_FLOOR: f32 = 0.22;
-const CANOPY_SUN_EXTINCTION: f32 = 0.60;
-const CANOPY_SUN_FLOOR: f32 = 0.10;
+/// Estimated fraction of upward irradiance supplied by the sky, in linear light.
+const SKY_FRACTION: f32 = 0.50;
 const PROBES_PER_FRAME: usize = 24;
-
-/// Minimum light radius (metres) that identifies an authored far-field `_lc` global sky/sun-bounce
-/// character fill lamp (400 m in `brc100d`, 1100–2000 m in `lak100d`/`den200d`/`ost100d`) rather
-/// than a real local torch, campfire, or spell light (<= 30 m).
-pub(super) const FAR_FIELD_FILL_RADIUS: f32 = 100.0;
 
 const DIRS_COUNT: usize = 20;
 const SH_COEFFS: usize = 9;
@@ -208,10 +195,26 @@ pub(crate) fn fit_sh_matrix(samples: &[Vec3; DIRS_COUNT]) -> [Vec4; 12] {
     ]
 }
 
-/// Modulates a base SH probe matrix by 20 per-direction visibilities (`vis[j]` in `[0, 1]` along
-/// `SH_TABLES.dirs[j]`), using cosine-hemisphere weighting so `vis == [1.0; 20]` is an exact
-/// identity and partial sky/canopy occlusion preserves full directional contrast.
-pub(crate) fn modulate_sh_by_visibility(base: &[Vec4; 12], vis: &[f32; DIRS_COUNT]) -> [Vec4; 12] {
+/// Attenuate the sky fraction in linear light, then convert the multiplier to the authored
+/// working space of the SH coefficients. Rays below the horizon carry only ground bounce.
+fn canopy_visibility(at: Vec3, canopies: &TreeCanopies) -> [f32; DIRS_COUNT] {
+    SH_TABLES.dirs.map(|dir| {
+        if dir.z <= 0.0 {
+            return 1.0;
+        }
+        let from = at + dir * RAY_START_BIAS;
+        let transmission = canopies.transmittance(from, dir, MAX_SKY_RAY, CANOPY_SKY_EXTINCTION, CANOPY_SKY_FLOOR);
+        let linear_vis = 1.0 - SKY_FRACTION * (1.0 - transmission);
+        linear_vis.powf(WORKING_GAMMA.recip())
+    })
+}
+
+/// Cosine-weight the directional visibility for each sample normal before refitting the SH probe.
+/// Skip the fit entirely in clearings to preserve the authored matrix exactly.
+fn modulate_sh_by_visibility(base: &[Vec4; 12], vis: &[f32; DIRS_COUNT]) -> [Vec4; 12] {
+    if *vis == [1.0; DIRS_COUNT] {
+        return *base;
+    }
     let tables = &*SH_TABLES;
     let mut samples = [Vec3::ZERO; DIRS_COUNT];
     for i in 0..DIRS_COUNT {
@@ -224,54 +227,10 @@ pub(crate) fn modulate_sh_by_visibility(base: &[Vec4; 12], vis: &[f32; DIRS_COUN
     fit_sh_matrix(&samples)
 }
 
-/// Local irradiance and visibility sampled from [`DynamicProbeGrid`] at a character's position.
-#[derive(Clone, Copy, Debug)]
-pub struct ProbeLighting {
-    pub irradiance: [Vec4; 12],
-    pub sun_vis: f32,
-    /// L0+L1 SH projection `[c0, cx, cy, cz]` of the probe's upper-hemisphere sky/obstacle visibility.
-    vis_sh1: Vec4,
-}
-
-impl ProbeLighting {
-    pub fn unoccluded(irradiance: [Vec4; 12]) -> Self {
-        Self {
-            irradiance,
-            sun_vis: 1.0,
-            vis_sh1: Vec4::new(1.0, 0.0, 0.0, 0.0),
-        }
-    }
-
-    /// Attenuation factor (`[0.24, 1.0]`) for an authored far-field `_lc` outdoor sky/sun-bounce
-    /// character fill light arriving from `to_fill_game` (unit direction in game space, Z-up).
-    /// Returns `1.0` in open sunlit clearings and smoothly shades in tree/building shadows without
-    /// crushing dark leather/hair into pure black.
-    #[inline]
-    pub fn far_fill_scale(&self, to_fill_game: Vec3) -> f32 {
-        let d = to_fill_game.normalize_or_zero();
-        let dir_vis =
-            (self.vis_sh1.x + self.vis_sh1.y * d.x + self.vis_sh1.z * d.y + self.vis_sh1.w * d.z).clamp(0.16, 1.0);
-        (0.62 * self.sun_vis + 0.38 * dir_vis).clamp(0.24, 1.0)
-    }
-}
-
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct ProbeSlot {
     coord: Option<IVec3>,
     irradiance: [Vec4; 12],
-    sun_vis: f32,
-    vis_sh1: Vec4,
-}
-
-impl Default for ProbeSlot {
-    fn default() -> Self {
-        Self {
-            coord: None,
-            irradiance: [Vec4::ZERO; 12],
-            sun_vis: 1.0,
-            vis_sh1: Vec4::new(1.0, 0.0, 0.0, 0.0),
-        }
-    }
 }
 
 /// Runtime toggle (`PARAGON_DYNAMIC_PROBES=0` disables the local probe grid for A/B comparison).
@@ -359,16 +318,14 @@ impl DynamicProbeGrid {
         (slot.coord == Some(coord)).then_some(slot)
     }
 
-    fn set_probe(&mut self, coord: IVec3, baked: ProbeLighting) {
+    fn set_probe(&mut self, coord: IVec3, irradiance: [Vec4; 12]) {
         let idx = Self::slot_index(coord);
         if self.slots[idx].coord != Some(coord) && self.in_bounds(coord) {
             self.ready_count = (self.ready_count + 1).min(TOTAL_PROBES);
         }
         self.slots[idx] = ProbeSlot {
             coord: Some(coord),
-            irradiance: baked.irradiance,
-            sun_vis: baked.sun_vis,
-            vis_sh1: baked.vis_sh1,
+            irradiance,
         };
     }
 
@@ -384,9 +341,9 @@ impl DynamicProbeGrid {
 
     /// Trilinearly interpolates the 8 surrounding probes at `pos_game` (game space Z-up), smoothly
     /// fading back to unoccluded `fallback` near the outer 1-cell border so distant NPCs never pop.
-    pub fn sample_lighting(&self, pos_game: Vec3, fallback: &[Vec4; 12]) -> ProbeLighting {
+    pub fn sample_irradiance(&self, pos_game: Vec3, fallback: &[Vec4; 12]) -> [Vec4; 12] {
         if !self.active {
-            return ProbeLighting::unoccluded(*fallback);
+            return *fallback;
         }
         let fx = pos_game.x / STEP_XY - self.origin.x as f32;
         let fy = pos_game.y / STEP_XY - self.origin.y as f32;
@@ -396,7 +353,7 @@ impl DynamicProbeGrid {
         let max_y = (NY - 1) as f32;
         let max_z = (NZ - 1) as f32;
         if fx <= 0.0 || fx >= max_x || fy <= 0.0 || fy >= max_y || fz <= 0.0 || fz >= max_z {
-            return ProbeLighting::unoccluded(*fallback);
+            return *fallback;
         }
 
         // Smooth 1-cell border fade so actors entering/leaving the local volume blend seamlessly.
@@ -413,10 +370,7 @@ impl DynamicProbeGrid {
         let tz = fz - iz as f32;
         let base = self.origin + IVec3::new(ix, iy, iz);
 
-        let unoccluded_sh1 = Vec4::new(1.0, 0.0, 0.0, 0.0);
         let mut blended = [Vec4::ZERO; 12];
-        let mut sun_vis = 0.0f32;
-        let mut vis_sh1 = Vec4::ZERO;
         let mut any_ready = false;
         for dz in 0..=1 {
             let wz = if dz == 0 { 1.0 - tz } else { tz };
@@ -425,140 +379,25 @@ impl DynamicProbeGrid {
                 for dx in 0..=1 {
                     let wx = if dx == 0 { 1.0 - tx } else { tx };
                     let w = wx * wy * wz;
-                    if let Some(slot) = self.probe_at(base + IVec3::new(dx, dy, dz)) {
-                        any_ready = true;
-                        for k in 0..12 {
-                            blended[k] += slot.irradiance[k] * w;
-                        }
-                        sun_vis += slot.sun_vis * w;
-                        vis_sh1 += slot.vis_sh1 * w;
-                    } else {
-                        for k in 0..12 {
-                            blended[k] += fallback[k] * w;
-                        }
-                        sun_vis += w;
-                        vis_sh1 += unoccluded_sh1 * w;
+                    let slot = self.probe_at(base + IVec3::new(dx, dy, dz));
+                    any_ready |= slot.is_some();
+                    let irradiance = slot.map_or(fallback, |slot| &slot.irradiance);
+                    for k in 0..12 {
+                        blended[k] += irradiance[k] * w;
                     }
                 }
             }
         }
         if !any_ready {
-            return ProbeLighting::unoccluded(*fallback);
+            return *fallback;
         }
         if fade < 1.0 {
             let inv = 1.0 - fade;
             for k in 0..12 {
                 blended[k] = blended[k] * fade + fallback[k] * inv;
             }
-            sun_vis = sun_vis * fade + inv;
-            vis_sh1 = vis_sh1 * fade + unoccluded_sh1 * inv;
         }
-        ProbeLighting {
-            irradiance: blended,
-            sun_vis,
-            vis_sh1,
-        }
-    }
-}
-
-fn evaluate_probe(
-    at: Vec3,
-    base: &[Vec4; 12],
-    sun_to_light: Vec3,
-    collision: Option<&paragon_assets::Collision>,
-    canopies: Option<&TreeCanopies>,
-) -> ProbeLighting {
-    // Lift probes that fall slightly under sloped terrain so double-sided PhysX ground triangles
-    // never trap a near-ground probe underground while leaving ceiling/bridge probes untouched.
-    let mut sample_at = at;
-    if let Some(c) = collision {
-        let top = [at.x, at.y, at.z + 1.4];
-        let bot = [at.x, at.y, at.z - 0.5];
-        if let Some(hit) = c.cast(top, bot, SIGHT_MASK)
-            && hit.bits0 & NONWALKABLE == 0
-            && hit.point[2] > at.z - 0.35
-            && hit.point[2] < at.z + 1.35
-        {
-            sample_at.z = hit.point[2] + 0.55;
-        }
-    }
-
-    let tables = &*SH_TABLES;
-    let mut sky_vis = [1.0f32; DIRS_COUNT];
-    let mut sky_sum = 0.0f32;
-    let mut sky_count = 0u32;
-
-    for (k, &dir) in tables.dirs.iter().enumerate() {
-        if dir.z <= 0.0 {
-            continue;
-        }
-        sky_count += 1;
-        let from = sample_at + dir * RAY_START_BIAS;
-        let to = sample_at + dir * MAX_SKY_RAY;
-        let solid_hit = collision.and_then(|c| c.cast(from.to_array(), to.to_array(), SIGHT_MASK));
-        sky_vis[k] = if solid_hit.is_some() {
-            SOLID_BOUNCE_VIS
-        } else {
-            canopies.map_or(1.0, |c| {
-                c.transmittance(from, dir, MAX_SKY_RAY, CANOPY_SKY_EXTINCTION, CANOPY_SKY_FLOOR)
-            })
-        };
-        sky_sum += sky_vis[k];
-    }
-
-    let sky_avg = if sky_count > 0 { sky_sum / sky_count as f32 } else { 1.0 };
-
-    let sun_vis = if sun_to_light.length_squared() > 1e-6 {
-        let from = sample_at + sun_to_light * RAY_START_BIAS;
-        let to = sample_at + sun_to_light * MAX_SUN_RAY;
-        let solid_hit = collision.and_then(|c| c.cast(from.to_array(), to.to_array(), SIGHT_MASK));
-        if solid_hit.is_some() {
-            0.0
-        } else {
-            canopies.map_or(1.0, |c| {
-                c.transmittance(from, sun_to_light, MAX_SUN_RAY, CANOPY_SUN_EXTINCTION, CANOPY_SUN_FLOOR)
-            })
-        }
-    } else {
-        sky_avg
-    };
-
-    // Project directional sky/obstacle visibility into L0+L1 SH for far-field `_lc` fill lights.
-    for (k, &dir) in tables.dirs.iter().enumerate() {
-        if dir.z <= 0.0 {
-            sky_vis[k] = sky_avg;
-        }
-    }
-    let mut sh1 = [0.0f32; 4];
-    for (c, out) in sh1.iter_mut().enumerate() {
-        let mut s = 0.0f32;
-        for (j, &v) in sky_vis.iter().enumerate() {
-            s += tables.pinv[c][j] * v;
-        }
-        *out = s;
-    }
-    let vis_sh1 = Vec4::from_array(sh1);
-
-    // Couple direct-sun shadow into the SH probe using sRGB-aware floors: zenith sky stays open
-    // (0.54 floor) while horizon bounce (0.36 floor) and ground bounce drop cleanly in shade
-    // without crushing dark armor or hair to a black silhouette.
-    let mut vis = [1.0f32; DIRS_COUNT];
-    let ground_vis = (0.68 * sun_vis + 0.32 * sky_avg).clamp(0.16, 1.0);
-    for (k, &dir) in tables.dirs.iter().enumerate() {
-        if dir.z > 0.0 {
-            let horizon = 1.0 - dir.z.clamp(0.0, 1.0);
-            let bounce_floor = 0.54 - 0.18 * horizon;
-            let bounce_scale = bounce_floor + (1.0 - bounce_floor) * sun_vis;
-            vis[k] = (sky_vis[k] * bounce_scale).max(0.18);
-        } else {
-            vis[k] = ground_vis;
-        }
-    }
-
-    ProbeLighting {
-        irradiance: modulate_sh_by_visibility(base, &vis),
-        sun_vis,
-        vis_sh1,
+        blended
     }
 }
 
@@ -578,9 +417,8 @@ fn base_irradiance_at(lights: &LevelLights, at: Vec3) -> [Vec4; 12] {
     std::array::from_fn(|i| Vec4::from_array(rows[i]))
 }
 
-/// Updates the local sliding irradiance probe grid around the controlled character (or camera) on
-/// outdoor sunlit levels. Amortizes evaluation to at most `PROBES_PER_FRAME` probes per frame
-/// (~0.15 ms CPU) after immediately priming the 8 probes bracketing the player on frame 1.
+/// Bake up to `PROBES_PER_FRAME` probes nearest the character or camera on sunlit outdoor
+/// levels with both authored irradiance and SpeedTree canopies.
 pub(super) fn update_probe_grid(
     mut grid: ResMut<DynamicProbeGrid>,
     lights: Option<Res<LevelLights>>,
@@ -602,25 +440,23 @@ pub(super) fn update_probe_grid(
         return;
     };
 
-    let Some((sun_direction, _)) = look.as_deref().and_then(AreaLook::outdoor_sun) else {
+    if look.as_deref().and_then(AreaLook::outdoor_sun).is_none() {
         if lights.is_added() || grid.active {
             info!("DynamicProbeGrid inactive: no outdoor sun");
         }
         grid.active = false;
         return;
-    };
+    }
     if lights.probes.is_empty() {
         grid.active = false;
         return;
     }
-
-    let canopy_gen = canopies.as_deref().map_or(0, TreeCanopies::generation);
-    let ground = walk_scene();
-    if canopies.as_deref().is_none_or(TreeCanopies::is_empty) && ground.is_none() {
+    let Some(canopies) = canopies.as_deref().filter(|c| !c.is_empty()) else {
         grid.active = false;
         return;
-    }
+    };
 
+    let canopy_gen = canopies.generation();
     if !grid.active || grid.level_entity != Some(root_entity) || grid.canopy_gen != canopy_gen {
         grid.reset();
         grid.active = true;
@@ -694,38 +530,18 @@ pub(super) fn update_probe_grid(
         grid.dirty_scratch.truncate(budget);
     }
 
-    let sun_to_light = -sun_direction.normalize();
-    let canopies_ref = canopies.as_deref();
-    let batch: Vec<IVec3> = grid.dirty_scratch.iter().map(|&(_, c)| c).collect();
-    let mut baked_results: Vec<(IVec3, ProbeLighting)> = Vec::with_capacity(batch.len());
-
-    let mut eval_batch = |collision: Option<&paragon_assets::Collision>| {
-        for &coord in &batch {
-            let world_p = DynamicProbeGrid::coord_to_world(coord);
-            let base = base_irradiance_at(&lights, world_p);
-            let baked = evaluate_probe(world_p, &base, sun_to_light, collision, canopies_ref);
-            baked_results.push((coord, baked));
-        }
-    };
-
-    if let Some(ref scene) = ground {
-        if scene.with_collision(|c| eval_batch(Some(c))).is_none() {
-            eval_batch(None);
-        }
-    } else {
-        eval_batch(None);
-    }
-
-    let count = baked_results.len();
-    for (coord, baked) in baked_results {
-        grid.set_probe(coord, baked);
+    while let Some((_, coord)) = grid.dirty_scratch.pop() {
+        let at = DynamicProbeGrid::coord_to_world(coord);
+        let base = base_irradiance_at(&lights, at);
+        let vis = canopy_visibility(at, canopies);
+        grid.set_probe(coord, modulate_sh_by_visibility(&base, &vis));
     }
 
     let elapsed_us = started.elapsed().as_micros() as u64;
     grid.last_frame_us = elapsed_us.min(u64::from(u32::MAX)) as u32;
-    grid.last_frame_probes = count as u32;
+    grid.last_frame_probes = budget as u32;
     grid.total_bake_us += elapsed_us;
-    grid.total_baked += count as u64;
+    grid.total_baked += budget as u64;
 
     if !grid.logged_ready && grid.ready_count >= TOTAL_PROBES {
         grid.logged_ready = true;
@@ -740,7 +556,7 @@ pub(super) fn update_probe_grid(
             STEP_XY,
             total_ms,
             avg_us,
-            canopies_ref.map_or(0, TreeCanopies::len),
+            canopies.len(),
         );
     }
 }
@@ -761,31 +577,65 @@ mod tests {
         fit_sh_matrix(&samples)
     }
 
-    #[test]
-    fn enclosed_terrain_restores_authored_light_and_reentry_resets_grid() {
-        let mut app = App::new();
-        let outdoor = || AreaLook {
+    fn outdoor() -> AreaLook {
+        AreaLook {
             sky: Some(default()),
             sun: Some((Vec3::NEG_Z, Vec3::ONE)),
             ..default()
-        };
+        }
+    }
+
+    fn overhead_canopy() -> TreeCanopies {
+        TreeCanopies::new(vec![TreeCanopy {
+            center: Vec3::Z * 5.0,
+            inv_radii: Vec3::splat(0.25),
+            radius_xy: 4.0,
+        }])
+    }
+
+    fn outdoor_level() -> App {
+        let mut app = App::new();
+        let base = sample_bioware_probe();
+        let raw = std::array::from_fn(|i| base[i / 4][i % 4]);
         app.init_resource::<DynamicProbeGrid>()
             .insert_resource(outdoor())
-            .insert_resource(LevelLights::of_lamps_and_probes(
-                vec![],
-                vec![],
-                [(Vec3::ZERO, [0.5; 48])],
-                2,
-            ))
-            .insert_resource(TreeCanopies::new(vec![TreeCanopy {
-                center: Vec3::Z * 5.,
-                inv_radii: Vec3::ONE,
-                radius_xy: 1.,
-            }]))
+            .insert_resource(LevelLights::of_lamps_and_probes(vec![], vec![], [(Vec3::ZERO, raw)], 2))
             .add_systems(Update, update_probe_grid);
         app.world_mut().spawn((LevelRoot, GlobalTransform::IDENTITY));
         app.world_mut().spawn((PathCamera, GlobalTransform::IDENTITY));
+        app
+    }
+
+    #[test]
+    fn outdoor_level_without_canopies_skips_baking_and_preserves_authored_sh() {
+        let mut app = outdoor_level();
+        let base = sample_bioware_probe();
+        // Denerim Market has an outdoor sun and an authored probe, but no SpeedTree crowns.
+        app.insert_resource(TreeCanopies::default()).update();
+        let grid = app.world().resource::<DynamicProbeGrid>();
+        assert!(!grid.is_active());
+        assert_eq!(grid.total_baked, 0);
+        assert_eq!(grid.last_frame_probes, 0);
+        assert_eq!(grid.last_frame_us, 0);
+        assert_eq!(grid.sample_irradiance(Vec3::Z, &base), base);
+
+        // Removing the resource after a shaded frame must also bypass cached probes.
+        app.insert_resource(overhead_canopy()).update();
+        let grid = app.world().resource::<DynamicProbeGrid>();
+        assert!(grid.is_active());
+        assert_ne!(grid.sample_irradiance(Vec3::Z, &base), base);
+        app.world_mut().remove_resource::<TreeCanopies>();
         app.update();
+        let grid = app.world().resource::<DynamicProbeGrid>();
+        assert!(!grid.is_active());
+        assert_eq!(grid.last_frame_probes, 0);
+        assert_eq!(grid.sample_irradiance(Vec3::Z, &base), base);
+    }
+
+    #[test]
+    fn enclosed_terrain_restores_authored_light_and_reentry_resets_grid() {
+        let mut app = outdoor_level();
+        app.insert_resource(overhead_canopy()).update();
         let first = app.world().resource::<DynamicProbeGrid>().total_baked;
         assert!(first > 0);
         app.insert_resource(AreaLook {
@@ -797,9 +647,7 @@ mod tests {
         let grid = app.world().resource::<DynamicProbeGrid>();
         assert!(!grid.is_active());
         let base = sample_bioware_probe();
-        let sample = grid.sample_lighting(Vec3::Z, &base);
-        assert_eq!(sample.irradiance, base);
-        assert_eq!(sample.far_fill_scale(Vec3::NEG_Y), 1.);
+        assert_eq!(grid.sample_irradiance(Vec3::Z, &base), base);
         app.insert_resource(outdoor()).update();
         let grid = app.world().resource::<DynamicProbeGrid>();
         assert!(grid.is_active());
@@ -807,129 +655,64 @@ mod tests {
     }
 
     #[test]
-    fn unoccluded_modulation_reproduces_authored_sh_probe_exactly() {
+    fn clearing_misses_every_canopy_ray_and_preserves_authored_sh() {
         let base = sample_bioware_probe();
-        let rebuilt = modulate_sh_by_visibility(&base, &[1.0; DIRS_COUNT]);
-        for n in [
-            Vec3::X,
-            Vec3::NEG_X,
-            Vec3::Y,
-            Vec3::NEG_Y,
-            Vec3::Z,
-            Vec3::NEG_Z,
-            Vec3::new(0.5, -0.6, 0.6245).normalize(),
-        ] {
-            let orig = eval_sh_matrix(&base, n);
-            let got = eval_sh_matrix(&rebuilt, n);
-            assert!(
-                orig.distance(got) < 1e-4,
-                "unoccluded SH must reproduce authored probe for normal {n:?}: orig={orig:?}, got={got:?}"
-            );
+        let vis = canopy_visibility(Vec3::X * 30.0, &overhead_canopy());
+        assert_eq!(vis, [1.0; 20]);
+        let open = modulate_sh_by_visibility(&base, &vis);
+        assert_eq!(open, base);
+        for n in SH_TABLES.dirs {
+            assert!(eval_sh_matrix(&open, n).abs_diff_eq(eval_sh_matrix(&base, n), 1e-4));
         }
     }
 
     #[test]
-    fn overhead_tree_canopy_darkens_top_while_preserving_directional_clearing_bounce() {
+    fn dense_canopy_attenuates_only_the_sky_fraction_in_linear_light() {
+        let vis = canopy_visibility(Vec3::ZERO, &overhead_canopy());
+        // The most vertical ray crosses enough foliage to reach the transmission floor.
+        assert!((vis[0] - 0.799).abs() < 0.001);
+        assert!((vis[0].powf(WORKING_GAMMA) - 0.61).abs() < 1e-5);
+        for (dir, v) in SH_TABLES.dirs.into_iter().zip(vis) {
+            if dir.z <= 0.0 {
+                assert_eq!(v, 1.0, "ground bounce at {dir:?}");
+            } else {
+                assert!((vis[0]..=1.0).contains(&v), "sky visibility at {dir:?}: {v}");
+            }
+        }
         let base = sample_bioware_probe();
-        // Dense tree canopy centered at (-1, 0, 5) with 4 m radius, leaving +X clearing open.
-        let canopies = TreeCanopies::new(vec![TreeCanopy {
-            center: Vec3::new(-1.0, 0.0, 5.0),
-            inv_radii: Vec3::new(0.25, 0.25, 0.35),
-            radius_xy: 4.0,
-        }]);
-        let under_tree = evaluate_probe(
-            Vec3::new(-1.0, 0.0, 1.0),
-            &base,
-            Vec3::new(0.0, 0.0, 1.0),
-            None,
-            Some(&canopies),
-        );
-        let in_open = evaluate_probe(
-            Vec3::new(20.0, 0.0, 1.0),
-            &base,
-            Vec3::new(0.0, 0.0, 1.0),
-            None,
-            Some(&canopies),
-        );
+        let shaded = modulate_sh_by_visibility(&base, &vis);
+        let ratio = eval_sh_matrix(&shaded, Vec3::Z) / eval_sh_matrix(&base, Vec3::Z);
+        assert!(ratio.min_element() > 0.79 && ratio.max_element() < 0.95, "{ratio:?}");
+    }
 
-        let top_open = eval_sh_matrix(&in_open.irradiance, Vec3::Z);
-        let top_shaded = eval_sh_matrix(&under_tree.irradiance, Vec3::Z);
-        assert!(
-            top_shaded.x < top_open.x * 0.72,
-            "overhead canopy must darken upward irradiance: open={top_open:?}, shaded={top_shaded:?}"
-        );
-        assert!(
-            under_tree.far_fill_scale(Vec3::NEG_Y) < 0.65 && in_open.far_fill_scale(Vec3::NEG_Y) > 0.99,
-            "far-field outdoor fill must stay 1.0 in clearing ({}) and attenuate under canopy ({})",
-            in_open.far_fill_scale(Vec3::NEG_Y),
-            under_tree.far_fill_scale(Vec3::NEG_Y),
-        );
-
-        // Diagonal tree shadow (tree off to -X along angled sun, open sky mostly overhead):
-        let diag_sun = Vec3::new(-0.7, 0.0, 0.714).normalize();
-        let in_diag_shadow = evaluate_probe(Vec3::new(3.0, 0.0, 1.0), &base, diag_sun, None, Some(&canopies));
-        let back_open = eval_sh_matrix(&in_open.irradiance, Vec3::NEG_Y);
-        let back_diag = eval_sh_matrix(&in_diag_shadow.irradiance, Vec3::NEG_Y);
-        assert!(
-            back_diag.x < back_open.x * 0.75,
-            "diagonal tree shadow must attenuate sunlit bounce in SH probe: open={back_open:?}, diag={back_diag:?}"
-        );
-        assert!(
-            in_diag_shadow.far_fill_scale(Vec3::NEG_Y) < 0.72,
-            "diagonal tree shadow must attenuate far-field bounce fill, got {}",
-            in_diag_shadow.far_fill_scale(Vec3::NEG_Y)
-        );
-
-        // Edge probe: tree canopy to the west (-X), open sky to the east (+X).
-        let at_edge = evaluate_probe(
-            Vec3::new(3.2, 0.0, 1.0),
-            &base,
-            Vec3::new(0.0, 0.0, 1.0),
-            None,
-            Some(&canopies),
-        );
-        let east_lit = eval_sh_matrix(&at_edge.irradiance, Vec3::X);
-        let west_lit = eval_sh_matrix(&at_edge.irradiance, Vec3::NEG_X);
-        assert!(
-            east_lit.x > west_lit.x,
-            "side facing open clearing must stay brighter than side facing canopy: east={east_lit:?}, west={west_lit:?}"
-        );
+    #[test]
+    fn canopy_edge_preserves_directional_shade_towards_the_tree() {
+        let vis = canopy_visibility(Vec3::new(4.2, 0.0, 1.0), &overhead_canopy());
+        // An isotropic base isolates the difference between the clearing (+X) and canopy (-X).
+        let base = fit_sh_matrix(&[Vec3::ONE; DIRS_COUNT]);
+        let shaded = modulate_sh_by_visibility(&base, &vis);
+        let east = eval_sh_matrix(&shaded, Vec3::X);
+        let west = eval_sh_matrix(&shaded, Vec3::NEG_X);
+        assert!((east - west).min_element() > 0.02, "east={east:?}, west={west:?}");
     }
 
     #[test]
     fn trilinear_sampling_blends_smoothly_and_falls_back_outside_grid() {
-        let mut grid = DynamicProbeGrid::default();
-        grid.active = true;
-        grid.origin = IVec3::ZERO;
+        let mut grid = DynamicProbeGrid {
+            active: true,
+            ..default()
+        };
         let bright = [Vec4::splat(1.0); 12];
         let dark = [Vec4::splat(0.2); 12];
-        // Fill interior 2×2×2 cell at (2..=3, 2..=3, 1..=2) with dark on x=2 and bright on x=3.
         for z in 1..=2 {
             for y in 2..=3 {
-                grid.set_probe(
-                    IVec3::new(2, y, z),
-                    ProbeLighting {
-                        irradiance: dark,
-                        sun_vis: 0.0,
-                        vis_sh1: Vec4::new(0.2, 0.0, 0.0, 0.0),
-                    },
-                );
-                grid.set_probe(IVec3::new(3, y, z), ProbeLighting::unoccluded(bright));
+                grid.set_probe(IVec3::new(2, y, z), dark);
+                grid.set_probe(IVec3::new(3, y, z), bright);
             }
         }
-        let mid = grid.sample_lighting(Vec3::new(2.5 * STEP_XY, 2.5 * STEP_XY, 1.5 * STEP_Z), &bright);
-        assert!(
-            (mid.irradiance[0].x - 0.6).abs() < 1e-4,
-            "midpoint should trilinearly blend 0.2 and 1.0 to 0.6, got {}",
-            mid.irradiance[0].x
-        );
-        assert!(
-            (mid.sun_vis - 0.5).abs() < 1e-4,
-            "midpoint sun_vis should blend 0.0 and 1.0 to 0.5, got {}",
-            mid.sun_vis
-        );
-        let far = grid.sample_lighting(Vec3::new(999.0, 999.0, 1.0), &bright);
-        assert_eq!(far.irradiance, bright, "positions outside grid must fall back cleanly");
-        assert!((far.far_fill_scale(Vec3::NEG_Y) - 1.0).abs() < 1e-4);
+        let mid = grid.sample_irradiance(Vec3::new(2.5 * STEP_XY, 2.5 * STEP_XY, 1.5 * STEP_Z), &bright);
+        assert!(mid.iter().all(|row| row.abs_diff_eq(Vec4::splat(0.6), 1e-4)));
+        let far = grid.sample_irradiance(Vec3::new(999.0, 999.0, 1.0), &bright);
+        assert_eq!(far, bright);
     }
 }

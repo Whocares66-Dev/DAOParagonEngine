@@ -484,6 +484,57 @@ fn a_figures_registers_go_into_its_material() {
 }
 
 #[test]
+fn canopy_shades_irradiance_but_preserves_authored_far_field_character_fill() {
+    use crate::render::render_path::{AreaLook, PathCamera};
+    use crate::render::trees::{TreeCanopies, TreeCanopy};
+
+    let mut app = level();
+    let seen = figure(&mut app, ViewVisibility::VISIBLE);
+    // Denerim's char_6 is a static 1100 m _lc fill. Use constant SH for the sky baseline.
+    let colour = Vec3::new(0.2325, 0.300, 0.2325);
+    let fill = LevelLamp {
+        colour,
+        radius: 1100.0,
+        ..lamp(100.0)
+    };
+    let mut raw = [0.0; 48];
+    for channel in raw.chunks_exact_mut(16) {
+        channel[15] = 0.2;
+    }
+    app.init_resource::<DynamicProbeGrid>()
+        .insert_resource(AreaLook {
+            sky: Some(default()),
+            sun: Some((Vec3::NEG_Z, Vec3::ONE)),
+            ..default()
+        })
+        .insert_resource(LevelLights::of_lamps_and_probes(
+            vec![],
+            vec![fill],
+            [(Vec3::ZERO, raw)],
+            3,
+        ))
+        .insert_resource(TreeCanopies::default())
+        .add_systems(Update, probe_grid::update_probe_grid);
+    app.world_mut().spawn((PathCamera, GlobalTransform::IDENTITY));
+    frame(&mut app, 0.0);
+    let open = character_params(&app, seen);
+    let expected = figure_light_colour(colour, 1.0, FigureLightRole::BaseAuthored);
+    assert_eq!(open.light_color[0], expected);
+    assert_eq!(probe_grid::eval_sh_matrix(&open.irradiance, Vec3::Z), Vec3::splat(0.2));
+
+    app.insert_resource(TreeCanopies::new(vec![TreeCanopy {
+        center: Vec3::Z * 5.0,
+        inv_radii: Vec3::splat(0.25),
+        radius_xy: 4.0,
+    }]));
+    frame(&mut app, 0.0);
+    let shaded = character_params(&app, seen);
+    assert!(probe_grid::eval_sh_matrix(&shaded.irradiance, Vec3::Z).max_element() < 0.2);
+    assert_eq!(shaded.light_position_reach[0].w, 1100.0);
+    assert_eq!(shaded.light_color[0], expected);
+}
+
+#[test]
 fn unchanged_figure_lighting_leaves_the_material_store_clean() {
     let mut app = level();
     figure(&mut app, ViewVisibility::VISIBLE);

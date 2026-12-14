@@ -82,9 +82,8 @@ pub struct TreeActors(pub Vec<paragon_assets::TreeActor>);
 /// Spatial grid cell size (metres) for fast tree-canopy ray queries from the dynamic probe grid.
 const CANOPY_CELL: f32 = 8.0;
 
-/// One full-size tree's leaf/frond crown ellipsoid in game space (Z-up), used by the dynamic
-/// irradiance probe grid to evaluate real canopy sky/sun transmittance without relying on sparse
-/// baked probes.
+/// A SpeedTree leaf/frond crown ellipsoid in game space (Z-up). The dynamic irradiance
+/// grid traces upward rays through these crowns to estimate sky transmittance.
 #[derive(Clone, Copy, Debug)]
 pub struct TreeCanopy {
     pub center: Vec3,

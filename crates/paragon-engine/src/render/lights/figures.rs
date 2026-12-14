@@ -403,24 +403,15 @@ fn compute_figure_light(
         .map_or(&NO_IRRADIANCE, |p| &p.irradiance);
     let (rows, _) = raw_irr.as_chunks::<4>();
     let base_irradiance = std::array::from_fn(|i| Vec4::from_array(rows[i]));
-    let body_pos = body.centre.glam();
-    let probe_lighting = match probe_grid.filter(|g| g.is_active()) {
-        Some(grid) => grid.sample_lighting(body_pos, &base_irradiance),
-        None => super::probe_grid::ProbeLighting::unoccluded(base_irradiance),
-    };
+    let irradiance = probe_grid.map_or(base_irradiance, |grid| {
+        grid.sample_irradiance(body.centre.glam(), &base_irradiance)
+    });
     points.clear();
     let mut static_count = 0;
     points.extend(scene.figure_points_ranked(body, subset).filter_map(|(_, light, role)| {
         let point = light.point()?;
         static_count += u32::from(point.is_static);
-        let mut factor = point.flicker * point.intensity;
-        // Outdoor levels pair their single sparse SH probe with far-field `_lc` sky/sun-bounce
-        // character fills (400–2000 m radius, e.g. `brc100d_lc`). Modulate those global bounce
-        // fills by the local probe grid while keeping real local torches/campfires/spells untouched.
-        if point.is_static && point.radius >= super::probe_grid::FAR_FIELD_FILL_RADIUS {
-            let to_fill = (light.place.glam() - body_pos).normalize_or_zero();
-            factor *= probe_lighting.far_fill_scale(to_fill);
-        }
+        let factor = point.flicker * point.intensity;
         Some(CharacterLightData {
             pos_reach: root.transform_point(light.place.glam()).extend(point.radius),
             color: figure_light_colour(Vec4::from_array(light.colour()).truncate(), factor, role),
@@ -432,7 +423,7 @@ fn compute_figure_light(
         sun_colour,
         sun_direction,
         probe,
-        probe_lighting.irradiance,
+        irradiance,
         static_count,
     )
 }
@@ -467,7 +458,7 @@ pub(super) fn fill_figures(
         return moving_lights;
     }
     let lights_ref = &*lights;
-    let probe_grid_ref = probe_grid.as_deref();
+    let probe_grid_ref = probe_grid.as_deref().filter(|grid| grid.is_active());
     let scene = &lights_ref.scene;
     let dt = time.delta_secs();
     let sun = scene.manager.sun();
