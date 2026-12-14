@@ -18,7 +18,7 @@ use party::{make_party, read_party, restore_map_settings};
 #[cfg(test)]
 pub(crate) use events::restore_events;
 pub use events::saved_events;
-pub use party::{restore_hero, restore_inventory, restore_party_settings, restore_plots};
+pub use party::{restore_hero, restore_hero_inventory, restore_inventory, restore_party_settings, restore_plots};
 
 /// The race table whose Appearance column supplies the original creature type.
 pub(super) const RACES_TABLE: i32 = 5;

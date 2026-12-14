@@ -10,6 +10,38 @@ use crate::save::capture::game_record::events_of;
 use crate::save::test_support::empty_save;
 use paragon_core::game::party::stored_items::StoredItem;
 
+#[test]
+fn imported_quickbars_follow_the_new_hero_without_the_old_pool() {
+    let (mut world, _) = crate::save::test_support::party_area();
+    let hero = world.hero();
+    let saved = SavedCreature {
+        id: Some(hero + 100),
+        has_quickbar: true,
+        current_quickbar: Some(1),
+        quickslots: vec![paragon_formats::save::Quickslot {
+            bar: 1,
+            number: Some(4),
+            ability: 13001,
+            item_tag: String::new(),
+            template: String::new(),
+        }],
+        ..Default::default()
+    };
+    let party = SavedParty {
+        pool: vec![saved.clone()],
+        ..Default::default()
+    };
+    super::restore_hero_inventory(
+        &mut paragon_core::scripting::delivery::functions(&mut world),
+        &party,
+        &saved,
+    );
+    let bars = &world.interface().quickbars;
+    assert_eq!(bars[&hero].current, 1);
+    assert_eq!(bars[&hero].slots[&(1, 4)].ability, 13001);
+    assert!(!bars.contains_key(&saved.id.unwrap()));
+}
+
 /// `CAppearance::LoadFromStruct` (0x0074A890): a save with the appearance type and no original type has the
 /// original derived from the races table's Appearance column at the appearance's +0x54 (0x0074A8FC, 0x0074A910),
 /// the creature's race as the save set it before (`CCCreature::SetRacialType` 0x006A7D50 stores it there), the type

@@ -30,14 +30,13 @@ pub(super) fn make_party(world: &mut World, save: &Save) {
 /// aside, the plots (with the codex unlocked from them), the inventory and the quick bars, the approvals, the party's
 /// settings and names.
 pub(super) fn read_party(f: &mut Functions<'_>, install: &paragon_assets::Index, save: &Save) {
-    let (hero, party) = (f.game.world.hero(), f.game.world.party());
+    let hero = f.game.world.hero();
     let default_hero = SavedCreature::default();
     let h = save.hero.as_ref().unwrap_or(&default_hero);
     let default_party = SavedParty::default();
     let saved_party = save.party.as_ref().unwrap_or(&default_party);
     // The pool: each member where it was, in the party or out of it.
-    let mut barred = Vec::with_capacity(saved_party.pool.len() + 1);
-    barred.push((hero, h));
+    let mut barred = Vec::with_capacity(saved_party.pool.len());
     for m in &saved_party.pool {
         let m_template = m.template.as_deref().unwrap_or("");
         let m_tag = m.tag.as_deref().unwrap_or("");
@@ -114,7 +113,7 @@ pub(super) fn read_party(f: &mut Functions<'_>, install: &paragon_assets::Index,
         leader,
     );
     restore_plots(f, saved_party);
-    restore_inventory(f, party, saved_party);
+    restore_hero_inventory(f, saved_party, h);
     // The quick bars, once the backpack their items are used from is back.
     for (id, c) in barred {
         restore_quickbars(f.game.world, id, c);
@@ -200,6 +199,14 @@ pub fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &SavedParty) 
             plot_items: &plot_items,
         },
     );
+}
+
+/// Both a whole hero import and a regular load need the backpack before resolving item shortcuts.
+/// The destination campaign assigns its own hero id and does not import the source party's pool.
+pub fn restore_hero_inventory(f: &mut Functions<'_>, saved: &SavedParty, hero: &SavedCreature) {
+    restore_inventory(f, f.game.world.party(), saved);
+    let id = f.game.world.hero();
+    restore_quickbars(f.game.world, id, hero);
 }
 
 /// The party's own settings, its stored items and its newly acquired items, as `CCParty::Load` (0x00637D50) reads them
