@@ -1,6 +1,6 @@
-//! The retained character phase and its position in the main opaque pass.
+//! The retained GUI and character phases in the main opaque pass.
 
-use super::{DrawStage, StageEntities, apply_order};
+use super::StageEntities;
 use bevy::core_pipeline::core_3d::{Opaque3d, Opaque3dBatchSetKey, Opaque3dBinKey};
 use bevy::ecs::system::SystemParam;
 use bevy::material::OpaqueRendererMethod;
@@ -12,29 +12,23 @@ use bevy::prelude::*;
 use bevy::render::batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport};
 use bevy::render::camera::DirtySpecializations;
 use bevy::render::erased_render_asset::ErasedRenderAssets;
-use bevy::render::mesh::allocator::{MeshAllocator, MeshSlabs};
+use bevy::render::mesh::allocator::MeshAllocator;
 use bevy::render::render_phase::{
-    BinnedPhaseItem, BinnedRenderPhase, BinnedRenderPhaseType, CachedRenderPipelinePhaseItem, Draw, DrawError,
-    DrawFunctionId, DrawFunctions, InputUniformIndex, PhaseItem, PhaseItemExtraIndex, TrackedRenderPass,
-    ViewBinnedRenderPhases,
+    BinnedPhaseItem, BinnedRenderPhaseType, CachedRenderPipelinePhaseItem, DrawFunctionId, DrawFunctions, PhaseItem,
+    PhaseItemExtraIndex, ViewBinnedRenderPhases,
 };
 use bevy::render::render_resource::CachedRenderPipelineId;
 use bevy::render::sync_world::{MainEntity, MainEntityHashSet};
 use bevy::render::view::{ExtractedView, NoIndirectDrawing, RenderVisibleEntities};
 use std::ops::Range;
 
-/// The stage of a bin in the sort (the world is first).
-pub(super) fn rank(stage: Option<DrawStage>) -> u8 {
-    match stage {
-        None => 0,
-        Some(DrawStage::Gui3d) => 1,
-        Some(DrawStage::Characters) => 2,
-    }
-}
-/// The same mesh draw item as `Opaque3d`, with its own draw registry and CPU/GPU batch buffers.
-pub(super) struct CharacterOpaque3d(Opaque3d);
+/// One retained opaque phase per DAO submission group. Separate instance buffers let us
+/// switch colour attachments without disturbing Bevy's indirect draw offsets.
+pub(super) type CharacterOpaque3d = StagedOpaque3d<false>;
+pub(super) type GuiOpaque3d = StagedOpaque3d<true>;
+pub(super) struct StagedOpaque3d<const GUI: bool>(Opaque3d);
 
-impl PhaseItem for CharacterOpaque3d {
+impl<const GUI: bool> PhaseItem for StagedOpaque3d<GUI> {
     fn entity(&self) -> Entity {
         self.0.entity()
     }
@@ -64,13 +58,13 @@ impl PhaseItem for CharacterOpaque3d {
     }
 }
 
-impl CachedRenderPipelinePhaseItem for CharacterOpaque3d {
+impl<const GUI: bool> CachedRenderPipelinePhaseItem for StagedOpaque3d<GUI> {
     fn cached_pipeline(&self) -> CachedRenderPipelineId {
         self.0.cached_pipeline()
     }
 }
 
-impl BinnedPhaseItem for CharacterOpaque3d {
+impl<const GUI: bool> BinnedPhaseItem for StagedOpaque3d<GUI> {
     type BatchSetKey = Opaque3dBatchSetKey;
     type BinKey = Opaque3dBinKey;
 
@@ -86,7 +80,7 @@ impl BinnedPhaseItem for CharacterOpaque3d {
 }
 
 #[derive(SystemParam)]
-pub(super) struct CharacterQueue<'w, 's> {
+pub(super) struct StageQueue<'w, 's> {
     views: Query<
         'w,
         's,
@@ -107,18 +101,23 @@ pub(super) struct CharacterQueue<'w, 's> {
     gpu_support: Res<'w, GpuPreprocessingSupport>,
 }
 
-/// Move newly queued opaque character meshes to their own retained phase. Use the same visibility deltas, asset
-/// retries and specialization as Bevy's material queue. Changes and removals invalidate the character bin as well.
-pub(super) fn queue_characters(
-    queue: CharacterQueue,
+/// Move newly queued opaque stage meshes to their own retained phase. Use the same visibility deltas, asset
+/// retries and specialization as Bevy's material queue. Changes and removals invalidate the stage bin as well.
+pub(super) fn queue_stage<const GUI: bool>(
+    queue: StageQueue,
     mut opaque: ResMut<ViewBinnedRenderPhases<Opaque3d>>,
-    mut characters: ResMut<ViewBinnedRenderPhases<CharacterOpaque3d>>,
-    draws: Res<DrawFunctions<CharacterOpaque3d>>,
+    mut phases: ResMut<ViewBinnedRenderPhases<StagedOpaque3d<GUI>>>,
+    draws: Res<DrawFunctions<StagedOpaque3d<GUI>>>,
     mut queued: Local<MainEntityHashSet>,
 ) {
-    characters.retain(|view, _| opaque.contains_key(view));
-    if queue.stages.characters.is_empty() {
-        characters.clear();
+    let entities = if GUI {
+        &queue.stages.rings
+    } else {
+        &queue.stages.characters
+    };
+    phases.retain(|view, _| opaque.contains_key(view));
+    if entities.is_empty() {
+        phases.clear();
         return;
     }
     let draw_function = draws.read().id::<DrawMaterial>();
@@ -130,8 +129,8 @@ pub(super) fn queue_characters(
         } else {
             GpuPreprocessingMode::Culling
         });
-        characters.prepare_for_new_frame(key, mode);
-        let phase = characters.get_mut(&key).unwrap();
+        phases.prepare_for_new_frame(key, mode);
+        let phase = phases.get_mut(&key).unwrap();
         let Some(visible) = visible.get::<Mesh3d>() else {
             continue;
         };
@@ -146,7 +145,7 @@ pub(super) fn queue_characters(
             .dirty
             .iter_to_queue(key, visible, &pending.prev_frame, &mut queued)
         {
-            if !queue.stages.characters.contains(&main_entity) {
+            if !entities.contains(&main_entity) {
                 continue;
             }
             let Some(&pipeline) = pipelines.get(&main_entity) else {
@@ -160,7 +159,7 @@ pub(super) fn queue_characters(
             else {
                 continue;
             };
-            // DaoCharacter uses the forward opaque phase or the transparent phase, according to its alpha mode.
+            // The material uses the forward opaque phase or the transparent phase, according to its alpha mode.
             if material.properties.alpha_mode != AlphaMode::Opaque
                 || material.properties.render_method == OpaqueRendererMethod::Deferred
                 || material
@@ -195,107 +194,4 @@ pub(super) fn queue_characters(
             );
         }
     }
-}
-
-/// Bevy invokes non-mesh draws after the world and rings. The character phase has a distinct draw registry, so
-/// submitting it here can use the current render pass while the opaque phase holds its own registry lock.
-pub(super) struct DrawCharacters;
-
-impl Draw<Opaque3d> for DrawCharacters {
-    fn draw<'w>(
-        &mut self,
-        world: &'w World,
-        pass: &mut TrackedRenderPass<'w>,
-        view: Entity,
-        _: &Opaque3d,
-    ) -> Result<(), DrawError> {
-        let view_key = world
-            .get::<ExtractedView>(view)
-            .ok_or(DrawError::InvalidViewQuery)?
-            .retained_view_entity;
-        if let Some(phase) = world
-            .resource::<ViewBinnedRenderPhases<CharacterOpaque3d>>()
-            .get(&view_key)
-        {
-            phase.render(pass, world, view)?;
-        }
-        Ok(())
-    }
-}
-
-pub(super) fn order_opaque(
-    mut phases: ResMut<ViewBinnedRenderPhases<Opaque3d>>,
-    characters: Res<ViewBinnedRenderPhases<CharacterOpaque3d>>,
-    stages: Res<StageEntities>,
-    draws: Res<DrawFunctions<Opaque3d>>,
-    mut order: Local<Vec<(u8, usize)>>,
-) {
-    let draw_function = draws.read().id::<DrawCharacters>();
-    for (view, phase) in phases.iter_mut() {
-        if !stages.rings.is_empty() {
-            order_by_stage(phase, &mut order, |entity| {
-                stages.rings.contains(&entity).then_some(DrawStage::Gui3d)
-            });
-        }
-        queue_character_draw(
-            phase,
-            characters.get(view).is_some_and(|phase| !phase.is_empty()),
-            draw_function,
-        );
-    }
-}
-
-/// Install the callback after Bevy's bin sort. Its synthetic entity belongs only to this phase.
-pub(super) fn queue_character_draw(
-    phase: &mut BinnedRenderPhase<Opaque3d>,
-    has_characters: bool,
-    draw_function: DrawFunctionId,
-) {
-    let entity = MainEntity::from(Entity::PLACEHOLDER);
-    if !has_characters {
-        phase.remove(entity);
-        return;
-    }
-    let key = (
-        Opaque3dBatchSetKey {
-            pipeline: CachedRenderPipelineId::INVALID,
-            draw_function,
-            material_bind_group_index: None,
-            slabs: MeshSlabs::default(),
-            lightmap_slab: None,
-        },
-        Opaque3dBinKey {
-            asset_id: AssetId::<Mesh>::default().untyped(),
-        },
-    );
-    if let Some(index) = phase.non_mesh_items.get_index_of(&key) {
-        // Match the order of removing and re-appending the bin while keeping its entity map allocated.
-        let last = phase.non_mesh_items.len() - 1;
-        phase.non_mesh_items.swap_indices(index, last);
-        return;
-    }
-    phase.remove(entity);
-    phase.add(
-        key.0,
-        key.1,
-        (Entity::PLACEHOLDER, entity),
-        InputUniformIndex::default(),
-        BinnedRenderPhaseType::NonMesh,
-    );
-}
-
-/// A bin's entities share a mesh and material. Read its stage once, then keep Bevy's order within each stage.
-pub(super) fn order_by_stage(
-    phase: &mut BinnedRenderPhase<Opaque3d>,
-    order: &mut Vec<(u8, usize)>,
-    stage_of: impl Fn(MainEntity) -> Option<DrawStage>,
-) {
-    order.clear();
-    order.extend(phase.unbatchable_meshes.values().enumerate().map(|(index, bin)| {
-        (
-            rank(bin.entities.keys().next().and_then(|entity| stage_of(*entity))),
-            index,
-        )
-    }));
-    apply_order(order, |a, b| phase.unbatchable_meshes.swap_indices(a, b));
 }

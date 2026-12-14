@@ -12,6 +12,24 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::{ShaderDefVal, ShaderRef};
 use std::sync::OnceLock;
 
+/// The DAO back buffer is UNORM. Its blend factors, separate portrait alpha and write
+/// masks are installed unchanged. Only opaque depth writers stay on the linear target.
+pub(in crate::render) const AUTHORED_FORMAT: bevy::render::render_resource::TextureFormat =
+    bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+
+fn specialize_effect(descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor, draw: &Draw) {
+    crate::render::state::apply(descriptor, draw);
+    if let Some(fragment) = descriptor.fragment.as_mut() {
+        if draw.alpha_mode() == AlphaMode::Opaque {
+            fragment.shader_defs.push("VFX_OPAQUE".into());
+        } else {
+            for target in fragment.targets.iter_mut().flatten() {
+                target.format = AUTHORED_FORMAT;
+            }
+        }
+    }
+}
+
 /// Parses `PARAGON_SOFT_PARTICLES` (default enabled; `0`/`off`/`false`/`vanilla` disables).
 pub(crate) fn parse_soft_particles_env(value: Option<&str>) -> bool {
     !matches!(
@@ -161,7 +179,7 @@ impl Material for DaoVfx {
             Mesh::ATTRIBUTE_COLOR.at_shader_location(3),
         ])?;
         descriptor.vertex.buffers = vec![vertex_layout];
-        crate::render::state::apply(descriptor, &key.bind_group_data);
+        specialize_effect(descriptor, &key.bind_group_data);
         if !universal_soft_particles_enabled_for_draw(&key.bind_group_data, soft_particles_env_enabled())
             && let Some(fragment) = descriptor.fragment.as_mut()
         {
@@ -270,7 +288,7 @@ impl Material for DaoVfxMesh {
             Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
         ])?;
         descriptor.vertex.buffers = vec![vertex_layout];
-        crate::render::state::apply(descriptor, &key.bind_group_data);
+        specialize_effect(descriptor, &key.bind_group_data);
         Ok(())
     }
 }
@@ -369,21 +387,86 @@ mod tests {
     }
 
     #[test]
-    fn additive_vfx_shader_decodes_texture_alpha_while_keeping_vertex_alpha_linear() {
-        let src = include_str!("../shaders/dao_vfx.wesl");
-        assert!(
-            src.contains("let tex_a_lin = srgb_to_linear_extended(vec3<f32>(saturate(tex.a))).x;"),
-            "additive branch must decode sRGB-authored texture alpha masks like dot_blur.dds to linear"
-        );
-        assert!(
-            src.contains(
-                "let alpha_addv = min(saturate(tex_a_lin * in.colour.a * material.user_colour.a), srgb_peak);"
-            ),
-            "additive branch must keep vertex/user alpha linear so low-alpha spell auras like Arcane Shield stay visible"
-        );
-        assert!(
-            !src.contains("pow(saturate(tinted.a)"),
-            "additive branch must not power-crush low-alpha spell effects like Arcane Shield"
-        );
+    fn specialization_preserves_portrait_alpha_write_masks_and_sample_count() {
+        use bevy::render::render_resource::{
+            BlendOperation, ColorWrites, FragmentState, RenderPipelineDescriptor, TextureFormat,
+        };
+        let hdr = TextureFormat::Rgba16Float;
+        let portrait = Draw {
+            blend: Some(BlendState::ALPHA_BLENDING),
+            depth_write: false,
+            color_write_mask: 13,
+            ..Draw::opaque()
+        }
+        .apply_state(true);
+        for (draw, format) in [(portrait, AUTHORED_FORMAT), (Draw::opaque(), hdr)] {
+            let mut descriptor = RenderPipelineDescriptor {
+                fragment: Some(FragmentState {
+                    targets: vec![Some(hdr.into())],
+                    ..default()
+                }),
+                ..default()
+            };
+            descriptor.multisample.count = 4;
+            specialize_effect(&mut descriptor, &draw);
+            let target = descriptor.fragment.as_ref().unwrap().targets[0].as_ref().unwrap();
+            assert_eq!(target.format, format);
+            assert_eq!(target.blend, draw.blend);
+            assert_eq!(
+                target.write_mask,
+                ColorWrites::from_bits_truncate(draw.color_write_mask)
+            );
+            assert_eq!(descriptor.multisample.count, 4);
+        }
+        assert_eq!(portrait.blend.unwrap().alpha.operation, BlendOperation::Max);
+    }
+
+    // Reference the two actual blend factors and UNORM conversion at each draw.
+    fn composite(scene: Vec3, layers: &[(Vec3, f32, bevy::render::render_resource::BlendFactor)]) -> Vec3 {
+        use crate::render::frame_space::{WORKING_GAMMA, srgb_to_linear_rgb};
+        use bevy::render::render_resource::BlendFactor;
+        let unorm = |v: Vec3| (v.clamp(Vec3::ZERO, Vec3::ONE) * 255.).round() / 255.;
+        let before = unorm(scene.map(|c| c.max(0.).powf(WORKING_GAMMA.recip())));
+        let mut dst = before;
+        for &(src, a, factor) in layers {
+            let keep = match factor {
+                BlendFactor::One => 1.,
+                BlendFactor::OneMinusSrcAlpha => 1. - a,
+                _ => panic!("unexpected DAO blend"),
+            };
+            dst = unorm(src * a + dst * keep);
+        }
+        if dst == before { scene } else { srgb_to_linear_rgb(dst) }
+    }
+
+    #[test]
+    fn authored_layers_match_dx9_over_rock_daylight_smoke_and_hdr() {
+        use crate::render::frame_space::{WORKING_GAMMA, srgb_to_linear_rgb};
+        use bevy::render::render_resource::BlendFactor::{One, OneMinusSrcAlpha};
+        let show = |rgb: Vec3| rgb.map(|v| v.powf(WORKING_GAMMA.recip())) * 255.;
+        let ground = |v| srgb_to_linear_rgb(Vec3::splat(v / 255.));
+        let tint = Vec3::new(76., 127., 255.) / 255.;
+        for (background, mask, expected) in [
+            (10., 118., [27., 40., 73.]),
+            (180., 118., [153., 166., 199.]),
+            (10., 22., [13., 16., 23.]),
+        ] {
+            let plane = (tint, mask / 255. * 0.3, OneMinusSrcAlpha);
+            let actual = show(composite(ground(background), &[plane; 2]));
+            assert!(actual.abs_diff_eq(Vec3::from_array(expected), 1.1), "{actual}");
+        }
+        let shield = (Vec3::splat(74. / 255.), 0.13, One);
+        for background in [0., 180.] {
+            let red = show(composite(ground(background), &[shield])).x;
+            assert!((red - background - 9.62).abs() < 0.51);
+        }
+        let smoke = (Vec3::ZERO, 0.5, OneMinusSrcAlpha);
+        assert!(show(composite(Vec3::ONE, &[smoke])).abs_diff_eq(Vec3::splat(128.), 0.01));
+        assert!(show(composite(Vec3::ONE, &[shield, smoke])).abs_diff_eq(Vec3::splat(128.), 0.01));
+        assert!(show(composite(Vec3::ONE, &[smoke, shield])).abs_diff_eq(Vec3::splat(138.), 0.01));
+        assert_eq!(composite(ground(240.), &[shield; 3]), Vec3::ONE);
+        let hdr = Vec3::new(4., 0.01234, 1.5);
+        assert_eq!(composite(hdr, &[]), hdr);
+        assert_eq!(composite(hdr, &[(tint, 0., OneMinusSrcAlpha)]), hdr);
     }
 }

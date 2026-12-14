@@ -11,11 +11,8 @@
 // the particle's frame, an alternate's weight) and its colour; paragon's vfx.rs builds the same,
 // in the level's space under the level's root.
 //
-// The game works in gamma space: the texture is sampled as stored and the sum goes to the screen
-// as it is, so it is bound without sRGB decoding here and the colour written as it is.
-// The blending is the game's too: the vanilla camera's target is an eight-bit gamma one (frame_space.rs),
-// added and lerped in gamma values and clamped after each blend, as the game's back buffer is.
-//
+// Decals filter raw authored RGB. Tints and fog share the working-light ABI.
+// Blended draws return authored RGB to the matching DX9 attachment. Alpha stays scalar.
 // Soft particles (_DBA families: Blend_DBA, Blend_ContactSheet_DBA, Additive_DBA, Additive_ContactSheet_DBA;
 // VFX0_DBA.vsh / VFX0_CS_DBA.vsh with VFX0_DBA.psh / SM2_VFX0_DBA.psh, #225): fogged colour as vfx0.psh,
 // alpha multiplied by saturate((scene_depth - particle_depth) / mml_fDepthAlphaBias) using Bevy's depth prepass
@@ -23,7 +20,7 @@
 //
 // Not yet: the alternate decal (vfx0_alt.psh: lerp to a second texture by TEXCOORD0.w).
 
-import paragon_engine::render::shaders::dao_common::{frame_colour, apply_scene_fog, SceneFog, srgb_to_linear_extended, linear_to_srgb_extended, iec_to_working_linear};
+import paragon_engine::render::shaders::dao_common::{apply_scene_fog, SceneFog, srgb_to_linear_extended, linear_to_srgb_extended, vfx_output};
 import bevy_pbr::prepass::utils as prepass_utils;
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip};
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -139,18 +136,6 @@ fn ground_decal_guard(dwdx: vec3<f32>, dwdy: vec3<f32>, world_pos: vec3<f32>) ->
     return horizontal * non_billboard;
 }
 
-// Compensates for linear-HDR vs. D3D9 sRGB-framebuffer alpha blending on mid/bright translucent
-// sprites (mist, steam, light smoke): blending sRGB grey over dark night geometry with raw linear
-// alpha over-brightens each layer by `a^(1 - gamma)`. Dark/black soot (`src_luma_srgb <= 0.15`)
-// keeps raw alpha so dark smoke over bright skies is not weakened.
-fn linear_blend_alpha(alpha: f32, rgb_linear: vec3<f32>) -> f32 {
-    let a = saturate(alpha);
-    let src_srgb = linear_to_srgb_extended(max(rgb_linear, vec3<f32>(0.0)));
-    let src_luma_srgb = dot(src_srgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let a_lin = srgb_to_linear_extended(vec3<f32>(a)).x;
-    return mix(a, a_lin, smoothstep(0.15, 0.55, src_luma_srgb));
-}
-
 @if(DEPTH_PREPASS)
 fn dba_depth_factor(
     clip_position: vec4<f32>,
@@ -212,39 +197,21 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (is_volume) {
         tex = textureSample(volume_texture, volume_sampler, in.uv.xyz);
     }
-    tex = vec4<f32>(iec_to_working_linear(tex.rgb), tex.a);
-    let tinted = (tex * in.colour) * material.user_colour;
-    var out: vec4<f32>;
-    if (material.misc.y > 1.5) {
-        // SM2_VFX0.psh (graphics detail 0): the colour times the multiplier, alpha too, and no fog.
-        out = tinted;
-    } else if (material.misc.y > 0.5) {
-        // vfx0_addv.psh: the colour times the multiplier, its alpha no more than its brightest
-        // sRGB channel (min(a, max(r_srgb, g_srgb, b_srgb))); drawn SRCALPHA, ONE.
-        // Radial glow textures like `dot_blur.dds` (torch/brazier `dotblur_add`) carry solid white
-        // RGB (1,1,1) and encode their sRGB-authored radial falloff solely in `tex.a`, whereas
-        // RGB-masked sprites (`crt_cycle.dds`, `fx_glow01.dds`, `fire.dds`, `smoke_ciga_f4.dds`)
-        // have `tex.a == 1.0` and already had their falloff decoded via `iec_to_working_linear`.
-        // Decoding `tex.a` alone into linear light restores DX9's smooth radial falloff on torch
-        // glows (eliminating hard orange halo discs) while keeping `in.colour.a * user_colour.a`
-        // linear so low-alpha spell auras (Arcane Shield at `in.colour.a = 0.13`) and wispy
-        // additive flames (`tex.a = 1.0`) stay at full authored strength.
-        let srgb_rgb = linear_to_srgb_extended(max(tinted.rgb, vec3<f32>(0.0)));
-        let srgb_peak = max(max(srgb_rgb.r, srgb_rgb.g), srgb_rgb.b);
-        let tex_a_lin = srgb_to_linear_extended(vec3<f32>(saturate(tex.a))).x;
-        let alpha_addv = min(saturate(tex_a_lin * in.colour.a * material.user_colour.a), srgb_peak);
-        out = vec4<f32>(tinted.rgb, alpha_addv);
-    } else {
-        // vfx0.psh, vfx0_volumetexture.psh, and vfx0_dba.psh: the colour times the multiplier,
-        // fogged by max(the share kept, the cap's floor), its alpha compensated for linear-HDR
-        // blending; drawn under the pass's blend state.
-        let rgb = apply_scene_fog(tinted.rgb, view.world_position - in.world_pos, scene_fog[material.fog_scene.x]);
-        out = vec4<f32>(rgb, linear_blend_alpha(tinted.a, rgb));
+    let tint = in.colour * material.user_colour;
+    var rgb = tex.rgb * linear_to_srgb_extended(tint.rgb);
+    var alpha = tex.a * tint.a;
+    if (material.misc.y < 0.5) {
+        // Blend and DBA share a pixel shader. The state determines the destination factor.
+        let fogged = apply_scene_fog(srgb_to_linear_extended(rgb), view.world_position - in.world_pos, scene_fog[material.fog_scene.x]);
+        rgb = linear_to_srgb_extended(fogged);
+    } else if (material.misc.y < 1.5) {
+        // Addv and VolTexAddv limit opacity to the brightest authored channel.
+        alpha = min(alpha, max(rgb.r, max(rgb.g, rgb.b)));
     }
     let alpha_tested = material.misc.w > 0.5;
-    out.a *= dba_depth_factor(in.clip_position, material.depth_alpha, is_volume, dwdx, dwdy, in.world_pos);
-    if (alpha_tested && out.a <= 0.0) {
+    alpha *= dba_depth_factor(in.clip_position, material.depth_alpha, is_volume, dwdx, dwdy, in.world_pos);
+    if (alpha_tested && alpha <= 0.0) {
         discard;
     }
-    return vec4<f32>(frame_colour(out.rgb), saturate(out.a));
+    return vfx_output(rgb, alpha);
 }

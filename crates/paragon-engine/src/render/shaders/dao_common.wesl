@@ -60,6 +60,14 @@ fn srgb_to_linear_extended(c: vec3<f32>) -> vec3<f32> {
     return pow(max(c, vec3<f32>(0.0)), vec3<f32>(WORKING_GAMMA));
 }
 
+// Only an opaque depth-writing effect bypasses authored-space blending.
+fn vfx_output(rgb: vec3<f32>, alpha: f32) -> vec4<f32> {
+    @if(VFX_OPAQUE)
+    return vec4<f32>(srgb_to_linear_extended(rgb), saturate(alpha));
+    @else
+    return vec4<f32>(rgb, saturate(alpha));
+}
+
 // Converts a hardware *Srgb-sampled RGB value (IEC 61966-2-1 linear) into pure γ=2.2 working linear.
 fn iec_to_working_linear(c: vec3<f32>) -> vec3<f32> {
     return srgb_to_linear_extended(iec_linear_to_srgb(c));

@@ -22,11 +22,13 @@ pub(super) fn truncated(clear: [f32; 4]) -> [f32; 4] {
 /// StaticGeomEnd to DistortionMaskEnd: the mask cleared and drawn, then the composite over the frame.
 pub(crate) fn distortion_mask(
     view: ViewQuery<(&ViewTarget, &ViewDepthStencilTexture, &ExtractedCamera, &ViewMask), With<PathCamera>>,
+    views: Res<crate::render::draw_order::composite::Views>,
     meshes: Res<RenderAssets<RenderMesh>>,
     allocator: Res<MeshAllocator>,
     cache: Res<PipelineCache>,
     mut ctx: RenderContext,
 ) {
+    let entity = view.entity();
     let (target, depth, camera, slot) = view.into_inner();
     let Some(mask) = &slot.0 else { return };
     if mask.draws.is_empty() {
@@ -107,7 +109,7 @@ pub(crate) fn distortion_mask(
     // ApplyDistortion over the whole back buffer (`viewport original`), every pixel written, the frame's samples too.
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("dao_distortion_composite_pass"),
-        color_attachments: &[Some(target.get_color_attachment())],
+        color_attachments: &[Some(views.attachment(entity, target))],
         depth_stencil_attachment: None,
         timestamp_writes: None,
         occlusion_query_set: None,

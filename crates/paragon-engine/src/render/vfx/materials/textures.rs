@@ -22,7 +22,7 @@ impl EffectLibrary {
             .find(|t| t.slot.eq_ignore_ascii_case("mml_tdiffuse") || t.slot.eq_ignore_ascii_case("mml_tdecal"))
             .map(|t| t.resource)
             .ok_or_else(|| format!("{object}.mao has no decal"))?;
-        self.image(install, images, &texture, true)
+        self.image(install, images, &texture)
             .ok_or_else(|| format!("{object}.mao: {texture} not read"))
     }
 
@@ -51,23 +51,18 @@ impl EffectLibrary {
         made
     }
 
-    /// A tiling texture, with sRGB decoding for authored colour in the HDR frame.
+    /// A tiling texture, sampled as authored bytes for both colour and distortion.
     pub(super) fn image(
         &mut self,
         install: &paragon_assets::Index,
         images: &mut Assets<Image>,
         name: &str,
-        srgb: bool,
     ) -> Option<Handle<Image>> {
         let file = ensure_ext(name, ".dds");
-        // A resource can be used as both a decal and distortion data.
-        let key = if srgb { format!("srgb:{file}") } else { file };
-        if let Some(found) = self.images.get(&key) {
+        if let Some(found) = self.images.get(&file) {
             return found.clone();
         }
-        // A volume's frames loop through its depth.
-        let file = if srgb { &key["srgb:".len()..] } else { &key };
-        let made = read_image(install, file, srgb)
+        let made = read_image(install, &file, false)
             .map(|mut image| {
                 image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
                     address_mode_u: ImageAddressMode::Repeat,
@@ -80,7 +75,7 @@ impl EffectLibrary {
             .map(|image| images.add(image))
             .map_err(|e| warn!("{file}: {e}"))
             .ok();
-        self.images.insert(key, made.clone());
+        self.images.insert(file, made.clone());
         made
     }
 }

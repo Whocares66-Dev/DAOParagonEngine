@@ -211,11 +211,11 @@ impl EffectLibrary {
                 let (white_2d, white_3d) = self.blanks(&mut assets.images);
                 let volume = loaded
                     .texture("mml_tDistortionVolume")
-                    .and_then(|name| self.image(install, &mut assets.images, &name, false))
+                    .and_then(|name| self.image(install, &mut assets.images, &name))
                     .unwrap_or(white_3d);
                 let modifiers = loaded
                     .texture("mml_tDistortionModifiers")
-                    .and_then(|name| self.image(install, &mut assets.images, &name, false))
+                    .and_then(|name| self.image(install, &mut assets.images, &name))
                     .unwrap_or(white_2d);
                 assets.distortions.add(DaoDistortion {
                     params: distortion_params(&loaded, Vec4::ZERO),
@@ -273,12 +273,12 @@ impl EffectLibrary {
                     .texture("mml_tDistortion")
                     .ok_or_else(|| format!("{object}.mao has no distortion"))?;
                 let distortion = self
-                    .image(install, &mut assets.images, &normal, false)
+                    .image(install, &mut assets.images, &normal)
                     .ok_or_else(|| format!("{object}.mao: {normal} not read"))?;
                 let (white, _) = self.blanks(&mut assets.images);
                 let modifiers = loaded
                     .texture("mml_tDistortionModifiers")
-                    .and_then(|m| self.image(install, &mut assets.images, &m, false))
+                    .and_then(|m| self.image(install, &mut assets.images, &m))
                     .unwrap_or(white);
                 let sheet_shader = loaded.vertex.contains("_cs");
                 return Ok(VfxMaterial::Distortion(assets.distortions.add(DaoDistortion {

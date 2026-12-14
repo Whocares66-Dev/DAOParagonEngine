@@ -1,228 +1,48 @@
-use super::opaque::{order_by_stage, queue_character_draw, rank};
 use super::transparent::{eye_key, keep_blended_unbatched, order_by_eye_distance, resolve_transparent_origin};
 use super::*;
-use bevy::app::SubApp;
-use bevy::core_pipeline::core_3d::{Opaque3dBatchSetKey, Opaque3dBinKey, TransparentSortingInfo3d};
+use bevy::core_pipeline::core_3d::TransparentSortingInfo3d;
 use bevy::ecs::system::RunSystemOnce;
-use bevy::render::batching::gpu_preprocessing::GpuPreprocessingMode;
-use bevy::render::mesh::allocator::MeshSlabs;
-use bevy::render::render_phase::{
-    BinnedRenderPhaseType, DrawFunctionId, InputUniformIndex, PhaseItem, SortedRenderPhase, ViewBinnedRenderPhases,
-};
+use bevy::render::render_phase::{PhaseItem, SortedRenderPhase};
 use bevy::render::render_resource::CachedRenderPipelineId;
-use bevy::render::view::RetainedViewEntity;
-
-/// The program's order: the world, the rings, the characters.
-#[test]
-fn the_stages_are_in_the_programs_order() {
-    assert!(rank(None) < rank(Some(DrawStage::Gui3d)));
-    assert!(rank(Some(DrawStage::Gui3d)) < rank(Some(DrawStage::Characters)));
-}
-
-/// Bins the entities as unbatchable meshes, the nth on pipeline n + 1 (so Bevy's sort keeps the order given),
-/// orders them by stage and gives each bin's main entity in the order the draw walks them.
-fn drawn_order(
-    world: &mut World,
-    entities: &[MainEntity],
-    stage: impl Fn(MainEntity) -> Option<DrawStage>,
-) -> Vec<MainEntity> {
-    let view = RetainedViewEntity::new(MainEntity::from(world.spawn_empty().id()), None, 0);
-    let mut phases = ViewBinnedRenderPhases::<Opaque3d>::default();
-    phases.prepare_for_new_frame(view, GpuPreprocessingMode::None);
-    let phase = phases.get_mut(&view).unwrap();
-    for (pipeline, &entity) in (1..).zip(entities) {
-        phase.add(
-            Opaque3dBatchSetKey {
-                pipeline: bevy::render::render_resource::CachedRenderPipelineId::new(pipeline),
-                draw_function: bevy::render::render_phase::DrawFunctionId(0),
-                material_bind_group_index: None,
-                slabs: MeshSlabs::default(),
-                lightmap_slab: None,
-            },
-            Opaque3dBinKey {
-                asset_id: AssetId::<Mesh>::default().untyped(),
-            },
-            (Entity::PLACEHOLDER, entity),
-            InputUniformIndex::default(),
-            BinnedRenderPhaseType::UnbatchableMesh,
-        );
-    }
-    phase.unbatchable_meshes.sort_unstable_keys();
-    order_by_stage(phase, &mut Vec::new(), stage);
-    phase
-        .unbatchable_meshes
-        .values()
-        .map(|bin| *bin.entities.keys().next().unwrap())
-        .collect()
-}
-
-/// `Submit` walks its groups first to last and renders each once; the only reordering is between groups. Bins of
-/// one stage keep the order they came in (each group's own list is walked as it stands): the world's three, mixed
-/// among a ring and two figures, come out first and in their own order, then the ring, then the figures in theirs.
-#[test]
-fn a_stage_keeps_the_order_of_its_own_bins() {
-    let mut world = World::new();
-    let [a, ring, b, figure_a, c, figure_b] = [(); 6].map(|_| MainEntity::from(world.spawn_empty().id()));
-    let stage = |e: MainEntity| {
-        if e == ring {
-            Some(DrawStage::Gui3d)
-        } else if e == figure_a || e == figure_b {
-            Some(DrawStage::Characters)
-        } else {
-            None
-        }
-    };
-    let order = drawn_order(&mut world, &[figure_a, a, ring, b, figure_b, c], stage);
-    assert_eq!(order, [a, b, c, ring, figure_a, figure_b]);
-}
-
-/// Bevy sorts bins by pipeline id, which here puts the figure first, the ring next and the world's last: the order
-/// brings the world, then the ring, then the figure, looking the stage up by main entity (the bins hold a
-/// placeholder render entity).
-#[test]
-fn the_unbatchable_bins_come_out_world_ring_figure() {
-    let mut world = World::new();
-    let [figure, ring, ground] = [(); 3].map(|_| MainEntity::from(world.spawn_empty().id()));
-    let stage = |e: MainEntity| {
-        if e == figure {
-            Some(DrawStage::Characters)
-        } else if e == ring {
-            Some(DrawStage::Gui3d)
-        } else {
-            None
-        }
-    };
-    let order = drawn_order(&mut world, &[figure, ring, ground], stage);
-    assert_eq!(order, [ground, ring, figure]);
-}
 
 #[test]
-fn batched_characters_draw_after_world_and_rings_in_the_opaque_pass() {
+fn characters_keep_their_batched_stage() {
     let mut app = App::new();
-    let mut render_app = SubApp::new();
-    render_app
-        .add_schedule(Render::base_schedule())
-        .init_resource::<DrawFunctions<Opaque3d>>()
-        .init_resource::<DrawFunctions<Transparent3d>>()
-        .add_systems(Render, sort_phase_system::<Transparent3d>);
-    app.insert_sub_app(RenderApp, render_app);
     app.add_plugins(DrawOrderPlugin);
-    app.finish();
-    let world = app.world_mut();
-    let view = RetainedViewEntity::new(world.spawn_empty().id().into(), None, 0);
-    let ground = MainEntity::from(world.spawn_empty().id());
-    let ring = MainEntity::from(world.spawn_empty().id());
-    let world_prop = MainEntity::from(world.spawn_empty().id());
-    let figures = [(); 2].map(|_| {
-        let entity = world.spawn(MeshMaterial3d::<DaoCharacter>(Handle::default()));
-        assert_eq!(entity.get::<DrawStage>(), Some(&DrawStage::Characters));
-        assert!(!entity.contains::<NoAutomaticBatching>());
-        MainEntity::from(entity.id())
-    });
-    let mut opaque = ViewBinnedRenderPhases::<Opaque3d>::default();
-    let mut characters = ViewBinnedRenderPhases::<CharacterOpaque3d>::default();
-    opaque.prepare_for_new_frame(view, GpuPreprocessingMode::None);
-    characters.prepare_for_new_frame(view, GpuPreprocessingMode::None);
-    let opaque_phase = opaque.get_mut(&view).unwrap();
-    let character_phase = characters.get_mut(&view).unwrap();
-    let key = |pipeline| Opaque3dBatchSetKey {
-        pipeline: CachedRenderPipelineId::new(pipeline),
-        draw_function: DrawFunctionId(0),
-        material_bind_group_index: None,
-        slabs: MeshSlabs::default(),
-        lightmap_slab: None,
-    };
-    let bin = Opaque3dBinKey {
-        asset_id: AssetId::<Mesh>::default().untyped(),
-    };
-    for (pipeline, entity, phase_type) in [
-        (3, ground, BinnedRenderPhaseType::BatchableMesh),
-        (1, ring, BinnedRenderPhaseType::UnbatchableMesh),
-        (2, world_prop, BinnedRenderPhaseType::UnbatchableMesh),
-    ] {
-        opaque_phase.add(
-            key(pipeline),
-            bin.clone(),
-            (Entity::PLACEHOLDER, entity),
-            InputUniformIndex::default(),
-            phase_type,
-        );
+    let entity = app.world_mut().spawn(MeshMaterial3d::<DaoCharacter>(Handle::default()));
+    assert_eq!(entity.get::<DrawStage>(), Some(&DrawStage::Characters));
+    assert!(!entity.contains::<NoAutomaticBatching>());
+}
+
+#[test]
+fn both_reticle_families_use_the_gui_phase_and_keep_individual_draws() {
+    use crate::render::material::effects::DaoVfxMeshParams;
+    use crate::render::state::Draw;
+    let mut app = App::new();
+    app.init_resource::<Assets<DaoVfxMesh>>().add_plugins(DrawOrderPlugin);
+    for family in [0., 1., 2.] {
+        let material = DaoVfxMesh {
+            params: DaoVfxMeshParams {
+                user_colour: Vec4::ONE,
+                external_colour: Vec4::ONE,
+                fog_scene: UVec4::ZERO,
+                misc: Vec4::ZERO,
+                family: Vec4::Y * family,
+            },
+            decal: default(),
+            state: Draw {
+                depth_test: false,
+                depth_write: false,
+                ..Draw::opaque()
+            },
+        };
+        let gui = family > 0.;
+        assert_eq!(material.alpha_mode() == AlphaMode::Opaque, gui);
+        let handle = app.world_mut().resource_mut::<Assets<DaoVfxMesh>>().add(material);
+        let entity = app.world_mut().spawn(MeshMaterial3d(handle));
+        assert_eq!(entity.get::<DrawStage>().copied(), gui.then_some(DrawStage::Gui3d));
+        assert_eq!(entity.contains::<NoAutomaticBatching>(), gui);
     }
-    for figure in figures {
-        character_phase.add(
-            key(0),
-            bin.clone(),
-            (Entity::PLACEHOLDER, figure),
-            InputUniformIndex::default(),
-            BinnedRenderPhaseType::BatchableMesh,
-        );
-    }
-    let world = app.sub_app_mut(RenderApp).world_mut();
-    let callback = world
-        .resource::<DrawFunctions<Opaque3d>>()
-        .read()
-        .id::<DrawCharacters>();
-    let mut stages = StageEntities::default();
-    stages.rings.insert(ring);
-    world.insert_resource(stages);
-    world.insert_resource(opaque);
-    world.insert_resource(characters);
-
-    world.run_system_once(sort_binned_render_phase::<Opaque3d>).unwrap();
-    world.run_system_once(order_opaque).unwrap();
-
-    let opaque = &world.resource::<ViewBinnedRenderPhases<Opaque3d>>()[&view];
-    let characters = &world.resource::<ViewBinnedRenderPhases<CharacterOpaque3d>>()[&view];
-    assert_eq!(characters.batchable_meshes.len(), 1);
-    assert!(characters.unbatchable_meshes.is_empty());
-    // Bevy renders the three opaque lists in this order. The last list calls DrawCharacters.
-    let mut draw_order: Vec<_> = opaque
-        .batchable_meshes
-        .values()
-        .flat_map(|bin| bin.entities().keys().copied())
-        .chain(
-            opaque
-                .unbatchable_meshes
-                .values()
-                .flat_map(|bin| bin.entities.keys().copied()),
-        )
-        .collect();
-    assert_eq!(opaque.non_mesh_items.len(), 1);
-    assert_eq!(opaque.non_mesh_items.keys().next().unwrap().0.draw_function, callback);
-    draw_order.extend(
-        characters
-            .batchable_meshes
-            .values()
-            .flat_map(|bin| bin.entities().keys().copied()),
-    );
-    assert_eq!(draw_order, [ground, world_prop, ring, figures[0], figures[1]]);
-
-    let other = world.spawn_empty().id().into();
-    let mut opaque = world.resource_mut::<ViewBinnedRenderPhases<Opaque3d>>();
-    let phase = opaque.get_mut(&view).unwrap();
-    let other_draw = DrawFunctionId(callback.0 + 1);
-    phase.add(
-        Opaque3dBatchSetKey {
-            draw_function: other_draw,
-            ..key(3)
-        },
-        bin,
-        (Entity::PLACEHOLDER, other),
-        InputUniformIndex::default(),
-        BinnedRenderPhaseType::NonMesh,
-    );
-    queue_character_draw(phase, true, callback);
-    assert_eq!(
-        phase
-            .non_mesh_items
-            .keys()
-            .map(|(key, _)| key.draw_function)
-            .collect::<Vec<_>>(),
-        [other_draw, callback],
-    );
-    queue_character_draw(phase, false, callback);
-    assert_eq!(phase.non_mesh_items.len(), 1);
-    assert_eq!(phase.non_mesh_items.keys().next().unwrap().0.draw_function, other_draw);
 }
 
 /// The eye at the origin looking down -Z (Bevy's view axis). `near_side` is 9 m deep and 8 m to the side, so 12.04

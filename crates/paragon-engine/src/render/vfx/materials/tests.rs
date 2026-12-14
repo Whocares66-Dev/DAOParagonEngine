@@ -38,7 +38,7 @@ fn vfx_materials_read_shared_scene_fog_without_dirtying_assets() {
 }
 
 #[test]
-fn decal_and_distortion_can_sample_the_same_texture_in_different_spaces() {
+fn decal_and_distortion_share_the_authored_unorm_texture() {
     use bevy::render::render_resource::TextureFormat;
 
     let game = std::env::temp_dir().join(format!("paragon-vfx-texture-{}", std::process::id()));
@@ -55,19 +55,15 @@ fn decal_and_distortion_can_sample_the_same_texture_in_different_spaces() {
     let install = paragon_assets::Index::build(&game, None, None).unwrap();
     let mut library = EffectLibrary::default();
     let mut images = Assets::default();
-    let linear = library.image(&install, &mut images, "vfx_test", false);
-    let srgb = library.image(&install, &mut images, "vfx_test", true);
+    let handle = library.image(&install, &mut images, "vfx_test").unwrap();
     assert_eq!(
-        library.image(&install, &mut images, "vfx_test", true).as_ref(),
-        srgb.as_ref()
+        library.image(&install, &mut images, "vfx_test.dds"),
+        Some(handle.clone())
     );
     std::fs::remove_dir_all(&game).unwrap();
-    let linear = images.get(&linear.expect("linear texture")).unwrap();
-    let srgb = images.get(&srgb.expect("sRGB texture")).unwrap();
-    assert_eq!(linear.texture_descriptor.format, TextureFormat::Rgba8Unorm);
-    assert_eq!(srgb.texture_descriptor.format, TextureFormat::Rgba8UnormSrgb);
-    assert_eq!(linear.data, srgb.data);
-    assert_eq!(srgb.data.as_deref(), Some([128, 96, 64, 255].as_slice()));
+    let image = images.get(&handle).unwrap();
+    assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8Unorm);
+    assert_eq!(image.data.as_deref(), Some([128, 96, 64, 255].as_slice()));
 }
 
 #[test]
@@ -100,7 +96,7 @@ fn volume_dds_texture_loads_as_3d_image_with_mips_and_repeat_w() {
     let mut library = EffectLibrary::default();
     let mut images = Assets::default();
     let handle = library
-        .image(&install, &mut images, "vol_test", false)
+        .image(&install, &mut images, "vol_test")
         .expect("volume texture loads");
     std::fs::remove_dir_all(&game).unwrap();
     let image = images.get(&handle).unwrap();
@@ -132,13 +128,7 @@ fn weapontrail_streaks_resolves_pass0_and_pass1_volume_distortion() {
     let game_path = std::path::Path::new(&game);
     let install = paragon_assets::Index::build(game_path, None, None).unwrap();
     let definitions = paragon_assets::Materials::open(game_path).unwrap();
-    let mut app = App::new();
-    app.add_plugins(bevy::asset::AssetPlugin::default())
-        .init_asset::<crate::render::material::effects::DaoVfx>()
-        .init_asset::<crate::render::material::effects::DaoVfxMesh>()
-        .init_asset::<crate::render::material::distortion::DaoDistortion>()
-        .init_asset::<Image>()
-        .init_asset::<Mesh>();
+    let mut app = vfx_app();
     let mut library = EffectLibrary::default();
     let mut system = bevy::ecs::system::SystemState::<VfxAssets>::new(app.world_mut());
     let mut assets = system.get_mut(app.world_mut()).unwrap();
@@ -424,4 +414,82 @@ fn attached_weapon_emitters_suppress_universal_soft_particles() {
     let vfx_assets = app.world().resource::<Assets<DaoVfx>>();
     assert_eq!(vfx_assets.get(&attached_h).unwrap().params.depth_alpha.z, 1.0);
     assert_eq!(vfx_assets.get(&unattached_h).unwrap().params.depth_alpha.z, 0.0);
+}
+
+fn vfx_app() -> App {
+    let mut app = App::new();
+    app.add_plugins(bevy::asset::AssetPlugin::default())
+        .init_asset::<crate::render::material::effects::DaoVfx>()
+        .init_asset::<crate::render::material::effects::DaoVfxMesh>()
+        .init_asset::<crate::render::material::distortion::DaoDistortion>()
+        .init_asset::<Image>()
+        .init_asset::<Mesh>();
+    app
+}
+
+#[test]
+fn installed_aura_planes_and_arcane_shield_keep_their_native_blends() {
+    use bevy::render::render_resource::BlendFactor;
+    use paragon_core::rendering::{emitter::tag, visual_effect::phases::Phase};
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    use paragon_formats::gda;
+    let table = gda::Table::parse(install.read("persistent.gda").unwrap()).unwrap();
+    let radius = table.cell(
+        table.find_row(220).unwrap(),
+        table.find_column(gda::hash("RADIUS")).unwrap(),
+    );
+    assert!(matches!(radius, Some(gda::Cell::Float(10.0))));
+    let definitions = paragon_assets::Materials::open(&crate::test_support::game().unwrap()).unwrap();
+    let mut app = vfx_app();
+    let mut system = bevy::ecs::system::SystemState::<VfxAssets>::new(app.world_mut());
+    let mut assets = system.get_mut(app.world_mut()).unwrap();
+    let mut library = EffectLibrary::default();
+    let (aura, ratio) = library.effect(&install, &definitions, &mut assets, 90088, 1.).unwrap();
+    assert_eq!(ratio, 1.);
+    assert!(aura.row.model.eq_ignore_ascii_case("fxa_aura_p"));
+    assert_eq!(aura.meshes.len(), 2);
+    assert!(
+        aura.effect
+            .items
+            .iter()
+            .all(|item| item.light.is_none() && item.emitter.is_none())
+    );
+    let clip = aura.phases[Phase::Duration.clip_slot().unwrap()].as_ref().unwrap();
+    for plane in &aura.meshes {
+        let mat = assets.mesh_materials.get(&plane.material).unwrap();
+        assert!(mat.is_ring());
+        assert_eq!(mat.params.family.y, 2.);
+        assert!(!mat.state.depth_test);
+        let blend = mat.state.blend.unwrap().color;
+        assert_eq!(blend.src_factor, BlendFactor::SrcAlpha);
+        assert_eq!(blend.dst_factor, BlendFactor::OneMinusSrcAlpha);
+        assert!(
+            !assets
+                .images
+                .get(&mat.decal)
+                .unwrap()
+                .texture_descriptor
+                .format
+                .is_srgb()
+        );
+        for time in [0., 6., 11.99] {
+            assert!((clip.value(plane.item, tag::MATERIAL_COLOUR, time).unwrap()[3] - 0.3).abs() < 1e-5);
+        }
+    }
+    let pixels = paragon_formats::dds::decode(&install.read("fx_aura_circle.dds").unwrap(), 512).unwrap();
+    assert_eq!(pixels.rgba.chunks_exact(4).map(|p| p[3]).max(), Some(118));
+    let (shield, _) = library.effect(&install, &definitions, &mut assets, 90292, 1.).unwrap();
+    let mut sprites = 0;
+    for draw in shield.materials.iter().flatten() {
+        if let VfxMaterial::Sprite(handle) = draw {
+            let mat = assets.materials.get(handle).unwrap();
+            let blend = mat.state.blend.unwrap().color;
+            assert_eq!(blend.src_factor, BlendFactor::SrcAlpha);
+            assert_eq!(blend.dst_factor, BlendFactor::One);
+            sprites += 1;
+        }
+    }
+    assert_eq!(sprites, 2);
 }

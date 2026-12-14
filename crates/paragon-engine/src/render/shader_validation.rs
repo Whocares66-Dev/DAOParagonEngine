@@ -246,7 +246,7 @@ fn all_shader_files_are_embedded_in_paragon() {
 }
 
 #[test]
-fn sun_shafts_shader_validates_for_single_and_msaa_depth() {
+fn fullscreen_transfers_validate_for_single_and_msaa_samples() {
     use bevy::asset::Assets;
     use bevy::shader::{Shader, ShaderCache, ShaderCacheSource, ShaderDefVal};
 
@@ -264,6 +264,18 @@ fn sun_shafts_shader_validates_for_single_and_msaa_depth() {
     );
     cache.set_shader(shaders.add(fullscreen.clone()).id(), fullscreen);
 
+    let library = Shader::from_wesl(
+        include_str!("shaders/dao_common.wesl"),
+        "embedded://paragon_engine/render/shaders/dao_common.wesl",
+    );
+    cache.set_shader(shaders.add(library.clone()).id(), library);
+    let transfer = Shader::from_wesl(
+        include_str!("shaders/dao_vfx_composite.wesl"),
+        "embedded://paragon_engine/render/shaders/dao_vfx_composite.wesl",
+    );
+    let transfer_id = shaders.add(transfer.clone()).id();
+    cache.set_shader(transfer_id, transfer);
+
     let shafts = Shader::from_wesl(
         include_str!("shaders/dao_sun_shafts.wesl"),
         "embedded://paragon_engine/render/shaders/dao_sun_shafts.wesl",
@@ -272,6 +284,10 @@ fn sun_shafts_shader_validates_for_single_and_msaa_depth() {
     cache.set_shader(shafts_id, shafts);
 
     for msaa in [false, true] {
+        let transfer = cache
+            .get(0, transfer_id, &[ShaderDefVal::Bool("VFX_MSAA".into(), msaa)])
+            .unwrap();
+        validate_and_lower("dao_vfx_composite.wesl", &transfer);
         let wgsl = cache
             .get(0, shafts_id, &[ShaderDefVal::Bool("SUN_SHAFTS_MSAA".into(), msaa)])
             .unwrap();
@@ -476,15 +492,21 @@ fn vfx_universal_soft_particles_validates_enabled_and_disabled() {
         if disabled {
             defs.push(ShaderDefVal::Bool("DISABLE_UNIVERSAL_SOFT_PARTICLES".into(), true));
         }
-        let wgsl = cache.get(0, vfx_id, &defs).unwrap();
-        validate_and_lower_with_msl(
-            &format!("dao_vfx.wesl (prepass={depth_prepass}, msaa={multisampled}, disabled={disabled})"),
-            &wgsl,
-            msl::Options {
-                lang_version: (2, 1),
-                ..Default::default()
-            },
-        );
+        for opaque in [false, true] {
+            defs.push(ShaderDefVal::Bool("VFX_OPAQUE".into(), opaque));
+            let wgsl = cache.get(0, vfx_id, &defs).unwrap();
+            validate_and_lower_with_msl(
+                &format!(
+                    "dao_vfx.wesl (prepass={depth_prepass}, msaa={multisampled}, disabled={disabled}, opaque={opaque})"
+                ),
+                &wgsl,
+                msl::Options {
+                    lang_version: (2, 1),
+                    ..Default::default()
+                },
+            );
+            defs.pop();
+        }
     }
 }
 

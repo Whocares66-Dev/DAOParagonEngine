@@ -253,6 +253,7 @@ impl Plugin for DaoMaterialPlugin {
         embedded_asset!(app, "shaders/dao_flowing_water.wesl");
         embedded_asset!(app, "shaders/dao_lava.wesl");
         embedded_asset!(app, "shaders/dao_vfx.wesl");
+        embedded_asset!(app, "shaders/dao_vfx_composite.wesl");
         embedded_asset!(app, "shaders/dao_vfx_mesh.wesl");
         embedded_asset!(app, "shaders/dao_tree.wesl");
         app.init_resource::<StaticInstances>()

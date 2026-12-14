@@ -7,9 +7,11 @@
 // Chunky meshes are unlit: the original lighting and specular contributions reduce to the decal
 // times the external tint. Preserve its fog and Fresnel alpha independently of the user tint.
 //
-// The game works in gamma space: the texture is sampled as stored and the colour written as it is (dao_vfx.wesl).
+// Decals filter raw authored RGB. Tints and fog share the working-light ABI.
+// Blended draws return authored RGB to the matching DX9 attachment. Alpha stays scalar.
 
-import paragon_engine::render::shaders::dao_common::{frame_colour, apply_scene_fog, SceneFog, iec_to_working_linear};
+
+import paragon_engine::render::shaders::dao_common::{apply_scene_fog, SceneFog, srgb_to_linear_extended, linear_to_srgb_extended, vfx_output};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip, mesh_normal_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::view;
 
@@ -57,18 +59,17 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let tex_raw = textureSample(decal_texture, decal_sampler, in.uv);
-    let tex = vec4<f32>(iec_to_working_linear(tex_raw.rgb), tex_raw.a);
+    let tex = textureSample(decal_texture, decal_sampler, in.uv);
+    let tint = material.external_colour * material.user_colour;
     var out: vec4<f32>;
     if (material.family.y > 1.5) {
         // ReticleTint.psh: external tint followed by the user multiplier.
-        out = tex * material.external_colour * material.user_colour;
+        out = tex * vec4<f32>(linear_to_srgb_extended(tint.rgb), tint.a);
     } else if (material.family.y > 0.5) {
         // Reticle.psh: the texture alone.
         out = tex;
     } else {
-        let tinted = tex * material.external_colour;
-        let rgb = apply_scene_fog(tinted.rgb * material.user_colour.rgb, in.to_eye, scene_fog[material.fog_scene.x]);
+        let rgb = apply_scene_fog(srgb_to_linear_extended(tex.rgb) * tint.rgb, in.to_eye, scene_fog[material.fog_scene.x]);
         // The fresnel fade: x = |invert - n.v| - end, signed square over (start - end)^2, saturated.
         let facing = dot(normalize(in.normal), normalize(in.to_eye));
         let distance = abs(material.family.x - facing) - material.misc.w;
@@ -81,10 +82,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         } else if (signed_square > 0.0) {
             fade = 1.0;
         }
-        out = vec4<f32>(rgb, tinted.a * material.misc.y * fade);
+        out = vec4<f32>(linear_to_srgb_extended(rgb), tex.a * material.external_colour.a * material.misc.y * fade);
     }
     if (material.family.z > 0.5 && out.a <= 0.0) {
         discard;
     }
-    return vec4<f32>(frame_colour(out.rgb), saturate(out.a));
+    return vfx_output(out.rgb, out.a);
 }

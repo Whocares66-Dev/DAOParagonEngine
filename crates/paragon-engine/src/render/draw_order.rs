@@ -6,11 +6,8 @@
 //! ring drawn with no depth test after the ground therefore lies whole on it, and the characters, drawn after it, cover
 //! it.
 //!
-//! Bevy 0.20's main opaque pass calls `Opaque3d::render` once, then draws alpha masks and the skybox. The binned phase
-//! draws multidrawable and batchable meshes before unbatchable meshes, then invokes custom non-mesh draws. Its
-//! pipeline/material keys only sort within those lists, and its prepared batch sets are private. Put the rings at the
-//! end of the unbatchable list and use the non-mesh draw hook to submit a separate binned character phase on the same
-//! render pass. Bevy prepares and batches that phase normally, including on the indirect GPU path.
+//! Split Bevy's binned opaque phase at the attachment changes. World, GUI and characters
+//! each retain their own batch buffers, including when GPU preprocessing is active.
 //!
 //! The blended objects are drawn farthest first by the eye's distance from each one's node, not by Bevy's planar depth
 //! ([`order_transparent`], #430). Blended `DrawMaterial` items retain individual draws so indirect instance compaction
@@ -18,11 +15,11 @@
 
 use crate::render::material::{character::DaoCharacter, effects::DaoVfxMesh};
 use bevy::camera::primitives::Aabb;
-use bevy::core_pipeline::core_3d::{Opaque3d, Transparent3d};
+use bevy::core_pipeline::core_3d::Transparent3d;
 use bevy::ecs::schedule::ScheduleCleanupPolicy;
 use bevy::pbr::{DrawMaterial, MeshPipeline, queue_material_meshes};
 use bevy::prelude::*;
-use bevy::render::batching::{NoAutomaticBatching, sort_binned_render_phase};
+use bevy::render::batching::NoAutomaticBatching;
 use bevy::render::extract_component::ExtractComponent;
 use bevy::render::render_phase::{AddRenderCommand, BinnedRenderPhasePlugin, DrawFunctions, sort_phase_system};
 use bevy::render::sync_world::{MainEntity, MainEntityHashMap, MainEntityHashSet};
@@ -30,7 +27,8 @@ use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 
 mod opaque;
 mod transparent;
-use opaque::{CharacterOpaque3d, DrawCharacters, order_opaque, queue_characters};
+use opaque::{CharacterOpaque3d, GuiOpaque3d, queue_stage};
+pub(super) mod composite;
 use transparent::{DrawBlended, DrawNextBlended, order_transparent};
 
 #[cfg(test)]
@@ -59,12 +57,16 @@ impl Plugin for DrawOrderPlugin {
         if app.get_sub_app(RenderApp).is_none() {
             return;
         }
-        app.add_plugins(BinnedRenderPhasePlugin::<CharacterOpaque3d, MeshPipeline>::new(
-            Default::default(),
+        app.add_plugins((
+            BinnedRenderPhasePlugin::<CharacterOpaque3d, MeshPipeline>::new(default()),
+            BinnedRenderPhasePlugin::<GuiOpaque3d, MeshPipeline>::new(default()),
+            composite::CompositePlugin,
         ));
         let render_app = app.sub_app_mut(RenderApp);
         render_app
             .init_resource::<DrawFunctions<CharacterOpaque3d>>()
+            .init_resource::<DrawFunctions<GuiOpaque3d>>()
+            .add_render_command::<GuiOpaque3d, DrawMaterial>()
             .init_resource::<StageEntities>()
             .add_render_command::<CharacterOpaque3d, DrawMaterial>()
             .add_render_command::<Transparent3d, DrawBlended>()
@@ -72,21 +74,10 @@ impl Plugin for DrawOrderPlugin {
             .add_systems(ExtractSchedule, extract_stages)
             .add_systems(
                 Render,
-                (
-                    queue_characters
-                        .in_set(RenderSystems::QueueMeshes)
-                        .after(queue_material_meshes),
-                    order_opaque
-                        .in_set(RenderSystems::PhaseSort)
-                        .after(sort_binned_render_phase::<Opaque3d>)
-                        .after(sort_binned_render_phase::<CharacterOpaque3d>),
-                ),
+                (queue_stage::<true>, queue_stage::<false>)
+                    .in_set(RenderSystems::QueueMeshes)
+                    .after(queue_material_meshes),
             );
-        render_app
-            .world()
-            .resource::<DrawFunctions<Opaque3d>>()
-            .write()
-            .add(DrawCharacters);
     }
 
     fn finish(&self, app: &mut App) {
