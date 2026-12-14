@@ -5,8 +5,7 @@ use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
-use crate::scripting::performer::clips::{clip_event_ms, tree_clip, tree_file};
-use crate::scripting::performer::mode_trees::tree_has;
+use crate::scripting::performer::clips::{clip_event_ms, tree_clip};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::game::performing::row_transition;
@@ -71,13 +70,8 @@ pub(in crate::scripting) fn step_seconds(
 ) -> f32 {
     use paragon_core::world::game::Data;
     let data = InstallData::new(install, talks);
-    let tree = crate::scripting::approach::clip_tree_of(world, object);
-    let clips = &performer.clips;
     let node = |r: i32| -> i32 {
-        let seconds = performer.clip(r).map(|c| c.1).or_else(|| {
-            tree.as_ref()
-                .and_then(|t| data.animation_length(t.appearance, t.gender, r))
-        });
+        let seconds = own_clip_seconds(install, performer, r);
         let named = data
             .m2da_string(TABLE_ANIMATIONS, "AnimName", r, "")
             .is_some_and(|n| !n.is_empty());
@@ -87,13 +81,13 @@ pub(in crate::scripting) fn step_seconds(
     // table.
     let looping = |r: i32| paragon_core::game::effects::animation::object_animation_loops(world, &data, object, r);
     let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);
-    let file = |r: i32| tree.as_ref().and_then(|t| tree_file(install, *t, clips.trees(), r));
+    let file = |r| node_file(install, performer, r);
     paragon_core::ai::movement::ms_seconds(paragon_core::animation::animation_step_length(
         &paragon_core::animation::StepRows {
             length_ms: &node,
             // `FindNodeByAnimationId` (0x00A5E500) over the creature's trees: a row loaded through its Replacement is
             // no node.
-            has_node: &|r| tree_clip(install, clips.trees(), r).is_some(),
+            has_node: &|r| file(r).is_some(),
             loops: &looping,
             transition_to: &next,
             event_ms: &|r, id| file(r).and_then(|f| clip_event_ms(install, &f, id as u32)),
@@ -101,6 +95,64 @@ pub(in crate::scripting) fn step_seconds(
         },
         row,
     ))
+}
+
+/// Only a node in the current trees can supply timing or events. A visual replacement can
+/// be a long idle clip, for example when the body lacks the modal enter and exit rows.
+fn node_file(install: &paragon_assets::Index, performer: &Performer, row: i32) -> Option<String> {
+    performer
+        .borrowed
+        .as_deref()
+        .and_then(|tree| install.anim_clip_in_tree(tree, row))
+        .or_else(|| tree_clip(install, performer.clips.trees(), row))
+}
+
+#[test]
+fn modal_step_does_not_wait_for_a_replacement_idle() {
+    use crate::scripting::install_data::test_table;
+    use paragon_formats::gda::Cell::{Int, Text};
+
+    let install = paragon_assets::Index::build(&std::env::temp_dir().join("paragon-modal-rows"), None, None).unwrap();
+    install.add_virtual_file(
+        "test",
+        "m2da_base.gda",
+        test_table(&["ID", "Worksheet"], &[&[Int(0), Text("anim_base".into())]]),
+    );
+    install.add_virtual_file(
+        "test",
+        "anim_base.gda",
+        test_table(
+            &["ID", "AnimName", "Replacement"],
+            &[
+                &[Int(136), Text("enter".into()), Int(1)],
+                &[Int(137), Text("exit".into()), Int(1)],
+            ],
+        ),
+    );
+    let mut world = paragon_core::world::World::default();
+    let actor = world.add(
+        paragon_core::world::state::object::ObjectType::Creature,
+        "c",
+        "c",
+        world.module(),
+        paragon_core::math::Vec3::ZERO,
+    );
+    let idle = AnimationNodeIndex::new(1);
+    // The picture already resolved both missing stance rows through their idle replacement.
+    let performer = Performer::new(idle, [136, 137].map(|row| (row, (idle, 9.967))).into_iter().collect());
+    for row in [136, 137] {
+        assert!(performer.clip(row).is_some());
+        assert_eq!(step_seconds(&install, None, &world, actor, &performer, row), -1.0);
+    }
+}
+
+#[test]
+fn a_lent_node_times_the_step_before_its_clip_is_loaded() {
+    let (app, drawing, _) = super::tests_support::pose_app();
+    let install = app.world().resource::<crate::world::level::Install>();
+    let performer = app.world().get::<Performer>(drawing).unwrap();
+    assert!(performer.clip(152).is_none());
+    assert_eq!(own_clip_seconds(&install.0, performer, 152), Some(1.0));
 }
 
 /// The seconds of the clip of a creature's own node for a row, none where its trees have no such node: what times a
@@ -113,12 +165,11 @@ pub(in crate::scripting) fn own_clip_seconds(
     performer: &Performer,
     row: i32,
 ) -> Option<f32> {
-    let own = performer
-        .borrowed
-        .as_deref()
-        .is_some_and(|tree| install.anim_clip_in_tree(tree, row).is_some())
-        || performer.clips.trees().names().any(|tree| tree_has(install, tree, row));
-    performer.clips.get(&row).filter(|_| own).map(|&(_, seconds)| seconds)
+    let file = node_file(install, performer, row)?;
+    // A later row in a transition chain may not have been loaded into the animation graph yet.
+    paragon_data::animation_clips::read_clip(install, &file)
+        .ok()
+        .map(|clip| clip.length)
 }
 
 /// `CCCreature::Play` (0x006AA7E0) of a row a command's step asks for, where the creature has its clip: at the blend as
