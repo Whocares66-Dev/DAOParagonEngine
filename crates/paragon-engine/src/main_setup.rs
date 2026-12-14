@@ -85,10 +85,9 @@ pub fn build_app(mods: &[&dyn paragon_plugin::ParagonMod]) -> Result<App, String
     let picture_stats =
         world::level::pictures::PictureStats::new(settings.graphics.texture_cache_mb, settings.load_sync);
     let keys = input::ActionKeys::load_with_options(&index, settings.options_file.as_deref());
-    let initial_packages = index.packages().to_vec();
     app.insert_resource(render::grade::AreaGradeSetting(area_grade))
-        .insert_resource(Install(index))
-        .insert_resource(save::savegame::loading::ActiveCampaign(initial_campaign.clone()))
+        .insert_resource(Install(index.clone()))
+        .insert_resource(save::savegame::loading::ActiveCampaign(initial_campaign))
         .insert_resource(keys)
         .insert_resource(world::level::WarmUp(std::sync::Mutex::new(Some(warm))))
         .insert_resource(world::level::GameDir(game.clone()))
@@ -105,16 +104,10 @@ pub fn build_app(mods: &[&dyn paragon_plugin::ParagonMod]) -> Result<App, String
         .insert_resource(talks)
         .insert_resource({
             let _phase = paragon_assets::profile::phase("Voices::from_env");
-            audio::Voices::for_campaign(&game, voice, &initial_campaign, &initial_packages)
+            audio::Voices::from_install(voice, index.clone())
         });
-    if (!initial_packages.is_empty() || !initial_campaign.eq_ignore_ascii_case("single player"))
-        && let Some(mut mixer) = app.world_mut().get_resource_mut::<audio::mixer::Mixer>()
-    {
-        mixer.bank = Arc::new(audio::soundbank::SoundBank::for_campaign(
-            &game,
-            &initial_campaign,
-            &initial_packages,
-        ));
+    if let Some(mut mixer) = app.world_mut().get_resource_mut::<audio::mixer::Mixer>() {
+        mixer.bank = Arc::new(audio::soundbank::SoundBank::from_install(index));
     }
     app.add_systems(
         Startup,

@@ -88,8 +88,17 @@ fn occlude(
     mut mixer: ResMut<Mixer>,
     mut factors: Local<HashMap<i32, f32>>,
     mut surfaces: Local<HashMap<i32, Option<f32>>>,
+    mut last_install: Local<Option<(usize, u64)>>,
 ) {
     let _phase = paragon_assets::profile::phase("sys occlusion::occlude");
+    let current_install = (
+        std::sync::Arc::as_ptr(&install.0) as usize,
+        install.0.overlay_generation(),
+    );
+    if last_install.replace(current_install) != Some(current_install) {
+        factors.clear();
+        surfaces.clear();
+    }
     if !listener.placed {
         return;
     }

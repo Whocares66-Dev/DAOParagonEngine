@@ -370,21 +370,12 @@ pub(crate) fn switch_campaign_if_needed(
             }
         }
         if let Some(mut mixer) = world.get_resource_mut::<crate::audio::mixer::Mixer>() {
-            mixer.bank = std::sync::Arc::new(crate::audio::soundbank::SoundBank::for_campaign(
-                &game,
-                &index_campaign,
-                &packages,
-            ));
+            mixer.bank = std::sync::Arc::new(crate::audio::soundbank::SoundBank::from_install(new_install.clone()));
             mixer.settings = crate::audio::mixer::read_sound_settings(&new_install);
         }
         if world.contains_resource::<crate::audio::Voices>() {
             let voice = crate::settings::Settings::in_world(world).voice;
-            world.insert_resource(crate::audio::Voices::for_campaign(
-                &game,
-                voice,
-                &index_campaign,
-                &packages,
-            ));
+            world.insert_resource(crate::audio::Voices::from_install(voice, new_install));
         }
         world.insert_resource(ActiveCampaign(index_campaign.clone()));
         info!(module=%index_campaign, ?packages, "campaign mounted");

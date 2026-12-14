@@ -364,7 +364,24 @@ fn follow_curve(
     install: Option<Res<crate::world::level::Install>>,
     mut curves: ResMut<ColourCurves>,
     mut images: ResMut<Assets<Image>>,
+    mut last_install: Local<Option<(usize, u64)>>,
 ) {
+    let current_install = install
+        .as_ref()
+        .map(|i| (std::sync::Arc::as_ptr(&i.0) as usize, i.0.overlay_generation()));
+    if let Some(current) = current_install {
+        let switched = last_install.replace(current).is_some_and(|prev| prev != current);
+        if switched {
+            if let Some(install) = install.as_ref()
+                && let Some(default_curve) = load_curve(&install.0, &mut images, DEFAULT_COLOR_CURVE)
+            {
+                curves.default = default_curve;
+            }
+            if curves.area.is_some() {
+                curves.area = None;
+            }
+        }
+    }
     let named = effects.curve();
     if named == curves.area.as_ref().map(|(n, _)| n.as_str()) {
         return;

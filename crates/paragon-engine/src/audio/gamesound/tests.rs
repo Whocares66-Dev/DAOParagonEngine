@@ -101,6 +101,49 @@ fn interface_and_engine_requests_start_separate_manager_events() {
     }
 }
 
+#[test]
+fn interface_sounds_resolve_dlc_extension_rows_from_merged_sound_gui() {
+    use crate::audio::mixer::{Mixer, tests::event_named};
+    use crate::scripting::install_data::test_table;
+    use paragon_formats::gda::Cell::{Int, Text};
+
+    let dir = std::env::temp_dir().join(format!("paragon_sound_gui_merge_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("packages/core/data")).unwrap();
+
+    let install = paragon_assets::Index::build(&dir, None, None).unwrap();
+    install.add_virtual_file(
+        "base",
+        "m2da_base.gda",
+        test_table(&["ID", "Worksheet"], &[&[Int(152), Text("sound_gui".into())]]),
+    );
+    install.add_virtual_file(
+        "base",
+        "sound_gui.gda",
+        test_table(&["ID", "Click"], &[&[Int(1), Text("gui/base".into())]]),
+    );
+    install.add_virtual_file(
+        "ep1",
+        "sound_gui_gxa.gda",
+        test_table(&["ID", "Click"], &[&[Int(20000), Text("gui/rune_craft".into())]]),
+    );
+
+    let mut app = sound_app(Arc::new(install));
+    app.add_systems(Update, super::interface::interface_sounds.after(script_requests));
+    let event = event_named("gui/rune_craft", &["#duck:music,1,0,1,-6"]);
+    app.world()
+        .resource::<Mixer>()
+        .bank
+        .cache_test_project("gui", event.fev);
+    app.world().resource::<InterfaceSounds>().push(20000, "Click");
+    app.update();
+    let mut mixer = app.world_mut().resource_mut::<Mixer>();
+    let paths: Vec<_> = mixer.ducking_events().iter().map(|(_, e)| e.path()).collect();
+    assert_eq!(paths, ["gui/rune_craft"]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// While the game is paused (`Time<Virtual>` paused: no fixed step runs, so Bevy keeps every message written until
 /// the pause ends), a sound a rule asked for in a frame (the party's selection's click, `PlayGUISound(0x2B,
 /// "Click")` of `CCParty::SetSelection` 0x006368F0) shall be played in that frame, and not again in the frames the

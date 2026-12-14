@@ -175,6 +175,15 @@ impl Voices {
         Self::for_campaign(game, voice, &paragon_assets::campaign(), &[])
     }
 
+    pub(crate) fn from_install(voice: crate::settings::Voice, index: Arc<paragon_assets::Index>) -> Self {
+        use crate::settings::Voice;
+        match voice {
+            Voice::Off => Self(Arc::new(Silent)),
+            Voice::Tone => Self(Arc::new(Tone(Pcm::tone(330.0, 1.5, 24_000)))),
+            Voice::Install => Self(Arc::new(InstallVoices::from_install(index))),
+        }
+    }
+
     pub(crate) fn for_campaign(
         game: &Path,
         voice: crate::settings::Voice,

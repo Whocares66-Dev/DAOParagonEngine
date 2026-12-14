@@ -345,7 +345,7 @@ impl SoundBank {
         }
     }
 
-    pub(super) fn from_install(index: Arc<Index>) -> Self {
+    pub(crate) fn from_install(index: Arc<Index>) -> Self {
         Self {
             source: SourceIndex::Installed(index),
         }

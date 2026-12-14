@@ -16,8 +16,9 @@ use paragon_data::tables::{Cell, Tables};
 pub fn appearance_size(install: &Index, appearance: i32, gender: i32, height: Option<f32>) -> f32 {
     let number = |column: &str| {
         install
-            .table_number("apr_base.gda", appearance, column)
+            .worksheet_cell(paragon_core::tables::apr_base::ID, appearance, column)
             .ok()
+            .and_then(|c| c.number())
             .map(|v| v as f32)
     };
     let mut size = size_from_apr_base(number, gender);

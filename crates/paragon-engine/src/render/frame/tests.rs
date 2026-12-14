@@ -1447,3 +1447,90 @@ fn follow_curve_does_not_dirty_colour_curves_when_unchanged() {
         changed
     );
 }
+
+#[test]
+fn follow_curve_reloads_area_curve_when_install_switches() {
+    let base = std::env::temp_dir().join(format!("paragon_curve_switch_{}", std::process::id()));
+    let dir_a = base.join("a");
+    let dir_b = base.join("b");
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(dir_a.join("packages/core/data")).unwrap();
+    std::fs::create_dir_all(dir_b.join("packages/core/override")).unwrap();
+
+    // Minimal 2x1 uncompressed 32-bit BGRA DDS in the second install only.
+    let mut dds = vec![0u8; 128];
+    dds[..4].copy_from_slice(b"DDS ");
+    for (offset, value) in [
+        (4, 124u32),
+        (12, 1),
+        (16, 2),
+        (28, 1),
+        (76, 32),
+        (80, 0x41),
+        (88, 32),
+        (92, 0x00ff_0000),
+        (96, 0x0000_ff00),
+        (100, 0x0000_00ff),
+        (104, 0xff00_0000),
+    ] {
+        dds[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    dds.extend_from_slice(&[0, 0, 0, 255, 255, 255, 255, 255]);
+    std::fs::write(dir_b.join("packages/core/override/cc_test.dds"), &dds).unwrap();
+
+    let first = Arc::new(paragon_assets::Index::build(&dir_a, None, None).unwrap());
+    let second = Arc::new(paragon_assets::Index::build(&dir_b, None, None).unwrap());
+
+    let mut effects = FrameEffects::default();
+    let row = AreaRow {
+        curve: "cc_test".into(),
+        grade: Grade {
+            brightness: Some(1.0),
+            contrast: Some(1.0),
+            hue: Some(0.0),
+            saturation: Some(1.0),
+        },
+    };
+    effects.load_area(
+        "area",
+        std::iter::empty::<(&str, &[(String, f32)])>(),
+        Some(&row),
+        &mut Compiled(Vec::new()),
+    );
+    effects.set_scene_active("area");
+    assert_eq!(effects.curve(), Some("cc_test"));
+
+    let mut app = App::new();
+    app.insert_resource(effects)
+        .init_resource::<ColourCurves>()
+        .init_resource::<Assets<Image>>()
+        .insert_resource(crate::world::level::Install(first))
+        .add_systems(Update, follow_curve);
+
+    // First install lacks cc_test.dds: caches the miss once without retrying every frame.
+    app.update();
+    assert!(matches!(
+        &app.world().resource::<ColourCurves>().area,
+        Some((name, None)) if name == "cc_test"
+    ));
+    let steady = app.world().get_resource_ref::<ColourCurves>().unwrap().last_changed();
+    app.update();
+    assert_eq!(
+        app.world().get_resource_ref::<ColourCurves>().unwrap().last_changed(),
+        steady
+    );
+
+    // Swapping Install (campaign switch) invalidates the cached curve and resolves cc_test.dds from the new install.
+    app.world_mut().insert_resource(crate::world::level::Install(second));
+    app.update();
+    assert!(matches!(
+        &app.world().resource::<ColourCurves>().area,
+        Some((name, Some(_))) if name == "cc_test"
+    ));
+    assert_ne!(
+        app.world().get_resource_ref::<ColourCurves>().unwrap().last_changed(),
+        steady
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
