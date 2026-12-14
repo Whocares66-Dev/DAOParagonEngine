@@ -464,6 +464,46 @@ fn watchdog_matches_a_staged_corpse_only_to_its_nearby_dialogue_body() {
 }
 
 #[test]
+fn watchdog_checks_preplaced_loot_when_the_encounter_opens() {
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::{
+        game::{combat::HEALTH, effects::death::SPAWN_DEAD},
+        math::Vec3 as Position,
+        world::properties::PropertyValue,
+    };
+
+    let mut world = World::new();
+    let w = RulesWorld::install(&mut world);
+    let area = w.add(ObjectType::Area, "courtyard", "", w.module(), Position::ZERO);
+    w.put_in_area(w.hero(), area);
+    let corpse = w.add(ObjectType::Creature, "herald", "", area, Position::ZERO);
+    w.store_property(corpse, HEALTH, PropertyValue::Current, 0.);
+    w.set_money(corpse, 5);
+    let model = w.model_state_mut(corpse).unwrap();
+    model.shown_in_room = true;
+    model.scene = paragon_core::world::objects::scene::Scene::default();
+    for (flag, active, staged) in [(1, false, true), (1, true, false), (0, false, false), (2, false, false)] {
+        let w = RulesWorld::from_ecs_mut(&mut world);
+        w.activity_mut(corpse).unwrap().active = active;
+        w.script_state_mut(corpse)
+            .unwrap()
+            .locals
+            .ints
+            .insert(SPAWN_DEAD.into(), flag);
+        let report = world.run_system_once_with(super::watchdog, None).unwrap().unwrap();
+        let invalid = report["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["kind"] == "invalid_loot" && i["id"] == corpse);
+        assert_eq!(invalid, !staged, "{report}");
+        if staged {
+            assert_eq!(report["summary"]["scenery"][0]["kind"], "inactive_spawn_dead");
+        }
+    }
+}
+
+#[test]
 fn watchdog_checks_hidden_loot_until_the_creature_returns_to_its_area_pool() {
     use bevy::ecs::system::RunSystemOnce;
     use paragon_core::{game::combat::HEALTH, math::Vec3 as Position, world::properties::PropertyValue};

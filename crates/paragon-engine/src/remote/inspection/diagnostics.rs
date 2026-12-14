@@ -289,6 +289,19 @@ pub(in crate::remote) fn watchdog(
                     scenery.push(json!({"kind":"staged_body","id":id,"placeable":body}));
                     continue;
                 }
+                // ApplySpawnDead temporarily activates even a disabled encounter's
+                // preplaced bodies. They can have treasure and a marker before
+                // the encounter opens. Check them normally once active.
+                if !active
+                    && position.is_some()
+                    && loot.bag.is_none()
+                    && !w.is_hero(id)
+                    && w.script_state(id)
+                        .is_some_and(|s| s.locals.ints.get(paragon_core::game::effects::death::SPAWN_DEAD) == Some(&1))
+                {
+                    scenery.push(json!({"kind":"inactive_spawn_dead","id":id}));
+                    continue;
+                }
                 // Exploding creatures (creature_core) hide until DestroyObject fires.
                 // Their inventory never becomes a pickup. A refused destroy leaves
                 // the pending flag set, so require a real event and an eligible target.
