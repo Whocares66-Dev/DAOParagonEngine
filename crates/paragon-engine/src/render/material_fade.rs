@@ -70,7 +70,7 @@ pub(crate) fn sanitize_override(materials: &mut PathMaterials) {
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct FadeAssets<'w> {
     statics: ResMut<'w, Assets<DaoStatic>>,
-    characters: ResMut<'w, Assets<DaoCharacter>>,
+    pub(crate) characters: ResMut<'w, Assets<DaoCharacter>>,
 }
 
 /// The mml_fOpacityMultiplier `MaterialStateOverride::End` leaves (the FLD1 at 0x004F3289), whatever the material had.
@@ -159,46 +159,44 @@ impl FadeAssets<'_> {
             return;
         };
 
-        if let Some(ov) = materials.override_state.as_deref_mut() {
-            if let Some(active_fade) = &mut ov.fade {
-                self.write_vanilla(&ov.own, &ov.original, Some(alpha), mode);
-                if active_fade.mode != mode {
-                    if matches!(mode, FadeMode::Model) {
-                        commands.entity(entity).try_insert(crate::render::shadow::FadeoutObject);
-                    } else if matches!(active_fade.mode, FadeMode::Model) {
-                        commands
-                            .entity(entity)
-                            .try_remove::<crate::render::shadow::FadeoutObject>();
-                    }
-                    active_fade.mode = mode;
-                }
-            } else {
-                let snapshot_tint = self.tint_bits(&ov.original);
-                self.write_vanilla(&ov.own, &ov.original, Some(alpha), mode);
-                ov.fade = Some(ActiveFade { mode, snapshot_tint });
-                if matches!(mode, FadeMode::Model) {
-                    commands.entity(entity).try_insert(crate::render::shadow::FadeoutObject);
-                }
-                commands.entity(entity).try_insert(CameraFaded);
-            }
-        } else {
-            let original = materials.vanilla.clone();
-            let snapshot_tint = self.tint_bits(&original);
-            let own = self.own_vanilla(&original);
-            self.write_vanilla(&own, &original, Some(alpha), mode);
-            materials.vanilla = own.clone();
-            materials.override_state = Some(Box::new(MaterialOverride {
-                original,
-                own,
-                fade: Some(ActiveFade { mode, snapshot_tint }),
-                tint: None,
-                keep_own: false,
-            }));
-            if matches!(mode, FadeMode::Model) {
-                commands.entity(entity).try_insert(crate::render::shadow::FadeoutObject);
-            }
+        let previous = materials.override_state.as_deref().and_then(|ov| ov.fade);
+        let ov = self.begin_fade(materials, mode);
+        self.write_vanilla(&ov.own, &ov.original, Some(alpha), mode);
+        if previous.is_none() {
             commands.entity(entity).try_insert(CameraFaded);
         }
+        let was_model = previous.is_some_and(|fade| fade.mode == FadeMode::Model);
+        if mode == FadeMode::Model && !was_model {
+            commands.entity(entity).try_insert(crate::render::shadow::FadeoutObject);
+        } else if mode != FadeMode::Model && was_model {
+            commands
+                .entity(entity)
+                .try_remove::<crate::render::shadow::FadeoutObject>();
+        }
+    }
+
+    /// Pin the private material for the duration of a fade, even if glow starts or ends meanwhile.
+    /// Corpse decay shares this copy with scene fades but selects its own draw group and shadow flag.
+    pub(crate) fn begin_fade<'a>(&mut self, materials: &'a mut PathMaterials, mode: FadeMode) -> &'a MaterialOverride {
+        let ov = materials.override_state.get_or_insert_with(|| {
+            let original = materials.vanilla.clone();
+            let own = self.own_vanilla(&original);
+            materials.vanilla = own.clone();
+            Box::new(MaterialOverride {
+                original,
+                own,
+                fade: None,
+                tint: None,
+                keep_own: false,
+            })
+        });
+        ov.fade
+            .get_or_insert_with(|| ActiveFade {
+                mode,
+                snapshot_tint: self.tint_bits(&ov.original),
+            })
+            .mode = mode;
+        ov
     }
 
     /// Restore a cut-away mesh to its original opaque material when the roof cutoff returns to 1.0, preventing
@@ -545,7 +543,7 @@ pub(crate) fn update_chunk_tiles(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::render::material::static_mesh::DaoStaticParams;
     use crate::render::state::Draw;
@@ -1194,8 +1192,8 @@ mod tests {
         assert_eq!(*app.world().get::<Visibility>(tile).unwrap(), Visibility::Inherited);
     }
 
-    fn character_material(world: &mut World, opacity: f32, tint: Vec4) -> Handle<DaoCharacter> {
-        use crate::render::material::character::DaoCharacterParams;
+    pub(crate) fn character_material(world: &mut World, opacity: f32, tint: Vec4) -> Handle<DaoCharacter> {
+        use crate::render::material::DaoCharacterParams;
         world.resource_mut::<Assets<DaoCharacter>>().add(DaoCharacter {
             origin: None,
             params: DaoCharacterParams {
@@ -1231,7 +1229,7 @@ mod tests {
         })
     }
 
-    fn tint_part(world: &mut World, mesh: Entity, update: crate::render::glow::PartTintUpdate) {
+    pub(crate) fn tint_part(world: &mut World, mesh: Entity, update: crate::render::glow::PartTintUpdate) {
         world
             .run_system_once(
                 move |mut meshes: Query<&mut PathMaterials>,

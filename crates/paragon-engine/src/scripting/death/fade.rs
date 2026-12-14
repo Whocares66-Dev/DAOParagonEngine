@@ -1,6 +1,8 @@
 //! Corpse opacity and per-part material state.
 
-use crate::scripting::Draws;
+use crate::render::material_fade::{CameraFaded, ENDED_MULTIPLIER, FadeAssets, FadeMode, sanitize_override};
+use crate::render::render_path::{PathMaterials, Vanilla};
+use crate::scripting::{Draws, scene_model::SceneFaded};
 use bevy::prelude::*;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::world::state::object::Object;
@@ -10,19 +12,58 @@ use std::sync::Arc;
 
 /// A figure's mesh while its corpse fades (`fade_corpses`): its material made its own, and the pass's own state and
 /// draw-group order, which the fade's end gives back (`MaterialStateOverride::End` 0x004F3200).
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 #[component(storage = "SparseSet")]
 pub(crate) struct Fading(crate::render::state::Draw, f32, crate::render::state::GroupOrders);
 
-/// A decaying corpse's fade (decay.rs, the creature's alpha at +0x190, 1 to 0 over its last 2 s): drawn as the game's
-/// mml_fOpacityMultiplier over its character materials, which blend while it is below 1 (the corpse is destroyed when
-/// the fade ends, so nothing is put back). The character materials are the figure's own (level.rs makes one per part).
-pub(in crate::scripting) fn fade_corpses(
-    In(fades): In<Arc<Vec<(Entity, f32)>>>,
+/// Decay owns this drawing until the rules clear its fade, even at zero opacity in the pool.
+#[derive(Component)]
+#[component(storage = "SparseSet")]
+pub(in crate::scripting) struct CorpseFadeActive;
+
+type CorpseFades = Arc<Vec<(Entity, Option<f32>)>>;
+
+/// Deliver the end once, including when a pooled drawing is shown again without an intervening fade to 1.
+pub(in crate::scripting) fn corpse_fades(
     mut commands: Commands,
-    children: Query<&Children>,
-    mut meshes: Query<(&mut crate::render::render_path::PathMaterials, Option<&Fading>)>,
-    mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
+    creatures: Query<(Entity, &Draws, Has<CorpseFadeActive>)>,
+    objects: Query<(&CreatureData, &ModelState), With<Object>>,
+    mut fades: Local<CorpseFades>,
+) -> CorpseFades {
+    // The pipe consumes its share before the next run, so the collection keeps its capacity.
+    let buffer = Arc::make_mut(&mut fades);
+    buffer.clear();
+    for (entity, draws, active) in &creatures {
+        let Ok((creature, model)) = objects.get(draws.0) else {
+            continue;
+        };
+        let alpha = creature.decay.fade.map(|alpha| alpha * model.fade_scale);
+        match (active, alpha) {
+            (false, None) => continue,
+            // The scene's cached alpha no longer describes the meshes. Invalidate it before the
+            // scene can release an out-of-scene fade or skip an unchanged alpha on revival.
+            (false, Some(_)) => {
+                commands.entity(entity).insert(CorpseFadeActive).remove::<SceneFaded>();
+            }
+            (true, None) => {
+                commands.entity(entity).remove::<CorpseFadeActive>();
+            }
+            (true, Some(_)) => {}
+        }
+        buffer.push((entity, alpha));
+    }
+    Arc::clone(&fades)
+}
+
+/// Decay visits the whole drawing, including hidden LOD variants. Only parts that acquired a
+/// private material during decay need an end write when the drawing returns to the scene.
+pub(in crate::scripting) fn fade_corpses(
+    In(fades): In<CorpseFades>,
+    mut commands: Commands,
+    // A landed arrow can hang from a creature hook. Its own fade owns that subtree.
+    children: Query<&Children, Without<crate::render::vfx::Landed>>,
+    mut meshes: Query<(&mut PathMaterials, Option<&Fading>, Has<CameraFaded>)>,
+    mut assets: FadeAssets,
     mut pending: Local<VecDeque<Entity>>,
 ) {
     for &(entity, alpha) in fades.iter() {
@@ -30,32 +71,56 @@ pub(in crate::scripting) fn fade_corpses(
             pending.extend(parts.iter());
         }
         while let Some(part) = pending.pop_front() {
-            // Keep breadth-first order while reusing the traversal queue across corpses and frames.
             if let Ok(parts) = children.get(part) {
                 pending.extend(parts.iter());
             }
-            if let Ok((mut materials, fading)) = meshes.get_mut(part) {
-                fade_part(&mut commands, part, &mut materials, fading, alpha, &mut characters);
+            let Ok((mut materials, fading, camera)) = meshes.get_mut(part) else {
+                continue;
+            };
+            let saved;
+            let fading = if let Some(fading) = fading {
+                fading
+            } else {
+                if alpha.is_none() {
+                    continue;
+                }
+                let Vanilla::Character(handle) = &materials.vanilla else {
+                    if camera {
+                        assets.set(&mut commands, part, &mut materials, ENDED_MULTIPLIER, FadeMode::Model);
+                    }
+                    continue;
+                };
+                let original = materials.original_character().unwrap_or(handle);
+                let Some(m) = assets.characters.get(original) else {
+                    continue;
+                };
+                saved = Fading(m.state, m.order, m.orders);
+                sanitize_override(&mut materials);
+                assets.begin_fade(&mut materials, FadeMode::Model);
+                commands.entity(part).insert(saved).remove::<CameraFaded>();
+                &saved
+            };
+            fade_part(
+                &mut commands,
+                part,
+                &mut materials,
+                Some(fading),
+                alpha.unwrap_or(ENDED_MULTIPLIER),
+                &mut assets.characters,
+            );
+            if alpha.is_none() {
+                commands.entity(part).remove::<Fading>();
+                if let Some(ov) = materials.override_state.as_deref_mut() {
+                    ov.fade = None;
+                    if ov.tint.is_none() {
+                        materials.override_state = None;
+                    } else {
+                        ov.keep_own = true;
+                    }
+                }
             }
         }
     }
-}
-
-/// [`fade_corpses`]'s reading of the rules: each decaying corpse's opacity, by its drawing.
-pub(in crate::scripting) fn corpse_fades(
-    creatures: Query<(Entity, &Draws)>,
-    objects: Query<(&CreatureData, &ModelState), With<Object>>,
-    mut fades: Local<Arc<Vec<(Entity, f32)>>>,
-) -> Arc<Vec<(Entity, f32)>> {
-    // The pipe consumes its share before the next run, so the collection keeps its capacity.
-    let buffer = Arc::make_mut(&mut fades);
-    buffer.clear();
-    buffer.extend(creatures.iter().filter_map(|(entity, draws)| {
-        let (creature, model) = objects.get(draws.0).ok()?;
-        // ApplyFade multiplies the stored corpse fade by the object's alpha-effects scale.
-        Some((entity, creature.decay.fade? * model.fade_scale))
-    }));
-    Arc::clone(&fades)
 }
 
 /// One mesh given the model's opacity `alpha` (`AnimBase::ApplyModelOpacity` 0x00A61280,
@@ -119,12 +184,18 @@ pub(crate) fn fade_part(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::material::{DaoCharacter, DaoCharacterParams};
-    use crate::render::material_fade::ENDED_MULTIPLIER;
-    use crate::render::render_path::{PathMaterials, Vanilla};
-    use crate::render::state::{Draw, FadeMode};
+    use crate::render::glow::PartTintUpdate;
+    use crate::render::material::{
+        DaoCharacter,
+        static_mesh::{DaoStatic, StaticInstances},
+    };
+    use crate::render::material_fade::tests::{character_material, tint_part};
+    use crate::render::shadow::FadeoutObject;
+    use crate::render::state::Draw;
+    use crate::scripting::{objects::spawn_drawing, plugin::model_fades, rules::rules_mut};
     use bevy::ecs::system::RunSystemOnce;
     use paragon_core::rendering::material_instance::MODEL_OPACITY_FLOOR;
+    use paragon_core::world::{objects::scene, state::object::ObjectType};
 
     fn world() -> World {
         let mut world = World::new();
@@ -134,38 +205,7 @@ mod tests {
 
     /// A character material whose own mml_fOpacityMultiplier is `opacity`.
     fn material(world: &mut World, opacity: f32) -> Handle<DaoCharacter> {
-        world.resource_mut::<Assets<DaoCharacter>>().add(DaoCharacter {
-            origin: None,
-            params: DaoCharacterParams {
-                misc: Vec4::new(opacity, 1.0, 0.0, 0.0),
-                ..default()
-            },
-            decal: default(),
-            tint_mask: default(),
-            normal_map: default(),
-            specular_mask: default(),
-            noise: default(),
-            reflection: default(),
-            emissive: default(),
-            emotions_mask0: default(),
-            emotions_mask1: default(),
-            emotions_normal: default(),
-            age_normal: default(),
-            brow_stubble: default(),
-            brow_stubble_normal: default(),
-            gore: default(),
-            remote_decal: default(),
-            state: Draw::opaque(),
-            order: -18_000.0,
-            orders: crate::render::state::GroupOrders {
-                base: -18_000.0,
-                cutoff: -19_000.0,
-                fadeout: -12_000.0,
-                pre_emitter: -13_000.0,
-                lod_fade: -8_000.0,
-            },
-            after_opaque: false,
-        })
+        character_material(world, opacity, Vec4::ZERO)
     }
 
     fn part(world: &mut World, vanilla: Vanilla) -> Entity {
@@ -192,13 +232,199 @@ mod tests {
         }
     }
 
-    /// The multiplier and the state the part is drawn with.
-    fn drawn(world: &World, part: Entity) -> (f32, Draw) {
-        let m = world
+    fn character(world: &World, part: Entity) -> &DaoCharacter {
+        world
             .resource::<Assets<DaoCharacter>>()
             .get(&handle(world, part))
-            .unwrap();
+            .unwrap()
+    }
+
+    fn drawn(world: &World, part: Entity) -> (f32, Draw) {
+        let m = character(world, part);
         (m.params.misc.x, m.state)
+    }
+
+    fn creature() -> (App, u32, Entity, Entity) {
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.init_resource::<Assets<DaoCharacter>>()
+            .init_resource::<Assets<DaoStatic>>()
+            .init_resource::<StaticInstances>()
+            .add_systems(Update, model_fades());
+        let world = app.world_mut();
+        let rules = rules_mut(world);
+        let origin = paragon_core::math::Vec3::ZERO;
+        let area = rules.add(ObjectType::Area, "area", "area", rules.module(), origin);
+        let id = rules.add(ObjectType::Creature, "ogre", "ogre", area, origin);
+        let drawing = spawn_drawing(world, id, ());
+        let original = material(world, 1.0);
+        let mesh = part(world, Vanilla::Character(original));
+        world.entity_mut(drawing).add_child(mesh);
+        (app, id, drawing, mesh)
+    }
+
+    fn decay(app: &mut App, id: u32, alpha: f32) {
+        rules_mut(app.world_mut()).creature_mut(id).unwrap().decay.fade = Some(alpha);
+        app.update();
+    }
+
+    fn assert_restored(world: &World, mesh: Entity, state: Draw, order: f32) {
+        let m = character(world, mesh);
+        assert_eq!(m.params.misc.x, ENDED_MULTIPLIER);
+        assert_eq!(m.state, state);
+        assert_eq!(m.order, order);
+        assert!(world.get::<Fading>(mesh).is_none());
+        assert!(world.get::<FadeoutObject>(mesh).is_none());
+        assert!(world.get::<CameraFaded>(mesh).is_none());
+    }
+
+    #[test]
+    fn showing_a_pooled_corpse_restores_the_exact_pass_in_one_frame() {
+        let (mut app, id, drawing, mesh) = creature();
+        let original = handle(app.world(), mesh);
+        let state = Draw {
+            color_write_mask: 0b0111,
+            cull: None,
+            ..Draw::opaque()
+        };
+        {
+            let mut assets = app.world_mut().resource_mut::<Assets<DaoCharacter>>();
+            let mut m = assets.get_mut(&original).unwrap();
+            m.state = state;
+            m.order = -17_998.0;
+            m.params.misc.x = 0.6;
+        }
+
+        decay(&mut app, id, 1.0);
+        assert_eq!(drawn(app.world(), mesh), (1.0, state));
+        decay(&mut app, id, 0.25);
+        assert_eq!(drawn(app.world(), mesh), (0.25, state.faded(FadeMode::Model)));
+        assert_eq!(character(app.world(), mesh).order, -12_998.0);
+        decay(&mut app, id, 0.0);
+        let (alpha, skipped) = drawn(app.world(), mesh);
+        assert_eq!(alpha, 0.0);
+        assert_eq!(skipped, state.faded(FadeMode::Model).skipped());
+        assert!(!skipped.depth_write && skipped.color_write_mask == 0);
+        assert!(app.world().get::<Fading>(mesh).is_some());
+        assert!(app.world().get::<FadeoutObject>(mesh).is_some());
+
+        scene::set_visibility_immediate(rules_mut(app.world_mut()), id, true);
+        app.update();
+        assert_restored(app.world(), mesh, state, -17_998.0);
+        assert!(app.world().get::<CorpseFadeActive>(drawing).is_none());
+        assert_eq!(
+            app.world()
+                .resource::<Assets<DaoCharacter>>()
+                .get(&original)
+                .unwrap()
+                .params
+                .misc
+                .x,
+            0.6
+        );
+    }
+
+    #[test]
+    fn repeated_reuse_restores_hidden_lods_and_leaves_arrow_fades_alone() {
+        let (mut app, id, drawing, body) = creature();
+        let shared = handle(app.world(), body);
+        let lod = part(app.world_mut(), Vanilla::Character(shared.clone()));
+        let variant = app
+            .world_mut()
+            .spawn((ChildOf(drawing), Visibility::Hidden))
+            .add_child(lod)
+            .id();
+        let arrow = part(app.world_mut(), Vanilla::Character(shared));
+        let landed = crate::render::vfx::Landed {
+            timeout: 0.0,
+            alpha_fade: true,
+            t: 0.5,
+            ceasing: Some(1.0),
+        };
+        fade(app.world_mut(), arrow, landed.alpha().unwrap());
+        app.world_mut().spawn((ChildOf(drawing), landed)).add_child(arrow);
+        let arrow_material = handle(app.world(), arrow);
+
+        for _ in 0..2 {
+            decay(&mut app, id, 0.0);
+            for mesh in [body, lod] {
+                assert_eq!(drawn(app.world(), mesh).1.color_write_mask, 0);
+            }
+            scene::set_visibility_immediate(rules_mut(app.world_mut()), id, true);
+            app.update();
+            for mesh in [body, lod] {
+                assert_restored(app.world(), mesh, Draw::opaque(), -18_000.0);
+            }
+            assert!(app.world().get::<CorpseFadeActive>(drawing).is_none());
+            assert_eq!(drawn(app.world(), arrow), (0.5, Draw::opaque().faded(FadeMode::Model)));
+            assert!(app.world().get::<Fading>(arrow).is_some());
+            assert!(app.world().get::<FadeoutObject>(arrow).is_some());
+        }
+        app.world_mut().entity_mut(variant).insert(Visibility::Inherited);
+        app.update();
+        assert_restored(app.world(), lod, Draw::opaque(), -18_000.0);
+        fade(app.world_mut(), arrow, 1.0);
+        assert_eq!(handle(app.world(), arrow), arrow_material);
+        assert_eq!(drawn(app.world(), arrow), (1.0, Draw::opaque()));
+        assert!(app.world().get::<FadeoutObject>(arrow).is_none());
+    }
+
+    #[test]
+    fn revival_reapplies_unchanged_camera_alpha_and_preserves_glow_and_frost() {
+        for glow_before_decay in [true, false] {
+            let (mut app, id, drawing, mesh) = creature();
+            let glow = PartTintUpdate::Glow(Vec3::new(0.25, 0.5, 0.75));
+            if glow_before_decay {
+                tint_part(app.world_mut(), mesh, glow);
+            }
+            scene::set_fade(rules_mut(app.world_mut()), id, 0.35);
+            app.update();
+            assert!(app.world().get::<SceneFaded>(drawing).is_some());
+            decay(&mut app, id, 0.0);
+            if !glow_before_decay {
+                tint_part(app.world_mut(), mesh, glow);
+            }
+            let tint = character(app.world(), mesh).params.tint;
+            assert_ne!(tint, Vec4::ZERO);
+            let frost = [Vec4::new(0.3, 0.7, 1.0, 1.0), Vec4::new(0.8, 0.6, 0.0, 1.0)];
+            let decal = app
+                .world_mut()
+                .get_resource_or_init::<Assets<Image>>()
+                .add(Image::default());
+            let active = handle(app.world(), mesh);
+            {
+                let mut assets = app.world_mut().resource_mut::<Assets<DaoCharacter>>();
+                let mut m = assets.get_mut(&active).unwrap();
+                m.params.rmp = frost;
+                m.remote_decal = decal.clone();
+            }
+
+            let rules = rules_mut(app.world_mut());
+            scene::set_visibility_target(rules, id, false);
+            scene::set_visibility_target(rules, id, true);
+            app.update();
+            assert_eq!(drawn(app.world(), mesh), (0.35, Draw::opaque().faded(FadeMode::Model)));
+            assert_eq!(character(app.world(), mesh).order, -12_000.0);
+            assert!(app.world().get::<Fading>(mesh).is_none());
+            assert!(app.world().get::<SceneFaded>(drawing).is_some());
+            assert!(app.world().get::<CameraFaded>(mesh).is_some());
+            assert!(app.world().get::<FadeoutObject>(mesh).is_some());
+            let m = character(app.world(), mesh);
+            assert_eq!(m.params.tint, tint);
+            assert_eq!(m.params.rmp, frost);
+            assert_eq!(m.remote_decal, decal);
+
+            scene::set_fade(rules_mut(app.world_mut()), id, 1.0);
+            app.update();
+            assert_restored(app.world(), mesh, Draw::opaque(), -18_000.0);
+            assert!(app.world().get::<SceneFaded>(drawing).is_none());
+            tint_part(app.world_mut(), mesh, PartTintUpdate::Glow(Vec3::ZERO));
+            assert_restored(app.world(), mesh, Draw::opaque(), -18_000.0);
+            let m = character(app.world(), mesh);
+            assert_eq!(m.params.tint, Vec4::ZERO);
+            assert_eq!(m.params.rmp, frost);
+            assert_eq!(m.remote_decal, decal);
+        }
     }
 
     /// `ApplyModelOpacity` 0x00A61280 below 1: the multiplier is the opacity itself (0x004F43C0), not times the

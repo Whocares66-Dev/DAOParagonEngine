@@ -36,6 +36,15 @@ use performer::{
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct ShowActiveSet;
 
+/// Flush corpse restoration and cache invalidation before the scene applies its alpha.
+pub(super) fn model_fades() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
+    (
+        corpse_fades.pipe(fade_corpses),
+        scene_model::scene_states.pipe(scene_model::scene_model),
+    )
+        .chain()
+}
+
 pub struct ScriptPlugin;
 
 impl Plugin for ScriptPlugin {
@@ -228,8 +237,7 @@ impl Plugin for ScriptPlugin {
                     body_overlay::overlay
                         .after(crate::frame::WorldPassSet)
                         .before(crate::frame::ModeUpdateSet),
-                    corpse_fades
-                        .pipe(fade_corpses)
+                    model_fades()
                         .in_set(crate::frame::WorldLiveSet)
                         .after(crate::frame::WorldPassSet)
                         .before(crate::frame::ModeUpdateSet),
@@ -244,11 +252,6 @@ impl Plugin for ScriptPlugin {
                         // The cut's deferred timeline step supplies this frame's camera origin.
                         .after(crate::conversation::cutscene::CutsceneStepSet)
                         .after(crate::camera::CameraUpdateSet),
-                    scene_model::scene_states
-                        .pipe(scene_model::scene_model)
-                        .in_set(crate::frame::WorldLiveSet)
-                        .after(crate::frame::WorldPassSet)
-                        .before(crate::frame::ModeUpdateSet),
                     #[cfg(feature = "gui")]
                     // Read back the training seen this frame and hand the option to the next world pass.
                     tutorial_option.in_set(crate::frame::InterfacePhase::PostDrive),
