@@ -96,11 +96,16 @@ impl Saving {
 }
 
 /// Maximum extra wall-clock time (in capped per-frame steps) to wait for a pending GPU screenshot
-/// readback (`screen.dds`) after `KEY_FRAME_WAIT` elapses, preventing area-load hitches or slow
-/// GPU readbacks from dropping save thumbnails while guaranteeing saves never hang if no 3D camera
-/// is rendering.
+/// readback (`screen.dds`) after `KEY_FRAME_WAIT` elapses once the scene is ready, guaranteeing
+/// saves never hang if no 3D camera is rendering (e.g. headless tests).
 #[cfg(feature = "gui")]
 const MAX_PICTURE_WAIT: f32 = 1.5;
+
+/// Extended wait budget while an area load / shader compile is still settling (`!Picture::is_ready`),
+/// so post-load autosaves wait for the loaded area instead of capturing a half-loaded frame or
+/// dropping `screen.dds`.
+#[cfg(feature = "gui")]
+const MAX_LOAD_PICTURE_WAIT: f32 = 10.0;
 
 /// A save the loading mode has taken.
 struct Run {
@@ -318,7 +323,16 @@ fn advance_save(
                 .picture
                 .as_deref()
                 .is_some_and(crate::ui::picture::Picture::is_pending);
-            if picture_missing && picture_pending && run.picture_waited < MAX_PICTURE_WAIT {
+            let wait_limit = if take_params
+                .picture
+                .as_deref()
+                .is_some_and(|picture| !picture.is_ready())
+            {
+                MAX_LOAD_PICTURE_WAIT
+            } else {
+                MAX_PICTURE_WAIT
+            };
+            if picture_missing && picture_pending && run.picture_waited < wait_limit {
                 run.picture_waited += time.delta_secs().min(0.1);
                 return;
             }
@@ -764,6 +778,54 @@ mod tests {
                 .as_ref()
                 .is_none_or(|r| r.write_queued || r.writing.is_some()),
             "write should be queued or completed once Picture finishes"
+        );
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn advance_save_waits_past_short_timeout_while_scene_is_loading() {
+        let mut world = app_world();
+        let picture = crate::ui::picture::Picture::default();
+        picture.set_ready(false);
+        world.insert_resource(picture);
+        assert!(ask_ignoring_gate(&mut world, what(SaveKind::Auto)));
+        paragon_core::world::World::from_ecs_mut(&mut world)
+            .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+
+        let mut last = Schedule::new(Last);
+        last.add_systems(advance_save);
+        last.run(&mut world); // take()
+        last.run(&mut world); // show_screen()
+
+        // Advance well past MAX_PICTURE_WAIT (1.5s) while the area load is still settling (!is_ready).
+        for _ in 0..25 {
+            world
+                .resource_mut::<Time<Real>>()
+                .advance_by(std::time::Duration::from_millis(100));
+            last.run(&mut world);
+        }
+        let run = world.resource::<Saving>().run.as_ref().expect("save run still active");
+        assert!(
+            !run.write_queued && run.picture_waited > MAX_PICTURE_WAIT,
+            "must keep waiting while area load is in progress (waited={})",
+            run.picture_waited
+        );
+
+        // Once the area finishes loading and Picture captures the frame, write proceeds immediately.
+        let pic = world.resource::<crate::ui::picture::Picture>();
+        pic.set_ready(true);
+        pic.complete_pending_for_test(vec![0x44, 0x44, 0x53, 0x20]);
+        world
+            .resource_mut::<Time<Real>>()
+            .advance_by(std::time::Duration::from_millis(16));
+        last.run(&mut world);
+        let saving = world.resource::<Saving>();
+        assert!(
+            saving
+                .run
+                .as_ref()
+                .is_none_or(|r| r.write_queued || r.writing.is_some()),
+            "write should proceed once area load and Picture capture finish"
         );
     }
 }

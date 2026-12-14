@@ -30,18 +30,37 @@ const MAP_ERR: u8 = 2;
 /// Where a picture's DDS goes.
 pub(crate) type Destination = Arc<Mutex<Option<Vec<u8>>>>;
 
+/// Maximum wall-clock time to keep a deferred direct-save slot thumbnail request waiting before dropping it
+/// (e.g. headless runs without a 3D renderer).
+const MAX_FOLDER_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// The picture's frame, shared by the main and the render world.
 #[derive(Resource, Clone, Default)]
 pub(crate) struct Picture(Arc<Mutex<State>>);
 
-#[derive(Default)]
 struct State {
-    /// Asked for, not yet copied out of a frame.
-    asked: Option<Destination>,
+    /// Asked for, not yet copied out of a ready frame.
+    asked: Vec<Destination>,
     /// Copied into a buffer in the frame being submitted.
     copied: Option<FrameCopy>,
     /// The buffer being mapped for reading.
     mapping: Option<(FrameCopy, Arc<AtomicU8>)>,
+    /// Whether the main world's 3D scene is fully loaded, compiled, and visible for capture this frame.
+    ready: bool,
+    /// Direct save folders awaiting asynchronous `screen.dds` writeback once a ready frame completes.
+    pending_folders: Vec<(std::path::PathBuf, Destination, std::time::Instant)>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            asked: Vec::new(),
+            copied: None,
+            mapping: None,
+            ready: true,
+            pending_folders: Vec::new(),
+        }
+    }
 }
 
 /// The frame copied into a buffer to be read back, and where its DDS goes.
@@ -50,32 +69,56 @@ struct FrameCopy {
     width: u32,
     height: u32,
     row: u32,
-    destination: Destination,
+    destinations: Vec<Destination>,
 }
 
 impl Picture {
-    /// The next frame's picture without the interface is put in `destination`.
+    /// The next ready frame's picture without the interface is put in `destination`.
     pub(crate) fn ask(&self, destination: Destination) {
-        self.0.lock().unwrap().asked = Some(destination);
+        self.0.lock().unwrap().asked.push(destination);
+    }
+
+    /// Captures the next ready frame and writes `screen.dds` into `folder` once GPU readback completes.
+    #[cfg(feature = "remote")]
+    pub(crate) fn ask_to_folder(&self, folder: std::path::PathBuf) {
+        let destination = Destination::default();
+        let mut state = self.0.lock().unwrap();
+        state.asked.push(destination.clone());
+        state
+            .pending_folders
+            .push((folder, destination, std::time::Instant::now()));
+    }
+
+    /// Whether the 3D scene is currently ready to capture a save screenshot.
+    pub(crate) fn is_ready(&self) -> bool {
+        self.0.lock().unwrap().ready
+    }
+
+    /// Updates whether the 3D scene is ready to capture on the current frame.
+    #[cfg(test)]
+    pub(crate) fn set_ready(&self, ready: bool) {
+        self.0.lock().unwrap().ready = ready;
     }
 
     /// Whether a requested screenshot is still awaiting capture or GPU readback.
     pub(crate) fn is_pending(&self) -> bool {
         let state = self.0.lock().unwrap();
-        state.asked.is_some() || state.copied.is_some() || state.mapping.is_some()
+        !state.asked.is_empty() || state.copied.is_some() || state.mapping.is_some()
     }
 
     #[cfg(test)]
     pub(crate) fn complete_pending_for_test(&self, dds: Vec<u8>) {
-        if let Some(dest) = self.0.lock().unwrap().asked.take() {
-            *dest.lock().unwrap() = Some(dds);
+        let asked = std::mem::take(&mut self.0.lock().unwrap().asked);
+        for dest in asked {
+            *dest.lock().unwrap() = Some(dds.clone());
         }
     }
 }
 
 pub(crate) fn register(app: &mut App) {
     let picture = Picture::default();
-    app.insert_resource(picture.clone());
+    app.insert_resource(picture.clone())
+        .add_systems(Last, sync_capture_readiness.in_set(crate::frame::LastPhase::Screenshot));
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.insert_resource(picture).add_systems(
             Core3d,
@@ -88,7 +131,48 @@ pub(crate) fn register(app: &mut App) {
     }
 }
 
-/// The game view's frame as it is before the movies are laid over it, copied into a buffer.
+/// Computes whether the 3D scene is settled and fully loaded (no active load screen, level swap,
+/// video, pending assets, or compiling pipelines) before `RenderApp` extracts and captures `Picture`,
+/// and flushes any completed direct-save folder thumbnails to disk.
+#[expect(clippy::too_many_arguments, reason = "Bevy system parameters")]
+fn sync_capture_readiness(
+    picture: Res<Picture>,
+    load: Option<Res<crate::ui::loadscreen::LoadScreen>>,
+    compiling: Option<Res<crate::ui::loadscreen::Compiling>>,
+    pending_assets: Option<Res<crate::world::level::pending::PendingAssets>>,
+    movies: Option<Res<crate::ui::video::Movies>>,
+    swapped: Option<Res<crate::world::transition::WorldSwappedThisFrame>>,
+    roots: Query<(), With<crate::world::level::LevelRoot>>,
+    meshes: Query<(), With<Mesh3d>>,
+) {
+    let level_present = load.is_none() || (!roots.is_empty() && !meshes.is_empty());
+    let ready = level_present
+        && !swapped.is_some_and(|s| s.0)
+        && !load.is_some_and(|l| l.loading_in_progress() || l.world_hidden())
+        && !movies.is_some_and(|m| m.playing())
+        && pending_assets.is_none_or(|p| p.is_empty())
+        && compiling.is_none_or(|c| !c.is_compiling());
+    let completed = {
+        let mut state = picture.0.lock().unwrap();
+        state.ready = ready;
+        let mut done = Vec::new();
+        state.pending_folders.retain(|(folder, dest, since)| {
+            if let Some(dds) = dest.lock().unwrap().take() {
+                done.push((folder.clone(), dds));
+                false
+            } else {
+                since.elapsed() < MAX_FOLDER_WAIT
+            }
+        });
+        done
+    };
+    for (folder, dds) in completed {
+        crate::ui::saves::write_picture_to(&folder, Some(dds));
+    }
+}
+
+/// The game view's frame as it is before the movies are laid over it, copied into a buffer once
+/// the scene is loaded and ready.
 fn capture(
     view: ViewQuery<&ViewTarget, With<crate::render::frame::GameFrameEffects>>,
     picture: Res<Picture>,
@@ -96,19 +180,22 @@ fn capture(
     mut encode: Local<Option<SrgbBlit>>,
 ) {
     let mut state = picture.0.lock().unwrap();
+    if !state.ready || state.copied.is_some() || state.asked.is_empty() {
+        return;
+    }
     let target = view.into_inner();
     let frame = target.main_texture();
     let Some(encoding) = FrameEncoding::for_format(frame.format()) else {
         return;
     };
-    let Some(destination) = state.asked.take() else { return };
+    let destinations = std::mem::take(&mut state.asked);
     state.copied = Some(copy_frame(
         &mut ctx,
         &mut encode,
         frame,
         target.main_texture_view(),
         encoding,
-        destination,
+        destinations,
     ));
 }
 
@@ -118,7 +205,7 @@ fn copy_frame(
     frame: &Texture,
     frame_view: &TextureView,
     encoding: FrameEncoding,
-    destination: Destination,
+    destinations: Vec<Destination>,
 ) -> FrameCopy {
     let size = frame.size();
     let srgb = match encoding {
@@ -166,7 +253,7 @@ fn copy_frame(
         width: size.width,
         height: size.height,
         row,
-        destination,
+        destinations,
     }
 }
 
@@ -216,7 +303,10 @@ fn read_back(picture: Res<Picture>) {
             TextureFormat::Rgba8UnormSrgb,
             bevy::asset::RenderAssetUsages::default(),
         );
-        *copy.destination.lock().unwrap() = crate::ui::saves::dds_of(&image);
+        let dds = crate::ui::saves::dds_of(&image);
+        for destination in copy.destinations {
+            *destination.lock().unwrap() = dds.clone();
+        }
     }
 }
 
@@ -257,7 +347,7 @@ mod tests {
                     &Texture::from(frame.clone()),
                     &TextureView::from(frame.create_view(&Default::default())),
                     FrameEncoding::for_format(format).unwrap(),
-                    output.clone(),
+                    vec![output.clone()],
                 ));
             });
             let mut world = submit(&device, &queue, schedule);
@@ -269,5 +359,53 @@ mod tests {
             assert_eq!(&dds[..4], b"DDS ");
             assert_eq!(&dds[128..132], &[255, 188, 137, 255], "{format:?}");
         }
+    }
+
+    #[test]
+    fn readiness_gates_capture_until_load_screen_and_swap_clear() {
+        let mut world = World::new();
+        world.init_resource::<Picture>();
+        world.init_resource::<crate::ui::loadscreen::LoadScreen>();
+        world.init_resource::<crate::ui::loadscreen::Compiling>();
+        world.init_resource::<crate::world::transition::WorldSwappedThisFrame>();
+        // No LevelRoot / Mesh3d yet -> not ready.
+        world.run_system_once(sync_capture_readiness).unwrap();
+        assert!(!world.resource::<Picture>().is_ready());
+
+        world.spawn(crate::world::level::LevelRoot);
+        world.spawn(Mesh3d::default());
+        world.run_system_once(sync_capture_readiness).unwrap();
+        assert!(world.resource::<Picture>().is_ready());
+
+        // Active load screen before outro blocks capture.
+        world.resource_mut::<crate::ui::loadscreen::LoadScreen>().up = true;
+        world.run_system_once(sync_capture_readiness).unwrap();
+        assert!(!world.resource::<Picture>().is_ready());
+
+        // Once outro completes and load screen drops, capture is ready again.
+        world.resource_mut::<crate::ui::loadscreen::LoadScreen>().up = false;
+        world.run_system_once(sync_capture_readiness).unwrap();
+        assert!(world.resource::<Picture>().is_ready());
+
+        // World swap on this frame blocks capture.
+        world
+            .resource_mut::<crate::world::transition::WorldSwappedThisFrame>()
+            .0 = true;
+        world.run_system_once(sync_capture_readiness).unwrap();
+        assert!(!world.resource::<Picture>().is_ready());
+    }
+
+    #[test]
+    fn coalesces_multiple_destinations_into_one_capture() {
+        let picture = Picture::default();
+        let a = Destination::default();
+        let b = Destination::default();
+        picture.ask(a.clone());
+        picture.ask(b.clone());
+        assert!(picture.is_pending());
+        picture.complete_pending_for_test(b"DDS test".to_vec());
+        assert!(!picture.is_pending());
+        assert_eq!(a.lock().unwrap().as_deref(), Some(b"DDS test".as_slice()));
+        assert_eq!(b.lock().unwrap().as_deref(), Some(b"DDS test".as_slice()));
     }
 }

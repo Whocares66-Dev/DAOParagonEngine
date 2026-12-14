@@ -104,7 +104,13 @@ pub struct LoadScreen {
 
 /// Pipelines still compiling in the render world, as it counted them last frame.
 #[derive(Resource, Clone, Default)]
-struct Compiling(Arc<AtomicUsize>);
+pub(crate) struct Compiling(Arc<AtomicUsize>);
+
+impl Compiling {
+    pub(crate) fn is_compiling(&self) -> bool {
+        self.0.load(Ordering::Relaxed) > 0
+    }
+}
 
 #[derive(Component)]
 struct Backdrop;
@@ -162,6 +168,12 @@ impl LoadScreen {
     /// fading over it.
     pub fn world_hidden(&self) -> bool {
         self.up && paragon_core::gui::scenes::gui_scene_on_show(self.kind.b()).world_off && !(self.outro && self.movie)
+    }
+
+    /// Whether an area load is still in progress (pending or still waiting for meshes, assets, and
+    /// shader pipelines to settle before the load screen begins its outro).
+    pub fn loading_in_progress(&self) -> bool {
+        self.pending || (self.up && !self.outro)
     }
 
     /// Mark the load screen pending so the next [`LoadScreenUpdate`] brings it up using `self.next` even when

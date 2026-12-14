@@ -127,14 +127,12 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
     if param_str(params.as_ref(), "format") == Some("original") {
         let base = param_str(params.as_ref(), "base");
         let slot = param_str(params.as_ref(), "slot");
-        let made = crate::save::savewrite::save_original(
-            world,
-            base,
-            slot,
-            &name,
-            param_bool(params.as_ref(), "blank").unwrap_or(false),
-        )
-        .map_err(bad)?;
+        let blank = param_bool(params.as_ref(), "blank").unwrap_or(false);
+        let made = crate::save::savewrite::save_original(world, base, slot, &name, blank).map_err(bad)?;
+        #[cfg(feature = "gui")]
+        if !blank && let Some(picture) = world.get_resource::<crate::ui::picture::Picture>() {
+            picture.ask_to_folder(made.folder.clone());
+        }
         crate::save::profile::write_current(world);
         let w = &made.written;
         return Ok(json!({
@@ -159,6 +157,10 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         replace,
     )
     .map_err(bad)?;
+    #[cfg(feature = "gui")]
+    if let Some(picture) = world.get_resource::<crate::ui::picture::Picture>() {
+        picture.ask_to_folder(made.folder.clone());
+    }
     crate::save::profile::write_current(world);
     let w = &made.written;
     Ok(json!({
