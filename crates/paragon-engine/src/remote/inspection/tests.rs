@@ -373,6 +373,48 @@ fn watchdog_distinguishes_a_recruited_replacement_from_unrelated_hidden_loot() {
 }
 
 #[test]
+fn watchdog_matches_a_staged_corpse_only_to_its_nearby_dialogue_body() {
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::{game::combat::HEALTH, math::Vec3 as Position, world::properties::PropertyValue};
+    let mut world = World::new();
+    let w = RulesWorld::install(&mut world);
+    let area = w.add(ObjectType::Area, "forest", "", w.module(), Position::ZERO);
+    w.put_in_area(w.hero(), area);
+    let corpse = w.add(ObjectType::Creature, "hunter_dead", "hunter", area, Position::ZERO);
+    let body = w.add(ObjectType::Placeable, "body", "body", area, Position::ZERO);
+    for id in [corpse, body] {
+        w.activity_mut(id).unwrap().active = false;
+        let actor = w.get_mut(id).unwrap();
+        actor.name.text = Some("Scout".into());
+        actor.dialog.conversation = "scout_main".into();
+    }
+    w.store_property(corpse, HEALTH, PropertyValue::Current, 0.);
+    w.set_money(corpse, 5);
+    for (distance, name, dialog, staged) in [
+        (0.34, "Scout", "scout_main", true),
+        (2.0, "Scout", "scout_main", false),
+        (0.34, "Guard", "scout_main", false),
+        (0.34, "Scout", "other", false),
+    ] {
+        let w = RulesWorld::from_ecs_mut(&mut world);
+        w.place_mut(body).unwrap().position.x = distance;
+        let actor = w.get_mut(body).unwrap();
+        actor.name.text = Some(name.into());
+        actor.dialog.conversation = dialog.into();
+        let report = world.run_system_once_with(super::watchdog, None).unwrap().unwrap();
+        let invalid = report["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["kind"] == "invalid_loot" && i["id"] == corpse);
+        assert_eq!(invalid, !staged, "{report}");
+        if staged {
+            assert_eq!(report["summary"]["scenery"][0]["placeable"], body);
+        }
+    }
+}
+
+#[test]
 fn only_ignore_hidden_inventory_during_scripted_corpse_removal() {
     use bevy::ecs::system::RunSystemOnce;
     use paragon_core::{game::combat::HEALTH, math::Vec3 as Position, world::properties::PropertyValue};

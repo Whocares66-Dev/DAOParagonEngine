@@ -142,6 +142,26 @@ fn living_replacement(
         })
 }
 
+/// A quest can stage a hidden corpse beside a placeable that handles the
+/// interaction with the body. Both can be dormant while the NPC is alive.
+/// Match the named conversation at the body, even after the NPC leaves.
+fn staged_body(w: &paragon_core::world::World, corpse: &paragon_core::world::state::object::Object) -> Option<u32> {
+    use paragon_core::world::state::object::ObjectType;
+    if !corpse.dialog.is_set() || corpse.name == Default::default() {
+        return None;
+    }
+    let at = w.place(corpse.id)?;
+    w.area_lists(at.area)?.statics().iter().copied().find(|&id| {
+        w.get(id).is_some_and(|o| {
+            o.kind == ObjectType::Placeable
+                && o.dialog == corpse.dialog
+                && o.name != Default::default()
+                && super::area::name(w, o) == super::area::name(w, corpse)
+                && w.place(id).is_some_and(|p| p.position.distance(at.position) <= 0.5)
+        })
+    })
+}
+
 pub(in crate::remote) fn watchdog(
     In(_): In<Option<Value>>,
     world: &World,
@@ -211,6 +231,14 @@ pub(in crate::remote) fn watchdog(
                     && let Some(replacement) = living_replacement(w, area, o)
                 {
                     scenery.push(json!({"kind":"retired_actor","id":id,"replacement":replacement,"bag":loot.bag}));
+                    continue;
+                }
+                if !active
+                    && loot.bag.is_none()
+                    && !w.is_hero(id)
+                    && let Some(body) = staged_body(w, o)
+                {
+                    scenery.push(json!({"kind":"staged_body","id":id,"placeable":body}));
                     continue;
                 }
                 // Exploding creatures (creature_core) hide until DestroyObject fires.
