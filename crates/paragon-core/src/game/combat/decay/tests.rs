@@ -770,6 +770,29 @@ fn update_corpse_decay_steps_at_the_step_time_left() {
     );
 }
 
+#[test]
+fn blackmarsh_wisps_return_to_the_pool_before_the_next_regeneration() {
+    let mut w = World::default();
+    w.deaths_mut().decay.total_ms = 120_000.0;
+    let wisp = corpse(&mut w, 0);
+    let other = corpse(&mut w, 0);
+    for c in [wisp, other] {
+        make_pooled(&mut w, c);
+        w.activity_mut(c).unwrap().active = true;
+    }
+    w.creature_data_mut(wisp).pool.as_mut().unwrap().name = "stb110cr_fade_dragon_wisp.utc".into();
+    for c in [wisp, other] {
+        update_corpse_decay(&mut w, c, 1.0);
+        assert!(!w.get_pool_available(c), "the fade must finish first");
+        update_corpse_decay(&mut w, c, 1.1);
+    }
+    assert!(w.get_pool_available(wisp));
+    assert!(!w.activity(wisp).unwrap().active);
+    assert!(!w.get_pool_available(other));
+    assert!(w.activity(other).unwrap().active);
+    assert_eq!(corpse_fade(&w, other), None);
+}
+
 /// 0x006BC795..0x006BC7DA: at the total the fade is 0, the step runs at once, a pooled creature is made inactive
 /// and the corpse leaves the list.
 #[test]
