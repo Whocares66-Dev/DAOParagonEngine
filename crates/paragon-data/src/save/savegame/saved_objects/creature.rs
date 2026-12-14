@@ -70,6 +70,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         active: _,
         position: _,
         orientation: _,
+        interaction_radius: _,
         event_script: _,
         name: _,
         immortal: _,
@@ -244,6 +245,9 @@ fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
     if let Some(at) = game.world.place_mut(id) {
         at.position = Vec3::from_array(c.position.unwrap_or_default());
         at.load_rotation(paragon_core::math::Quat::from_array(c.orientation.unwrap_or(IDENTITY)));
+        if let Some(radius) = c.interaction_radius {
+            at.interaction_radius = radius;
+        }
     }
     for (key, value) in [
         ("allegiance.group", c.group.unwrap_or(0)),

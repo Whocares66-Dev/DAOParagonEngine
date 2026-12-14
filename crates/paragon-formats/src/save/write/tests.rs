@@ -167,6 +167,7 @@ fn full_save_round_trips() {
         tag: Some("player".to_owned()),
         position: Some([10.0, 20.0, 1.5]),
         orientation: Some([0.0, 0.0, 0.0, 1.0]),
+        interaction_radius: Some(1.0),
         looping_animation: Some(0),
         active: Some(true),
         follower_state: Some(1),

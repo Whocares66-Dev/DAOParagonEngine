@@ -316,6 +316,7 @@ fn overlay_creature(
         tag: overlay_str(hb, base.and_then(|b| b.tag.as_ref()), c.tag.as_ref()),
         position: overlay_opt(base.map(|b| b.position), c.position, [0.0; 3]),
         orientation: overlay_opt(base.map(|b| b.orientation), c.orientation, IDENTITY),
+        interaction_radius: overlay_opt(base.map(|b| b.interaction_radius), c.interaction_radius, 0.0),
         looping_animation: c.looping_animation,
         active: overlay_opt(base.map(|b| b.active), c.active, false),
         follower_state: overlay_opt(base.map(|b| b.follower_state), c.follower_state, 0),

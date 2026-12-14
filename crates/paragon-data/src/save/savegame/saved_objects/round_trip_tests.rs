@@ -38,6 +38,18 @@ fn spawn_bag(world: &mut World, id: u32) -> u32 {
 }
 
 #[test]
+fn creature_conversation_radius_survives_das_round_trip() {
+    let (mut world, npc) = npc_in_party_area();
+    world.place_mut(npc).unwrap().interaction_radius = 1.0;
+    let save = through_das(&captured(&world));
+    let record = &area_in(&save, PARTY_AREA).creatures[0];
+    assert_eq!(record.interaction_radius, Some(1.0));
+    let (mut loaded, id) = npc_in_party_area();
+    apply_creature(&mut functions(&mut loaded), id, record);
+    assert_eq!(loaded.place(id).unwrap().interaction_radius, 1.0);
+}
+
+#[test]
 fn independent_creature_purse_survives_das_round_trip() {
     let (mut world, npc) = npc_in_party_area();
     world.set_money(world.party(), 999);

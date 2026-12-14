@@ -46,9 +46,7 @@ fn installing_outlines_replaces_the_walked_triggers_immediately() {
     assert_eq!(world.get::<TriggerOutline>(new).unwrap().points(), outline.as_slice());
 }
 
-/// The ids of `area`'s placeables, made in a world of their own as the area's load makes them
-/// ([`make_area_contents`], none drawn), whose type is a door (`placeable_types` BaseType 1).
-fn doors_made(install: &Arc<Index>, area: &Area) -> (paragon_core::world::World, Vec<u32>) {
+fn area_world(install: &Arc<Index>, area: &Area) -> paragon_core::world::World {
     let mut world = paragon_core::world::World::default();
     let area_object = make_area_object(&mut world, area);
     let looks = creature_looks_of(install, area);
@@ -60,6 +58,36 @@ fn doors_made(install: &Arc<Index>, area: &Area) -> (paragon_core::world::World,
         area_object,
     };
     make_area_contents(&mut world, &env, area, &looks, &models, None);
+    world
+}
+
+#[test]
+fn trade_quarter_captive_faces_the_open_side_of_his_cage() {
+    let Some(game) = crate::test_support::game() else {
+        return;
+    };
+    if !game.join("packages/core_ep1/data/2da.erf").exists() {
+        return;
+    }
+    let install = Arc::new(Index::build_for_campaign(&game, None, None, "dao_prc_ep_1").unwrap());
+    let mut area = Area::read(&install, "ltl400ar_kal_hirol_smith").unwrap();
+    area.creatures.retain(|c| c.tag == "ltl400cr_steafan");
+    let world = area_world(&install, &area);
+    let captive = world
+        .ids()
+        .into_iter()
+        .find(|&id| world.get(id).is_some_and(|o| o.tag == "ltl400cr_steafan"))
+        .unwrap();
+    let place = world.place(captive).unwrap();
+    // StartConversation walks to a point in front of the speaker. The ramp is west of the cage.
+    assert_eq!(place.interaction_radius, 1.0);
+    assert!(place.orientation.x < -0.99, "unexpected facing {:?}", place.orientation);
+}
+
+/// The ids of `area`'s placeables, made in a world of their own as the area's load makes them
+/// ([`make_area_contents`], none drawn), whose type is a door (`placeable_types` BaseType 1).
+fn doors_made(install: &Arc<Index>, area: &Area) -> (paragon_core::world::World, Vec<u32>) {
+    let world = area_world(install, area);
     let doors = world
         .ids()
         .into_iter()

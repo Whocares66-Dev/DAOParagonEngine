@@ -5,6 +5,7 @@ use super::objects::{ContentsEnv, MadeObjects, add_placed_waiting};
 use crate::save::savegame::{SavedObject, saved_objects};
 use crate::scripting::install_data::InstallData;
 use crate::scripting::with_world_functions;
+use crate::vector::ToCore;
 use crate::world::area::{Area, Placed};
 use bevy::prelude::*;
 use paragon_assets::Index;
@@ -144,11 +145,16 @@ pub(super) fn make_creatures(
         // Its appearance sized with the template's gender (`CAppearance::ReadFromGff3` 0x00748AE0: `SetGender`, then
         // `SizeFromAprBase` 0x00748A40); a save's read below sizes it again for the saved type.
         paragon_core::world::creature::appearance::size_from_apr_base(world, &InstallData::new(install, None), object);
-        // Its InteractRadius (+0x3CC, CCObject's part of the reader 0x0069AAD0): the instance's where it has one.
-        if let Some(r) = placed.fields.interact_radius
-            && let Some(o) = world.place_mut(object)
-        {
-            o.interaction_radius = r;
+        // The area's rotation supplies the orientation used by StartConversation to find the
+        // approach point. This is needed even for creatures made before their area is drawn.
+        // A saved creature gets its original quaternion from apply_saved below.
+        if let Some(o) = world.place_mut(object) {
+            if placed.saved.is_none() {
+                o.load_rotation(placed.turn.core());
+            }
+            if let Some(r) = placed.fields.interact_radius {
+                o.interaction_radius = r;
+            }
         }
         // The template's lists (`LoadTemplateAbilityLists` 0x0071F1F0, from `LoadFromTemplate`), before its items: each
         // ability given with its passive, or, for a creature a save restores, quietly (`CCCreature::Load` 0x006ABDC0

@@ -219,6 +219,8 @@ pub struct SavedCreature {
     pub position: Option<[f32; 3]>,
     /// A quaternion x, y, z, w.
     pub orientation: Option<[f32; 4]>,
+    /// SavegameObjectInteractionRadius (16262), used to place a conversation partner.
+    pub interaction_radius: Option<f32>,
     /// SavegameObjectLoopingAnimation (16256): the row its animation handed on to when saved (the base's next row,
     /// +0x140, `CCObject::SaveToStruct` 0x00697EE0 at 0x00697FB2), which `CCObject::LoadFromStruct` (0x00698ED0, a raw
     /// dword at 0x00698FC6) plays again for the hero, a pool member and an area's creature alike: a creature saved
@@ -357,6 +359,7 @@ impl SavedCreature {
             tag: fields::text(s, l::OBJECT_TAG),
             position: fields::vec3(s, l::POSITION),
             orientation: fields::quat(s, l::ORIENTATION),
+            interaction_radius: fields::float(s, l::INTERACTION_RADIUS),
             looping_animation: fields::dword(s, l::OBJECT_LOOPING_ANIMATION),
             active: fields::flag(s, l::OBJECT_ACTIVE),
             follower_state: fields::sbyte(s, l::PARTY_MEMBERS),

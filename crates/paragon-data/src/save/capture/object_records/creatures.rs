@@ -94,6 +94,7 @@ pub(in crate::save::capture) fn creature_of(
         tag: Some(o.tag.clone()),
         position: Some(position),
         orientation: Some(orientation),
+        interaction_radius: Some(place.interaction_radius),
         active: Some(is_active(world, id)),
         follower_state: Some(membership::follower_state(world, id)),
         event_script: Some(state.script.clone()),

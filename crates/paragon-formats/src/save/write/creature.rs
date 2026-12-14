@@ -123,6 +123,9 @@ pub(super) fn write_creature(b: &mut Builder, n: Node, c: &SavedCreature) {
     if let Some(v) = c.orientation {
         b.put_quat(n, l::ORIENTATION, v);
     }
+    if let Some(v) = c.interaction_radius {
+        b.put_f32(n, l::INTERACTION_RADIUS, v);
+    }
     if let Some(v) = c.id {
         b.put_u32(n, l::OBJECT_ID, v);
     }
