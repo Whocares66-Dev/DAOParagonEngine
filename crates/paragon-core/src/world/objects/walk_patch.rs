@@ -21,7 +21,7 @@
 use crate::ai::pathfinding::placeable_patch::WalkPatch;
 use crate::game::Game;
 use crate::world::World;
-use crate::world::doors::{facing_direction, patch_index};
+use crate::world::doors::patch_index;
 use crate::world::objects::placeable::Placeable;
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;
@@ -146,7 +146,7 @@ impl World {
         let Some(patch) = patch_index(state).and_then(|i| patches.get(i)) else {
             return;
         };
-        let (at, facing, area) = (place.position.xy(), facing_direction(place.facing()), place.area);
+        let (at, facing, area) = (place.position.xy(), place.orientation, place.area);
         let Some(grid) = self.area_grids_mut().get_mut(area) else {
             return;
         };

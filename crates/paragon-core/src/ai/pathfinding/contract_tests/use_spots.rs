@@ -445,7 +445,7 @@ fn a_detected_traps_patch_counts_every_cell_under_it() {
     for ((r, c), kind) in cells.into_iter().zip(kinds) {
         g.set_kind(r, c, kind);
     }
-    g.count_patch(&patch, TRAP_AT, Vec2::Y);
+    g.count_patch(&patch, TRAP_AT, Vec3::Y);
     for ((r, c), kind) in cells.into_iter().zip(kinds) {
         assert_eq!((g.placeable_count(r, c), g.kind(r, c)), (1, kind), "({r}, {c})");
     }
@@ -456,19 +456,19 @@ fn a_detected_traps_patch_counts_every_cell_under_it() {
         columns: 2,
         ..one_cell_patch()
     };
-    g.count_patch(&pair, TRAP_AT, Vec2::X);
+    g.count_patch(&pair, TRAP_AT, Vec3::X);
     assert!(
         turned.iter().all(|&(r, c)| g.placeable_count(r, c) == 1) && g.placeable_count(unturned.0, unturned.1) == 0
     );
     let elsewhere = Vec2::new(3.5, 3.5);
     let away = g.point_cell(elsewhere + Vec2::new(0.25, -0.25));
-    g.count_patch(&pair, elsewhere, Vec2::X);
+    g.count_patch(&pair, elsewhere, Vec3::X);
     assert_eq!(g.placeable_count(away.0, away.1), 1);
     // Each patch cell adds one, and the count stops at 3.
     let mut g = open_of(TRAP_GRID_COLUMNS);
     let cell = g.point_cell(TRAP_AT + Vec2::new(0.125, 0.125));
     assert_eq!(g.point_cell(TRAP_AT + Vec2::new(0.375, 0.125)), cell);
-    g.count_patch(&fine_pair(), TRAP_AT, Vec2::Y);
+    g.count_patch(&fine_pair(), TRAP_AT, Vec3::Y);
     assert_eq!(g.placeable_count(cell.0, cell.1), 2);
     let mut g = open_of(TRAP_GRID_COLUMNS);
     g.count_patch(
@@ -478,7 +478,7 @@ fn a_detected_traps_patch_counts_every_cell_under_it() {
             ..fine_pair()
         },
         TRAP_AT,
-        Vec2::Y,
+        Vec3::Y,
     );
     assert_eq!(g.placeable_count(cell.0, cell.1), 3, "four patch cells: 3, not 4");
     // A cell past the grid changes nothing; the others are counted.
@@ -489,7 +489,7 @@ fn a_detected_traps_patch_counts_every_cell_under_it() {
         g.point_cell(at + Vec2::new(0.75, 0.25)),
     );
     assert!(past.1 >= TRAP_GRID_COLUMNS);
-    g.count_patch(&pair, at, Vec2::Y);
+    g.count_patch(&pair, at, Vec3::Y);
     let counted = (0..TRAP_GRID_COLUMNS)
         .flat_map(|r| (0..TRAP_GRID_COLUMNS).map(move |c| (r, c)))
         .filter(|&(r, c)| g.placeable_count(r, c) > 0)
@@ -497,8 +497,8 @@ fn a_detected_traps_patch_counts_every_cell_under_it() {
     assert_eq!((g.placeable_count(inside.0, inside.1), counted), (1, 1));
     // A grid of no cells is left alone either way.
     let mut empty = make(Vec::new(), 0);
-    empty.count_patch(&one_cell_patch(), TRAP_AT, Vec2::Y);
-    empty.uncount_patch(&one_cell_patch(), TRAP_AT, Vec2::Y);
+    empty.count_patch(&one_cell_patch(), TRAP_AT, Vec3::Y);
+    empty.uncount_patch(&one_cell_patch(), TRAP_AT, Vec3::Y);
     assert!(empty.same_bytes(&make(Vec::new(), 0)));
 }
 
@@ -510,10 +510,10 @@ fn a_traps_patch_taken_off_uncounts_every_cell_under_it() {
     let (r, c) = TRAP_CELL;
     let mut g = open_of(TRAP_GRID_COLUMNS);
     g.set_kind(r, c, 6);
-    g.count_patch(&one_cell_patch(), TRAP_AT, Vec2::Y);
-    g.uncount_patch(&one_cell_patch(), TRAP_AT, Vec2::Y);
+    g.count_patch(&one_cell_patch(), TRAP_AT, Vec3::Y);
+    g.uncount_patch(&one_cell_patch(), TRAP_AT, Vec3::Y);
     assert_eq!((g.placeable_count(r, c), g.kind(r, c)), (0, 6));
-    g.uncount_patch(&one_cell_patch(), TRAP_AT, Vec2::Y);
+    g.uncount_patch(&one_cell_patch(), TRAP_AT, Vec3::Y);
     assert_eq!((g.placeable_count(r, c), g.kind(r, c)), (0, 6), "no lower than 0");
     let mut g = open_of(TRAP_GRID_COLUMNS);
     let patch = WalkPatch {
@@ -530,7 +530,7 @@ fn a_traps_patch_taken_off_uncounts_every_cell_under_it() {
         g.add_counter(r, c);
         g.add_counter(r, c);
     }
-    g.uncount_patch(&patch, TRAP_AT, Vec2::Y);
+    g.uncount_patch(&patch, TRAP_AT, Vec3::Y);
     for ((r, c), kind) in cells.into_iter().zip(kinds) {
         assert_eq!((g.placeable_count(r, c), g.kind(r, c)), (1, kind), "({r}, {c})");
     }
@@ -545,7 +545,7 @@ fn a_traps_patch_taken_off_uncounts_every_cell_under_it() {
             ..one_cell_patch()
         },
         TRAP_AT,
-        Vec2::X,
+        Vec3::X,
     );
     assert!(turned.iter().all(|&(r, c)| g.placeable_count(r, c) == 0));
     assert_eq!(
@@ -555,8 +555,8 @@ fn a_traps_patch_taken_off_uncounts_every_cell_under_it() {
     );
     let mut g = open_of(TRAP_GRID_COLUMNS);
     let cell = g.point_cell(TRAP_AT + Vec2::new(0.125, 0.125));
-    g.count_patch(&fine_pair(), TRAP_AT, Vec2::Y);
+    g.count_patch(&fine_pair(), TRAP_AT, Vec3::Y);
     g.add_counter(cell.0, cell.1);
-    g.uncount_patch(&fine_pair(), TRAP_AT, Vec2::Y);
+    g.uncount_patch(&fine_pair(), TRAP_AT, Vec3::Y);
     assert_eq!(g.placeable_count(cell.0, cell.1), 1, "two off, the third count left");
 }

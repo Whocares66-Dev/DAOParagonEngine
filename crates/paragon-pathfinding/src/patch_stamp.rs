@@ -23,7 +23,7 @@ impl WalkGrid {
     /// patch cell's kind written (`SetCellKind` 0x00A49550, the low four bits) where the level's cell is of a kind
     /// under 8 (0x00A46E08), so a cell off the level's grid (9) or a wall is left. The grid keeps kinds alone: no cell
     /// notes the placeable that wrote it.
-    pub fn stamp(&mut self, patch: &WalkPatch, at: Vec2, facing: Vec2) {
+    pub fn stamp(&mut self, patch: &WalkPatch, at: Vec2, facing: Vec3) {
         for (row, column, kind) in self.footprint(patch, at, facing) {
             if self.kind(row, column) < 8 {
                 self.set_kind(row, column, kind);
@@ -34,7 +34,7 @@ impl WalkGrid {
     /// A placeable's patch taken out as it leaves a state (`Pathfinding::World::StampPatch` 0x00A46CC0, mode 1): a
     /// level cell of kind 8 (0x00A46DE8) or 7 (0x00A46DF5) under any of its cells is made 1 (`PUSH 0x1` at 0x00A46DF9),
     /// whatever the patch holds there.
-    pub fn unstamp(&mut self, patch: &WalkPatch, at: Vec2, facing: Vec2) {
+    pub fn unstamp(&mut self, patch: &WalkPatch, at: Vec2, facing: Vec3) {
         for (row, column, _) in self.footprint(patch, at, facing) {
             if matches!(self.kind(row, column), 7 | 8) {
                 self.set_kind(row, column, 1);
@@ -53,8 +53,11 @@ impl WalkGrid {
     /// of no length is turned as +x is (`FromTo` makes it unit by [`Vec3::normalized_or_x_axis`]), one opposite +y a
     /// half turn about +z. The patch cell's kind is its `CellKind` (0x00A49070 at 0x00A46E18): 9 where the patch holds
     /// no byte for it.
-    pub fn footprint(&self, patch: &WalkPatch, at: Vec2, facing: Vec2) -> Vec<(i32, i32, u8)> {
-        let turn = Quat::from_to(Vec3::Y, facing.extend(0.0));
+    pub fn footprint(&self, patch: &WalkPatch, at: Vec2, facing: Vec3) -> Vec<(i32, i32, u8)> {
+        // Rotate in 3D before projecting onto the grid. For an upright tree the
+        // model's long local Y axis points almost straight up. Taking its yaw
+        // first would lay the entire trunk across the path.
+        let turn = Quat::from_to(Vec3::Y, facing);
         // `CellPosition` (0x00A49BA9-0x00A49BC2): on the x87 stack, one rounding to a float.
         let cell_point = |i: i32, base: f32| {
             (f64::from(i) * f64::from(patch.cell) + f64::from(patch.padding) + f64::from(base)) as f32
@@ -82,7 +85,7 @@ impl WalkGrid {
     /// 0x0074E5E0 calls it): one added to the placeable counter of the grid cell under every cell of the patch's
     /// rectangle, whatever the patch holds there and whatever kind the level's cell is, the patch turned to the facing;
     /// patch cells falling into one grid cell count each (to 3). The kind is not touched.
-    pub fn count_patch(&mut self, patch: &WalkPatch, at: Vec2, facing: Vec2) {
+    pub fn count_patch(&mut self, patch: &WalkPatch, at: Vec2, facing: Vec3) {
         for (row, column, _) in self.footprint(patch, at, facing) {
             self.add_counter(row, column);
         }
@@ -91,7 +94,7 @@ impl WalkGrid {
     /// A patch's count taken off (`StampPlaceablePatch` 0x00A46E60, mode 1, as `UnstampTrapPatch` 0x0074E640 calls it,
     /// the PUSH 1 at 0x0074E664): one off the counter under every cell of the patch, to the floor of 0. No record says
     /// whether the count is on: a trap that sprang and is then undetected takes it off a second time.
-    pub fn uncount_patch(&mut self, patch: &WalkPatch, at: Vec2, facing: Vec2) {
+    pub fn uncount_patch(&mut self, patch: &WalkPatch, at: Vec2, facing: Vec3) {
         for (row, column, _) in self.footprint(patch, at, facing) {
             self.remove_counter(row, column);
         }

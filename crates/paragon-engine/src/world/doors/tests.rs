@@ -37,12 +37,6 @@ fn bare_grid(install: &paragon_assets::Index, layout: &str) -> WalkGrid {
     crate::movement::walkgrid::read(&install.read(&format!("{layout}.arl")).expect("arl")).expect("grid")
 }
 
-/// The turn about z the area gives a placeable, and the facing it makes on the grid.
-fn turn_of(p: &Placed) -> (f32, Vec2) {
-    let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
-    (z, Vec2::new(-z.sin(), z.cos()))
-}
-
 /// The area's placeable `p`'s patch in `state` stamped on `grid` where the area places it; false where its
 /// appearance is never put on the grid or has no patch for the state.
 fn stamp_placed(install: &paragon_assets::Index, grid: &mut WalkGrid, p: &Placed, state: i32) -> bool {
@@ -52,7 +46,7 @@ fn stamp_placed(install: &paragon_assets::Index, grid: &mut WalkGrid, p: &Placed
     else {
         return false;
     };
-    grid.stamp(&patch, p.at.truncate().core(), turn_of(p).1.core());
+    grid.stamp(&patch, p.at.truncate().core(), p.turn.core().y_axis());
     true
 }
 
@@ -60,10 +54,7 @@ fn stamp_placed(install: &paragon_assets::Index, grid: &mut WalkGrid, p: &Placed
 fn add_placed(world: &mut paragon_core::world::World, p: &Placed, appearance: i32, area: u32) -> u32 {
     let id = world.add(ObjectType::Placeable, &p.tag, &p.template, area, p.at.core());
     world.model_state_mut(id).expect("object").appearance = appearance;
-    world
-        .place_mut(id)
-        .expect("object")
-        .set_facing(turn_of(p).0.to_degrees());
+    world.place_mut(id).expect("object").load_rotation(p.turn.core());
     id
 }
 
@@ -582,6 +573,22 @@ fn area_on_grid(name: &str) -> Option<(App, WalkGrid, Area, HashMap<String, u32>
 /// The world's walk grid of the area shown.
 fn grid(app: &App) -> &WalkGrid {
     crate::movement::walk::shown_grid_in(app.world()).expect("the area's grid")
+}
+
+#[test]
+fn spider_forest_tree_leaves_the_southern_passage_open() {
+    let Some((mut app, bare, _, _)) = area_on_grid("ran210ar_forest_spiders") else {
+        return;
+    };
+    let check = |g: &WalkGrid| {
+        let (row, col) = g.cell_of(Vec2::new(131.0, 121.0).core());
+        assert!(g.walkable(row, col));
+        assert!(route(g, Vec2::new(131.0, 123.5), Vec2::new(133.0, 112.0)).is_some());
+    };
+    check(&bare);
+    check(grid(&app));
+    read_again(&mut app, &bare);
+    check(grid(&app));
 }
 
 /// Whether a placeable's patch has changed a cell's kind within 2 m of it, against the bare grid.

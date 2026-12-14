@@ -34,6 +34,25 @@ fn level(row_four: &[u8]) -> WalkGrid {
     g
 }
 
+#[test]
+fn a_nearly_vertical_patch_does_not_wall_off_the_ground_beside_it() {
+    let mut g = level(&[]);
+    let trunk = patch_of(1, 4, vec![WALL; 4]);
+    let at = Vec2::new(2.0, 2.25);
+    let up = Vec3::new(0.0, 0.01, 1.0);
+    g.stamp(&trunk, at, up);
+    assert_eq!(g.kind(4, 4), WALL);
+    assert!(g.walkable(5, 4));
+    assert!(g.walkable(7, 4));
+    g.unstamp(&trunk, at, up);
+    assert!(g.walkable(4, 4));
+    g.count_patch(&trunk, at, up);
+    assert_eq!(g.placeable_count(4, 4), 3);
+    assert_eq!(g.placeable_count(5, 4), 0);
+    g.uncount_patch(&trunk, at, up);
+    assert_eq!(g.placeable_count(4, 4), 0);
+}
+
 /// When a placeable's patch is stamped, the walk grid shall immediately write each patch cell's kind on the cell under
 /// it whose kind is below 8, the counters kept, column by column, row by row within. [StampPatch 0x00A46CC0 mode 0:
 /// 0x00A46DFD-0x00A46E22; SetCellKind 0x00A49550; CellKind 0x00A49070]
@@ -69,7 +88,7 @@ fn a_stamped_patch_writes_its_kinds_on_the_cells_under_it_below_kind_8() {
     for row in rows {
         let mut g = level(row.before);
         let (columns, rows, cells) = row.patch;
-        g.stamp(&patch_of(columns, rows, cells.to_vec()), row.at, Vec2::Y);
+        g.stamp(&patch_of(columns, rows, cells.to_vec()), row.at, Vec3::Y);
         assert_eq!(
             g.bytes[(row.cell.0 * PATCH_SIDE + row.cell.1) as usize],
             row.byte,
@@ -86,18 +105,18 @@ fn a_stamped_patch_writes_its_kinds_on_the_cells_under_it_below_kind_8() {
 fn a_stamped_patch_is_turned_from_plus_y_to_the_facing() {
     struct Turn {
         name: &'static str,
-        facing: Vec2,
+        facing: Vec3,
         first: (i32, i32),
         second: (i32, i32),
     }
     // Patch cells (0.25, 0.25) and (0.75, 0.25), kinds 2 and 3, from (2, 2).
     #[rustfmt::skip]
     let rows = [
-        Turn { name: "unturned, +y", facing: Vec2::Y, first: (4, 4), second: (4, 5) },
-        Turn { name: "+x: (x, y) to (y, -x)", facing: Vec2::X, first: (3, 4), second: (2, 4) },
-        Turn { name: "-y: the half turn", facing: -Vec2::Y, first: (3, 3), second: (3, 2) },
-        Turn { name: "3 x: the length not counted", facing: Vec2::X * 3.0, first: (3, 4), second: (2, 4) },
-        Turn { name: "no length: as +x", facing: Vec2::ZERO, first: (3, 4), second: (2, 4) },
+        Turn { name: "unturned, +y", facing: Vec3::Y, first: (4, 4), second: (4, 5) },
+        Turn { name: "+x: (x, y) to (y, -x)", facing: Vec3::X, first: (3, 4), second: (2, 4) },
+        Turn { name: "-y: the half turn", facing: -Vec3::Y, first: (3, 3), second: (3, 2) },
+        Turn { name: "3 x: the length not counted", facing: Vec3::X * 3.0, first: (3, 4), second: (2, 4) },
+        Turn { name: "no length: as +x", facing: Vec3::ZERO, first: (3, 4), second: (2, 4) },
     ];
     for row in rows {
         let mut g = level(&[]);
@@ -119,7 +138,7 @@ fn a_stamped_patch_is_turned_from_plus_y_to_the_facing() {
 #[test]
 fn a_lifted_patch_opens_its_doors_and_walls_to_kind_1() {
     let mut g = level(&[HIGH | DOOR, HIGH | WALL, HIGH | STANDING, OUTSIDE, HIGH | 15]);
-    g.unstamp(&patch_of(5, 1, vec![WALL; 5]), PATCH_AT, Vec2::Y);
+    g.unstamp(&patch_of(5, 1, vec![WALL; 5]), PATCH_AT, Vec3::Y);
     assert!(g.same_bytes(&level(&[
         HIGH | OPENED,
         HIGH | OPENED,
@@ -135,8 +154,8 @@ fn a_lifted_patch_opens_its_doors_and_walls_to_kind_1() {
 fn a_grid_of_no_cells_takes_no_patch() {
     let patch = patch_of(1, 1, vec![WALL]);
     let mut g = make(Vec::new(), 0);
-    g.stamp(&patch, Vec2::ZERO, Vec2::Y);
-    g.unstamp(&patch, Vec2::ZERO, Vec2::Y);
+    g.stamp(&patch, Vec2::ZERO, Vec3::Y);
+    g.unstamp(&patch, Vec2::ZERO, Vec3::Y);
     assert!(g.same_bytes(&make(Vec::new(), 0)));
 }
 
@@ -152,7 +171,7 @@ fn a_patch_changes_what_every_question_answers_at_once() {
     };
     let at = centre(&g, 5, 4) - Vec2::new(0.25, 0.25);
     let (a, b) = (centre(&g, 5, 1), centre(&g, 5, 8));
-    g.stamp(&door, at, Vec2::Y);
+    g.stamp(&door, at, Vec3::Y);
     let (r, c) = g.point_cell(at + Vec2::new(0.25, 0.25));
     assert_eq!(g.kind(r, c), DOOR, "the patch's kind on the cell");
     assert!(!g.is_free(centre(&g, r, c), 0.5), "the end test sees it");
@@ -162,12 +181,12 @@ fn a_patch_changes_what_every_question_answers_at_once() {
         9.0,
         "the cell search pays for it"
     );
-    g.unstamp(&door, at, Vec2::Y);
+    g.unstamp(&door, at, Vec3::Y);
     assert_eq!(g.kind(r, c), OPENED, "lifted: kind 1");
     assert!(g.direct(a, b, Mover::default()), "and walked straight");
     let mut walled = open();
     walled.set_kind(r, c, OUTSIDE);
-    walled.stamp(&door, at, Vec2::Y);
+    walled.stamp(&door, at, Vec3::Y);
     assert_eq!(walled.kind(r, c), OUTSIDE, "no patch kind on the outside");
 }
 
@@ -181,7 +200,7 @@ fn a_detected_trap_or_an_area_effect_counts_its_cells_against_straight_walks() {
     let (a, b) = (centre(&g, 5, 1), centre(&g, 5, 8));
     let (r, c) = g.point_cell(at + Vec2::new(0.25, 0.25));
     let mut trap = open();
-    trap.count_patch(&one_cell_patch(), at, Vec2::Y);
+    trap.count_patch(&one_cell_patch(), at, Vec3::Y);
     assert_eq!(trap.placeable_count(r, c), 1, "the trap's cell counted");
     assert!(
         !trap.direct(a, b, Mover::default()),
