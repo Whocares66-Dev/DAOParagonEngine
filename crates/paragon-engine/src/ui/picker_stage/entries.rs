@@ -1,67 +1,89 @@
 //! The module's party picker table and entry rows.
 
-use paragon_data::tables::Tables;
+use paragon_data::tables::{Row, Tables};
 
-/// The module's picker table found by its name (`name`, none where there is no such table): its worksheet, its rows'
-/// ids by index and each row's Tag, as `ReadEntryRows` and `BuildEntries` both read it.
-fn picker_table(install: &paragon_assets::Index, name: &str) -> Option<(i32, Vec<i32>, Vec<Option<String>>)> {
-    let worksheet = paragon_data::install_data::worksheet_named(install, name)?;
-    let ids = install.worksheet_rows(worksheet).unwrap_or_default();
-    let tags = ids
-        .iter()
-        .map(|&id| {
-            install
-                .worksheet_cell_hashed(worksheet, id, paragon_core::gui::panels::party::ENTRY_TAG_COLUMN)
-                .ok()
-                .and_then(|c| c.text().map(str::to_owned))
-        })
-        .collect();
-    Some((worksheet, ids, tags))
+struct PickerTable {
+    rows: Vec<Row>,
+    order_column: Option<u32>,
 }
 
-/// The cell of the picker table's row at `index` as the int the table's getter (slot +0x48) writes: none for a cell
-/// that is no number, a read that writes nothing.
-fn int_cell(install: &paragon_assets::Index, worksheet: i32, ids: &[i32], index: usize, column: u32) -> Option<i32> {
-    let cell = install
-        .worksheet_cell_hashed(worksheet, *ids.get(index)?, column)
-        .ok()?;
-    cell.number().map(|n| n as i32)
+impl PickerTable {
+    /// SetPartyPickerStage can name a merged worksheet (Origins) or a standalone GDA
+    /// (Awakening's gxapartypicker). Preserve worksheet precedence and file row order.
+    fn read(install: &paragon_assets::Index, name: &str) -> Option<Self> {
+        let (rows, order_column) = if let Some(sheet) = paragon_data::install_data::worksheet_named(install, name) {
+            let rows = install
+                .worksheet_rows(sheet)
+                .ok()?
+                .into_iter()
+                .map(|id| install.worksheet_row(sheet, id))
+                .collect::<Result<_, _>>()
+                .ok()?;
+            (rows, install.worksheet_columns(sheet).ok()?.get(2).copied())
+        } else {
+            let file = format!("{}.gda", name.trim());
+            let rows = install
+                .table_rows(&file)
+                .ok()?
+                .into_iter()
+                .map(|id| install.table_row(&file, id))
+                .collect::<Result<_, _>>()
+                .ok()?;
+            (rows, install.worksheet_column_types(&file).ok()?.get(2).map(|c| c.0))
+        };
+        Some(Self { rows, order_column })
+    }
+
+    fn tags(&self) -> Vec<Option<String>> {
+        (0..self.rows.len())
+            .map(|i| self.text(i, paragon_core::gui::panels::party::ENTRY_TAG_COLUMN))
+            .collect()
+    }
+
+    fn text(&self, index: usize, column: u32) -> Option<String> {
+        Some(self.rows.get(index)?.hashed(column)?.text()?.to_owned())
+    }
+
+    fn int(&self, index: usize, column: u32) -> Option<i32> {
+        Some(self.rows.get(index)?.hashed(column)?.number()? as i32)
+    }
 }
 
-/// An entry's AddAnimation, RemoveAnimation, AddSound and RemoveSound as `ReadEntryRows` (0x00767830, core's
-/// `read_entry_rows`) reads them: from the module's picker table ([`picker_table`]); none where there is no such table
-/// (0x007678DE: the entry is left as it is).
+/// CCParty::BuildPartyPickerList (0x00638580) reads the third column by index,
+/// unlike the stage which looks up Tag by hash.
+pub(crate) fn picker_order(install: &paragon_assets::Index, table: &str) -> Vec<String> {
+    let Some(data) = PickerTable::read(install, table) else {
+        return Vec::new();
+    };
+    (0..data.rows.len())
+        .filter_map(|i| data.text(i, data.order_column?))
+        .collect()
+}
+
+/// ReadEntryRows (0x00767830) supplies the add/remove animations and sounds.
 pub(super) fn entry_row(
     install: &paragon_assets::Index,
     table: &str,
     tag: Option<&str>,
 ) -> Option<paragon_core::gui::panels::party::EntryRow> {
-    paragon_core::gui::panels::party::read_entry_rows(table, tag, |name| {
-        let (worksheet, ids, tags) = picker_table(install, name)?;
-        Some((tags, move |index: usize, column: u32| {
-            int_cell(install, worksheet, &ids, index, column)
-        }))
+    let data = PickerTable::read(install, table)?;
+    paragon_core::gui::panels::party::read_entry_rows(table, tag, |_| {
+        Some((data.tags(), |index, column| data.int(index, column)))
     })
 }
 
-/// The stage's entries as `BuildEntries` (0x0076C170, core's `build_entries`) makes them, from the module's picker
-/// table ([`picker_table`]; none where there is no such table): a cell's int ([`int_cell`]) or string (slot +0x40), a
-/// cell of neither kind a read that writes nothing.
+/// BuildEntries (0x0076C170) matches each party member to its stage row.
 pub(crate) fn build_entries(
     install: &paragon_assets::Index,
     world: &paragon_core::world::World,
     table: &str,
 ) -> Option<paragon_core::gui::panels::party::BuiltEntries> {
-    paragon_core::gui::panels::party::build_entries(world, table, |name| {
-        let (worksheet, ids, tags) = picker_table(install, name)?;
-        let int_ids = ids.clone();
-        let int = move |index: usize, column: u32| int_cell(install, worksheet, &int_ids, index, column);
-        let text = move |index: usize, column: u32| {
-            let cell = install
-                .worksheet_cell_hashed(worksheet, *ids.get(index)?, column)
-                .ok()?;
-            cell.text().map(str::to_owned)
-        };
-        Some((tags, int, text))
+    let data = PickerTable::read(install, table)?;
+    paragon_core::gui::panels::party::build_entries(world, table, |_| {
+        Some((
+            data.tags(),
+            |index, column| data.int(index, column),
+            |index, column| data.text(index, column),
+        ))
     })
 }

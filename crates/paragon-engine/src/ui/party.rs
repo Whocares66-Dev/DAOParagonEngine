@@ -41,7 +41,6 @@ use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::{object::place::Place, script_variables::ScriptState};
-use paragon_data::tables::Tables;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
@@ -121,7 +120,7 @@ fn finish_opening(world: &mut World, tree: &SharedTree, install: &paragon_assets
     // entries, the slots and the locks; none where the module's picker table is missing.
     let built =
         crate::ui::picker_stage::build_entries(install, w, &w.interface().party_picker_table).unwrap_or_default();
-    let order = picker_order(install, &w.interface().party_picker_table);
+    let order = crate::ui::picker_stage::picker_order(install, &w.interface().party_picker_table);
     info!(
         "party picker: open (status {}), chosen {:?}, locked {:?}, entries {:?}, offered {:?}",
         w.interface().party_picker,
@@ -140,48 +139,6 @@ fn finish_opening(world: &mut World, tree: &SharedTree, install: &paragon_assets
         ..PickerView::default()
     });
 }
-
-/// The picker table's tags as `CCParty::BuildPartyPickerList` (0x00638580) reads them for paragon-core's
-/// `party_picker_entries`: the table the module names (`CCModule::GetPartyPicker` 0x0062EE20, `table`, "partypicker"
-/// unless a script's `SetPartyPickerStage` changed it) found by name (`GdaStore::FindTableByName` 0x004E0590, none and
-/// so no tags where there is no such table, 0x00638705), every row by index (its row count, slot +0x14, 0x00638712; the
-/// merged rows are by ID) and of each the string of column [`PICKER_TAG_COLUMN`] (slot +0x30,
-/// `M2DA::GetStringByIndices` 0x004EC250, at 0x00638746). That getter refuses only a column past the row's fields
-/// (0x004EC2E2), the row then skipped (0x0063874A) and the rows after it still read: a table without the column gives
-/// no tags here.
-///
-/// Left: a cell of the column that is no string. The exe reads it as whatever `ReadWStringById` (0x004EC010) answers
-/// and seats it; here the row is skipped. partypicker.gda's third column is its Tag, a string in every row, and no
-/// shipped module names another table (dev/ledger_notes.csv, 0x00767830).
-fn picker_order(install: &paragon_assets::Index, table: &str) -> Vec<String> {
-    let Some(worksheet) = paragon_data::install_data::worksheet_named(install, table) else {
-        return Vec::new();
-    };
-    let Some(column) = install
-        .worksheet_columns(worksheet)
-        .ok()
-        .and_then(|columns| columns.get(PICKER_TAG_COLUMN).copied())
-    else {
-        return Vec::new();
-    };
-    install
-        .worksheet_rows(worksheet)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|row| {
-            install
-                .worksheet_cell_hashed(worksheet, row, column)
-                .ok()?
-                .text()
-                .map(str::to_owned)
-        })
-        .collect()
-}
-
-/// The picker table's column of tags, by index (`PUSH 0x2` at 0x00638739, the string getter's column): the row's third
-/// field (the getter reads field 0x2715 + the index, 0x004EC2EE), the ID column counted (`Index::worksheet_columns`
-/// lists it first).
-const PICKER_TAG_COLUMN: usize = 2;
 
 /// Refreshes the picker and tests its stage ray. Only a click needs to apply core's picker transition.
 pub(crate) fn pointer(

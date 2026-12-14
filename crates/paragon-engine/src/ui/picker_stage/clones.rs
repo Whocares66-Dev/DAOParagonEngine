@@ -79,7 +79,7 @@ pub(super) fn clone_looks(
         })
         .collect();
     drop(tree);
-    let area = crate::world::area::Area::read(&install.0, "char_stage").ok();
+    let area = crate::world::area::Area::read(&install.0, &world.interface().party_picker_area).ok();
     let marks = StageMarks::gather(area.iter().flat_map(|a| a.waypoints.iter()).map(|m| StageMark {
         tag: m.tag.clone(),
         place: m.at.core(),
@@ -146,6 +146,7 @@ pub(super) fn clone_looks(
 /// rules).
 pub(super) fn clones(
     In(frame): In<CloneFrame>,
+    interface: Res<paragon_core::gui::Interface>,
     install: Res<Install>,
     mut stage: ResMut<PickerStage>,
     root: Query<Entity, With<LevelRoot>>,
@@ -173,7 +174,7 @@ pub(super) fn clones(
     // under the root and kept (the engine never unloads the stage).
     if stage.set_for != Some(root) {
         stage.set_for = Some(root);
-        let area = crate::world::area::Area::read(&install.0, "char_stage").ok();
+        let area = crate::world::area::Area::read(&install.0, &interface.party_picker_area).ok();
         // The stage area's own grade, as an area's load finds it (transition.rs): its AREA_ID's row of areadata.
         stage.grade = area
             .as_ref()

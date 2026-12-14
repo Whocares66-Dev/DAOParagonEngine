@@ -40,7 +40,7 @@ mod pose;
 mod tests;
 mod view;
 
-pub(crate) use entries::build_entries;
+pub(crate) use entries::{build_entries, picker_order};
 
 use clones::{clone_looks, clones, reveal};
 use lighting::lighting;
@@ -79,15 +79,13 @@ impl PickerStage {
     }
 }
 
-/// The name the stage's frame effects are kept under: the module's stage area's.
-const STAGE_AREA: &str = paragon_core::world::area::DEFAULT_CHAR_STAGE_NAME;
-
 /// The frame's effects while the picker is up: the stage's list made once and made current, the area played's made
 /// current again at the close (`CCArea::ActivateSavingPrevious` 0x00707040: `SetSceneActive(true)` 0x0067C3B0 then
 /// `SetFocusObject` 0x0067F5C0 on the stage, which finds its list current and eases nothing; `RestorePreviousActive`
 /// 0x00707020: `SetSceneActive(true)` on the area kept). Neither list is made again, so what a script set on the area
 /// played is there at the close.
 fn activate(
+    interface: Res<paragon_core::gui::Interface>,
     tree: Res<SharedTree>,
     sets: Query<&crate::world::level::stage_set::StageSet>,
     install: Res<Install>,
@@ -102,10 +100,16 @@ fn activate(
     if up {
         // The set is made a frame after the opening asks for it: the stage is made current once it is there.
         let Ok(set) = sets.single() else { return };
-        crate::render::frame::load_area(effects, STAGE_AREA, &set.effects, stage.grade.as_ref(), &install.0);
+        crate::render::frame::load_area(
+            effects,
+            &interface.party_picker_area,
+            &set.effects,
+            stage.grade.as_ref(),
+            &install.0,
+        );
         stage.previous = Some(effects.current_area().map(str::to_owned));
-        effects.set_scene_active(STAGE_AREA);
-        effects.select_for_focus(STAGE_AREA);
+        effects.set_scene_active(&interface.party_picker_area);
+        effects.select_for_focus(&interface.party_picker_area);
     } else if let Some(Some(played)) = stage.previous.take() {
         effects.set_scene_active(&played);
     }

@@ -60,3 +60,28 @@ fn a_figures_look_draws_in_the_modes_update_before_the_interfaces() {
     assert!(!in_interface.contains(&look_key), "not in the interface's update");
     world.insert_resource(schedules);
 }
+
+#[test]
+fn awakening_picker_reads_standalone_table_and_companion_marks() {
+    let Some(game) = crate::test_support::game() else {
+        return;
+    };
+    if !game.join("packages/core_ep1/data/2da.erf").exists() {
+        return;
+    }
+    let install = paragon_assets::Index::build_for_campaign(&game, None, None, "dao_prc_ep_1").unwrap();
+    let table = "gxapartypicker";
+    let order = picker_order(&install, table);
+    let area = crate::world::area::Area::read(&install, "gxa_char_stage").unwrap();
+    for tag in ["player", "gxa000fl_anders", "gxa000fl_oghren", "gxa000fl_nathaniel"] {
+        assert!(order.iter().any(|t| t == tag), "{tag} missing from {order:?}");
+        assert!(entries::entry_row(&install, table, Some(tag)).is_some());
+        assert!(
+            area.waypoints
+                .iter()
+                .any(|m| m.tag.eq_ignore_ascii_case(&format!("char_{tag}"))),
+            "{tag} missing from stage"
+        );
+    }
+    assert!(picker_order(&install, "absent_picker").is_empty());
+}
