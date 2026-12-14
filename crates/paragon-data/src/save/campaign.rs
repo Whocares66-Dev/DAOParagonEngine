@@ -151,7 +151,11 @@ pub fn world_of_module(
             // u"single player", 0x0051B97D). That the request carries LoadModule's argument unchanged is inferred [I]:
             // character creation's backgrounds box, which vanilla shows, needs this name with its case (CharGen.as: `==
             // "single player"`). The list scripts' runner compares it without case (0x006FBC58 → 0x004C0350).
-            world.module_lists_mut().module_name = module_name.into();
+            let lists_mut = world.module_lists_mut();
+            lists_mut.module_name = module_name.into();
+            lists_mut.entry_area = campaign.entry_area.clone();
+            lists_mut.entry_position = campaign.entry_position;
+            lists_mut.entry_orientation = campaign.entry_orientation;
             let module = world.module();
             if let Some(m) = world.script_state_mut(module) {
                 m.script = campaign.script.clone();

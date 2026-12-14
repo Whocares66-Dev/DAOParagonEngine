@@ -41,6 +41,8 @@ const VARIABLE_NAME: u32 = 17001;
 const VARIABLE_KIND: u32 = 17002;
 const VARIABLE_VALUE: u32 = 17003;
 const ENTRY_AREA: u32 = 17101;
+const ENTRY_POSITION: u32 = 17102;
+const ENTRY_ORIENTATION: u32 = 17103;
 const SCRIPT: u32 = 17104;
 const PACKAGES: u32 = 17124;
 
@@ -69,6 +71,10 @@ pub struct Campaign {
     pub script: String,
     /// The area a new game starts in (17101); empty for an add-in that extends another campaign.
     pub entry_area: String,
+    /// The starting position in `entry_area` (17102, Vector3); none where absent.
+    pub entry_position: Option<[f32; 3]>,
+    /// The starting facing vector in `entry_area` (17103, Vector3); none where absent.
+    pub entry_orientation: Option<[f32; 3]>,
     /// The module's script variables (17000), in the file's order.
     pub variables: Vec<(String, Variable)>,
     /// Every area of the tree, in the order of a walk of it (a node, then its children in order).
@@ -128,6 +134,8 @@ impl Campaign {
         Ok(Self {
             script: text(&root, SCRIPT),
             entry_area: text(&root, ENTRY_AREA),
+            entry_position: root.vector3(ENTRY_POSITION),
+            entry_orientation: root.vector3(ENTRY_ORIENTATION),
             variables: variables(&file, &root),
             areas,
             packages: root.strings(PACKAGES),

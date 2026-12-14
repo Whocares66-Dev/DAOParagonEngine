@@ -853,15 +853,34 @@ fn arrival_spot(
     }
 }
 
+/// For a campaign that starts directly in its `.cif` entry area without a waypoint tag (e.g. `dao_prc_lel`,
+/// `dao_prc_drk`), resolve the arrival point and facing from the `.cif`'s entry position/orientation.
+fn campaign_entry_start(rules: &paragon_core::world::World, tag: &str, waypoint: &str) -> Option<(Vec3, Quat)> {
+    if !waypoint.is_empty() {
+        return None;
+    }
+    let lists = rules.module_lists();
+    if lists.entry_area.is_empty() || !lists.entry_area.eq_ignore_ascii_case(tag) {
+        return None;
+    }
+    let pos = lists.entry_position?;
+    let turn = lists
+        .entry_orientation
+        .filter(|o| o[0] * o[0] + o[1] * o[1] > 1e-6)
+        .map_or(Quat::IDENTITY, |o| Quat::from_rotation_z((-o[0]).atan2(o[1])));
+    Some((Vec3::from_array(pos), turn))
+}
+
 /// Locate the waypoint, spawn the hero and place the party before any arrival callback.
 fn area_spawn_hero_and_finish(world: &mut World, tag: &str, waypoint: &str, same_list: bool, started: Instant) {
     // The arrival waypoint, found by its tag in the module's tag index now that the area's objects are in it
-    // (`GetWaypointIdByTag` 0x005FF890). An empty tag, or one no waypoint has: the point is the origin, facing +y
-    // (0x006C7080, 0x006C7288 .. 0x006C7320: the request's tag empty or GetWayPointById null; DAOLib
-    // dev/LOAD_EVENTS.md, "An arrival at an empty or unknown waypoint"; #72). The party is then placed about it as
-    // about a waypoint (0x006C73C0).
+    // (`GetWaypointIdByTag` 0x005FF890). An empty tag, or one no waypoint has: use the campaign's `.cif` entry
+    // position when arriving at its `entry_area`, else the origin facing +y (0x006C7080, 0x006C7288 .. 0x006C7320:
+    // the request's tag empty or GetWayPointById null; DAOLib dev/LOAD_EVENTS.md, "An arrival at an empty or unknown
+    // waypoint"; #72). The party is then placed about it as about a waypoint (0x006C73C0).
     let found = paragon_core::world::transition::find_waypoint(rules::rules(world), waypoint)
-        .map(|(at, turn)| (at.glam(), turn.glam()));
+        .map(|(at, turn)| (at.glam(), turn.glam()))
+        .or_else(|| campaign_entry_start(rules::rules(world), tag, waypoint));
     if found.is_none() {
         warn!("area transition to {tag}: no waypoint {waypoint:?}; arriving at the origin, as the engine does");
     }
@@ -1035,5 +1054,31 @@ fn show_arrival(
             state.yaw = yaw;
             state.pitch = pitch;
         }
+    }
+}
+
+#[cfg(test)]
+mod entry_start_tests {
+    use super::*;
+
+    #[test]
+    fn campaign_entry_start_resolves_entry_area_pose_only_without_waypoint() {
+        let mut w = paragon_core::world::World::default();
+        {
+            let lists = w.module_lists_mut();
+            lists.entry_area = "drk100ar_gates".into();
+            lists.entry_position = Some([177.8, 710.8, 1.85]);
+            lists.entry_orientation = Some([-1.0, 0.0, 0.0]);
+        }
+        let (pos, turn) = campaign_entry_start(&w, "DRK100AR_GATES", "").expect("entry pose");
+        assert_eq!(pos, Vec3::new(177.8, 710.8, 1.85));
+        let forward = turn * Vec3::Y;
+        assert!(
+            (forward - Vec3::NEG_X).length() < 1e-4,
+            "expected -X facing, got {forward:?}"
+        );
+
+        assert!(campaign_entry_start(&w, "drk100ar_gates", "some_wp").is_none());
+        assert!(campaign_entry_start(&w, "other_area", "").is_none());
     }
 }

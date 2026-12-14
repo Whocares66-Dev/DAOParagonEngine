@@ -7,10 +7,12 @@ use crate::ui::gui::chargen_messages::CharGenState;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::game::party::selection;
-use paragon_core::game_modes::game_mode_loading::LoadingRequest;
+use paragon_core::game_modes::game_mode_loading::{ArrivalPoint, LoadingRequest};
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::views::CHARGEN_MOVIE;
 use paragon_core::gui::{GameMode, Interface, ModeData};
+use paragon_core::scripting::event_types::module_load;
+use paragon_core::world::area::DEFAULT_CHAR_STAGE_NAME;
 
 /// The front end's steps the engine takes outside the movies: the module's load New Game asked for (MODULE_LOAD and
 /// MODULE_START sent to the module, whose start plays the intro), creation opened when a script starts it
@@ -30,6 +32,7 @@ pub(in crate::ui::gui) fn front_end(
     };
     let FrontEndState {
         object_table,
+        objects,
         install,
         talks,
         mode,
@@ -37,13 +40,23 @@ pub(in crate::ui::gui) fn front_end(
         party,
         chargen,
         mut hero_morphs,
+        events,
+        lists,
+        shown_area,
+        active_module,
     } = p;
-    let (Some(_), Some(_), Some(_), Some(mut mode), Some(mut interface), Some(party), Some(mut chargen)) =
+    let (Some(object_table), Some(_), Some(_), Some(mut mode), Some(mut interface), Some(party), Some(mut chargen)) =
         (object_table, install, talks, mode, interface, party, chargen)
     else {
         return;
     };
     let request = interface.start_chargen.take();
+    let pending_module_events = events.as_ref().is_some_and(|queue| {
+        queue
+            .0
+            .iter()
+            .any(|(_, queued, _, _)| matches!(queued.event.kind, module_load::LOAD | module_load::START))
+    });
     let front = {
         let mut t = tree.lock();
         t.movie_playing = video.busy();
@@ -74,6 +87,45 @@ pub(in crate::ui::gui) fn front_end(
             }
             Some((creature, mode)) => debug!("front end: StartCharGen {creature} mode {mode} not answered"),
             None => {}
+        }
+        // Campaigns without character creation (e.g. `dao_prc_lel` Leliana's Song, `dao_prc_drk` Darkspawn
+        // Chronicles) finish `MODULE_LOAD`/`MODULE_START` directly in `GameMode::Explore` without calling
+        // `StartCharGen`, playing a movie, or requesting a cutscene/transition. Enter `IN_GAME` (`front_end = 2`)
+        // and transition from the held `char_stage` into the campaign `.cif`'s `entry_area`.
+        if t.front_end == 3
+            && module.sent
+            && !module.held
+            && mode.mode() == GameMode::Explore
+            && mode.requests().is_empty()
+            && !video.busy()
+            && !interface.movie.active
+            && !pending_module_events
+        {
+            t.front_end = 2;
+            let on_char_stage = shown_area
+                .as_ref()
+                .and_then(|s| s.0)
+                .and_then(|id| object_table.entity(id))
+                .and_then(|entity| objects.get(entity).ok())
+                .is_some_and(|area| area.tag.eq_ignore_ascii_case(DEFAULT_CHAR_STAGE_NAME));
+            if on_char_stage
+                && let Some(entry_area) = lists
+                    .as_ref()
+                    .map(|l| l.entry_area.as_str())
+                    .filter(|area| !area.is_empty() && !area.eq_ignore_ascii_case(DEFAULT_CHAR_STAGE_NAME))
+            {
+                let caller = active_module.as_ref().map_or(1, |m| m.0);
+                mode.set_game_mode(
+                    GameMode::Loading,
+                    true,
+                    Some(ModeData::Loading(LoadingRequest::AreaTransition(ArrivalPoint {
+                        area: entry_area.to_owned(),
+                        waypoint: String::new(),
+                        caller,
+                    }))),
+                );
+                info!(area = entry_area, "front end: entering campaign entry area directly");
+            }
         }
         t.front_end
     };
@@ -130,5 +182,100 @@ pub(in crate::ui::gui) fn chargen_left(tree: Res<SharedTree>) {
     let mut tree = tree.lock();
     if tree.close_creation() {
         tree.chargen_creature = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::gui::chargen_messages::CharGenState;
+    use crate::world::level::{Install, ShownArea, module_events::ModuleLoaded};
+    use paragon_core::scripting::events::{EventData, Queued};
+    use paragon_core::world::World as Rules;
+    use paragon_core::world::state::object::ObjectType;
+
+    fn front_end_test_app(entry_area: &str, queue_module_start: bool) -> (App, SharedTree) {
+        let mut rules = Rules::default();
+        let stage = rules.add(
+            ObjectType::Area,
+            DEFAULT_CHAR_STAGE_NAME,
+            DEFAULT_CHAR_STAGE_NAME,
+            rules.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        rules.module_lists_mut().entry_area = entry_area.to_owned();
+        if queue_module_start {
+            let module_id = rules.module();
+            rules
+                .ecs_mut()
+                .resource_mut::<paragon_core::world::resources::EventQueue>()
+                .0
+                .push_back((
+                    module_id,
+                    Queued {
+                        at: 0,
+                        event: EventData::new(module_load::START),
+                        script: None,
+                    },
+                    module_id,
+                    None,
+                ));
+        }
+
+        let tree = SharedTree::default();
+        tree.lock().front_end = 3;
+        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+        let install = paragon_assets::Index::build(&empty, None, None).unwrap();
+
+        let mut app = App::new();
+        rules.move_into(app.world_mut());
+        app.insert_resource(tree.clone())
+            .insert_resource(ModuleLoaded {
+                sent: true,
+                held: false,
+            })
+            .insert_resource(crate::ui::video::Movies::default())
+            .insert_resource(Install(std::sync::Arc::new(install)))
+            .init_resource::<Talks>()
+            .init_resource::<CharGenState>()
+            .insert_resource(ShownArea(Some(stage)))
+            .add_systems(Update, front_end);
+        (app, tree)
+    }
+
+    #[test]
+    fn direct_entry_campaign_enters_game_and_requests_entry_area_after_module_start() {
+        let (mut app, tree) = front_end_test_app("lel100ar_market", false);
+        app.update();
+
+        assert_eq!(tree.lock().front_end, 2);
+        let req = app
+            .world()
+            .resource::<paragon_core::game_modes::game_mode_controller::GameModeController>()
+            .requests()
+            .back()
+            .expect("area transition queued");
+        assert_eq!(req.mode, GameMode::Loading);
+        match &req.data {
+            Some(ModeData::Loading(LoadingRequest::AreaTransition(arrival))) => {
+                assert_eq!(arrival.area, "lel100ar_market");
+                assert!(arrival.waypoint.is_empty());
+            }
+            other => panic!("expected AreaTransition, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn direct_entry_waits_for_pending_module_start_event() {
+        let (mut app, tree) = front_end_test_app("lel100ar_market", true);
+        app.update();
+
+        assert_eq!(tree.lock().front_end, 3);
+        assert!(
+            app.world()
+                .resource::<paragon_core::game_modes::game_mode_controller::GameModeController>()
+                .requests()
+                .is_empty()
+        );
     }
 }

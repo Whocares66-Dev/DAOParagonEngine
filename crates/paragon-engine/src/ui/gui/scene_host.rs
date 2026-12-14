@@ -27,8 +27,9 @@ pub(super) use scenes::{book_blur, book_message, book_scene, quit_asked, saving_
 pub struct QuickSaveKey(pub(super) bool);
 
 #[derive(bevy::ecs::system::SystemParam)]
-pub(super) struct FrontEndState<'w> {
+pub(super) struct FrontEndState<'w, 's> {
     object_table: Option<Res<'w, Objects>>,
+    objects: Query<'w, 's, &'static paragon_core::world::state::object::Object>,
     install: Option<Res<'w, Install>>,
     talks: Option<Res<'w, Talks>>,
     mode: Option<ResMut<'w, GameModeController>>,
@@ -36,6 +37,10 @@ pub(super) struct FrontEndState<'w> {
     party: Option<Res<'w, PartyData>>,
     chargen: Option<ResMut<'w, CharGenState>>,
     hero_morphs: Option<ResMut<'w, crate::creature::character::HeroMorphs>>,
+    events: Option<Res<'w, paragon_core::world::resources::EventQueue>>,
+    lists: Option<Res<'w, paragon_core::world::area_list::ModuleLists>>,
+    shown_area: Option<Res<'w, crate::world::level::ShownArea>>,
+    active_module: Option<Res<'w, paragon_core::world::ActiveModule>>,
 }
 
 /// What the screens asked of the GUI mode, and whether that mode has entered since the request.

@@ -44,6 +44,11 @@ pub struct ModuleLists {
     /// argument, "single player", which the host gives. The list scripts' runner tests it without case (0x006FBC3C,
     /// 0x004C0350).
     pub module_name: String,
+    /// The campaign `.cif`'s entry area (label 17101), starting position (17102), and facing vector (17103) for
+    /// campaigns that enter gameplay directly without character creation (e.g. `dao_prc_lel`, `dao_prc_drk`).
+    pub entry_area: String,
+    pub entry_position: Option<[f32; 3]>,
+    pub entry_orientation: Option<[f32; 3]>,
     /// Scripts from enabled campaign extensions, in add-in order (CCModule +0x26C).
     pub add_in_scripts: Vec<String>,
     /// The module's shared character stage while it is switched to (`CCModule` +0x388 non-null and its byte +0x45C set,
