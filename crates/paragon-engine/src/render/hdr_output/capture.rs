@@ -20,8 +20,13 @@ struct Completed(Arc<Mutex<Vec<ScreenshotCaptured>>>);
 pub(super) fn register(app: &mut App) {
     let completed = Completed::default();
     app.insert_resource(completed.clone())
-        .add_systems(Last, intercept)
+        .add_systems(Last, intercept.after(crate::frame::LastPhase::Screenshot))
         .add_systems(Update, deliver);
+    #[cfg(feature = "remote")]
+    app.add_systems(
+        bevy::remote::RemoteLast,
+        intercept.after(bevy::remote::RemoteSystems::ProcessRequests),
+    );
     app.sub_app_mut(RenderApp)
         .insert_resource(completed)
         .init_resource::<Pending>()
@@ -133,4 +138,72 @@ fn capture(
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spawn_primary_shot(mut commands: Commands) {
+        commands.spawn(Screenshot::primary_window());
+    }
+
+    #[test]
+    fn intercepts_primary_window_screenshots_spawned_in_last_screenshot_phase() {
+        let mut app = App::new();
+        app.insert_resource(Presentation::managed_for_test());
+        app.world_mut().spawn(PrimaryWindow);
+        app.add_systems(
+            Last,
+            (
+                spawn_primary_shot.in_set(crate::frame::LastPhase::Screenshot),
+                intercept.after(crate::frame::LastPhase::Screenshot),
+            ),
+        );
+        app.world_mut().run_schedule(Last);
+
+        let mut shots = app
+            .world_mut()
+            .query::<(&Screenshot, Option<&Capturing>, Option<&DrawableCapture>)>();
+        let entries: Vec<_> = shots.iter(app.world()).collect();
+        assert_eq!(entries.len(), 1);
+        assert!(
+            entries[0].1.is_some(),
+            "screenshot spawned in LastPhase::Screenshot must be marked Capturing"
+        );
+        assert!(
+            entries[0].2.is_some(),
+            "screenshot spawned in LastPhase::Screenshot must be marked DrawableCapture"
+        );
+    }
+
+    #[cfg(feature = "remote")]
+    #[test]
+    fn intercepts_primary_window_screenshots_spawned_in_remote_last() {
+        let mut app = App::new();
+        app.insert_resource(Presentation::managed_for_test());
+        app.world_mut().spawn(PrimaryWindow);
+        app.add_systems(
+            bevy::remote::RemoteLast,
+            (
+                spawn_primary_shot.in_set(bevy::remote::RemoteSystems::ProcessRequests),
+                intercept.after(bevy::remote::RemoteSystems::ProcessRequests),
+            ),
+        );
+        app.world_mut().run_schedule(bevy::remote::RemoteLast);
+
+        let mut shots = app
+            .world_mut()
+            .query::<(&Screenshot, Option<&Capturing>, Option<&DrawableCapture>)>();
+        let entries: Vec<_> = shots.iter(app.world()).collect();
+        assert_eq!(entries.len(), 1);
+        assert!(
+            entries[0].1.is_some(),
+            "remote screenshot must be marked Capturing before ExtractSchedule"
+        );
+        assert!(
+            entries[0].2.is_some(),
+            "remote screenshot must be marked DrawableCapture before ExtractSchedule"
+        );
+    }
 }

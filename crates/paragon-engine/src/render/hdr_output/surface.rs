@@ -27,11 +27,26 @@ struct Surface {
 pub(super) struct Presentation {
     surface: Option<Arc<Surface>>,
     request: bool,
+    #[cfg(test)]
+    managed_override: bool,
 }
 
 impl Presentation {
     pub(super) fn managed(&self) -> bool {
+        #[cfg(test)]
+        if self.managed_override {
+            return true;
+        }
         self.surface.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn managed_for_test() -> Self {
+        Self {
+            surface: None,
+            request: false,
+            managed_override: true,
+        }
     }
 }
 
