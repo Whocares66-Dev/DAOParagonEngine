@@ -68,13 +68,6 @@ impl BodyOverlay {
     }
 }
 
-/// Gives each creature its overlay.
-pub(super) fn attach(mut commands: Commands, creatures: Query<Entity, (With<Performer>, Without<BodyOverlay>)>) {
-    for entity in &creatures {
-        commands.entity(entity).insert(BodyOverlay::default());
-    }
-}
-
 /// What the overlay's making reads and writes of the app ([`overlay`]).
 #[derive(SystemParam)]
 pub(super) struct OverlayBodies<'w, 's> {
@@ -173,4 +166,16 @@ pub(super) fn step_weight(
             set.set_override(node, weight);
         }
     }
+}
+
+#[test]
+fn performer_has_its_overlay_before_deferred_despawn() {
+    let mut world = World::new();
+    let id = world
+        .spawn(Performer::new(AnimationNodeIndex::new(0), Default::default()))
+        .id();
+    assert!(world.get::<BodyOverlay>(id).is_some());
+    world.commands().entity(id).despawn();
+    world.flush();
+    assert!(world.get_entity(id).is_err());
 }

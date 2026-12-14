@@ -225,8 +225,7 @@ impl Plugin for ScriptPlugin {
                     additive_animations
                         .after(crate::frame::WorldPassSet)
                         .before(crate::frame::ModeUpdateSet),
-                    (body_overlay::attach, body_overlay::overlay)
-                        .chain()
+                    body_overlay::overlay
                         .after(crate::frame::WorldPassSet)
                         .before(crate::frame::ModeUpdateSet),
                     corpse_fades
