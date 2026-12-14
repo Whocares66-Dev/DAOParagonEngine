@@ -56,9 +56,9 @@ fn intercept(
 }
 
 #[derive(Component)]
-struct DrawableCapture;
+pub(super) struct DrawableCapture;
 
-fn extract(mut pending: ResMut<Pending>, shots: Extract<Query<Entity, Added<DrawableCapture>>>) {
+pub(super) fn extract(mut pending: ResMut<Pending>, shots: Extract<Query<Entity, Added<DrawableCapture>>>) {
     pending.0.extend(shots.iter());
 }
 

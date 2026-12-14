@@ -802,26 +802,40 @@ mod overlay_tests {
         let _ = std::fs::remove_dir_all(&dir);
         let game = dir.join("game");
         std::fs::create_dir_all(game.join("packages/core/data/talktables")).unwrap();
+        std::fs::create_dir_all(game.join("packages/custom_pkg/data/talktables")).unwrap();
         std::fs::create_dir_all(game.join("modules/single player/data/talktables")).unwrap();
+        std::fs::create_dir_all(game.join("modules/custom_camp/data/talktables")).unwrap();
         std::fs::create_dir_all(game.join("modules/dlc_mod/data/talktables")).unwrap();
 
         std::fs::write(game.join("modules/single player/data/sp_only_item.uti"), b"sp_item").unwrap();
+        std::fs::write(
+            game.join("modules/custom_camp/data/custom_mod_item.uti"),
+            b"custom_item",
+        )
+        .unwrap();
         std::fs::write(game.join("modules/single player/data/shared_item.uti"), b"from_sp").unwrap();
         std::fs::write(game.join("modules/dlc_mod/data/shared_item.uti"), b"from_dlc").unwrap();
 
         let index = Index::build_for_campaign(&game, None, None, "dlc_mod").unwrap();
 
-        // Normal read excludes inactive campaign; campaign fallback finds it while active campaign still wins.
+        // Normal read excludes inactive campaign; campaign fallback finds both Single Player and
+        // unregistered custom campaign modules while active campaign still wins.
         assert!(index.read("sp_only_item.uti").is_err());
+        assert!(index.read("custom_mod_item.uti").is_err());
         assert_eq!(
             index.read_with_campaign_fallback("sp_only_item.uti").unwrap(),
             b"sp_item"
         );
         assert_eq!(
+            index.read_with_campaign_fallback("custom_mod_item.uti").unwrap(),
+            b"custom_item"
+        );
+        assert_eq!(
             index.read_with_campaign_fallback("shared_item.uti").unwrap(),
             b"from_dlc"
         );
-        assert!(index.fallback_talk_table_stems().iter().any(|s| s == "singleplayer"));
+        let fallback_stems = index.fallback_talk_table_stems();
+        assert_eq!(fallback_stems, vec!["singleplayer", "custom_camp", "custom_pkg"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

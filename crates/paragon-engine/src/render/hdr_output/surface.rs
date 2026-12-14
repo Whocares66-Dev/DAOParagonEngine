@@ -8,8 +8,8 @@ use bevy::prelude::*;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::renderer::{RenderAdapter, RenderDevice, RenderInstance};
 use bevy::render::view::window::{ExtractedWindow, SurfaceData, create_surfaces};
-use bevy::render::{Render, RenderApp, RenderSystems};
-use bevy::window::{PresentMode, PrimaryWindow, RawHandleWrapper};
+use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
+use bevy::window::{CompositeAlphaMode, PresentMode, PrimaryWindow, RawHandleWrapper};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use wgpu::{CurrentSurfaceTexture, SurfaceConfiguration, TextureUsages};
@@ -20,6 +20,14 @@ struct Surface {
     window: wgpu::Surface<'static>,
     caps: wgpu::SurfaceCapabilities,
     failed: AtomicBool,
+    needs_reconfigure: AtomicBool,
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        super::macos::detach_sublayer(&self.window);
+    }
 }
 
 #[derive(Resource, Clone, Default, ExtractResource)]
@@ -61,13 +69,15 @@ impl Plugin for SurfacePlugin {
                     .before(crate::render::display_gamma::give_cameras_the_ramp),
             );
         capture::register(app);
-        app.sub_app_mut(RenderApp).add_systems(
-            Render,
-            (claim, acquire)
-                .chain()
-                .after(RenderSystems::ExtractCommands)
-                .before(create_surfaces),
-        );
+        app.sub_app_mut(RenderApp)
+            .add_systems(ExtractSchedule, configure_on_main_thread.after(capture::extract))
+            .add_systems(
+                Render,
+                (claim, acquire)
+                    .chain()
+                    .after(RenderSystems::ExtractCommands)
+                    .before(create_surfaces),
+            );
     }
 
     fn finish(&self, app: &mut App) {
@@ -95,6 +105,7 @@ fn open(handle: &RawHandleWrapper, instance: &RenderInstance, adapter: &RenderAd
         window,
         caps,
         failed: AtomicBool::new(false),
+        needs_reconfigure: AtomicBool::new(true),
     }))
 }
 
@@ -197,6 +208,126 @@ fn claim(
     }
 }
 
+fn surface_config(
+    width: u32,
+    height: u32,
+    present_mode: PresentMode,
+    desired_maximum_frame_latency: Option<std::num::NonZeroU32>,
+    alpha_mode: CompositeAlphaMode,
+    output: HdrOutputState,
+    copy_src: bool,
+) -> SurfaceConfiguration {
+    let mut usage = TextureUsages::RENDER_ATTACHMENT;
+    // Leave the drawable framebuffer-only until a screenshot actually needs a copy.
+    if copy_src {
+        usage |= TextureUsages::COPY_SRC;
+    }
+    SurfaceConfiguration {
+        usage,
+        format: output.surface_format(),
+        color_space: output.color_space(),
+        width: width.max(1),
+        height: height.max(1),
+        present_mode: match present_mode {
+            PresentMode::AutoNoVsync | PresentMode::Immediate | PresentMode::Mailbox => wgpu::PresentMode::AutoNoVsync,
+            _ => wgpu::PresentMode::Fifo,
+        },
+        desired_maximum_frame_latency: desired_maximum_frame_latency.map_or(2, std::num::NonZeroU32::get),
+        alpha_mode: match alpha_mode {
+            CompositeAlphaMode::Auto => wgpu::CompositeAlphaMode::Auto,
+            CompositeAlphaMode::Opaque => wgpu::CompositeAlphaMode::Opaque,
+            CompositeAlphaMode::PreMultiplied => wgpu::CompositeAlphaMode::PreMultiplied,
+            CompositeAlphaMode::PostMultiplied => wgpu::CompositeAlphaMode::PostMultiplied,
+            CompositeAlphaMode::Inherit => wgpu::CompositeAlphaMode::Inherit,
+        },
+        view_formats: vec![],
+    }
+}
+
+fn configure_surface(device: &RenderDevice, surface: &Surface, config: &SurfaceConfiguration, request: bool) -> bool {
+    let run = || {
+        // Native surface configuration is synchronous. A driver can reject a
+        // previously advertised color space (e.g. SetColorSpace1 after hotplug).
+        let validation = device.wgpu_device().push_error_scope(wgpu::ErrorFilter::Validation);
+        let internal = device.wgpu_device().push_error_scope(wgpu::ErrorFilter::Internal);
+        device.configure_surface(&surface.window, config);
+        let error = bevy::tasks::block_on(internal.pop()).or(bevy::tasks::block_on(validation.pop()));
+        if let Some(error) = error {
+            warn!(
+                "Surface configuration failed for {:?}, falling back to SDR: {error}",
+                config.format
+            );
+            surface.failed.store(true, Ordering::Relaxed);
+            return false;
+        }
+        #[cfg(target_os = "macos")]
+        super::macos::attach(&surface.window, request);
+        #[cfg(not(target_os = "macos"))]
+        let _ = request;
+        true
+    };
+    #[cfg(target_os = "macos")]
+    let ok = super::macos::with_transaction(run);
+    #[cfg(not(target_os = "macos"))]
+    let ok = run();
+    if ok {
+        surface.needs_reconfigure.store(false, Ordering::Relaxed);
+    } else {
+        surface.needs_reconfigure.store(true, Ordering::Relaxed);
+    }
+    ok
+}
+
+/// Configures the managed primary surface during `ExtractSchedule`, which runs on the OS main thread
+/// while the pipelined render thread is idle. On macOS this prevents `CAMetalLayer` mutations
+/// (`setDrawableSize`, `setColorspace`, `setPixelFormat`, `wantsExtendedDynamicRangeContent`) from
+/// running on the background render thread without a `CFRunLoop` or racing with AppKit's resize
+/// `CATransaction`.
+#[expect(clippy::too_many_arguments, reason = "Bevy extract system parameters")]
+fn configure_on_main_thread(
+    // NonSendMarker pins this ExtractSchedule system to the OS main thread (AppKit main thread on
+    // macOS) rather than a ComputeTaskPool worker thread.
+    _main: NonSendMarker,
+    presentation: Extract<Res<Presentation>>,
+    output: Extract<Res<HdrOutputState>>,
+    primary_windows: Extract<Query<&Window, With<PrimaryWindow>>>,
+    pending: Res<capture::Pending>,
+    device: Res<RenderDevice>,
+    mut extracted_windows: Query<&mut ExtractedWindow, With<PrimaryWindow>>,
+    mut last_request: Local<Option<bool>>,
+) {
+    let Some(surface) = &presentation.surface else {
+        *last_request = None;
+        return;
+    };
+    if output.is_active() && surface.failed.load(Ordering::Relaxed) {
+        return;
+    }
+    let Ok(window) = primary_windows.single() else { return };
+    let config = surface_config(
+        window.resolution.physical_width(),
+        window.resolution.physical_height(),
+        window.present_mode,
+        window.desired_maximum_frame_latency,
+        window.composite_alpha_mode,
+        **output,
+        !pending.0.is_empty(),
+    );
+    let dirty = surface.needs_reconfigure.load(Ordering::Relaxed)
+        || surface.window.get_configuration().as_ref() != Some(&config)
+        || *last_request != Some(presentation.request);
+    if !dirty {
+        return;
+    }
+    if let Ok(mut extracted) = extracted_windows.single_mut() {
+        extracted.swap_chain_texture = None;
+        extracted.swap_chain_texture_view = None;
+    }
+    if configure_surface(&device, surface, &config, presentation.request) {
+        *last_request = Some(presentation.request);
+    }
+}
+
 fn acquire(
     _main: NonSendMarker,
     presentation: Res<Presentation>,
@@ -204,7 +335,6 @@ fn acquire(
     device: Res<RenderDevice>,
     mut windows: Query<&mut ExtractedWindow, With<PrimaryWindow>>,
     pending: Res<capture::Pending>,
-    mut retry: Local<bool>,
 ) {
     let Some(surface) = &presentation.surface else { return };
     let Ok(mut window) = windows.single_mut() else { return };
@@ -214,48 +344,27 @@ fn acquire(
         return;
     }
     let format = output.surface_format();
-    let mut usage = TextureUsages::RENDER_ATTACHMENT;
-    // Leave the drawable framebuffer-only until a screenshot actually needs a copy.
-    if !pending.0.is_empty() {
-        usage |= TextureUsages::COPY_SRC;
-    }
-    let config = SurfaceConfiguration {
-        usage,
-        format,
-        color_space: output.color_space(),
-        width: window.physical_width,
-        height: window.physical_height,
-        present_mode: match window.present_mode {
-            PresentMode::AutoNoVsync | PresentMode::Immediate | PresentMode::Mailbox => wgpu::PresentMode::AutoNoVsync,
-            _ => wgpu::PresentMode::Fifo,
-        },
-        desired_maximum_frame_latency: window
-            .desired_maximum_frame_latency
-            .map_or(2, std::num::NonZeroU32::get),
-        alpha_mode: wgpu::CompositeAlphaMode::Auto,
-        view_formats: vec![],
-    };
-    let configure = || {
-        // Native surface configuration is synchronous. A driver can reject a
-        // previously advertised color space (e.g. SetColorSpace1 after hotplug).
-        let validation = device.wgpu_device().push_error_scope(wgpu::ErrorFilter::Validation);
-        let internal = device.wgpu_device().push_error_scope(wgpu::ErrorFilter::Internal);
-        device.configure_surface(&surface.window, &config);
-        let error = bevy::tasks::block_on(internal.pop()).or(bevy::tasks::block_on(validation.pop()));
-        if let Some(error) = error {
-            warn!("Surface configuration failed for {format:?}, falling back to SDR: {error}");
-            surface.failed.store(true, Ordering::Relaxed);
-            return false;
-        }
-        #[cfg(target_os = "macos")]
-        super::macos::attach(&surface.window, presentation.request);
-        true
-    };
-    if *retry || surface.window.get_configuration().as_ref() != Some(&config) || presentation.is_changed() {
+    let config = surface_config(
+        window.physical_width,
+        window.physical_height,
+        window.present_mode,
+        window.desired_maximum_frame_latency,
+        window.alpha_mode,
+        *output,
+        !pending.0.is_empty(),
+    );
+    let needs_config = surface.needs_reconfigure.load(Ordering::Relaxed)
+        || surface.window.get_configuration().as_ref() != Some(&config);
+    if needs_config {
         window.swap_chain_texture = None;
         window.swap_chain_texture_view = None;
-        *retry = !configure();
-        if *retry {
+        // On macOS, CAMetalLayer must only be configured on the AppKit main thread inside
+        // ExtractSchedule; never mutate it from the pipelined render thread.
+        if cfg!(target_os = "macos") {
+            surface.needs_reconfigure.store(true, Ordering::Relaxed);
+            return;
+        }
+        if !configure_surface(&device, surface, &config, presentation.request) {
             return;
         }
     }
@@ -264,8 +373,11 @@ fn acquire(
     }
     let mut frame = surface.window.get_current_texture();
     if matches!(frame, CurrentSurfaceTexture::Outdated | CurrentSurfaceTexture::Lost) {
-        *retry = !configure();
-        if *retry {
+        if cfg!(target_os = "macos") {
+            surface.needs_reconfigure.store(true, Ordering::Relaxed);
+            return;
+        }
+        if !configure_surface(&device, surface, &config, presentation.request) {
             return;
         }
         frame = surface.window.get_current_texture();
@@ -279,5 +391,42 @@ fn acquire(
         }
         CurrentSurfaceTexture::Occluded | CurrentSurfaceTexture::Timeout => {}
         other => warn!("Primary surface acquisition failed: {other:?}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn surface_config_clamps_zero_dimensions_and_preserves_alpha_and_copy_usage() {
+        let output = HdrOutputState::default();
+        let cfg = surface_config(
+            0,
+            0,
+            PresentMode::AutoNoVsync,
+            None,
+            CompositeAlphaMode::Opaque,
+            output,
+            false,
+        );
+        assert_eq!((cfg.width, cfg.height), (1, 1));
+        assert_eq!(cfg.alpha_mode, wgpu::CompositeAlphaMode::Opaque);
+        assert_eq!(cfg.present_mode, wgpu::PresentMode::AutoNoVsync);
+        assert_eq!(cfg.usage, TextureUsages::RENDER_ATTACHMENT);
+
+        let shot = surface_config(
+            1920,
+            1080,
+            PresentMode::Fifo,
+            std::num::NonZeroU32::new(3),
+            CompositeAlphaMode::Opaque,
+            output,
+            true,
+        );
+        assert_eq!((shot.width, shot.height), (1920, 1080));
+        assert_eq!(shot.present_mode, wgpu::PresentMode::Fifo);
+        assert_eq!(shot.desired_maximum_frame_latency, 3);
+        assert_eq!(shot.usage, TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC);
     }
 }

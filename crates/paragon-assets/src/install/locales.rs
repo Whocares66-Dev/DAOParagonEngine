@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use super::addins::addin_order;
-use super::{CopyRecord, InstallIndex, Unused, campaign_file_name, find_ci};
+use super::{CopyRecord, InstallIndex, SourceKind, Unused, campaign_file_name, find_ci};
 
 /// Maps a 2-letter setup language code to the game's locale code (`CodeToLocaleName`, 0x00402390).
 #[cfg(any(test, windows))]
@@ -143,6 +143,21 @@ impl InstallIndex {
         }
         if !campaign.eq_ignore_ascii_case("single player") {
             push_unique(&campaign_file_name("single player"));
+        }
+        // Include inactive custom campaign modules (`modules/<custom>/`) and inactive packages
+        // (`packages/<custom>/`) in deterministic directory order so imported items from custom
+        // campaigns that aren't registered in AddIns.xml also resolve their talk tables.
+        for source in &self.sources {
+            if matches!(source.kind, SourceKind::Campaign | SourceKind::Module)
+                && !source.uid.eq_ignore_ascii_case(campaign)
+            {
+                push_unique(&campaign_file_name(&source.uid));
+            }
+        }
+        for source in &self.sources {
+            if source.kind == SourceKind::Package {
+                push_unique(&source.uid);
+            }
         }
         stems
     }
