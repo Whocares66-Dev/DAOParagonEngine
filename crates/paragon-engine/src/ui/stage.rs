@@ -308,6 +308,7 @@ fn keep_figure(
     install: Res<crate::world::level::Install>,
     stage: Res<Stage>,
     hero: Res<ActiveHero>,
+    morphs: Option<Res<crate::creature::character::HeroMorphs>>,
     table: Res<Objects>,
     effects: Query<&Effects>,
     figures: Query<(Entity, &Paperdoll)>,
@@ -322,7 +323,7 @@ fn keep_figure(
     let world = paragon_core::world::World::from_ecs(world);
     let look = crate::creature::character::hero_look(world);
     if let Some((old, figure)) = figures.iter().next() {
-        if figure.look == look {
+        if figure.look == look && !morphs.is_some_and(|m| m.is_changed()) {
             return;
         }
         commands.entity(old).despawn();

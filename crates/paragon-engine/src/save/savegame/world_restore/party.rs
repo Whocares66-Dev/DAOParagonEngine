@@ -30,6 +30,11 @@ pub fn import_hero(
         if !crate::scripting::hero_template_script(w, install, hero, &template) {
             return false;
         }
+        // Replace any prior chargen/imported head morph with the imported save's morph
+        // (clearing `made_head` so a default chargen preset never bleeds onto the imported hero).
+        w.ecs_mut()
+            .get_resource_or_init::<crate::creature::character::HeroMorphs>()
+            .embed_morph(hero_rec.morph.clone());
         crate::scripting::with_world_functions(w, install, &cache, Some(talks), |f| {
             restore_hero(f, hero, hero_rec);
         });

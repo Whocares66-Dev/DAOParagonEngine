@@ -75,9 +75,21 @@ fn import_hero_from_save(
     )
 }
 
+fn clear_appearance_editor(state: &mut super::CharGenState, tree: &mut Tree) {
+    tree.appearance = Default::default();
+    tree.written
+        .retain(|path, _| !path.starts_with("GUICharGen.AppearanceSliders."));
+    state.sliders_for = None;
+    state.head_made = None;
+    state.preset.clear();
+    state.loaded.clear();
+    state.last_head_error = None;
+}
+
 pub(super) fn import_message(
     name: &str,
     tokens: &[&str],
+    state: &mut super::CharGenState,
     tree: &mut Tree,
     world: &mut paragon_core::world::World,
     install: &paragon_assets::Index,
@@ -103,6 +115,9 @@ pub(super) fn import_message(
                     };
                     import_hero_from_save(saves, members, party_hero, w, asked, install, talks)
                 });
+            if import.handled {
+                clear_appearance_editor(state, tree);
+            }
             for step in import.steps {
                 match step {
                     ImportHeroStep::ClearCharGenCreature => tree.chargen_creature = None,
@@ -137,6 +152,9 @@ pub(super) fn import_message(
                     import_hero_from_save(saves, members, party_hero, w, asked, install, talks)
                 },
             );
+            if update.handled {
+                clear_appearance_editor(state, tree);
+            }
             for step in update.steps {
                 match step {
                     UpdateHeroAppearanceStep::ClearCharGenCreature => tree.chargen_creature = None,

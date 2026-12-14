@@ -195,7 +195,7 @@ pub(super) fn chargen_message(
         }
 
         "GUICharGen.ImportHero" | "GUICharGen.UpdateHeroAppearance" => {
-            return hero_import::import_message(name, &tokens, &mut tree, world, install, talks);
+            return hero_import::import_message(name, &tokens, state, &mut tree, world, install, talks);
         }
         "GUICharGen.CharGenStartAppearanceScene" | "GUICharGen.CharGenResetCreature" => {
             return appearance::appearance_message(name, &tokens, state, &mut tree, world, install, talks);

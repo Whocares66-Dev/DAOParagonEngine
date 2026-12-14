@@ -165,7 +165,11 @@ fn make_appearance_head_with(
         &crate::ui::appearance::HeadOf<'_>,
     ) -> Result<(paragon_assets::Morph, Vec<u8>), String>,
 ) {
-    if t.front_end != 1 || looks.race == 0 || t.appearance.sliders.is_empty() {
+    if t.front_end != 1
+        || looks.race == 0
+        || t.appearance.sliders.is_empty()
+        || state.sliders_for.is_some_and(|(for_looks, _)| for_looks != looks)
+    {
         return;
     }
     // The sliders the movie has moved, with their values.
@@ -630,6 +634,62 @@ mod tests {
         assert_eq!(state.head_made, None);
         assert_eq!(state.sliders_for, Some((Looks::of_hero(&world), 0.0)));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn appearance_head_never_composes_mismatched_preset_after_import() {
+        let dir = std::env::temp_dir().join(format!("paragon_chargen_import_head_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = paragon_assets::Index::build(&dir, None, None).expect("empty index");
+        let talks = Talks::default();
+        let human_male = Looks {
+            race: 3,
+            gender: 1,
+            background: 0,
+        };
+        let elf_female = Looks {
+            race: 2,
+            gender: 2,
+            background: 1,
+        };
+        let mut state = CharGenState {
+            morph_config: Some(paragon_assets::MorphConfig::load(&[])),
+            preset: empty_mop_preset(),
+            sliders_for: Some((human_male, 0.0)),
+            ..CharGenState::default()
+        };
+        let mut tree = Tree {
+            front_end: 1,
+            ..Tree::default()
+        };
+        tree.appearance.sliders.push(Slider {
+            id: 0x05,
+            group: 1,
+            name: "Sentinel".to_owned(),
+            stored: 0.0,
+            value: 0.0,
+            min: -1.0,
+            max: 1.0,
+            integral: false,
+        });
+        let mut morphs = crate::creature::character::HeroMorphs::default();
+        let mut called = false;
+        make_appearance_head_with(
+            &mut state,
+            elf_female,
+            &mut tree,
+            &install,
+            &talks,
+            &mut morphs,
+            |_, _| {
+                called = true;
+                Err("must not compose mismatched preset".into())
+            },
+        );
+        assert!(!called, "mismatched sliders_for must never compose a stale preset head");
+        assert_eq!(morphs.made_head(), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
