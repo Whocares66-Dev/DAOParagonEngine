@@ -267,6 +267,14 @@ impl FrameEncoding {
     }
 }
 
+/// Whether the HDR movie pass can keep the 3D scene out of Ruffle's 8-bit target and overlay the
+/// premultiplied movie layer onto the float frame. Disabled whenever an active `Layer::Replay` movie
+/// blends against the 3D scene (`BlendMode::Multiply` blood splatters in `notifications.gfx` and
+/// `gameover.gfx`), which requires an opaque (`dst.a = 1.0`) encoded scene backdrop.
+fn use_hdr_overlay(encoding: FrameEncoding, hdr_output: bool, blank: bool, has_scene_blend: bool) -> bool {
+    encoding == FrameEncoding::LinearHdr && hdr_output && !blank && !has_scene_blend
+}
+
 /// After tonemapping and Bevy UI, draw the movies in gamma space over the game's frame. Ruffle's replay and kept
 /// layers both target the same Rgba8Unorm picture, preserving the game's blends with the scene. Bevy still owns the
 /// final blit to the window, and the display gamma pass can still run after the movies.
@@ -311,10 +319,12 @@ pub(crate) fn interface_over_frame(
     // The interface's rectangle of the frame: all of it unless pillarboxed (0x005273B0).
     let mut place = frame.as_image_copy();
     place.origin.x = over.origin;
-    // Keep the scene out of Ruffle's 8-bit target on HDR. Only the premultiplied
-    // movie layer goes through sRGB decoding. White is 1 in this shared linear space.
+    // Keep the scene out of Ruffle's 8-bit target on HDR unless a replayed movie blends against the
+    // scene (`BlendMode::Multiply` blood splatters in `notifications.gfx` / `gameover.gfx`). Only the
+    // premultiplied movie layer goes through sRGB decoding. White is 1 in this shared linear space.
     // DisplayGamma applies the output reference white once, after this blend.
-    let hdr = encoding == FrameEncoding::LinearHdr && output.is_active() && !over.blank;
+    let has_scene_blend = !over.hide_movies && over.buffers.iter().any(|(_, layer)| matches!(layer, Layer::Replay(_)));
+    let hdr = use_hdr_overlay(encoding, output.is_active(), over.blank, has_scene_blend);
     if over.blank || hdr {
         ctx.command_encoder().begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("paragon interface: clear movie backdrop"),
@@ -685,6 +695,15 @@ pub(crate) mod tests {
                 | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         })
+    }
+
+    #[test]
+    fn hdr_overlay_seeds_opaque_backdrop_when_replayed_movie_blends_with_scene() {
+        assert!(use_hdr_overlay(FrameEncoding::LinearHdr, true, false, false));
+        assert!(!use_hdr_overlay(FrameEncoding::LinearHdr, true, false, true));
+        assert!(!use_hdr_overlay(FrameEncoding::LinearHdr, true, true, false));
+        assert!(!use_hdr_overlay(FrameEncoding::LinearHdr, false, false, false));
+        assert!(!use_hdr_overlay(FrameEncoding::SrgbBytes, true, false, false));
     }
 
     #[test]
