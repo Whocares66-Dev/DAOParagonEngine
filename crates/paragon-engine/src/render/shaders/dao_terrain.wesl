@@ -322,7 +322,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let s = mask_a.x * material.specular[0] + mask_a.y * material.specular[1] + mask_a.z * material.specular[2]
         + mask_a.w * material.specular[3] + mask_a2.x * material.specular[4] + mask_a2.y * material.specular[5]
         + mask_a2.z * material.specular[6] + mask_a2.w * material.specular[7];
-    let power = dao_calmed_exponent(255.0 * s.w + 1.0, n);
+    let authored_power = 255.0 * s.w + 1.0;
+    let power = dao_calmed_exponent(authored_power, n);
     let to_eye_unit = normalize(view.world_position - p);        // v6 normalised
 
     var dynamic_diffuse = vec3<f32>(0.0);
@@ -348,26 +349,28 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let extra_darken = max(lightmap_raw.a - lit_shadow, 0.0);
     let lm_kept = 1.0 - 0.15 * extra_darken;
     let relief = authored_relief(dao_relief_factor(n, geometric, material.sun_direction.xyz, material.sun_direction.w > 0.0));
-    let irradiance = srgb_to_linear_extended(
-        lit * lightmap_raw.a * lit_shadow
-            + lm_srgb * lm_kept * relief
-            + linear_to_authored_signed(material.ambient.rgb)
-            + dynamic_diffuse,
-    );
-    var colour = irradiance * (albedo.rgb * detail.z);
+    let irradiance_authored = lit * lightmap_raw.a * lit_shadow
+        + lm_srgb * lm_kept * relief
+        + linear_to_authored_signed(material.ambient.rgb)
+        + dynamic_diffuse;
+    let albedo_authored = linear_to_authored_signed(albedo.rgb * detail.z);
+    let diffuse_authored = irradiance_authored * albedo_authored;
 
     let half_vector = normalize(to_eye_unit - material.sun_direction.xyz);
     let n_dot_l = dot(n, -material.sun_direction.xyz);
     let lobe = select(0.0, pow(max(dot(n, half_vector), 0.0), power), n_dot_l >= 0.0 && material.sun_direction.w > 0.0);
     // The probe's cube by the eye reflected about the normal, in the game's axes (Bevy's (x, y, z) is the game's
-    // (x, -z, y)), at the lod 9 (1 - power / 255).
+    // (x, -z, y)), at the lod 9 (1 - authored_power / 255).
     let reflected = 2.0 * dot(n, to_eye_unit) * n - to_eye_unit;
-    let cube_lod = 9.0 * (1.0 - power / 255.0);
+    let cube_lod = 9.0 * (1.0 - authored_power / 255.0);
     let cube_authored = iec_linear_to_srgb(textureSampleLevel(reflection_texture, reflection_sampler, game_axes(reflected), cube_lod).rgb);
     let fade = 1.0 - saturate((eye_dist - 32.0) * 0.03125); // Terrain2.vsh's o8.w
-    let specular_in = srgb_to_linear_extended((lobe * 3.0 * sun_authored + cube_authored) * (lit_shadow * 0.75 + 0.25) + dynamic_specular * 3.0);
-    let specular = specular_in * (s.rgb * albedo.a * detail.w) * fade;
-    colour += specular;
+    // Terrain1.psh scales specular by `s.rgb * albedo.a * fade` and adds it to diffuse in authored
+    // space before the framebuffer transfer; keeping `albedo.a * fade` linear outside `^2.2` blew
+    // out glossy rock layers (`s = 1`, low `albedo.a`) by 4x-13x in linear light.
+    let specular_in_authored = (lobe * 3.0 * sun_authored + cube_authored) * (lit_shadow * 0.75 + 0.25) + dynamic_specular * 3.0;
+    let specular_authored = specular_in_authored * (s.rgb * albedo.a * detail.w * fade);
+    var colour = srgb_to_linear_extended(max(diffuse_authored + specular_authored, vec3<f32>(0.0)));
 
     colour = apply_scene_fog(colour, view.world_position - p, scene_fog[material.fog_scene.x]);
     return vec4<f32>(colour, 1.0);

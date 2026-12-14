@@ -14,17 +14,33 @@ pub(crate) const WORKING_GAMMA: f32 = 2.2;
 
 const MAX_FINITE_CHANNEL: f32 = 1.0e6;
 
-/// Decodes a single authored gamma-encoded channel into pure `γ = 2.2` working linear light,
-/// preserving sign and clamping non-finite or uninitialized toolset values so `0.0 * color`
-/// never produces `NaN` in shaders.
-pub(crate) fn srgb_to_linear_scalar(channel: f32) -> f32 {
+/// Sanitizes an authored channel, replacing non-finite values with `0.0` and clamping huge
+/// uninitialized toolset values (e.g. `oth000d`'s `mml_vSpecularColor[6].y = 1.95e35`) so
+/// `0.0 * color` never produces `NaN` in shaders.
+pub(crate) fn sanitize_authored_scalar(channel: f32) -> f32 {
     if !channel.is_finite() {
         0.0
     } else if channel == 0.0 {
         0.0_f32.copysign(channel)
     } else {
-        let mag = channel.abs().min(MAX_FINITE_CHANNEL);
-        mag.powf(WORKING_GAMMA).copysign(channel)
+        channel.abs().min(MAX_FINITE_CHANNEL).copysign(channel)
+    }
+}
+
+/// Sanitizes authored RGB channels while preserving alpha or any scalar packed in `w`.
+pub(crate) fn sanitize_authored_rgba(rgba: Vec4) -> Vec4 {
+    rgba.truncate().map(sanitize_authored_scalar).extend(rgba.w)
+}
+
+/// Decodes a single authored gamma-encoded channel into pure `γ = 2.2` working linear light,
+/// preserving sign and clamping non-finite or uninitialized toolset values so `0.0 * color`
+/// never produces `NaN` in shaders.
+pub(crate) fn srgb_to_linear_scalar(channel: f32) -> f32 {
+    let clean = sanitize_authored_scalar(channel);
+    if clean == 0.0 {
+        clean
+    } else {
+        clean.abs().powf(WORKING_GAMMA).copysign(clean)
     }
 }
 
@@ -102,6 +118,31 @@ mod tests {
                 assert!((lod - expected).abs() < 1e-5);
             }
         }
+    }
+
+    #[test]
+    fn terrain_specular_and_probe_mip_follow_dx9() {
+        let shader = include_str!("shaders/dao_terrain.wesl");
+        let body = crate::render::shader_fn_body(shader, "fragment");
+        assert!(body.contains("let authored_power = 255.0 * s.w + 1.0"));
+        assert!(body.contains("let power = dao_calmed_exponent(authored_power, n)"));
+        assert!(body.contains("let cube_lod = 9.0 * (1.0 - authored_power / 255.0)"));
+        assert!(body.contains("let specular_authored = specular_in_authored * (s.rgb * albedo.a * detail.w * fade)"));
+        assert!(body.contains("srgb_to_linear_extended(max(diffuse_authored + specular_authored, vec3<f32>(0.0)))"));
+
+        // Lothering layer 6 rock (`s = 1`, `albedo.a = 0.116`, `specular_in_authored = 3.05`):
+        // scaling in authored space matches DX9 instead of blowing out by `albedo.a / albedo.a^2.2` (~13x).
+        let spec_in = 3.05_f32;
+        let alpha = 0.116_f32;
+        let authored_linear = srgb_to_linear_scalar(spec_in * alpha);
+        let blown_out_linear = srgb_to_linear_scalar(spec_in) * alpha;
+        assert!(blown_out_linear > 1.0);
+        assert!(authored_linear < 0.15);
+        assert!(blown_out_linear / authored_linear > 10.0);
+
+        let sanitized = sanitize_authored_rgba(Vec4::new(1.95e35, f32::NAN, f32::INFINITY, 0.1));
+        assert!(sanitized.is_finite());
+        assert_eq!(sanitized, Vec4::new(MAX_FINITE_CHANNEL, 0.0, 0.0, 0.1));
     }
 
     #[test]

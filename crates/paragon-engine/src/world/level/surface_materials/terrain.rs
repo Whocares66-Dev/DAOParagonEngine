@@ -61,8 +61,10 @@ impl Loader<'_> {
             // 0.18) on its props alone).
             ambient: srgb_to_linear_rgb(tint_add.truncate()).extend(1.0),
             // Terrain2.vsh's v1 is c4 + mml_vTintAddValue, added after the lightmap (c4 is 0, below).
+            // Keep `mml_vSpecularColor` in sanitized authored space (blended and applied before
+            // `srgb_to_linear_extended` in `dao_terrain.wesl`, matching DX9 Terrain1.psh).
             specular: parameter_vectors(object, "mml_vspecularcolor")
-                .map(crate::render::frame_space::srgb_to_linear_rgba),
+                .map(crate::render::frame_space::sanitize_authored_rgba),
             model: Vec4::new(
                 paragon_core::rendering::material_instance::TerrainModel::of(&object.pixel_shader)
                     .map_or(0.0, |m| m as u32 as f32),
