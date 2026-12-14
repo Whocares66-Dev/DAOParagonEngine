@@ -85,16 +85,8 @@ pub(crate) struct ExtractedSunDir {
 /// [`AreaLook::sun`] (which stores light travel direction in DAO Z-up space and linear RGB color).
 /// Returns `None` indoors (`sun == None`), when the sun color is black, or when the direction is degenerate.
 pub(crate) fn extract_to_sun_world(look: &AreaLook) -> Option<Vec3> {
-    let (dao_light_dir, sun_color) = look.sun?;
-    if !sun_color.is_finite() || sun_color.max_element() <= 1e-4 {
-        return None;
-    }
-    let to_sun_bevy = crate::coords::to_bevy(-dao_light_dir);
-    let len_sq = to_sun_bevy.length_squared();
-    if !len_sq.is_finite() || len_sq <= 1e-8 {
-        return None;
-    }
-    Some(to_sun_bevy / len_sq.sqrt())
+    let (direction, _) = look.outdoor_sun()?;
+    Some(crate::coords::to_bevy(-direction).normalize())
 }
 
 /// Transforms a unit Bevy world-space vector pointing toward the sun into `dao_gtao.wesl` view space
@@ -733,8 +725,15 @@ mod tests {
         let indoor = AreaLook::default();
         assert_eq!(extract_to_sun_world(&indoor), None);
 
+        let room = AreaLook {
+            sun: Some((Vec3::NEG_Z, Vec3::ONE)),
+            ..default()
+        };
+        assert_eq!(extract_to_sun_world(&room), None);
+
         // Black sun color disables outdoor contact shadows.
         let black_sun = AreaLook {
+            sky: Some(default()),
             sun: Some((Vec3::NEG_Z, Vec3::ZERO)),
             ..default()
         };
@@ -742,6 +741,7 @@ mod tests {
 
         // Degenerate zero direction disables outdoor contact shadows.
         let zero_dir = AreaLook {
+            sky: Some(default()),
             sun: Some((Vec3::ZERO, Vec3::ONE)),
             ..default()
         };
@@ -749,6 +749,7 @@ mod tests {
 
         // Overhead DAO sun: light travels straight down (-Z in DAO) -> toward sun is +Y in Bevy.
         let overhead = AreaLook {
+            sky: Some(default()),
             sun: Some((Vec3::new(0.0, 0.0, -1.0), Vec3::splat(0.8))),
             ..default()
         };
@@ -758,6 +759,7 @@ mod tests {
         // Angled DAO sun: light travels along (1, 2, -2) in DAO Z-up -> toward sun is (-1, -2, +2)
         // in DAO, which maps via to_bevy(x, y, z) = (x, z, -y) to (-1, +2, +2) normalized in Bevy.
         let angled = AreaLook {
+            sky: Some(default()),
             sun: Some((Vec3::new(1.0, 2.0, -2.0), Vec3::new(0.9, 0.85, 0.7))),
             ..default()
         };

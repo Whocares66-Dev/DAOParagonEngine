@@ -11,7 +11,7 @@
 //! sample smooth, directionally accurate local shade with zero shader hacks.
 
 use crate::movement::ground::{SIGHT_MASK, walk_scene};
-use crate::render::render_path::PathCamera;
+use crate::render::render_path::{AreaLook, PathCamera};
 use crate::render::trees::TreeCanopies;
 use crate::vector::ToCore;
 use crate::world::level::LevelRoot;
@@ -584,6 +584,7 @@ fn base_irradiance_at(lights: &LevelLights, at: Vec3) -> [Vec4; 12] {
 pub(super) fn update_probe_grid(
     mut grid: ResMut<DynamicProbeGrid>,
     lights: Option<Res<LevelLights>>,
+    look: Option<Res<AreaLook>>,
     canopies: Option<Res<TreeCanopies>>,
     roots: Query<(Entity, &GlobalTransform), With<LevelRoot>>,
     controlled: Query<&GlobalTransform, With<crate::movement::follow::Controlled>>,
@@ -601,13 +602,14 @@ pub(super) fn update_probe_grid(
         return;
     };
 
-    // Activate on outdoor sunlit levels that have at least one authored probe to use as the
-    // unoccluded sky/ground reference (indoors, portraits, and night/sunless rooms keep BioWare's
-    // per-room authored probes untouched).
-    let sun = lights.scene.manager.sun();
-    let sun_rgb = Vec3::new(sun.figure_colour[0], sun.figure_colour[1], sun.figure_colour[2]);
-    let has_outdoor_sun = sun_rgb.length_squared() > 1e-4;
-    if !has_outdoor_sun || lights.probes.is_empty() {
+    let Some((sun_direction, _)) = look.as_deref().and_then(AreaLook::outdoor_sun) else {
+        if lights.is_added() || grid.active {
+            info!("DynamicProbeGrid inactive: no outdoor sun");
+        }
+        grid.active = false;
+        return;
+    };
+    if lights.probes.is_empty() {
         grid.active = false;
         return;
     }
@@ -692,7 +694,7 @@ pub(super) fn update_probe_grid(
         grid.dirty_scratch.truncate(budget);
     }
 
-    let sun_to_light = -Vec3::from_array(sun.direction.to_array()).normalize_or_zero();
+    let sun_to_light = -sun_direction.normalize();
     let canopies_ref = canopies.as_deref();
     let batch: Vec<IVec3> = grid.dirty_scratch.iter().map(|&(_, c)| c).collect();
     let mut baked_results: Vec<(IVec3, ProbeLighting)> = Vec::with_capacity(batch.len());
@@ -757,6 +759,51 @@ mod tests {
             Vec3::new(0.18 + 0.25 * sky + 0.08 * east, 0.14 + 0.20 * sky, 0.10 + 0.14 * sky)
         });
         fit_sh_matrix(&samples)
+    }
+
+    #[test]
+    fn enclosed_terrain_restores_authored_light_and_reentry_resets_grid() {
+        let mut app = App::new();
+        let outdoor = || AreaLook {
+            sky: Some(default()),
+            sun: Some((Vec3::NEG_Z, Vec3::ONE)),
+            ..default()
+        };
+        app.init_resource::<DynamicProbeGrid>()
+            .insert_resource(outdoor())
+            .insert_resource(LevelLights::of_lamps_and_probes(
+                vec![],
+                vec![],
+                [(Vec3::ZERO, [0.5; 48])],
+                2,
+            ))
+            .insert_resource(TreeCanopies::new(vec![TreeCanopy {
+                center: Vec3::Z * 5.,
+                inv_radii: Vec3::ONE,
+                radius_xy: 1.,
+            }]))
+            .add_systems(Update, update_probe_grid);
+        app.world_mut().spawn((LevelRoot, GlobalTransform::IDENTITY));
+        app.world_mut().spawn((PathCamera, GlobalTransform::IDENTITY));
+        app.update();
+        let first = app.world().resource::<DynamicProbeGrid>().total_baked;
+        assert!(first > 0);
+        app.insert_resource(AreaLook {
+            sun: Some((Vec3::NEG_Z, Vec3::ZERO)),
+            sun_char: outdoor().sun,
+            ..default()
+        });
+        app.update();
+        let grid = app.world().resource::<DynamicProbeGrid>();
+        assert!(!grid.is_active());
+        let base = sample_bioware_probe();
+        let sample = grid.sample_lighting(Vec3::Z, &base);
+        assert_eq!(sample.irradiance, base);
+        assert_eq!(sample.far_fill_scale(Vec3::NEG_Y), 1.);
+        app.insert_resource(outdoor()).update();
+        let grid = app.world().resource::<DynamicProbeGrid>();
+        assert!(grid.is_active());
+        assert_eq!(grid.total_baked, first);
     }
 
     #[test]

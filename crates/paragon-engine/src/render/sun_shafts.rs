@@ -403,7 +403,7 @@ fn prepare_sun_shafts_resources(
 ) {
     scratch.active = false;
     let mode = enhancements.as_ref().map_or(SunShaftsMode::Off, |e| e.sun_shafts);
-    let sun = area_look.as_ref().and_then(|look| look.sun);
+    let sun = area_look.as_deref().and_then(AreaLook::outdoor_sun);
     let Some((target, view)) = (mode != SunShaftsMode::Off && sun.is_some())
         .then(|| views.iter().next())
         .flatten()

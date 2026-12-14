@@ -346,21 +346,14 @@ pub fn spawn_level(
     if override_ambient.is_none() {
         area.ambient = commonest;
     }
-    if let Some((direction, _)) = loader.look.sun {
-        // PARAGON_NO_SUN_SHADOWS: none, for comparing.
-        if graphics.is_none_or(|g| !g.no_sun_shadows) {
-            commands.spawn((crate::render::shadow::vanilla_sun(direction), ChildOf(world)));
-        }
-    } else if !level_layout.as_ref().is_some_and(|l| l.chunked)
-        && shadow_rooms.values().any(|s| s.enabled)
-        && graphics.is_none_or(|g| !g.no_sun_shadows)
-    {
-        // A room level has no sun, and its shadows follow a room's dynamic shadow (`steer_sun`): the sun that casts
-        // them starts straight down (LightManagerDefault's +0xC0..+0xC8, written -UnitZ by its constructor at
-        // 0x00464CF8..0x00464D00 and handed out by `GetShadowDirection` 0x00462290; `ShadowMaps::Update` 0x00453900
-        // falls back to (0, 0, -1) too, 0x004539A7). The maps' own gates are that Update's: a camera (0x0045392D) and
-        // bits 1 and 2 of the flags at 0x00C1E7E4 (0x00453935, 0x0045393D; the options' `Quality`, shadow.rs).
-        commands.spawn((crate::render::shadow::vanilla_sun(Vec3::NEG_Z), ChildOf(world)));
+    if graphics.is_none_or(|g| !g.no_sun_shadows) {
+        spawn_shadow_sun(
+            &mut commands,
+            world,
+            &loader.look,
+            level_layout.as_ref(),
+            shadow_rooms.values().any(|s| s.enabled),
+        );
     }
     let rooms::RoomDraw {
         placed_count,
@@ -459,12 +452,59 @@ pub fn spawn_level(
     }
 }
 
+fn spawn_shadow_sun(
+    commands: &mut Commands,
+    world: Entity,
+    look: &AreaLook,
+    layout: Option<&LevelLayout>,
+    room_shadows: bool,
+) {
+    let direction = if let Some((direction, _)) = look.outdoor_sun() {
+        direction
+    } else if !layout.is_some_and(|l| l.chunked) && room_shadows {
+        // A room level has no sun, and its shadows follow a room's dynamic shadow (`steer_sun`): the sun that casts
+        // them starts straight down (LightManagerDefault's +0xC0..+0xC8, written -UnitZ by its constructor at
+        // 0x00464CF8..0x00464D00 and handed out by `GetShadowDirection` 0x00462290; `ShadowMaps::Update` 0x00453900
+        // falls back to (0, 0, -1) too, 0x004539A7). The maps' own gates are that Update's: a camera (0x0045392D) and
+        // bits 1 and 2 of the flags at 0x00C1E7E4 (0x00453935, 0x0045393D; the options' `Quality`, shadow.rs).
+        Vec3::NEG_Z
+    } else {
+        return;
+    };
+    commands.spawn((crate::render::shadow::vanilla_sun(direction), ChildOf(world)));
+}
+
 #[cfg(test)]
 mod tests {
     use super::{area_look, level_clear_color};
     use crate::render::render_path::AreaLook;
     use bevy::prelude::*;
     use paragon_assets::LevelLayout;
+
+    #[test]
+    fn only_outdoor_terrain_or_enabled_room_spawns_a_shadow_sun() {
+        for (chunked, room_shadows, expected) in [(true, true, 0), (false, true, 1), (false, false, 0)] {
+            let layout = LevelLayout {
+                chunked,
+                sun_colour_char: Some([1.; 4]),
+                ..default()
+            };
+            let mut world = World::new();
+            let root = world.spawn_empty().id();
+            super::spawn_shadow_sun(
+                &mut world.commands(),
+                root,
+                &area_look(&layout),
+                Some(&layout),
+                room_shadows,
+            );
+            world.flush();
+            assert_eq!(
+                world.query::<&crate::render::shadow::VanillaSun>().iter(&world).count(),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn clear_color_is_deterministic_for_fogless_domes_and_missing_layouts() {

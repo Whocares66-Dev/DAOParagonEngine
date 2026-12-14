@@ -33,6 +33,16 @@ fn static_material(variant: f32, opacity: f32, state: Draw) -> DaoStatic {
     }
 }
 
+fn outdoor_app() -> App {
+    let mut app = App::new();
+    app.insert_resource(AreaLook {
+        sky: Some(default()),
+        sun: Some((Vec3::NEG_Z, Vec3::ONE)),
+        ..default()
+    });
+    app
+}
+
 #[test]
 fn unified_shadow_maps_use_three_2048_cascades_and_respect_detail_zero() {
     let mut app = App::new();
@@ -291,7 +301,7 @@ fn mesh_classification_uses_the_completed_hierarchy_once() {
 
 #[test]
 fn enhanced_architecture_and_foliage_casters_toggle_cleanly() {
-    let mut app = App::new();
+    let mut app = outdoor_app();
     let mut statics = Assets::<DaoStatic>::default();
     let opaque_wall = statics.add(static_material(0.0, 1.0, Draw::opaque()));
     let punch_fence = statics.add(static_material(2.0, 1.0, Draw::opaque()));
@@ -366,7 +376,7 @@ fn enhanced_architecture_and_foliage_casters_toggle_cleanly() {
 
 #[test]
 fn near_grass_casters_toggle_by_camera_distance_with_hysteresis() {
-    let mut app = App::new();
+    let mut app = outdoor_app();
     app.insert_resource(Quality(ShadowMaps::default()))
         .add_systems(Update, sync_near_grass_casters);
 
@@ -410,7 +420,7 @@ fn near_grass_casters_toggle_by_camera_distance_with_hysteresis() {
 
 #[test]
 fn near_grass_casters_expand_when_tactical_camera_shifts_cascades() {
-    let mut app = App::new();
+    let mut app = outdoor_app();
     app.insert_resource(Quality(ShadowMaps::default()))
         .add_systems(Update, sync_near_grass_casters);
 
@@ -440,7 +450,7 @@ fn near_grass_casters_expand_when_tactical_camera_shifts_cascades() {
 
 #[test]
 fn fadeout_object_excludes_all_caster_kinds_and_restores_on_end() {
-    let mut app = App::new();
+    let mut app = outdoor_app();
     app.insert_resource(Quality(ShadowMaps::default())).add_systems(
         Update,
         (
@@ -500,6 +510,20 @@ fn fadeout_object_excludes_all_caster_kinds_and_restores_on_end() {
     assert!(app.world().get::<NotShadowCaster>(figure).is_some());
     assert!(app.world().get::<NotShadowCaster>(tree).is_some());
     assert!(app.world().get::<NotShadowCaster>(grass).is_some());
+
+    app.insert_resource(AreaLook {
+        sun_char: Some((Vec3::NEG_Z, Vec3::ONE)),
+        ..default()
+    });
+    for entity in [figure, tree, grass] {
+        app.world_mut().entity_mut(entity).remove::<FadeoutObject>();
+    }
+    app.update();
+    assert!(app.world().get::<NotShadowCaster>(figure).is_none());
+    for entity in [tree, grass] {
+        assert!(app.world().get::<NotShadowCaster>(entity).is_some());
+    }
+    assert!(!outdoor_shadows(None, None));
 }
 
 #[test]
@@ -662,7 +686,7 @@ fn up_sun_pullback_scales_with_elevation_and_stays_bounded() {
 
 #[test]
 fn enhanced_casters_distance_cull_by_tier_and_aabb_with_hysteresis() {
-    let mut app = App::new();
+    let mut app = outdoor_app();
     app.insert_resource(Quality(ShadowMaps::default()))
         .add_systems(Update, sync_enhanced_casters);
 
@@ -742,7 +766,7 @@ fn enhanced_casters_distance_cull_by_tier_and_aabb_with_hysteresis() {
 
 #[test]
 fn late_grass_aabb_enables_shadow_without_camera_motion() {
-    let mut app = App::new();
+    let mut app = outdoor_app();
     app.insert_resource(Quality(ShadowMaps::default()))
         .add_systems(Update, sync_near_grass_casters);
     app.world_mut().spawn((PathCamera, GlobalTransform::IDENTITY));

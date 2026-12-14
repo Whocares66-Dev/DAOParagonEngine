@@ -120,6 +120,14 @@ pub struct SetFogOverride(pub Option<FogRecord>);
 pub struct FogOverride(pub Option<FogRecord>);
 
 impl AreaLook {
+    /// A sky and a usable environmental sun. Enclosed terrain can light figures independently.
+    pub(crate) fn outdoor_sun(&self) -> Option<(Vec3, Vec3)> {
+        self.sky.as_ref()?;
+        let (direction, rgb) = self.sun?;
+        let len_sq = direction.length_squared();
+        (rgb.is_finite() && rgb.max_element() > 1e-4 && len_sq.is_finite() && len_sq > 1e-8).then_some((direction, rgb))
+    }
+
     /// The fog in force: the override's where one stands, else the area's own (colour, intensity, cap).
     pub fn fog_now(&self, over: &FogOverride) -> Option<(Vec3, f32, f32)> {
         over.0.map(|f| (f.colour, f.intensity, f.cap)).or(self.fog)
@@ -257,10 +265,11 @@ fn update_sky(
     let fog = look.fog_for_blend(&over, blend);
     // The scene's row, marked changed only where it changes: no work in a still atmosphere, and no material handles
     // are dirtied on animated skies or tactical camera zoom.
-    if fogs
-        .bypass_change_detection()
-        .set_with_sun(crate::render::material::scene_fog::FogScene::Level, fog, look.sun)
-    {
+    if fogs.bypass_change_detection().set_with_sun(
+        crate::render::material::scene_fog::FogScene::Level,
+        fog,
+        look.outdoor_sun(),
+    ) {
         fogs.set_changed();
     }
     if !changed {

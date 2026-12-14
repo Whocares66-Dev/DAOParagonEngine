@@ -107,6 +107,51 @@ mod live_atmosphere_tests {
     use paragon_assets::LevelLayout;
 
     #[test]
+    fn outdoor_effects_require_sky_and_environmental_light() {
+        for (area, chunked, dome, level, figure, occluded, expected) in [
+            ("orz100d", true, "", 0., 0.71, false, false),
+            ("orz200d", true, "", 0., 0.34, false, false),
+            ("orz300d", true, "", 0., 0.6375, false, false),
+            ("shl200d", true, "sb_day", 0., 0.145, false, false),
+            ("lak201d", false, "sb_day", 0.68, 0.5, false, false),
+            ("brc100d", true, "sb_day", 0.462, 0.66, true, true),
+            ("brc101d", true, "sb_newlayout", 0.462, 0.66, false, true),
+            ("den502d", true, "sb_day", 0.69, 0.86, true, true),
+            ("brc999d", true, "sb_night", 0.2475, 0.33, true, true),
+        ] {
+            let layout = LevelLayout {
+                chunked,
+                sky_dome: dome.to_owned(),
+                sun_direction: Vec3::NEG_Z.to_array(),
+                sun_colour: [level, 0., 0., 1.],
+                sun_colour_char: Some([figure, 0., 0., 1.]),
+                sun_occluded_char: Some(occluded),
+                ..default()
+            };
+            let look = area_look_live(&layout, &[]);
+            assert_eq!(look.outdoor_sun().is_some(), expected, "{area}");
+            assert_eq!(look.sun_char.is_some_and(|(_, rgb)| rgb.x > 0.), chunked, "{area}");
+        }
+        assert!(super::AreaLook::default().outdoor_sun().is_none());
+        for sun in [
+            (Vec3::ZERO, Vec3::ONE),
+            (Vec3::NAN, Vec3::ONE),
+            (Vec3::Z, Vec3::INFINITY),
+            (Vec3::Z, Vec3::splat(1e-4)),
+        ] {
+            assert!(
+                super::AreaLook {
+                    sky: Some(default()),
+                    sun: Some(sun),
+                    ..default()
+                }
+                .outdoor_sun()
+                .is_none()
+            );
+        }
+    }
+
+    #[test]
     fn circle_tower_fog_decodes_only_rgb_in_hdr() {
         let layout = LevelLayout {
             atmosphere: vec![

@@ -5,7 +5,7 @@
 
 use crate::camera::projection::SplitBlend;
 use crate::render::material::static_mesh::DaoStatic;
-use crate::render::render_path::PathCamera;
+use crate::render::render_path::{AreaLook, PathCamera};
 use crate::vector::ToGlam;
 use bevy::asset::embedded_asset;
 use bevy::camera::primitives::Aabb;
@@ -247,16 +247,8 @@ pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::rendering::lights::sun:
     })
 }
 
-/// Returns `true` when the active level has an outdoor sun (as opposed to an enclosed room level
-/// where ceilings should not occlude the straight-down room dynamic shadow light).
-fn has_outdoor_sun(lights: Option<&crate::world::level::lights::LevelLights>) -> bool {
-    match lights {
-        Some(lights) => {
-            let sun = lights.scene.manager.sun();
-            sun.level_colour[..3].iter().any(|&c| c > 0.0) || sun.figure_colour[..3].iter().any(|&c| c > 0.0)
-        }
-        None => true,
-    }
+fn outdoor_shadows(quality: Option<&Quality>, look: Option<&AreaLook>) -> bool {
+    quality.is_none_or(|q| q.0.maps().is_some()) && look.and_then(AreaLook::outdoor_sun).is_some()
 }
 
 /// Returns `true` if a `DaoStatic` material represents opaque or alpha-tested solid geometry
@@ -409,7 +401,7 @@ pub(crate) fn grass_cull_distances_sq(mid_reach: f32) -> (f32, f32) {
 fn sync_enhanced_casters(
     mut commands: Commands,
     quality: Option<Res<Quality>>,
-    lights: Option<Res<crate::world::level::lights::LevelLights>>,
+    look: Option<Res<AreaLook>>,
     cameras: Query<&GlobalTransform, With<PathCamera>>,
     suns: Query<&CascadeShadowConfig, With<VanillaSun>>,
     all: Query<
@@ -438,8 +430,7 @@ fn sync_enhanced_casters(
     mut last_camera: Local<Option<Vec3>>,
     mut last_reach: Local<Option<f32>>,
 ) {
-    let shadows_on = quality.as_ref().is_none_or(|q| q.0.maps().is_some());
-    let active = shadows_on && has_outdoor_sun(lights.as_deref());
+    let active = outdoor_shadows(quality.as_deref(), look.as_deref());
     let camera_pos = cameras.iter().next().map(GlobalTransform::translation);
     let max_reach = active_max_shadow_reach(&suns);
 
@@ -504,7 +495,7 @@ fn sync_enhanced_casters(
 fn sync_near_grass_casters(
     mut commands: Commands,
     quality: Option<Res<Quality>>,
-    lights: Option<Res<crate::world::level::lights::LevelLights>>,
+    look: Option<Res<AreaLook>>,
     cameras: Query<&GlobalTransform, With<PathCamera>>,
     suns: Query<&CascadeShadowConfig, With<VanillaSun>>,
     all: Query<
@@ -535,8 +526,7 @@ fn sync_near_grass_casters(
     mut last_camera: Local<Option<Vec3>>,
     mut last_reach: Local<Option<f32>>,
 ) {
-    let shadows_on = quality.as_ref().is_none_or(|q| q.0.maps().is_some());
-    let active = shadows_on && has_outdoor_sun(lights.as_deref());
+    let active = outdoor_shadows(quality.as_deref(), look.as_deref());
     let camera_pos = cameras.iter().next().map(GlobalTransform::translation);
     let mid_reach = active_mid_shadow_reach(&suns);
     let (enable_dist_sq, disable_dist_sq) = grass_cull_distances_sq(mid_reach);
@@ -597,7 +587,7 @@ fn sync_near_grass_casters(
 fn sync_fadeout_casters(
     mut commands: Commands,
     quality: Option<Res<Quality>>,
-    lights: Option<Res<crate::world::level::lights::LevelLights>>,
+    look: Option<Res<AreaLook>>,
     cameras: Query<&GlobalTransform, With<PathCamera>>,
     suns: Query<&CascadeShadowConfig, With<VanillaSun>>,
     added: Query<
@@ -631,8 +621,7 @@ fn sync_fadeout_casters(
             commands.entity(mesh).try_insert(NotShadowCaster);
         }
     }
-    let shadows_on = quality.as_ref().is_none_or(|q| q.0.maps().is_some());
-    let outdoor_active = shadows_on && has_outdoor_sun(lights.as_deref());
+    let outdoor_active = outdoor_shadows(quality.as_deref(), look.as_deref());
     let camera_pos = cameras.iter().next().map(GlobalTransform::translation);
     let max_reach = active_max_shadow_reach(&suns);
     let (grass_enable_dist_sq, _) = grass_cull_distances_sq(active_mid_shadow_reach(&suns));
