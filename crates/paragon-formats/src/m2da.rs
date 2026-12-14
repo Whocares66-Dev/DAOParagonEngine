@@ -291,6 +291,9 @@ pub struct Store {
     slots: Vec<Option<Merged>>,
     /// A worksheet's key to its slot (`nameMap`).
     by_name: HashMap<u32, usize>,
+    /// Slots whose worksheet prefix ends with `_` (e.g. `ANIM_`, `APR_`, `BITM_`, `PRJ_`), ordered by shortest prefix
+    /// first so base filenames like `apr_base.gda` resolve to their merged worksheet.
+    underscore_slots: Vec<usize>,
     /// A single file's stem's key to it (`environmentTables`).
     files: HashMap<u32, Arc<Table>>,
 }
@@ -342,11 +345,19 @@ impl Store {
             };
             if let Some(table) = table {
                 store.by_name.insert(key(&sheet), slot);
+                if !SINGLE_FILE_IDS.contains(&id) && sheet.ends_with('_') {
+                    store.underscore_slots.push(slot);
+                }
                 if let Some(place) = store.slots.get_mut(slot) {
                     *place = Some(table);
                 }
             }
         }
+        store.underscore_slots.sort_by_key(|&slot| {
+            store.slots[slot]
+                .as_ref()
+                .map_or(usize::MAX, |table| table.prefix().len())
+        });
         store.base = Some(base);
         store
     }
@@ -392,6 +403,16 @@ impl Store {
         self.slots.get(slot)?.as_ref()
     }
 
+    /// A worksheet's `m2da_base` ID by its trimmed, case-insensitive name (`GdaStore::FindTableByName` 0x004E0590):
+    /// none for an empty name or one no worksheet names.
+    pub fn find_table_id_by_name(&self, name: &str) -> Option<i32> {
+        if name.is_empty() {
+            return None;
+        }
+        let &slot = self.by_name.get(&key(name))?;
+        self.base.as_ref()?.rows().get(slot).map(|row| row.id)
+    }
+
     /// A table by a name (`GdaStore::FindTableByName` 0x004E0590): a worksheet's first, else a single file's by its
     /// stem. None for an empty name.
     pub fn find_table_by_name(&self, name: &str) -> Option<Named<'_>> {
@@ -403,6 +424,46 @@ impl Store {
             return self.slots.get(slot)?.as_ref().map(Named::Worksheet);
         }
         self.files.get(&key).map(|table| Named::File(table.as_ref()))
+    }
+
+    /// The merged worksheet that a `.gda` filename or stem belongs to, if any:
+    /// 1. `M2DA_*` maps to the merged `m2da_base` table ([`Store::base`]).
+    /// 2. A name matching an underscore-terminated worksheet prefix (such as `APR_` for `apr_base.gda` or `ANIM_` for
+    ///    `anim_base.gda`) maps to that worksheet (shortest prefix first).
+    /// 3. An exact worksheet name match (such as `areadata.gda` or `sound_gui.gda`) maps to that worksheet.
+    ///
+    /// Returns `None` for standalone `.gda` files not governed by `m2da_base` or when no parts opened.
+    pub fn merged_for_file(&self, name: &str) -> Option<&Merged> {
+        let trimmed = name.trim_matches(TRIMMED);
+        let stem = trimmed
+            .len()
+            .checked_sub(EXTENSION.len())
+            .and_then(|start| {
+                trimmed
+                    .get(start..)
+                    .filter(|ext| ext.eq_ignore_ascii_case(EXTENSION))
+                    .map(|_| &trimmed[..start])
+            })
+            .unwrap_or(trimmed);
+        if stem.is_empty() {
+            return None;
+        }
+        if starts_with_no_case(stem, BASE_PREFIX) {
+            return self.base.as_ref().filter(|base| !base.parts().is_empty());
+        }
+        for &slot in &self.underscore_slots {
+            if let Some(table) = self.slots.get(slot).and_then(Option::as_ref)
+                && !table.parts().is_empty()
+                && starts_with_no_case(stem, table.prefix())
+            {
+                return Some(table);
+            }
+        }
+        let &slot = self.by_name.get(&key(stem))?;
+        self.slots
+            .get(slot)
+            .and_then(Option::as_ref)
+            .filter(|table| !table.parts().is_empty())
     }
 }
 
@@ -593,5 +654,66 @@ mod tests {
     fn an_empty_listing_builds_nothing() {
         let store = Store::load::<&str>(&[], |_| None);
         assert!(store.base().is_none() && store.find_table(1).is_none());
+        assert!(store.find_table_id_by_name("areadata").is_none());
+        assert!(store.merged_for_file("areadata.gda").is_none());
+    }
+
+    /// `merged_for_file` resolves base `.gda` filenames to their merged worksheets (including underscore-terminated
+    /// prefixes like `APR_` and `PRJ_` over narrower `PRJ_base`), resolves `m2da_base.gda` to the merged base store,
+    /// keeps exact matches for distinct worksheets like `deathhintsrandom.gda`, and returns `None` for standalone
+    /// `.gda` files not governed by `m2da_base`.
+    #[test]
+    fn merged_for_file_resolves_worksheets_by_prefix_and_exact_name() {
+        let m2da = table(
+            &["ID", "Worksheet"],
+            &[
+                vec![V::I(2), V::S("APR_")],
+                vec![V::I(4), V::S("PRJ_")],
+                vec![V::I(152), V::S("sound_gui")],
+                vec![V::I(205), V::S("deathhints")],
+                vec![V::I(225), V::S("areadata")],
+                vec![V::I(272), V::S("DeathHintsRandom")],
+                vec![V::I(1006), V::S("PRJ_base")],
+                vec![V::I(20026), V::S("dup_sheet")],
+                vec![V::I(20031), V::S("dup_sheet")],
+            ],
+        );
+        let tables = [
+            ("m2da_base.gda", m2da),
+            ("apr_base.gda", table(&["ID"], &[vec![V::I(1)]])),
+            ("apr_gxa.gda", table(&["ID"], &[vec![V::I(20000)]])),
+            ("prj_base.gda", table(&["ID"], &[vec![V::I(1)]])),
+            ("prj_str.gda", table(&["ID"], &[vec![V::I(43000)]])),
+            ("sound_gui.gda", table(&["ID"], &[vec![V::I(1)]])),
+            ("sound_gui_gxa.gda", table(&["ID"], &[vec![V::I(20000)]])),
+            ("areadata.gda", table(&["ID"], &[vec![V::I(54)]])),
+            ("areadata_str.gda", table(&["ID"], &[vec![V::I(43200)]])),
+            ("deathhints.gda", table(&["ID"], &[vec![V::I(1)]])),
+            ("deathhintsrandom.gda", table(&["ID"], &[vec![V::I(9)]])),
+            ("statecnt_door.gda", table(&["ID"], &[vec![V::I(0)]])),
+        ];
+        let listing: Vec<&str> = tables.iter().map(|(n, _)| *n).collect();
+        let store = Store::load(&listing, opener(&tables));
+
+        assert_eq!(store.find_table_id_by_name("areadata"), Some(225));
+        assert_eq!(store.find_table_id_by_name(" \tSound_Gui "), Some(152));
+        assert_eq!(store.find_table_id_by_name("dup_sheet"), Some(20031));
+        assert_eq!(store.find_table_id_by_name(""), None);
+
+        let ids = |name: &str| {
+            store
+                .merged_for_file(name)
+                .map(|m| m.rows().iter().map(|r| r.id).collect::<Vec<_>>())
+        };
+        assert_eq!(ids("apr_base.gda"), Some(vec![1, 20000]));
+        assert_eq!(ids("APR_BASE.GDA"), Some(vec![1, 20000]));
+        assert_eq!(ids("prj_base.gda"), Some(vec![1, 43000]));
+        assert_eq!(ids("sound_gui.gda"), Some(vec![1, 20000]));
+        assert_eq!(ids("areadata.gda"), Some(vec![54, 43200]));
+        assert_eq!(ids("deathhintsrandom.gda"), Some(vec![9]));
+        assert!(store.merged_for_file("m2da_base.gda").is_some());
+        assert!(store.merged_for_file("statecnt_door.gda").is_none());
+        assert!(store.merged_for_file("sound_gui_gxa.gda").is_none());
+        assert!(store.merged_for_file("").is_none());
     }
 }

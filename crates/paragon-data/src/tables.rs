@@ -128,28 +128,76 @@ fn worksheet_table<'a>(tables: &'a GdaTables, index: &Index, worksheet: i32) -> 
     }
 }
 
-fn worksheet_row_index(merged: &m2da::Merged, worksheet: i32, id: i32) -> Result<usize> {
+fn merged_row_index(merged: &m2da::Merged, table: impl std::fmt::Display, id: i32) -> Result<usize> {
     match merged.find_row(id) {
         Some(row) => Ok(row),
-        None => missing(format!("worksheet {worksheet} has no row {id}")),
+        None => missing(format!("{table} has no row {id}")),
     }
+}
+
+fn merged_cell(merged: &m2da::Merged, table: impl std::fmt::Display, row: i32, column: u32) -> Result<Cell> {
+    let at = merged_row_index(merged, &table, row)?;
+    let Some(c) = merged.find_column(column) else {
+        return missing(format!("{table} has no column of hash {column:#010X}"));
+    };
+    match merged.cell(at, c) {
+        Some(cell) => Ok(cell.into()),
+        None => missing(format!("{table}'s row {row} has no cell of hash {column:#010X}")),
+    }
+}
+
+fn merged_rows(merged: &m2da::Merged) -> Vec<i32> {
+    merged.rows().iter().map(|r| r.id).collect()
+}
+
+fn merged_row(merged: &m2da::Merged, table: impl std::fmt::Display, id: i32) -> Result<Row> {
+    let at = merged_row_index(merged, &table, id)?;
+    let Some(first) = merged.parts().first() else {
+        return Ok(Row(Vec::new()));
+    };
+    Ok(Row(first
+        .columns()
+        .iter()
+        .enumerate()
+        .filter_map(|(c, column)| Some((column.hash, Cell::from(merged.cell(at, c)?))))
+        .collect()))
 }
 
 /// The install's data tables, read through paragon-formats and kept on the install. A cell is a [`Cell`]; a read that
 /// finds no table, row, column or cell is [`Missing`].
+///
+/// By default, [`Tables::table_cell`], [`Tables::table_number`], [`Tables::table_row`] and [`Tables::table_rows`]
+/// resolve any `.gda` belonging to an `m2da_base` worksheet through the merged M2DA worksheet (so expansion and DLC
+/// extension tables are included automatically), falling back to a single `.gda` file only for standalone tables not
+/// governed by `m2da_base` (such as `statecnt_*.gda` or `sst_*.gda`). Use [`Tables::file_cell`], [`Tables::file_row`]
+/// or [`Tables::file_rows`] only where unmerged single-file semantics are explicitly required.
 pub trait Tables {
-    /// A cell of the table file the game takes ("apr_base.gda"), by its row's ID and the column's name.
+    /// A cell of a table by name ("apr_base.gda", "sound_gui.gda", "statecnt_door.gda"), resolved through its merged
+    /// M2DA worksheet when governed by `m2da_base` and otherwise from the single `.gda` file.
     fn table_cell(&self, table: &str, row: i32, column: &str) -> Result<Cell>;
 
-    /// A number of a table file: the cell of the row whose ID is `id` in the column named `column`, from the table file
-    /// the game takes ("apr_base.gda"), its base file only, not a merge; a text cell is none.
+    /// A number of a table by name: the cell of the row whose ID is `id` in the column named `column`, resolved
+    /// through its merged M2DA worksheet when governed by `m2da_base` and otherwise from the single `.gda` file; a text
+    /// cell is none.
     fn table_number(&self, table: &str, id: i32, column: &str) -> Result<f64>;
 
-    /// A row of the table file the game takes ("statecnt_door.gda") by its ID, every cell at once.
+    /// A row of a table by name by its ID, every cell at once, resolved through its merged M2DA worksheet when
+    /// governed by `m2da_base` and otherwise from the single `.gda` file.
     fn table_row(&self, table: &str, id: i32) -> Result<Row>;
 
-    /// The IDs of the rows of a table file the game takes (`ts_x.gda`), in the file's order.
+    /// The IDs of the rows of a table by name, resolved through its merged M2DA worksheet when governed by `m2da_base`
+    /// and otherwise from the single `.gda` file in file order.
     fn table_rows(&self, table: &str) -> Result<Vec<i32>>;
+
+    /// Explicit single-file escape hatch: a cell of one unmerged `.gda` file, without M2DA worksheet merging.
+    fn file_cell(&self, table: &str, row: i32, column: &str) -> Result<Cell>;
+
+    /// Explicit single-file escape hatch: a row of one unmerged `.gda` file, without M2DA worksheet merging.
+    fn file_row(&self, table: &str, id: i32) -> Result<Row>;
+
+    /// Explicit single-file escape hatch: the row IDs of one unmerged `.gda` file in file order, without M2DA
+    /// worksheet merging.
+    fn file_rows(&self, table: &str) -> Result<Vec<i32>>;
 
     /// The columns of one table file as the game takes it (`bitm_base.gda`, one part of a worksheet), in the file's
     /// order: each its hash ([`gda::hash`]) and its GFF4 type as the rows' template holds it (`gff4::Type`'s number),
@@ -191,6 +239,38 @@ fn keyed_file(index: &Index, table: &str) -> Result<std::sync::Arc<File>> {
 
 impl Tables for Index {
     fn table_cell(&self, table: &str, row: i32, column: &str) -> Result<Cell> {
+        let kept = GdaTables::of(self);
+        if let Some(merged) = kept.store(self).merged_for_file(table) {
+            return merged_cell(merged, table, row, gda::hash(column))
+                .map_err(|Missing(what)| Missing(format!("{what} (column {column})")));
+        }
+        self.file_cell(table, row, column)
+    }
+
+    fn table_number(&self, table: &str, id: i32, column: &str) -> Result<f64> {
+        match self.table_cell(table, id, column)? {
+            Cell::Number(n) => Ok(n),
+            Cell::Text(_) => missing(format!("{table}'s row {id} holds text in {column}")),
+        }
+    }
+
+    fn table_row(&self, table: &str, id: i32) -> Result<Row> {
+        let kept = GdaTables::of(self);
+        if let Some(merged) = kept.store(self).merged_for_file(table) {
+            return merged_row(merged, table, id);
+        }
+        self.file_row(table, id)
+    }
+
+    fn table_rows(&self, table: &str) -> Result<Vec<i32>> {
+        let kept = GdaTables::of(self);
+        if let Some(merged) = kept.store(self).merged_for_file(table) {
+            return Ok(merged_rows(merged));
+        }
+        self.file_rows(table)
+    }
+
+    fn file_cell(&self, table: &str, row: i32, column: &str) -> Result<Cell> {
         let file = keyed_file(self, table)?;
         let Some(at) = file.row(row) else {
             return missing(format!("{table} has no row {row}"));
@@ -204,14 +284,7 @@ impl Tables for Index {
         }
     }
 
-    fn table_number(&self, table: &str, id: i32, column: &str) -> Result<f64> {
-        match self.table_cell(table, id, column)? {
-            Cell::Number(n) => Ok(n),
-            Cell::Text(_) => missing(format!("{table}'s row {id} holds text in {column}")),
-        }
-    }
-
-    fn table_row(&self, table: &str, id: i32) -> Result<Row> {
+    fn file_row(&self, table: &str, id: i32) -> Result<Row> {
         let file = keyed_file(self, table)?;
         let Some(at) = file.row(id) else {
             return missing(format!("{table} has no row {id}"));
@@ -225,7 +298,7 @@ impl Tables for Index {
             .collect()))
     }
 
-    fn table_rows(&self, table: &str) -> Result<Vec<i32>> {
+    fn file_rows(&self, table: &str) -> Result<Vec<i32>> {
         let file = keyed_file(self, table)?;
         Ok(file.ids().map(|(_, id)| id).collect())
     }
@@ -245,16 +318,7 @@ impl Tables for Index {
     fn worksheet_cell_hashed(&self, worksheet: i32, row: i32, column: u32) -> Result<Cell> {
         let kept = GdaTables::of(self);
         let merged = worksheet_table(&kept, self, worksheet)?;
-        let at = worksheet_row_index(merged, worksheet, row)?;
-        let Some(c) = merged.find_column(column) else {
-            return missing(format!("worksheet {worksheet} has no column of hash {column:#010X}"));
-        };
-        match merged.cell(at, c) {
-            Some(cell) => Ok(cell.into()),
-            None => missing(format!(
-                "worksheet {worksheet}'s row {row} has no cell of hash {column:#010X}"
-            )),
-        }
+        merged_cell(merged, format_args!("worksheet {worksheet}"), row, column)
     }
 
     fn worksheet_cell_is_float(&self, worksheet: i32, row: i32, column: u32) -> bool {
@@ -264,11 +328,7 @@ impl Tables for Index {
 
     fn worksheet_rows(&self, worksheet: i32) -> Result<Vec<i32>> {
         let kept = GdaTables::of(self);
-        Ok(worksheet_table(&kept, self, worksheet)?
-            .rows()
-            .iter()
-            .map(|r| r.id)
-            .collect())
+        Ok(merged_rows(worksheet_table(&kept, self, worksheet)?))
     }
 
     fn worksheet_columns(&self, worksheet: i32) -> Result<Vec<u32>> {
@@ -283,22 +343,14 @@ impl Tables for Index {
     fn worksheet_row(&self, worksheet: i32, id: i32) -> Result<Row> {
         let kept = GdaTables::of(self);
         let merged = worksheet_table(&kept, self, worksheet)?;
-        let at = worksheet_row_index(merged, worksheet, id)?;
-        let Some(first) = merged.parts().first() else {
-            return Ok(Row(Vec::new()));
-        };
-        Ok(Row(first
-            .columns()
-            .iter()
-            .enumerate()
-            .filter_map(|(c, column)| Some((column.hash, Cell::from(merged.cell(at, c)?))))
-            .collect()))
+        merged_row(merged, format_args!("worksheet {worksheet}"), id)
     }
 }
 
-/// An area's colour grade, its row of areadata.gda: the curve texture the frame's last pass reads per channel, and the
-/// HSV values that pass's matrix takes, each none where the row's cell holds no number (`CCArea::ApplyAreaDataGrade`
-/// 0x0067AFD0 sets each only where its `GetFloat` answers, the layout's value left otherwise).
+/// An area's colour grade, its row of the merged `areadata` worksheet (225): the curve texture the frame's last pass
+/// reads per channel, and the HSV values that pass's matrix takes, each none where the row's cell holds no number
+/// (`CCArea::ApplyAreaDataGrade` 0x0067AFD0 sets each only where its `GetFloat` answers, the layout's value left
+/// otherwise).
 #[derive(Clone, Debug, PartialEq)]
 pub struct AreaGrade {
     /// The curve texture's name (cc_bhm100), with no extension; empty where the row has none.
@@ -310,11 +362,11 @@ pub struct AreaGrade {
     pub saturation: Option<f32>,
 }
 
-/// The colour grade of the area whose AREA_ID is `area`: its row of areadata.gda, the file the game takes (its
-/// ColorCurves, HSVBrightness, HSVContrast, HSVHue and HSVSaturation).
+/// The colour grade of the area whose AREA_ID is `area`: its row of the merged `areadata` worksheet (225, covering
+/// base Origins plus all expansion and DLC `areadata_*.gda` extensions) for `ColorCurves`, `HSVBrightness`,
+/// `HSVContrast`, `HSVHue` and `HSVSaturation`.
 pub fn area_grade(install: &Index, area: i32) -> Result<AreaGrade> {
-    const TABLE: &str = "areadata.gda";
-    let row = install.table_row(TABLE, area)?;
+    let row = install.worksheet_row(paragon_core::tables::areadata::ID, area)?;
     let number = |column: &str| row.get(column).and_then(Cell::number).map(|n| n as f32);
     Ok(AreaGrade {
         curve: row

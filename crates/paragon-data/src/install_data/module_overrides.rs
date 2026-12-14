@@ -10,23 +10,10 @@ use crate::tables::Tables;
 /// "ModuleOverrides_gib" for an add-in's `ModuleOverrides`): matched against it, the module's picker table was never
 /// found and the picker had no entries (#601, #152).
 pub fn worksheet_named(install: &paragon_assets::Index, name: &str) -> Option<i32> {
-    let name = name.trim();
-    if name.is_empty() {
-        return None;
-    }
-    install.prefix_files("m2da_base").ok()?.into_iter().find_map(|file| {
-        install.table_rows(&file).ok()?.into_iter().find(|&id| {
-            install
-                .table_cell(&file, id, WORKSHEET)
-                .ok()
-                .and_then(|c| c.text().map(|w| w.trim().eq_ignore_ascii_case(name)))
-                .unwrap_or(false)
-        })
-    })
+    paragon_assets::GdaTables::of(install)
+        .store(install)
+        .find_table_id_by_name(name)
 }
-
-/// m2da_base's column of each table's worksheet, the file prefix its parts are merged by (`GetRowWorksheet`).
-const WORKSHEET: &str = "Worksheet";
 
 /// The ModuleOverrides table's rows, each (ModuleName 0xC9112DDA, the column 0x4612C7F7: the overrides the module
 /// allows), as `SaveLoadProxy::RefreshHeroes` (0x006CFB60) finds the table by its name (`GdaStore::FindTableByName`

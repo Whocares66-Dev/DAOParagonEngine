@@ -75,16 +75,11 @@ impl Data for InstallData<'_> {
     fn list_scripts(&self) -> Vec<(i32, String, String)> {
         let mut rows: Vec<(i32, String, String)> = Vec::new();
         for file in self.install.prefix_files("prcscr_").unwrap_or_default() {
-            for id in self.install.table_rows(&file).unwrap_or_default() {
+            for id in self.install.file_rows(&file).unwrap_or_default() {
                 if rows.iter().any(|r| r.0 == id) {
                     continue;
                 }
-                let text = |column| {
-                    self.install
-                        .table_cell(&file, id, column)
-                        .ok()
-                        .and_then(Cell::into_text)
-                };
+                let text = |column| self.install.file_cell(&file, id, column).ok().and_then(Cell::into_text);
                 if let (Some(area), Some(script)) = (text("AreaListName"), text("Script")) {
                     rows.push((id, area, script));
                 }
@@ -197,10 +192,15 @@ impl Data for InstallData<'_> {
 
     /// apr_base's `DecayBehaviour` (0x006A3A80): 0 and 3 decay, 1 and 2 never.
     fn decay_behaviour(&self, appearance: i32) -> Option<i32> {
-        self.install
-            .table_number("apr_base.gda", appearance, "DecayBehaviour")
-            .ok()
-            .map(|n| n as i32)
+        tables::worksheet_cell_in(
+            &self.tables,
+            self.install,
+            paragon_core::tables::apr_base::ID,
+            appearance,
+            gda::hash("DecayBehaviour"),
+        )?
+        .number()
+        .map(|n| n as i32)
     }
 
     fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
@@ -474,8 +474,9 @@ fn model_length_and_width(
 /// creature.
 pub fn is_combat_humanoid(install: &paragon_assets::Index, appearance: i32) -> bool {
     // `CAppearance::IsCombatHumanoid` (0x0069F030), core's rule: the name searched with its case.
-    File::gda(install, "apr_base")
-        .and_then(|file| file.cell(appearance, gda::hash("CombatModelTree")))
+    install
+        .worksheet_cell(paragon_core::tables::apr_base::ID, appearance, "CombatModelTree")
+        .ok()
         .and_then(Cell::into_text)
         .is_some_and(|combat_model| {
             paragon_core::animation::trees::AppearanceTrees {

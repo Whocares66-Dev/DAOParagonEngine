@@ -270,6 +270,201 @@ fn an_areas_colour_grade() {
     assert!(paragon_data::tables::area_grade(&index, -12345).is_err());
 }
 
+/// DLC and expansion colour grades resolve through merged `areadata` worksheet 225, including Witch Hunt's
+/// `str200ar_tower_1` (AREA_ID 43200 on `lak303d`, which shares `cc_bhm100` with base `bhm100ar_tower_level_1`),
+/// Awakening's `areadata_gxa.gda`, and Darkspawn Chronicles' `areadata_drk.gda`.
+#[test]
+fn dlc_and_expansion_tables_merge_by_default_across_campaigns() {
+    use paragon_core::world::game::Data;
+
+    let Some(base_install) = install() else { return };
+    let game = std::env::var("PARAGON_GAME").map_or_else(
+        |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
+        PathBuf::from,
+    );
+    let cache = std::env::temp_dir().join("paragon-index");
+
+    // Witch Hunt (DAO_PRC_STR): str200ar_tower_1 (lak303d, AREA_ID 43200) -> cc_bhm100 matching base row 54.
+    let witch_hunt = Index::build_for_campaign(&game, None, Some(&cache), "DAO_PRC_STR").expect("DAO_PRC_STR index");
+    let area = paragon_assets::Area::parse(&witch_hunt.read("str200ar_tower_1.are").expect("str200ar_tower_1.are"))
+        .expect("parse str200ar_tower_1.are");
+    assert_eq!(area.layout.to_ascii_lowercase(), "lak303d");
+    assert_eq!(area.area_id, Some(43200));
+    let base_grade = paragon_data::tables::area_grade(&base_install, 54).expect("base row 54");
+    let str_grade = paragon_data::tables::area_grade(&witch_hunt, 43200).expect("Witch Hunt row 43200");
+    assert_eq!(str_grade, base_grade);
+    assert!(witch_hunt.has(&format!("{}.dds", str_grade.curve)));
+    // Merged-by-default table_row finds row 43200 via areadata.gda, while the explicit single-file escape hatch does not.
+    assert!(witch_hunt.table_row("areadata.gda", 43200).is_ok());
+    assert!(witch_hunt.file_row("areadata.gda", 43200).is_err());
+
+    // Awakening (DAO_PRC_EP_1): merged sound_gui, apr_base, anim_base, and areadata include expansion extension rows.
+    let ep1 = Index::build_for_campaign(&game, None, Some(&cache), "DAO_PRC_EP_1").expect("DAO_PRC_EP_1 index");
+    assert_eq!(
+        ep1.table_cell("sound_gui.gda", 20000, "Click")
+            .ok()
+            .and_then(|c| c.text().map(str::to_owned))
+            .as_deref(),
+        Some("glo_gui/gui/gui_craft_trap")
+    );
+    assert!(ep1.file_cell("sound_gui.gda", 20000, "Click").is_err());
+    assert!(ep1.table_rows("apr_base.gda").unwrap().len() > ep1.file_rows("apr_base.gda").unwrap().len());
+    assert!(ep1.table_rows("anim_base.gda").unwrap().len() > ep1.file_rows("anim_base.gda").unwrap().len());
+    let ep1_data = paragon_data::install_data::InstallData::new(&ep1, None);
+    // Awakening appearance row 20000 exists only in apr_gxa.gda (absent from base apr_base.gda).
+    assert!(ep1.file_row("apr_base.gda", 20000).is_err());
+    assert!(ep1.table_row("apr_base.gda", 20000).is_ok());
+    assert!(ep1_data.decay_behaviour(20000).is_some());
+    assert_ne!(
+        paragon_core::tables::apr_base::sound_footstep_type(&ep1_data, 20000),
+        "Unknown",
+        "DLC appearance sound_footstep_type must read merged APR_ worksheet 2, not base apr_base.gda"
+    );
+    // Awakening base item row 20000 exists only in bitm_gxa.gda (absent from base bitm_base.gda).
+    assert!(ep1.file_row("bitm_base.gda", 20000).is_err());
+    assert!(ep1.table_row("bitm_base.gda", 20000).is_ok());
+    assert_ne!(
+        paragon_core::tables::bitm_base::inv_sound_type(&ep1_data, 20000),
+        -1,
+        "DLC base item inv_sound_type must read merged BITM_ worksheet 6, not base bitm_base.gda"
+    );
+    // Find a DLC humanoid appearance whose CombatModelTree contains "combat_humanoid".
+    let dlc_humanoid = ep1
+        .worksheet_rows(paragon_core::tables::apr_base::ID)
+        .unwrap()
+        .into_iter()
+        .find(|&id| {
+            ep1.file_row("apr_base.gda", id).is_err()
+                && ep1
+                    .worksheet_cell(paragon_core::tables::apr_base::ID, id, "CombatModelTree")
+                    .ok()
+                    .and_then(|c| c.text().map(|t| t.contains("combat_humanoid")))
+                    .unwrap_or(false)
+        })
+        .expect("a DLC humanoid appearance");
+    assert!(paragon_data::install_data::is_combat_humanoid(&ep1, dlc_humanoid));
+
+    // Darkspawn Chronicles (DAO_PRC_DRK): areadata_drk.gda extension rows resolve through area_grade.
+    let drk = Index::build_for_campaign(&game, None, Some(&cache), "DAO_PRC_DRK").expect("DAO_PRC_DRK index");
+    let drk_only_area = drk
+        .worksheet_rows(paragon_core::tables::areadata::ID)
+        .unwrap()
+        .into_iter()
+        .find(|&id| drk.file_row("areadata.gda", id).is_err())
+        .expect("a Darkspawn Chronicles areadata row");
+    assert!(paragon_data::tables::area_grade(&drk, drk_only_area).is_ok());
+}
+
+/// Synthetic check (runs without a game install): `table_*` merges extension `.gda` parts automatically when
+/// `m2da_base.gda` governs the table, falls back to standalone single files otherwise, and `file_*` stays single-file.
+#[test]
+fn table_reads_merge_m2da_parts_by_default_and_file_reads_stay_unmerged() {
+    use paragon_formats::gda::{Cell, hash};
+    use paragon_formats::gff4::LIST;
+    use paragon_formats::gff4_writer::{FieldSpec, Writer};
+
+    fn make_gda(names: &[&str], rows: &[&[Cell]]) -> Vec<u8> {
+        let mut table = Writer::new("G2DA", "V0.2");
+        let column = table.add_template(
+            "colm",
+            &[FieldSpec::scalar(10001, Type::U32), FieldSpec::scalar(10999, Type::U8)],
+        );
+        let kind = |cell: &Cell| match cell {
+            Cell::Text(_) => (Type::String, 0),
+            Cell::Int(_) => (Type::S32, 1),
+            Cell::Float(_) => (Type::F32, 2),
+        };
+        let fields: Vec<_> = rows[0]
+            .iter()
+            .enumerate()
+            .map(|(i, c)| FieldSpec::scalar(10005 + i as u32, kind(c).0))
+            .collect();
+        let row = table.add_template("rows", &fields);
+        let root = table.root(
+            "gtop",
+            &[
+                FieldSpec::of_struct(10002, column, LIST),
+                FieldSpec::of_struct(10003, row, LIST),
+            ],
+        );
+        for (i, col) in table.structs(root, 10002, names.len()).into_iter().enumerate() {
+            table.u32(col, 10001, hash(names[i]));
+            table.u8(col, 10999, kind(&rows[0][i]).1);
+        }
+        for (at, cells) in table.structs(root, 10003, rows.len()).into_iter().zip(rows) {
+            for (field, cell) in fields.iter().zip(*cells) {
+                match cell {
+                    Cell::Int(n) => table.i32(at, field.label, *n as i32),
+                    Cell::Float(n) => table.f32(at, field.label, *n as f32),
+                    Cell::Text(s) => table.string(at, field.label, s),
+                }
+            }
+        }
+        table.save()
+    }
+
+    let dir = std::env::temp_dir().join(format!("paragon_m2da_default_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("packages/core/data")).unwrap();
+
+    let index = Index::build(&dir, None, None).unwrap();
+    index.add_virtual_file(
+        "base",
+        "m2da_base.gda",
+        make_gda(
+            &["ID", "Worksheet"],
+            &[
+                &[Cell::Int(2), Cell::Text("APR_".into())],
+                &[Cell::Int(225), Cell::Text("areadata".into())],
+            ],
+        ),
+    );
+    index.add_virtual_file(
+        "base",
+        "apr_base.gda",
+        make_gda(&["ID", "Height"], &[&[Cell::Int(1), Cell::Float(1.75)]]),
+    );
+    index.add_virtual_file(
+        "dlc",
+        "apr_dlc.gda",
+        make_gda(&["ID", "Height"], &[&[Cell::Int(20000), Cell::Float(2.4)]]),
+    );
+    index.add_virtual_file(
+        "base",
+        "areadata.gda",
+        make_gda(
+            &["ID", "ColorCurves"],
+            &[&[Cell::Int(54), Cell::Text("cc_base".into())]],
+        ),
+    );
+    index.add_virtual_file(
+        "dlc",
+        "areadata_dlc.gda",
+        make_gda(
+            &["ID", "ColorCurves"],
+            &[&[Cell::Int(43200), Cell::Text("cc_dlc".into())]],
+        ),
+    );
+    index.add_virtual_file(
+        "base",
+        "statecnt_door.gda",
+        make_gda(&["ID", "Action0"], &[&[Cell::Int(0), Cell::Int(5)]]),
+    );
+
+    // Merged-by-default reads find both base and DLC extension rows.
+    assert_eq!(index.table_rows("apr_base.gda").unwrap(), vec![1, 20000]);
+    assert!((index.table_number("apr_base.gda", 20000, "Height").unwrap() - 2.4).abs() < 1e-5);
+    assert_eq!(paragon_data::tables::area_grade(&index, 43200).unwrap().curve, "cc_dlc");
+    // Standalone tables fall back to single-file reads.
+    assert_eq!(index.table_number("statecnt_door.gda", 0, "Action0").unwrap(), 5.0);
+    // Explicit single-file escape hatch ignores extension parts.
+    assert_eq!(index.file_rows("apr_base.gda").unwrap(), vec![1]);
+    assert!(index.file_row("apr_base.gda", 20000).is_err());
+    assert!(index.file_cell("areadata.gda", 43200, "ColorCurves").is_err());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The tables are read once and kept on the install: asked from several threads at once, a table file's cells and a
 /// merged table's give the answers asked in turn.
 #[test]
