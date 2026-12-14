@@ -408,24 +408,35 @@ pub(crate) fn interface_over_frame(
                 .copy_texture_to_texture(over.picture.as_image_copy(), place, size);
         }
         FrameEncoding::LinearHdr => {
-            let blit = if hdr {
-                overlay.get_or_insert_with(|| SrgbBlit::new(ctx.render_device(), BlitMode::Overlay))
+            if hdr {
+                let post = target.post_process_write();
+                overlay
+                    .get_or_insert_with(|| SrgbBlit::new(ctx.render_device(), BlitMode::Overlay))
+                    .draw_overlay(
+                        &mut ctx,
+                        cached_picture_view,
+                        post.source,
+                        post.destination,
+                        over.origin,
+                    );
             } else {
-                decode.get_or_insert_with(|| SrgbBlit::decode(ctx.render_device()))
-            };
-            blit.draw(
-                &mut ctx,
-                cached_picture_view,
-                target.main_texture_view(),
-                over.origin,
-                size,
-            );
+                decode
+                    .get_or_insert_with(|| SrgbBlit::decode(ctx.render_device()))
+                    .draw(
+                        &mut ctx,
+                        cached_picture_view,
+                        target.main_texture_view(),
+                        over.origin,
+                        size,
+                    );
+            }
         }
     }
 }
 
 pub(crate) const SRGB_BLIT_SHADER: &str = r"
 @group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var scene: texture_2d<f32>;
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -438,13 +449,16 @@ fn vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) origin_x: u32)
     return VertexOutput(vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0), i32(origin_x));
 }
 
+fn srgb_rgb(rgb: vec3<f32>) -> vec3<f32> {
+    let clamped = saturate(rgb);
+    return select(1.055 * pow(clamped, vec3<f32>(1.0 / 2.4)) - 0.055, clamped * 12.92,
+                  clamped <= vec3<f32>(0.0031308));
+}
+
 @fragment
 fn encode(in: VertexOutput) -> @location(0) vec4<f32> {
     let value = textureLoad(source, vec2<i32>(in.position.xy) + vec2<i32>(in.origin_x, 0), 0);
-    let rgb = saturate(value.rgb);
-    let srgb = select(1.055 * pow(rgb, vec3<f32>(1.0 / 2.4)) - 0.055, rgb * 12.92,
-                      rgb <= vec3<f32>(0.0031308));
-    return vec4<f32>(srgb, 1.0);
+    return vec4<f32>(srgb_rgb(value.rgb), 1.0);
 }
 
 @fragment
@@ -460,9 +474,24 @@ fn linear_rgb(rgb: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn overlay(in: VertexOutput) -> @location(0) vec4<f32> {
-    let value = textureLoad(source, vec2<i32>(in.position.xy) - vec2<i32>(in.origin_x, 0), 0);
-    let rgb = saturate(value.rgb / max(value.a, 1.0 / 255.0));
-    return vec4<f32>(linear_rgb(rgb) * value.a, value.a);
+    let px = vec2<i32>(in.position.xy);
+    let bg = textureLoad(scene, px, 0);
+    let ui_dims = vec2<i32>(textureDimensions(source, 0));
+    let ui_px = px - vec2<i32>(in.origin_x, 0);
+    if (ui_px.x < 0 || ui_px.x >= ui_dims.x || ui_px.y < 0 || ui_px.y >= ui_dims.y) {
+        return bg;
+    }
+    let ui = textureLoad(source, ui_px, 0);
+    if (ui.a <= 0.0) {
+        return bg;
+    }
+    // Composite premultiplied sRGB UI in sRGB space against the SDR portion of the scene so
+    // translucent panels (Options, HUD, tooltips) match SDR bit-for-bit, while preserving HDR
+    // scene highlights above 1.0 attenuated by the equivalent sRGB transmittance.
+    let blended_srgb = saturate(ui.rgb + srgb_rgb(bg.rgb) * (1.0 - ui.a));
+    let hdr_excess = max(bg.rgb - vec3<f32>(1.0), vec3<f32>(0.0));
+    let hdr_transmittance = pow(saturate(1.0 - ui.a), 2.2);
+    return vec4<f32>(linear_rgb(blended_srgb) + hdr_excess * hdr_transmittance, 1.0);
 }
 
 @fragment
@@ -486,7 +515,7 @@ pub(crate) struct SrgbBlit {
     layout: wgpu::BindGroupLayout,
     mode: BlitMode,
     /// Two-slot cache for Bevy's double-buffered `ViewTarget` textures.
-    cached_groups: [Option<(wgpu::TextureView, wgpu::BindGroup)>; 2],
+    cached_groups: [Option<(wgpu::TextureView, Option<wgpu::TextureView>, wgpu::BindGroup)>; 2],
     next_slot: usize,
 }
 
@@ -510,18 +539,23 @@ impl SrgbBlit {
             label,
             source: wgpu::ShaderSource::Wgsl(SRGB_BLIT_SHADER.into()),
         });
+        let tex_entry = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let mut entries = vec![tex_entry(0)];
+        if mode == BlitMode::Overlay {
+            entries.push(tex_entry(1));
+        }
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label,
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            }],
+            entries: &entries,
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label,
@@ -549,7 +583,7 @@ impl SrgbBlit {
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: (mode == BlitMode::Overlay).then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
@@ -577,11 +611,11 @@ impl SrgbBlit {
         size: wgpu::Extent3d,
     ) {
         let label = Some("paragon interface sRGB transfer");
-        let slot = if let Some(index) = self
-            .cached_groups
-            .iter()
-            .position(|entry| entry.as_ref().is_some_and(|(view, _)| view == source))
-        {
+        let slot = if let Some(index) = self.cached_groups.iter().position(|entry| {
+            entry
+                .as_ref()
+                .is_some_and(|(view, scene, _)| view == source && scene.is_none())
+        }) {
             index
         } else {
             let group = ctx
@@ -596,12 +630,12 @@ impl SrgbBlit {
                     }],
                 });
             let index = self.next_slot;
-            self.cached_groups[index] = Some((source.clone(), group));
+            self.cached_groups[index] = Some((source.clone(), None, group));
             self.next_slot = 1 - self.next_slot;
             index
         };
-        let group = &self.cached_groups[slot].as_ref().expect("bind group cached").1;
-        let is_decode = matches!(self.mode, BlitMode::Decode | BlitMode::Overlay);
+        let group = &self.cached_groups[slot].as_ref().expect("bind group cached").2;
+        let is_decode = self.mode == BlitMode::Decode;
         let mut pass = ctx.command_encoder().begin_render_pass(&wgpu::RenderPassDescriptor {
             label,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -625,6 +659,63 @@ impl SrgbBlit {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, group, &[]);
         // Pass the pillarbox offset to the shader as the first instance.
+        pass.draw(0..3, origin..origin + 1);
+    }
+
+    fn draw_overlay(
+        &mut self,
+        ctx: &mut RenderContext,
+        ui_source: &wgpu::TextureView,
+        scene_source: &wgpu::TextureView,
+        destination: &wgpu::TextureView,
+        origin: u32,
+    ) {
+        let label = Some("paragon interface sRGB overlay");
+        let slot = if let Some(index) = self.cached_groups.iter().position(|entry| {
+            entry
+                .as_ref()
+                .is_some_and(|(ui, scene, _)| ui == ui_source && scene.as_ref() == Some(scene_source))
+        }) {
+            index
+        } else {
+            let group = ctx
+                .render_device()
+                .wgpu_device()
+                .create_bind_group(&wgpu::BindGroupDescriptor {
+                    label,
+                    layout: &self.layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(ui_source),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(scene_source),
+                        },
+                    ],
+                });
+            let index = self.next_slot;
+            self.cached_groups[index] = Some((ui_source.clone(), Some(scene_source.clone()), group));
+            self.next_slot = 1 - self.next_slot;
+            index
+        };
+        let group = &self.cached_groups[slot].as_ref().expect("bind group cached").2;
+        let mut pass = ctx.command_encoder().begin_render_pass(&wgpu::RenderPassDescriptor {
+            label,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: destination,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, group, &[]);
         pass.draw(0..3, origin..origin + 1);
     }
 }
@@ -710,15 +801,21 @@ pub(crate) mod tests {
     fn hdr_overlay_preserves_transparent_highlights_and_decodes_reference_white() {
         let Some((device, queue)) = test_device() else { return };
         let frame = texture(&device, wgpu::TextureFormat::Rgba16Float, 4);
+        let output = texture(&device, wgpu::TextureFormat::Rgba16Float, 4);
         let movie = texture(&device, wgpu::TextureFormat::Rgba8Unorm, 4);
-        let scene: Vec<_> = [0x4200u16, 0x4000, 0x3c00, 0x3c00]
+        // Pixels 0..3: HDR (3.0, 2.0, 1.0); pixel 3 has SDR-range 0.5 in red (`0x3800`) to verify
+        // translucent dark panels (like Options UI) match SDR sRGB-space blending exactly.
+        let hdr_px = [0x4200u16, 0x4000, 0x3c00, 0x3c00];
+        let sdr_px = [0x3800u16, 0x3800, 0x3800, 0x3c00];
+        let scene: Vec<_> = [hdr_px, hdr_px, hdr_px, sdr_px]
             .into_iter()
+            .flatten()
             .flat_map(u16::to_le_bytes)
             .collect();
-        queue.write_texture(frame.as_image_copy(), &scene.repeat(4), default(), frame.size());
+        queue.write_texture(frame.as_image_copy(), &scene, default(), frame.size());
         queue.write_texture(
             movie.as_image_copy(),
-            &[0, 0, 0, 0, 255, 255, 255, 255, 128, 128, 128, 255, 64, 64, 64, 128],
+            &[0, 0, 0, 0, 255, 255, 255, 255, 128, 128, 128, 255, 0, 0, 0, 178],
             default(),
             movie.size(),
         );
@@ -732,20 +829,20 @@ pub(crate) mod tests {
         let mut schedule = Schedule::default();
         schedule.add_systems(move |mut ctx: RenderContext| {
             let mut overlay = SrgbBlit::new(ctx.render_device(), BlitMode::Overlay);
-            overlay.draw(
+            overlay.draw_overlay(
                 &mut ctx,
                 &movie.create_view(&default()),
                 &frame.create_view(&default()),
+                &output.create_view(&default()),
                 0,
-                frame.size(),
             );
             ctx.command_encoder().copy_texture_to_buffer(
-                frame.as_image_copy(),
+                output.as_image_copy(),
                 wgpu::TexelCopyBufferInfo {
                     buffer: &buffer,
                     layout: default(),
                 },
-                frame.size(),
+                output.size(),
             );
         });
         submit(&device, &queue, schedule);
@@ -757,7 +854,16 @@ pub(crate) mod tests {
         assert_eq!(red(0), 3.0);
         assert_eq!(red(1), 1.0);
         assert!((red(2) - 0.21586).abs() < 0.001);
-        assert!((red(3) - (3.0 * 127.0 + 0.21404 * 128.0) / 255.0).abs() < 0.002);
+        // Translucent dark UI (0, 0, 0, 178/255) over linear 0.5 matches sRGB-space blending
+        // `linear(srgb(0.5) * (1 - 178/255))` (~0.041) instead of linear blending (0.151).
+        let srgb_bg = 1.055 * 0.5_f32.powf(1.0 / 2.4) - 0.055;
+        let blended_srgb = srgb_bg * (1.0 - 178.0 / 255.0);
+        let expected_sdr_blend = ((blended_srgb + 0.055) / 1.055).powf(2.4);
+        assert!(
+            (red(3) - expected_sdr_blend).abs() < 0.002,
+            "got {}, expected sRGB-blended {expected_sdr_blend}",
+            red(3)
+        );
     }
 
     #[test]

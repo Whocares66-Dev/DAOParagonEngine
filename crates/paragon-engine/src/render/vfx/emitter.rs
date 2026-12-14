@@ -45,7 +45,9 @@ pub(crate) struct EmitterSim {
     pub(crate) scratch: fill::QuadScratch,
     pub(crate) splat_scratch: splats::SplatScratch,
     /// Per-frame `(Frame, lod_reach)` computed by the parallel simulation pass and consumed by the draw pass.
-    pub(crate) pending_frame: Option<(Frame, f32)>,
+    /// Per-frame simulation payload prepared in Phase 1 and consumed serially in Phase 2
+    /// (`frame`, LOD reach, and the emitter node's level-space origin for stable transparent sorting).
+    pub(crate) pending_frame: Option<(Frame, f32, Vec3)>,
 }
 
 impl std::ops::Deref for EmitterSim {

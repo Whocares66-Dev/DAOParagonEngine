@@ -12,9 +12,9 @@ use paragon_core::rendering::lights::manager::ListKind;
 /// Minimum linear RGB luminance for a practical light to participate in contact shadows.
 const MIN_LIGHT_LUMA: f32 = 0.08;
 /// Minimum physical light reach (metres).
-const MIN_LIGHT_REACH: f32 = 0.4;
+pub(crate) const MIN_LIGHT_REACH: f32 = 0.4;
 /// Maximum physical light reach (metres); excludes huge room-wide ambient fill lights.
-const MAX_LIGHT_REACH: f32 = 28.0;
+pub(crate) const MAX_LIGHT_REACH: f32 = 28.0;
 /// Squared world distance threshold (5 cm) below which a `FigureDynamic` light is treated as
 /// the dual-domain twin of an already-collected `LevelDynamic` VFX light.
 const DUAL_DOMAIN_DEDUP_DIST_SQ: f32 = 0.05 * 0.05;

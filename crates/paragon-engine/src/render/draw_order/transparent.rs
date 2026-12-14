@@ -28,7 +28,7 @@ pub(super) fn order_transparent(
     buffers: Option<Res<BatchedInstanceBuffers<MeshUniform, MeshInputUniform>>>,
     stages: Res<super::StageEntities>,
     draws: Res<DrawFunctions<Transparent3d>>,
-    mut order: Local<Vec<((FloatOrd, FloatOrd), usize)>>,
+    mut order: Local<Vec<((FloatOrd, FloatOrd, u32), usize)>>,
 ) {
     let (draw_material, blended_draws) = {
         let draws = draws.read();
@@ -41,12 +41,13 @@ pub(super) fn order_transparent(
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
-        order_by_eye_distance(
+        order_by_eye_distance_with_sub_order(
             phase,
             view.world_from_view.translation(),
             &view.rangefinder3d(),
             &mut order,
             |entity| resolve_transparent_origin(entity, &stages.bounds_origins, instances.as_ref(), buffers.as_deref()),
+            |entity| stages.sub_orders.get(&entity).copied().unwrap_or(0),
         );
         keep_blended_unbatched(phase, draw_material, blended_draws);
     }
@@ -99,12 +100,27 @@ pub(super) fn eye_key(eye: Vec3, origin: Vec3, depth_bias: f32) -> f32 {
 
 /// The rekey and the sort themselves. `origin_of` gives a mesh's origin by its main entity; where it gives none (no
 /// mesh instance), the item's own sort centre stands in. An item drawn on top of all (`AlwaysOnTop`) keeps Bevy's key.
+#[cfg(test)]
 pub(super) fn order_by_eye_distance(
     phase: &mut SortedRenderPhase<Transparent3d>,
     eye: Vec3,
     rangefinder: &ViewRangefinder3d,
     order: &mut Vec<((FloatOrd, FloatOrd), usize)>,
     origin_of: impl Fn(MainEntity) -> Option<Vec3>,
+) {
+    let mut scratch = Vec::with_capacity(phase.items.len());
+    order_by_eye_distance_with_sub_order(phase, eye, rangefinder, &mut scratch, origin_of, |_| 0);
+    order.clear();
+    order.extend(scratch.into_iter().map(|((d, p, _), i)| ((d, p), i)));
+}
+
+pub(super) fn order_by_eye_distance_with_sub_order(
+    phase: &mut SortedRenderPhase<Transparent3d>,
+    eye: Vec3,
+    rangefinder: &ViewRangefinder3d,
+    order: &mut Vec<((FloatOrd, FloatOrd, u32), usize)>,
+    origin_of: impl Fn(MainEntity) -> Option<Vec3>,
+    sub_order_of: impl Fn(MainEntity) -> u32,
 ) {
     order.clear();
     order.extend(phase.items.values_mut().enumerate().map(|(index, item)| {
@@ -119,7 +135,8 @@ pub(super) fn order_by_eye_distance(
             }
             TransparentSortingInfo3d::AlwaysOnTop => planar,
         };
-        ((FloatOrd(item.distance), FloatOrd(planar)), index)
+        let sub = sub_order_of(item.main_entity());
+        ((FloatOrd(item.distance), FloatOrd(planar), sub), index)
     }));
     apply_order(order, |a, b| phase.items.swap_indices(a, b));
 }

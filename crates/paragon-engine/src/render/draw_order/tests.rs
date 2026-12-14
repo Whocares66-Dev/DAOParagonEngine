@@ -233,6 +233,63 @@ fn sort_by_bounds_uses_extracted_aabb_center_for_gpu_vfx() {
     );
 }
 
+/// Co-located sprite emitters attached to the same bone (e.g. Morrigan's hand smoke + purple fire)
+/// sort deterministically by `SortSubOrder` when their node origins tie, keeping alpha-blended
+/// smoke (`sub_order` without `ADDITIVE_SUB_ORDER_BIT`) ahead of additive fire.
+#[test]
+fn colocated_emitters_break_ties_by_sub_order_deterministically() {
+    use super::transparent::order_by_eye_distance_with_sub_order;
+    use bevy::render::render_phase::{DrawFunctionId, PhaseItemExtraIndex};
+    use bevy::render::render_resource::CachedRenderPipelineId;
+
+    let eye = Vec3::new(0.0, 1.5, 3.0);
+    let hand = Vec3::new(0.0, 1.2, 0.0);
+    let rangefinder = bevy::render::render_phase::ViewRangefinder3d::from_world_from_view(
+        &bevy::math::Affine3A::from_translation(eye),
+    );
+    let mut main_world = bevy::render::MainWorld::default();
+    let fire_e = main_world.spawn(SortSubOrder(ADDITIVE_SUB_ORDER_BIT)).id();
+    let smoke_e = main_world.spawn(SortSubOrder(1)).id();
+    let fire = MainEntity::from(fire_e);
+    let smoke = MainEntity::from(smoke_e);
+
+    let mut render_world = World::new();
+    render_world.init_resource::<StageEntities>();
+    render_world.insert_resource(main_world);
+    render_world.run_system_once(extract_stages).unwrap();
+    let stages = render_world.resource::<StageEntities>();
+
+    let mut phase = SortedRenderPhase::<Transparent3d>::default();
+    // Insert additive fire before alpha-blended smoke; sub_order must still place smoke first.
+    for entity in [fire, smoke] {
+        let sorting_info = TransparentSortingInfo3d::Sorted {
+            mesh_center: hand,
+            depth_bias: 0.0,
+        };
+        phase.add_retained(Transparent3d {
+            sorting_info,
+            distance: sorting_info.sort_distance(&rangefinder),
+            pipeline: CachedRenderPipelineId::new(0),
+            entity: (Entity::PLACEHOLDER, entity),
+            draw_function: DrawFunctionId(0),
+            batch_range: 0..1,
+            extra_index: PhaseItemExtraIndex::None,
+            indexed: true,
+        });
+    }
+    let mut scratch = Vec::new();
+    order_by_eye_distance_with_sub_order(
+        &mut phase,
+        eye,
+        &rangefinder,
+        &mut scratch,
+        |_| Some(hand),
+        |e| stages.sub_orders.get(&e).copied().unwrap_or(0),
+    );
+    let drawn: Vec<MainEntity> = phase.items.values().map(PhaseItem::main_entity).collect();
+    assert_eq!(drawn, [smoke, fire]);
+}
+
 #[test]
 fn missing_gpu_instance_transform_falls_back_to_mesh_center_instead_of_origin() {
     use bevy::math::{Affine3, Affine3Ext};

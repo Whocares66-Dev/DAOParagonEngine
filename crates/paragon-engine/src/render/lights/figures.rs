@@ -24,8 +24,29 @@ use paragon_core::world::state::object_table::{ObjectId, Objects};
 use std::ops::Range;
 use std::sync::Arc;
 
+/// Reach threshold (metres) identifying BioWare's far-field outdoor `_lc` sky/sun character fills
+/// (e.g. 1000–1100 m room-wide fills) as opposed to local practical torches, campfires, or spells.
+const FAR_FIELD_FILL_MIN_RADIUS: f32 = 100.0;
+/// Maximum distance (metres) to trace from a figure toward the outdoor sun through SpeedTree crowns.
+const CANOPY_SUN_RAY: f32 = 60.0;
+/// Beer-Lambert extinction per metre inside a tree crown along the direct sun ray.
+const CANOPY_SUN_EXTINCTION: f32 = 0.55;
+/// Minimum transmittance along the direct sun ray through dense foliage.
+const CANOPY_SUN_FLOOR: f32 = 0.08;
+/// Linear-light floor for far-field `_lc` character fills when standing in full tree shadow.
+const CANOPY_SHADOW_FILL_FLOOR: f32 = 0.25;
+/// Linear-light floor for SH irradiance when standing in full directional tree shadow.
+const CANOPY_SHADOW_SH_FLOOR: f32 = 0.45;
+
 impl FigureLit {
-    fn update(&mut self, scene: &SceneLights, body: &Body, subset: Option<SubsetRef<'_>>, dt: f32) {
+    fn update(
+        &mut self,
+        scene: &SceneLights,
+        body: &Body,
+        subset: Option<SubsetRef<'_>>,
+        target_canopy_sun: f32,
+        dt: f32,
+    ) {
         let stamp = scene.manager.layout_stamp();
         let shaded = scene.manager.sun().occludable && subset.is_some_and(|ids| !ids.lets_sun_in());
         let target = if shaded { SHADED_SUN } else { 1.0 };
@@ -33,9 +54,12 @@ impl FigureLit {
         if layout_changed {
             self.layout_stamp = stamp;
             self.sun_share = target;
+            self.canopy_sun = target_canopy_sun;
         } else {
             let gap = target - self.sun_share;
             self.sun_share += (dt * FADE_RATE).min(gap.abs()).copysign(gap);
+            let canopy_gap = target_canopy_sun - self.canopy_sun;
+            self.canopy_sun += (dt * FADE_RATE).min(canopy_gap.abs()).copysign(canopy_gap);
         }
 
         let probe = scene.figure_probe(body);
@@ -372,9 +396,12 @@ pub(super) struct ComputedFigureLight {
     static_count: u32,
 }
 
+#[expect(clippy::too_many_arguments, reason = "Per-figure lighting worker inputs")]
 fn compute_figure_light(
     lights: &LevelLights,
     probe_grid: Option<&super::DynamicProbeGrid>,
+    canopies: Option<&crate::render::trees::TreeCanopies>,
+    to_sun_game: Option<Vec3>,
     figure: &FigureBody,
     mut state: FigureLit,
     needs_state: bool,
@@ -387,7 +414,14 @@ fn compute_figure_light(
     let scene = &lights.scene;
     let body = &figure.body;
     let subset = scene.figure_subset(figure.subset);
-    state.update(scene, body, subset, dt);
+    let target_canopy_sun = match (canopies, to_sun_game) {
+        (Some(canopies), Some(to_sun)) if to_sun.z > 0.0 => {
+            let origin = body.centre.glam() + to_sun * 0.2;
+            canopies.transmittance(origin, to_sun, CANOPY_SUN_RAY, CANOPY_SUN_EXTINCTION, CANOPY_SUN_FLOOR)
+        }
+        _ => 1.0,
+    };
+    state.update(scene, body, subset, target_canopy_sun, dt);
     let (sun_colour, sun_direction) = match scene.low_detail_figure_sun(body, subset) {
         Some(fallback) => (
             light_colour(Vec4::from_array(fallback.colour), 1.0),
@@ -403,15 +437,33 @@ fn compute_figure_light(
         .map_or(&NO_IRRADIANCE, |p| &p.irradiance);
     let (rows, _) = raw_irr.as_chunks::<4>();
     let base_irradiance = std::array::from_fn(|i| Vec4::from_array(rows[i]));
-    let irradiance = probe_grid.map_or(base_irradiance, |grid| {
+    let mut irradiance = probe_grid.map_or(base_irradiance, |grid| {
         grid.sample_irradiance(body.centre.glam(), &base_irradiance)
     });
+    let canopy_sun = state.canopy_sun.clamp(0.0, 1.0);
+    let inv_gamma = crate::render::frame_space::WORKING_GAMMA.recip();
+    if canopy_sun < 0.999 {
+        let sh_scale = (CANOPY_SHADOW_SH_FLOOR + (1.0 - CANOPY_SHADOW_SH_FLOOR) * canopy_sun).powf(inv_gamma);
+        for row in &mut irradiance {
+            *row *= sh_scale;
+        }
+    }
+    let far_fill_scale = if canopy_sun < 0.999 {
+        (CANOPY_SHADOW_FILL_FLOOR + (1.0 - CANOPY_SHADOW_FILL_FLOOR) * canopy_sun).powf(inv_gamma)
+    } else {
+        1.0
+    };
     points.clear();
     let mut static_count = 0;
     points.extend(scene.figure_points_ranked(body, subset).filter_map(|(_, light, role)| {
         let point = light.point()?;
         static_count += u32::from(point.is_static);
-        let factor = point.flicker * point.intensity;
+        let shade = if point.is_static && point.radius >= FAR_FIELD_FILL_MIN_RADIUS {
+            far_fill_scale
+        } else {
+            1.0
+        };
+        let factor = point.flicker * point.intensity * shade;
         Some(CharacterLightData {
             pos_reach: root.transform_point(light.place.glam()).extend(point.radius),
             color: figure_light_colour(Vec4::from_array(light.colour()).truncate(), factor, role),
@@ -430,10 +482,13 @@ fn compute_figure_light(
 
 /// Choose once for each visible light state, from the owner's sphere or the mesh's own bounds.
 /// Bind the selected lamps, sun and probe to the draws that use that state.
+#[expect(clippy::too_many_arguments, reason = "Bevy system parameters")]
 pub(super) fn fill_figures(
     In(visible): In<Arc<VisibleFigures>>,
     mut commands: Commands,
     lights: Option<Res<LevelLights>>,
+    look: Option<Res<crate::render::render_path::AreaLook>>,
+    canopies: Option<Res<crate::render::trees::TreeCanopies>>,
     probe_grid: Option<Res<super::DynamicProbeGrid>>,
     mut character_lights: Option<ResMut<CharacterLights>>,
     time: Res<Time>,
@@ -459,6 +514,12 @@ pub(super) fn fill_figures(
     }
     let lights_ref = &*lights;
     let probe_grid_ref = probe_grid.as_deref().filter(|grid| grid.is_active());
+    let canopies_ref = canopies.as_deref().filter(|c| !c.is_empty());
+    // `AreaLook::sun` stores the directional light travel vector in game space (Z-up).
+    let to_sun_game = look
+        .as_deref()
+        .and_then(crate::render::render_path::AreaLook::outdoor_sun)
+        .map(|(dir, _)| (-dir).normalize_or_zero());
     let scene = &lights_ref.scene;
     let dt = time.delta_secs();
     let sun = scene.manager.sun();
@@ -506,6 +567,8 @@ pub(super) fn fill_figures(
                             compute_figure_light(
                                 lights_ref,
                                 probe_grid_ref,
+                                canopies_ref,
+                                to_sun_game,
                                 figure,
                                 initial,
                                 slot.needs_state,
@@ -532,6 +595,8 @@ pub(super) fn fill_figures(
             let (state, needs_state, sun_colour, sun_dir, probe, irradiance, static_count) = compute_figure_light(
                 lights_ref,
                 probe_grid_ref,
+                canopies_ref,
+                to_sun_game,
                 figure,
                 initial,
                 slot.needs_state,

@@ -36,12 +36,26 @@ pub(crate) use level::light_level_meshes;
 use level::light_level_meshes;
 
 /// Sun and probe state for a moving mesh or the Object that shares lighting across its meshes.
-#[derive(Component, Clone, Copy, Default)]
+#[derive(Component, Clone, Copy)]
 pub struct FigureLit {
     layout_stamp: u32,
     sun_share: f32,
+    /// Smoothed directional transmittance through SpeedTree canopies along the sun ray (`1.0` in open light).
+    canopy_sun: f32,
     probe: Option<LightId>,
     probe_fade: Option<f32>,
+}
+
+impl Default for FigureLit {
+    fn default() -> Self {
+        Self {
+            layout_stamp: 0,
+            sun_share: 1.0,
+            canopy_sun: 1.0,
+            probe: None,
+            probe_fade: None,
+        }
+    }
 }
 
 /// Safety knee and asymptotic ceiling for vanilla top-3 `FigureStatic` base authored lights.

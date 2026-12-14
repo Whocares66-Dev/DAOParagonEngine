@@ -61,9 +61,9 @@ fn open_cases() -> [Open; 6] {
     [
         open("the hero leads; the locked and the active chosen", None, &POOL, None, None, &[0, 1, 2], &[0, 1]),
         open("a leader in state 7 is locked once", Some(LOCKED_ACTIVE), &POOL[..2], None, None, &[0, 1, 2], &[0, 1]),
-        open("a leader moved takes its pool place", None, MOVED, Some(4), None, &[0, 1, 2, 4], &[2, 4]),
+        open("a leader moved takes its active place", None, MOVED, Some(4), None, &[4, 0, 1, 2], &[2, 4]),
         open("available, unavailable and suspended are left", None, &POOL[2..], None, None, &[0], &[0]),
-        open("the hero, active from its making, though another leads", None, &POOL[1..2], Some(1), None, &[0, 1], &[1]),
+        open("the hero, active from its making, though another leads", None, &POOL[1..2], Some(1), None, &[1, 0], &[1]),
         open("a summoned creature is no entry", None, &POOL[..1], None, Some(1), &[0], &[0]),
     ]
 }
@@ -667,4 +667,64 @@ fn accept_makes_the_dropped_available_and_sets_no_other_state() {
             );
         }
     }
+}
+
+#[test]
+fn accept_preserves_chosen_slot_order_for_existing_and_newly_activated_followers() {
+    use crate::game::party::membership::{ACTIVE, AVAILABLE, set_follower_state};
+    use crate::world::state::object::ObjectType;
+
+    let mut w = World::default();
+    let hero = w.hero();
+    set_follower_state(&mut w, hero, ACTIVE);
+    let alistair = w.add(
+        ObjectType::Creature,
+        "gen00fl_alistair",
+        "",
+        w.module(),
+        Default::default(),
+    );
+    let morrigan = w.add(
+        ObjectType::Creature,
+        "gen00fl_morrigan",
+        "",
+        w.module(),
+        Default::default(),
+    );
+    let leliana = w.add(
+        ObjectType::Creature,
+        "gen00fl_leliana",
+        "",
+        w.module(),
+        Default::default(),
+    );
+    for f in [alistair, morrigan, leliana] {
+        set_follower_state(&mut w, f, ACTIVE);
+    }
+    assert_eq!(
+        w.party_state().membership.active(),
+        &[hero, alistair, morrigan, leliana]
+    );
+
+    // Reordering already-active followers immediately updates the active party order.
+    let offered = [alistair, morrigan, leliana];
+    picker_submit(&mut w, &offered, &[hero, alistair, leliana, morrigan]);
+    assert_eq!(
+        w.party_state().membership.active(),
+        &[hero, alistair, leliana, morrigan]
+    );
+
+    // Inserting a newly activated follower ahead of an already-active follower keeps chosen order.
+    set_follower_state(&mut w, leliana, AVAILABLE);
+    assert_eq!(w.party_state().membership.active(), &[hero, alistair, morrigan]);
+    picker_submit(&mut w, &offered, &[hero, alistair, leliana, morrigan]);
+    set_follower_state(&mut w, leliana, ACTIVE);
+    assert_eq!(
+        w.party_state().membership.active(),
+        &[hero, alistair, leliana, morrigan]
+    );
+
+    // Reopening the picker shows chosen slots in the active party's order.
+    let (reopened_chosen, _) = picker_start(&w);
+    assert_eq!(reopened_chosen, vec![hero, alistair, leliana, morrigan]);
 }

@@ -133,6 +133,8 @@ pub fn picker_start(world: &World) -> (Vec<u32>, Vec<u32>) {
             chosen.push(o);
         }
     }
+    let active = world.party_state().membership.active();
+    chosen.sort_by_key(|id| active.iter().position(|a| a == id).unwrap_or(usize::MAX));
     (chosen, locked)
 }
 
@@ -311,6 +313,7 @@ pub fn picker_submit(world: &mut World, offered: &[u32], chosen: &[u32]) {
             queue_event(world, PARTYMEMBER_DROPPED, Some(o));
         }
     }
+    world.party_state_mut().membership.set_picker_order(chosen);
     let hero = world.hero();
     for &o in chosen {
         if o != PICKER_FREE && (o == hero || togglable(world, o)) {

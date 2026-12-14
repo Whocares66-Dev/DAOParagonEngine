@@ -901,6 +901,7 @@ Entities: 42"
             gameplay.y
         );
 
+        let hdr = paragon_gui::patch::find_instance(&patched, "OptHdrOutput_mc").expect("HDR toggle placed");
         let smaa = paragon_gui::patch::find_instance(&patched, "OptEnhancedSmaa_mc")
             .expect("SMAA anti-aliasing toggle placed");
         let lod_slider =
@@ -911,11 +912,10 @@ Entities: 42"
             gameplay.sprite, smaa.sprite,
             "Graphics should live in the opposite (right) Paragon column"
         );
+        assert_eq!(hdr.sprite, smaa.sprite);
         assert_eq!(smaa.sprite, lod_slider.sprite);
         assert_eq!(smaa.sprite, bloom_slider.sprite);
-        let hdr = paragon_gui::patch::find_instance(&patched, "OptHdrOutput_mc").expect("HDR output placed");
-        assert_eq!(hdr.sprite, bloom_slider.sprite);
-        assert!(hdr.y > bloom_slider.y);
+        assert!(hdr.y < smaa.y, "HDR toggle should sit above SMAA");
         assert!(
             lod_slider.y > smaa.y && bloom_slider.y > lod_slider.y,
             "Graphics sliders should stack cleanly beneath the SMAA toggle"

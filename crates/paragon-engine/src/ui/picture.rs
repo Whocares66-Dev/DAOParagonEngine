@@ -117,8 +117,14 @@ impl Picture {
 
 pub(crate) fn register(app: &mut App) {
     let picture = Picture::default();
-    app.insert_resource(picture.clone())
-        .add_systems(Last, sync_capture_readiness.in_set(crate::frame::LastPhase::Screenshot));
+    app.init_resource::<crate::render::screenshot::FrameCaptureReadiness>()
+        .insert_resource(picture.clone())
+        .add_systems(
+            Last,
+            sync_capture_readiness
+                .after(crate::render::screenshot::sync_frame_capture_readiness)
+                .in_set(crate::frame::LastPhase::Screenshot),
+        );
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.insert_resource(picture).add_systems(
             Core3d,
@@ -131,27 +137,10 @@ pub(crate) fn register(app: &mut App) {
     }
 }
 
-/// Computes whether the 3D scene is settled and fully loaded (no active load screen, level swap,
-/// video, pending assets, or compiling pipelines) before `RenderApp` extracts and captures `Picture`,
+/// Propagates the shared [`FrameCaptureReadiness`] gate to `Picture` for `RenderApp` extraction
 /// and flushes any completed direct-save folder thumbnails to disk.
-#[expect(clippy::too_many_arguments, reason = "Bevy system parameters")]
-fn sync_capture_readiness(
-    picture: Res<Picture>,
-    load: Option<Res<crate::ui::loadscreen::LoadScreen>>,
-    compiling: Option<Res<crate::ui::loadscreen::Compiling>>,
-    pending_assets: Option<Res<crate::world::level::pending::PendingAssets>>,
-    movies: Option<Res<crate::ui::video::Movies>>,
-    swapped: Option<Res<crate::world::transition::WorldSwappedThisFrame>>,
-    roots: Query<(), With<crate::world::level::LevelRoot>>,
-    meshes: Query<(), With<Mesh3d>>,
-) {
-    let level_present = load.is_none() || (!roots.is_empty() && !meshes.is_empty());
-    let ready = level_present
-        && !swapped.is_some_and(|s| s.0)
-        && !load.is_some_and(|l| l.loading_in_progress() || l.world_hidden())
-        && !movies.is_some_and(|m| m.playing())
-        && pending_assets.is_none_or(|p| p.is_empty())
-        && compiling.is_none_or(|c| !c.is_compiling());
+fn sync_capture_readiness(picture: Res<Picture>, readiness: Res<crate::render::screenshot::FrameCaptureReadiness>) {
+    let ready = readiness.world_settled;
     let completed = {
         let mut state = picture.0.lock().unwrap();
         state.ready = ready;
@@ -364,34 +353,41 @@ mod tests {
     #[test]
     fn readiness_gates_capture_until_load_screen_and_swap_clear() {
         let mut world = World::new();
+        world.init_resource::<crate::render::screenshot::FrameCaptureReadiness>();
         world.init_resource::<Picture>();
         world.init_resource::<crate::ui::loadscreen::LoadScreen>();
         world.init_resource::<crate::ui::loadscreen::Compiling>();
         world.init_resource::<crate::world::transition::WorldSwappedThisFrame>();
+        let sync = |world: &mut World| {
+            world
+                .run_system_once(crate::render::screenshot::sync_frame_capture_readiness)
+                .unwrap();
+            world.run_system_once(sync_capture_readiness).unwrap();
+        };
         // No LevelRoot / Mesh3d yet -> not ready.
-        world.run_system_once(sync_capture_readiness).unwrap();
+        sync(&mut world);
         assert!(!world.resource::<Picture>().is_ready());
 
         world.spawn(crate::world::level::LevelRoot);
         world.spawn(Mesh3d::default());
-        world.run_system_once(sync_capture_readiness).unwrap();
+        sync(&mut world);
         assert!(world.resource::<Picture>().is_ready());
 
         // Active load screen before outro blocks capture.
         world.resource_mut::<crate::ui::loadscreen::LoadScreen>().up = true;
-        world.run_system_once(sync_capture_readiness).unwrap();
+        sync(&mut world);
         assert!(!world.resource::<Picture>().is_ready());
 
         // Once outro completes and load screen drops, capture is ready again.
         world.resource_mut::<crate::ui::loadscreen::LoadScreen>().up = false;
-        world.run_system_once(sync_capture_readiness).unwrap();
+        sync(&mut world);
         assert!(world.resource::<Picture>().is_ready());
 
         // World swap on this frame blocks capture.
         world
             .resource_mut::<crate::world::transition::WorldSwappedThisFrame>()
             .0 = true;
-        world.run_system_once(sync_capture_readiness).unwrap();
+        sync(&mut world);
         assert!(!world.resource::<Picture>().is_ready());
     }
 

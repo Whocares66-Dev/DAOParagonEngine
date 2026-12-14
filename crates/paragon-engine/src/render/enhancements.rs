@@ -600,6 +600,13 @@ pub(crate) fn register_graphics_options(
         column: Some(ModOptionsColumn::Right),
         entries: vec![
             ModOptionEntry::toggle(
+                KEY_HDR_OUTPUT,
+                "HDR",
+                "Use HDR when the current display supports it.",
+                // Environment overrides affect rendering only, never the saved preference.
+                HdrOutputPreference::default().is_enabled(),
+            ),
+            ModOptionEntry::toggle(
                 KEY_SMAA,
                 "SMAA anti-aliasing",
                 "Smooths jagged edges on foliage and geometry.",
@@ -625,14 +632,6 @@ pub(crate) fn register_graphics_options(
                 "Glow around bright lights and effects.",
                 BLOOM_LABELS.iter().map(|s| (*s).to_owned()).collect(),
                 enhancements.bloom.to_choice(),
-            ),
-            ModOptionEntry::choice(
-                KEY_HDR_OUTPUT,
-                "HDR output",
-                "Use HDR when the current display supports it.",
-                vec!["Auto".to_owned(), "Off".to_owned()],
-                // Environment overrides affect rendering only, never the saved preference.
-                HdrOutputPreference::default().to_choice(),
             ),
         ],
     });
@@ -666,8 +665,8 @@ pub(super) fn sync_graphics_options(
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_BLOOM) {
         next.bloom = BloomMode::from_choice(choice);
     }
-    if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT) {
-        next.hdr_output = HdrOutputPreference::from_choice(choice);
+    if let Some(enabled) = registry.get_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT) {
+        next.hdr_output = HdrOutputPreference::from_bool(enabled);
     }
     if let Some(settings) = settings {
         settings.graphics.enhancements.apply(&mut next);
@@ -998,18 +997,18 @@ mod tests {
                 .add_systems(Startup, register_graphics_options)
                 .add_systems(Update, sync_graphics_options);
             app.update();
-            app.world_mut().resource_mut::<ModOptionsRegistry>().set_choice(
+            app.world_mut().resource_mut::<ModOptionsRegistry>().set_bool(
                 GRAPHICS_MOD_ID,
                 KEY_HDR_OUTPUT,
-                saved.to_choice(),
+                saved.is_enabled(),
             );
             app.update();
             assert_eq!(app.world().resource::<GraphicsEnhancements>().hdr_output, expected);
             assert_eq!(
                 app.world()
                     .resource::<ModOptionsRegistry>()
-                    .get_choice(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT),
-                Some(saved.to_choice())
+                    .get_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT),
+                Some(saved.is_enabled())
             );
         }
     }
@@ -1059,7 +1058,7 @@ mod tests {
             reg.set_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE, LodDistanceMode::Max.to_choice());
             reg.set_choice(GRAPHICS_MOD_ID, KEY_BLOOM, BloomMode::Vanilla.to_choice());
             reg.set_choice(GRAPHICS_MOD_ID, KEY_AO, AoMode::High.to_choice());
-            reg.set_choice(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT, HdrOutputPreference::Off.to_choice());
+            reg.set_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT, HdrOutputPreference::Off.is_enabled());
             reg.set_bool(GRAPHICS_MOD_ID, KEY_SMAA, false);
         }
         app.update();

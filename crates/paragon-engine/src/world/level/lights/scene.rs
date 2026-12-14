@@ -153,16 +153,21 @@ impl SceneLights {
     }
 
     /// All figure-domain point lights (`FigureStatic` and `FigureDynamic`, matching vanilla
-    /// `ChooseForMoving`) that reach the figure, in list order, tagged with whether each is in the
-    /// vanilla top-3 `FigureStatic` set (`BaseAuthored`, ranked by `ranks_before`) or an extra /
-    /// dynamic light (`LinearExtra`).
+    /// `ChooseForMoving`) plus practical local fire/VFX lights (`LevelStatic` flickering flames and
+    /// visible `LevelDynamic` VFX lights not already represented by a nearby figure-domain twin)
+    /// that reach the figure, tagged with whether each is in the vanilla top-3 `FigureStatic` set
+    /// (`BaseAuthored`, ranked by `ranks_before`) or an extra / dynamic light (`LinearExtra`).
     pub(crate) fn figure_points_ranked<'a>(
         &'a self,
         body: &'a Body,
         subset: Option<SubsetRef<'a>>,
     ) -> impl Iterator<Item = (LightId, &'a SceneLight, FigureLightRole)> + 'a {
+        use crate::render::practical_lights::{MAX_LIGHT_REACH, MIN_LIGHT_REACH};
+        const TWIN_DEDUP_DIST_SQ: f32 = 0.5 * 0.5;
+
         let rooms = self.manager.rooms();
         let mut top3: [Option<Candidate>; 3] = [None; 3];
+        let mut emitted_places: Vec<paragon_core::math::Vec3> = Vec::new();
         for &id in self.manager.list(ListKind::FigureStatic) {
             let Some(light) = self.manager.light(id) else {
                 continue;
@@ -175,6 +180,7 @@ impl SceneLights {
             if score <= 0.0 {
                 continue;
             }
+            emitted_places.push(light.place);
             let candidate = Candidate {
                 light: id,
                 priority: light.priority,
@@ -191,27 +197,75 @@ impl SceneLights {
         }
         let base_ids = top3.map(|slot| slot.map(|c| c.light));
 
-        [(ListKind::FigureStatic, false), (ListKind::FigureDynamic, true)]
-            .into_iter()
-            .flat_map(move |(list, dynamic)| {
-                self.manager.list(list).iter().filter_map(move |&id| {
-                    let light = self.manager.light(id)?;
-                    let reaches = if dynamic {
-                        light.shown
-                    } else {
-                        !light.occludable || subset.is_none_or(|ids| ids.contains(light.id))
-                    };
-                    if !reaches || light.score(body, rooms) <= 0.0 {
-                        return None;
-                    }
-                    let role = if !dynamic && base_ids.contains(&Some(id)) {
-                        FigureLightRole::BaseAuthored
-                    } else {
-                        FigureLightRole::LinearExtra
-                    };
-                    Some((id, light, role))
-                })
-            })
+        let mut results = Vec::with_capacity(emitted_places.len() + 4);
+        for (list, dynamic) in [(ListKind::FigureStatic, false), (ListKind::FigureDynamic, true)] {
+            for &id in self.manager.list(list) {
+                let Some(light) = self.manager.light(id) else {
+                    continue;
+                };
+                let reaches = if dynamic {
+                    light.shown
+                } else {
+                    !light.occludable || subset.is_none_or(|ids| ids.contains(light.id))
+                };
+                if !reaches || light.score(body, rooms) <= 0.0 {
+                    continue;
+                }
+                if dynamic {
+                    emitted_places.push(light.place);
+                }
+                let role = if !dynamic && base_ids.contains(&Some(id)) {
+                    FigureLightRole::BaseAuthored
+                } else {
+                    FigureLightRole::LinearExtra
+                };
+                results.push((id, light, role));
+            }
+        }
+
+        // Practical flickering fire/flame lights (`LevelStatic` and `LevelDynamic`) that have no
+        // figure-domain twin at the same spot (checking all figure lights including hidden ones so a
+        // hidden dual-domain twin never leaks its level counterpart): these already light the floor
+        // and cast character shadows (`practical_lights.rs`), so nearby characters catch their warm
+        // firelight too without double-lighting `_ll`/`_lc` pairs.
+        let figure_dynamic_places: Vec<paragon_core::math::Vec3> = self
+            .manager
+            .list(ListKind::FigureDynamic)
+            .iter()
+            .filter_map(|&id| Some(self.manager.light(id)?.place))
+            .collect();
+        for list in [ListKind::LevelStatic, ListKind::LevelDynamic] {
+            for &id in self.manager.list(list) {
+                if !self.manager.is_flickering(id) {
+                    continue;
+                }
+                let Some(light) = self.manager.light(id) else {
+                    continue;
+                };
+                if !light.shown {
+                    continue;
+                }
+                let Some(point) = light.point() else {
+                    continue;
+                };
+                if !(MIN_LIGHT_REACH..=MAX_LIGHT_REACH).contains(&point.radius) {
+                    continue;
+                }
+                if light.score(body, rooms) <= 0.0 {
+                    continue;
+                }
+                let has_twin = emitted_places.iter().chain(&figure_dynamic_places).any(|&p| {
+                    let d = p - light.place;
+                    d.x * d.x + d.y * d.y + d.z * d.z < TWIN_DEDUP_DIST_SQ
+                });
+                if has_twin {
+                    continue;
+                }
+                emitted_places.push(light.place);
+                results.push((id, light, FigureLightRole::LinearExtra));
+            }
+        }
+        results.into_iter()
     }
 
     /// All figure-domain point lights (`FigureStatic` and `FigureDynamic`, matching vanilla

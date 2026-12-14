@@ -250,7 +250,7 @@ pub(crate) fn simulate_emitters(
                     .copied()
                     .unwrap_or_default();
                 sim.fade_by_distance(real_seconds, eye.at, reach);
-                sim.pending_frame = Some((frame, reach));
+                sim.pending_frame = Some((frame, reach, Vec3::from(now.translation)));
             }
         },
     );
@@ -267,7 +267,7 @@ pub(crate) fn simulate_emitters(
             let Some(emitter) = asset.emitter(sim.item()) else {
                 continue;
             };
-            let Some((frame, reach)) = sim.pending_frame.take() else {
+            let Some((frame, reach, node_origin)) = sim.pending_frame.take() else {
                 show(&mut visibility, sim.mesh_entity, false);
                 if let Some((splat_entity, _)) = sim.splat_mesh.as_ref() {
                     show(&mut visibility, *splat_entity, false);
@@ -322,12 +322,16 @@ pub(crate) fn simulate_emitters(
                     .and_then(|quads| write_quads(&sim.mesh, quads, meshes, writes, &mut sim.scratch))
                     .map(|(aabb, _)| aabb)
             };
-            // The emitter sorts as one, by the centre of its quads (#380); an Aabb set only when it moves, or Bevy
-            // extracts the mesh anew each frame.
+            // Sort the emitter by its node's level-space origin (`SODistanceSort::DistanceSquaredToEye`
+            // 0x0046F470) rather than the fluctuating particle cloud midpoint, so co-located emitters
+            // attached to the same bone (e.g. smoke + fire) never flip draw order as particles spawn.
             if let Some(aabb) = written
                 && let Ok(mut current) = bounds.get_mut(sim.mesh_entity)
             {
-                current.set_if_neq(aabb);
+                current.set_if_neq(bevy::camera::primitives::Aabb {
+                    center: node_origin.into(),
+                    half_extents: aabb.half_extents,
+                });
             }
             show(&mut visibility, sim.mesh_entity, written.is_some());
         }

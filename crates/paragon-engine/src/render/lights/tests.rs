@@ -484,21 +484,33 @@ fn a_figures_registers_go_into_its_material() {
 }
 
 #[test]
-fn canopy_shades_irradiance_but_preserves_authored_far_field_character_fill() {
+fn canopy_shades_irradiance_and_far_field_fill_while_preserving_local_fire() {
     use crate::render::render_path::{AreaLook, PathCamera};
     use crate::render::trees::{TreeCanopies, TreeCanopy};
+    use paragon_core::rendering::lights::manager::Flicker;
 
     let mut app = level();
     let seen = figure(&mut app, ViewVisibility::VISIBLE);
-    // Denerim's char_6 is a static 1100 m _lc fill. Use constant SH for the sky baseline.
+    // Denerim's char_6 is a static 1100 m _lc fill; nearby campfire is a flickering LevelStatic flame.
     let colour = Vec3::new(0.2325, 0.300, 0.2325);
     let fill = LevelLamp {
         colour,
         radius: 1100.0,
         ..lamp(100.0)
     };
+    let campfire = LevelLamp {
+        at: Vec3::new(1.5, 0.0, 1.0),
+        colour: Vec3::new(2.0, 0.8, 0.25),
+        radius: 10.0,
+        flicker: Flicker {
+            variation: 0.15,
+            period: 0.4,
+            period_delta: 0.1,
+        },
+        ..lamp(10.0)
+    };
     let mut raw = [0.0; 48];
-    for channel in raw.chunks_exact_mut(16) {
+    for channel in raw.as_chunks_mut::<16>().0 {
         channel[15] = 0.2;
     }
     app.init_resource::<DynamicProbeGrid>()
@@ -508,7 +520,7 @@ fn canopy_shades_irradiance_but_preserves_authored_far_field_character_fill() {
             ..default()
         })
         .insert_resource(LevelLights::of_lamps_and_probes(
-            vec![],
+            vec![campfire],
             vec![fill],
             [(Vec3::ZERO, raw)],
             3,
@@ -521,17 +533,27 @@ fn canopy_shades_irradiance_but_preserves_authored_far_field_character_fill() {
     let expected = figure_light_colour(colour, 1.0, FigureLightRole::BaseAuthored);
     assert_eq!(open.light_color[0], expected);
     assert_eq!(probe_grid::eval_sh_matrix(&open.irradiance, Vec3::Z), Vec3::splat(0.2));
+    // Practical flickering LevelStatic fire reaches the character as LinearExtra (`w == 1.0`).
+    assert_eq!(open.light_position_reach[1].w, 10.0);
+    assert_eq!(open.light_color[1].w, 1.0);
+    assert!(open.light_color[1].x > 1.0);
 
     app.insert_resource(TreeCanopies::new(vec![TreeCanopy {
         center: Vec3::Z * 5.0,
         inv_radii: Vec3::splat(0.25),
         radius_xy: 4.0,
     }]));
-    frame(&mut app, 0.0);
+    // Advance enough time for FigureLit::canopy_sun fade to settle under the canopy.
+    frame(&mut app, 1.0);
     let shaded = character_params(&app, seen);
     assert!(probe_grid::eval_sh_matrix(&shaded.irradiance, Vec3::Z).max_element() < 0.2);
     assert_eq!(shaded.light_position_reach[0].w, 1100.0);
-    assert_eq!(shaded.light_color[0], expected);
+    // Far-field _lc fill is attenuated in directional tree shadow, while keeping directional readability.
+    assert!(shaded.light_color[0].x < expected.x * 0.7);
+    assert!(shaded.light_color[0].x > expected.x * 0.2);
+    // Local practical fire light is NOT dimmed by tree shadow (stays bright despite flicker).
+    assert_eq!(shaded.light_position_reach[1].w, 10.0);
+    assert!(shaded.light_color[1].x > 1.0);
 }
 
 #[test]

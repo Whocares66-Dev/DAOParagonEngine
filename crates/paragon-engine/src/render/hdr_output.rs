@@ -37,12 +37,12 @@ impl HdrOutputPreference {
         }
     }
 
-    pub fn from_choice(index: usize) -> Self {
-        if index == 1 { Self::Off } else { Self::Auto }
+    pub fn from_bool(enabled: bool) -> Self {
+        if enabled { Self::Auto } else { Self::Off }
     }
 
-    pub fn to_choice(self) -> usize {
-        usize::from(self == Self::Off)
+    pub fn is_enabled(self) -> bool {
+        self == Self::Auto
     }
 }
 

@@ -65,12 +65,48 @@ pub struct Membership {
     pool: Vec<u32>,
     records: std::collections::BTreeMap<u32, FollowerInfo>,
     non_party: Vec<u32>,
+    /// Slot order accepted in the party picker, applied immediately to already-active members
+    /// and again as queued `PARTYMEMBER_ADDED` scripts activate newly chosen followers.
+    picker_order: Vec<u32>,
 }
 
 impl Membership {
     /// The active party in its order (`CCParty::IsInParty` 0x00631830 asks it).
     pub fn active(&self) -> &[u32] {
         &self.active
+    }
+
+    /// Reorders `active` to match the party picker's chosen slot order and remembers that order
+    /// until all chosen members have been activated by their queued `PARTYMEMBER_ADDED` scripts.
+    pub(crate) fn set_picker_order(&mut self, order: &[u32]) {
+        self.picker_order.clear();
+        for &id in order {
+            if id != crate::game_modes::screens::PICKER_FREE && !self.picker_order.contains(&id) {
+                self.picker_order.push(id);
+            }
+        }
+        self.apply_picker_order();
+    }
+
+    fn apply_picker_order(&mut self) {
+        if self.picker_order.is_empty() {
+            return;
+        }
+        let mut reordered = Vec::with_capacity(self.active.len());
+        for &id in &self.picker_order {
+            if self.active.contains(&id) && !reordered.contains(&id) {
+                reordered.push(id);
+            }
+        }
+        for &id in &self.active {
+            if !reordered.contains(&id) {
+                reordered.push(id);
+            }
+        }
+        self.active = reordered;
+        if self.picker_order.iter().all(|id| self.active.contains(id)) {
+            self.picker_order.clear();
+        }
     }
 
     /// The pool in the order its members joined (`CCParty::IsInPartyPool` 0x006316F0 asks it).
@@ -413,9 +449,11 @@ fn add(game: &mut Game<'_>, o: u32) {
     }
     join_party_group(game.world, o);
     let at = join_at(game.world, o);
-    let active = &mut game.world.party_state_mut().membership.active;
-    active.insert(at, o);
-    if active.len() == 1 {
+    let membership = &mut game.world.party_state_mut().membership;
+    membership.active.insert(at, o);
+    membership.apply_picker_order();
+    let len = membership.active.len();
+    if len == 1 {
         game.world.party_state_mut().leader = o;
         set_selection(game.world, o, false);
     }

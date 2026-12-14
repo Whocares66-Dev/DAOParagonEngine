@@ -184,7 +184,10 @@ pub(crate) fn spawn_effect(
                     name,
                     Some(emitter_mesh()),
                     level_root,
-                    MeshMaterial3d(m.clone()),
+                    (
+                        crate::render::draw_order::SortSubOrder(i as u32),
+                        MeshMaterial3d(m.clone()),
+                    ),
                 ),
                 VfxMaterial::Distortion(m) => spawn_hidden_mesh(
                     commands,

@@ -13,7 +13,10 @@
 //! ([`order_transparent`], #430). Blended `DrawMaterial` items retain individual draws so indirect instance compaction
 //! preserves their sorted order.
 
-use crate::render::material::{character::DaoCharacter, effects::DaoVfxMesh};
+use crate::render::material::{
+    character::DaoCharacter,
+    effects::{DaoVfx, DaoVfxMesh},
+};
 use bevy::camera::primitives::Aabb;
 use bevy::core_pipeline::core_3d::Transparent3d;
 use bevy::ecs::schedule::ScheduleCleanupPolicy;
@@ -49,11 +52,22 @@ pub enum DrawStage {
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SortByBounds;
 
+/// Deterministic tie-breaker for co-located transparent meshes (such as overlapping smoke and additive
+/// flame emitters attached to the same bone): smaller values draw first when eye distance ties.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SortSubOrder(pub u32);
+
+/// Bit set in [`SortSubOrder`] for additive VFX sprite emitters so co-located alpha-blended smoke
+/// always draws before additive fire/glow.
+const ADDITIVE_SUB_ORDER_BIT: u32 = 1 << 16;
+
 pub struct DrawOrderPlugin;
 
 impl Plugin for DrawOrderPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(mark_ring).add_observer(mark_character);
+        app.add_observer(mark_ring)
+            .add_observer(mark_character)
+            .add_observer(mark_vfx_additive);
         if app.get_sub_app(RenderApp).is_none() {
             return;
         }
@@ -102,6 +116,7 @@ struct StageEntities {
     rings: MainEntityHashSet,
     characters: MainEntityHashSet,
     bounds_origins: MainEntityHashMap<Vec3>,
+    sub_orders: MainEntityHashMap<u32>,
 }
 
 fn extract_stages(
@@ -117,6 +132,8 @@ fn extract_stages(
         >,
     >,
     mut removed_bounds: Extract<RemovedComponents<SortByBounds>>,
+    changed_sub_orders: Extract<Query<(Entity, &SortSubOrder), Changed<SortSubOrder>>>,
+    mut removed_sub_orders: Extract<RemovedComponents<SortSubOrder>>,
     mut stages: ResMut<StageEntities>,
 ) {
     for entity in removed.read() {
@@ -145,6 +162,37 @@ fn extract_stages(
             MainEntity::from(entity),
             global.transform_point(Vec3::from(aabb.center)),
         );
+    }
+    for entity in removed_sub_orders.read() {
+        stages.sub_orders.remove(&MainEntity::from(entity));
+    }
+    for (entity, order) in &changed_sub_orders {
+        stages.sub_orders.insert(MainEntity::from(entity), order.0);
+    }
+}
+
+/// Tags additive sprite emitters (`DstFactor::One`) with [`ADDITIVE_SUB_ORDER_BIT`] so co-located
+/// smoke (`Blend`) always renders before co-located fire/glow (`Addv`).
+fn mark_vfx_additive(
+    insert: On<Insert<MeshMaterial3d<DaoVfx>>>,
+    mut commands: Commands,
+    meshes: Query<(&MeshMaterial3d<DaoVfx>, Option<&SortSubOrder>)>,
+    materials: Res<Assets<DaoVfx>>,
+) {
+    let Ok((handle, existing)) = meshes.get(insert.entity) else {
+        return;
+    };
+    let is_additive = materials.get(&handle.0).is_some_and(|material| {
+        material
+            .state
+            .blend
+            .is_some_and(|blend| blend.color.dst_factor == bevy::render::render_resource::BlendFactor::One)
+    });
+    if is_additive {
+        let base = existing.map_or(0, |order| order.0);
+        commands
+            .entity(insert.entity)
+            .insert_if_neq(SortSubOrder(base | ADDITIVE_SUB_ORDER_BIT));
     }
 }
 

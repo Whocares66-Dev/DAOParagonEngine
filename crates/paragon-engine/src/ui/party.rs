@@ -193,7 +193,8 @@ pub(crate) fn pointer(
     }
 }
 
-/// A stage click only changes the picker's slots. Selecting outside camp also requests a new portrait.
+/// A stage click only changes the picker's slots. Selecting outside camp requests a portrait only
+/// when the follower does not already have a rendered portrait, avoiding a token-swap flicker.
 fn select_under_cursor(
     In(who): In<u32>,
     tree: Res<SharedTree>,
@@ -201,6 +202,7 @@ fn select_under_cursor(
     table: Res<Objects>,
     places: Query<&Place>,
     scripts: Query<&ScriptState>,
+    portrait_names: Option<Res<crate::ui::portrait::PortraitNames>>,
     mut portraits: MessageWriter<paragon_core::gui::PortraitRender>,
 ) {
     use paragon_core::game::party::membership::{ACTIVE, AVAILABLE, leader};
@@ -232,7 +234,8 @@ fn select_under_cursor(
             .and_then(|area| scripts.get(area).ok())
             .and_then(|script| script.locals.ints.get("AREA_PARTY_CAMP"))
             .is_some_and(|camp| *camp != 0);
-        if !in_camp {
+        let has_portrait = portrait_names.is_some_and(|names| names.0.contains_key(&who));
+        if !in_camp && !has_portrait {
             portraits.write(paragon_core::gui::PortraitRender { creature: who });
         }
         if let Some(slot) = chosen.iter_mut().find(|slot| **slot == PICKER_FREE) {
@@ -628,6 +631,16 @@ mod scene_tests {
             .run_system_cached_with(select_under_cursor, follower)
             .unwrap();
         assert_eq!(tree.lock().picker.as_ref().unwrap().chosen, [hero, PICKER_FREE, 100]);
+        assert_eq!(app.world().resource::<Messages<PortraitRender>>().len(), before + 1);
+
+        // Selecting a follower whose portrait is already registered does not trigger a redundant re-render.
+        let mut names = crate::ui::portrait::PortraitNames::default();
+        names.0.insert(follower, "portrait_follower0".into());
+        app.insert_resource(names);
+        app.world_mut()
+            .run_system_cached_with(select_under_cursor, follower)
+            .unwrap();
+        assert_eq!(tree.lock().picker.as_ref().unwrap().chosen, [hero, follower, 100]);
         assert_eq!(app.world().resource::<Messages<PortraitRender>>().len(), before + 1);
     }
 

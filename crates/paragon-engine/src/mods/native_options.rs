@@ -452,11 +452,11 @@ mod tests {
         {
             let mut reg = app.world_mut().resource_mut::<ModOptionsRegistry>();
             assert!(reg.set_bool(GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS, true));
+            assert!(reg.set_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT, false));
             assert!(reg.set_bool(GRAPHICS_MOD_ID, KEY_SMAA, false));
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE, LodDistanceMode::Max.to_choice()));
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_AO, AoMode::High.to_choice()));
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_BLOOM, BloomMode::Highlights.to_choice()));
-            assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT, 1));
             assert!(reg.set_bool(DEBUG_MOD_ID, KEY_SHOW_STATS, true));
             assert!(reg.set_choice(UI_MOD_ID, KEY_UI_SCALE, 3)); // Large (115%)
         }
@@ -479,6 +479,8 @@ mod tests {
 ControlledCharacterTactics = true
 
 [Graphics]
+# Use HDR when the current display supports it.
+HdrOutput = false
 # Smooths jagged edges on foliage and geometry.
 EnhancedSmaa = false
 # Draw distance for full-detail models and trees.
@@ -487,8 +489,6 @@ LodDistance = Max
 EnhancedAo = High
 # Glow around bright lights and effects.
 EnhancedBloom = Highlights
-# Use HDR when the current display supports it.
-HdrOutput = Off
 
 [Debug]
 # Show performance stats, e.g. FPS
@@ -514,7 +514,7 @@ ui_scale = Large (115%)
             reg2.get_choice(GRAPHICS_MOD_ID, KEY_BLOOM),
             Some(BloomMode::Highlights.to_choice())
         );
-        assert_eq!(reg2.get_choice(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT), Some(1));
+        assert_eq!(reg2.get_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT), Some(false));
         assert_eq!(reg2.get_bool(DEBUG_MOD_ID, KEY_SHOW_STATS), Some(true));
         assert_eq!(reg2.get_choice(UI_MOD_ID, KEY_UI_SCALE), Some(3));
     }
