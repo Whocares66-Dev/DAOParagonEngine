@@ -3,8 +3,8 @@
 //! by the scripts' index, counted from 1 (`EntryOf` 0x007ADCF0).
 //!
 //! A creature with no tactics (anything outside the party's pool) answers every getter with its default and takes no
-//! write. The AI scripts (`ai_main_h_2`) read the rows with these getters and decide what a row means; the engine
-//! decides nothing with them.
+//! write. The AI scripts (`ai_main_h_2`) read the rows with these getters. During combat decisions the script's
+//! rounded ability cost also has to pass the cast command's resource check.
 
 use crate::ai::tactics::party_tactics::PartyTactics;
 use crate::ai::tactics::row::TacticRow;
@@ -85,9 +85,29 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// `IsTacticEnabled` (0x0066ACC0): whether the row is in use ([`TacticRow::in_use`]).
+    /// `IsTacticEnabled` (0x0066ACC0) reads [`TacticRow::in_use`]. During the caller's own command completion,
+    /// skip an ability the cast gate would refuse for cost. Otherwise the script can round the cost down,
+    /// issue a command that completes immediately and select the same row again every frame.
     pub(crate) fn is_tactic_enabled(&self, m: &mut Machine) -> Result<(), String> {
-        push_row_value(self.game.world, m, Value::Int(0), |r| Value::Int(r.in_use().into()))
+        let creature = m.pop_object()?;
+        let index = m.pop_int()?;
+        let world = &*self.game.world;
+        let row = PartyTactics::of(world, creature).and_then(|t| t.row(index));
+        let enabled = row.is_some_and(|r| {
+            if !r.in_use() || r.command() != crate::ai::tactics::row::USE_ABILITY || creature != m.caller {
+                return r.in_use();
+            }
+            let event = world.script_state(creature).and_then(|s| s.current_event_ref());
+            if event.is_some_and(|e| e.kind == crate::game::commands::COMMAND_COMPLETE)
+                && let (Some(stats), Some(c)) = (world.properties(creature), world.creature(creature))
+            {
+                return crate::game::abilities::gate::unpaid_cost(self.game.tables, stats, &c.modal, r.command_param())
+                    .is_none();
+            }
+            true
+        });
+        m.push(Value::Int(enabled.into()));
+        Ok(())
     }
 
     /// `GetTacticTargetType` (0x0066AD80).

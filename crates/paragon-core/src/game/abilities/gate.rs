@@ -79,6 +79,18 @@ fn engine_cost(cost: f32, fatigue: f32) -> f32 {
     factor * cost
 }
 
+/// The exact cost and available resource on a failed cost check. Turning off a mode is free.
+pub(crate) fn unpaid_cost(
+    tables: &dyn Data,
+    properties: &crate::world::properties::set::CreatureProperties,
+    modal: &[i32],
+    ability: i32,
+) -> Option<(f32, f32)> {
+    let mana = properties.value(crate::game::combat::MANA_STAMINA, CURRENT);
+    let cost = engine_cost(abi_base::cost(tables, ability), properties.value(FATIGUE, MODIFIER));
+    (cost > mana && !modal.contains(&BLOOD_MAGIC) && !modal.contains(&ability)).then_some((cost, mana))
+}
+
 /// `CCCreatureStats::CanUseAbility(ability, reason, tag)` (0x0071CE90): the module's head, in its order. `tag` is the
 /// item's tag for an item ability. Ok is the line a pass leaves written (the conditions' stray one, or none).
 pub(crate) fn can_use_ability(
@@ -137,9 +149,7 @@ pub(crate) fn can_use_ability(
             "an effect on the caster disables abilities of this type".into(),
         ));
     }
-    let mana = properties.value(crate::game::combat::MANA_STAMINA, CURRENT);
-    let cost = engine_cost(abi_base::cost(tables, ability), properties.value(FATIGUE, MODIFIER));
-    if cost > mana && !c.modal.contains(&BLOOD_MAGIC) {
+    if let Some((cost, mana)) = unpaid_cost(tables, properties, &c.modal, ability) {
         let uses_mana = uses_mana(tables, properties.value(CURRENT_CLASS, BASE) as i32);
         return Err(no(
             FAILED,

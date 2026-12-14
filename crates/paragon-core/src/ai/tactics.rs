@@ -1,9 +1,9 @@
 //! A party member's tactics: the rows "against this target, in this condition, do this" that the player edits on the
 //! tactics screen and the AI scripts read in a fight.
 //!
-//! The engine decides nothing with a row. It keeps them on the creature, hands them to the scripts, answers the
-//! screen's questions about what may be put in a row, switches presets and saves it all; what a row means is the
-//! scripts' (`ai_main_h_2`). No engine code reads a row but the script getters, the screen and the save
+//! The scripts (`ai_main_h_2`) choose the row. During command completion the script getter skips ability
+//! rows that fail the cast command's cost check. The engine stores the rows on the creature and handles
+//! the screen, presets and saves. Only the script getters, the screen and the save read a row
 //! (`PartyTactics::GetEntryAt` 0x007ADA40 has one caller, `EntryOf` 0x007ADCF0, whose callers are the script handlers).
 //!
 //! What happens, in order:

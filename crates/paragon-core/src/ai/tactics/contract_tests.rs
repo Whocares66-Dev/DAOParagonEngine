@@ -79,6 +79,42 @@ pub(super) fn party() -> (World, u32, u32, u32) {
     (w, hero, a, b)
 }
 
+#[test]
+fn combat_tactics_skip_an_unaffordable_fractional_cost_until_stamina_recovers() {
+    use crate::game::abilities::gate::{BLOOD_MAGIC, FATIGUE};
+    use crate::game::combat::MANA_STAMINA;
+    use crate::scripting::event_types::command_complete;
+    use crate::world::properties::{CURRENT, MODIFIER};
+
+    let (mut w, hero, a, _) = party();
+    let data = tables().float(1, "Cost", 50, 25.0);
+    w.abilities_mut(a)
+        .unwrap()
+        .give(crate::game::abilities::held::AbilityType::Talent, 50);
+    set_entry(&mut w, a, 1, [1, 3, 10, super::row::USE_ABILITY, 50]);
+    set_entry(&mut w, a, 2, [1, 3, 10, 2, 0]);
+    let check = |w: &mut World, caller, index| run(w, caller, IS_TACTIC_ENABLED, &[O(a), I(index)], Some(&data));
+    // Oghren in the Vigil's Keep ambush had 32 stamina for a 32.456 point talent.
+    let stats = w.properties_mut(a).unwrap();
+    stats.store(FATIGUE, MODIFIER, 29.825);
+    stats.store(MANA_STAMINA, CURRENT, 32.0);
+    assert_eq!(check(&mut w, a, 1), [I(1)]);
+    w.script_state_mut(a)
+        .unwrap()
+        .replace_current_event(command_complete::successful_wait(a));
+    assert_eq!(check(&mut w, a, 1), [I(0)]);
+    assert_eq!(check(&mut w, a, 2), [I(1)]);
+    assert_eq!(check(&mut w, hero, 1), [I(1)]);
+    w.creature_mut(a).unwrap().modal.push(50);
+    assert_eq!(check(&mut w, a, 1), [I(1)]);
+    w.creature_mut(a).unwrap().modal.clear();
+    w.creature_mut(a).unwrap().modal.push(BLOOD_MAGIC);
+    assert_eq!(check(&mut w, a, 1), [I(1)]);
+    w.creature_mut(a).unwrap().modal.clear();
+    w.properties_mut(a).unwrap().store(MANA_STAMINA, CURRENT, 33.0);
+    assert_eq!(check(&mut w, a, 1), [I(1)]);
+}
+
 /// A script command run as `caller`'s with the tables, and the stack it leaves.
 pub(super) fn call(w: &mut World, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
     run(w, caller, command, args, Some(&tables()))
