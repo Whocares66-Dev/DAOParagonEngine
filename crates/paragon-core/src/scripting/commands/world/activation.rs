@@ -22,6 +22,27 @@ impl Functions<'_> {
         let active = m.pop_int()? != 0;
         let animation = opt_int(m, args, 3, 0)?;
         let vfx = opt_int(m, args, 4, 0)?;
+        // Awakening content compatibility. Kal'Hirol's ambient fight script places
+        // and activates the team only if the previous scene has fully retired.
+        // It also forwards ENTER to trigger_core, whose generic encounter loop
+        // can wake individual apparitions at their offstage positions (100 m
+        // below the floor). Only the scene owner can start them at their marks.
+        // Keep the generic handler's other work and all normal encounters intact.
+        if active
+            && m.script.eq_ignore_ascii_case("trigger_core")
+            && self
+                .game
+                .world
+                .script_state(m.caller)
+                .is_some_and(|s| s.script.eq_ignore_ascii_case("ltl300tr_ap0_ambient_fight"))
+            && self
+                .game
+                .world
+                .script_state(o)
+                .is_some_and(|s| s.script.eq_ignore_ascii_case("ltl300cr_apparition_core"))
+        {
+            return Ok(());
+        }
         // `GetObjectById` (0x005D5BE0, called at 0x00661958): an area, the module or the party answers null as no
         // object does, and nothing is done (0x00661961): `World::object`.
         let Some(object) = self.game.world.object(o) else {

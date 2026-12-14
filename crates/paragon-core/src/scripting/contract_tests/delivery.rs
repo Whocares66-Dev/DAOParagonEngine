@@ -461,6 +461,55 @@ fn delivered_now(w: &mut World, book: &mut Book, to: u32, e: EventData) -> Vec<S
     f.game.take_printed()
 }
 
+#[test]
+fn kal_hirol_ambient_fights_own_their_apparitions_activation() {
+    use crate::scripting::commands::names::SET_OBJECT_ACTIVE;
+    use crate::scripting::event_types::region::ENTER;
+    let scene = "ltl300tr_ap0_ambient_fight";
+    let ghost = "ltl300cr_apparition_core";
+    for (owner, actor, forward, expected) in [
+        (scene, ghost, true, false),
+        (scene, ghost, false, true),
+        ("other_trigger", ghost, true, true),
+        (scene, "creature_core", true, true),
+    ] {
+        let mut w = world();
+        let a = area(&mut w);
+        let trigger = object_in(&mut w, a, ObjectType::Trigger, "scene", owner);
+        let target = object_in(&mut w, a, ObjectType::Creature, "actor", actor);
+        w.activity_mut(target).unwrap().active = false;
+        let wake = vec![
+            i(1),
+            Op::Const(Value::Object(target)),
+            action(SET_OBJECT_ACTIVE, 2),
+            i(0),
+            s("finished"),
+            action(PRINT_STRING, 2),
+            Op::Retn,
+        ];
+        let mut book = if forward {
+            let delegate = vec![
+                r("trigger_core.ncs"),
+                action(GET_CURRENT_EVENT, 0),
+                action(HANDLE_EVENT, 2),
+                Op::Retn,
+            ];
+            Book::default().with(owner, delegate).with("trigger_core", wake)
+        } else {
+            Book::default().with(owner, wake)
+        };
+        assert_eq!(
+            delivered_now(&mut w, &mut book, trigger, EventData::new(ENTER)),
+            ["finished"]
+        );
+        assert_eq!(
+            w.activity(target).unwrap().is_active(),
+            expected,
+            "{owner} {actor} {forward}"
+        );
+    }
+}
+
 /// When the engine or a script delivers an event now, the receiver shall run its script before the call returns, held,
 /// paused or not, ahead of any event queued, queuing nothing; for no object or the party, nothing.
 /// [AIMaster::DeliverNow 0x0064AD80: 0x0064ADD0, ProcessEvent 0x0064A8C0 at 0x0064AE06; the creator +0xC at 0x0064ADDF,
