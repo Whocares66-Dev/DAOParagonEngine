@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn dalish_camp_arrival_keeps_the_uphill_follower_on_the_ground() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let area = crate::world::area::Area::read(&install, "ntb100ar_dalish_camp").expect("camp");
+    let ground = crate::test_support::shared_ground(&area.layout).expect("camp collision");
+    let mut grid =
+        crate::movement::walkgrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl")).expect("grid");
+    // The uphill slot at ntb100wp_from_forest starts at the waypoint height.
+    let spot = paragon_core::math::Vec3::new(318.24353, 274.01898, 6.254103);
+    let (row, col) = grid.cell_of(spot.xy());
+    assert!(!grid.walkable(row, col));
+    // Isolate the fallback. Without the scene's doors and other actors a
+    // ring search on the bare grid can instead find a distant empty cell.
+    grid.bytes.fill(8);
+    let probe = paragon_core::world::placement::SafeProbe {
+        half: 0.21,
+        ..default()
+    };
+    let landed = arrival_spot(&grid, Some(&ground), spot, &probe).expect("slot grounded");
+    assert_eq!(landed.xy(), spot.xy());
+    assert!((landed.z - ground.height(landed.to_array())).abs() < 0.01);
+    assert!(landed.z > spot.z + 0.75, "{landed:?}");
+}
+
+#[test]
 fn level_teardown_removes_hero_drawings_paperdolls_and_orphaned_vfx_before_next_scene() {
     let mut world = World::new();
     let root = world.spawn(LevelRoot).id();

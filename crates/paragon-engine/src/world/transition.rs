@@ -825,6 +825,34 @@ fn area_teardown_and_level(
     Some(prepared.walk_grid)
 }
 
+/// On a slope, a formation offset can lie outside the walk grid. Keep the
+/// ground snap when the search cannot move the slot sideways. Falling back
+/// to the waypoint's z here leaves a stationary follower inside the slope.
+fn arrival_spot(
+    grid: &paragon_core::ai::pathfinding::grid::WalkGrid,
+    ground: Option<&crate::movement::ground::Ground>,
+    spot: paragon_core::math::Vec3,
+    probe: &paragon_core::world::placement::SafeProbe,
+) -> Option<paragon_core::math::Vec3> {
+    use paragon_core::ai::pathfinding::placement::{ARRIVAL_REACH, SafeLocationAsk};
+    use paragon_core::world::placement::SafeSearch;
+
+    let ask = SafeLocationAsk {
+        min_radius: 0.0,
+        max_radius: ARRIVAL_REACH,
+        reachable: true,
+        snap: true,
+    };
+    let scene = crate::movement::walkgrid::SceneOf(ground);
+    match grid.get_safe_location(Some(&scene), spot, ask, probe) {
+        SafeSearch::Found(point) | SafeSearch::Stopped(point) => Some(point),
+        SafeSearch::Nothing => {
+            let height = ground?.ground_height(spot.to_array())?.point[2];
+            Some(spot.xy().extend(height))
+        }
+    }
+}
+
 /// Locate the waypoint, spawn the hero and place the party before any arrival callback.
 fn area_spawn_hero_and_finish(world: &mut World, tag: &str, waypoint: &str, same_list: bool, started: Instant) {
     // The arrival waypoint, found by its tag in the module's tag index now that the area's objects are in it
@@ -880,18 +908,7 @@ fn area_spawn_hero_and_finish(world: &mut World, tag: &str, waypoint: &str, same
         // within 20 m, the member's movement path (IsLocationSafe's radius and ray, its own controller passing),
         // reachable 1, snap 1, no creature check, a least radius of 0; over the area's scene.
         let probe = paragon_core::world::placement::safe_probe(rules, tables, member, false);
-        let ask = paragon_core::ai::pathfinding::placement::SafeLocationAsk {
-            min_radius: 0.0,
-            max_radius: paragon_core::ai::pathfinding::placement::ARRIVAL_REACH,
-            reachable: true,
-            snap: true,
-        };
-        let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
-        match grid.get_safe_location(Some(&scene), spot, ask, &probe) {
-            paragon_core::world::placement::SafeSearch::Found(found) => Some(found),
-            paragon_core::world::placement::SafeSearch::Stopped(_)
-            | paragon_core::world::placement::SafeSearch::Nothing => None,
-        }
+        arrival_spot(grid, ground.as_ref(), spot, &probe)
     });
     // `UpdateLightLoading` sets the loading mode's LOD gate right after `PlaceParty` (0x006C8650); the swap's steps
     // 0xD and 0xE set none and unpause the game (`UpdateAreaListSwap` 0x006C8800).
