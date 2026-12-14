@@ -100,6 +100,33 @@ fn a_throttled_record_hears_its_reset_without_stepping() {
 }
 
 #[test]
+fn area_exit_resets_motion_between_drawings() {
+    let (mut world, object, id) = moving_creature();
+    let drawing = world
+        .query_filtered::<Entity, With<crate::scripting::Draws>>()
+        .single(&world)
+        .unwrap();
+    world.despawn(drawing);
+    let arrival = CoreVec3::new(-2.0, 1.0, 8.0);
+    world.get_mut::<Place>(object).unwrap().position = arrival;
+    world
+        .resource_mut::<SyncRequests>()
+        .0
+        .push(SyncRequest::ResetRootMotion(id));
+    world.run_system_once(step_records).unwrap();
+
+    // The new level can supply a drawing a frame after the old one disappears.
+    world.spawn((Transform::IDENTITY, crate::scripting::Draws(object)));
+    world.init_resource::<CapsuleBodies>();
+    world.init_resource::<SyncRootMotionOut>();
+    let mut schedule = Schedule::default();
+    schedule.add_systems((step_records, read_capsules, apply, apply_sync).chain());
+    schedule.run(&mut world);
+    assert_eq!(world.get::<Place>(object).unwrap().position, arrival);
+    assert!(!world.get::<CreatureData>(object).unwrap().root_motion.runs());
+}
+
+#[test]
 fn a_held_world_preserves_requests_and_the_record() {
     let (mut world, object, id) = moving_creature();
     world.resource_mut::<WorldClock>().set_held(true);

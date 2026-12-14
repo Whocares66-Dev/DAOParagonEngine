@@ -12,7 +12,11 @@ use paragon_core::animation::sync_align::{SyncAlign, SyncRequest};
 use paragon_core::game::combat::CreatureData;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::resources::SyncRequests;
-use paragon_core::world::state::{object::place::Place, object_table::ObjectId, timer::WorldClock};
+use paragon_core::world::state::{
+    object::place::Place,
+    object_table::{ObjectId, Objects},
+    timer::WorldClock,
+};
 
 /// The root motion's frame in `Update`: the movement controller runs before it (its stop or turn begun or cut, its
 /// facing change written), and the creature's place and facing are final after it. The body tilt (`UpdateBodyTilt`
@@ -69,7 +73,7 @@ pub(super) fn step_records(
     mut sync_requests: ResMut<SyncRequests>,
     mut records: Query<&mut CreatureData>,
     mut stepped_records: ResMut<SteppedRecords>,
-    mut requests: Local<Vec<SyncRequest>>,
+    objects: Res<Objects>,
 ) {
     let Some(time) = frame.time else {
         if !stepped_records.creatures.is_empty() || stepped_records.has_pose {
@@ -83,9 +87,28 @@ pub(super) fn step_records(
         }
         return;
     }
-    // SyncAlign::SetRate requests flags, rebasing or a reset before RootMotion::Update.
-    if !sync_requests.0.is_empty() {
-        std::mem::swap(&mut *requests, &mut sync_requests.0);
+    // RemoveFromArea can reset a follower between the old drawing's removal and the
+    // new one's creation. Apply requests to the persistent record in issue order
+    // so the old clip cannot move the follower back after arrival.
+    for request in sync_requests.0.drain(..) {
+        let id = match request {
+            SyncRequest::ClearRootMotionFlags(id)
+            | SyncRequest::RebaseRootMotion(id)
+            | SyncRequest::ResetRootMotion(id) => id,
+        };
+        let Some(entity) = objects.entity(id) else { continue };
+        let Ok(mut creature) = records.get_mut(entity) else {
+            continue;
+        };
+        match request {
+            SyncRequest::ClearRootMotionFlags(_) => creature.root_motion.clear_flags(),
+            SyncRequest::RebaseRootMotion(_) => {
+                if let Ok(place) = frame.places.get(entity) {
+                    creature.root_motion.rebase(place.position);
+                }
+            }
+            SyncRequest::ResetRootMotion(_) => creature.root_motion.reset(),
+        }
     }
     if !stepped_records.creatures.is_empty() || stepped_records.has_pose {
         stepped_records.clear();
@@ -101,20 +124,8 @@ pub(super) fn step_records(
             frame.walkers.get(entity).ok(),
             time.delta_secs(),
         );
-        let object = creature.object;
-        let transform = creature.at;
         let dt = creature.dt;
         let held = creature.held;
-        let has_request = !requests.is_empty()
-            && requests.iter().any(|request| {
-                matches!(
-                    request,
-                    SyncRequest::ClearRootMotionFlags(id)
-                        | SyncRequest::RebaseRootMotion(id)
-                        | SyncRequest::ResetRootMotion(id)
-                        if *id == object
-                )
-            });
         // `ApplyRootMotion` (0x006A3150) steps by the dt its caller `CCCreature::UpdateMovement` (0x006BB890, slot
         // 0x110 of `RefreshIsInParty` 0x006BD4D0) was given: the creature's own, after `ThrottleUpdate` (0x006A5200). A
         // throttled frame returns before the movement (0x006BD4D0 dispatches the clip events and ends), so the root
@@ -126,26 +137,11 @@ pub(super) fn step_records(
         // so the clip's whole travel is made. A lunge holds no clip (0x00A65ED0 runs on +0x6A with +0x40 null, its time
         // never held): it ends with its flags, at its command's end.
         let stepped = records.get_mut(held).ok().and_then(|mut c| {
-            if !has_request && (!c.root_motion.runs() || dt.is_none()) {
+            let dt = dt?;
+            if !c.root_motion.runs() {
                 return None;
             }
             let record = &mut c.root_motion;
-            if has_request {
-                for request in &*requests {
-                    match request {
-                        SyncRequest::ClearRootMotionFlags(id) if *id == object => record.clear_flags(),
-                        SyncRequest::RebaseRootMotion(id) if *id == object => {
-                            record.rebase(transform.translation.core());
-                        }
-                        SyncRequest::ResetRootMotion(id) if *id == object => record.reset(),
-                        _ => {}
-                    }
-                }
-            }
-            if !record.runs() {
-                return None;
-            }
-            let dt = dt?;
             let pose = record.update(controller_ms(dt))?;
             // The root motion's own place (+0), which `MoveTo` (0x006BBB70) measures a walker's step from.
             Some((dt, pose, record.origin()))
@@ -160,7 +156,6 @@ pub(super) fn step_records(
             .sort_unstable_by_key(|(c, _)| (c.object, c.entity));
         stepped_records.has_pose = true;
     }
-    requests.clear();
 }
 
 /// Apply each clip's pose in drawing order so a later capsule meets the positions left by earlier steps.
