@@ -86,7 +86,7 @@ pub(super) fn dialogue(
         Some((speaker, line, replies)) => {
             let replies: Vec<String> = replies.into_iter().map(&shown).collect();
             json!({ "speaker": speaker, "line": shown(line), "replies": replies,
-                "lineId": dialogue.mode.shown_line(), "file": dialogue.mode.file().map(|f| &f.name) })
+                "lineId": dialogue.prompt_line(), "file": dialogue.mode.file().map(|f| &f.name) })
         }
         None => Value::Null,
     })

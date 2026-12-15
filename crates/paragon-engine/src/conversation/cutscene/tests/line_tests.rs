@@ -328,6 +328,65 @@ impl Stage {
     }
 }
 
+/// One cut covers multiple NPC lines. The first line's blank automatic reply gives way to
+/// the last skipped line's choices without another cut or a new camera.
+#[cfg(feature = "gui")]
+#[test]
+fn choices_after_a_line_cut_notify_the_movie_when_the_choices_arrive() {
+    let mut s = Stage::new(
+        vec![
+            cut_line(Some(1)),
+            line(Kind::Player, u32::MAX, Some(2)),
+            Line {
+                skip: Some(255),
+                children: vec![3, 4],
+                ..line(Kind::Npc, 11, None)
+            },
+            line(Kind::Player, 20, None),
+            line(Kind::Player, 21, None),
+        ],
+        Some(scene(Track::Empty)),
+    );
+    let mut ready = false;
+    let mut notifications = Vec::new();
+    for _ in 0..20 {
+        s.tick(1);
+        let world = s.app.world();
+        let view = world
+            .resource::<Dialogue>()
+            .shown(
+                world.resource::<Talks>(),
+                world.resource::<RepliesHeld>().0,
+                s.playing().runs_on_past_voice(),
+                world.resource::<Time>().elapsed_secs(),
+            )
+            .unwrap();
+        if view.ready && !ready {
+            notifications.push(view.responses);
+        }
+        ready = view.ready;
+    }
+    assert_eq!(s.mode().shown_line(), Some(0));
+    assert_eq!(s.mode().replies().len(), 2);
+    assert_eq!(notifications, [vec![("<20>".to_owned(), 0), ("<21>".to_owned(), 0)]]);
+    assert_eq!(s.app.world().resource::<Dialogue>().prompt_line(), Some(2));
+}
+
+#[cfg(feature = "gui")]
+#[test]
+fn a_continue_that_needs_a_click_still_notifies_the_movie() {
+    let mut s = Stage::new(vec![line(Kind::Npc, 10, None)], None);
+    s.offer();
+    let world = s.app.world();
+    let view = world
+        .resource::<Dialogue>()
+        .shown(world.resource::<Talks>(), false, false, 2.0)
+        .unwrap();
+    assert!(view.ready);
+    assert_eq!(view.responses.len(), 1);
+    assert!(!view.responses[0].0.is_empty());
+}
+
 #[test]
 fn revisiting_cut_after_noncut_restarts_line_player() {
     let mut s = Stage::new(

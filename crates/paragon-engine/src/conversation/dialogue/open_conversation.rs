@@ -202,6 +202,21 @@ impl Dialogue {
         self.mode.sets_look_ats()
     }
 
+    /// A single cut can cover several NPC lines. Keep staging the cut's opening line, but
+    /// report the line the conversation reached when offering its replies.
+    #[cfg(any(feature = "gui", feature = "remote"))]
+    pub(crate) fn prompt_line(&self) -> Option<u32> {
+        let shown = self.mode.shown_line()?;
+        if self.mode.offered()
+            && let Some(current) = self.mode.conversation()?.current_line()
+            && current != shown
+            && self.mode.file()?.text(current) != u32::MAX
+        {
+            return Some(current);
+        }
+        Some(shown)
+    }
+
     /// What the conversation movie shows (`gui::tree::ConversationView`): the NPC line's text, the replies offered with
     /// their icons once they are offered (not while the line's cut holds them back). `cut_runs_on` is a line cut that
     /// does not wait on its voice (PlayUntilVo 0): it takes away an empty reply's "(Continue.)" (ShowResponses
@@ -214,24 +229,29 @@ impl Dialogue {
         cut_runs_on: bool,
         _now: f32,
     ) -> Option<paragon_core::gui::tree::ConversationView> {
-        let line = self.mode.shown_line()?;
+        let line = self.prompt_line()?;
         let file = self.mode.file()?;
         let npc = file.line(line)?;
         let offered = self.mode.offered() && !held;
         let waits = self.mode.continue_waits_for_click(cut_runs_on);
+        let responses: Vec<_> = self
+            .mode
+            .replies()
+            .iter()
+            .filter(|_| offered)
+            .filter_map(|r| match r {
+                Reply::Continue => Some(talks.empty_reply(waits)),
+                Reply::Line(i) => file.line(*i).map(|l| talks.reply(l.text, l.icon, waits)),
+            })
+            .collect();
+        // Conversation.HasResponses excludes a lone blank automatic continue. The movie
+        // calls ShowResponses when ResponsesReady changes, so publishing true for that
+        // intermediate list loses the notification when real choices immediately follow.
+        let ready = !responses.is_empty() && !matches!(responses.as_slice(), [(text, _)] if text.is_empty());
         Some(paragon_core::gui::tree::ConversationView {
             line: talks.text(npc.text),
-            responses: self
-                .mode
-                .replies()
-                .iter()
-                .filter(|_| offered)
-                .filter_map(|r| match r {
-                    Reply::Continue => Some(talks.empty_reply(waits)),
-                    Reply::Line(i) => file.line(*i).map(|l| talks.reply(l.text, l.icon, waits)),
-                })
-                .collect(),
-            ready: offered,
+            responses,
+            ready,
             has_voice: self.mode.has_voice(),
             voice_over: self.mode.voice_over(),
             picture: if self.mode.slideshow() {
@@ -246,7 +266,7 @@ impl Dialogue {
     /// Who speaks, the line, and the replies offered, as shown.
     #[cfg(feature = "remote")]
     pub fn view(&self, talks: &Talks) -> Option<(String, String, Vec<String>)> {
-        let line = self.mode.shown_line()?;
+        let line = self.prompt_line()?;
         let file = self.mode.file()?;
         let npc = file.line(line)?;
         let speaker = if npc.speaker.is_empty() || npc.speaker.eq_ignore_ascii_case("OWNER") {
