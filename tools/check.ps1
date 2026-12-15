@@ -1,8 +1,9 @@
 <#
 .SYNOPSIS
 What is run before a merge: rustfmt (rewriting, or -Check to fail instead),
-clippy with every warning an error, and the tests. The shim's tests read this
-machine's install and skip where there is none (PARAGON_GAME names another).
+clippy with every warning an error, and the tests. The tests that read the
+game's files use this machine's install and skip where there is none
+(PARAGON_GAME names another).
 
 .EXAMPLE
 .\tools\check.ps1
