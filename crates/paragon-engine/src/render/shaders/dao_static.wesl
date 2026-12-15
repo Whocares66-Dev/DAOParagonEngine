@@ -789,10 +789,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let exponent = dao_calmed_exponent(mask.a * 255.0 + 1.0, n); // r1.w
 
     // The point lights: cos^2 of a quarter turn over the reach, by N.L, and GGX/Blinn highlight.
-    var diffuse = vec3<f32>(0.0);
-    var specular = vec3<f32>(0.0);
-    var diffuse_linear = vec3<f32>(0.0);
-    var specular_linear = vec3<f32>(0.0);
+    // Keep static point lamps separate from the directional sun so outdoor real-time sun/moon
+    // shadow maps (and sun back-facing) never mask local static torches, lanterns, or braziers.
+    var lamp_diffuse = vec3<f32>(0.0);
+    var lamp_specular = vec3<f32>(0.0);
+    var lamp_diffuse_linear = vec3<f32>(0.0);
+    var lamp_specular_linear = vec3<f32>(0.0);
     for (var i = 0u; i < light_slice.y; i++) {
         let light = mesh_lamp(slot, light_slice, i);
         let pos_reach = light.pos_reach;
@@ -801,23 +803,25 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let fall = lamp_falloff(to_light, pos_reach.w) * point_light_shadow(p, geometric, pos_reach.xyz);
         if (moving && light.color.w >= 0.5) {
             let lit = dao_specular_light_linear(n, v, to_light / d, light.color.rgb, exponent);
-            diffuse_linear += fall * lit.diffuse;
+            lamp_diffuse_linear += fall * lit.diffuse;
             if (!fast) {
-                specular_linear += fall * lit.specular;
+                lamp_specular_linear += fall * lit.specular;
             }
         } else {
             let lit = dao_specular_light_authored(n, v, to_light / d, linear_to_authored_signed(light.color.rgb), exponent);
-            diffuse += fall * lit.diffuse;
+            lamp_diffuse += fall * lit.diffuse;
             // Static1_Fast.psh works out no highlight for the lamps.
             if (!fast) {
-                specular += fall * lit.specular;
+                lamp_specular += fall * lit.specular;
             }
         }
     }
+    var sun_diffuse = vec3<f32>(0.0);
+    var sun_specular = vec3<f32>(0.0);
     if (material.sun_direction.w > 0.0) {
         let lit = dao_specular_light_authored(n, v, -material.sun_direction.xyz, sun_authored, exponent);
-        diffuse += lit.diffuse;
-        specular += lit.specular;
+        sun_diffuse = lit.diffuse;
+        sun_specular = lit.specular;
     }
     var dynamic_diffuse = vec3<f32>(0.0);
     var dynamic_specular = vec3<f32>(0.0);
@@ -886,21 +890,32 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
     let darken = saturate(material.misc.w) * 0.35 + 0.15;
-    var diffuse_shadow = shadow * lm_raw.a;
+    var sun_diffuse_shadow = shadow * lm_raw.a;
+    var sun_spec_shadow = shadow * max(lm_raw.a, 0.2);
+    var lamp_diffuse_shadow = shadow * lm_raw.a;
+    var lamp_spec_shadow = shadow * max(lm_raw.a, 0.2);
     var lightmap_kept = darken * (shadow - 1.0) + 1.0;
-    var spec_shadow = shadow * max(lm_raw.a, 0.2);
     if (outdoor_sun) {
         let extra_darken = max(lm_raw.a - max(shadow, back_face), 0.0);
-        diffuse_shadow = shadow;
+        sun_diffuse_shadow = shadow;
+        sun_spec_shadow = select(max(shadow, 0.2), shadow, prop);
+        // Outdoors, local static point lamps (torches, lanterns, braziers) keep their baked
+        // lightmap alpha visibility and are never shadowed by the directional sun/moon shadow map.
+        lamp_diffuse_shadow = lm_raw.a;
+        lamp_spec_shadow = max(lm_raw.a, 0.2);
         lightmap_kept = 1.0 - darken * extra_darken;
-        spec_shadow = select(max(shadow, 0.2), shadow, prop);
     }
-    diffuse_shadow *= pom_shadow;
-    spec_shadow *= pom_shadow;
+    sun_diffuse_shadow *= pom_shadow;
+    sun_spec_shadow *= pom_shadow;
+    if (!outdoor_sun) {
+        lamp_diffuse_shadow *= pom_shadow;
+        lamp_spec_shadow *= pom_shadow;
+    }
     lightmap_kept *= mix(1.0, pom_shadow, 0.45);
 
-    // The lamps and sun count where the lightmap's alpha says the sun reached; the lightmap itself,
-    // and the ambient colour, everywhere.
+    // The lamps and sun count where the lightmap's alpha says direct light reached (with real-time
+    // directional shadows replacing baked sun visibility outdoors); the lightmap itself, and the
+    // ambient colour, everywhere.
     let relief = authored_relief(dao_relief_factor(n, geometric, material.sun_direction.xyz, material.sun_direction.w > 0.0));
     var ambient = ambient_authored + dynamic_diffuse;
     if (prop) {
@@ -910,8 +925,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         ambient += instance_irradiance(slot, idx, g) * relief;
     }
     let total_diffuse = max(
-        srgb_to_linear_extended(diffuse * diffuse_shadow + lm_srgb * lightmap_kept * relief + ambient)
-            + diffuse_linear * diffuse_shadow
+        srgb_to_linear_extended(
+            sun_diffuse * sun_diffuse_shadow
+                + lamp_diffuse * lamp_diffuse_shadow
+                + lm_srgb * lightmap_kept * relief
+                + ambient,
+        )
+            + lamp_diffuse_linear * lamp_diffuse_shadow
             + dynamic_diffuse_linear,
         vec3<f32>(0.0),
     );
@@ -931,8 +951,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let lod = (1.0 - exponent / 255.0) * 9.0;
     let reflection_authored = iec_linear_to_srgb(sample_reflection_level(slot, r_game, lod).rgb) * material.misc.y * dao_env_fresnel_boost(n, v, exponent);
     let total_specular = max(
-        srgb_to_linear_extended((specular * spec_shadow + dynamic_specular) * 3.0 + reflection_authored)
-            + (specular_linear * spec_shadow + dynamic_specular_linear) * 1.5,
+        srgb_to_linear_extended(
+            (sun_specular * sun_spec_shadow + lamp_specular * lamp_spec_shadow + dynamic_specular) * 3.0
+                + reflection_authored,
+        )
+            + (lamp_specular_linear * lamp_spec_shadow + dynamic_specular_linear) * 1.5,
         vec3<f32>(0.0),
     );
 
