@@ -1152,7 +1152,9 @@ mod growth_tests {
         slice
             .get_mapped_range()
             .unwrap()
-            .chunks_exact(SLOT_BYTES)
+            .as_chunks::<SLOT_BYTES>()
+            .0
+            .iter()
             .map(|slot| {
                 let start = u32::from_ne_bytes(slot[..4].try_into().unwrap()) as usize;
                 let count = u32::from_ne_bytes(slot[4..8].try_into().unwrap()) as usize;

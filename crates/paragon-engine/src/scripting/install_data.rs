@@ -392,6 +392,53 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     }
 }
 
+/// Build a small worksheet that goes through the same GDA reader as installed data.
+#[cfg(test)]
+pub(crate) fn test_table(names: &[&str], rows: &[&[paragon_formats::gda::Cell]]) -> Vec<u8> {
+    use paragon_formats::gda::{Cell, hash};
+    use paragon_formats::gff4::{LIST, Type};
+    use paragon_formats::gff4_writer::{FieldSpec, Writer};
+
+    let mut table = Writer::new("G2DA", "V0.2");
+    let column = table.add_template(
+        "colm",
+        &[FieldSpec::scalar(10001, Type::U32), FieldSpec::scalar(10999, Type::U8)],
+    );
+    let kind = |cell: &Cell| match cell {
+        Cell::Text(_) => (Type::String, 0),
+        Cell::Int(_) => (Type::S32, 1),
+        Cell::Float(_) => (Type::F32, 2),
+    };
+    let fields: Vec<_> = rows[0]
+        .iter()
+        .enumerate()
+        .map(|(i, c)| FieldSpec::scalar(10005 + i as u32, kind(c).0))
+        .collect();
+    let row = table.add_template("rows", &fields);
+    let root = table.root(
+        "gtop",
+        &[
+            FieldSpec::of_struct(10002, column, LIST),
+            FieldSpec::of_struct(10003, row, LIST),
+        ],
+    );
+    for (i, col) in table.structs(root, 10002, names.len()).into_iter().enumerate() {
+        table.u32(col, 10001, hash(names[i]));
+        table.u8(col, 10999, kind(&rows[0][i]).1);
+    }
+    for (at, cells) in table.structs(root, 10003, rows.len()).into_iter().zip(rows) {
+        assert_eq!(cells.len(), names.len());
+        for (field, cell) in fields.iter().zip(*cells) {
+            match cell {
+                Cell::Int(n) => table.i32(at, field.label, *n as i32),
+                Cell::Float(n) => table.f32(at, field.label, *n as f32),
+                Cell::Text(s) => table.string(at, field.label, s),
+            }
+        }
+    }
+    table.save()
+}
+
 #[cfg(test)]
 mod death_loot_tests {
     use super::InstallData;
@@ -439,51 +486,4 @@ mod death_loot_tests {
             .expect("prj_base row 1's model");
         assert!((arrow - 0.9126).abs() < 1e-3, "{arrow}");
     }
-}
-
-/// Build a small worksheet that goes through the same GDA reader as installed data.
-#[cfg(test)]
-pub(crate) fn test_table(names: &[&str], rows: &[&[paragon_formats::gda::Cell]]) -> Vec<u8> {
-    use paragon_formats::gda::{Cell, hash};
-    use paragon_formats::gff4::{LIST, Type};
-    use paragon_formats::gff4_writer::{FieldSpec, Writer};
-
-    let mut table = Writer::new("G2DA", "V0.2");
-    let column = table.add_template(
-        "colm",
-        &[FieldSpec::scalar(10001, Type::U32), FieldSpec::scalar(10999, Type::U8)],
-    );
-    let kind = |cell: &Cell| match cell {
-        Cell::Text(_) => (Type::String, 0),
-        Cell::Int(_) => (Type::S32, 1),
-        Cell::Float(_) => (Type::F32, 2),
-    };
-    let fields: Vec<_> = rows[0]
-        .iter()
-        .enumerate()
-        .map(|(i, c)| FieldSpec::scalar(10005 + i as u32, kind(c).0))
-        .collect();
-    let row = table.add_template("rows", &fields);
-    let root = table.root(
-        "gtop",
-        &[
-            FieldSpec::of_struct(10002, column, LIST),
-            FieldSpec::of_struct(10003, row, LIST),
-        ],
-    );
-    for (i, col) in table.structs(root, 10002, names.len()).into_iter().enumerate() {
-        table.u32(col, 10001, hash(names[i]));
-        table.u8(col, 10999, kind(&rows[0][i]).1);
-    }
-    for (at, cells) in table.structs(root, 10003, rows.len()).into_iter().zip(rows) {
-        assert_eq!(cells.len(), names.len());
-        for (field, cell) in fields.iter().zip(*cells) {
-            match cell {
-                Cell::Int(n) => table.i32(at, field.label, *n as i32),
-                Cell::Float(n) => table.f32(at, field.label, *n as f32),
-                Cell::Text(s) => table.string(at, field.label, s),
-            }
-        }
-    }
-    table.save()
 }

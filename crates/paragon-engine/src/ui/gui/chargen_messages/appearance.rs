@@ -710,6 +710,11 @@ mod tests {
 
     #[test]
     fn appearance_head_does_not_mark_hero_morphs_changed_on_noop_frame() {
+        #[derive(Resource, Default)]
+        struct ObservedChanged(bool);
+        fn observe(morphs: Res<crate::creature::character::HeroMorphs>, mut obs: ResMut<ObservedChanged>) {
+            obs.0 = morphs.is_changed();
+        }
         let dir = std::env::temp_dir().join(format!("paragon_chargen_noop_morphs_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -723,11 +728,6 @@ mod tests {
                 gender: 1,
                 ..Default::default()
             });
-        }
-        #[derive(Resource, Default)]
-        struct ObservedChanged(bool);
-        fn observe(morphs: Res<crate::creature::character::HeroMorphs>, mut obs: ResMut<ObservedChanged>) {
-            obs.0 = morphs.is_changed();
         }
         let mut app = App::new();
         app.insert_resource(tree)

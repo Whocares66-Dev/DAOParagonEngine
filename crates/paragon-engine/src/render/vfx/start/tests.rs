@@ -276,6 +276,7 @@ fn spawn_picture(app: &mut App, c: u32, drawing: Entity) -> Entity {
 
 #[test]
 fn a_missing_marker_is_planned_again_with_an_unchanged_reservation() {
+    use bevy::ecs::system::RunSystemOnce;
     use paragon_core::game::commands::{CommandData, FLAG_PLAYER, Location, MOVE_TO_LOCATION};
 
     let (mut app, _, _) = planned_frames();
@@ -290,7 +291,6 @@ fn a_missing_marker_is_planned_again_with_an_unchanged_reservation() {
     order.set_flag(FLAG_PLAYER, true);
     world.orders_mut(hero).unwrap().commands.push_back(order);
 
-    use bevy::ecs::system::RunSystemOnce;
     app.add_message::<StateTransitionEvent<paragon_core::gui::GameMode>>();
     app.world_mut().run_system_once(update_move_markers).unwrap();
     let (_, slot) = app.world().resource::<MoveMarkers>().held().next().unwrap();
@@ -1597,9 +1597,9 @@ fn instantiate_without_a_target_makes_the_hook_item_once() {
 /// survived `take_away` must be kept without restarting.
 #[test]
 fn figure_rebuild_replays_despawned_crust_vfx_while_keeping_surviving_owner_vfx() {
-    let (mut app, c, drawing) = planned_frames();
     const CRUST_ID: i32 = 10;
     const SURVIVING_ID: i32 = 11;
+    let (mut app, c, drawing) = planned_frames();
     // Register both held effects on `c` in core's world.
     {
         let w = rules::rules_mut(app.world_mut());

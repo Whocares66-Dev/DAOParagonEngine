@@ -125,9 +125,13 @@ fn prepared_masks_follow_view_targets_and_release_after_120_empty_frames() {
     use super::prepare::PreparedMask;
     use crate::render::material::distortion::{DaoDistortion, DaoDistortionParams, DistortionKind};
     use bevy::camera::{Hdr, RenderTarget};
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::render::{
-        RenderPlugin, pipelined_rendering::PipelinedRenderingPlugin, render_resource::TextureFormat,
-        sync_world::RenderEntity, view::Msaa,
+        RenderPlugin,
+        pipelined_rendering::PipelinedRenderingPlugin,
+        render_resource::TextureFormat,
+        sync_world::RenderEntity,
+        view::{ExtractedView, Msaa, ViewTarget},
     };
     use bevy::window::ExitCondition;
 
@@ -256,8 +260,6 @@ fn prepared_masks_follow_view_targets_and_release_after_120_empty_frames() {
     assert_eq!(active.draws.len(), 1);
 
     // Simulate an inactive render view with its entity and camera still present.
-    use bevy::ecs::system::RunSystemOnce;
-    use bevy::render::view::{ExtractedView, ViewTarget};
     let entity = app.world().get::<RenderEntity>(b).unwrap().id();
     let render = app.sub_app_mut(RenderApp).world_mut();
     let target = render.entity_mut(entity).take::<ViewTarget>().unwrap();

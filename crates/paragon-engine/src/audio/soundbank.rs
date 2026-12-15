@@ -537,6 +537,19 @@ pub fn decode_mpeg(bytes: Vec<u8>) -> (Vec<i16>, u32, u16) {
 }
 
 #[cfg(test)]
+impl SoundBank {
+    pub(super) fn cache_test_project(&self, name: &str, project: Arc<Project>) {
+        self.index()
+            .unwrap()
+            .kept(BankCache::default)
+            .projects
+            .lock()
+            .unwrap()
+            .insert(name.into(), Some(project));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -751,18 +764,5 @@ mod tests {
                 "Offer VO project spo000_levi must resolve"
             );
         }
-    }
-}
-
-#[cfg(test)]
-impl SoundBank {
-    pub(super) fn cache_test_project(&self, name: &str, project: Arc<Project>) {
-        self.index()
-            .unwrap()
-            .kept(BankCache::default)
-            .projects
-            .lock()
-            .unwrap()
-            .insert(name.into(), Some(project));
     }
 }

@@ -431,10 +431,10 @@ fn vfx_app() -> App {
 fn installed_aura_planes_and_arcane_shield_keep_their_native_blends() {
     use bevy::render::render_resource::BlendFactor;
     use paragon_core::rendering::{emitter::tag, visual_effect::phases::Phase};
+    use paragon_formats::gda;
     let Some(install) = crate::test_support::install() else {
         return;
     };
-    use paragon_formats::gda;
     let table = gda::Table::parse(install.read("persistent.gda").unwrap()).unwrap();
     let radius = table.cell(
         table.find_row(220).unwrap(),
@@ -479,7 +479,7 @@ fn installed_aura_planes_and_arcane_shield_keep_their_native_blends() {
         }
     }
     let pixels = paragon_formats::dds::decode(&install.read("fx_aura_circle.dds").unwrap(), 512).unwrap();
-    assert_eq!(pixels.rgba.chunks_exact(4).map(|p| p[3]).max(), Some(118));
+    assert_eq!(pixels.rgba.as_chunks::<4>().0.iter().map(|p| p[3]).max(), Some(118));
     let (shield, _) = library.effect(&install, &definitions, &mut assets, 90292, 1.).unwrap();
     let mut sprites = 0;
     for draw in shield.materials.iter().flatten() {

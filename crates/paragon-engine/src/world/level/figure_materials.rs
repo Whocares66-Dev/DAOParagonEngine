@@ -584,7 +584,7 @@ mod tests {
                         Some(TextureViewDimension::Cube)
                     );
                     let pixels = image.data.unwrap();
-                    assert!(pixels.chunks_exact(4).any(|p| p[0] != 0));
+                    assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[0] != 0));
                     assert!(pixels.iter().eq(cube.faces.iter().flatten().flatten()));
                     loader.probes.push(LevelProbe {
                         at: Vec3::ZERO,

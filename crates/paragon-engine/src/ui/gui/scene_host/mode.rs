@@ -152,20 +152,6 @@ fn closing_stacked_popup_behind_dialog_does_not_leave_gui_paused() {
     fn frame_head(world: &mut World) {
         rules::rules_mut(world).update_game_mode(&mut NoHost);
     }
-    let mut app = App::new();
-    let tree = SharedTree::default();
-    tree.lock().front_end = 2;
-    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
-    let install = paragon_assets::Index::build(&empty, None, None).unwrap();
-    rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-    app.insert_resource(tree.clone())
-        .insert_resource(crate::world::level::Install(std::sync::Arc::new(install)))
-        .init_resource::<crate::conversation::dialogue::talks::Talks>()
-        .add_systems(
-            Update,
-            (frame_head, queue_requests, crate::ui::popup::show, screen_pause).chain(),
-        );
-
     // Both requests originate after the frame head, while Explore still shows pending boxes.
     fn queue_requests(world: &mut World, mut queued: Local<bool>) {
         if std::mem::replace(&mut *queued, true) {
@@ -191,6 +177,20 @@ fn closing_stacked_popup_behind_dialog_does_not_leave_gui_paused() {
             argument: None,
         });
     }
+    let mut app = App::new();
+    let tree = SharedTree::default();
+    tree.lock().front_end = 2;
+    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+    let install = paragon_assets::Index::build(&empty, None, None).unwrap();
+    rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+    app.insert_resource(tree.clone())
+        .insert_resource(crate::world::level::Install(std::sync::Arc::new(install)))
+        .init_resource::<crate::conversation::dialogue::talks::Talks>()
+        .add_systems(
+            Update,
+            (frame_head, queue_requests, crate::ui::popup::show, screen_pause).chain(),
+        );
+
     app.update();
     assert!(tree.lock().full_screens.ids().contains(&Screen::PopupLayer));
     app.update();
