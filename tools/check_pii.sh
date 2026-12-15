@@ -58,6 +58,14 @@ done
 LOCAL_PATH_REGEX='(/(Users|home)/[A-Za-z0-9._-]+/|[A-Za-z]:\\Users\\[A-Za-z0-9._-]+\\)'
 PLACEHOLDER_PATH_REGEX='(/(Users|home)/(Shared|Public|Default|user|username|runner|build|<[^>]+>)/|[A-Za-z]:\\Users\\(Public|Default|user|username|runner|build|<[^>]+>)\\)'
 
+# The added lines of a unified diff on stdin. A diff that adds no line (a commit that only deletes) is not an error:
+# grep's "no match" status (1) would otherwise fail the pipeline under pipefail and report a leak where there is none.
+added_lines() {
+    local status=0
+    grep -E '^\+[^+]' || status=$?
+    [[ "$status" -le 1 ]]
+}
+
 scan_stream() {
     local label="$1"
     local fail=0
@@ -116,7 +124,7 @@ check_staged() {
 
     # Check added/modified lines in staged diff (ignore diff headers).
     git -C "$REPO_ROOT" diff --cached --no-color -U0 \
-        | grep -E '^\+[^+]' \
+        | added_lines \
         | scan_stream "staged-diff" || fail=1
 
     if [[ "$fail" -eq 0 ]]; then
@@ -147,7 +155,7 @@ check_commit_range() {
 
     git -C "$REPO_ROOT" log --format="%H %s%n%b" "$range" | scan_stream "commit-messages:$range" || fail=1
     git -C "$REPO_ROOT" log -p --no-color -U0 "$range" \
-        | grep -E '^\+[^+]' \
+        | added_lines \
         | scan_stream "commit-diffs:$range" || fail=1
 
     return "$fail"
