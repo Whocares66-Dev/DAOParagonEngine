@@ -374,7 +374,7 @@ mod tests {
     #[cfg(feature = "gui")]
     use crate::render::enhancements::{
         AoMode, BloomMode, GRAPHICS_MOD_ID, KEY_AO, KEY_BLOOM, KEY_HDR_OUTPUT, KEY_LOD_DISTANCE, KEY_REALTIME_SHADOWS,
-        KEY_SMAA, LodDistanceMode,
+        KEY_SHARPENING, KEY_SMAA, LodDistanceMode, SharpeningMode,
     };
     use crate::ui::stats_overlay::{self, DEBUG_MOD_ID, KEY_SHOW_STATS};
     #[cfg(feature = "gui")]
@@ -458,6 +458,7 @@ mod tests {
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE, LodDistanceMode::Max.to_choice()));
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_AO, AoMode::High.to_choice()));
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_BLOOM, BloomMode::Highlights.to_choice()));
+            assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_SHARPENING, SharpeningMode::Crisp.to_choice()));
             assert!(reg.set_bool(DEBUG_MOD_ID, KEY_SHOW_STATS, true));
             assert!(reg.set_choice(UI_MOD_ID, KEY_UI_SCALE, 3)); // Large (115%)
         }
@@ -492,6 +493,8 @@ LodDistance = Max
 EnhancedAo = High
 # Glow around bright lights and effects.
 EnhancedBloom = Highlights
+# Contrast-adaptive sharpening (CAS) for crisper texture detail.
+EnhancedSharpening = Crisp
 
 [Debug]
 # Show performance stats, e.g. FPS
@@ -516,6 +519,10 @@ ui_scale = Large (115%)
         assert_eq!(
             reg2.get_choice(GRAPHICS_MOD_ID, KEY_BLOOM),
             Some(BloomMode::Highlights.to_choice())
+        );
+        assert_eq!(
+            reg2.get_choice(GRAPHICS_MOD_ID, KEY_SHARPENING),
+            Some(SharpeningMode::Crisp.to_choice())
         );
         assert_eq!(reg2.get_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT), Some(false));
         assert_eq!(reg2.get_bool(GRAPHICS_MOD_ID, KEY_REALTIME_SHADOWS), Some(false));

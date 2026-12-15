@@ -54,6 +54,8 @@ pub const KEY_LOD_DISTANCE: &str = "LodDistance";
 pub const KEY_AO: &str = "EnhancedAo";
 /// Option key for HDR bloom mode.
 pub const KEY_BLOOM: &str = "EnhancedBloom";
+/// Option key for post-process AMD FidelityFX Contrast-Adaptive Sharpening (CAS).
+pub const KEY_SHARPENING: &str = "EnhancedSharpening";
 
 /// Display output independent of the in-engine bloom and grading path.
 pub const KEY_HDR_OUTPUT: &str = "HdrOutput";
@@ -63,6 +65,7 @@ pub const KEY_REALTIME_SHADOWS: &str = "RealtimeShadows";
 const LOD_DISTANCE_LABELS: &[&str] = &["1x", "2x", "4x", "8x", "Max"];
 const AO_LABELS: &[&str] = &["Off", "Low", "Medium", "High"];
 const BLOOM_LABELS: &[&str] = &["Vanilla", "Natural", "Highlights"];
+const SHARPENING_LABELS: &[&str] = &["Off", "Subtle", "Crisp"];
 
 /// Unified distance-based level-of-detail multiplier for SpeedTree foliage, creatures, and exterior
 /// chunk-tile static models.
@@ -649,6 +652,13 @@ pub(crate) fn register_graphics_options(
                 BLOOM_LABELS.iter().map(|s| (*s).to_owned()).collect(),
                 enhancements.bloom.to_choice(),
             ),
+            ModOptionEntry::choice(
+                KEY_SHARPENING,
+                "Sharpening",
+                "Contrast-adaptive sharpening (CAS) for crisper texture detail.",
+                SHARPENING_LABELS.iter().map(|s| (*s).to_owned()).collect(),
+                enhancements.sharpening.to_choice(),
+            ),
         ],
     });
 }
@@ -680,6 +690,9 @@ pub(super) fn sync_graphics_options(
     }
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_BLOOM) {
         next.bloom = BloomMode::from_choice(choice);
+    }
+    if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_SHARPENING) {
+        next.sharpening = SharpeningMode::from_choice(choice);
     }
     if let Some(enabled) = registry.get_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT) {
         next.hdr_output = HdrOutputPreference::from_bool(enabled);
@@ -1056,10 +1069,11 @@ mod tests {
         assert_eq!(section.title, "Graphics");
         assert_eq!(section.tab, ModOptionsTab::Paragon);
         assert_eq!(section.column, Some(ModOptionsColumn::Right));
-        assert_eq!(section.entries.len(), 6);
+        assert_eq!(section.entries.len(), 7);
         assert_eq!(section.entries[0].key, KEY_HDR_OUTPUT);
         assert_eq!(section.entries[1].key, KEY_REALTIME_SHADOWS);
         assert_eq!(section.entries[2].key, KEY_SMAA);
+        assert_eq!(section.entries[6].key, KEY_SHARPENING);
         assert_eq!(
             app.world().resource::<GraphicsEnhancements>().lod_distance,
             LodDistanceMode::X2
@@ -1081,6 +1095,7 @@ mod tests {
             reg.set_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE, LodDistanceMode::Max.to_choice());
             reg.set_choice(GRAPHICS_MOD_ID, KEY_BLOOM, BloomMode::Vanilla.to_choice());
             reg.set_choice(GRAPHICS_MOD_ID, KEY_AO, AoMode::High.to_choice());
+            reg.set_choice(GRAPHICS_MOD_ID, KEY_SHARPENING, SharpeningMode::Off.to_choice());
             reg.set_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT, HdrOutputPreference::Off.is_enabled());
             reg.set_bool(GRAPHICS_MOD_ID, KEY_REALTIME_SHADOWS, false);
             reg.set_bool(GRAPHICS_MOD_ID, KEY_SMAA, false);
@@ -1103,20 +1118,17 @@ mod tests {
             "Sun shafts stay at Subtle default"
         );
         assert!(enh.relief, "Normal-map relief stays enabled at default");
-        assert_eq!(
-            enh.sharpening,
-            SharpeningMode::Subtle,
-            "Sharpening stays at Subtle default"
-        );
+        assert_eq!(enh.sharpening, SharpeningMode::Off);
         assert!(!enh.smaa);
         assert!(!app.world().entity(cam).contains::<Bloom>());
         assert!(!app.world().entity(cam).contains::<Smaa>());
-        assert!(app.world().entity(cam).contains::<ContrastAdaptiveSharpening>());
+        assert!(!app.world().entity(cam).contains::<ContrastAdaptiveSharpening>());
 
         {
             let mut reg = app.world_mut().resource_mut::<ModOptionsRegistry>();
             reg.set_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE, LodDistanceMode::X8.to_choice());
             reg.set_choice(GRAPHICS_MOD_ID, KEY_BLOOM, BloomMode::Highlights.to_choice());
+            reg.set_choice(GRAPHICS_MOD_ID, KEY_SHARPENING, SharpeningMode::Crisp.to_choice());
             reg.set_bool(GRAPHICS_MOD_ID, KEY_SMAA, true);
         }
         app.update();
@@ -1127,6 +1139,12 @@ mod tests {
         let bloom = app.world().entity(cam).get::<Bloom>().expect("highlights bloom");
         assert_eq!(bloom.composite_mode, BloomCompositeMode::Additive);
         assert!(app.world().entity(cam).contains::<Smaa>());
+        let cas = app
+            .world()
+            .entity(cam)
+            .get::<ContrastAdaptiveSharpening>()
+            .expect("crisp cas");
+        assert!((cas.sharpening_strength - 0.65).abs() < 1e-5);
 
         // Restore Defaults on Paragon tab resets Graphics back to defaults.
         let retained = app
