@@ -588,6 +588,8 @@ TOOLS = {
         "(its type; 0 lets the engine choose); ability with ability (an abi_base ID, "
         "e.g. 200254 Arcane Bolt) and target (a tag) or to [x, y] (a ground target): a selected creature's is the "
         "player's order (the quickbar's, at the back of the queue), any other's a script's CommandUseAbility. "
+        "For talk, use and interact, pass the target tag as well. Target tags prefer objects in the actor's area. "
+        "Pass targetId to select an exact object for any targeted command. "
         "clear: empty its queue first. A move of the creature the player controls is the player's order (run as the "
         "party's run/walk toggle says, on by default); another creature's is a script's walk; run and player "
         "(booleans) say otherwise.",
