@@ -7,6 +7,8 @@ pub use paragon_native::{
 };
 pub mod atlas;
 pub mod cache;
+mod console;
+pub use console::attach_parent_console;
 pub mod player_profile;
 pub mod profile;
 pub mod save;
