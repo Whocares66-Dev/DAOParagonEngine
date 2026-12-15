@@ -7,7 +7,6 @@ use paragon_gui::player::{ExternalValue, Gui, Host};
 use ruffle_render_wgpu::backend::WgpuRenderBackend;
 use ruffle_render_wgpu::target::TextureTarget;
 use std::any::Any;
-use std::path::PathBuf;
 
 /// The talk table's strings for `GetTlkString`, as the game answers it.
 struct Tlk(paragon_formats::tlk::Table);
@@ -38,10 +37,7 @@ fn main() {
         args.get(3).map_or(1024, |s| s.parse().unwrap()),
         args.get(4).map_or(768, |s| s.parse().unwrap()),
     );
-    let game = std::env::var("PARAGON_GAME").map_or_else(
-        |_| r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins".into(),
-        PathBuf::from,
-    );
+    let game = paragon_assets::game_install();
     let cache = std::env::temp_dir().join("paragon-index");
     let index = std::sync::Arc::new(paragon_assets::Index::build(&game, None, Some(&cache)).expect("install"));
     let mut atlases = Atlases::new(index.clone());

@@ -72,10 +72,7 @@ fn address(text: &str) -> Option<u32> {
 }
 
 fn main() {
-    let game = std::env::var("PARAGON_GAME").map_or_else(
-        |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
-        PathBuf::from,
-    );
+    let game = paragon_assets::game_install();
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     let functions = ldf_functions(&index.read("script.ldf").unwrap()).unwrap();
     let lib = sibling("DAOLIB_DIR", "DAOLib");

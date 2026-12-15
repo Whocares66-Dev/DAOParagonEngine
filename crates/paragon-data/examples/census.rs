@@ -13,7 +13,7 @@ use paragon_core::scripting::{
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 fn main() {
-    let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+    let game = paragon_assets::game_install();
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     let names: Vec<String> = index.names().filter(|n| n.ends_with(".ncs")).collect();
     let (mut scripts, mut partial, mut instructions) = (0, 0, 0usize);

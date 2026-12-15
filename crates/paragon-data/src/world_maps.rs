@@ -298,7 +298,7 @@ mod tests {
 
     /// The install, with the player's copies of the add-ins (PARAGON_ADDINS); none without them or the game.
     fn install_with_addins() -> Option<paragon_assets::Index> {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        let game = paragon_assets::game_install();
         let copies = std::env::var_os("PARAGON_ADDINS").map(std::path::PathBuf::from)?;
         if !game.join("bin_ship").exists() {
             return None;

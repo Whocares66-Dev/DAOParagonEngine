@@ -13,10 +13,7 @@ use paragon_data::save::campaign::{module_cif_path, module_file_opens, world_of_
 use paragon_formats::{erf, gff3, gff4, ncs, tlk};
 
 fn game_dir() -> Option<PathBuf> {
-    let game = std::env::var("PARAGON_GAME").map_or_else(
-        |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
-        PathBuf::from,
-    );
+    let game = paragon_assets::game_install();
     game.join("bin_ship").join("DAOrigins.exe").is_file().then_some(game)
 }
 

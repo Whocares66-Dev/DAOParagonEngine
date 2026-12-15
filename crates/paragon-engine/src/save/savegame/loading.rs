@@ -1069,10 +1069,7 @@ mod tests {
     ///   `core_ep1` cleanly.
     #[test]
     fn real_install_campaign_switch_to_awakening_and_back() {
-        let game = std::env::var_os("PARAGON_GAME").map_or_else(
-            || std::path::PathBuf::from(crate::GOG_INSTALL),
-            std::path::PathBuf::from,
-        );
+        let game = paragon_assets::game_install();
         if !game.join("bin_ship").join("DAOrigins.exe").is_file() {
             return;
         }

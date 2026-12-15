@@ -9,10 +9,7 @@ fn main() {
     let name = std::env::args()
         .nth(1)
         .expect("a cutscene's name, or a conversation's and a line");
-    let game = std::env::var_os("PARAGON_GAME").map_or_else(
-        || std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
-        std::path::PathBuf::from,
-    );
+    let game = paragon_assets::game_install();
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     let cut = match std::env::args().nth(2).and_then(|l| l.parse::<usize>().ok()) {
         Some(at) => {

@@ -24,7 +24,6 @@ use paragon_data::install_data::InstallData;
 use paragon_formats::gff4;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 /// A save's struct read through paragon-data's source, each label asked noted.
 struct Asked<'a> {
@@ -120,10 +119,7 @@ fn same(saved: Option<&Value>, set: &Value, width: Width) -> bool {
 }
 
 fn install() -> Option<Index> {
-    let game = std::env::var("PARAGON_GAME").map_or_else(
-        |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
-        PathBuf::from,
-    );
+    let game = paragon_assets::game_install();
     if !game.join("bin_ship").exists() {
         return None;
     }

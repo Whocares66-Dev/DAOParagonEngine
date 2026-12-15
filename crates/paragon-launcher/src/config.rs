@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::ini::{IniDocument, unquote_profile_value};
-use crate::install::auto_detect_install;
 
 /// Standard desktop resolutions offered alongside monitor-reported and custom configured modes.
 pub const STANDARD_RESOLUTIONS: [(u32, u32); 7] = [
@@ -518,7 +517,7 @@ impl LauncherConfig {
         if let Some(override_dir) = env_game.filter(|p| !p.as_os_str().is_empty()) {
             config.paragon.game_dir = override_dir.to_path_buf();
         } else if config.paragon.game_dir.as_os_str().is_empty()
-            && let Some(detected) = auto_detect_install()
+            && let Some(detected) = paragon_assets::detect_install()
         {
             config.paragon.game_dir = detected;
         }

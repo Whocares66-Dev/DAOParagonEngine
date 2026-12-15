@@ -2,7 +2,7 @@
 use paragon_assets::{Index, Room};
 fn main() {
     let level = std::env::args().nth(1).unwrap_or_else(|| "den000d".into());
-    let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+    let game = paragon_assets::game_install();
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     for name in index
         .names()

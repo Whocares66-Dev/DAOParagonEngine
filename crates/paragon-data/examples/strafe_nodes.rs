@@ -6,10 +6,7 @@ use paragon_assets::Index;
 use paragon_data::tables::{Cell, Tables};
 
 fn main() {
-    let game = std::env::var("PARAGON_GAME").map_or_else(
-        |_| std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
-        std::path::PathBuf::from,
-    );
+    let game = paragon_assets::game_install();
     let appearance: i32 = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(1);
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     for column in ["MovementTree", "CombatMoveTree"] {

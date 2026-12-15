@@ -2,7 +2,7 @@
 use paragon_assets::{Index, Mao, Mesh, Model, Usage};
 fn main() {
     let name = std::env::args().nth(1).unwrap();
-    let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+    let game = paragon_assets::game_install();
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     let model = Model::parse(&index.read(&format!("{name}.mmh")).unwrap()).unwrap();
     let mut file = model.mesh_file();

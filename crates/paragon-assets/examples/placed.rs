@@ -6,7 +6,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let level = &args[1];
     let words: Vec<String> = args[2..].iter().map(|w| w.to_ascii_lowercase()).collect();
-    let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+    let game = paragon_assets::game_install();
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for name in index

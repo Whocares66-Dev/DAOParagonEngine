@@ -8,7 +8,6 @@ use paragon_assets::Index;
 use paragon_core::tables::{ALL, Column, Kind, itemstatdefines, itemstats};
 use paragon_data::tables::Tables;
 use paragon_formats::gff4::Type;
-use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 /// The install's index, built once for the tests here; none where the game is not installed.
@@ -16,10 +15,7 @@ fn install() -> Option<Arc<Index>> {
     static INSTALL: OnceLock<Option<Arc<Index>>> = OnceLock::new();
     INSTALL
         .get_or_init(|| {
-            let game = std::env::var("PARAGON_GAME").map_or_else(
-                |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
-                PathBuf::from,
-            );
+            let game = paragon_assets::game_install();
             if !game.join("bin_ship").exists() {
                 return None;
             }
@@ -278,10 +274,7 @@ fn dlc_and_expansion_tables_merge_by_default_across_campaigns() {
     use paragon_core::world::game::Data;
 
     let Some(base_install) = install() else { return };
-    let game = std::env::var("PARAGON_GAME").map_or_else(
-        |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
-        PathBuf::from,
-    );
+    let game = paragon_assets::game_install();
     let cache = std::env::temp_dir().join("paragon-index");
 
     // Witch Hunt (DAO_PRC_STR): str200ar_tower_1 (lak303d, AREA_ID 43200) -> cc_bhm100 matching base row 54.

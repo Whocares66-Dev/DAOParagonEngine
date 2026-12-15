@@ -19,6 +19,7 @@ mod archive;
 mod builder;
 mod cache;
 mod locales;
+pub(crate) mod locate;
 mod order;
 mod paths;
 

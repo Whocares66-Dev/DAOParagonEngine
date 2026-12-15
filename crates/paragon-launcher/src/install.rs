@@ -2,8 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-const GOG_INSTALL_WINDOWS: &str = r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins";
-
 /// Details discovered inside a valid Dragon Age: Origins install directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstallDetails {
@@ -89,7 +87,7 @@ pub fn validate_install(dir: &Path) -> InstallStatus {
     if !dir.is_dir() {
         return InstallStatus::MissingDir;
     }
-    if !find_path_ci(dir, &["packages", "core"]).is_some_and(|p| p.is_dir()) {
+    if !paragon_assets::is_install(dir) {
         return InstallStatus::InvalidDir;
     }
 
@@ -119,24 +117,6 @@ pub fn validate_install(dir: &Path) -> InstallStatus {
         has_awakening,
         other_addins,
     })
-}
-
-/// Attempts to auto-detect a valid Dragon Age: Origins install in common platform default locations.
-pub fn auto_detect_install() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    #[cfg(not(windows))]
-    if let Some(home) = std::env::var_os("HOME") {
-        candidates.push(PathBuf::from(home).join("Games").join("Dragon Age Origins"));
-    }
-    #[cfg(windows)]
-    {
-        candidates.push(PathBuf::from(GOG_INSTALL_WINDOWS));
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = GOG_INSTALL_WINDOWS;
-    }
-    candidates.into_iter().find(|path| validate_install(path).is_valid())
 }
 
 /// Validated executable + game directory ready to launch once the launcher window closes.

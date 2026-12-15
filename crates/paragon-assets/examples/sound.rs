@@ -1,9 +1,8 @@
 //! Prints what an area says of its sound: `cargo run --example sound -- <area>`.
 use paragon_assets::{Area, Index};
-use std::path::PathBuf;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let game = PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+    let game = paragon_assets::game_install();
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     let area = Area::parse(&index.read(&format!("{}.are", args[0])).unwrap()).unwrap();
     println!(
