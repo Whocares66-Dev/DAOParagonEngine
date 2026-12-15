@@ -61,42 +61,10 @@ pub fn settled_languages(game: &Path, locale: &str, voice: &str, setup: &str) ->
 pub fn setup_language() -> String {
     #[cfg(windows)]
     {
-        const HKEY_LOCAL_MACHINE: usize = 0x8000_0002;
-        const RRF_RT_REG_SZ: u32 = 0x0000_0002;
-        const RRF_SUBKEY_WOW6432KEY: u32 = 0x0001_0000;
-        #[link(name = "advapi32")]
-        unsafe extern "system" {
-            fn RegGetValueW(
-                hkey: usize,
-                sub_key: *const u16,
-                value: *const u16,
-                flags: u32,
-                data_type: *mut u32,
-                data: *mut std::ffi::c_void,
-                data_bytes: *mut u32,
-            ) -> i32;
-        }
-        let sub_key: Vec<u16> = "SOFTWARE\\BioWare\\Dragon Age\0".encode_utf16().collect();
-        let value_name: Vec<u16> = "Language\0".encode_utf16().collect();
-        let mut buf = [0u16; 129];
-        let mut bytes = ((buf.len() - 1) * 2) as u32;
-        let status = unsafe {
-            RegGetValueW(
-                HKEY_LOCAL_MACHINE,
-                sub_key.as_ptr(),
-                value_name.as_ptr(),
-                RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY,
-                std::ptr::null_mut(),
-                buf.as_mut_ptr().cast(),
-                &mut bytes,
-            )
-        };
-        if status != 0 || bytes == 0 {
-            return String::new();
-        }
-        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        let raw = String::from_utf16_lossy(&buf[..len]);
-        install::setup_language_code(&raw).to_owned()
+        crate::registry::local_machine_string(crate::registry::BIOWARE_KEY, "Language")
+            .map_or_else(String::new, |raw| {
+                install::setup_language_code(&raw.to_string_lossy()).to_owned()
+            })
     }
     #[cfg(not(windows))]
     {

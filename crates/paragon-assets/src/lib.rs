@@ -39,6 +39,8 @@ pub use render_types::*;
 
 mod documents;
 mod index;
+#[cfg(windows)]
+mod registry;
 mod settings;
 
 pub use documents::{documents_folder, profile_folder};
