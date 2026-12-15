@@ -127,7 +127,7 @@ fn runs(flags: impl Iterator<Item = bool>) -> Vec<(bool, Range<usize>)> {
     groups
 }
 
-fn uses_authored_target(pipeline: &RenderPipelineDescriptor) -> bool {
+pub(super) fn uses_authored_target(pipeline: &RenderPipelineDescriptor) -> bool {
     pipeline
         .fragment
         .as_ref()

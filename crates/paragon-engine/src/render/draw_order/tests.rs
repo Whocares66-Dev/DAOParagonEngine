@@ -291,6 +291,60 @@ fn colocated_emitters_break_ties_by_sub_order_deterministically() {
 }
 
 #[test]
+fn authored_transparents_group_after_linear_while_keeping_distance_order() {
+    use super::transparent::order_by_eye_distance_with_domain;
+    use bevy::core_pipeline::core_3d::TransparentSortingInfo3d;
+    use bevy::render::render_phase::{
+        DrawFunctionId, PhaseItem, PhaseItemExtraIndex, SortedRenderPhase, ViewRangefinder3d,
+    };
+    use bevy::render::render_resource::CachedRenderPipelineId;
+
+    let eye = Vec3::ZERO;
+    let rangefinder = ViewRangefinder3d::from_world_from_view(&bevy::math::Affine3A::IDENTITY);
+    let mut world = World::new();
+    let far_auth = MainEntity::from(world.spawn_empty().id());
+    let mid_lin = MainEntity::from(world.spawn_empty().id());
+    let near_auth = MainEntity::from(world.spawn_empty().id());
+    let far_lin = MainEntity::from(world.spawn_empty().id());
+
+    let mut phase = SortedRenderPhase::<Transparent3d>::default();
+    let placements = [
+        (far_auth, Vec3::new(0.0, 0.0, -30.0), CachedRenderPipelineId::new(1)),
+        (mid_lin, Vec3::new(0.0, 0.0, -20.0), CachedRenderPipelineId::new(0)),
+        (near_auth, Vec3::new(0.0, 0.0, -10.0), CachedRenderPipelineId::new(1)),
+        (far_lin, Vec3::new(0.0, 0.0, -40.0), CachedRenderPipelineId::new(0)),
+    ];
+    for (entity, pos, pipeline) in placements {
+        let sorting_info = TransparentSortingInfo3d::Sorted {
+            mesh_center: pos,
+            depth_bias: 0.0,
+        };
+        phase.add_retained(Transparent3d {
+            sorting_info,
+            distance: sorting_info.sort_distance(&rangefinder),
+            pipeline,
+            entity: (Entity::PLACEHOLDER, entity),
+            draw_function: DrawFunctionId(0),
+            batch_range: 0..1,
+            extra_index: PhaseItemExtraIndex::None,
+            indexed: true,
+        });
+    }
+    let mut scratch = Vec::new();
+    order_by_eye_distance_with_domain(
+        &mut phase,
+        eye,
+        &rangefinder,
+        &mut scratch,
+        |_| None,
+        |_| 0,
+        |item| item.pipeline == CachedRenderPipelineId::new(1),
+    );
+    let drawn: Vec<MainEntity> = phase.items.values().map(PhaseItem::main_entity).collect();
+    assert_eq!(drawn, [far_lin, mid_lin, far_auth, near_auth]);
+}
+
+#[test]
 fn missing_gpu_instance_transform_falls_back_to_mesh_center_instead_of_origin() {
     use bevy::math::{Affine3, Affine3Ext};
     use bevy::pbr::{
