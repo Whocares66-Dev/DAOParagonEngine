@@ -22,16 +22,27 @@ impl Plugin for ModsHostPlugin {
         if !app.is_plugin_added::<ParagonModHostPlugin>() {
             app.add_plugins(ParagonModHostPlugin);
         }
+        #[cfg(feature = "gui")]
+        app.add_systems(
+            Startup,
+            (
+                gameplay_options::register_options,
+                crate::ui::ui_scale::register_options,
+                crate::ui::stats_overlay::register_options,
+            )
+                .chain(),
+        );
+        #[cfg(not(feature = "gui"))]
+        app.add_systems(
+            Startup,
+            (
+                gameplay_options::register_options,
+                crate::ui::stats_overlay::register_options,
+            )
+                .chain(),
+        );
         app.init_schedule(cosave::ModSaveCaptureSchedule)
             .init_resource::<native_options::NativeOptionsHostState>()
-            .add_systems(
-                Startup,
-                (
-                    gameplay_options::register_options,
-                    crate::ui::stats_overlay::register_options,
-                )
-                    .chain(),
-            )
             .add_systems(PostStartup, cosave::migrate_capture_systems)
             .add_systems(
                 PreUpdate,

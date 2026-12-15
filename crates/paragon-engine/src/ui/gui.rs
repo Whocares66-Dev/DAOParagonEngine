@@ -194,14 +194,7 @@ impl Plugin for GuiPlugin {
             .init_resource::<crate::ui::portrait::Registered>()
             .init_resource::<crate::ui::portrait::PortraitNames>()
             // `OnlineFeatures::Initialize` (0x0048AA40): refresh installed add-ins and local offers.
-            .add_systems(
-                Startup,
-                (
-                    spawn_nodes,
-                    crate::ui::content::start,
-                    crate::ui::ui_scale::register_options,
-                ),
-            )
+            .add_systems(Startup, (spawn_nodes, crate::ui::content::start))
             // Before every reader of the pointer: the GUI's frame and the world's (controls.rs `Pick`), after Bevy's
             // input systems update window cursor positions for the frame.
             .add_systems(

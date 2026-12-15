@@ -1,8 +1,8 @@
-//! Native Video Options registration and live synchronization for resolution-independent [`UiScale`].
+//! Native Paragon Options registration and live synchronization for resolution-independent [`UiScale`].
 
 use bevy::prelude::*;
 use paragon_plugin::gui::UiScale;
-use paragon_plugin::options::{ModOptionEntry, ModOptionSection, ModOptionsRegistry, ModOptionsTab};
+use paragon_plugin::options::{ModOptionEntry, ModOptionSection, ModOptionsColumn, ModOptionsRegistry, ModOptionsTab};
 
 /// Mod ID used to register and persist Paragon's built-in UI options (`[UI]` in `paragon.ini`).
 pub const UI_MOD_ID: &str = "paragon_ui";
@@ -54,7 +54,8 @@ const PRESETS: [(&str, UiScale); 6] = [
     ),
 ];
 
-/// Registers the native **Interface → UI Scale** dropdown on the Video options tab.
+/// Registers the native **Interface → UI Scale** dropdown on the Paragon options tab (left column,
+/// under **Gameplay**).
 pub(crate) fn register_options(registry: Option<ResMut<ModOptionsRegistry>>) {
     let Some(mut registry) = registry else {
         return;
@@ -63,8 +64,8 @@ pub(crate) fn register_options(registry: Option<ResMut<ModOptionsRegistry>>) {
     registry.register_section(ModOptionSection {
         mod_id: UI_MOD_ID.to_owned(),
         title: "Interface".to_owned(),
-        tab: ModOptionsTab::Video,
-        column: None,
+        tab: ModOptionsTab::Paragon,
+        column: Some(ModOptionsColumn::Left),
         entries: vec![
             ModOptionEntry::choice(
                 KEY_UI_SCALE,
@@ -78,7 +79,7 @@ pub(crate) fn register_options(registry: Option<ResMut<ModOptionsRegistry>>) {
     });
 }
 
-/// Syncs Video Options UI Scale selection into [`UiScale`] live so open movies resize immediately.
+/// Syncs Paragon Options UI Scale selection into [`UiScale`] live so open movies resize immediately.
 pub(crate) fn sync_ui_scale(
     registry: Option<Res<ModOptionsRegistry>>,
     mut ui_scale: ResMut<UiScale>,
@@ -113,7 +114,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn video_options_ui_scale_syncs_selected_preset_into_resource() {
+    fn paragon_options_ui_scale_syncs_selected_preset_into_resource() {
         let mut app = App::new();
         app.init_resource::<ModOptionsRegistry>()
             .init_resource::<UiScale>()
@@ -121,6 +122,16 @@ mod tests {
             .add_systems(Update, sync_ui_scale);
 
         app.update();
+        let section = app
+            .world()
+            .resource::<ModOptionsRegistry>()
+            .sections()
+            .iter()
+            .find(|s| s.mod_id == UI_MOD_ID)
+            .expect("Interface section registered");
+        assert_eq!(section.title, "Interface");
+        assert_eq!(section.tab, ModOptionsTab::Paragon);
+        assert_eq!(section.column, Some(ModOptionsColumn::Left));
         assert_eq!(
             *app.world().resource::<UiScale>(),
             UiScale {
