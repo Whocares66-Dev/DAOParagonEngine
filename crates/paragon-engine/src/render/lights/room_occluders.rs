@@ -16,6 +16,8 @@ use bevy::prelude::*;
 const CELL_SIZE: f32 = 4.0;
 /// Maximum distance (metres) to trace toward the sun for wall/tower occlusion.
 const MAX_SUN_RAY: f32 = 60.0;
+/// Maximum distance (metres) to trace straight up (+Z) to detect an indoor roof/ceiling overhead.
+const MAX_CEILING_RAY: f32 = 30.0;
 /// Minimum ray hit distance (metres) so a figure never self-intersects nearby floor/step bevels.
 const MIN_HIT_DIST: f32 = 0.35;
 /// Skip pathological giant triangles spanning more than this many cells per axis.
@@ -242,8 +244,15 @@ impl RoomSunOccluders {
 
     /// Fraction (`0.0..=1.0`) of vertical samples across a figure's body that have an unobstructed
     /// line of sight to the sun along unit `to_sun` (game space, Z-up).
+    ///
+    /// Returns `1.0` immediately when a roof or ceiling lies directly overhead so roofed indoor
+    /// halls inside mixed courtyard levels (e.g. Castle Cousland `hrt201d` library / great hall)
+    /// keep their full authored indoor lighting.
     pub(crate) fn sun_visibility(&self, centre: Vec3, to_sun: Vec3) -> f32 {
         if self.tris.is_empty() || to_sun.z <= 0.0 {
+            return 1.0;
+        }
+        if self.ray_occluded(centre + Vec3::new(0.0, 0.0, 0.5), Vec3::Z, MAX_CEILING_RAY) {
             return 1.0;
         }
         let mut lit = 0u32;
@@ -303,5 +312,19 @@ mod tests {
         assert_eq!(occ.sun_visibility(Vec3::new(-6.0, 0.0, 1.0), to_sun), 1.0);
         // Standing in front of the wall (x = 4.0): unobstructed.
         assert_eq!(occ.sun_visibility(Vec3::new(4.0, 0.0, 1.0), to_sun), 1.0);
+
+        // Adding a roof slab at z = 6.0 over x in [-2, 2] turns (0, 0, 1) into a roofed indoor room,
+        // so it must keep full authored indoor lighting (1.0) rather than dimming as a courtyard shadow.
+        occ.push_triangle(
+            Vec3::new(-2.0, -5.0, 6.0),
+            Vec3::new(2.0, -5.0, 6.0),
+            Vec3::new(2.0, 5.0, 6.0),
+        );
+        occ.push_triangle(
+            Vec3::new(-2.0, -5.0, 6.0),
+            Vec3::new(2.0, 5.0, 6.0),
+            Vec3::new(-2.0, 5.0, 6.0),
+        );
+        assert_eq!(occ.sun_visibility(Vec3::new(0.0, 0.0, 1.0), to_sun), 1.0);
     }
 }

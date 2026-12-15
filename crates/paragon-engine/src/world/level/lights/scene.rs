@@ -236,12 +236,14 @@ impl SceneLights {
             .collect();
         for list in [ListKind::LevelStatic, ListKind::LevelDynamic] {
             for &id in self.manager.list(list) {
-                if !self.manager.is_flickering(id) {
-                    continue;
-                }
                 let Some(light) = self.manager.light(id) else {
                     continue;
                 };
+                if !self.manager.is_flickering(id)
+                    && !(list == ListKind::LevelStatic && is_practical_fire_color(light.colour()))
+                {
+                    continue;
+                }
                 if !light.shown {
                     continue;
                 }
@@ -363,6 +365,14 @@ impl SceneLights {
     }
 }
 
+/// Strong, saturated warm flame/firelight (`fireplace_001_RT`, `fireplace_002_RT`, wall sconces)
+/// authored on `LevelStatic` without flicker variation (`variation == 0.0`), distinguished from
+/// cool or neutral room bounce fills (`bounce_*`, `window_bounce_*`).
+fn is_practical_fire_color(rgb: [f32; 4]) -> bool {
+    let (r, g, b) = (rgb[0], rgb[1], rgb[2]);
+    r >= 0.8 && r > g * 1.5 && r > b * 3.0
+}
+
 /// The radius of the body a figure is first lit as, before its meshes' bounds are known (render/lights.rs chooses again
 /// each frame from them).
 const FIGURE_RADIUS: f32 = 1.5;
@@ -385,4 +395,22 @@ pub(in crate::world::level) struct LevelBody {
     pub(in crate::world::level) room: Option<i32>,
     pub(in crate::world::level) kind: u32,
     pub(in crate::world::level) owner_prop: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_practical_fire_color;
+
+    #[test]
+    fn practical_fire_color_matches_fireplaces_and_sconces_but_excludes_bounces() {
+        // Castle Cousland fireplace & wall sconces (`hrt201d_4_ll`, `hrt201d_14_ll`).
+        assert!(is_practical_fire_color([1.50, 0.57, 0.09, 1.0]));
+        assert!(is_practical_fire_color([0.91, 0.48, 0.15, 1.0]));
+        assert!(is_practical_fire_color([1.82, 0.96, 0.30, 1.0]));
+        // Neutral/cool bounce fills and window bounce must stay excluded.
+        assert!(!is_practical_fire_color([0.18, 0.22, 0.37, 1.0]));
+        assert!(!is_practical_fire_color([0.50, 0.41, 0.34, 1.0]));
+        assert!(!is_practical_fire_color([1.00, 0.83, 0.67, 1.0]));
+        assert!(!is_practical_fire_color([0.65, 0.60, 0.55, 1.0]));
+    }
 }
