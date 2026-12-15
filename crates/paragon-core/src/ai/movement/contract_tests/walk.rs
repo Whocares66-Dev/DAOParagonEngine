@@ -911,6 +911,65 @@ fn begun(goal: Vec2) -> Approach {
     }
 }
 
+/// An attack or ability approach still walking or waiting respects Hold Positions for an
+/// active follower's own command. The player's explicit order still goes through.
+/// [MoveUpdate 0x007A9130, FilterMoveResult 0x007A3190, commands.gda rows 1 and 25]
+#[test]
+fn hold_positions_filters_attack_and_ability_approaches() {
+    use crate::game::commands::{ATTACK, CommandData, USE_ABILITY};
+    use crate::test_support::Tables;
+
+    const ROWS: Tables = Tables {
+        ints: &[
+            (crate::tables::commands::ID, "RespectHoldPosition", ATTACK, 1),
+            (crate::tables::commands::ID, "RespectHoldPosition", USE_ABILITY, 1),
+        ],
+        ..Tables::NONE
+    };
+    let here = Vec2::new(1.0, 1.0);
+    let goal = Vec2::new(10.0, 1.0);
+    for kind in [ATTACK, USE_ABILITY] {
+        for (hold, player_issued) in [(true, false), (true, true), (false, false)] {
+            for mut blocked in [Blocked::Clear, Blocked::Waiting(300)] {
+                let mut w = World::default();
+                let object = member(&mut w, here.extend(0.0));
+                w.party_state_mut().hold = hold;
+                w.orders_mut(object).unwrap().current = Some(CommandData {
+                    kind,
+                    player_issued,
+                    ..CommandData::default()
+                });
+                let result = on_game(&mut w, Some(&ROWS), |f| {
+                    let cx = MoveCx {
+                        object,
+                        ms: 33.0,
+                        here,
+                        z: 0.0,
+                        game: &mut f.game,
+                        ctx: walk_context(&nowhere),
+                        walker: &mut walking(here, goal),
+                        strafes: false,
+                        blocked: &mut blocked,
+                        view: &|_, _, _| true,
+                        look_ahead: true,
+                        stop_left: 0.0,
+                    };
+                    walk(&mut begun(goal), cx, goal, true)
+                });
+                let expected = if hold && !player_issued {
+                    Walk::Ended(crate::game::combat::ability::DISABLED)
+                } else {
+                    Walk::Going(None)
+                };
+                assert_eq!(
+                    result, expected,
+                    "{kind}, hold={hold}, player={player_issued}, {blocked:?}"
+                );
+            }
+        }
+    }
+}
+
 /// When the move update runs, the move update shall search only on its first run, a search under way, a goal chosen
 /// this update or state 2. [MoveUpdate 0x007A9130: 0x007A9219-0x007A9262; a chosen goal restarts the standing count
 /// unless in state 2, `*this != 2` at 0x007A924C]

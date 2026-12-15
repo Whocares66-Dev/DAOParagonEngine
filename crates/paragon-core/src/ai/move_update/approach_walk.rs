@@ -62,6 +62,21 @@ pub enum Walk {
     Ended(i32),
 }
 
+impl<N> MoveCx<'_, '_, N> {
+    /// All continuing MoveUpdate results pass through FilterMoveResult (0x007A3190),
+    /// including a wait for a blocker or a path. The caller already checked reach,
+    /// so a held follower can still attack or use an ability from its current spot.
+    fn going(&self, started: Option<Started>) -> Walk {
+        let result =
+            crate::game::commands::queue::filter_move_result(self.game.world, self.game.tables, self.object, 0);
+        if result == 0 {
+            Walk::Going(started)
+        } else {
+            Walk::Ended(result)
+        }
+    }
+}
+
 /// One update of an approach not yet arrived (the move update 0x007A9130): the timeout (-10), the path found again when
 /// the goal has moved ([`crate::game::approach::Approach::goal_chosen`]), the walk is over or a search is under way,
 /// and the standing counter (-4). `flag` is the sub-action's flag 1 ([`crate::game::performing::run_flag`]'s account),
@@ -79,7 +94,7 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, '_, N>, goal: Vec2, flag:
     // addition of the approach's. Waiting for a creature in its way (state 4, `*this == 4`): the update answers 0 at
     // its head (0x007A9190), no search, no walk, no standing count; the creature's tick dropped its path (0x006A2A20).
     if matches!(*cx.blocked, Blocked::Waiting(_)) {
-        return Walk::Going(None);
+        return cx.going(None);
     }
     // A goal chosen again this update (a ranged approach's) is searched whatever it moved by; so is one whose wait for
     // a creature in its way has run out (state 2: the move update's search block is forced like flag 3's, 0x007A9190).
@@ -187,7 +202,7 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, '_, N>, goal: Vec2, flag:
                 if let Some(held) = held {
                     cx.walker.finish_direct_path(held);
                 }
-                return Walk::Going(None);
+                return cx.going(None);
             }
             Answer::Path { points: path, done } if growing => {
                 // The path as this call leaves it, the walker heading for the waypoint index it had
@@ -303,7 +318,7 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, '_, N>, goal: Vec2, flag:
     ) {
         return Walk::Ended(-4);
     }
-    Walk::Going(started)
+    cx.going(started)
 }
 
 /// The least a step must move the creature, squared metres, for the world to take its direction as the creature's
