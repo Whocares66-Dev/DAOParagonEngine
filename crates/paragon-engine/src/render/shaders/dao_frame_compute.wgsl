@@ -15,6 +15,7 @@ struct PassValues {
 @group(0) @binding(6) var depth_single: texture_depth_2d;
 const LUMA: vec3<f32> = vec3<f32>(0.2125, 0.7154, 0.0721);
 const WEIGHTS: array<f32, 7> = array<f32, 7>(0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05);
+const COC_DEADZONE: f32 = 0.005;
 
 fn value(i: u32) -> f32 {
     return values.v[i / 4u][i % 4u];
@@ -27,9 +28,27 @@ fn store(coord: vec2<u32>, colour: vec4<f32>) {
         textureStore(destination, vec2<i32>(coord), colour);
     }
 }
-fn near_coc(blurred: vec4<f32>, original: vec4<f32>) -> vec4<f32> {
-    return vec4<f32>(blurred.rgb, 2.0 * max(blurred.a, original.a) - original.a);
+
+// Keep in sync with dao_dof.wesl.
+fn pack_coc(signed_coc: f32) -> f32 {
+    return clamp(signed_coc, -1.0, 1.0) * 0.5 + 0.5;
 }
+fn unpack_coc(a: f32) -> f32 {
+    return a * 2.0 - 1.0;
+}
+fn near_from_coc(c: f32) -> f32 {
+    return select(c, 0.0, c <= COC_DEADZONE);
+}
+fn far_from_coc(c: f32) -> f32 {
+    return select(-c, 0.0, -c <= COC_DEADZONE);
+}
+fn distance_from_depth(d: f32, near: f32, focal_plane: f32) -> f32 {
+    if d <= 0.0 {
+        return focal_plane;
+    }
+    return min(near / d, focal_plane);
+}
+
 // A 70-texel tile covers 64 lanes plus the three-texel halo on each side.
 // Arbitrary widths and resampling use a per-tap shared cache to retain sampler parity.
 var<workgroup> tile: array<vec4<f32>, 70>;
@@ -81,12 +100,8 @@ fn blur(coord: vec2<u32>, lane: u32, axis: vec2<f32>, kind: u32) {
         let average = sum / 7.0;
         let centre = textureSampleLevel(source, point_sampler, uv, 0.0);
         colour = select(average, centre, centre.a >= average.a);
-    } else if kind == 1u {
-        colour = vec4<f32>(sum.rgb, 1.0);
-    } else if kind == 2u {
-        colour = near_coc(sum, textureSampleLevel(source, point_sampler, uv, 0.0));
     } else {
-        colour = near_coc(sum, textureSampleLevel(extra, point_sampler, uv, 0.0));
+        colour = vec4<f32>(sum.rgb, 1.0);
     }
     store(coord, colour);
 }
@@ -126,78 +141,258 @@ fn book_vblur(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invoc
     blur(id.xy, lane, vec2<f32>(0.0, 1.0), 1u);
 }
 
+// Depth-aware separable 7-tap Gaussian blur matching dao_dof.wesl::blur_coc.
+fn dof_blur(coord: vec2<u32>, axis: vec2<f32>, use_extra_orig: bool) {
+    if any(coord >= textureDimensions(destination)) {
+        return;
+    }
+    let uv = uv_at(coord);
+    let dims = vec2<i32>(textureDimensions(source));
+    let axis_i = vec2<i32>(i32(axis.x), i32(axis.y));
+    let center_pos = uv * vec2<f32>(dims) - vec2<f32>(0.5);
+    let step_texels = axis * (value(0u) / max(value(1u), 1.0)) * vec2<f32>(dims);
+
+    var orig: vec4<f32>;
+    if use_extra_orig {
+        let edims = vec2<i32>(textureDimensions(extra));
+        let epx = clamp(vec2<i32>(floor(uv * vec2<f32>(edims))), vec2<i32>(0), edims - vec2<i32>(1));
+        orig = textureLoad(extra, epx, 0);
+    } else {
+        let cpx = clamp(vec2<i32>(floor(uv * vec2<f32>(dims))), vec2<i32>(0), dims - vec2<i32>(1));
+        orig = textureLoad(source, cpx, 0);
+    }
+    let orig_coc = unpack_coc(orig.a);
+    let orig_near = near_from_coc(orig_coc);
+    let orig_far = far_from_coc(orig_coc);
+
+    var near_coc_blur = 0.0;
+    var near_rgb = vec3<f32>(0.0);
+    var near_w = 0.0;
+    var far_rgb = vec3<f32>(0.0);
+    var far_w = 0.0;
+
+    for (var k = 0; k < 7; k++) {
+        let g = WEIGHTS[k];
+        let pos = center_pos + f32(k - 3) * step_texels;
+        let base_f = floor(pos);
+        let base = vec2<i32>(base_f);
+        let frac = clamp(dot(pos - base_f, axis), 0.0, 1.0);
+        let p0 = clamp(base, vec2<i32>(0), dims - vec2<i32>(1));
+        let p1 = clamp(base + axis_i, vec2<i32>(0), dims - vec2<i32>(1));
+
+        let s0 = textureLoad(source, p0, 0);
+        let w0 = g * (1.0 - frac);
+        let c0 = unpack_coc(s0.a);
+        let n0 = near_from_coc(c0);
+        let f0 = far_from_coc(c0);
+        near_coc_blur += n0 * w0;
+        near_rgb += s0.rgb * (n0 * w0);
+        near_w += n0 * w0;
+        let wf0 = min(f0, orig_far) * w0;
+        far_rgb += s0.rgb * wf0;
+        far_w += wf0;
+
+        let s1 = textureLoad(source, p1, 0);
+        let w1 = g * frac;
+        let c1 = unpack_coc(s1.a);
+        let n1 = near_from_coc(c1);
+        let f1 = far_from_coc(c1);
+        near_coc_blur += n1 * w1;
+        near_rgb += s1.rgb * (n1 * w1);
+        near_w += n1 * w1;
+        let wf1 = min(f1, orig_far) * w1;
+        far_rgb += s1.rgb * wf1;
+        far_w += wf1;
+    }
+
+    let out_near = saturate(2.0 * max(near_coc_blur, orig_near) - orig_near);
+    var far_col = orig.rgb;
+    if far_w > 0.0001 {
+        far_col = far_rgb / far_w;
+    }
+    var out_rgb = orig.rgb;
+    var out_coc = 0.0;
+    if out_near > COC_DEADZONE && near_w > 0.0001 {
+        let near_col = near_rgb / near_w;
+        if orig_far > COC_DEADZONE && far_w > 0.0001 {
+            out_rgb = mix(far_col, near_col, out_near);
+        } else {
+            out_rgb = near_col;
+        }
+        out_coc = out_near;
+    } else if orig_far > COC_DEADZONE && far_w > 0.0001 {
+        out_rgb = far_col;
+        out_coc = -orig_far;
+    }
+    textureStore(destination, vec2<i32>(coord), vec4<f32>(out_rgb, pack_coc(out_coc)));
+}
+
 @compute @workgroup_size(64, 1, 1)
-fn dof_hblur(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
-    blur(id.xy, lane, vec2<f32>(1.0, 0.0), 2u);
+fn dof_hblur(@builtin(global_invocation_id) id: vec3<u32>) {
+    dof_blur(id.xy, vec2<f32>(1.0, 0.0), false);
 }
 
 @compute @workgroup_size(1, 64, 1)
-fn dof_vblur(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
-    blur(id.xy, lane, vec2<f32>(0.0, 1.0), 3u);
-}
-fn depth_pixel(uv: vec2<f32>, size: vec2<u32>) -> vec2<i32> {
-    return clamp(vec2<i32>(floor(uv * vec2<f32>(size))), vec2<i32>(0), vec2<i32>(size) - 1);
+fn dof_vblur(@builtin(global_invocation_id) id: vec3<u32>) {
+    dof_blur(id.xy, vec2<f32>(0.0, 1.0), true);
 }
 
-fn distance_from_depth(d: f32, near: f32, focal_plane: f32) -> f32 {
-    if d <= 0.0 {
-        return focal_plane;
-    }
-    return min(near / d, focal_plane);
-}
-
-fn downsample_uvs(coord: vec2<u32>, size: vec2<u32>) -> array<vec2<f32>, 4> {
-    let texel = 1.0 / vec2<f32>(size);
-    let taps = array<vec2<f32>, 4>(vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(-1.0, -0.5), vec2<f32>(1.0, -0.5));
-    var uvs: array<vec2<f32>, 4>;
+fn finish_downsample(coord: vec2<u32>, dpxs: array<vec2<i32>, 4>, cocs: array<vec2<f32>, 4>) {
+    let src_size = vec2<i32>(textureDimensions(source));
+    var unweighted_rgb = vec3<f32>(0.0);
+    var near_max = 0.0;
+    var near_rgb = vec3<f32>(0.0);
+    var near_w = 0.0;
+    var far_rgb = vec3<f32>(0.0);
+    var far_w = 0.0;
+    var far_coc_num = 0.0;
     for (var k = 0; k < 4; k++) {
-        uvs[k] = uv_at(coord) + taps[k] * texel;
+        let cpx = clamp(dpxs[k], vec2<i32>(0), src_size - vec2<i32>(1));
+        let rgb = textureLoad(source, cpx, 0).rgb;
+        let coc = cocs[k];
+        unweighted_rgb += rgb;
+        near_max = max(near_max, coc.x);
+        near_rgb += rgb * coc.x;
+        near_w += coc.x;
+        far_rgb += rgb * coc.y;
+        far_w += coc.y;
+        far_coc_num += coc.y * coc.y;
     }
-    return uvs;
-}
-
-fn store_downsample(coord: vec2<u32>, uvs: array<vec2<f32>, 4>, depths: vec4<f32>) {
-    let near = value(1u) - value(2u);
-    let scale = 1.0 / max(value(0u), 0.001);
-    var colour = vec3<f32>(0.0);
-    var coc = 0.0;
-    for (var k = 0; k < 4; k++) {
-        colour += textureSampleLevel(source, point_sampler, uvs[k], 0.0).rgb;
-        let distance = distance_from_depth(depths[k], value(4u), value(3u));
-        coc = max(coc, saturate((near - distance) * scale));
+    var out_rgb = unweighted_rgb * 0.25;
+    var signed_coc = 0.0;
+    if near_max > COC_DEADZONE && near_w > 0.0001 {
+        out_rgb = near_rgb / near_w;
+        signed_coc = near_max;
+    } else if far_w > 0.0001 {
+        out_rgb = far_rgb / far_w;
+        signed_coc = -(far_coc_num / far_w);
     }
-    store(coord, vec4<f32>(colour * 0.25, coc));
+    textureStore(destination, vec2<i32>(coord), vec4<f32>(out_rgb, pack_coc(signed_coc)));
 }
 
 @compute @workgroup_size(8, 8, 1)
 fn dof_downsample(@builtin(global_invocation_id) id: vec3<u32>) {
-    let size = textureDimensions(depth);
-    let uvs = downsample_uvs(id.xy, size);
-    var depths = vec4<f32>(0.0);
-    for (var k = 0; k < 4; k++) {
-        depths[k] = textureLoad(depth, depth_pixel(uvs[k], size), 0);
+    if any(id.xy >= textureDimensions(destination)) {
+        return;
     }
-    store_downsample(id.xy, uvs, depths);
+    let full_size = vec2<i32>(textureDimensions(depth));
+    let center = vec2<i32>(round(uv_at(id.xy) * vec2<f32>(full_size)));
+    let near_edge = value(1u) - value(2u);
+    let far_edge = value(1u) + value(2u);
+    let near_scale = 1.0 / max(value(0u), 0.001);
+    let far_scale = 1.0 / max(value(5u), 0.001);
+    let focal_plane = value(3u);
+    let cam_near = value(4u);
+    let samples = textureNumSamples(depth);
+    let offsets = array<vec2<i32>, 4>(vec2<i32>(-1, -1), vec2<i32>(0, -1), vec2<i32>(-1, 0), vec2<i32>(0, 0));
+    var dpxs: array<vec2<i32>, 4>;
+    var cocs: array<vec2<f32>, 4>;
+    for (var k = 0; k < 4; k++) {
+        let dpx = clamp(center + offsets[k], vec2<i32>(0), full_size - vec2<i32>(1));
+        dpxs[k] = dpx;
+        var tap_near = 0.0;
+        var tap_far_min = 1.0;
+        for (var s = 0u; s < samples; s++) {
+            let d = distance_from_depth(textureLoad(depth, dpx, i32(s)), cam_near, focal_plane);
+            tap_near = max(tap_near, saturate((near_edge - d) * near_scale));
+            tap_far_min = min(tap_far_min, saturate((d - far_edge) * far_scale));
+        }
+        cocs[k] = vec2<f32>(tap_near, tap_far_min);
+    }
+    finish_downsample(id.xy, dpxs, cocs);
 }
 
 @compute @workgroup_size(8, 8, 1)
 fn dof_downsample_single(@builtin(global_invocation_id) id: vec3<u32>) {
-    let size = textureDimensions(depth_single);
-    let uvs = downsample_uvs(id.xy, size);
-    var depths = vec4<f32>(0.0);
-    for (var k = 0; k < 4; k++) {
-        depths[k] = textureLoad(depth_single, depth_pixel(uvs[k], size), 0);
+    if any(id.xy >= textureDimensions(destination)) {
+        return;
     }
-    store_downsample(id.xy, uvs, depths);
+    let full_size = vec2<i32>(textureDimensions(depth_single));
+    let center = vec2<i32>(round(uv_at(id.xy) * vec2<f32>(full_size)));
+    let near_edge = value(1u) - value(2u);
+    let far_edge = value(1u) + value(2u);
+    let near_scale = 1.0 / max(value(0u), 0.001);
+    let far_scale = 1.0 / max(value(5u), 0.001);
+    let focal_plane = value(3u);
+    let cam_near = value(4u);
+    let offsets = array<vec2<i32>, 4>(vec2<i32>(-1, -1), vec2<i32>(0, -1), vec2<i32>(-1, 0), vec2<i32>(0, 0));
+    var dpxs: array<vec2<i32>, 4>;
+    var cocs: array<vec2<f32>, 4>;
+    for (var k = 0; k < 4; k++) {
+        let dpx = clamp(center + offsets[k], vec2<i32>(0), full_size - vec2<i32>(1));
+        dpxs[k] = dpx;
+        let d = distance_from_depth(textureLoad(depth_single, dpx, 0), cam_near, focal_plane);
+        cocs[k] = vec2<f32>(
+            saturate((near_edge - d) * near_scale),
+            saturate((d - far_edge) * far_scale),
+        );
+    }
+    finish_downsample(id.xy, dpxs, cocs);
 }
 
 @compute @workgroup_size(8, 8, 1)
 fn dof_small(@builtin(global_invocation_id) id: vec3<u32>) {
-    let half_step = 0.5 * value(0u) / vec2<f32>(value(1u), value(2u));
-    var sum = vec4<f32>(0.0);
+    if any(id.xy >= textureDimensions(destination)) {
+        return;
+    }
+    let uv = uv_at(id.xy);
+    let dims = vec2<i32>(textureDimensions(source));
+    let center_pos = uv * vec2<f32>(dims) - vec2<f32>(0.5);
+    let center_px = clamp(vec2<i32>(floor(uv * vec2<f32>(dims))), vec2<i32>(0), dims - vec2<i32>(1));
+    let orig = textureLoad(source, center_px, 0);
+    let orig_coc = unpack_coc(orig.a);
+    let orig_far = far_from_coc(orig_coc);
+    let half_step = 0.5 * value(0u) / max(vec2<f32>(value(1u), value(2u)), vec2<f32>(1.0)) * vec2<f32>(dims);
+
+    var near_coc_blur = 0.0;
+    var near_rgb = vec3<f32>(0.0);
+    var near_w = 0.0;
+    var far_rgb = vec3<f32>(0.0);
+    var far_w = 0.0;
+
     for (var k = 0; k < 4; k++) {
         let corner = vec2<f32>(select(-1.0, 1.0, (k & 1) == 1), select(-1.0, 1.0, (k & 2) == 2));
-        sum += textureSampleLevel(source, point_sampler, uv_at(id.xy) + corner * half_step, 0.0);
+        let pos = center_pos + corner * half_step;
+        let base_f = floor(pos);
+        let base = vec2<i32>(base_f);
+        let f = pos - base_f;
+        let wx = vec2<f32>(1.0 - f.x, f.x);
+        let wy = vec2<f32>(1.0 - f.y, f.y);
+        for (var dy = 0; dy < 2; dy++) {
+            for (var dx = 0; dx < 2; dx++) {
+                let px = clamp(base + vec2<i32>(dx, dy), vec2<i32>(0), dims - vec2<i32>(1));
+                let w = 0.25 * wx[dx] * wy[dy];
+                let s = textureLoad(source, px, 0);
+                let sc = unpack_coc(s.a);
+                let sn = near_from_coc(sc);
+                let sf = far_from_coc(sc);
+                near_coc_blur += sn * w;
+                near_rgb += s.rgb * (sn * w);
+                near_w += sn * w;
+                let wf = min(sf, orig_far) * w;
+                far_rgb += s.rgb * wf;
+                far_w += wf;
+            }
+        }
     }
-    store(id.xy, sum * 0.25);
+
+    var far_col = orig.rgb;
+    if far_w > 0.0001 {
+        far_col = far_rgb / far_w;
+    }
+    var out_rgb = orig.rgb;
+    var out_coc = 0.0;
+    if near_coc_blur > COC_DEADZONE && near_w > 0.0001 {
+        let near_col = near_rgb / near_w;
+        if orig_far > COC_DEADZONE && far_w > 0.0001 {
+            out_rgb = mix(far_col, near_col, near_coc_blur);
+        } else {
+            out_rgb = near_col;
+        }
+        out_coc = near_coc_blur;
+    } else if orig_far > COC_DEADZONE && far_w > 0.0001 {
+        out_rgb = far_col;
+        out_coc = -orig_far;
+    }
+    textureStore(destination, vec2<i32>(id.xy), vec4<f32>(out_rgb, pack_coc(out_coc)));
 }

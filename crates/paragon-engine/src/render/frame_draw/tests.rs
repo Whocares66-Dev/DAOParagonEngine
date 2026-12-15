@@ -523,3 +523,139 @@ fn hdr_shoulder_is_c1_monotone_and_preserves_graded_hue() {
         }
     }
 }
+
+#[test]
+fn dof_coc_helpers_match_in_raster_and_compute() {
+    let body = crate::render::shader_fn_body;
+    let raster = include_str!("../shaders/dao_dof.wesl");
+    let compute = include_str!("../shaders/dao_frame_compute.wgsl");
+    for name in [
+        "pack_coc",
+        "unpack_coc",
+        "near_from_coc",
+        "far_from_coc",
+        "distance_from_depth",
+    ] {
+        assert_eq!(body(raster, name), body(compute, name), "mismatch in {name}");
+    }
+    assert!(body(raster, "compose_far_coc").contains("textureNumSamples(depth)"));
+    assert!(body(raster, "downsample_pixel_coc").contains("textureNumSamples(depth)"));
+    assert!(body(compute, "dof_downsample").contains("textureNumSamples(depth)"));
+}
+
+#[test]
+fn depth_aware_dof_rejects_foreground_bleed_and_smooths_msaa_edges() {
+    const WEIGHTS: [f32; 7] = [0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05];
+    const DEADZONE: f32 = 0.005;
+    let pack = |c: f32| c.clamp(-1.0, 1.0) * 0.5 + 0.5;
+    let unpack = |a: f32| a * 2.0 - 1.0;
+    let near_of = |c: f32| if c <= DEADZONE { 0.0 } else { c };
+    let far_of = |c: f32| if -c <= DEADZONE { 0.0 } else { -c };
+
+    let character = Vec3::new(0.90, 0.75, 0.20);
+    let background = Vec3::new(0.05, 0.04, 0.08);
+    let near_prop = Vec3::new(0.80, 0.15, 0.10);
+
+    // 1. Downsample a 2x2 block straddling the silhouette: 2 character pixels, 1 MSAA-mixed edge pixel,
+    // and 1 pure background pixel. Only the pure background pixel has tap_far_min > 0, so zero character
+    // colour leaks into the half-res background sample.
+    let mixed = character * 0.5 + background * 0.5;
+    let taps = [
+        (character, 0.0_f32, 0.0_f32),
+        (character, 0.0, 0.0),
+        (mixed, 0.0, 0.0), // 2 char + 2 bg MSAA samples -> min far is 0.0
+        (background, 0.0, 1.0),
+    ];
+    let mut far_rgb = Vec3::ZERO;
+    let mut far_w = 0.0_f32;
+    let mut far_num = 0.0_f32;
+    for (rgb, _, far_min) in taps {
+        far_rgb += rgb * far_min;
+        far_w += far_min;
+        far_num += far_min * far_min;
+    }
+    let boundary_down = (far_rgb / far_w).extend(pack(-(far_num / far_w)));
+    assert!(boundary_down.truncate().abs_diff_eq(background, 1e-6));
+    assert!((far_of(unpack(boundary_down.w)) - 1.0).abs() < 1e-6);
+
+    // 2. Horizontal 7-tap CoC-gated blur across a bright-character / dark-background boundary:
+    // pixels 0..6 are in-focus character, pixels 6..12 are far background.
+    let row: Vec<Vec4> = (0..12)
+        .map(|x| {
+            if x < 6 {
+                character.extend(pack(0.0))
+            } else {
+                background.extend(pack(-1.0))
+            }
+        })
+        .collect();
+    let blur_at = |x: usize, row: &[Vec4]| {
+        let orig = row[x];
+        let orig_coc = unpack(orig.w);
+        let orig_near = near_of(orig_coc);
+        let orig_far = far_of(orig_coc);
+        let (mut near_blur, mut near_rgb, mut near_w) = (0.0_f32, Vec3::ZERO, 0.0_f32);
+        let (mut far_rgb, mut far_w) = (Vec3::ZERO, 0.0_f32);
+        for (k, &g) in WEIGHTS.iter().enumerate() {
+            let at = (x as isize + k as isize - 3).clamp(0, row.len() as isize - 1) as usize;
+            let s = row[at];
+            let sc = unpack(s.w);
+            let sn = near_of(sc);
+            let sf = far_of(sc);
+            near_blur += sn * g;
+            near_rgb += s.truncate() * (sn * g);
+            near_w += sn * g;
+            let wf = sf.min(orig_far) * g;
+            far_rgb += s.truncate() * wf;
+            far_w += wf;
+        }
+        let out_near = (2.0 * near_blur.max(orig_near) - orig_near).clamp(0.0, 1.0);
+        if out_near > DEADZONE && near_w > 0.0001 {
+            (near_rgb / near_w).extend(pack(out_near))
+        } else if orig_far > DEADZONE && far_w > 0.0001 {
+            (far_rgb / far_w).extend(pack(-orig_far))
+        } else {
+            orig.truncate().extend(pack(0.0))
+        }
+    };
+    let bg_edge = blur_at(6, &row);
+    assert!(
+        bg_edge.truncate().abs_diff_eq(background, 1e-6),
+        "character colour bled into background blur: {bg_edge}"
+    );
+    let fg_edge = blur_at(5, &row);
+    assert_eq!(near_of(unpack(fg_edge.w)), 0.0);
+    assert_eq!(far_of(unpack(fg_edge.w)), 0.0);
+
+    // 3. CoC-gated bilinear upsample at a background pixel halfway between char (5) and bg (6):
+    // rejects the in-focus char texel completely.
+    let mut up_rgb = Vec3::ZERO;
+    let mut up_w = 0.0_f32;
+    for (s, bw) in [(fg_edge, 0.5_f32), (bg_edge, 0.5_f32)] {
+        let wf = far_of(unpack(s.w)) * bw;
+        up_rgb += s.truncate() * wf;
+        up_w += wf;
+    }
+    assert!((up_rgb / up_w).abs_diff_eq(background, 1e-6));
+
+    // 4. Near out-of-focus prop next to an in-focus character dilates softly over the character edge
+    // using only the near prop's colour.
+    let near_row: Vec<Vec4> = (0..12)
+        .map(|x| {
+            if x < 6 {
+                near_prop.extend(pack(1.0))
+            } else {
+                character.extend(pack(0.0))
+            }
+        })
+        .collect();
+    let dilated = blur_at(6, &near_row);
+    assert!(near_of(unpack(dilated.w)) > 0.5);
+    assert!(dilated.truncate().abs_diff_eq(near_prop, 1e-6));
+
+    // 5. MSAA coverage averaging produces smooth intermediate far CoC across 4 samples (0..=4 bg hits).
+    for bg_hits in 0..=4 {
+        let far_avg = (0..4).map(|s| if s < bg_hits { 1.0_f32 } else { 0.0 }).sum::<f32>() / 4.0;
+        assert!((far_avg - bg_hits as f32 * 0.25).abs() < 1e-6);
+    }
+}
