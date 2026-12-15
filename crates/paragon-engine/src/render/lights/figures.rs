@@ -401,6 +401,7 @@ fn compute_figure_light(
     lights: &LevelLights,
     probe_grid: Option<&super::DynamicProbeGrid>,
     canopies: Option<&crate::render::trees::TreeCanopies>,
+    room_occluders: Option<&super::RoomSunOccluders>,
     to_sun_game: Option<Vec3>,
     figure: &FigureBody,
     mut state: FigureLit,
@@ -414,12 +415,25 @@ fn compute_figure_light(
     let scene = &lights.scene;
     let body = &figure.body;
     let subset = scene.figure_subset(figure.subset);
-    let target_canopy_sun = match (canopies, to_sun_game) {
-        (Some(canopies), Some(to_sun)) if to_sun.z > 0.0 => {
-            let origin = body.centre.glam() + to_sun * 0.2;
-            canopies.transmittance(origin, to_sun, CANOPY_SUN_RAY, CANOPY_SUN_EXTINCTION, CANOPY_SUN_FLOOR)
-        }
-        _ => 1.0,
+    let target_canopy_sun = if let (Some(canopies), Some(to_sun)) = (canopies, to_sun_game)
+        && to_sun.z > 0.0
+    {
+        let origin = body.centre.glam() + to_sun * 0.2;
+        canopies.transmittance(origin, to_sun, CANOPY_SUN_RAY, CANOPY_SUN_EXTINCTION, CANOPY_SUN_FLOOR)
+    } else if let Some(occluders) = room_occluders
+        && let Some(to_sun) = body
+            .room
+            .and_then(|room| lights.shadow_rooms.get(&room))
+            .filter(|s| s.enabled)
+            .and_then(|s| super::angled_room_sun(s.vector))
+            .or_else(|| {
+                let d = lights.scene.manager.shadow_direction().glam();
+                super::angled_room_sun([d.x, d.y, d.z, 0.0])
+            })
+    {
+        occluders.sun_visibility(body.centre.glam(), to_sun)
+    } else {
+        1.0
     };
     state.update(scene, body, subset, target_canopy_sun, dt);
     let (sun_colour, sun_direction) = match scene.low_detail_figure_sun(body, subset) {
@@ -488,7 +502,11 @@ pub(super) fn fill_figures(
     mut commands: Commands,
     lights: Option<Res<LevelLights>>,
     look: Option<Res<crate::render::render_path::AreaLook>>,
-    canopies: Option<Res<crate::render::trees::TreeCanopies>>,
+    (canopies, room_occluders, enhancements): (
+        Option<Res<crate::render::trees::TreeCanopies>>,
+        Option<Res<super::RoomSunOccluders>>,
+        Option<Res<crate::render::enhancements::GraphicsEnhancements>>,
+    ),
     probe_grid: Option<Res<super::DynamicProbeGrid>>,
     mut character_lights: Option<ResMut<CharacterLights>>,
     time: Res<Time>,
@@ -515,6 +533,10 @@ pub(super) fn fill_figures(
     let lights_ref = &*lights;
     let probe_grid_ref = probe_grid.as_deref().filter(|grid| grid.is_active());
     let canopies_ref = canopies.as_deref().filter(|c| !c.is_empty());
+    let realtime_shadows = enhancements.as_deref().is_none_or(|e| e.realtime_shadows);
+    let room_occluders_ref = realtime_shadows
+        .then(|| room_occluders.as_deref().filter(|o| !o.is_empty()))
+        .flatten();
     // `AreaLook::sun` stores the directional light travel vector in game space (Z-up).
     let to_sun_game = look
         .as_deref()
@@ -568,6 +590,7 @@ pub(super) fn fill_figures(
                                 lights_ref,
                                 probe_grid_ref,
                                 canopies_ref,
+                                room_occluders_ref,
                                 to_sun_game,
                                 figure,
                                 initial,
@@ -596,6 +619,7 @@ pub(super) fn fill_figures(
                 lights_ref,
                 probe_grid_ref,
                 canopies_ref,
+                room_occluders_ref,
                 to_sun_game,
                 figure,
                 initial,

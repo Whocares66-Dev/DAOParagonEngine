@@ -27,6 +27,7 @@ pub(in crate::world::level) struct RoomSpawnOptions {
     pub(in crate::world::level) lightmaps: bool,
     pub(in crate::world::level) room_markers: bool,
     pub(in crate::world::level) cut_away: bool,
+    pub(in crate::world::level) collect_sun_occluders: bool,
 }
 
 pub(in crate::world::level) struct RoomDraw {
@@ -34,6 +35,7 @@ pub(in crate::world::level) struct RoomDraw {
     pub(in crate::world::level) drawn: usize,
     pub(in crate::world::level) ported: usize,
     pub(in crate::world::level) bounds: Option<LevelBounds>,
+    pub(in crate::world::level) sun_occluders: crate::render::lights::RoomSunOccluders,
 }
 
 fn room_lighting(scene: &SceneLights, body: LevelBody, override_ambient: Option<Vec3>) -> ObjectLighting {
@@ -67,6 +69,7 @@ pub(in crate::world::level) fn spawn(
 ) -> RoomDraw {
     let (mut placed_count, mut drawn, mut ported) = (0usize, 0usize, 0usize);
     let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    let mut sun_occluders = crate::render::lights::RoomSunOccluders::default();
     // The rooms' animation trees, each read once for the models' default animations (room_anim.rs).
     let mut room_trees = crate::world::room_anim::RoomTrees::default();
     // Each node's entity and place in the level, its parents' composed, for the lamps it is given.
@@ -270,8 +273,17 @@ pub(in crate::world::level) fn spawn(
                     let (materials, source) =
                         loader.bind_material(&mesh.material, part.as_ref(), &lighting, None, false);
                     let mut source = source.in_room(body, options.stage);
-                    if matches!(materials.vanilla, Vanilla::Static(_)) {
+                    if let Vanilla::Static(ref static_handle) = materials.vanilla {
                         ported += 1;
+                        if options.collect_sun_occluders
+                            && loader
+                                .statics
+                                .get(static_handle)
+                                .is_some_and(crate::render::shadow::is_opaque_architecture)
+                            && let Some(mesh_asset) = loader.meshes.get(&handle)
+                        {
+                            sun_occluders.push_mesh(mesh_asset, matrix);
+                        }
                     }
                     // A distortion material's second pass is a second draw of the mesh. dadefaultsub.sub.xml
                     // (subqueuefiles.erf) orders them: "Distortion_Diffuse" draws class distortion_diffuse `render pass
@@ -364,6 +376,7 @@ pub(in crate::world::level) fn spawn(
         drawn,
         ported,
         bounds: (placed_count > 0).then_some(LevelBounds { min: low, max: high }),
+        sun_occluders,
     }
 }
 

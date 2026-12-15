@@ -21,6 +21,7 @@ use paragon_core::rendering::lights::LightId;
 mod figures;
 mod level;
 mod probe_grid;
+mod room_occluders;
 #[cfg(test)]
 mod tests;
 
@@ -28,6 +29,8 @@ pub use figures::{FigureObject, HeldRoom, HeldSubset};
 pub(crate) use level::StageLampFlicker;
 pub(super) use level::flicker_statics;
 pub use probe_grid::DynamicProbeGrid;
+pub use room_occluders::RoomSunOccluders;
+pub(crate) use room_occluders::angled_room_sun;
 
 use figures::{fill_figures, light_figures};
 #[cfg(test)]
@@ -120,6 +123,7 @@ impl Plugin for SceneLightsPlugin {
         // After the cameras' culling and before the lights' (which marks visible what only a shadow sees): the meshes a
         // camera draws this frame, as the engine's visible list.
         app.init_resource::<DynamicProbeGrid>()
+            .init_resource::<RoomSunOccluders>()
             .add_systems(
                 PostUpdate,
                 prepare_lights

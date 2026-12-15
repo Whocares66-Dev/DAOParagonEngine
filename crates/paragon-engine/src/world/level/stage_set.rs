@@ -171,6 +171,7 @@ pub(crate) fn spawn_stage_set(
             lightmaps,
             room_markers: false,
             cut_away: false,
+            collect_sun_occluders: false,
         },
     );
     info!(

@@ -355,11 +355,18 @@ pub fn spawn_level(
             shadow_rooms.values().any(|s| s.enabled),
         );
     }
+    let collect_sun_occluders = level_layout
+        .as_ref()
+        .is_some_and(|l| !l.chunked && !l.sky_dome.is_empty())
+        && shadow_rooms
+            .values()
+            .any(|s| s.enabled && crate::render::lights::angled_room_sun(s.vector).is_some());
     let rooms::RoomDraw {
         placed_count,
         drawn,
         ported,
         bounds: placed_bounds,
+        sun_occluders,
     } = rooms::spawn(
         &mut commands,
         &mut loader,
@@ -375,8 +382,17 @@ pub fn spawn_level(
             lightmaps,
             room_markers: true,
             cut_away: true,
+            collect_sun_occluders,
         },
     );
+    if !sun_occluders.is_empty() {
+        info!(
+            "{}: {} room sun-occluder triangles indexed",
+            level.0,
+            sun_occluders.triangle_count()
+        );
+    }
+    commands.insert_resource(sun_occluders);
 
     trees::spawn(
         &mut commands,
