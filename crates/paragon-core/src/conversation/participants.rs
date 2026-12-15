@@ -271,6 +271,11 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn Scripts, object: u32) -
     let kind = world.get(object).map(|o| o.kind);
     if kind == Some(ObjectType::Creature) {
         enters_dialogue(world, scripts, object);
+        // BindLookAt hard-stops the controller before disabling it (0x007F25BD). The drawn walker
+        // stops in bound_to_cut. Clear the rules' last motion sample here too, since ReleaseLookAt
+        // can recreate the physics controller and choose a placement search before another walk tick.
+        world.set_moving(object, false);
+        world.remove_move_direction(object);
         // A creature's movement controller is turned off after the event (`MOV byte ptr [ESI+0xAA5], 0` at 0x007F25BD),
         // so its `IsMoving` (0x00A630E0) answers false until the release.
         world.set_movement_enabled(object, false);
