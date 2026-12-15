@@ -2,7 +2,6 @@ mod load_material_tests {
     //! `MaterialManager::LoadMaterial` (0x004F8150) and its caller `GetMaterial` (0x004F8370), as [`Materials`] draws a
     //! definition name with. They read the install's materials.erf and pass where there is none.
     use crate::{Materials, Pass};
-    use std::path::PathBuf;
 
     /// Fixture: the default material the engine draws in place of a name it cannot load (0x00C30974).
     const DEFAULT_MATERIAL: &str = "Default_Missing.mat";
@@ -12,10 +11,7 @@ mod load_material_tests {
     const LONG_ONE: &str = "DistortionMaskDiffuse.mat";
 
     fn materials() -> Option<Materials> {
-        let game = std::env::var("PARAGON_GAME").map_or_else(
-            |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
-            PathBuf::from,
-        );
+        let game = crate::game_install();
         game.join("bin_ship")
             .exists()
             .then(|| Materials::open(&game).expect("materials.erf"))
@@ -298,16 +294,12 @@ mod find_semantic_tests {
     //! `Material::FindSemanticByName` (0x00503140), the search [`Materials::pass`] makes for an object's semantic
     //! (core's `Definition::SemanticNamed`). They read the install's materials.erf and pass where there is none.
     use crate::{Materials, Pass};
-    use std::path::PathBuf;
 
     /// Fixture: a definition with "Default" (Water0.psh) and "NoSpec" (Water0NoSpec.psh) semantics.
     const WATER: &str = "Water.mat";
 
     fn materials() -> Option<Materials> {
-        let game = std::env::var("PARAGON_GAME").map_or_else(
-            |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
-            PathBuf::from,
-        );
+        let game = crate::game_install();
         game.join("bin_ship")
             .exists()
             .then(|| Materials::open(&game).expect("materials.erf"))

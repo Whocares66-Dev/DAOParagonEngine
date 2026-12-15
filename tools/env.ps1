@@ -1,6 +1,7 @@
-# Dot-sourced by build.ps1 and check.ps1: Visual Studio's x64 developer
-# environment (cl, and the CMake and Ninja crates/paragon-assets/build.rs runs to
-# build DAOLib's core and the shim), cargo on PATH, and vcpkg's root.
+# Dot-sourced by build.ps1: what a cargo call needs on Windows. Visual Studio's x64 developer environment (cl, and the
+# CMake and Ninja crates/paragon-native/build.rs runs to build native/), cargo on PATH, vcpkg's root, the build's
+# priority and job count, sccache, and a job object that ends the compilers with this shell. dev/BUILD.md lists the
+# variables that change any of it.
 
 function Import-VcVars {
     if ($env:VSCMD_ARG_TGT_ARCH -eq 'x64') { return }
@@ -19,53 +20,46 @@ function Import-VcVars {
 if (-not $ParagonNoNative) { Import-VcVars }
 $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
 if (-not ($env:Path -split ';' -contains $cargoBin)) { $env:Path = "$cargoBin;$env:Path" }
-# vcvarsall points VCPKG_ROOT at Visual Studio's own vcpkg, but the native tree is configured with a
-# standalone one, and a configure with the other reinstalls and loses the packages (#43): the
-# standalone C:\vcpkg wins where it exists. PARAGON_VCPKG_ROOT names another.
+# vcvarsall points VCPKG_ROOT at Visual Studio's own vcpkg. A standalone C:\vcpkg wins where it exists, so the native
+# tree is always configured with the same one: a configure with the other reinstalls and loses the packages (#43).
+# PARAGON_VCPKG_ROOT names another.
 if ($env:PARAGON_VCPKG_ROOT) { $env:VCPKG_ROOT = $env:PARAGON_VCPKG_ROOT }
 elseif (Test-Path 'C:\vcpkg\vcpkg.exe') { $env:VCPKG_ROOT = 'C:\vcpkg' }
 elseif (-not $env:VCPKG_ROOT) { $env:VCPKG_ROOT = 'C:\vcpkg' }
 
-# Builds run at low priority (the user, 2026-10-18: rustc was overwhelming the cores): this
-# process's class is set to BelowNormal, which cargo, rustc, CMake and cl inherit, so the desktop,
-# the running game and other sessions (all Normal) stay responsive, while a build still runs at
-# full speed when nothing else wants the cores (Idle, Task Manager's "Low", would starve it while
-# the game runs; the user chose BelowNormal). PARAGON_BUILD_PRIORITY names another class.
+# Builds run at BelowNormal priority, which cargo, rustc, CMake and cl inherit: the desktop and a running game stay
+# responsive, and a build still has the cores when nothing else wants them (Idle would starve it while a game runs).
+# PARAGON_BUILD_PRIORITY names another class.
 $priority = if ($env:PARAGON_BUILD_PRIORITY) { $env:PARAGON_BUILD_PRIORITY } else { 'BelowNormal' }
 try { (Get-Process -Id $PID).PriorityClass = $priority } catch { Write-Warning "build priority $priority not set: $_" }
 
-# Four compile jobs a build (the user, 2026-11-01): cargo and Ninja default to one per logical core each, and agents build at
-# once; priority doesn't keep the machine usable when the compilers share every physical core with what's in the foreground.
+# Four compile jobs a build. cargo and Ninja each default to one per logical core, and several builds run at once;
+# priority alone doesn't keep the machine usable when the compilers hold every core.
 if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '4' }
 if (-not $env:CMAKE_BUILD_PARALLEL_LEVEL) { $env:CMAKE_BUILD_PARALLEL_LEVEL = '4' }
 
-# Faster builds: sccache and incremental compilation together (#503). sccache caches every dependency's compile across all
-# the target directories (one per helper: C:\project\core-target-<name> or build-<name>), so a dependency is compiled once
-# per machine; cargo compiles only the workspace's own crates incrementally (the dev profile's default; a dependency never
-# is), so an edit rebuilds only what it changed: one edit in paragon-core, then `build -p paragon`, took 223 to 340 s
-# without and 30 to 48 s with, on a warm target directory. sccache passes the incremental compiles through uncached, but
-# refuses every compile while CARGO_INCREMENTAL=1 is set ("incremental compilation is prohibited", sccache 0.19), so with
-# sccache on that variable is dropped: the profile's default is the same. CARGO_INCREMENTAL=0 turns incremental off (the
-# gate's builds). PARAGON_NO_SCCACHE=1 turns sccache off.
+# sccache and incremental compilation together (#503). sccache shares every dependency's compile across all the target
+# directories, so a dependency is compiled once per machine; cargo compiles the workspace's own crates incrementally
+# (the dev profile's default), and sccache passes those through uncached. sccache refuses every compile while
+# CARGO_INCREMENTAL=1 is set, so with sccache on that variable is dropped: the profile's default is the same.
+# CARGO_INCREMENTAL=0 turns incremental off. PARAGON_NO_SCCACHE=1 turns sccache off.
 if (-not $env:PARAGON_NO_SCCACHE -and -not $env:RUSTC_WRAPPER -and (Get-Command sccache -ErrorAction SilentlyContinue)) {
     $env:RUSTC_WRAPPER = 'sccache'
     if (-not $env:SCCACHE_DIR) { $env:SCCACHE_DIR = 'C:\project\sccache' }
     if (-not $env:SCCACHE_CACHE_SIZE) { $env:SCCACHE_CACHE_SIZE = '120G' }
 }
 if ($env:RUSTC_WRAPPER -eq 'sccache' -and $env:CARGO_INCREMENTAL -eq '1') { Remove-Item Env:CARGO_INCREMENTAL }
-# sccache hashes every CARGO_* variable rustc inherits, so a CARGO_TARGET_DIR (each helper has its own) makes every crate a
-# miss in another helper's directory: with sccache on, the directory goes to cargo as --target-dir instead, which
-# build.ps1 passes after the subcommand while it hides the variable from that one cargo. The session keeps the variable:
-# removing it here sent a session's second build to the worktree's own target directory, cold (#502).
+# sccache hashes every CARGO_* variable rustc inherits, so a CARGO_TARGET_DIR makes every crate a miss in any other
+# target directory. With sccache on, the directory goes to cargo as --target-dir instead: build.ps1 passes it after the
+# subcommand and hides the variable from that one cargo. The session keeps the variable, for its next build (#502).
 $TargetDirArgs = @()
 if ($env:RUSTC_WRAPPER -eq 'sccache' -and $env:CARGO_TARGET_DIR) { $TargetDirArgs = @('--target-dir', $env:CARGO_TARGET_DIR) }
 
-# Children die with this shell. Killing a build's pwsh (TaskStop, taskkill without /T, an agent ending) used to leave its
-# cargo, rustc, cl and link running. This process joins a Job Object with KILL_ON_JOB_CLOSE: everything it starts inherits
-# the job, and when this process dies its handle closes and the job's processes are killed. (A dead bash above a living pwsh
-# is not covered.) PARAGON_NO_JOB=1 skips it, for your own terminal. Shared daemons are started first, so they stay outside
-# the job and survive one build's death for the builds still using them: the sccache server, and mspdbsrv (the PDB server
-# link.exe uses, the shim's /Zi objects included; link starts one itself if none runs, and that one would be in the job).
+# Children die with this shell: it joins a Job Object with KILL_ON_JOB_CLOSE, which everything it starts inherits, so
+# killing a build's pwsh takes its cargo, rustc and cl along (tools/test_build_job.ps1 checks it; a dead bash above a
+# living pwsh is not covered). PARAGON_NO_JOB=1 skips it, for your own terminal. The daemons builds share are started
+# first, so they stay outside the job and outlive this build: the sccache server, and mspdbsrv (the PDB server cl uses
+# for native/'s /Zi objects; cl starts one itself if none runs, and that one would be in the job).
 if (-not $env:PARAGON_NO_JOB -and -not $global:ParagonBuildJob) {
     if ($env:RUSTC_WRAPPER -eq 'sccache') { & sccache --start-server *> $null }   # errors harmlessly if already running
     if (-not $ParagonNoNative -and -not (Get-Process mspdbsrv -ErrorAction SilentlyContinue)) {

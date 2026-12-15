@@ -5,10 +5,7 @@ use paragon_assets::{Index, Model, Room};
 use std::collections::HashMap;
 
 fn main() {
-    let game = std::env::var("PARAGON_GAME").map_or_else(
-        |_| std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
-        std::path::PathBuf::from,
-    );
+    let game = paragon_assets::game_install();
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     let mut meshes_of: HashMap<String, Vec<String>> = HashMap::new();
     let (mut rooms, mut placed_with_parts, mut meshes, mut differ, mut exact_only) = (0, 0, 0, 0, 0);

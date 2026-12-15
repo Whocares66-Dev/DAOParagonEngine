@@ -9,7 +9,7 @@ endif()
 
 set(PHYSX_PREBUILT "" CACHE PATH "The shared folder holding PhysX")
 if(NOT EXISTS "${PHYSX_PREBUILT}/include/PxPhysicsAPI.h")
-    message(FATAL_ERROR "No PhysX at PHYSX_PREBUILT=${PHYSX_PREBUILT}: crates/daolib-sys/build.rs builds it")
+    message(FATAL_ERROR "No PhysX at PHYSX_PREBUILT=${PHYSX_PREBUILT}: crates/paragon-native/build.rs builds it")
 endif()
 
 set(physx_libs "")

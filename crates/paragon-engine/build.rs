@@ -9,7 +9,10 @@
 use std::path::PathBuf;
 
 fn main() {
-    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/spt_bake/spt_bake.cpp");
+    // The folder is asked for as the script runs, not compiled in: cargo reuses a built script for another checkout
+    // that shares the target directory, and a compiled-in path would still name the checkout it was built in.
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let source = PathBuf::from(manifest).join("../../tools/spt_bake/spt_bake.cpp");
     println!("cargo:rerun-if-changed={}", source.display());
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     let exe = out.join("spt_bake.exe");

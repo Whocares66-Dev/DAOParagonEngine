@@ -7,6 +7,8 @@ pub use paragon_native::{
 };
 pub mod atlas;
 pub mod cache;
+mod console;
+pub use console::attach_parent_console;
 pub mod player_profile;
 pub mod profile;
 pub mod save;
@@ -39,10 +41,13 @@ pub use render_types::*;
 
 mod documents;
 mod index;
+#[cfg(windows)]
+mod registry;
 mod settings;
 
 pub use documents::{documents_folder, profile_folder};
 pub use index::{AddInRecord, Index};
+pub use install::locate::{default_install, detect_install, game_install, is_install};
 pub(crate) use settings::skipped_side;
 pub use settings::{
     Languages, campaign, language, mip_skip, set_campaign, set_language, set_texture_quality, set_voice,

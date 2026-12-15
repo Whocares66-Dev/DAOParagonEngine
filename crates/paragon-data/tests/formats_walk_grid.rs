@@ -8,16 +8,12 @@
 //! the file has it, else the 16-bit one), an entrance's parent as -1 for none, and no normal or sector size.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 use paragon_assets::Index;
 use paragon_formats::walk_grid::{self, Grid};
 
 fn install() -> Option<Index> {
-    let game = std::env::var("PARAGON_GAME").map_or_else(
-        |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
-        PathBuf::from,
-    );
+    let game = paragon_assets::game_install();
     if !game.join("bin_ship").exists() {
         return None;
     }

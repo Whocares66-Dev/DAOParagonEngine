@@ -4,8 +4,7 @@
 use paragon_assets::{FaceSet, Index};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let game = std::env::var("PARAGON_GAME")
-        .unwrap_or_else(|_| r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins".into());
+    let game = paragon_assets::game_install();
     let index = Index::build(
         std::path::Path::new(&game),
         None,

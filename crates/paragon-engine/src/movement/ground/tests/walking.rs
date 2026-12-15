@@ -288,7 +288,7 @@ fn a_recorded_walk_again() {
     let (Ok(track), Ok(level)) = (std::env::var("PARAGON_TRACK"), std::env::var("PARAGON_TRACK_LEVEL")) else {
         return;
     };
-    let game = std::path::PathBuf::from(crate::GOG_INSTALL);
+    let game = paragon_assets::game_install();
     let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
     let ground = Ground::read(&Arc::new(install), &level);
     let samples: Vec<[f32; 4]> = serde_json::from_str(&std::fs::read_to_string(&track).expect("track")).expect("json");

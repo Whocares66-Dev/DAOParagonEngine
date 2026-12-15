@@ -6,7 +6,6 @@ use paragon_assets::Index;
 use paragon_core::world::game::Data;
 use paragon_data::install_data::InstallData;
 use paragon_data::talk_tables::Talks;
-use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 /// The install's index, built once for the tests here; none where the game is not installed.
@@ -14,10 +13,7 @@ fn install() -> Option<Arc<Index>> {
     static INSTALL: OnceLock<Option<Arc<Index>>> = OnceLock::new();
     INSTALL
         .get_or_init(|| {
-            let game = std::env::var("PARAGON_GAME").map_or_else(
-                |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
-                PathBuf::from,
-            );
+            let game = paragon_assets::game_install();
             if !game.join("bin_ship").exists() {
                 return None;
             }

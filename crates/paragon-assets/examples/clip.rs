@@ -3,7 +3,7 @@
 use paragon_assets::{Clip, Index, Model};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+    let game = paragon_assets::game_install();
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     let clip = Clip::parse(&index.read(&args[1]).unwrap()).unwrap();
     let model = Model::parse(&index.read(&format!("{}.mmh", args[2])).unwrap()).unwrap();

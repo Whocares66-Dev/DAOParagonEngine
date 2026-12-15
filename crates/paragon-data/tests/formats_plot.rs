@@ -5,16 +5,12 @@
 //! of the install; what that comparison stated of the format is the reader's own tests now (`paragon_formats::plot`).
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 use paragon_assets::Index;
 use paragon_formats::plot::{self, FIRST_DEFINED, Flag};
 
 fn install() -> Option<Index> {
-    let game = std::env::var("PARAGON_GAME").map_or_else(
-        |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
-        PathBuf::from,
-    );
+    let game = paragon_assets::game_install();
     if !game.join("bin_ship").exists() {
         return None;
     }

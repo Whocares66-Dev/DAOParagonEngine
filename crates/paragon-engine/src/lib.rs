@@ -45,25 +45,12 @@ use bevy::window::CursorGrabMode;
 use paragon_core::app::platform::CursorClip;
 use std::path::{Path, PathBuf};
 
-const GOG_INSTALL: &str = r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins";
-
-pub(crate) fn default_game_install() -> PathBuf {
-    #[cfg(not(windows))]
-    if let Some(home) = std::env::var_os("HOME") {
-        let mac_default = PathBuf::from(home).join("Games").join("Dragon Age Origins");
-        if mac_default.exists() {
-            return mac_default;
-        }
-    }
-    PathBuf::from(GOG_INSTALL)
-}
-
 /// Resolves the Dragon Age: Origins install directory with precedence:
 /// 1. `PARAGON_GAME` environment variable override (when non-empty)
 /// 2. `[Launcher] GameDir` in `paragon.ini` (alongside `options.ini`, respecting `PARAGON_OPTIONS`)
-/// 3. Existing platform default / `GOG_INSTALL` fallback
+/// 3. The install found on this machine (`paragon_assets::default_install`)
 pub fn resolve_game_dir(env_game: Option<&Path>, options_file: Option<&Path>) -> PathBuf {
-    resolve_game_dir_with_fallback(env_game, options_file, default_game_install)
+    resolve_game_dir_with_fallback(env_game, options_file, paragon_assets::default_install)
 }
 
 fn resolve_game_dir_with_fallback(
@@ -111,33 +98,36 @@ mod game_dir_tests {
     }
 
     #[test]
-    fn game_dir_precedence_prefers_env_then_launcher_ini_then_gog_fallback() {
+    fn game_dir_precedence_prefers_env_then_launcher_ini_then_the_default_install() {
         let dir = TempDir::new("precedence");
         let options_file = dir.0.join("options.ini");
         let paragon_ini = dir.0.join("paragon.ini");
-        let gog_fallback = || PathBuf::from(GOG_INSTALL);
+        let fallback = || PathBuf::from("/default/dao/install");
 
-        // Neither PARAGON_GAME nor paragon.ini -> falls back to GOG_INSTALL.
+        // Neither PARAGON_GAME nor paragon.ini -> falls back to the default install.
         assert_eq!(
-            resolve_game_dir_with_fallback(None, Some(&options_file), gog_fallback),
-            PathBuf::from(GOG_INSTALL)
+            resolve_game_dir_with_fallback(None, Some(&options_file), fallback),
+            PathBuf::from("/default/dao/install")
         );
-        assert_eq!(resolve_game_dir(None, Some(&options_file)), default_game_install());
+        assert_eq!(
+            resolve_game_dir(None, Some(&options_file)),
+            paragon_assets::default_install()
+        );
 
-        // paragon.ini [Launcher] GameDir -> beats GOG_INSTALL fallback.
+        // paragon.ini [Launcher] GameDir -> beats the default install.
         std::fs::write(&paragon_ini, "[Launcher]\nGameDir = /custom/dao/install\n").unwrap();
         assert_eq!(
-            resolve_game_dir_with_fallback(None, Some(&options_file), gog_fallback),
+            resolve_game_dir_with_fallback(None, Some(&options_file), fallback),
             PathBuf::from("/custom/dao/install")
         );
         assert_eq!(
-            resolve_game_dir_with_fallback(Some(Path::new("")), Some(&options_file), gog_fallback),
+            resolve_game_dir_with_fallback(Some(Path::new("")), Some(&options_file), fallback),
             PathBuf::from("/custom/dao/install")
         );
 
         // PARAGON_GAME -> beats [Launcher] GameDir and fallback.
         assert_eq!(
-            resolve_game_dir_with_fallback(Some(Path::new("/env/override/dao")), Some(&options_file), gog_fallback),
+            resolve_game_dir_with_fallback(Some(Path::new("/env/override/dao")), Some(&options_file), fallback),
             PathBuf::from("/env/override/dao")
         );
     }

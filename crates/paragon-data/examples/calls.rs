@@ -10,10 +10,7 @@ use std::collections::HashMap;
 
 fn main() {
     let name = std::env::args().nth(1).expect("a script's name");
-    let game = std::env::var_os("PARAGON_GAME").map_or_else(
-        || std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
-        std::path::PathBuf::from,
-    );
+    let game = paragon_assets::game_install();
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     let names: HashMap<i32, String> = ldf_functions(&index.read("script.ldf").unwrap())
         .unwrap()

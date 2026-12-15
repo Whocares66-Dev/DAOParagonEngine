@@ -30,10 +30,7 @@ fn the_heros_equip_runs_before_the_partys_plots_are_read() {
     let Some(install) = crate::test_support::install() else {
         return;
     };
-    let game = std::env::var("PARAGON_GAME").map_or_else(
-        |_| std::path::PathBuf::from(crate::GOG_INSTALL),
-        std::path::PathBuf::from,
-    );
+    let game = paragon_assets::game_install();
     // On EQUIP: SetLocalInt(OBJECT_SELF, SEEN, GetPartyPlotFlag(OBJECT_SELF, PLOT, FLAG) + 1).
     let body = vec![
         Op::Const(Value::Int(FLAG)),
@@ -139,10 +136,7 @@ fn a_loaded_hero_and_its_party_have_melee_rings() {
     let Some(install) = crate::test_support::install() else {
         return;
     };
-    let game = std::env::var("PARAGON_GAME").map_or_else(
-        |_| std::path::PathBuf::from(crate::GOG_INSTALL),
-        std::path::PathBuf::from,
-    );
+    let game = paragon_assets::game_install();
     let hero = SavedCreature {
         id: Some(HERO),
         ..Default::default()

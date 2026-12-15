@@ -111,19 +111,73 @@ Paragon follows the classic Mac Dragon Age: Origins user profile paths for confi
 
 ---
 
-## Windows Setup (Quick Reference)
+## Windows Setup
 
-1. Install **Visual Studio 2022** with *Desktop development with C++* (including **x86** build tools for `tools/spt_bake`), **Rust**, **CMake**, **Ninja**, and **FFmpeg** via `vcpkg`.
-2. Install **Dragon Age: Origins - Ultimate Edition** (default auto-detected path: `C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins`).
-3. Build with `.\tools\build.ps1` or:
-   ```powershell
-   $env:CARGO_INCREMENTAL = "0"
-   cargo build --release -p paragon -p paragon-launcher
-   ```
-4. Optionally pre-bake all SpeedTree caches up front (on Windows, Paragon can also bake trees on demand natively without Wine):
-   ```powershell
-   cargo run --release -p paragon-engine --bin bake_speedtree
-   ```
+### 1. Install Prerequisites
+
+- **Visual Studio 2022** with the *Desktop development with C++* workload. Its x64 compiler builds `native/`; its *C++ CMake tools for Windows* component supplies the CMake and Ninja the build calls; its x86 compiler builds `tools/spt_bake` (without it the build still succeeds, and only trees already baked into `<game>/paragon/speedtree` are drawn).
+- **Rust** through [rustup](https://rustup.rs). `rust-toolchain.toml` pins the toolchain, and rustup fetches it on the first cargo call.
+- **vcpkg**: a standalone clone at `C:\vcpkg` is used where there is one, else the one `VCPKG_ROOT` names; `PARAGON_VCPKG_ROOT` names another. The first build has it compile a Bink-only FFmpeg from the overlay port `native/vcpkg-ports/ffmpeg`; nothing is installed by hand.
+- **sccache**, optional: `tools\build.ps1` uses it when it is on `PATH`.
+
+### 2. Install the Game
+
+Install **Dragon Age: Origins - Ultimate Edition**. An install made by GOG, Steam or the game's own installer is found without configuring anything: see [Where the Install Is Looked For](#where-the-install-is-looked-for).
+
+### 3. Build
+
+Every cargo call goes through `tools\build.ps1`, which runs cargo inside Visual Studio's x64 environment; its arguments are cargo's.
+
+```powershell
+.\tools\build.ps1 build --release -p paragon -p paragon-launcher
+```
+
+The first build compiles PhysX and FFmpeg, then Bevy. It leaves `paragon.exe`, `paragon-launcher.exe` and `spt_bake.exe` in `target\release`. Play a `--release` build: the `dev` profile is unoptimised, for debugging and tests.
+
+Trees are baked on demand as levels load. To bake them all up front:
+
+```powershell
+.\tools\build.ps1 run --release -p paragon-engine --bin bake_speedtree
+```
+
+### 4. Run
+
+```powershell
+.\target\release\paragon-launcher.exe                 # the launcher: install folder, resolution, graphics, then Play
+.\target\release\paragon.exe                          # the game itself: start-up movies, then the start menu
+.\target\release\paragon.exe lak303d                  # one level alone, free camera (WASD, QE, right mouse)
+.\target\release\paragon.exe bhm100ar_tower_level_1   # a whole area: level, placeables and creatures
+```
+
+### 5. Check and Test
+
+```powershell
+.\tools\check.ps1                                                # rustfmt, clippy (a warning is an error), tests, build; -Check fails on formatting instead of rewriting
+.\tools\build.ps1 test -p paragon-core                           # the headless game rules (no native build)
+.\tools\build.ps1 test -p paragon-assets                         # install, asset, physics and video tests over the local install
+.\tools\build.ps1 build --release -p paragon --features remote   # with the remote-control server, listening on 127.0.0.1 only when PARAGON_REMOTE=<port> is set
+.\tools\build.ps1 build -p paragon --no-default-features         # without the Ruffle Flash interface
+```
+
+### How the Windows Build Is Kept Fast
+
+- The linker is `rust-lld.exe` (`.cargo/config.toml`).
+- `tools\env.ps1`, which `build.ps1` and `check.ps1` load, runs the build at below-normal priority (`PARAGON_BUILD_PRIORITY` names another class) with four compile jobs (`CARGO_BUILD_JOBS`, `CMAKE_BUILD_PARALLEL_LEVEL`), and ends the compilers with the shell that started them (`PARAGON_NO_JOB=1` leaves them).
+- With `sccache` on `PATH`, every dependency is compiled once per machine and shared by all target directories (`SCCACHE_DIR`, by default `C:\project\sccache`; `PARAGON_NO_SCCACHE=1` turns it off). It does not cache crates with build scripts, proc macros, or the final binaries. The workspace's own crates compile incrementally in `dev`; `CARGO_INCREMENTAL=0` turns that off.
+- `CARGO_TARGET_DIR` gives a build its own target directory, so concurrent builds do not wait on one lock; `build.ps1` passes it to cargo as `--target-dir`, which keeps `sccache`'s keys shared.
+- The native tree is `build/<target>/native` in the checkout (delete it to configure afresh). PhysX is built once per target and toolchain into `../native-build/physx-<target>-<key>` beside the checkout and shared by every checkout there (`crates/paragon-native/build.rs`).
+
+---
+
+## Where the Install Is Looked For
+
+The game, the launcher, the tools and the tests take the first of:
+
+1. `PARAGON_GAME`.
+2. `[Launcher] GameDir` in `paragon.ini`, which the launcher's Configure panel writes.
+3. What the machine records. On Windows: the folder GOG's installer records in the registry, then the folder the game's own installer records there (a Steam or disc install), then GOG Galaxy's default folder. On macOS and Linux: `~/Games/Dragon Age Origins`, where `tools/unpack_dao.sh` unpacks to.
+
+A folder is an install when it holds `packages/core`. The lookup is `crates/paragon-assets/src/install/locate.rs`, the one place the folder is named. (The tools and the tests take the first and the third: they do not read `paragon.ini`.)
 
 ---
 
@@ -131,9 +185,19 @@ Paragon follows the classic Mac Dragon Age: Origins user profile paths for confi
 
 | Variable | Description |
 |---|---|
-| `PARAGON_GAME` | Overrides the Dragon Age: Origins install directory (takes precedence over `[Launcher] GameDir` in `paragon.ini` and platform defaults). |
-| `PARAGON_DOCUMENTS` | Overrides the BioWare profile folder (default: `~/Documents/BioWare/Dragon Age`). |
-| `PARAGON_SAVES` | Overrides the save root directory (default on macOS: `~/Documents/BioWare/Dragon Age`, storing characters in `Characters/`). |
+| `PARAGON_GAME` | Names the Dragon Age: Origins install directory (see [Where the Install Is Looked For](#where-the-install-is-looked-for)). |
+| `PARAGON_DOCUMENTS` | Overrides the BioWare profile folder (`BioWare/Dragon Age` under Documents: `DragonAge.ini`, `AddIns.xml`, `override/`, the original's saves). |
+| `PARAGON_ADDINS` | Points to the player's own decrypted copies of the add-in archives (by default `%LOCALAPPDATA%\Paragon\addins` if present). |
+| `PARAGON_SAVES` | Overrides Paragon's save and profile directory (by default `%LOCALAPPDATA%\Paragon\saves` on Windows and `~/Documents/BioWare/Dragon Age` on macOS, with characters in `Characters/`). |
 | `PARAGON_OPTIONS` | Overrides the path to Paragon's `options.ini` (with sibling `paragon.ini` and `KeyBindings.ini`). |
 | `PARAGON_WINE` | Overrides the `wine` executable used by SpeedTree baking on macOS/Linux. |
 | `PARAGON_SPT_BAKE` | Overrides the path to the 32-bit `spt_bake.exe` binary. |
+
+### Development Switches
+
+- **Startup, gameplay, and remote**: `PARAGON_NO_MODS` (set to anything but `0`, `false` or `off`) starts the game with none of its mods registered: the unmodded game, for every comparison with the original. `PARAGON_NEW_GAME="race,gender,class,background[,name]"` starts a new game directly without the chargen screen (race 1 dwarf, 2 elf, 3 human; class 1 warrior, 2 mage, 3 rogue; background 1 Dalish, 2 commoner, 3 city, 4 Circle, 5 noble). `PARAGON_LOAD=<character>/<slot>` loads an original save (e.g. `Hero/Slot_4`) or a Paragon `.das` save (`own:<character>/<slot>`) at startup. `PARAGON_CHARACTER` spawns a model or creature template (e.g. `gen00fl_alistair`) in standalone level mode; `PARAGON_APPEARANCE` overrides its `apr_base` row; `PARAGON_WALK`, `PARAGON_START="x,y"`, and `PARAGON_FACING` configure its walk clip, position, and facing degrees; `PARAGON_NO_CHARACTER` skips spawning the hero. `PARAGON_MOVE="tag,x,y"` issues a move command to a tagged creature after startup. `PARAGON_TALK="tag"` starts a conversation with a tagged creature after startup. `PARAGON_NO_GROUND` disables PhysX ground collision in favour of walk-grid heights. `PARAGON_OVERLAY` draws the walk-grid overlay, and `PARAGON_ROUTE="x1,y1,x2,y2"` computes a route at startup. `PARAGON_REMOTE=<port>` starts the local remote-control server (requires `--features remote`).
+- **Window, camera, and capture**: `PARAGON_SIZE="w,h"` overrides window dimensions (defaults to `DragonAge.ini`). `PARAGON_CAMERA="x,y,z,tx,ty,tz"` places the camera in Bevy coordinates. `PARAGON_FOV` overrides vertical field of view in degrees (default 60°). `PARAGON_FOLLOW` enables the explore follow camera; `PARAGON_DEBUG_CAMERA` allows `F` to toggle free camera. `PARAGON_SCREENSHOT=<png>` captures a frame after `PARAGON_SCREENSHOT_DELAY` seconds (default 8 s) and exits.
+- **Rendering, lighting, and enhancements**: `PARAGON_AREA_ID` picks the `areadata.gda` row for colour grading in standalone level mode (e.g. `54` for `lak303d`). `PARAGON_AMBIENT="r,g,b"` overrides room ambient colour. `PARAGON_NO_LIGHTMAPS` disables lightmaps; `PARAGON_NO_SUN_SHADOWS` disables sun shadow maps. `PARAGON_OCCLUSION_CULLING=0|false` disables GPU two-phase Hi-Z occlusion culling (on by default). `PARAGON_SHADOW_COMPUTE=0|false` disables GPU compute prefiltering of the near shadow cascade (on by default). `PARAGON_GPU_CLOTH=0` and `PARAGON_GPU_VFX=0` fall back to CPU simulation/quad building for cloth and VFX. `PARAGON_VFX_SKIP="node1,node2"` skips named VFX emitter nodes. `PARAGON_SPT_BAKE` overrides the path to `spt_bake` (baked trees cache in `<temp>/paragon-trees`, keyed by `.spt` bytes). `PARAGON_TEXTURE_CACHE_MB` overrides the cross-load GPU texture LRU cache budget in MiB. `PARAGON_LOAD_SYNC=1` decodes and bakes level textures synchronously on the main thread. Optional modern graphics enhancement overrides (also exposed on the Video options tab): `PARAGON_AO`, `PARAGON_AF`, `PARAGON_RELIEF`, `PARAGON_BLOOM`, `PARAGON_SHADOWS`, `PARAGON_DOF`, `PARAGON_SMAA`, `PARAGON_SHARPENING`.
+- **Audio and voice**: `PARAGON_SOUND=off` disables game sound effects and music. `PARAGON_VOICE=off|tone` silences conversation voice or substitutes a test tone instead of reading install banks.
+- **UI and Scaleform**: `PARAGON_GUI=<movie>[,<movie>]` overrides the default `.gfx` movie set (`hud`, preceded by `startmenu2,credits,prccontentmanager,chargen` at the front end; `off` disables Flash UI for Paragon stand-ins). `PARAGON_UI_SCALE` overrides UI scaling (`original`/`legacy`/`off`, `auto`, or numeric scale factor). `PARAGON_GUI_CLICK="x,y[,secs]"` injects a scripted click into the first movie. `PARAGON_GUI_TEXT=<text>` sets fixed `GUI.TooltipText`. `PARAGON_GUI_QUALITY` overrides Ruffle quality (`low`, `medium`, `high`, `best`, `8x8`, `16x16`). `PARAGON_GUI_REPLAY=1` replays all GUI movies every frame. `PARAGON_GUI_DEBUG`, `PARAGON_GUI_TRACE_MOUSE`, and `PARAGON_GUI_FAKE_LOOT` enable GUI diagnostics and test helpers.
+- **Diagnostics and profiling**: `PARAGON_LOG_JSON=<file>` writes structured JSON log lines to a file. `PARAGON_PROFILE=1` prints area-load phase timings and picture hashes. `PARAGON_FPS=1` and `PARAGON_GPU=1` log frame rate and GPU render-pass diagnostics. `PARAGON_SCRIPT_TRACE=1`, `PARAGON_ANIM_TRACE=1`, `PARAGON_SLICE_PROFILE=1`, and `PARAGON_ORDER_CHECK=1` trace script commands, animation stepping, AI time-slice budgets, and unordered ECS world writers. `PARAGON_PORTRAIT_DUMP=<dir>` and `PARAGON_MASK_DUMP=<png>` dump portrait and minimap fog-mask PNGs.

@@ -6,7 +6,7 @@ use paragon_formats::conversation::{Conversation, Kind};
 use std::sync::Arc;
 
 fn main() {
-    let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+    let game = paragon_assets::game_install();
     let index = Arc::new(Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap());
     let (talks, _) = Talks::new(index.clone());
     for name in index.names().filter(|n| n.ends_with(".dlg")) {

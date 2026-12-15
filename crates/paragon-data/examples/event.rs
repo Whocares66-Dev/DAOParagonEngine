@@ -82,7 +82,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let template = args.get(1).map_or("bhm100cr_templar", String::as_str);
     let kind: i32 = args.get(2).and_then(|k| k.parse().ok()).unwrap_or(3);
-    let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+    let game = paragon_assets::game_install();
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     let bytes = index.read(&format!("{template}.utc")).unwrap();
     let file = Template::parse(&bytes).unwrap();

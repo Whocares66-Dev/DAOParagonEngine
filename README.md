@@ -6,7 +6,7 @@ Today it starts at the game's own menu, makes a hero through character creation,
 
 You need your own copy of Dragon Age: Origins. Paragon reads it from where it is installed; none of the game's files are part of this project.
 
-Building needs Rust, CMake, Ninja, a C++20 compiler (Visual Studio 2022 on Windows or Clang/Xcode on macOS), and FFmpeg (via vcpkg on Windows or Homebrew on macOS).
+Building needs Rust, CMake, Ninja and a C++20 compiler (Visual Studio 2022 on Windows or Clang/Xcode on macOS). [dev/BUILD.md](dev/BUILD.md) gives the steps to set up, build and run on each.
 
 ## Licence
 

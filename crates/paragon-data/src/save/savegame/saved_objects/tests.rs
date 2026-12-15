@@ -791,7 +791,7 @@ fn a_saved_dual_wielder_has_its_conditional_passives() {
     };
     let path = paragon_assets::save::find_save(&name).expect("no such save");
     let save = crate::savegame::open(&path).expect("save");
-    let game = std::path::PathBuf::from(crate::test_support::GOG_INSTALL);
+    let game = paragon_assets::game_install();
     // The add-ins' plain copies (PARAGON_ADDINS) and the player's AddIns.xml, as main.rs builds the index: the
     // hero's weapons are an add-in's.
     let copies = std::env::var_os("PARAGON_ADDINS").map(std::path::PathBuf::from);

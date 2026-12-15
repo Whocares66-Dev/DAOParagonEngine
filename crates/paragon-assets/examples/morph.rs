@@ -4,7 +4,7 @@ use paragon_assets::{Index, Morph};
 use paragon_formats::gff4;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+    let game = paragon_assets::game_install();
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     let morph = Morph::parse(&index.read(&args[1]).unwrap()).unwrap();
     println!("parts {:?}\ntints {:?}", morph.parts, morph.tints);

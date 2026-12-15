@@ -12,9 +12,9 @@ use paragon_assets::Index;
 
 use crate::movement::ground::Ground;
 
-/// The install PARAGON_GAME names, else GOG's; none where it is not there.
+/// The install (`paragon_assets::game_install`); none where it is not there.
 pub fn game() -> Option<PathBuf> {
-    let game = std::env::var("PARAGON_GAME").map_or_else(|_| PathBuf::from(crate::GOG_INSTALL), PathBuf::from);
+    let game = paragon_assets::game_install();
     game.join("bin_ship").exists().then_some(game)
 }
 

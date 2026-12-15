@@ -100,10 +100,7 @@ mod tests {
     /// the quest. Skipped without the install or the copies.
     #[test]
     fn an_addins_quest_files_with_its_tables() {
-        let game = std::env::var_os("PARAGON_GAME").map_or_else(
-            || std::path::PathBuf::from(crate::GOG_INSTALL),
-            std::path::PathBuf::from,
-        );
+        let game = paragon_assets::game_install();
         let Some(copies) = std::env::var_os("PARAGON_ADDINS")
             .map(std::path::PathBuf::from)
             .filter(|d| d.is_dir() && game.join("bin_ship").exists())

@@ -6,7 +6,6 @@
 //! (`PARAGON_GAME` names another).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use paragon_assets::Index;
 use paragon_formats::{gff3, gff4};
@@ -25,10 +24,7 @@ const EXTENSIONS: &[&str] = &[
 ];
 
 fn install() -> Option<Index> {
-    let game = std::env::var("PARAGON_GAME").map_or_else(
-        |_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
-        PathBuf::from,
-    );
+    let game = paragon_assets::game_install();
     if !game.join("bin_ship").exists() {
         return None;
     }

@@ -3,7 +3,7 @@
 use paragon_assets::{Index, Picture};
 fn main() {
     let name = std::env::args().nth(1).expect("a texture's name");
-    let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+    let game = paragon_assets::game_install();
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     let bytes = index.read(&name).unwrap();
     println!(

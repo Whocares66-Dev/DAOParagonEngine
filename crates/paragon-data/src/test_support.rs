@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 /// The install's index, built once per process; none where the game is not installed (the test then has nothing to read
-/// and returns). `PARAGON_GAME` names the install, GOG's otherwise.
+/// and returns). The install is `paragon_assets::game_install`'s.
 pub(crate) fn install() -> Option<Arc<Index>> {
     static INSTALL: OnceLock<Option<Arc<Index>>> = OnceLock::new();
     INSTALL
@@ -18,8 +18,6 @@ pub(crate) fn install() -> Option<Arc<Index>> {
 }
 
 pub(crate) fn game() -> Option<PathBuf> {
-    let path = std::env::var_os("PARAGON_GAME").map_or_else(|| PathBuf::from(GOG_INSTALL), PathBuf::from);
+    let path = paragon_assets::game_install();
     path.join("bin_ship").exists().then_some(path)
 }
-
-pub(crate) const GOG_INSTALL: &str = r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins";

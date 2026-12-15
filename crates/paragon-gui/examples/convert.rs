@@ -1,15 +1,11 @@
 //! Converts a movie of the install to a plain SWF: `convert <name.gfx> <out.swf>`.
 use paragon_assets::atlas::Atlases;
 use paragon_gui::gfx;
-use std::path::PathBuf;
 
 fn main() {
     let mut args = std::env::args().skip(1);
     let (name, out) = (args.next().expect("movie name"), args.next().expect("output"));
-    let game = std::env::var("PARAGON_GAME").map_or_else(
-        |_| r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins".into(),
-        PathBuf::from,
-    );
+    let game = paragon_assets::game_install();
     let cache = std::env::temp_dir().join("paragon-index");
     let index = std::sync::Arc::new(paragon_assets::Index::build(&game, None, Some(&cache)).expect("install"));
     let mut atlases = Atlases::new(index.clone());
