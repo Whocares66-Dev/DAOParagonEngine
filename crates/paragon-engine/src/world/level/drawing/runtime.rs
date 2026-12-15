@@ -167,6 +167,7 @@ pub fn draw_made(
             active: w.activity(id).is_some_and(|a| a.active),
             creature,
             model: model.map(str::to_owned),
+            rooms: w.placeable(id).map(|p| (p.rooms.room_1, p.rooms.room_2)),
             look: creature.then(|| creature_look(install, w, id)).flatten(),
         });
     };
@@ -228,6 +229,7 @@ pub fn draw_made(
             active,
             creature,
             model,
+            rooms,
             look,
         } in made.drain(..)
         {
@@ -236,7 +238,7 @@ pub fn draw_made(
                 let (_, built) = d.draw_figure(entity, &template, transform, look.as_ref());
                 d.animate_figure(entity, transform.translation, transform.rotation, &built);
             } else if let Some(model) = model.or_else(|| crate::world::area::placeable_model(install, &template)) {
-                d.draw_placeable_into(entity, &template, transform, &model);
+                d.draw_placeable_into(entity, &template, transform, &model, rooms);
                 d.commands.entity(entity).insert(crate::world::interact::Usable);
                 modelled.push(id);
             } else {
@@ -294,6 +296,7 @@ struct MadeObject {
     active: bool,
     creature: bool,
     model: Option<String>,
+    rooms: Option<(i32, i32)>,
     look: Option<paragon_assets::Look>,
 }
 
@@ -342,7 +345,7 @@ pub fn draw_models(
     let (lamps, probes) = lighting.take();
     let mut loader = assets.loader_with_lights(&install.0, &definitions.0, &defaults, *look, lamps, probes);
     for (entity, drawn) in &added {
-        let lighting = object_lighting(level_lights.as_deref(), drawn.at, light.ambient);
+        let lighting = object_lighting(level_lights.as_deref(), drawn.at, light.ambient, None);
         let mut own = Assembly {
             skip_vfx_meshes: true,
             ..Assembly::default()

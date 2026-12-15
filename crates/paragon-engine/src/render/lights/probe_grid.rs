@@ -406,6 +406,7 @@ fn base_irradiance_at(lights: &LevelLights, at: Vec3) -> [Vec4; 12] {
         centre: at.core(),
         radius: 0.5,
         room: None,
+        second_room: None,
     };
     let idx = lights
         .scene

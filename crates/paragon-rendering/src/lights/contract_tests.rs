@@ -46,6 +46,7 @@ fn body(x: f32) -> Body {
         centre: Vec3::new(x, 0.0, 0.0),
         radius: 0.5,
         room: None,
+        second_room: None,
     }
 }
 
@@ -136,6 +137,7 @@ fn a_light_scores_by_its_kind_for_a_body() {
         centre: Vec3::ZERO,
         radius: 1.0,
         room,
+        second_room: None,
     };
     let close = |a: f32, b: f32| (a - b).abs() < 1e-5;
     assert!(close(lamp.score(&at(None), &rooms), 2.0), "reach 7 less 5");
@@ -166,6 +168,19 @@ fn a_light_scores_by_its_kind_for_a_body() {
         let mut lamp = point(Domain::Level, true, Vec3::ZERO, 6.0).light;
         lamp.room = light_room;
         assert_eq!(lamp.score(&at(body_room), &rooms) > 0.0, passes, "{case}");
+    }
+
+    // Room 1 reaches 2 through the layout's light list, but cannot reach 3 directly.
+    let mut dual = at(Some(3));
+    dual.second_room = Some(2);
+    for kind in [LightKind::Probe, torch(0.0).light.kind] {
+        let mut light = SceneLight::new(kind, Vec3::X, Domain::Level, Some(1));
+        assert_eq!(light.score(&at(Some(3)), &rooms), 0.0);
+        assert!(light.score(&dual, &rooms) > 0.0);
+        light.room = Some(2);
+        assert_eq!(light.score(&dual, &rooms), light.score(&at(Some(2)), &rooms));
+        light.room = Some(4);
+        assert_eq!(light.score(&dual, &rooms), 0.0);
     }
 
     let probe = SceneLight::new(LightKind::Probe, Vec3::new(0.0, 4.0, 0.0), Domain::Level, None);
@@ -720,6 +735,7 @@ fn sync_room_shown_gates_dynamic_room_lights_without_affecting_static_or_roomles
         centre: Vec3::ZERO,
         radius: 0.5,
         room: Some(1),
+        second_room: None,
     };
 
     // Hide room 2.

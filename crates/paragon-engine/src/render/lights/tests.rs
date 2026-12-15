@@ -199,6 +199,7 @@ fn figure_sun_share_multiplies_the_draw_space_colour() {
         centre: Vec3::ZERO.core(),
         radius: 0.0,
         room: None,
+        second_room: None,
     };
     manager.choose_for_figure(&mut state, &body, Some(0), 0.0);
     assert_eq!(state.sun_share(), 0.1);
