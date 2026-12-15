@@ -1,5 +1,7 @@
 use paragon_assets::{Index, Look, LookItem};
-use paragon_core::animation::character::{build_appearance_model_takes_player_morph, cut_keeps, hero_preset};
+use paragon_core::animation::character::{
+    build_appearance_model_takes_player_morph, cut_keeps, hero_preset, saved_morph_name,
+};
 use paragon_formats::template::{AppearanceData, InventoryEntry, Template};
 
 use super::morph::HeroMorphs;
@@ -115,12 +117,21 @@ pub fn hero_look_from_parts(
         Look {
             appearance,
             gender: paragon_core::world::creature::appearance::gender(Some(creature)),
-            // The save's morph only in the hero's own appearance (core's `build_appearance_model_takes_player_morph`).
+            // The hero's head morph: CharGen sliders' in-memory head first, else (when in the hero's
+            // own appearance) the save's embedded morph, else the creature's own named morph (e.g.
+            // `default_player.utc`'s `hf_lel000_leliana` in Leliana's Song), else the race/gender
+            // first preset.
             head_morph: morphs
                 .and_then(HeroMorphs::made_head)
                 .or_else(|| {
                     build_appearance_model_takes_player_morph(appearance, creature.original_appearance)
-                        .then(|| morphs.and_then(HeroMorphs::embedded_morph))
+                        .then(|| {
+                            morphs.and_then(HeroMorphs::embedded_morph).or_else(|| {
+                                saved_morph_name(&creature.morph_name)
+                                    .filter(|name| !name.is_empty())
+                                    .map(str::to_owned)
+                            })
+                        })
                         .flatten()
                 })
                 .unwrap_or_else(|| hero_preset(Some(creature.identity.race), Some(creature.identity.gender))),

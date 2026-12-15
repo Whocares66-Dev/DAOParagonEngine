@@ -395,3 +395,67 @@ fn clear_player_char_morph_on_an_empty_field_leaves_it_empty() {
 fn full_face_eyes_named() {
     assert_eq!(Resolved::full_face_eyes("cn_eye_glka").as_deref(), Some("cn_eye_glk2a"));
 }
+
+#[test]
+fn hero_look_uses_creatures_named_morph_for_preset_campaign_heroes() {
+    let mut world = world_with_hero();
+    let hero = world.hero();
+    {
+        let c = world.creature_mut(hero).expect("hero creature");
+        c.identity.race = 3;
+        c.identity.gender = 2;
+        c.original_appearance = Some(15);
+        c.morph_name = "hf_lel000_leliana".to_owned();
+    }
+    world.model_state_mut(hero).expect("hero model").appearance = 15;
+
+    // Without CharGen made_head or SavegamePlayerMorph, use the hero's own named morph.
+    assert_eq!(hero_look(&world).expect("looks").head_morph, "hf_lel000_leliana");
+
+    // Shapeshifting into another appearance must not apply the humanoid head morph.
+    world.model_state_mut(hero).expect("hero model").appearance = 42;
+    assert_eq!(hero_look(&world).expect("looks").head_morph, "hf_cps_p01.mop");
+    world.model_state_mut(hero).expect("hero model").appearance = 15;
+
+    // Embedded save morph and CharGen made_head still take precedence over creature.morph_name.
+    {
+        let mut morphs = world.ecs_mut().get_resource_or_init::<HeroMorphs>();
+        morphs.embed_morph(b"saved".to_vec());
+    }
+    assert_eq!(
+        hero_look(&world).expect("looks").head_morph,
+        super::morph::EMBEDDED_MORPH_NAME
+    );
+
+    // Clearing embedded morph restores creature.morph_name; unsaved placeholder "Head_Morph" falls back.
+    world.ecs_mut().resource_mut::<HeroMorphs>().clear_player_char_morph();
+    assert_eq!(hero_look(&world).expect("looks").head_morph, "hf_lel000_leliana");
+    world.creature_mut(hero).expect("hero creature").morph_name =
+        paragon_core::animation::character::UNSAVED_MORPH_NAME.to_owned();
+    assert_eq!(hero_look(&world).expect("looks").head_morph, "hf_cps_p01.mop");
+}
+
+#[test]
+fn lelianas_song_default_player_assembles_leliana_head_morph() {
+    let Some(game_dir) = std::env::var_os("PARAGON_GAME").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let install = paragon_assets::Index::build_for_campaign(&game_dir, None, None, "DAO_PRC_LEL")
+        .expect("open DAO_PRC_LEL campaign");
+    let mut world = world_with_hero();
+    let hero = world.hero();
+    assert!(crate::scripting::hero_template_script(
+        &mut world,
+        &install,
+        hero,
+        "default_player",
+    ));
+    let look = hero_look(&world).expect("hero look");
+    assert_eq!(look.head_morph, "hf_lel000_leliana");
+    let parts = super::assemble_look(&install, &look, None).expect("assemble Leliana look");
+    let head = parts.head.expect("Leliana head morph assembled");
+    assert!(
+        head.parts.iter().any(|p| !p.is_empty()),
+        "expected non-empty head mesh parts for hf_lel000_leliana"
+    );
+}
