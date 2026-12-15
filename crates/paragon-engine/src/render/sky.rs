@@ -3,8 +3,31 @@
 //! the camera's place, very large.
 
 use crate::render::frame_space::srgb_to_linear_rgb;
-use crate::render::material::sky::{DaoCloudsParams, DaoSkyParams, clouds_params, sky_params};
+use crate::render::material::sky::{DaoClouds, DaoCloudsParams, DaoSky, DaoSkyParams, clouds_params, sky_params};
+use bevy::camera::visibility::VisibilitySystems;
 use bevy::prelude::*;
+
+/// `SplitBlend` (`1 - rig.zoom()`, `0` close to `1` tactical) at which room-level sky domes start
+/// fading to black — the exact boundary (`CLOSE_VIEW_ZOOM = 0.5`) between close/over-the-shoulder
+/// zoom and the tactical pullback.
+const ROOM_SKY_FADE_START: f32 = 0.25;
+/// `SplitBlend` at which a room-level sky dome is fully faded to black and hidden.
+const ROOM_SKY_FADE_END: f32 = 0.38;
+
+/// Room-level sky-dome fade-out (`0.0` fully visible, `1.0` faded to black and hidden).
+///
+/// Outdoor chunked terrain levels always return `0.0`. Room levels (`!chunked`, such as Castle
+/// Cousland `hrt201d` and Redcliffe Castle `lak201d`) keep the full sky above the horizon across
+/// the entire over-the-shoulder zoom range (`SplitBlend <= 0.25`) and cutscenes/dialog (`0.0`),
+/// then smoothly fade to black as the camera pulls up into tactical elevation so the fogged
+/// horizon cannot flash across culled/unentered rooms.
+pub(crate) fn room_sky_fade_out(is_room_level: bool, split_blend: f32) -> f32 {
+    if !is_room_level || !split_blend.is_finite() {
+        return 0.0;
+    }
+    let t = ((split_blend - ROOM_SKY_FADE_START) / (ROOM_SKY_FADE_END - ROOM_SKY_FADE_START)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
 
 /// Builds sky and cloud uniforms for the linear HDR pipeline.
 ///
@@ -38,10 +61,70 @@ pub struct SkyDome;
 pub(crate) fn register(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        follow_eye
-            .after(crate::camera::CameraSystems::Apply)
-            .before(TransformSystems::Propagate),
+        (
+            follow_eye.before(TransformSystems::Propagate),
+            sync_room_sky_dome
+                .before(VisibilitySystems::VisibilityPropagate)
+                .before(bevy::asset::AssetEventSystems),
+        )
+            .after(crate::camera::CameraSystems::Apply),
     );
+}
+
+/// Applies room-level below-horizon clipping (`fog.y`) and tactical-elevation fade/hide
+/// (`params[4].y` + `Visibility::Hidden`) to `SkyDome` without touching lighting or dirtying
+/// materials when unchanged.
+fn sync_room_sky_dome(
+    layout: Option<Res<crate::render::render_path::AreaLayout>>,
+    split_blend: Option<Res<crate::camera::projection::SplitBlend>>,
+    mut domes: Query<&mut Visibility, With<SkyDome>>,
+    mut skies: Option<ResMut<Assets<DaoSky>>>,
+    mut clouds: Option<ResMut<Assets<DaoClouds>>>,
+) {
+    let is_room = layout
+        .as_ref()
+        .and_then(|area| area.0.as_ref())
+        .is_some_and(|level| !level.chunked);
+    let horizon_clip = if is_room { 1.0 } else { 0.0 };
+    let fade_out = room_sky_fade_out(is_room, split_blend.map_or(0.0, |b| b.0));
+    let target_vis = if fade_out >= 1.0 {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    for mut vis in &mut domes {
+        if *vis != target_vis {
+            *vis = target_vis;
+        }
+    }
+    let sync_params = |p: &mut DaoSkyParams| {
+        p.fog.y = horizon_clip;
+        p.params[4].y = fade_out;
+    };
+    let needs_sync =
+        |p: &DaoSkyParams| (p.fog.y - horizon_clip).abs() > 1e-5 || (p.params[4].y - fade_out).abs() > 1e-5;
+    if let Some(skies) = skies.as_deref_mut() {
+        let dirty: Vec<AssetId<DaoSky>> = skies
+            .iter()
+            .filter_map(|(id, m)| needs_sync(&m.params).then_some(id))
+            .collect();
+        for id in dirty {
+            if let Some(mut m) = skies.get_mut(id) {
+                sync_params(&mut m.params);
+            }
+        }
+    }
+    if let Some(clouds) = clouds.as_deref_mut() {
+        let dirty: Vec<AssetId<DaoClouds>> = clouds
+            .iter()
+            .filter_map(|(id, m)| needs_sync(&m.params.sky).then_some(id))
+            .collect();
+        for id in dirty {
+            if let Some(mut m) = clouds.get_mut(id) {
+                sync_params(&mut m.params.sky);
+            }
+        }
+    }
 }
 
 /// The dome at the camera's place, in its parent's (the game's) axes: Bevy's (x, y, z) is the
@@ -120,5 +203,131 @@ mod tests {
         assert_eq!(sun(hdr), authored * 0.5);
         assert_eq!(hdr.fog_colour, srgb_to_linear_rgb(fog).extend(1.0));
         assert_eq!(hdr_clouds.unwrap().cloud[1], authored.extend(0.5));
+    }
+
+    #[test]
+    fn room_sky_fade_preserves_ots_and_outdoor_while_fading_tactical_rooms() {
+        assert_eq!(room_sky_fade_out(false, 0.0), 0.0);
+        assert_eq!(room_sky_fade_out(false, 0.5), 0.0);
+        assert_eq!(room_sky_fade_out(false, 1.0), 0.0);
+
+        assert_eq!(room_sky_fade_out(true, 0.0), 0.0);
+        assert_eq!(room_sky_fade_out(true, ROOM_SKY_FADE_START), 0.0);
+        let mid = room_sky_fade_out(true, 0.5 * (ROOM_SKY_FADE_START + ROOM_SKY_FADE_END));
+        assert!((mid - 0.5).abs() < 1e-5, "midpoint smoothstep should be 0.5, got {mid}");
+        assert_eq!(room_sky_fade_out(true, ROOM_SKY_FADE_END), 1.0);
+        assert_eq!(room_sky_fade_out(true, 1.0), 1.0);
+    }
+
+    #[test]
+    fn sync_room_sky_dome_clips_hides_in_tactical_and_stays_clean_when_unchanged() {
+        use crate::camera::projection::SplitBlend;
+        use crate::render::material::sky::DaoCloudsParams;
+        use crate::render::render_path::AreaLayout;
+        use paragon_assets::LevelLayout;
+
+        let mut app = App::new();
+        app.add_plugins(bevy::asset::AssetPlugin::default())
+            .init_asset::<DaoSky>()
+            .init_asset::<DaoClouds>()
+            .insert_resource(AreaLayout(Some(LevelLayout {
+                chunked: false,
+                sky_dome: "sb_day".to_owned(),
+                ..LevelLayout::default()
+            })))
+            .insert_resource(SplitBlend(0.0))
+            .add_systems(Update, sync_room_sky_dome);
+
+        let dome = app.world_mut().spawn((SkyDome, Visibility::Inherited)).id();
+        let sky_handle = app.world_mut().resource_mut::<Assets<DaoSky>>().add(DaoSky {
+            params: DaoSkyParams::default(),
+            disc: Handle::default(),
+            order: 0.0,
+            state: crate::render::state::Draw::opaque(),
+        });
+        let cloud_handle = app.world_mut().resource_mut::<Assets<DaoClouds>>().add(DaoClouds {
+            params: DaoCloudsParams::default(),
+            texture_a: Handle::default(),
+            texture_b: Handle::default(),
+            perlin: Handle::default(),
+            order: 0.0,
+            state: crate::render::state::Draw::opaque(),
+        });
+
+        // Initial room-level close view: clips below horizon, stays visible.
+        app.update();
+        assert_eq!(*app.world().get::<Visibility>(dome).unwrap(), Visibility::Inherited);
+        let sky = app.world().resource::<Assets<DaoSky>>().get(&sky_handle).unwrap();
+        let cloud = app.world().resource::<Assets<DaoClouds>>().get(&cloud_handle).unwrap();
+        assert_eq!(sky.params.fog.y, 1.0);
+        assert_eq!(sky.params.params[4].y, 0.0);
+        assert_eq!(cloud.params.sky.fog.y, 1.0);
+        assert_eq!(cloud.params.sky.params[4].y, 0.0);
+
+        // Steady frame must not dirty sky or cloud material assets.
+        app.world_mut().resource_mut::<Messages<AssetEvent<DaoSky>>>().clear();
+        app.world_mut()
+            .resource_mut::<Messages<AssetEvent<DaoClouds>>>()
+            .clear();
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<Messages<AssetEvent<DaoSky>>>()
+                .iter_current_update_messages()
+                .filter(|e| matches!(e, AssetEvent::Modified { .. }))
+                .count(),
+            0
+        );
+        assert_eq!(
+            app.world()
+                .resource::<Messages<AssetEvent<DaoClouds>>>()
+                .iter_current_update_messages()
+                .filter(|e| matches!(e, AssetEvent::Modified { .. }))
+                .count(),
+            0
+        );
+
+        // Tactical elevation fades out and hides SkyDome.
+        app.world_mut().resource_mut::<SplitBlend>().0 = 1.0;
+        app.update();
+        assert_eq!(*app.world().get::<Visibility>(dome).unwrap(), Visibility::Hidden);
+        assert_eq!(
+            app.world()
+                .resource::<Assets<DaoSky>>()
+                .get(&sky_handle)
+                .unwrap()
+                .params
+                .params[4]
+                .y,
+            1.0
+        );
+
+        // Returning to close view restores visibility cleanly.
+        app.world_mut().resource_mut::<SplitBlend>().0 = 0.1;
+        app.update();
+        assert_eq!(*app.world().get::<Visibility>(dome).unwrap(), Visibility::Inherited);
+        assert_eq!(
+            app.world()
+                .resource::<Assets<DaoSky>>()
+                .get(&sky_handle)
+                .unwrap()
+                .params
+                .params[4]
+                .y,
+            0.0
+        );
+
+        // Switching to a chunked outdoor level disables horizon clipping and tactical hiding.
+        app.world_mut().resource_mut::<AreaLayout>().0 = Some(LevelLayout {
+            chunked: true,
+            sky_dome: "sb_day".to_owned(),
+            ..LevelLayout::default()
+        });
+        app.world_mut().resource_mut::<SplitBlend>().0 = 1.0;
+        app.update();
+        assert_eq!(*app.world().get::<Visibility>(dome).unwrap(), Visibility::Inherited);
+        let sky = app.world().resource::<Assets<DaoSky>>().get(&sky_handle).unwrap();
+        assert_eq!(sky.params.fog.y, 0.0);
+        assert_eq!(sky.params.params[4].y, 0.0);
     }
 }

@@ -110,5 +110,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let f = max(u * u * (3.0 - 2.0 * u), material.sky.fog.x);
     let fog = material.sky.fog_colour.rgb;
     let colour = mix_hdr_fog(srgb_to_linear_extended(lit * c8.xyz), fog, f);
-    return vec4<f32>(frame_colour(colour), saturate(alpha));
+    var vis = 1.0 - saturate(material.sky.params[4].y);
+    if (material.sky.fog.y > 0.5) {
+        vis *= smoothstep(0.0, 0.02, up);
+    }
+    return vec4<f32>(frame_colour(colour), saturate(alpha) * vis);
 }

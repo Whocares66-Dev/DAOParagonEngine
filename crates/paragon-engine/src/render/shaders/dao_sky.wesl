@@ -21,13 +21,13 @@ import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 
 struct DaoSky {
-    params: array<vec4<f32>, 5>, // c0..c4: mml_vSkyParams[0..4]
+    params: array<vec4<f32>, 5>, // c0..c4: mml_vSkyParams[0..4]; c4.y = room-level tactical fade-out (0..1)
     disc_right: vec4<f32>,       // the disc's projection: its right (xyz) over the moon's scale (w)
     disc_up: vec4<f32>,          // and its up
     disc_toward: vec4<f32>,      // the way to the sun (L)
     sun_direction: vec4<f32>,    // c7, g_vLightParams[2]: the way the sun's light travels, the game's axes
     fog_colour: vec4<f32>,       // c8, mml_vFogParams[0]
-    fog: vec4<f32>,              // c9: x one less the cap, z the zenith (AtmoFogZenith in radians, as the engine hands it), w the dome's scale
+    fog: vec4<f32>,              // c9: x one less the cap, y > 0.5 clips below-horizon skirt on room levels, z the zenith (radians), w the dome's scale
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoSky;
@@ -86,5 +86,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (toward > 0.0 && all(uv >= vec2<f32>(0.0)) && all(uv <= vec2<f32>(1.0))) {
         colour += iec_to_working_linear(disc.rgb) * disc.a * material.params[4].x;  // c4.x, the moon's alpha
     }
-    return vec4<f32>(frame_colour(colour), 1.0);
+    var vis = 1.0 - saturate(material.params[4].y);
+    if (material.fog.y > 0.5) {
+        vis *= smoothstep(0.0, 0.02, d.z);
+    }
+    return vec4<f32>(frame_colour(colour * vis), 1.0);
 }
