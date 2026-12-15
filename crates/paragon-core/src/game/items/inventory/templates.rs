@@ -44,9 +44,6 @@ pub fn read_fields(world: &mut World, id: u32, s: &dyn crate::world::state::reco
 /// - Icon, cut at its first '.', into +0x48C (0x00757870), and the int into +0x468 (0x007575C7, its label the
 ///   string at 0x00B1C864): `ItemTemplate` holds neither: the views read the icon from the template's file
 ///   (crates/paragon/src/ui/gui.rs), and nothing of core reads +0x468;
-/// - the on-hit property's two fields in the install's templates: the load's rule for them is `ItemData::of`'s, but
-///   their labels are the strings at 0x00B1C840 and 0x00B1C834, which the load's code does not hold, so the install's
-///   reader gives the reads' defaults (`ItemTemplate::on_hit`);
 /// - a template with no PropertiesList, which gets no on-hit property either (0x0075768E): every item template of
 ///   the install has the list.
 pub(crate) fn make_item(game: &mut Game<'_>, resref: &str) -> Option<u32> {

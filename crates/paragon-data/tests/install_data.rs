@@ -23,6 +23,19 @@ fn install() -> Option<Arc<Index>> {
         .clone()
 }
 
+/// The Journeyman Lightning Rune has an empty PropertiesList. Its only bonus
+/// comes from the two on-hit fields, including when it is loose in the pack.
+#[test]
+fn lightning_rune_has_its_on_hit_property() {
+    let Some(index) = install() else { return };
+    let data = InstallData::new(&index, None);
+    let rune = data.item_template("gen_im_upg_run_jny_chr").unwrap();
+    assert!(rune.properties.is_empty());
+    let item = paragon_core::game::items::ItemData::of(&rune);
+    assert_eq!(item.props.properties, [6083]);
+    assert_eq!(item.props.powers, [2]);
+}
+
 /// The reply icons' table, toolset_dlgicons (m2da_base 202).
 const REPLY_ICONS: i32 = 202;
 /// Its row 3, the Persuade icon.
