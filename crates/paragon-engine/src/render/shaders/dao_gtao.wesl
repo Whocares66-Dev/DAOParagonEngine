@@ -1,15 +1,19 @@
 // Ground-Truth Ambient Occlusion (Jimenez et al. 2016 / Intel XeGTAO), ported from
 // DAOElgaraShaders (occlusion.hlsl + occlusion_blur.hlsl) to Bevy's reverse-Z depth buffer
-// and linear HDR view target, upgraded with screen-space sun contact shadows and subtle
-// color-tinted indirect bounce (lightweight SSGI).
+// and linear HDR view target, upgraded with screen-space sun contact shadows, subtle
+// color-tinted indirect bounce (lightweight SSGI), and true XeGTAO depth prefiltering:
 //
-// Three passes:
-// 1. `gtao_trace`             -> Rgba16Float scratch A (full-res <= 1080p, half-res > 1080p)
-//                                (.rgb = subtle multi-bounce indirect radiance,
-//                                 .a   = combined XeGTAO * contact shadow visibility)
-// 2. `gtao_blur_h`            -> Rgba16Float scratch B (9-tap depth-aware horizontal bilateral blur)
-// 3. `gtao_blur_v_composite`  -> ViewTarget HDR        (full-res vertical bilateral blur / depth-aware
-//                                upsample + emissive-safe AO/contact multiply + subtle indirect bounce add)
+// Six lightweight passes (MSAA depth is touched only once in prefilter and once in composite):
+// 1. `gtao_prefilter` -> MRT: `linear_depth` mip 0 (`R32Float`, scratch res) + pre-clamped
+//                        `bounce_color` (`Rgba16Float`, scratch res)
+// 2. `gtao_depth_mip` -> 3 tiny weighted-depth mip downsamples (`R32Float` mips 1..3) so wide
+//                        horizon taps stay L1-cache-hot without losing foreground silhouettes
+// 3. `gtao_trace`     -> `ao_a` (`Rgba16Float`, scratch res): XeGTAO horizon march over the
+//                        linear-depth mipchain + contact shadows + half-res indirect bounce
+// 4. `gtao_blur_h`    -> `ao_b` (`Rgba16Float`, scratch res): 9-tap horizontal bilateral blur
+// 5. `gtao_blur_v`    -> `ao_a` (`Rgba16Float`, scratch res): 9-tap vertical bilateral blur
+// 6. `gtao_composite` -> `ViewTarget` HDR (full res): 1:1 fetch <= 1080p or 2x2 joint bilateral
+//                        upsample > 1080p + fog-preserving emissive-safe AO/contact/bounce composite
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 import paragon_engine::render::shaders::dao_common::{linear_to_srgb_extended, srgb_to_linear_extended};
@@ -53,6 +57,7 @@ struct GtaoUniform {
 @group(0) @binding(2) var ao_tex: texture_2d<f32>;
 @group(0) @binding(3) var ao_sampler: sampler;
 @group(0) @binding(4) var scene_tex: texture_2d<f32>;
+@group(0) @binding(5) var linear_depth_tex: texture_2d<f32>;
 
 const GTAO_FAR: f32 = 60.0;
 const GTAO_SKY_DEPTH: f32 = 10000.0;
@@ -77,6 +82,11 @@ const BOUNCE_FADE_START: f32 = 20.0;
 const BOUNCE_FADE_END: f32 = 40.0;
 const BOUNCE_COS_MIN: f32 = 0.08;
 
+struct PrefilterOutput {
+    @location(0) linear_depth: f32,
+    @location(1) bounce_color: vec4<f32>,
+};
+
 fn raw_depth_at(px: vec2<i32>) -> f32 {
     let size = vec2<i32>(textureDimensions(depth_tex));
     let origin = vec2<i32>(round(u.viewport.xy * vec2<f32>(size)));
@@ -98,33 +108,90 @@ fn linear_depth_px(px: vec2<i32>) -> f32 {
     return linear_depth_from_raw(raw_depth_at(px));
 }
 
-fn linear_depth_uv(uv: vec2<f32>) -> f32 {
-    let size = vec2<f32>(textureDimensions(depth_tex));
-    let px = vec2<i32>(floor(uv * size));
-    return linear_depth_px(px);
-}
-
 // Deterministic mapping from an AO scratch texel to its corresponding full-res depth pixel.
-// Exact 1:1 identity when `ao_size == depth_size`, and shared across trace, blur_h, and
-// blur_v_composite so bilateral depth comparisons never drift across half-res texel boundaries.
+// Exact 1:1 identity when `ao_size == depth_size`.
 fn depth_px_for_ao(ao_px: vec2<i32>, ao_size: vec2<i32>, depth_size: vec2<i32>) -> vec2<i32> {
     let clamped = clamp(ao_px, vec2<i32>(0), ao_size - vec2<i32>(1));
     let mapped = ((clamped * 2 + vec2<i32>(1)) * depth_size) / (ao_size * 2);
     return clamp(mapped, vec2<i32>(0), depth_size - vec2<i32>(1));
 }
 
-// View-space point at exact depth pixel center: x right, y up, z into the screen, in meters.
-fn view_point_px(px: vec2<i32>, depth_size: vec2<i32>) -> vec3<f32> {
-    let depth = linear_depth_px(px);
-    let target_uv = (vec2<f32>(px) + vec2<f32>(0.5)) / vec2<f32>(depth_size);
-    let uv = (target_uv - u.viewport.xy) / u.viewport.zw;
+// View-space point reconstructed from a viewport-normalized UV and linear view depth.
+fn view_point_from_uv(uv: vec2<f32>, depth: f32) -> vec3<f32> {
     return vec3<f32>((uv.x - 0.5) * u.lens_proj.x, (0.5 - uv.y) * u.lens_proj.y, 1.0) * depth;
 }
 
-// View-space point: x right, y up, z into the screen, in meters.
-fn view_point(uv: vec2<f32>) -> vec3<f32> {
-    let depth = linear_depth_uv(u.viewport.xy + uv * u.viewport.zw);
-    return vec3<f32>((uv.x - 0.5) * u.lens_proj.x, (0.5 - uv.y) * u.lens_proj.y, 1.0) * depth;
+// Linear depth lookup in the prefiltered single-sample `R32Float` pyramid at `mip`.
+fn prefiltered_depth_uv(sample_uv: vec2<f32>, mip: i32) -> f32 {
+    if (sample_uv.x <= 0.0 || sample_uv.x >= 1.0 || sample_uv.y <= 0.0 || sample_uv.y >= 1.0) {
+        return GTAO_SKY_DEPTH;
+    }
+    let target_uv = u.viewport.xy + sample_uv * u.viewport.zw;
+    let mip_size = vec2<i32>(textureDimensions(linear_depth_tex, mip));
+    let px = clamp(vec2<i32>(floor(target_uv * vec2<f32>(mip_size))), vec2<i32>(0), mip_size - vec2<i32>(1));
+    return textureLoad(linear_depth_tex, px, mip).r;
+}
+
+// View-space point from `linear_depth_tex` mip 0 at exact scratch pixel center.
+fn prefiltered_view_point_px(px: vec2<i32>, ao_size: vec2<i32>) -> vec3<f32> {
+    let clamped = clamp(px, vec2<i32>(0), ao_size - vec2<i32>(1));
+    let depth = textureLoad(linear_depth_tex, clamped, 0).r;
+    let target_uv = (vec2<f32>(clamped) + vec2<f32>(0.5)) / vec2<f32>(ao_size);
+    let uv = (target_uv - u.viewport.xy) / u.viewport.zw;
+    return view_point_from_uv(uv, depth);
+}
+
+// View-space point from `linear_depth_tex` at `mip` for viewport-normalized `uv`.
+fn prefiltered_view_point_mip(uv: vec2<f32>, mip: i32) -> vec3<f32> {
+    return view_point_from_uv(uv, prefiltered_depth_uv(uv, mip));
+}
+
+// Pass 0a: Resolve full-res (possibly MSAA) depth once into compact `R32Float` linear depth
+// and pre-clamp scene HDR radiance into half-res `bounce_color` for cache-coherent SSGI.
+@fragment
+fn gtao_prefilter(in: FullscreenVertexOutput) -> PrefilterOutput {
+    let depth_size = vec2<i32>(textureDimensions(depth_tex));
+    let ao_size = max(vec2<i32>(round(vec2<f32>(1.0) / max(u.params.zw, vec2<f32>(1e-6)))), vec2<i32>(1));
+    let ao_px = clamp(vec2<i32>(in.position.xy), vec2<i32>(0), ao_size - vec2<i32>(1));
+    let depth_px = depth_px_for_ao(ao_px, ao_size, depth_size);
+    let depth = linear_depth_px(depth_px);
+
+    let half_texel = vec2<f32>(0.5) / vec2<f32>(textureDimensions(scene_tex));
+    let target_uv = clamp(
+        (vec2<f32>(depth_px) + vec2<f32>(0.5)) / vec2<f32>(depth_size),
+        u.viewport.xy + half_texel,
+        u.viewport.xy + u.viewport.zw - half_texel,
+    );
+    let raw = max(textureSampleLevel(scene_tex, ao_sampler, target_uv, 0.0).rgb, vec3<f32>(0.0));
+    let peak = max(raw.r, max(raw.g, raw.b));
+    let clamped = raw * (BOUNCE_RADIANCE_CAP / max(peak, BOUNCE_RADIANCE_CAP));
+    return PrefilterOutput(depth, vec4<f32>(clamped, 1.0));
+}
+
+// Pass 0b: Weighted 2x2 depth downsample (Intel XeGTAO style) favoring closer foreground depths
+// so silhouettes stay sharp at coarser mips while continuous surfaces average smoothly.
+@fragment
+fn gtao_depth_mip(in: FullscreenVertexOutput) -> @location(0) f32 {
+    let parent_size = vec2<i32>(textureDimensions(linear_depth_tex, 0));
+    let base = vec2<i32>(in.position.xy) * 2;
+    let p0 = clamp(base + vec2<i32>(0, 0), vec2<i32>(0), parent_size - vec2<i32>(1));
+    let p1 = clamp(base + vec2<i32>(1, 0), vec2<i32>(0), parent_size - vec2<i32>(1));
+    let p2 = clamp(base + vec2<i32>(0, 1), vec2<i32>(0), parent_size - vec2<i32>(1));
+    let p3 = clamp(base + vec2<i32>(1, 1), vec2<i32>(0), parent_size - vec2<i32>(1));
+    let z0 = textureLoad(linear_depth_tex, p0, 0).r;
+    let z1 = textureLoad(linear_depth_tex, p1, 0).r;
+    let z2 = textureLoad(linear_depth_tex, p2, 0).r;
+    let z3 = textureLoad(linear_depth_tex, p3, 0).r;
+    let min_z = min(min(z0, z1), min(z2, z3));
+    if (min_z >= GTAO_FAR) {
+        return GTAO_SKY_DEPTH;
+    }
+    let inv_range = 1.0 / max(min_z * 0.25, 0.2);
+    let w0 = saturate(1.0 - (z0 - min_z) * inv_range) + 1e-4;
+    let w1 = saturate(1.0 - (z1 - min_z) * inv_range) + 1e-4;
+    let w2 = saturate(1.0 - (z2 - min_z) * inv_range) + 1e-4;
+    let w3 = saturate(1.0 - (z3 - min_z) * inv_range) + 1e-4;
+    return (z0 * w0 + z1 * w1 + z2 * w2 + z3 * w3) / (w0 + w1 + w2 + w3);
 }
 
 // Minimum-depth-discontinuity surface tangent along one screen axis so silhouettes never
@@ -151,15 +218,15 @@ fn horizon_arc(horizon: f32, n: f32, cos_n: f32) -> f32 {
     return (cos_n + 2.0 * h * sin(n) - cos(2.0 * h - n)) * 0.25;
 }
 
-// Gathers subtle indirect bounce radiance from a nearby horizon sample already fetched by XeGTAO.
-// Uses hue-preserving HDR clamping to prevent fireflies and hemisphere cosine + proximity weighting
-// so flat planes do not self-bounce and sky/distant geometry never bleeds onto foreground silhouettes.
+// Gathers subtle indirect bounce radiance from the pre-clamped half-res `bounce_color` buffer
+// at a nearby horizon sample already fetched by XeGTAO.
 fn bounce_sample(
     sample_uv: vec2<f32>,
     sample_pos: vec3<f32>,
     here: vec3<f32>,
     normal: vec3<f32>,
     bounce_radius: f32,
+    half_texel: vec2<f32>,
 ) -> vec3<f32> {
     if (sample_pos.z >= GTAO_FAR
         || sample_uv.x <= 0.0
@@ -179,17 +246,13 @@ fn bounce_sample(
     }
     let dist_w = 1.0 - dist / bounce_radius;
     let prox = dist_w * dist_w;
-    let half_texel = vec2<f32>(0.5) / vec2<f32>(textureDimensions(scene_tex));
     let target_uv = u.viewport.xy + clamp(sample_uv * u.viewport.zw, half_texel, u.viewport.zw - half_texel);
-    let raw = max(textureSampleLevel(scene_tex, ao_sampler, target_uv, 0.0).rgb, vec3<f32>(0.0));
-    let peak = max(raw.r, max(raw.g, raw.b));
-    let clamped = raw * (BOUNCE_RADIANCE_CAP / max(peak, BOUNCE_RADIANCE_CAP));
+    let clamped = textureSampleLevel(scene_tex, ao_sampler, target_uv, 0.0).rgb;
     return clamped * (cos_receiver * prox);
 }
 
 // Screen-space contact shadow (micro-shadow) raymarch along the outdoor sun direction or the
-// dominant nearby indoor/night practical light in view space.
-// Returns visibility in [1 - contact_strength, 1.0]; returns 1.0 when unlit or beyond fade distance.
+// dominant nearby indoor/night practical light in view space, reading `linear_depth_tex` mip 0.
 fn contact_shadow(here: vec3<f32>, normal: vec3<f32>, jitter: f32) -> f32 {
     if (u.lighting.x <= 0.0 || here.z >= CONTACT_FADE_END) {
         return 1.0;
@@ -197,8 +260,6 @@ fn contact_shadow(here: vec3<f32>, normal: vec3<f32>, jitter: f32) -> f32 {
 
     var light_vs = vec3<f32>(0.0);
     var light_atten = 1.0;
-    // Gracefully scale ray reach with camera distance: fine ~0.08-0.15 m for close-up
-    // conversation faces, expanding smoothly to base contact_range (~0.42-0.62 m) at mid-range.
     var ray_len = clamp(here.z * 0.075, 0.08, u.lighting.y);
 
     if (u.sun_view_dir.w > 0.0) {
@@ -246,7 +307,7 @@ fn contact_shadow(here: vec3<f32>, normal: vec3<f32>, jitter: f32) -> f32 {
         if (sample_uv.x <= 0.0 || sample_uv.x >= 1.0 || sample_uv.y <= 0.0 || sample_uv.y >= 1.0) {
             break;
         }
-        let scene_z = linear_depth_uv(u.viewport.xy + sample_uv * u.viewport.zw);
+        let scene_z = prefiltered_depth_uv(sample_uv, 0);
         let depth_diff = sample_pos.z - scene_z;
         if (depth_diff > depth_bias && depth_diff < max_thickness) {
             let near_soft = smoothstep(depth_bias, bias_soft_end, depth_diff);
@@ -262,29 +323,30 @@ fn contact_shadow(here: vec3<f32>, normal: vec3<f32>, jitter: f32) -> f32 {
     return 1.0 - clamp(shadow_amount, 0.0, 0.60);
 }
 
+// Pass 1: XeGTAO horizon march over the prefiltered `R32Float` depth pyramid + contact shadows +
+// half-res indirect color bounce (zero MSAA depth loads).
 @fragment
 fn gtao_trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let depth_size = vec2<i32>(textureDimensions(depth_tex));
-    let ao_size = max(vec2<i32>(round(vec2<f32>(1.0) / max(u.params.zw, vec2<f32>(1e-6)))), vec2<i32>(1));
-    let ao_px = vec2<i32>(in.position.xy);
-    let depth_px = depth_px_for_ao(ao_px, ao_size, depth_size);
-    let target_uv = (vec2<f32>(depth_px) + vec2<f32>(0.5)) / vec2<f32>(depth_size);
+    let ao_size = vec2<i32>(textureDimensions(linear_depth_tex, 0));
+    let ao_px = clamp(vec2<i32>(in.position.xy), vec2<i32>(0), ao_size - vec2<i32>(1));
+    let target_uv = (vec2<f32>(ao_px) + vec2<f32>(0.5)) / vec2<f32>(ao_size);
     let uv = (target_uv - u.viewport.xy) / u.viewport.zw;
-    let depth_texel = vec2<f32>(1.0) / (vec2<f32>(depth_size) * u.viewport.zw);
-    let here = view_point_px(depth_px, depth_size);
+    let ao_vp_px = vec2<f32>(ao_size) * u.viewport.zw;
+    let ao_texel = vec2<f32>(1.0) / max(ao_vp_px, vec2<f32>(1.0));
+    let here = prefiltered_view_point_px(ao_px, ao_size);
     if (here.z >= GTAO_FAR) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
 
     let dx = surface_along(
         here,
-        view_point_px(depth_px - vec2<i32>(1, 0), depth_size),
-        view_point_px(depth_px + vec2<i32>(1, 0), depth_size),
+        prefiltered_view_point_px(ao_px - vec2<i32>(1, 0), ao_size),
+        prefiltered_view_point_px(ao_px + vec2<i32>(1, 0), ao_size),
     );
     let dy = surface_along(
         here,
-        view_point_px(depth_px - vec2<i32>(0, 1), depth_size),
-        view_point_px(depth_px + vec2<i32>(0, 1), depth_size),
+        prefiltered_view_point_px(ao_px - vec2<i32>(0, 1), ao_size),
+        prefiltered_view_point_px(ao_px + vec2<i32>(0, 1), ao_size),
     );
     let raw_n = cross(dx, dy);
     let n_len = length(raw_n);
@@ -301,7 +363,7 @@ fn gtao_trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let lens_y = u.lens_proj.y;
     let radius = min(u.params.y, GTAO_MOST_OF_SCREEN * lens_y * here.z);
     let reach = radius / max(lens_y * here.z, 1e-5);
-    if (reach < 2.0 * depth_texel.y) {
+    if (reach < 1.25 * ao_texel.y) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
 
@@ -311,6 +373,8 @@ fn gtao_trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let turn = fract(52.9829189 * fract(dot(pixel, ig)));
     let shift = fract(52.9829189 * fract(dot(pixel + vec2<f32>(47.0), ig)));
 
+    let max_mip = max(i32(textureNumLevels(linear_depth_tex)) - 1, 0);
+    let half_texel = vec2<f32>(0.5) / vec2<f32>(textureDimensions(scene_tex));
     let bounce_radius = radius * 1.5;
     let gather_bounce = u.lighting.z > 0.0 && here.z < BOUNCE_FADE_END;
     var bounce_accum = vec3<f32>(0.0);
@@ -336,16 +400,18 @@ fn gtao_trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
         for (var step = 0; step < GTAO_STEPS; step += 1) {
             let part = (f32(step) + shift) / f32(GTAO_STEPS);
-            let offset = along * max(part * part, 1.5 * depth_texel.y / max(reach, 1e-5));
+            let offset = along * max(part * part, 1.25 * ao_texel.y / max(reach, 1e-5));
+            let step_px = length(offset * ao_vp_px);
+            let mip = clamp(i32(floor(log2(max(step_px, 1.0)))) - 1, 0, max_mip);
             let uv_on = uv + offset;
             let uv_back = uv - offset;
-            let pos_on = view_point(uv_on);
-            let pos_back = view_point(uv_back);
+            let pos_on = prefiltered_view_point_mip(uv_on, mip);
+            let pos_back = prefiltered_view_point_mip(uv_back, mip);
             on = max(on, horizon_cos(pos_on - here, view_dir, normal, low_on, radius, rise));
             back = max(back, horizon_cos(pos_back - here, view_dir, normal, low_back, radius, rise));
             if (gather_bounce) {
-                bounce_accum += bounce_sample(uv_on, pos_on, here, normal, bounce_radius);
-                bounce_accum += bounce_sample(uv_back, pos_back, here, normal, bounce_radius);
+                bounce_accum += bounce_sample(uv_on, pos_on, here, normal, bounce_radius, half_texel);
+                bounce_accum += bounce_sample(uv_back, pos_back, here, normal, bounce_radius, half_texel);
             }
         }
 
@@ -368,20 +434,18 @@ fn gtao_trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(bounce_rgb, vis);
 }
 
-@fragment
-fn gtao_blur_h(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+fn bilateral_blur_1d(ao_px: vec2<i32>, axis: vec2<i32>) -> vec4<f32> {
     let ao_size = vec2<i32>(textureDimensions(ao_tex));
-    let depth_size = vec2<i32>(textureDimensions(depth_tex));
-    let ao_px = clamp(vec2<i32>(in.position.xy), vec2<i32>(0), ao_size - vec2<i32>(1));
-    let center_depth = linear_depth_px(depth_px_for_ao(ao_px, ao_size, depth_size));
+    let px = clamp(ao_px, vec2<i32>(0), ao_size - vec2<i32>(1));
+    let center_depth = textureLoad(linear_depth_tex, px, 0).r;
     if (center_depth >= GTAO_FAR) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
     var sum = vec4<f32>(0.0);
     var weights = 0.0;
     for (var i = -GTAO_BLUR_REACH; i <= GTAO_BLUR_REACH; i += 1) {
-        let tap_px = clamp(ao_px + vec2<i32>(i, 0), vec2<i32>(0), ao_size - vec2<i32>(1));
-        let tap_depth = linear_depth_px(depth_px_for_ao(tap_px, ao_size, depth_size));
+        let tap_px = clamp(px + axis * i, vec2<i32>(0), ao_size - vec2<i32>(1));
+        let tap_depth = textureLoad(linear_depth_tex, tap_px, 0).r;
         let apart = abs(tap_depth - center_depth) / max(center_depth, 1e-4);
         let fi = f32(i);
         let weight = exp(-0.18 * fi * fi - GTAO_BLUR_SHARPNESS * apart);
@@ -391,62 +455,65 @@ fn gtao_blur_h(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     return sum / max(weights, 1e-5);
 }
 
-fn bilateral_blur_v(full_px: vec2<i32>, ao_size: vec2<i32>, depth_size: vec2<i32>) -> vec4<f32> {
-    let center_depth = linear_depth_px(full_px);
+// Pass 2: Separable horizontal depth-aware bilateral blur at scratch resolution.
+@fragment
+fn gtao_blur_h(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    return bilateral_blur_1d(vec2<i32>(in.position.xy), vec2<i32>(1, 0));
+}
+
+// Pass 3: Separable vertical depth-aware bilateral blur at scratch resolution.
+@fragment
+fn gtao_blur_v(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    return bilateral_blur_1d(vec2<i32>(in.position.xy), vec2<i32>(0, 1));
+}
+
+// Full-res joint bilateral 2x2 upsample comparing the single full-res MSAA depth sample against
+// the 4 surrounding half-res `linear_depth_tex` mip-0 texels (1:1 copy at <= 1080p).
+fn sample_ao_upsampled(full_px: vec2<i32>, center_depth: f32, ao_size: vec2<i32>, depth_size: vec2<i32>) -> vec4<f32> {
     if (center_depth >= GTAO_FAR) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
     if (all(ao_size == depth_size)) {
-        var sum = vec4<f32>(0.0);
-        var weights = 0.0;
-        for (var i = -GTAO_BLUR_REACH; i <= GTAO_BLUR_REACH; i += 1) {
-            let tap_px = clamp(full_px + vec2<i32>(0, i), vec2<i32>(0), ao_size - vec2<i32>(1));
-            let tap_depth = linear_depth_px(tap_px);
-            let apart = abs(tap_depth - center_depth) / max(center_depth, 1e-4);
-            let fi = f32(i);
-            let weight = exp(-0.18 * fi * fi - GTAO_BLUR_SHARPNESS * apart);
-            sum += textureLoad(ao_tex, tap_px, 0) * weight;
-            weights += weight;
-        }
-        return sum / max(weights, 1e-5);
+        return textureLoad(ao_tex, full_px, 0);
     }
-
-    // Half-res path (> 1080p): depth-aware joint bilateral vertical blur + 2-column upsample.
-    let ao_over_depth = vec2<f32>(ao_size) / vec2<f32>(depth_size);
-    let base_ao = vec2<i32>(floor(vec2<f32>(full_px) * ao_over_depth - vec2<f32>(0.5)));
+    let ao_coord = (vec2<f32>(full_px) + vec2<f32>(0.5)) * (vec2<f32>(ao_size) / vec2<f32>(depth_size)) - vec2<f32>(0.5);
+    let base_ao = vec2<i32>(floor(ao_coord));
+    let frac = saturate(ao_coord - vec2<f32>(base_ao));
     var sum = vec4<f32>(0.0);
     var weights = 0.0;
     var best_sample = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     var best_apart = 1e9;
-    for (var dx = 0; dx <= 1; dx += 1) {
-        let tap_x = clamp(base_ao.x + dx, 0, ao_size.x - 1);
-        for (var dy = -3; dy <= 4; dy += 1) {
-            let tap_y = clamp(base_ao.y + dy, 0, ao_size.y - 1);
-            let tap_ao = vec2<i32>(tap_x, tap_y);
-            let tap_depth_px = depth_px_for_ao(tap_ao, ao_size, depth_size);
-            let tap_depth = linear_depth_px(tap_depth_px);
+    for (var dy = 0; dy <= 1; dy += 1) {
+        let ty = clamp(base_ao.y + dy, 0, ao_size.y - 1);
+        let wy = select(1.0 - frac.y, frac.y, dy == 1);
+        for (var dx = 0; dx <= 1; dx += 1) {
+            let tx = clamp(base_ao.x + dx, 0, ao_size.x - 1);
+            let wx = select(1.0 - frac.x, frac.x, dx == 1);
+            let tap = vec2<i32>(tx, ty);
+            let tap_depth = textureLoad(linear_depth_tex, tap, 0).r;
             let apart = abs(tap_depth - center_depth) / max(center_depth, 1e-4);
-            let delta = vec2<f32>(tap_depth_px - full_px) * ao_over_depth;
-            let wx = saturate(1.0 - abs(delta.x));
-            let sample_ao = textureLoad(ao_tex, tap_ao, 0);
+            let sample_ao = textureLoad(ao_tex, tap, 0);
             if (apart < best_apart) {
                 best_apart = apart;
                 best_sample = sample_ao;
             }
-            let weight = wx * exp(-0.18 * delta.y * delta.y - GTAO_BLUR_SHARPNESS * apart);
-            sum += sample_ao * weight;
-            weights += weight;
+            let depth_w = 1.0 / (1.0 + 180.0 * apart * apart + 16.0 * apart);
+            let w = wx * wy * depth_w;
+            sum += sample_ao * w;
+            weights += w;
         }
     }
     return select(best_sample, sum / max(weights, 1e-5), weights > 1e-5);
 }
 
+// Pass 4: Full-res depth-aware upsample + fog-preserving, emissive-safe AO/contact/bounce composite.
 @fragment
-fn gtao_blur_v_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+fn gtao_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let ao_size = vec2<i32>(textureDimensions(ao_tex));
     let depth_size = vec2<i32>(textureDimensions(depth_tex));
     let full_px = clamp(vec2<i32>(in.position.xy), vec2<i32>(0), depth_size - vec2<i32>(1));
-    let blurred = bilateral_blur_v(full_px, ao_size, depth_size);
+    let center_depth = linear_depth_px(full_px);
+    let blurred = sample_ao_upsampled(full_px, center_depth, ao_size, depth_size);
     let color = textureSampleLevel(scene_tex, ao_sampler, in.uv, 0.0);
     if (blurred.a >= 0.9999 && dot(blurred.rgb, blurred.rgb) <= 1e-8) {
         return color;
@@ -454,7 +521,9 @@ fn gtao_blur_v_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
     var kept = 1.0;
     if (u.fog_params.y > 0.0) {
-        let here = view_point_px(full_px, depth_size);
+        let target_uv = (vec2<f32>(full_px) + vec2<f32>(0.5)) / vec2<f32>(depth_size);
+        let uv = (target_uv - u.viewport.xy) / u.viewport.zw;
+        let here = view_point_from_uv(uv, center_depth);
         let d2 = dot(here, here);
         kept = max(min(exp(-d2 * u.fog_colour.w), 1.0), u.fog_params.x);
     }

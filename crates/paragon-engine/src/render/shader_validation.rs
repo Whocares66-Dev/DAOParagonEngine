@@ -876,11 +876,18 @@ fn gtao_reconstructs_viewport_local_positions() {
         viewport,
     );
     let shader = include_str!("shaders/dao_gtao.wesl");
-    let reconstruct =
-        shader_section(shader, "let target_uv = (vec2<f32>(px)", "\n}").replace("return ", "let point = ");
+    let view_fn = shader_section(shader, "fn view_point_from_uv(", "\n}")
+        .split_once("return ")
+        .unwrap()
+        .1
+        .trim_end_matches(';');
+    let reconstruct = shader_section(shader, "let target_uv = (vec2<f32>(clamped)", "\n}").replace(
+        "return view_point_from_uv(uv, depth);",
+        &format!("let point = {view_fn};"),
+    );
     let contact = shader_section(shader, "let sample_uv =", "if (sample_uv");
-    let lookup =
-        shader_section(shader, "let scene_z = linear_depth_uv(", "let depth_diff").replace("linear_depth_uv(", "(");
+    let lookup = shader_section(shader, "let target_uv = u.viewport.xy + sample_uv", "let mip_size")
+        .replace("let target_uv =", "let scene_z =");
     check_constants(
         &format!(
             "
@@ -888,8 +895,8 @@ fn gtao_reconstructs_viewport_local_positions() {
         const lens_proj = {};
         const lens_x = lens_proj.x;
         const lens_y = lens_proj.y;
-        const depth_size = vec2i(2560,1080);
-        const px = vec2i(1760,540);
+        const ao_size = vec2i(2560,1080);
+        const clamped = vec2i(1760,540);
         const depth = 1.0f;
         {reconstruct}
         const_assert abs(point.x - (480.5 / 1920.0) * lens_x) < 0.00001;
