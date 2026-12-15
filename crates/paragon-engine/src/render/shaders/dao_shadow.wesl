@@ -16,7 +16,9 @@ import bevy_pbr::render::mesh_view_bindings::{
     point_shadow_textures_comparison_sampler,
 };
 
-const VOGEL_TAPS: i32 = 16;
+const VOGEL_TAPS: i32 = 12;
+const VOGEL_TAPS_MID: i32 = 8;
+const VOGEL_TAPS_FAR: i32 = 4;
 const VOGEL_TAPS_FOLIAGE: i32 = 4;
 const POINT_VOGEL_TAPS: i32 = 12;
 const GOLDEN_ANGLE: f32 = 2.39996323;
@@ -78,6 +80,15 @@ fn pcf_vogel(cascade_index: u32, p: vec3<f32>, normal_offset: vec3<f32>, rot: f3
     return sum / f32(taps);
 }
 
+fn cascade_taps(cascade_index: u32, max_taps: i32) -> i32 {
+    if (cascade_index == 0u) {
+        return max_taps;
+    } else if (cascade_index == 1u) {
+        return min(max_taps, VOGEL_TAPS_MID);
+    }
+    return min(max_taps, VOGEL_TAPS_FAR);
+}
+
 fn sun_shadow_csm_taps_fallback(p: vec3<f32>, normal_offset: vec3<f32>, taps: i32, fallback: f32) -> f32 {
     if (lights.n_directional_lights == 0u || (lights.directional_lights[0].flags & 1u) == 0u) {
         return fallback;
@@ -111,7 +122,13 @@ fn sun_shadow_csm_taps_fallback(p: vec3<f32>, normal_offset: vec3<f32>, taps: i3
     }
 
     let rot = interleaved_gradient_noise(floor(screen_pixel_of(p))) * SHADOW_TAU;
-    var shadow = pcf_vogel(cascade_idx, p, normal_offset, rot, taps);
+    // `DIRECTIONAL_LIGHT_FLAGS_AFFECTS_LIGHTMAPPED_MESH_DIFFUSE` (bit 2, `4u`) signals Paragon's
+    // full real-time shadow mode (terrain + architecture + foliage + characters replacing baked
+    // `lightmap.a` inside cascade reach). When unset (vanilla shadows mode), only characters cast
+    // into 2×1024 cascades using fast 4-tap PCF combined with baked `lightmap.a` via `min()`.
+    let replace_baked = ((*sun).flags & 4u) != 0u;
+    let effective_taps = select(VOGEL_TAPS_FAR, cascade_taps(cascade_idx, taps), replace_baked);
+    var shadow = pcf_vogel(cascade_idx, p, normal_offset, rot, effective_taps);
 
     // Smooth cross-fade into the next cascade across the overlap zone.
     let next_idx = cascade_idx + 1u;
@@ -120,20 +137,25 @@ fn sun_shadow_csm_taps_fallback(p: vec3<f32>, normal_offset: vec3<f32>, taps: i3
         let overlap = max((*sun).cascades_overlap_proportion, 0.05);
         let blend_start = far_bound * (1.0 - overlap);
         if (view_depth > blend_start) {
-            let next_shadow = pcf_vogel(next_idx, p, normal_offset, rot, taps);
+            let next_taps = select(
+                VOGEL_TAPS_FAR,
+                max(cascade_taps(next_idx, taps) / 2, VOGEL_TAPS_FAR),
+                replace_baked,
+            );
+            let next_shadow = pcf_vogel(next_idx, p, normal_offset, rot, next_taps);
             let t = smoothstep(blend_start, far_bound, view_depth);
             shadow = mix(shadow, next_shadow, t);
         }
     }
 
-    // Graceful far-distance blend back to `fallback` (1.0 for unbaked receivers, baked lightmap
-    // sun visibility for outdoor terrain and architecture) over the outer 15% of the furthest cascade.
+    // Graceful far-distance fade out over the outer 15% of the furthest cascade.
     let fade_start = max_reach * 0.85;
     if (view_depth > fade_start) {
         let fade = smoothstep(max_reach, fade_start, view_depth);
-        shadow = mix(fallback, shadow, fade);
+        let fade_target = select(1.0, fallback, replace_baked);
+        shadow = mix(fade_target, shadow, fade);
     }
-    return shadow;
+    return select(min(fallback, shadow), shadow, replace_baked);
 }
 
 // Primary entry points shared across level, terrain, tree, and character shaders.

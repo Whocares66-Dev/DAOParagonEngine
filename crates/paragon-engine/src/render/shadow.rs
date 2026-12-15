@@ -39,6 +39,9 @@ const PRACTICAL_SHADOW_HYSTERESIS: f32 = 1.25;
 const PRACTICAL_SHADOW_MATCH_DIST_SQ: f32 = 0.35 * 0.35;
 /// Unified 3-cascade reaches in metres (~1.6 cm/texel near, ~4.8 cm/texel mid, up to 105 m outdoor coverage).
 pub const CASCADE_BOUNDS: [f32; 3] = [14.0, 42.0, 105.0];
+/// Vanilla-mode 2-cascade reaches in metres (matching DAO's 2 character shadow partitions when
+/// `GraphicsEnhancements::realtime_shadows` is unchecked).
+const VANILLA_CASCADE_BOUNDS: [f32; 2] = [CASCADE_BOUNDS[0], CASCADE_BOUNDS[1]];
 /// Overlap fraction between adjacent cascades for smooth cross-fade in `dao_shadow.wesl`.
 pub const CASCADE_OVERLAP: f32 = 0.15;
 /// Maximum cascade shift (metres) when zoomed out into tactical camera (`SplitBlend`).
@@ -191,8 +194,8 @@ impl EnhancedShadowCaster {
 
 /// Hysteresis distances `(enable, disable)` in metres for an [`EnhancedShadowCaster`] tier,
 /// given the active furthest cascade reach `max_reach`.
-/// Both trees/architecture and bushes stay active past `max_reach` so shadows fade smoothly across
-/// the outer cascade's 85..100% distance fade instead of popping in abruptly mid-hillside.
+/// Both trees/architecture/terrain and bushes stay active past `max_reach` so shadows fade smoothly
+/// across the outer cascade's 85..100% distance fade instead of popping in abruptly mid-hillside.
 pub(crate) fn enhanced_cull_distances(_tier: ShadowCullTier, max_reach: f32) -> (f32, f32) {
     (max_reach + ENHANCED_ENABLE_MARGIN, max_reach + ENHANCED_DISABLE_MARGIN)
 }
@@ -248,8 +251,21 @@ pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::rendering::lights::sun:
     })
 }
 
-fn outdoor_shadows(quality: Option<&Quality>, look: Option<&AreaLook>) -> bool {
-    quality.is_none_or(|q| q.0.maps().is_some()) && look.and_then(AreaLook::outdoor_sun).is_some()
+/// Returns `true` when Paragon's enhanced real-time shadows are enabled (both vanilla shadows
+/// active and **Options → Paragon → Graphics → Real-time shadows** checked).
+fn enhanced_shadows_enabled(
+    quality: Option<&Quality>,
+    enhancements: Option<&crate::render::enhancements::GraphicsEnhancements>,
+) -> bool {
+    quality.is_none_or(|q| q.0.maps().is_some()) && enhancements.is_none_or(|e| e.realtime_shadows)
+}
+
+fn outdoor_shadows(
+    quality: Option<&Quality>,
+    enhancements: Option<&crate::render::enhancements::GraphicsEnhancements>,
+    look: Option<&AreaLook>,
+) -> bool {
+    enhanced_shadows_enabled(quality, enhancements) && look.and_then(AreaLook::outdoor_sun).is_some()
 }
 
 /// Whether [`EnhancedShadowCaster`] world meshes (trees, bushes, opaque outdoor architecture, and
@@ -259,11 +275,12 @@ fn outdoor_shadows(quality: Option<&Quality>, look: Option<&AreaLook>) -> bool {
 /// room's downward `VanillaSun` and brazier geometry never self-occludes its own point light.
 fn enhanced_shadows_active(
     quality: Option<&Quality>,
+    enhancements: Option<&crate::render::enhancements::GraphicsEnhancements>,
     look: Option<&AreaLook>,
     practical_eligible: bool,
     has_sun: bool,
 ) -> bool {
-    if !quality.is_none_or(|q| q.0.maps().is_some()) {
+    if !enhanced_shadows_enabled(quality, enhancements) {
         return false;
     }
     let Some(look) = look else {
@@ -444,6 +461,7 @@ pub(crate) fn grass_cull_distances_sq(mid_reach: f32) -> (f32, f32) {
 fn sync_enhanced_casters(
     mut commands: Commands,
     quality: Option<Res<Quality>>,
+    enhancements: Option<Res<crate::render::enhancements::GraphicsEnhancements>>,
     look: Option<Res<AreaLook>>,
     lights: Option<Res<crate::world::level::lights::LevelLights>>,
     cameras: Query<&GlobalTransform, With<PathCamera>>,
@@ -476,6 +494,7 @@ fn sync_enhanced_casters(
 ) {
     let active = enhanced_shadows_active(
         quality.as_deref(),
+        enhancements.as_deref(),
         look.as_deref(),
         practical_point_shadows_eligible(lights.as_deref()),
         !suns.is_empty(),
@@ -541,9 +560,11 @@ fn sync_enhanced_casters(
 /// Enables shadow casting on [`NearGrassShadowCaster`] meshes within mid-cascade range of the
 /// active camera (expanding automatically with tactical zoom and with hysteresis to prevent
 /// thrashing) and disables it on distant grass for high FPS.
+#[allow(clippy::too_many_arguments)]
 fn sync_near_grass_casters(
     mut commands: Commands,
     quality: Option<Res<Quality>>,
+    enhancements: Option<Res<crate::render::enhancements::GraphicsEnhancements>>,
     look: Option<Res<AreaLook>>,
     cameras: Query<&GlobalTransform, With<PathCamera>>,
     suns: Query<&CascadeShadowConfig, With<VanillaSun>>,
@@ -575,7 +596,7 @@ fn sync_near_grass_casters(
     mut last_camera: Local<Option<Vec3>>,
     mut last_reach: Local<Option<f32>>,
 ) {
-    let active = outdoor_shadows(quality.as_deref(), look.as_deref());
+    let active = outdoor_shadows(quality.as_deref(), enhancements.as_deref(), look.as_deref());
     let camera_pos = cameras.iter().next().map(GlobalTransform::translation);
     let mid_reach = active_mid_shadow_reach(&suns);
     let (enable_dist_sq, disable_dist_sq) = grass_cull_distances_sq(mid_reach);
@@ -637,6 +658,7 @@ fn sync_near_grass_casters(
 fn sync_fadeout_casters(
     mut commands: Commands,
     quality: Option<Res<Quality>>,
+    enhancements: Option<Res<crate::render::enhancements::GraphicsEnhancements>>,
     look: Option<Res<AreaLook>>,
     lights: Option<Res<crate::world::level::lights::LevelLights>>,
     cameras: Query<&GlobalTransform, With<PathCamera>>,
@@ -672,9 +694,10 @@ fn sync_fadeout_casters(
             commands.entity(mesh).try_insert(NotShadowCaster);
         }
     }
-    let outdoor_active = outdoor_shadows(quality.as_deref(), look.as_deref());
+    let outdoor_active = outdoor_shadows(quality.as_deref(), enhancements.as_deref(), look.as_deref());
     let enhanced_active = enhanced_shadows_active(
         quality.as_deref(),
+        enhancements.as_deref(),
         look.as_deref(),
         practical_point_shadows_eligible(lights.as_deref()),
         !suns.is_empty(),
@@ -747,15 +770,24 @@ fn far_reach(
     let Some(override_far) = reach.0.update_frame(level_near, quality.0.enabled()) else {
         return;
     };
-    let base_bounds = enhancements
-        .as_deref()
-        .map_or(CASCADE_BOUNDS, |e| e.lod_distance.shadow_cascade_bounds());
-    let bounds = cascade_bounds_for(base_bounds, blend.0, override_far);
+    let realtime = enhancements.as_deref().is_none_or(|e| e.realtime_shadows);
+    let bounds: Vec<f32> = if realtime {
+        let base_bounds = enhancements
+            .as_deref()
+            .map_or(CASCADE_BOUNDS, |e| e.lod_distance.shadow_cascade_bounds());
+        cascade_bounds_for(base_bounds, blend.0, override_far).to_vec()
+    } else {
+        let mut b = VANILLA_CASCADE_BOUNDS.to_vec();
+        if let Some(last) = b.last_mut() {
+            *last = last.max(override_far);
+        }
+        b
+    };
     for (sun, mut cascades) in &mut suns {
         if sun.shadow_maps_enabled && level_near > 0.0 {
             if cascades.bounds[..] != bounds[..] {
                 cascades.bounds.clear();
-                cascades.bounds.extend(bounds);
+                cascades.bounds.extend_from_slice(&bounds);
             }
             if cascades.overlap_proportion != CASCADE_OVERLAP {
                 cascades.overlap_proportion = CASCADE_OVERLAP;
@@ -764,7 +796,9 @@ fn far_reach(
     }
 }
 
-/// Applies shadow enablement, 2048×2048 map size, and 3-cascade configuration to the sun.
+/// Applies shadow enablement, map resolution (2048×2048 for Paragon real-time shadows or vanilla
+/// 1024×1024 when unchecked), cascade configuration, and the shader mode flag
+/// (`DirectionalLight::affects_lightmapped_mesh_diffuse`, `flags & 4u`) to the sun.
 fn apply(
     quality: Res<Quality>,
     enhancements: Option<Res<crate::render::enhancements::GraphicsEnhancements>>,
@@ -772,19 +806,32 @@ fn apply(
     mut suns: Query<(&mut DirectionalLight, &mut CascadeShadowConfig, Ref<VanillaSun>)>,
 ) {
     let enabled = quality.0.maps().is_some();
+    let realtime = enhancements.as_deref().is_none_or(|e| e.realtime_shadows);
     let settings_changed = quality.is_changed() || enhancements.as_ref().is_some_and(DetectChanges::is_changed);
-    let base_bounds = enhancements
-        .as_deref()
-        .map_or(CASCADE_BOUNDS, |e| e.lod_distance.shadow_cascade_bounds());
+    let target_bounds: Vec<f32> = if realtime {
+        enhancements
+            .as_deref()
+            .map_or(CASCADE_BOUNDS, |e| e.lod_distance.shadow_cascade_bounds())
+            .to_vec()
+    } else {
+        VANILLA_CASCADE_BOUNDS.to_vec()
+    };
     for (mut sun, mut cascades, vanilla) in &mut suns {
         if vanilla.is_added() || settings_changed {
             if sun.shadow_maps_enabled != enabled {
                 sun.shadow_maps_enabled = enabled;
             }
+            // Carry Paragon real-time shadow mode to `dao_shadow.wesl` via Bevy's built-in flag bit
+            // `DIRECTIONAL_LIGHT_FLAGS_AFFECTS_LIGHTMAPPED_MESH_DIFFUSE` (`1 << 2`):
+            // true => real-time shadows replace baked `lightmap.a` inside cascade reach;
+            // false => vanilla character-only shadows combine with baked `lightmap.a` via `min()`.
+            if sun.affects_lightmapped_mesh_diffuse != realtime {
+                sun.affects_lightmapped_mesh_diffuse = realtime;
+            }
             if enabled {
-                if cascades.bounds[..] != base_bounds[..] {
+                if cascades.bounds[..] != target_bounds[..] {
                     cascades.bounds.clear();
-                    cascades.bounds.extend(base_bounds);
+                    cascades.bounds.extend_from_slice(&target_bounds);
                 }
                 if cascades.overlap_proportion != CASCADE_OVERLAP {
                     cascades.overlap_proportion = CASCADE_OVERLAP;
@@ -792,7 +839,7 @@ fn apply(
             }
         }
     }
-    let size = if enabled { SHADOW_MAP_SIZE } else { SIDE };
+    let size = if enabled && realtime { SHADOW_MAP_SIZE } else { SIDE };
     if map.size != size {
         map.size = size;
     }
@@ -872,6 +919,7 @@ pub(crate) fn select_practical_shadow_lights(
 fn sync_practical_shadow_lights(
     mut commands: Commands,
     quality: Res<Quality>,
+    enhancements: Option<Res<crate::render::enhancements::GraphicsEnhancements>>,
     lights: Option<Res<crate::world::level::lights::LevelLights>>,
     roots: Query<&GlobalTransform, (With<crate::world::level::LevelRoot>, Without<PracticalShadowLight>)>,
     cameras: Query<&GlobalTransform, (With<PathCamera>, Without<PracticalShadowLight>)>,
@@ -884,7 +932,8 @@ fn sync_practical_shadow_lights(
     )>,
     mut candidates: Local<Vec<crate::render::practical_lights::PracticalLight>>,
 ) {
-    let enabled = quality.0.maps().is_some() && practical_point_shadows_eligible(lights.as_deref());
+    let enabled = enhanced_shadows_enabled(Some(&quality), enhancements.as_deref())
+        && practical_point_shadows_eligible(lights.as_deref());
     let selected = if enabled
         && let Some(lights) = lights.as_deref()
         && let Some(root) = roots.iter().next()

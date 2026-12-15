@@ -548,7 +548,7 @@ fn fadeout_object_excludes_all_caster_kinds_and_restores_on_end() {
     for entity in [tree, grass] {
         assert!(app.world().get::<NotShadowCaster>(entity).is_some());
     }
-    assert!(!outdoor_shadows(None, None));
+    assert!(!outdoor_shadows(None, None, None));
 }
 
 #[test]
@@ -600,7 +600,8 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     assert!(csm.contains("(*sun).num_cascades"));
     assert!(csm.contains("interleaved_gradient_noise"));
     assert!(csm.contains("pcf_vogel"));
-    assert!(csm.contains("mix(fallback, shadow, fade)"));
+    assert!(csm.contains("((*sun).flags & 4u) != 0u"));
+    assert!(csm.contains("select(min(fallback, shadow), shadow, replace_baked)"));
     let pcf = crate::render::shader_fn_body(shadow_src, "pcf_vogel");
     assert!(pcf.contains("textureSampleCompareLevel"));
     let main_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow");
@@ -844,13 +845,43 @@ fn enhanced_shadows_active_respects_outdoor_sun_moonless_night_and_indoor_rooms(
         ..default()
     };
     let indoor = AreaLook::default();
+    let shadows_off = crate::render::enhancements::GraphicsEnhancements {
+        realtime_shadows: false,
+        ..default()
+    };
 
-    assert!(enhanced_shadows_active(Some(&quality), Some(&sunlit), false, true));
-    assert!(!enhanced_shadows_active(Some(&quality), Some(&indoor), true, true));
-    assert!(!enhanced_shadows_active(Some(&quality), Some(&indoor), true, false));
+    assert!(enhanced_shadows_active(
+        Some(&quality),
+        None,
+        Some(&sunlit),
+        false,
+        true
+    ));
+    assert!(!enhanced_shadows_active(
+        Some(&quality),
+        Some(&shadows_off),
+        Some(&sunlit),
+        false,
+        true
+    ));
+    assert!(!enhanced_shadows_active(
+        Some(&quality),
+        None,
+        Some(&indoor),
+        true,
+        true
+    ));
+    assert!(!enhanced_shadows_active(
+        Some(&quality),
+        None,
+        Some(&indoor),
+        true,
+        false
+    ));
     // Moonless outdoor night with no VanillaSun activates world casters for practical campfire/torch shadows.
     assert!(enhanced_shadows_active(
         Some(&quality),
+        None,
         Some(&moonless_outdoor),
         true,
         false
@@ -858,6 +889,7 @@ fn enhanced_shadows_active_respects_outdoor_sun_moonless_night_and_indoor_rooms(
     // Without eligible practical point lights, moonless outdoor night stays off.
     assert!(!enhanced_shadows_active(
         Some(&quality),
+        None,
         Some(&moonless_outdoor),
         false,
         false
@@ -865,8 +897,81 @@ fn enhanced_shadows_active_respects_outdoor_sun_moonless_night_and_indoor_rooms(
     // Room-style courtyard with downward VanillaSun keeps architecture casters off so ceilings never black out rooms.
     assert!(!enhanced_shadows_active(
         Some(&quality),
+        None,
         Some(&moonless_outdoor),
         true,
         true
     ));
+}
+
+#[test]
+fn realtime_shadows_option_toggles_between_paragon_and_vanilla_shadows_live() {
+    let mut app = outdoor_app();
+    app.insert_resource(Quality(ShadowMaps::default()))
+        .insert_resource(crate::render::enhancements::GraphicsEnhancements::default())
+        .insert_resource(DirectionalLightShadowMap::default())
+        .add_systems(Update, (apply, sync_enhanced_casters, sync_near_grass_casters).chain());
+
+    app.world_mut()
+        .spawn((PathCamera, GlobalTransform::from_translation(Vec3::ZERO)));
+    let sun = app.world_mut().spawn(vanilla_sun(Vec3::NEG_Z)).id();
+    let hill = app
+        .world_mut()
+        .spawn((
+            EnhancedShadowCaster::FULL,
+            NotShadowCaster,
+            GlobalTransform::from_translation(Vec3::new(20.0, 0.0, 0.0)),
+        ))
+        .id();
+    let grass = app
+        .world_mut()
+        .spawn((
+            NearGrassShadowCaster,
+            NotShadowCaster,
+            GlobalTransform::from_translation(Vec3::new(10.0, 0.0, 0.0)),
+        ))
+        .id();
+
+    app.update();
+    let dir_light = app.world().get::<DirectionalLight>(sun).unwrap();
+    assert!(dir_light.shadow_maps_enabled);
+    assert!(dir_light.affects_lightmapped_mesh_diffuse);
+    assert_eq!(app.world().get::<CascadeShadowConfig>(sun).unwrap().bounds.len(), 3);
+    assert_eq!(
+        app.world().resource::<DirectionalLightShadowMap>().size,
+        SHADOW_MAP_SIZE
+    );
+    assert!(app.world().get::<NotShadowCaster>(hill).is_none());
+    assert!(app.world().get::<NotShadowCaster>(grass).is_none());
+
+    // Unchecking Real-time shadows reverts live to vanilla character-only shadows: 2x1024 cascades,
+    // baked lightmap.a preserved (`affects_lightmapped_mesh_diffuse == false`), and world/foliage
+    // casters disabled.
+    app.world_mut()
+        .resource_mut::<crate::render::enhancements::GraphicsEnhancements>()
+        .realtime_shadows = false;
+    app.update();
+    let dir_light = app.world().get::<DirectionalLight>(sun).unwrap();
+    assert!(dir_light.shadow_maps_enabled);
+    assert!(!dir_light.affects_lightmapped_mesh_diffuse);
+    assert_eq!(app.world().get::<CascadeShadowConfig>(sun).unwrap().bounds.len(), 2);
+    assert_eq!(app.world().resource::<DirectionalLightShadowMap>().size, SIDE);
+    assert!(app.world().get::<NotShadowCaster>(hill).is_some());
+    assert!(app.world().get::<NotShadowCaster>(grass).is_some());
+
+    // Re-enabling restores full Paragon 3x2048 real-time shadows live.
+    app.world_mut()
+        .resource_mut::<crate::render::enhancements::GraphicsEnhancements>()
+        .realtime_shadows = true;
+    app.update();
+    let dir_light = app.world().get::<DirectionalLight>(sun).unwrap();
+    assert!(dir_light.shadow_maps_enabled);
+    assert!(dir_light.affects_lightmapped_mesh_diffuse);
+    assert_eq!(app.world().get::<CascadeShadowConfig>(sun).unwrap().bounds.len(), 3);
+    assert_eq!(
+        app.world().resource::<DirectionalLightShadowMap>().size,
+        SHADOW_MAP_SIZE
+    );
+    assert!(app.world().get::<NotShadowCaster>(hill).is_none());
+    assert!(app.world().get::<NotShadowCaster>(grass).is_none());
 }

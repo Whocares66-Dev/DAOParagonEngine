@@ -561,29 +561,37 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if ((material.receives_sun_shadow != 0u || has_sun) && n_dot_l > -0.1) {
             shadow = sun_shadow_biased(in.world_position, geometric, l);
         }
-        // Shade tree trunks with real directional sun & shadow contrast: use the level's authored
-        // `EnvTreeColorTint` (`ambient`) on the shadow/back side (softly dimmed to 0.75 in shadow
-        // to match shadowed terrain and foliage) without injecting fake sun glow on back faces.
+        // Shade tree trunks with real directional sun & shadow contrast: use `max(ambient, floor)`
+        // rather than additive sun glow so dark-tinted forest trunks (e.g. `brc300d` where BioWare
+        // baked near-zero `EnvTreeColorTint` assuming unshadowed DX9 trunks) never crush to solid
+        // black, while normal-tinted areas (e.g. Lothering) keep crisp sun vs shadow contrast.
+        let sun_luma = dot(sun, vec3<f32>(0.299, 0.587, 0.114));
+        let sky_floor = mix(sun, vec3<f32>(sun_luma), 0.65) * 0.40;
+        let base_ambient = max(ambient, sky_floor);
         let sun_vis = select(1.0, shadow * lit_side, has_sun);
         let direct = max(dot(n, l), 0.0) * sun * sun_vis;
-        lit = ambient * mix(0.75, 1.0, sun_vis) + direct;
+        lit = base_ambient * mix(0.80, 1.0, sun_vis) + direct;
         let d = darkening(in.height, 1.0, w);
-        let up_trunk = mix(0.72, 1.0, saturate((in.height - 0.5) * 0.22));
-        kept = max(saturate(w * (d * up_trunk - d) + d), 0.60);
+        let up_trunk = mix(0.75, 1.0, saturate((in.height - 0.5) * 0.22));
+        kept = max(saturate(w * (d * up_trunk - d) + d), 0.72);
     } else {
         // spt_fronds.vsh lights per vertex (o2: max(N.L, 0) by g_vLightDiffuse) and
         // spt_leafcards.psh per pixel, both on the geometric normal; the darkening alone.
         // Fronds, leaf cards, leaf meshes, and grass receive real-time sun shadows on direct light
-        // and translucency while keeping authored `EnvTreeColorTint` ambient (dimmed to 0.75 in shadow).
+        // and translucency while flooring near-zero `EnvTreeColorTint` via `max()` so forest canopy
+        // shadows stay legible without brightening normal areas.
         let has_sun = material.sun_direction.w > 0.0;
         var sh = 1.0;
         if (material.receives_sun_shadow != 0u || has_sun) {
             sh = sun_shadow_foliage(in.world_position);
         }
+        let sun_luma = dot(sun, vec3<f32>(0.299, 0.587, 0.114));
+        let sky_floor = mix(sun, vec3<f32>(sun_luma), 0.65) * 0.26;
+        let base_ambient = max(ambient, sky_floor);
         let translucency = dao_foliage_translucency(geometric, view.world_position - in.world_position, l, sun, sh);
         let sun_vis = select(1.0, sh, has_sun);
-        lit = ambient * mix(0.75, 1.0, sun_vis) + max(dot(geometric, l), 0.0) * sun * sh + translucency;
-        kept = max(darkening(in.height, 1.0, color_multiplier.w), 0.60);
+        lit = base_ambient * mix(0.80, 1.0, sun_vis) + max(dot(geometric, l), 0.0) * sun * sh + translucency;
+        kept = max(darkening(in.height, 1.0, color_multiplier.w), 0.68);
     }
     var dynamic_diffuse = vec3<f32>(0.0);
     let two_sided = part != 0u && part != 3u;

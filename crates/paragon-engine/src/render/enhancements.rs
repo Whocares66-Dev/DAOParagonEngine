@@ -57,6 +57,8 @@ pub const KEY_BLOOM: &str = "EnhancedBloom";
 
 /// Display output independent of the in-engine bloom and grading path.
 pub const KEY_HDR_OUTPUT: &str = "HdrOutput";
+/// Option key for Paragon's real-time dynamic directional and practical point-light shadows.
+pub const KEY_REALTIME_SHADOWS: &str = "RealtimeShadows";
 
 const LOD_DISTANCE_LABELS: &[&str] = &["1x", "2x", "4x", "8x", "Max"];
 const AO_LABELS: &[&str] = &["Off", "Low", "Medium", "High"];
@@ -430,6 +432,7 @@ pub struct GraphicsEnhancements {
     pub relief: bool,
     pub bloom: BloomMode,
     pub hdr_output: HdrOutputPreference,
+    pub realtime_shadows: bool,
     pub smaa: bool,
     pub sharpening: SharpeningMode,
     pub sun_shafts: SunShaftsMode,
@@ -444,6 +447,7 @@ impl Default for GraphicsEnhancements {
             relief: true,
             bloom: BloomMode::default(),
             hdr_output: HdrOutputPreference::default(),
+            realtime_shadows: true,
             smaa: true,
             sharpening: SharpeningMode::default(),
             sun_shafts: SunShaftsMode::default(),
@@ -468,6 +472,7 @@ pub(crate) struct EnvOverrides {
     relief: Option<bool>,
     bloom: Option<BloomMode>,
     pub(crate) hdr_output: Option<HdrOutputPreference>,
+    realtime_shadows: Option<bool>,
     smaa: Option<bool>,
     sharpening: Option<SharpeningMode>,
     sun_shafts: Option<SunShaftsMode>,
@@ -484,6 +489,7 @@ impl EnvOverrides {
                 .or_else(|| text("PARAGON_MACOS_EDR"))
                 .as_deref()
                 .and_then(HdrOutputPreference::parse_env),
+            realtime_shadows: text("PARAGON_SHADOWS").as_deref().and_then(parse_bool_env),
             bloom: text("PARAGON_BLOOM").as_deref().and_then(BloomMode::parse_env),
             smaa: text("PARAGON_SMAA").as_deref().and_then(parse_bool_env),
             sharpening: text("PARAGON_SHARPENING")
@@ -508,6 +514,9 @@ impl EnvOverrides {
         }
         if let Some(preference) = self.hdr_output {
             target.hdr_output = preference;
+        }
+        if let Some(realtime_shadows) = self.realtime_shadows {
+            target.realtime_shadows = realtime_shadows;
         }
         if let Some(bloom) = self.bloom {
             target.bloom = bloom;
@@ -538,12 +547,13 @@ impl Plugin for GraphicsEnhancementsPlugin {
         let mut initial = GraphicsEnhancements::default();
         env_overrides.apply(&mut initial);
         info!(
-            "graphics enhancements: lod={:?}, ao={:?}, af={:?}, relief={}, bloom={:?}, smaa={}, cas={:?}, sun_shafts={:?}",
+            "graphics enhancements: lod={:?}, ao={:?}, af={:?}, relief={}, bloom={:?}, shadows={}, smaa={}, cas={:?}, sun_shafts={:?}",
             initial.lod_distance,
             initial.ao,
             initial.anisotropy,
             initial.relief,
             initial.bloom,
+            initial.realtime_shadows,
             initial.smaa,
             initial.sharpening,
             initial.sun_shafts,
@@ -607,6 +617,12 @@ pub(crate) fn register_graphics_options(
                 HdrOutputPreference::default().is_enabled(),
             ),
             ModOptionEntry::toggle(
+                KEY_REALTIME_SHADOWS,
+                "Real-time shadows",
+                "Dynamic sun and point-light shadows across terrain, foliage, and buildings.",
+                enhancements.realtime_shadows,
+            ),
+            ModOptionEntry::toggle(
                 KEY_SMAA,
                 "SMAA anti-aliasing",
                 "Smooths jagged edges on foliage and geometry.",
@@ -667,6 +683,9 @@ pub(super) fn sync_graphics_options(
     }
     if let Some(enabled) = registry.get_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT) {
         next.hdr_output = HdrOutputPreference::from_bool(enabled);
+    }
+    if let Some(enabled) = registry.get_bool(GRAPHICS_MOD_ID, KEY_REALTIME_SHADOWS) {
+        next.realtime_shadows = enabled;
     }
     if let Some(settings) = settings {
         settings.graphics.enhancements.apply(&mut next);
@@ -1037,11 +1056,15 @@ mod tests {
         assert_eq!(section.title, "Graphics");
         assert_eq!(section.tab, ModOptionsTab::Paragon);
         assert_eq!(section.column, Some(ModOptionsColumn::Right));
-        assert_eq!(section.entries.len(), 5);
+        assert_eq!(section.entries.len(), 6);
+        assert_eq!(section.entries[0].key, KEY_HDR_OUTPUT);
+        assert_eq!(section.entries[1].key, KEY_REALTIME_SHADOWS);
+        assert_eq!(section.entries[2].key, KEY_SMAA);
         assert_eq!(
             app.world().resource::<GraphicsEnhancements>().lod_distance,
             LodDistanceMode::X2
         );
+        assert!(app.world().resource::<GraphicsEnhancements>().realtime_shadows);
 
         assert!(app.world().entity(cam).contains::<Bloom>());
         assert!(app.world().entity(cam).contains::<Smaa>());
@@ -1059,6 +1082,7 @@ mod tests {
             reg.set_choice(GRAPHICS_MOD_ID, KEY_BLOOM, BloomMode::Vanilla.to_choice());
             reg.set_choice(GRAPHICS_MOD_ID, KEY_AO, AoMode::High.to_choice());
             reg.set_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT, HdrOutputPreference::Off.is_enabled());
+            reg.set_bool(GRAPHICS_MOD_ID, KEY_REALTIME_SHADOWS, false);
             reg.set_bool(GRAPHICS_MOD_ID, KEY_SMAA, false);
         }
         app.update();
@@ -1067,6 +1091,7 @@ mod tests {
         assert_eq!(enh.bloom, BloomMode::Vanilla);
         assert_eq!(enh.ao, AoMode::High);
         assert_eq!(enh.hdr_output, HdrOutputPreference::Off);
+        assert!(!enh.realtime_shadows);
         assert_eq!(
             enh.anisotropy,
             AnisotropyMode::X16,
