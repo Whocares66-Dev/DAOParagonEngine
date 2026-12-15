@@ -122,11 +122,14 @@ impl Talks {
         self.text(id)
     }
 
+    /// Talk-table text for `id` (`LocString::GetText` 0x004D1EB0 / `CTlkTable::GetString` 0x004E4990):
+    /// empty for `u32::MAX` or any string id absent from the loaded talk tables so empty continue replies
+    /// in modules without `.tlk` tables (e.g. `PC_GAMER_TALE`) are treated as empty rather than `<id>`.
     pub(super) fn text(&self, id: u32) -> String {
         if id == u32::MAX {
             return String::new();
         }
-        self.string(id).unwrap_or_else(|| format!("<{id}>"))
+        self.string(id).unwrap_or_default()
     }
 }
 

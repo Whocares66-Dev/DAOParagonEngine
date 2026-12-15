@@ -226,6 +226,11 @@ mod tests {
         // An embedded inline reply (e.g. standalone module without .tlk) overrides missing strref.
         let (inline_text, inline_icon) = talks.reply(431_222, Some("Tell me about the thaig."), 0, false);
         assert_eq!((inline_text.as_str(), inline_icon), ("Tell me about the thaig.", 0));
+        // A missing strref with no inline text (e.g. PC_GAMER_TALE continue link line 30) resolves to empty,
+        // so `text_empty` and `reply` treat it as an empty Continue reply rather than `<id>`.
+        assert_eq!(talks.text(431_273), "");
+        assert_eq!(talks.reply(431_273, None, 0, true), ("(Continue.)".to_owned(), 0));
+        assert_eq!(talks.reply(431_273, None, 0, false), (String::new(), 0));
         // A reply with no text, and an icon of its own.
         let (empty_text, empty_icon) = (u32::MAX, 5);
         assert_eq!(

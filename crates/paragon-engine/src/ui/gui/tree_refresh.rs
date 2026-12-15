@@ -137,9 +137,11 @@ pub(super) fn refresh_tree(
             .read(&format!("{tag}.are"))
             .ok()
             .and_then(|b| paragon_assets::Area::parse(&b).ok())
-            .and_then(|a| a.name)
-            .filter(|id| *id > 0)
-            .and_then(|id| talks.string(id))
+            .and_then(|a| {
+                a.name_text
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| a.name.filter(|id| *id > 0).and_then(|id| talks.string(id)))
+            })
             .unwrap_or_default();
         *area_names = (tag, name);
     }
