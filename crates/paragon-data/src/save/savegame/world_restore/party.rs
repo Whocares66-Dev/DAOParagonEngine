@@ -59,6 +59,15 @@ pub(super) fn read_party(f: &mut Functions<'_>, install: &paragon_assets::Index,
         // The template load's sound set (0x006C06F0), the save's laid over it by `apply_creature`.
         if let Some(template) = &template {
             paragon_core::world::creature::set_sound_set::load_sound_set(f.game.world, id, &template.sound_set);
+            // CCCreature::Load (0x006ABDC0) reads the template before the saved
+            // stats, also for pool members. Both lists load quietly, since the
+            // save restores the effects of passives separately.
+            paragon_core::game::abilities::lists::give_template_abilities(
+                &mut f.game,
+                id,
+                &template.abilities,
+                paragon_core::game::abilities::giving::Acquisition::FromSave,
+            );
         }
         if let Some(template) = template
             && let Some(s) = f.game.world.script_state_mut(id)

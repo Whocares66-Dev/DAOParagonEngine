@@ -10,6 +10,49 @@ use crate::save::capture::game_record::events_of;
 use crate::save::test_support::empty_save;
 use paragon_core::game::party::stored_items::StoredItem;
 
+/// First party saves in Dust Town and the Diamond Quarter. Reloading in
+/// Origins restores the UTC entries first, then any additional entries
+/// in the save. Overlapping entries stay unique.
+#[test]
+fn party_load_merges_template_abilities_before_saved_abilities() {
+    let Some(index) = crate::test_support::install() else {
+        return;
+    };
+    let data = crate::install_data::InstallData::new(&index, None);
+    let (mut world, _) = crate::save::test_support::party_area();
+    let leske = world.hero() + 100;
+    let gorim = leske + 1;
+    let mut save = empty_save();
+    save.party = Some(SavedParty {
+        pool: vec![
+            SavedCreature {
+                id: Some(leske),
+                template: Some("bdc200cr_leske".into()),
+                follower_state: Some(paragon_core::game::party::membership::ACTIVE),
+                talents: vec![3080, 4020, 603, 100075, 6],
+                ..Default::default()
+            },
+            SavedCreature {
+                id: Some(gorim),
+                template: Some("bdn120cr_gorim".into()),
+                follower_state: Some(paragon_core::game::party::membership::ACTIVE),
+                talents: vec![3080, 4022, 617, 19, 3074],
+                skills: vec![4002, 100100, 100101],
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    });
+    let mut f = paragon_core::scripting::delivery::functions(&mut world);
+    f.game.tables = &data;
+    super::read_party(&mut f, &index, &save);
+    let lists = |id| paragon_core::game::abilities::lists::saved_lists(world.abilities(id).unwrap());
+    assert_eq!(lists(leske)[0], [6, 11, 603, 100075, 3080, 4020]);
+    let [talents, _, skills] = lists(gorim);
+    assert_eq!(talents, [1, 14, 37, 617, 3074, 3080, 4022, 19]);
+    assert_eq!(skills, [100011, 100041, 4002, 100100, 100101]);
+}
+
 #[test]
 fn imported_quickbars_follow_the_new_hero_without_the_old_pool() {
     let (mut world, _) = crate::save::test_support::party_area();
