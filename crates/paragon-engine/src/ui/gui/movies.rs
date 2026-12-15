@@ -681,7 +681,7 @@ pub(super) fn stop_movie(movie: &mut Movie, at: (i32, i32)) {
     }
 }
 
-pub(super) use playback::{Scene, advance_outro, sync_buttons};
+pub(super) use playback::{Scene, advance_outro, outro_waiting_to_be_stopped, sync_buttons};
 
 mod playback {
     use super::*;
@@ -882,24 +882,40 @@ mod playback {
         }
     }
 
+    /// Whether a movie that is playing its Outro has reached its final frame and set `_root.WaitingToBeStopped`.
+    ///
+    /// DAO's outro timelines (`load_town.gfx` frame 249, `savescreen.gfx` frame 31) call `HideGuiScene` on their
+    /// final frame without a `stop()` action, so advancing even one more Flash frame wraps back to Frame 1 (which
+    /// on `load_town.gfx` is an opaque solid-black cover above the HUD).
+    pub(in crate::ui::gui) fn outro_waiting_to_be_stopped(gui: &mut Gui, outro_played: bool) -> bool {
+        outro_played
+            && matches!(
+                gui.get_variable("_root.WaitingToBeStopped"),
+                ExternalValue::String(s) if !s.is_empty()
+            )
+    }
+
     /// Loading and Saving wait for the movie's Outro to set `_root.WaitingToBeStopped` before closing.
-    pub(in crate::ui::gui) fn advance_outro(gui: &mut Gui, name: &str, played: &mut bool, tree: &SharedTree) {
+    /// Returns `true` once the outro has finished so the caller stops drawing it before the timeline can wrap.
+    pub(in crate::ui::gui) fn advance_outro(gui: &mut Gui, name: &str, played: &mut bool, tree: &SharedTree) -> bool {
         let outro = match name {
             "load_town" => tree.lock().loading_outro,
             "savescreen" => tree.lock().saving_outro,
-            _ => return,
+            _ => return false,
         };
         if outro && !*played {
             play_outro_now(gui, name, played);
-        } else if *played
-            && matches!(gui.get_variable("_root.WaitingToBeStopped"), ExternalValue::String(s) if !s.is_empty())
-        {
+            false
+        } else if outro_waiting_to_be_stopped(gui, *played) {
             let mut tree = tree.lock();
             if name == "load_town" {
                 tree.loading_closed = true;
             } else {
                 tree.saving_closed = true;
             }
+            true
+        } else {
+            false
         }
     }
 

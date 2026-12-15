@@ -3,8 +3,8 @@
 use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::lend::{Lend, Lending};
 use crate::ui::gui::movies::{
-    HUD, MovieView, Movies, PAPERDOLL_ART, Scene, advance_outro, blank_image, button_up, create_movie_view, stop_movie,
-    sync_buttons,
+    HUD, MovieView, Movies, PAPERDOLL_ART, Scene, advance_outro, blank_image, button_up, create_movie_view,
+    outro_waiting_to_be_stopped, stop_movie, sync_buttons,
 };
 use crate::ui::gui::remote_hooks::GuiInput;
 use crate::ui::gui::screen_messages::TalkAsked;
@@ -41,6 +41,27 @@ const LOAD_OUTRO_TIME_SCALE: f32 = 5.0;
 /// the 3D scene blanks, rather than freezing on an alpha-0 black intro frame while level teardown/spawning runs.
 const LOAD_INTRO_WARMUP_STEPS: usize = 75;
 const LOAD_INTRO_STEP_MS: f64 = 1000.0 / 30.0;
+/// Maximum step slice while playing an outro timeline (`load_town`, `savescreen`).
+///
+/// Half a 30 Hz Flash frame guarantees Ruffle's `Player::tick` executes at most one `run_frame()` per slice so an
+/// accelerated outro can stop right on the final frame that sets `_root.WaitingToBeStopped` instead of wrapping to
+/// Frame 1 (an opaque black cover on `load_town.gfx`) inside the same tick.
+const OUTRO_STEP_SLICE_MS: f64 = 1000.0 / 60.0;
+
+/// Steps `total_ms` in increments of at most `slice_ms`, stopping immediately once `tick_and_check` returns `true`.
+fn tick_until_stopped(total_ms: f64, slice_ms: f64, mut tick_and_check: impl FnMut(f64) -> bool) {
+    if total_ms <= 0.0 || slice_ms <= 0.0 {
+        return;
+    }
+    let mut remaining = total_ms;
+    while remaining > 0.0 {
+        let step = remaining.min(slice_ms);
+        remaining -= step;
+        if tick_and_check(step) {
+            break;
+        }
+    }
+}
 
 fn should_clear_conversation_line_outro(
     movie_name: &str,
@@ -516,10 +537,23 @@ fn drive_movies(
                 // The movie's advance is the dt times its time scale (`MovieRecord::Step`'s `FMUL` of +0x30,
                 // 0x0051AE26), accelerated during `load_town`'s Outro fade.
                 let scaled = movie_step_dt(&movie.name, movie.outro_played, dt, *movie.time_scale.lock().unwrap());
-                gui.tick(f64::from(scaled) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND));
+                let total_ms = f64::from(scaled) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND);
+                if movie.outro_played {
+                    if !outro_waiting_to_be_stopped(gui, true) {
+                        tick_until_stopped(total_ms, OUTRO_STEP_SLICE_MS, |slice_ms| {
+                            gui.tick(slice_ms);
+                            outro_waiting_to_be_stopped(gui, true)
+                        });
+                    }
+                } else {
+                    gui.tick(total_ms);
+                }
                 // The steps its `AdvanceFrame`s asked for (the view's `Advance`, 0x0051CD11), each by its own time.
                 std::mem::swap(&mut keep.advances, &mut *movie.advances.lock().unwrap());
                 for dt in keep.advances.drain(..) {
+                    if outro_waiting_to_be_stopped(gui, movie.outro_played) {
+                        continue;
+                    }
                     gui.tick(f64::from(dt) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND));
                 }
             }
@@ -622,7 +656,7 @@ fn drive_movies(
                     .collect();
                 gui.invoke(&call.target, &call.method, &args);
             }
-            advance_outro(gui, &movie.name, &mut movie.outro_played, &tree);
+            let outro_done = advance_outro(gui, &movie.name, &mut movie.outro_played, &tree);
             // Enforce host-owned visibility overrides live (read-only when already hidden; self-heals if Flash
             // places or recreates the clip on a later frame).
             if let Some((_, path)) = PAPERDOLL_ART.iter().find(|(m, _)| *m == movie.name) {
@@ -791,7 +825,7 @@ fn drive_movies(
             for line in gui.take_traces() {
                 debug!("gui {} trace: {line}", movie.name);
             }
-            if drawn_in_loading(&movie.name, loading_task, loading_cover) {
+            if !outro_done && drawn_in_loading(&movie.name, loading_task, loading_cover) {
                 movie.draw(&shared, i, view_updated);
             } else {
                 shared.0.frames.lock().unwrap()[i] = None;
@@ -994,8 +1028,8 @@ fn update_movie_layouts(movie_name: &str, gui: &mut paragon_gui::player::Gui, tr
 #[cfg(test)]
 mod tests {
     use super::{
-        LOAD_OUTRO_TIME_SCALE, drawn_in_loading, is_loading_cover_movie, movie_step_dt,
-        should_clear_conversation_line_outro, update_hud_kept_across_transition,
+        LOAD_INTRO_STEP_MS, LOAD_OUTRO_TIME_SCALE, OUTRO_STEP_SLICE_MS, drawn_in_loading, is_loading_cover_movie,
+        movie_step_dt, should_clear_conversation_line_outro, tick_until_stopped, update_hud_kept_across_transition,
     };
     use paragon_core::gui::GameMode;
     use paragon_core::gui::mode_effects::LoadKind;
@@ -1023,6 +1057,38 @@ mod tests {
         assert!(is_loading_cover_movie("load_town"));
         assert!(is_loading_cover_movie("load_light"));
         assert!(!is_loading_cover_movie("worldmap"));
+    }
+
+    #[test]
+    fn tick_until_stopped_halts_immediately_on_stop_and_never_exceeds_slice() {
+        // Stops after reaching a simulated final outro frame at 33.33 ms, never running a trailing wrap slice.
+        let mut elapsed = 0.0;
+        let mut calls = 0;
+        tick_until_stopped(83.33, OUTRO_STEP_SLICE_MS, |slice| {
+            assert!(slice <= OUTRO_STEP_SLICE_MS + 1e-9);
+            elapsed += slice;
+            calls += 1;
+            elapsed >= LOAD_INTRO_STEP_MS - 1e-6
+        });
+        assert_eq!(calls, 2);
+        assert!((elapsed - LOAD_INTRO_STEP_MS).abs() < 1e-6);
+
+        // When not stopped, sums to the full requested duration.
+        let mut total = 0.0;
+        tick_until_stopped(83.33, OUTRO_STEP_SLICE_MS, |slice| {
+            assert!(slice <= OUTRO_STEP_SLICE_MS + 1e-9);
+            total += slice;
+            false
+        });
+        assert!((total - 83.33).abs() < 1e-6);
+
+        // Zero duration performs no ticks.
+        let mut zero_calls = 0;
+        tick_until_stopped(0.0, OUTRO_STEP_SLICE_MS, |_| {
+            zero_calls += 1;
+            false
+        });
+        assert_eq!(zero_calls, 0);
     }
 
     #[test]
