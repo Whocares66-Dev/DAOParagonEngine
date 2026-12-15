@@ -137,11 +137,23 @@ pub(in crate::ui::gui) fn appearance_head(
     let Some(looks) = t.chargen_creature.as_ref().map(Looks::of_member) else {
         return;
     };
-    make_appearance_head(&mut state, looks, &mut t, &install.0, &talks, &mut morphs);
+    // Avoid dereferencing `ResMut<HeroMorphs>` on no-op frames; `ui::stage::keep_figure`
+    // rebuilds the entire paperdoll whenever `HeroMorphs::is_changed()` fires.
+    if make_appearance_head(
+        &mut state,
+        looks,
+        &mut t,
+        &install.0,
+        &talks,
+        morphs.bypass_change_detection(),
+    ) {
+        morphs.set_changed();
+    }
 }
 
 /// [`appearance_head`]'s work, which `CommitHeadMorph` (0x00803000) also has done before it takes the head: the
 /// paperdoll's queued commands run (0x00803060 to 0x00803116), so the head is the one the sliders stand on.
+/// Returns `true` if a new head morph was composed and written into `morphs`.
 pub(super) fn make_appearance_head(
     state: &mut CharGenState,
     looks: Looks,
@@ -149,8 +161,8 @@ pub(super) fn make_appearance_head(
     install: &paragon_assets::Index,
     talks: &Talks,
     morphs: &mut crate::creature::character::HeroMorphs,
-) {
-    make_appearance_head_with(state, looks, t, install, talks, morphs, crate::ui::appearance::compose);
+) -> bool {
+    make_appearance_head_with(state, looks, t, install, talks, morphs, crate::ui::appearance::compose)
 }
 
 fn make_appearance_head_with(
@@ -164,13 +176,13 @@ fn make_appearance_head_with(
         &paragon_assets::Index,
         &crate::ui::appearance::HeadOf<'_>,
     ) -> Result<(paragon_assets::Morph, Vec<u8>), String>,
-) {
+) -> bool {
     if t.front_end != 1
         || looks.race == 0
         || t.appearance.sliders.is_empty()
         || state.sliders_for.is_some_and(|(for_looks, _)| for_looks != looks)
     {
-        return;
+        return false;
     }
     // The sliders the movie has moved, with their values.
     let moved = |t: &Tree| paragon_core::gui::panels::appearance::moved(&t.appearance.sliders, &t.written);
@@ -184,9 +196,11 @@ fn make_appearance_head_with(
     }
     let key = (looks, state.preset_at, now);
     if state.head_made.as_ref() == Some(&key) && morphs.made_head().is_some() {
-        return;
+        return false;
     }
-    let Some(config) = &state.morph_config else { return };
+    let Some(config) = &state.morph_config else {
+        return false;
+    };
     let Looks {
         race,
         gender,
@@ -214,7 +228,7 @@ fn make_appearance_head_with(
                 warn!("character creation: the head: {}", failed.1);
                 state.last_head_error = Some(failed);
             }
-            return;
+            return false;
         }
     };
     morphs.make_head(Some(morph));
@@ -238,6 +252,7 @@ fn make_appearance_head_with(
         beard,
     );
     state.head_made = Some((looks, key.1, left));
+    true
 }
 
 pub(super) fn appearance_message(
@@ -690,6 +705,47 @@ mod tests {
         );
         assert!(!called, "mismatched sliders_for must never compose a stale preset head");
         assert_eq!(morphs.made_head(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn appearance_head_does_not_mark_hero_morphs_changed_on_noop_frame() {
+        let dir = std::env::temp_dir().join(format!("paragon_chargen_noop_morphs_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = paragon_assets::Index::build(&dir, None, None).expect("empty index");
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.front_end = 1;
+            t.chargen_creature = Some(Member {
+                race: 3,
+                gender: 1,
+                ..Default::default()
+            });
+        }
+        #[derive(Resource, Default)]
+        struct ObservedChanged(bool);
+        fn observe(morphs: Res<crate::creature::character::HeroMorphs>, mut obs: ResMut<ObservedChanged>) {
+            obs.0 = morphs.is_changed();
+        }
+        let mut app = App::new();
+        app.insert_resource(tree)
+            .insert_resource(Install(std::sync::Arc::new(install)))
+            .init_resource::<Talks>()
+            .init_resource::<CharGenState>()
+            .init_resource::<crate::creature::character::HeroMorphs>()
+            .init_resource::<ObservedChanged>()
+            .add_systems(Update, (appearance_head, observe).chain());
+        // First update sees resource addition (`is_added` => `is_changed`).
+        app.update();
+        // Second update with no new head composed must leave `HeroMorphs` unchanged so
+        // `ui::stage::keep_figure` does not despawn/respawn the paperdoll every frame.
+        app.update();
+        assert!(
+            !app.world().resource::<ObservedChanged>().0,
+            "appearance_head must not mark HeroMorphs changed on a no-op frame"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

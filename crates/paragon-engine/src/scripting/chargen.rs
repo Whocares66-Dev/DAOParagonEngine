@@ -173,6 +173,34 @@ pub fn char_gen_end(
     let mut failed = None;
     for step in steps {
         match step {
+            CharGenEndStep::SetGameModeLoading => {
+                // `GUICharGenBase::HandleMessage_CharGenEndMessage` (0x007fcae4..0x007fcb35):
+                // before `CHARGEN_END` and the queued-event drain, queue a forced `GameMode::Loading`
+                // transition to the campaign `.cif`'s `entry_area` (empty waypoint so
+                // `campaign_entry_start` resolves `entry_position`/`entry_orientation`). If a script
+                // then calls `DoAreaTransition` (e.g. `sp_module`'s `Campaign_ChargenDone`),
+                // `GameModeController::set_game_mode` replaces this queued transition in-place
+                // (0x00641534..0x006415A7); otherwise (e.g. `PC_GAMER_TALE`, whose `pcg_module` falls
+                // through to `module_core`), creation exits directly into `entry_area`.
+                let entry_area = world.module_lists().entry_area.clone();
+                if !entry_area.is_empty() {
+                    let caller = world.module();
+                    world.game_mode_controller_mut().set_game_mode(
+                        paragon_core::gui::GameMode::Loading,
+                        true,
+                        Some(paragon_core::gui::ModeData::Loading(
+                            paragon_core::game_modes::game_mode_loading::LoadingRequest::AreaTransition(
+                                paragon_core::game_modes::game_mode_loading::ArrivalPoint {
+                                    area: entry_area,
+                                    waypoint: String::new(),
+                                    caller,
+                                },
+                            ),
+                        )),
+                    );
+                }
+                host(&CharGenEndStep::SetGameModeLoading);
+            }
             CharGenEndStep::DeliverNow(event) => {
                 let (kind, target) = (event.kind, event.target);
                 match event_now(world, install, cache, talks, target, *event) {
@@ -682,6 +710,87 @@ mod chargen_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn chargen_end_queues_campaign_entry_area_when_scripts_request_none() {
+        let dir = std::env::temp_dir().join(format!("paragon_chargen_entry_area_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = paragon_assets::Index::build(&dir, None, None).expect("empty index");
+        let cache = ScriptCache::default();
+
+        let mut world = World::default();
+        let hero = paragon_core::game::party::player::create_hero(&mut world, |_, _| true).expect("hero");
+        world.module_lists_mut().entry_area = "pcg100ar_tapsters".to_owned();
+
+        let end = CharGenEnd {
+            creature: hero,
+            mode: 0,
+            exit: 1,
+        };
+        let mut host_saw_loading = false;
+        // `World::default()` has no script on module object 1, so `DeliverNow(CHARGEN_END)`
+        // returns an error after `SetGameModeLoading` has already run.
+        let _ = char_gen_end(
+            &mut world,
+            &install,
+            &cache,
+            None,
+            &end,
+            false,
+            |_| {},
+            |step| {
+                if matches!(step, CharGenEndStep::SetGameModeLoading) {
+                    host_saw_loading = true;
+                }
+            },
+        );
+
+        assert!(host_saw_loading, "host callback must still observe SetGameModeLoading");
+        let arrival = world
+            .area_transition_asked()
+            .expect("char_gen_end must queue campaign entry_area transition");
+        assert_eq!(arrival.area, "pcg100ar_tapsters");
+        assert_eq!(arrival.waypoint, "");
+        assert_eq!(arrival.caller, world.module());
+
+        // A subsequent DoAreaTransition (e.g. sp_module's Campaign_ChargenDone) replaces it in-place.
+        world.ask_area_transition("bhn100ar_castle_cousland", "start_wp", world.module());
+        let replaced = world.area_transition_asked().expect("replaced transition");
+        assert_eq!(replaced.area, "bhn100ar_castle_cousland");
+        assert_eq!(replaced.waypoint, "start_wp");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tale_of_orzammar_chargen_transitions_to_tapsters_entry_area() {
+        let Some(game) = game() else {
+            return;
+        };
+        if !game.join("Addins/PC_GAMER_TALE/module/PC_GAMER_TALE.cif").is_file() {
+            return;
+        }
+        let install = std::sync::Arc::new(
+            paragon_assets::Index::build_for_campaign_with_copies(&game, None, None, None, "PC_GAMER_TALE")
+                .expect("PC_GAMER_TALE index"),
+        );
+        let profile = std::env::temp_dir().join(format!("paragon_pcg_profile_{}.dap", std::process::id()));
+        let mut world = crate::scripting::world_of_module_with_profile(&game, &install, &profile, "PC_GAMER_TALE");
+        let cache = ScriptCache::default();
+        world.set_script_host(std::sync::Arc::new(crate::scripting::InstallHost {
+            install: install.clone(),
+            talks: None,
+            cache: cache.clone(),
+        }));
+        let c = chargen(2, 1, 2, 4, &[(1, 3), (2, 2)], &[10001, 12005, 100001]);
+        make_character(&mut world, &install, &cache, None, &c).expect("PC_GAMER_TALE chargen");
+        let arrival = world
+            .area_transition_asked()
+            .expect("PC_GAMER_TALE must transition to its cif entry_area after chargen");
+        assert_eq!(arrival.area, "pcg100ar_tapsters");
+        assert_eq!(arrival.waypoint, "");
     }
 
     fn chargen(

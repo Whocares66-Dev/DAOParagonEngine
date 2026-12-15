@@ -205,7 +205,9 @@ pub(super) fn event_message(
                             morphs.commit_head_morph(
                                 f,
                                 hero.is_some(),
-                                |morphs| make_appearance_head(state, looks, &mut shared.lock(), install, talks, morphs),
+                                |morphs| {
+                                    make_appearance_head(state, looks, &mut shared.lock(), install, talks, morphs);
+                                },
                                 hero,
                             );
                         });
