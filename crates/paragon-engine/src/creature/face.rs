@@ -577,7 +577,10 @@ fn clock(
             PlayerUpdate::Nothing => {}
             PlayerUpdate::Face => {
                 let Some(play) = play.as_mut() else { continue };
-                let heard = play.slot.and_then(|slot| {
+                // This clock runs before audio::speak replaces the previous sound in the slot.
+                // Until this face starts its own voice, the old cursor can run a shorter
+                // animation straight to Finished, so it never emits StartVoice.
+                let heard = play.slot.filter(|_| !play.voice_pending).and_then(|slot| {
                     let (entity, _, mv) = voices.iter().find(|(_, s, _)| s.0 == slot)?;
                     if let Some(mv) = mv {
                         let mixer = mixer.as_deref()?;
@@ -777,6 +780,70 @@ mod tests {
             app.world().entity(bone).get_ref::<Transform>().unwrap().last_changed(),
             bone_tick
         );
+    }
+
+    /// At the war council, the previous speaker's sound still occupies the conversation
+    /// slot when Duncan starts his shorter line. The face clock runs before audio::speak.
+    #[test]
+    fn a_new_face_starts_its_voice_even_when_the_previous_line_is_still_playing() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let actor = actor(&install, "humanmale.fxa").unwrap();
+        let set = set_of(&install, "61143_m").unwrap();
+        let anim = set.find("61143_m").unwrap();
+        let count = actor.bone_names().len();
+        let slot = VoiceSlot::Conversation;
+        let mut app = App::new();
+        app.init_resource::<Time<Virtual>>()
+            .add_message::<StartVoice>()
+            .add_message::<RestartVoice>()
+            .add_systems(Update, clock);
+        let (previous, samples) = rodio::Player::new();
+        previous.append(rodio::source::SineWave::new(440.0));
+        samples.take(192_000).for_each(drop);
+        let sink = AudioSink::new(previous);
+        assert!(sink.position().as_secs_f32() > set.anim_end(anim));
+        let old = app.world_mut().spawn((Speaking(slot), sink)).id();
+        let speaker = app
+            .world_mut()
+            .spawn(FacePlay {
+                instance: Instance::play(set.anim_start(anim), set.anim_end(anim)),
+                end: set.anim_end(anim),
+                voice_pending: true,
+                set,
+                anim,
+                slot: Some(slot),
+                looping: false,
+            })
+            .id();
+        app.world_mut().spawn((
+            FigureOf(speaker),
+            FaceRig {
+                actor,
+                bones: vec![None; count],
+                pose: FacePose::new(vec![Some(0); count]),
+                head_base: vec![false; count],
+                applied: Vec::new(),
+            },
+        ));
+        let mut starts = Vec::new();
+        for frame in 0..90 {
+            app.update();
+            starts.extend(
+                app.world()
+                    .resource::<Messages<StartVoice>>()
+                    .iter_current_update_messages()
+                    .map(|m| m.slot),
+            );
+            if frame == 0 {
+                app.world_mut().despawn(old);
+            }
+            app.world_mut()
+                .resource_mut::<Time<Virtual>>()
+                .advance_by(std::time::Duration::from_millis(16));
+        }
+        assert_eq!(starts, [slot]);
     }
 
     /// Party picker clones must tick their face player on `Time<Real>` and emit `StartVoice` even while
