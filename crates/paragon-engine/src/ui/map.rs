@@ -410,10 +410,11 @@ pub fn map_view(
         // else the world's, kept by [`world_map_view`]: the build reads no icon of the world's.
         let icons = told.icons.get_or_insert_with(|| world.map_icons());
         let mut built = update_shared_map_creatures(world, map, (pivot, look), step, scale, minimap, icons);
-        // Skip bumping the minimap serial (and invoking Flash `MiniMap.Instance.UpdateMinimap`) when the
-        // 15 Hz batch matches what the minimap already displays.
+        // The movie also depends on its asynchronously loaded map and mask. Equal creature
+        // arrays let us skip rebuilding their data, but not the game's 15 Hz display update.
         if minimap {
-            let t = tree.lock();
+            let mut t = tree.lock();
+            t.mapview.minimap_refresh = true;
             let prev = &t.mapview.minimap_batch;
             if prev.serial != 0
                 && prev.ids == built.ids

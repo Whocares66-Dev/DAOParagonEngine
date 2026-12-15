@@ -43,6 +43,8 @@ pub struct MapView {
     /// movie once.
     pub minimap_batch: Built,
     pub map_batch: Built,
+    /// A minimap tick can refresh the movie without replacing its creature arrays.
+    pub minimap_refresh: bool,
     /// Creature tooltip data for every creature id shown on the minimap or area map (`Objects.<id>.*`).
     pub creatures: HashMap<u32, MapCreatureInfo>,
     /// Current hovered/selected target for `GameModeExplore.PendingTargetID.*` (`tooltips.gfx`).
