@@ -267,6 +267,35 @@ fn a_placeables_height_is_its_types_or_its_boxs_top() {
     );
 }
 
+/// When the row gives zero the placeable shall answer the top of its rotated box above its origin.
+/// [CCPlaceable::GetModelTopHeight 0x0074CC80, GetWorldBoundingBoxCorners 0x00543010]
+#[test]
+fn a_placeables_height_uses_its_placed_box_when_the_row_gives_zero() {
+    struct Geometry;
+    impl Data for Geometry {
+        fn m2da_float(&self, _: i32, _: &str, row: i32, _: &str) -> Option<f32> {
+            Some(if row == 7 { 2.5 } else { 0.0 })
+        }
+
+        fn placeable_bounds(&self, appearance: i32) -> Option<[Vec3; 2]> {
+            assert_eq!(appearance, 8);
+            Some([Vec3::new(-1.0, -3.0, 0.0), Vec3::new(1.0, 2.0, 0.96)])
+        }
+    }
+    use crate::world::objects::get_height;
+    let (mut w, area) = crate::test_support::world();
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(1.0, 2.0, 12.5));
+    w.model_state_mut(p).unwrap().appearance = 8;
+    assert_eq!(get_height(&w, &Geometry, p, false), 0.0);
+    assert!((get_height(&w, &Geometry, p, true) - 0.96).abs() < 1e-5);
+    w.place_mut(p)
+        .unwrap()
+        .load_rotation(crate::math::Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2));
+    assert!((get_height(&w, &Geometry, p, true) - 3.0).abs() < 1e-5);
+    w.model_state_mut(p).unwrap().appearance = 7;
+    assert_eq!(get_height(&w, &Geometry, p, true), 2.5);
+}
+
 /// When a placeable's height is asked, the placeable shall immediately answer the height its model's load kept, 0 with
 /// no model, whatever its z. [CCPlaceable::GetHeight 0x00750F80; GetModelTopHeight 0x0074CC80: 0x0074CCA1, 0x0074CCC6]
 #[test]

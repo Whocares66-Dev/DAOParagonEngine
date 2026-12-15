@@ -127,10 +127,7 @@ fn height(data: &InstallData, row: i32, object: Option<TiltObjectItem<'_, '_>>) 
             .creature
             .and_then(|c| c.appearance_height)
             .unwrap_or_else(|| apr_base_height(data, model.appearance, gender(object.creature))),
-        ObjectType::Placeable => {
-            let table = paragon_core::tables::placeable_types::height(data, model.appearance);
-            paragon_core::world::objects::placeables::model_top_height(table, None, place.position.z)
-        }
+        ObjectType::Placeable => paragon_core::world::objects::placeable_height(data, model.appearance, place),
         _ => 0.0,
     }
 }

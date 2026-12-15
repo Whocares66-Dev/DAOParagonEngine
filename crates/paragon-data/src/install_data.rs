@@ -179,7 +179,11 @@ impl Data for InstallData<'_> {
     }
 
     fn use_points(&self, appearance: i32) -> Vec<Vec3> {
-        placeables::use_points(self.install, appearance)
+        placeables::model_geometry(self.install, appearance).use_points.clone()
+    }
+
+    fn placeable_bounds(&self, appearance: i32) -> Option<[Vec3; 2]> {
+        placeables::model_geometry(self.install, appearance).bounds
     }
 
     fn addin_whole(&self, uid: &str) -> bool {

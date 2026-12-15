@@ -184,11 +184,7 @@ pub fn jump_point_of_placeable(world: &World, target: u32) -> Option<(Vec3, Vec3
 /// highest starts at the first corner and a later one replaces it only where it is greater (0x0074CD59-0x0074CE07), so
 /// a first corner that is not a number stays.
 ///
-/// Left: [`super::super::get_height`] gives no box. The corners are the model object's cached box (+0x13C to +0x154) placed by
-/// its transform, and the code does not settle what the cache holds when `OnModelReady` (0x00751FB0) and `FinishLoad`
-/// (0x007528D0) call this: the constructor's flat box (0x0054FB5F, z 0 to 0, so 0 for an upright placeable, as no box
-/// gives here) until `Object::GetBounds` (0x00549B80, its only writer, 0x00549C0C) has run for the model, the mesh's
-/// real box after.
+/// [`super::super::placeable_height`] places the blueprint box by the model's transform.
 pub fn model_top_height(table: Option<f32>, corner_z: Option<[f32; 8]>, z: f32) -> f32 {
     match (table, corner_z) {
         (Some(t), _) if t != 0.0 => t,

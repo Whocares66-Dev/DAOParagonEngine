@@ -380,6 +380,10 @@ pub trait Data {
     fn use_points(&self, _appearance: i32) -> Vec<Vec3> {
         Vec::new()
     }
+    /// The placeable model's local box, before the placement rotation, for GetModelTopHeight.
+    fn placeable_bounds(&self, _appearance: i32) -> Option<[Vec3; 2]> {
+        None
+    }
 }
 
 /// The default data source for a game without installed tables.

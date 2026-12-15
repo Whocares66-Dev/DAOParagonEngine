@@ -131,6 +131,10 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.files.use_points(appearance)
     }
 
+    fn placeable_bounds(&self, appearance: i32) -> Option<[CoreVec3; 2]> {
+        self.files.placeable_bounds(appearance)
+    }
+
     fn addin_whole(&self, uid: &str) -> bool {
         self.files.addin_whole(uid)
     }
@@ -439,6 +443,20 @@ mod death_loot_tests {
             .expect("prj_base row 1's model");
         assert!((arrow - 0.9126).abs() < 1e-3, "{arrow}");
     }
+}
+
+/// The Warden's Cache has zero table height. Exercise the same data adapter as the HUD.
+#[test]
+fn wardens_cache_height_comes_from_its_model() {
+    use paragon_core::world::state::object::place::Place;
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let data = InstallData::new(&install, None);
+    let place = Place::new(1, CoreVec3::new(1114.86, 835.412, 12.4471));
+    let height = paragon_core::world::objects::placeable_height(&data, 226, &place);
+    // PLC_Brknchst_01_0.mmh, MMHBoundingBoxMax.z.
+    assert!((height - 0.960182).abs() < 1e-5, "{height}");
 }
 
 /// Build a small worksheet that goes through the same GDA reader as installed data.

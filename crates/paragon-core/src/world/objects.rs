@@ -88,8 +88,7 @@ mod tests;
 ///   node's height and the 1.75 after it (0x006A1A82 onward) are not reached from this call;
 /// - a placeable (`CCPlaceable::GetHeight` 0x00750F80): its +0x6C8, `GetModelTopHeight` (0x0074CC80) as its model
 ///   loaded: the placeable_types (table 93, 0x0074CCC6) `Height` where it has a model (0x0074CCA1) and the row gives a
-///   non-zero one ([`placeables::model_top_height`]); the model's box (`GetWorldBoundingBoxCorners` 0x00543010) is not
-///   given, so a type with no such height reads 0;
+///   non-zero one, otherwise the top of its placed model box ([`placeable_height`]);
 /// - any other object (`CCObject::GetHeight` 0x0069A030): 0.
 ///
 /// Component-ref form of [`get_height`].
@@ -106,13 +105,26 @@ pub fn object_height(
     };
     match object.kind {
         ObjectType::Creature => crate::world::creature::appearance::creature_height(data, creature, Some(model)),
-        ObjectType::Placeable if has_model => {
-            // 0x0074CCC6 `PUSH 0x5d`: placeable_types.
-            let table = crate::tables::placeable_types::height(data, model.appearance);
-            placeables::model_top_height(table, None, place.position.z)
-        }
+        ObjectType::Placeable if has_model => placeable_height(data, model.appearance, place),
         _ => 0.0,
     }
+}
+
+/// GetWorldBoundingBoxCorners (0x00543010) places the model box with the same quaternion as OnModelReady.
+/// A pitched or rolled model can have its highest corner on any of the eight vertices.
+pub fn placeable_height(data: &dyn Data, appearance: i32, place: &Place) -> f32 {
+    let table = crate::tables::placeable_types::height(data, appearance);
+    let z = place.position.z;
+    let corners = match table {
+        Some(h) if h != 0.0 => None,
+        _ => data.placeable_bounds(appearance).map(|b| {
+            std::array::from_fn(|i| {
+                let corner = Vec3::new(b[i & 1].x, b[(i >> 1) & 1].y, b[i >> 2].z);
+                z + place.rotation.rotate(corner).z
+            })
+        }),
+    };
+    placeables::model_top_height(table, corners, z)
 }
 
 /// `has_model` is whether the host built the object's model.
