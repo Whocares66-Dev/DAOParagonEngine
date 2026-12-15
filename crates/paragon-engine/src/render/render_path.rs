@@ -265,11 +265,10 @@ fn update_sky(
     let fog = look.fog_for_blend(&over, blend);
     // The scene's row, marked changed only where it changes: no work in a still atmosphere, and no material handles
     // are dirtied on animated skies or tactical camera zoom.
-    if fogs.bypass_change_detection().set_with_sun(
-        crate::render::material::scene_fog::FogScene::Level,
-        fog,
-        look.outdoor_sun(),
-    ) {
+    if fogs
+        .bypass_change_detection()
+        .set(crate::render::material::scene_fog::FogScene::Level, fog)
+    {
         fogs.set_changed();
     }
     if !changed {

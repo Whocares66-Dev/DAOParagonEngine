@@ -18,7 +18,7 @@
 // taken from the world's; the cube is the level's nearest probe's, as Static1's.
 // Not yet: the second render target (oC1, the depth for depth of field).
 
-import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, fog_inscatter_colour, SceneFog, iec_to_working_linear, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, SceneFog, iec_to_working_linear, srgb_to_linear_extended};
 import paragon_engine::render::shaders::dao_shadow::sun_shadow_taps;
 import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection, water_refraction_and_shore};
 import bevy_pbr::render::forward_io::VertexOutput;
@@ -137,8 +137,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let fog = scene_fog[material.fog_scene.x];
     if (fog.params.y > 0.0) {
         let kept = max(fog_kept, material.water_fog.y);
-        let fog_rgb = fog_inscatter_colour(fog, view.world_position - wp, d2, kept);
-        colour = mix_hdr_fog(colour, fog_rgb, kept);
+        colour = mix_hdr_fog(colour, fog.colour.rgb, kept);
     }
 
     let refr = water_refraction_and_shore(

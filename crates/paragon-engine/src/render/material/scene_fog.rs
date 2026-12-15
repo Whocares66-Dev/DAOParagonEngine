@@ -48,63 +48,35 @@ impl FogScene {
 }
 
 /// A scene's fog as the level's shaders take it (mml_vFogParams): the colour with its intensity squared in w, then x
-/// one less the cap and y 1 where the scene has fog, plus outdoor sun direction (Bevy world space, toward sun, w > 0
-/// when active) and linear sun colour for aerial perspective fog in-scattering.
+/// one less the cap and y 1 where the scene has fog.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SceneFogRow {
     pub colour: Vec4,
     pub params: Vec4,
-    pub sun_dir: Vec4,
-    pub sun_colour: Vec4,
 }
 
 impl SceneFogRow {
-    const BYTES: usize = 64;
+    const BYTES: usize = 32;
 
     /// A scene's fog: its colour, intensity and cap (`AreaLook::fog`), none where it has no fog.
-    #[cfg(test)]
     pub fn of(fog: Option<(Vec3, f32, f32)>) -> Self {
-        Self::of_with_sun(fog, None)
-    }
-
-    /// A scene's fog paired with an optional outdoor sun `(dao_light_dir, linear_sun_colour)` for aerial
-    /// perspective fog in-scattering.
-    pub fn of_with_sun(fog: Option<(Vec3, f32, f32)>, sun: Option<(Vec3, Vec3)>) -> Self {
         let Some((colour, intensity, cap)) = fog else {
             return Self::default();
         };
-        let (sun_dir, sun_colour) = sun
-            .and_then(|(dao_dir, rgb)| {
-                let clean = rgb.max(Vec3::ZERO);
-                if !clean.is_finite() || clean.max_element() <= 1e-4 {
-                    return None;
-                }
-                let to_sun = crate::coords::to_bevy(-dao_dir);
-                let len_sq = to_sun.length_squared();
-                if !len_sq.is_finite() || len_sq <= 1e-8 {
-                    return None;
-                }
-                Some(((to_sun / len_sq.sqrt()).extend(1.0), clean.extend(0.0)))
-            })
-            .unwrap_or((Vec4::ZERO, Vec4::ZERO));
         Self {
             colour: colour.extend(intensity * intensity),
             params: Vec4::new(1.0 - cap, 1.0, 0.0, 0.0),
-            sun_dir,
-            sun_colour,
         }
     }
 
     fn to_bytes(self) -> [u8; Self::BYTES] {
         let mut bytes = [0; Self::BYTES];
-        for (dst, component) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(
-            self.colour
-                .to_array()
-                .into_iter()
-                .chain(self.params.to_array())
-                .chain(self.sun_dir.to_array())
-                .chain(self.sun_colour.to_array()),
-        ) {
+        for (dst, component) in bytes
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(self.colour.to_array().into_iter().chain(self.params.to_array()))
+        {
             *dst = component.to_ne_bytes();
         }
         bytes
@@ -122,14 +94,8 @@ pub struct SceneFogs {
 impl SceneFogs {
     /// Gives `scene` its fog, and says whether its row changed: writing the fog it has already changes nothing.
     pub fn set(&mut self, scene: FogScene, fog: Option<(Vec3, f32, f32)>) -> bool {
-        self.set_with_sun(scene, fog, None)
-    }
-
-    /// Gives `scene` its fog and optional outdoor sun `(dao_light_dir, linear_sun_colour)` for distance-fog
-    /// in-scattering, returning whether the row changed.
-    pub fn set_with_sun(&mut self, scene: FogScene, fog: Option<(Vec3, f32, f32)>, sun: Option<(Vec3, Vec3)>) -> bool {
         debug_assert_ne!(scene, FogScene::None, "the no-fog row is never written");
-        let row = SceneFogRow::of_with_sun(fog, sun);
+        let row = SceneFogRow::of(fog);
         let slot = &mut self.rows[scene as usize];
         if *slot == row {
             return false;
@@ -256,15 +222,10 @@ mod tests {
 
         let buffers = app.world().resource::<Assets<ShaderBuffer>>();
         let data = floats(buffers.get(&SCENE_FOG).unwrap().cast_slice::<u8>().unwrap());
-        assert_eq!(data.len(), FogScene::ROWS * 16);
-        let level = FogScene::Level as usize * 16;
-        assert_eq!(
-            data[level..level + 16],
-            [
-                0.5, 0.25, 0.125, 4.0, 0.75, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
-            ]
-        );
-        assert!(data[..16].iter().all(|f| *f == 0.0), "the no-fog row stays clear");
+        assert_eq!(data.len(), FogScene::ROWS * 8);
+        let level = FogScene::Level as usize * 8;
+        assert_eq!(data[level..level + 8], [0.5, 0.25, 0.125, 4.0, 0.75, 1.0, 0.0, 0.0]);
+        assert!(data[..8].iter().all(|f| *f == 0.0), "the no-fog row stays clear");
         let modified = app
             .world()
             .resource::<Messages<AssetEvent<ShaderBuffer>>>()
@@ -272,23 +233,5 @@ mod tests {
             .filter(|e| matches!(e, AssetEvent::Modified { .. }))
             .count();
         assert_eq!(modified, 0);
-    }
-
-    #[test]
-    fn fog_row_encodes_outdoor_sun_direction_and_colour_for_inscattering() {
-        let row = SceneFogRow::of_with_sun(
-            Some((Vec3::new(0.2, 0.3, 0.4), 0.1, 0.8)),
-            Some((Vec3::new(0.0, 0.0, -1.0), Vec3::new(1.0, 0.8, 0.5))),
-        );
-        assert_eq!(row.sun_dir.w, 1.0);
-        // DAO -Z travel -> toward sun is DAO +Z -> Bevy +Y.
-        assert!((row.sun_dir.truncate() - Vec3::Y).length() < 1e-5);
-        assert_eq!(row.sun_colour, Vec4::new(1.0, 0.8, 0.5, 0.0));
-        // Black sun disables in-scattering cleanly.
-        let dark = SceneFogRow::of_with_sun(
-            Some((Vec3::new(0.2, 0.3, 0.4), 0.1, 0.8)),
-            Some((Vec3::new(0.0, 0.0, -1.0), Vec3::ZERO)),
-        );
-        assert_eq!(dark.sun_dir, Vec4::ZERO);
     }
 }

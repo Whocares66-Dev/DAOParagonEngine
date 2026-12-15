@@ -124,40 +124,14 @@ fn mix_hdr_fog(colour: vec3<f32>, fog: vec3<f32>, kept: f32) -> vec3<f32> {
 }
 
 // A scene's fog, a row of the shared buffer the level's families bind (render/material/scene_fog.rs): mml_vFogParams,
-// the colour with the intensity squared in w, then x one less the cap and y 1 where the scene has fog,
-// plus outdoor sun direction (Bevy world space, toward sun, w > 0 when active) and linear sun colour for
-// distance fog aerial in-scattering.
+// the colour with the intensity squared in w, then x one less the cap and y 1 where the scene has fog.
 struct SceneFog {
     colour: vec4<f32>,
     params: vec4<f32>,
-    sun_dir: vec4<f32>,
-    sun_colour: vec4<f32>,
 };
 
-@if(ENHANCED_RELIEF)
-fn fog_inscatter_colour(fog: SceneFog, to_eye: vec3<f32>, d2: f32, kept: f32) -> vec3<f32> {
-    if (fog.sun_dir.w <= 0.0) {
-        return fog.colour.rgb;
-    }
-    let view_dir = -to_eye * inverseSqrt(max(d2, 1e-6));
-    let sun_cos = saturate(dot(view_dir, fog.sun_dir.xyz));
-    let scatter = pow(sun_cos, 6.0) * fog.sun_dir.w * (1.0 - kept);
-    let sun_tint = fog.sun_colour.rgb / (vec3<f32>(1.0) + fog.sun_colour.rgb * 0.5);
-    return fog.colour.rgb + sun_tint * (scatter * 0.40);
-}
-@else
-fn fog_inscatter_colour(fog: SceneFog, to_eye: vec3<f32>, d2: f32, kept: f32) -> vec3<f32> {
-    return fog.colour.rgb;
-}
-
 fn apply_scene_fog(colour: vec3<f32>, to_eye: vec3<f32>, fog: SceneFog) -> vec3<f32> {
-    if (fog.params.y > 0.0) {
-        let d2 = dot(to_eye, to_eye);
-        let kept = max(min(exp(-d2 * fog.colour.w), 1.0), fog.params.x);
-        let fog_rgb = fog_inscatter_colour(fog, to_eye, d2, kept);
-        return mix_hdr_fog(colour, fog_rgb, kept);
-    }
-    return colour;
+    return apply_fog(colour, to_eye, fog.colour, fog.params);
 }
 
 fn apply_fog(colour: vec3<f32>, to_eye: vec3<f32>, fog_colour: vec4<f32>, fog_params: vec4<f32>) -> vec3<f32> {
