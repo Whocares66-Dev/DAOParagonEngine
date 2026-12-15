@@ -1296,41 +1296,6 @@ extern "C"
                 auto isRoomShape = [](std::uint32_t bits0, std::int32_t room) {
                     return room != -1 && physics::Meets(bits0, physics::kRoomMask) && (bits0 & 4U) == 0;
                 };
-                if (capacity == 1)
-                {
-                    bool found = false;
-                    float best = kMost;
-                    std::int32_t bestRoom = -1;
-                    auto keep = [&](const std::optional<physics::RayHit> &h, std::int32_t room) {
-                        if (!h || h->distance > best)
-                            return;
-                        best = h->distance;
-                        bestRoom = room;
-                        found = true;
-                    };
-                    for (const auto &entry : c->level.entries)
-                        if (isRoomShape(entry.bits0, entry.room))
-                            keep(entry.mesh->Ray(from, down, kRayEpsilon, best, entry.pose), entry.room);
-                    if (c->solidIndex)
-                    {
-                        c->solidIndex->Ray(from, down, best, [&](std::uint32_t idx, float &maxDist) -> bool {
-                            const auto &s = c->solids[idx];
-                            if (isRoomShape(s.bits0, s.room))
-                            {
-                                keep(physics::Ray(from, down, kRayEpsilon, best, s.kind, s.dimensions, s.radius, s.height,
-                                                  s.pose),
-                                     s.room);
-                                if (best < maxDist)
-                                    maxDist = best;
-                            }
-                            return true;
-                        });
-                    }
-                    if (!found)
-                        return 0;
-                    rooms[0] = bestRoom;
-                    return 1;
-                }
                 struct RoomHit
                 {
                     float distance;
@@ -1339,7 +1304,21 @@ extern "C"
                     std::size_t shape;
                     std::uint32_t sub;
                 };
+                const auto order = [](const RoomHit &lhs, const RoomHit &rhs) {
+                    return std::tie(lhs.distance, lhs.isSolid, lhs.shape, lhs.sub) <
+                           std::tie(rhs.distance, rhs.isSolid, rhs.shape, rhs.sub);
+                };
+                // Every hit of the one ray, as RoomAt 0x005D1E00 walks the hits of its ray: a single room (room_at)
+                // is the first of these same hits, not a nearest-hit query's, whose distances differ from these in
+                // their last bits where two rooms' floors meet at one height.
+                std::optional<RoomHit> first;
                 std::vector<RoomHit> hits;
+                auto record = [&](const RoomHit &hit) {
+                    if (capacity > 1)
+                        hits.push_back(hit);
+                    else if (!first || order(hit, *first))
+                        first = hit;
+                };
                 for (std::size_t i = 0; i < c->level.entries.size(); ++i)
                 {
                     const auto &entry = c->level.entries[i];
@@ -1348,7 +1327,7 @@ extern "C"
                     entry.mesh->RayAll(
                         from, down, kRayEpsilon, kMost, false,
                         [&](const physics::RayHit &h, std::uint32_t sub) {
-                            hits.push_back({h.distance, entry.room, 0, i, sub});
+                            record({h.distance, entry.room, 0, i, sub});
                         },
                         entry.pose);
                 }
@@ -1360,15 +1339,18 @@ extern "C"
                             return true;
                         physics::RayAll(from, down, kRayEpsilon, kMost, false, s.kind, s.dimensions, s.radius, s.height,
                                         s.pose, [&](const physics::RayHit &h, std::uint32_t sub) {
-                                            hits.push_back({h.distance, s.room, 1, idx, sub});
+                                            record({h.distance, s.room, 1, idx, sub});
                                         });
                         return true;
                     });
                 }
-                const auto order = [](const RoomHit &lhs, const RoomHit &rhs) {
-                    return std::tie(lhs.distance, lhs.isSolid, lhs.shape, lhs.sub) <
-                           std::tie(rhs.distance, rhs.isSolid, rhs.shape, rhs.sub);
-                };
+                if (capacity == 1)
+                {
+                    if (!first)
+                        return 0;
+                    rooms[0] = first->room;
+                    return 1;
+                }
                 const std::size_t count = std::min<std::size_t>(hits.size(), capacity);
                 if (count < hits.size())
                     std::partial_sort(hits.begin(), hits.begin() + static_cast<std::ptrdiff_t>(count), hits.end(),

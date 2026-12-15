@@ -459,6 +459,51 @@ fn area_layout_room_at_skips_a_placeables_shape() {
     assert!(!hits.is_empty() && hits.iter().all(|r| *r == 7), "{hits:?}");
 }
 
+/// IAreaLayout::RoomAt 0x005D1E00 takes the first room of its ray's hits: where two rooms' floors are met at one
+/// distance (a seam of the level, as Lake Calenhad's tower, lak303d, has), `room_at` answers the room `room_hits` lists
+/// first, the same as `cast_all`'s first hit with a room.
+#[test]
+fn room_at_is_the_first_of_room_hits_where_two_rooms_floors_meet_at_one_distance() {
+    let actor = |record: u32| {
+        format!(
+            r#"<NxActorDesc hasBody="false" userProperties="{record}"><globalPose>{IDENTITY}</globalPose>
+            <NxTriangleMeshShapeDesc meshData="floor"><NxShapeDesc><NxGroupsMask bits0="32"/>
+            </NxShapeDesc></NxTriangleMeshShapeDesc></NxActorDesc>"#
+        )
+    };
+    let xml = format!(
+        r#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103">
+        <NxTriangleMeshDesc id="floor"><NxSimpleTriangleMesh>
+        <points>-2 -2 0 2 -2 0 2 2 0 -2 2 0</points>
+        <triangles>0 1 2 0 2 3</triangles></NxSimpleTriangleMesh></NxTriangleMeshDesc>
+        <NxSceneDesc>{}{}</NxSceneDesc></NxuPhysicsCollection></NXUSTREAM2>"#,
+        actor(0),
+        actor(1)
+    );
+    let mut bytes = vec![0; 4];
+    bytes.extend_from_slice(&(xml.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(xml.as_bytes());
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    for room in [7, 8] {
+        for value in [-1, 0, room, 9] {
+            bytes.extend_from_slice(&i32::to_le_bytes(value));
+        }
+    }
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    let total = (bytes.len() as u32).to_le_bytes();
+    bytes[..4].copy_from_slice(&total);
+    let mut scene = Collision::new();
+    assert_eq!(scene.add_level(&bytes).expect("synthetic .opf"), 2);
+    let at = [0.5, 0.5, 0.0];
+    assert_eq!(scene.room_hits(at), [7, 8]);
+    let first = scene
+        .cast_all([0.5, 0.5, 2.0], [0.5, 0.5, -2.0], 32, 8)
+        .iter()
+        .find_map(|h| h.room);
+    assert_eq!(first, Some(7));
+    assert_eq!(scene.room_at(at), Some(7));
+}
+
 #[test]
 fn rays_inside_solids_keep_exits_but_cursor_rays_reject_them() {
     let scene = level("", BOX, IDENTITY);
