@@ -20,18 +20,18 @@ impl Source for TemplateFields<'_> {
         };
         match width {
             Width::Text => self.0.text(name).map(Value::Text),
-            // A LocString's string id; the field is not taken where it names none.
-            Width::Tlk => self
-                .0
-                .loc(name)
-                .map(|l| l.strref)
-                .filter(|strref| *strref != gff3::NO_STRREF)
-                .map(|strref| {
-                    Value::Tlk(TlkString {
-                        strref: (strref != OBJECT_INVALID).then_some(strref as i32),
-                        text: None,
-                    })
-                }),
+            // `ReadFieldCExoLocString` (0x00A37300): keeps the string id and the first inline string alone.
+            // The field is omitted only when it carries neither a valid string id nor an inline string.
+            Width::Tlk => {
+                let loc = self.0.loc(name)?;
+                let strref =
+                    (loc.strref != gff3::NO_STRREF && loc.strref != OBJECT_INVALID).then_some(loc.strref as i32);
+                let text = loc
+                    .strings
+                    .first()
+                    .map(|(_, own)| own.iter().copied().map(char::from).collect::<String>());
+                (strref.is_some() || text.is_some()).then_some(Value::Tlk(TlkString { strref, text }))
+            }
             Width::F32 => self
                 .0
                 .f32(name)
@@ -166,4 +166,104 @@ pub fn with_saved_struct<R>(
     then: impl FnOnce(&SaveFields<'_>) -> R,
 ) -> Option<R> {
     file.with_struct(source, then)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Build a minimal GFF3 file with a single `LocName` field holding `strref` and optional inline substrings.
+    fn gff3_with_loc_name(strref: u32, substrings: &[(u32, &[u8])]) -> Vec<u8> {
+        let mut field_data = Vec::new();
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&strref.to_le_bytes());
+        payload.extend_from_slice(&(substrings.len() as u32).to_le_bytes());
+        for &(lang, text) in substrings {
+            payload.extend_from_slice(&lang.to_le_bytes());
+            payload.extend_from_slice(&(text.len() as u32).to_le_bytes());
+            payload.extend_from_slice(text);
+        }
+        field_data.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        field_data.extend_from_slice(&payload);
+
+        let struct_offset = 56u32;
+        let field_offset = struct_offset + 12;
+        let label_offset = field_offset + 12;
+        let field_data_offset = label_offset + 16;
+        let field_indices_offset = field_data_offset + field_data.len() as u32;
+        let list_indices_offset = field_indices_offset;
+
+        let mut out = Vec::new();
+        out.extend_from_slice(b"UTC V3.2");
+        for (off, cnt) in [
+            (struct_offset, 1u32),
+            (field_offset, 1u32),
+            (label_offset, 1u32),
+            (field_data_offset, field_data.len() as u32),
+            (field_indices_offset, 0u32),
+            (list_indices_offset, 0u32),
+        ] {
+            out.extend_from_slice(&off.to_le_bytes());
+            out.extend_from_slice(&cnt.to_le_bytes());
+        }
+        // Root struct: type=0xFFFF_FFFF, single field index 0, field_count=1
+        out.extend_from_slice(&u32::MAX.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&1u32.to_le_bytes());
+        // Field 0: Type::LocString (12), label 0, data offset 0
+        out.extend_from_slice(&12u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        // Label 0: "LocName" padded to 16 bytes
+        let mut label = [0u8; 16];
+        label[..7].copy_from_slice(b"LocName");
+        out.extend_from_slice(&label);
+        out.extend_from_slice(&field_data);
+        out
+    }
+
+    #[test]
+    fn template_loc_string_keeps_strref_and_first_inline_substring() {
+        // Standalone add-in template (e.g. PC_GAMER_TALE): both a strref and an inline English name.
+        let bytes = gff3_with_loc_name(431_228, &[(0, b"Tapster's Waitress")]);
+        let file = gff3::File::parse(&bytes).unwrap();
+        let val = TemplateFields(file.root()).get(Label::Name("LocName"), Width::Tlk);
+        assert_eq!(
+            val,
+            Some(Value::Tlk(TlkString {
+                strref: Some(431_228),
+                text: Some("Tapster's Waitress".to_owned()),
+            }))
+        );
+
+        // Inline-only name (NO_STRREF + embedded string).
+        let bytes = gff3_with_loc_name(gff3::NO_STRREF, &[(0, b"Custom NPC")]);
+        let file = gff3::File::parse(&bytes).unwrap();
+        let val = TemplateFields(file.root()).get(Label::Name("LocName"), Width::Tlk);
+        assert_eq!(
+            val,
+            Some(Value::Tlk(TlkString {
+                strref: None,
+                text: Some("Custom NPC".to_owned()),
+            }))
+        );
+
+        // Standard base-game template (strref only, no inline substrings).
+        let bytes = gff3_with_loc_name(1234, &[]);
+        let file = gff3::File::parse(&bytes).unwrap();
+        let val = TemplateFields(file.root()).get(Label::Name("LocName"), Width::Tlk);
+        assert_eq!(
+            val,
+            Some(Value::Tlk(TlkString {
+                strref: Some(1234),
+                text: None,
+            }))
+        );
+
+        // Empty LocString (NO_STRREF and no inline substrings) is omitted.
+        let bytes = gff3_with_loc_name(gff3::NO_STRREF, &[]);
+        let file = gff3::File::parse(&bytes).unwrap();
+        let val = TemplateFields(file.root()).get(Label::Name("LocName"), Width::Tlk);
+        assert_eq!(val, None);
+    }
 }

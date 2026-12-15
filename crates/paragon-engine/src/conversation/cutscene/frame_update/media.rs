@@ -145,7 +145,10 @@ pub(super) fn play_media(
         // CALL 0x007CFA94), with whether its voice plays; a line's cut hands it to the conversation, which shows
         // its own line.
         if playing.line.is_none() {
-            f.conversation.cutscene_mode.subtitle_mut().set(start.text, voiced);
+            f.conversation
+                .cutscene_mode
+                .subtitle_mut()
+                .set_inline(start.text, start.inline_text, voiced);
         }
     }
     // `ActionSpeakLine`'s update (0x007CFA94): once the line's voice is over, the cutscene mode's text is cleared

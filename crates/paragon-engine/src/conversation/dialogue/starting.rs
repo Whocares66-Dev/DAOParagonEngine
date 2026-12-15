@@ -219,14 +219,20 @@ mod tests {
         let talks = Talks::new(index);
         // "What do you know of this place?", Leliana's reply in den211: its text's strref and its icon.
         let (asked_text, asked_icon) = (34700, 3);
-        let (text, icon) = talks.reply(asked_text, asked_icon, false);
+        let (text, icon) = talks.reply(asked_text, None, asked_icon, false);
         assert_eq!(icon, 3);
         assert!(text.starts_with("(Persuade) "), "{text}");
         assert!(text.len() > "(Persuade) ".len(), "{text}");
+        // An embedded inline reply (e.g. standalone module without .tlk) overrides missing strref.
+        let (inline_text, inline_icon) = talks.reply(431_222, Some("Tell me about the thaig."), 0, false);
+        assert_eq!((inline_text.as_str(), inline_icon), ("Tell me about the thaig.", 0));
         // A reply with no text, and an icon of its own.
         let (empty_text, empty_icon) = (u32::MAX, 5);
-        assert_eq!(talks.reply(empty_text, empty_icon, true), ("(Continue.)".to_owned(), 0));
-        assert_eq!(talks.reply(empty_text, empty_icon, false), (String::new(), 0));
+        assert_eq!(
+            talks.reply(empty_text, None, empty_icon, true),
+            ("(Continue.)".to_owned(), 0)
+        );
+        assert_eq!(talks.reply(empty_text, None, empty_icon, false), (String::new(), 0));
     }
 
     /// #6 (`BeginConversation` 0x006913E0): the controlled creature's entry step is `MovementController::SetState(0)`,

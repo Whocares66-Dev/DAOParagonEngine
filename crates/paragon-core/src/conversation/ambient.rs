@@ -186,6 +186,7 @@ impl AmbientDialogs {
             speaker,
             speaks,
             text: l.text,
+            inline_text: l.inline_text.clone(),
             voice_bank: voice_bank.to_owned(),
             no_vo_in_game: l.no_vo_in_game,
             animation: l.animation,

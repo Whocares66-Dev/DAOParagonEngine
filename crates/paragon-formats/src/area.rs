@@ -203,6 +203,8 @@ pub struct Waypoint {
 pub struct Area {
     /// Name's string reference; [`crate::gff3::NO_STRREF`] where none.
     pub name: u32,
+    /// Name's first inline string (`ReadFieldCExoLocString` 0x00A37300), where the `.are` embeds one.
+    pub name_text: Option<String>,
     pub tag: String,
     pub template_res_ref: String,
     /// ScriptResRefID: the script its events go to, `bhm000ar_generic_area`.

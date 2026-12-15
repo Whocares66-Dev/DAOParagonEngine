@@ -104,13 +104,22 @@ impl Talks {
     /// A reply's text and icon as `GameModeDialog::AddResponse` (0x00690810, core's `text::reply_text`) gives them to
     /// the movie, "(Continue.)" being string 181162 when `continue_text` (dialog +0x1B4).
     #[cfg(feature = "gui")]
-    pub(super) fn reply(&self, text: u32, icon: i32, continue_text: bool) -> (String, i32) {
+    pub(super) fn reply(&self, text: u32, inline: Option<&str>, icon: i32, continue_text: bool) -> (String, i32) {
         rules::text::reply_text(
-            self.text(text),
+            self.line_text(text, inline),
             icon,
             |icon| self.icon_label(icon),
             || self.empty_reply(continue_text).0,
         )
+    }
+
+    pub(super) fn line_text(&self, id: u32, inline: Option<&str>) -> String {
+        if let Some(s) = inline
+            && !s.is_empty()
+        {
+            return s.to_owned();
+        }
+        self.text(id)
     }
 
     pub(super) fn text(&self, id: u32) -> String {

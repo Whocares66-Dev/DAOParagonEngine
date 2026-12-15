@@ -40,6 +40,8 @@ pub struct FileLine {
     pub player: bool,
     /// Its text's string reference (`u32::MAX` for none).
     pub text: u32,
+    /// Its inline text string from the `.dlg` `TlkString`, where embedded (e.g. standalone modules without `.tlk`).
+    pub inline_text: Option<String>,
     /// Its speaker's and its listener's tags (12202, 12203), resolved by [`crate::conversation::tags`].
     pub speaker: String,
     pub listener: String,
@@ -143,6 +145,11 @@ impl ConversationFile {
     /// The text strref of the line at an index, `u32::MAX` for none.
     pub fn text(&self, i: u32) -> u32 {
         self.line(i).map_or(u32::MAX, |l| l.text)
+    }
+
+    /// The embedded inline text of the line at an index, if any.
+    pub fn inline_text(&self, i: u32) -> Option<&str> {
+        self.line(i).and_then(|l| l.inline_text.as_deref())
     }
 }
 

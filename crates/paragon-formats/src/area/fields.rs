@@ -27,6 +27,14 @@ pub(super) fn strref(s: &gff3::Struct<'_>, label: &str) -> u32 {
     s.loc_strref(label).unwrap_or(NO_STRREF)
 }
 
+/// A LocString's first inline string (`ReadFieldCExoLocString` 0x00A37300), where present.
+pub(super) fn loc_text(s: &gff3::Struct<'_>, label: &str) -> Option<String> {
+    s.loc(label)?
+        .strings
+        .first()
+        .map(|(_, own)| own.iter().copied().map(char::from).collect())
+}
+
 /// A VarTable's variables, an entry whose Type sets nothing left out.
 pub(super) fn variables(s: &gff3::Struct<'_>) -> Vec<Variable> {
     s.map_list("VarTable", |entry| {

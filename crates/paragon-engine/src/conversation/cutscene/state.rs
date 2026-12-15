@@ -44,6 +44,7 @@ pub struct Cutscenes {
 /// mode's subtitle, and, where it asks for a voice, its bank and its speaker.
 pub(crate) struct LineStart {
     pub(super) text: Option<u32>,
+    pub(super) inline_text: Option<String>,
     pub(super) voice: Option<(String, u32, Option<u32>)>,
     pub(super) actor: usize,
 }

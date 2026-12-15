@@ -187,8 +187,12 @@ pub(super) fn refresh_tree(
         .playing
         .as_ref()
         .filter(|p| !p.is_line_cut())
-        .and_then(|_| w.conversation_state().cutscene_mode.subtitle().shown(tree.subtitles))
-        .map_or("", |id| text.get(id));
+        .and_then(|_| {
+            let sub = w.conversation_state().cutscene_mode.subtitle();
+            sub.shown_inline(tree.subtitles)
+                .or_else(|| sub.shown(tree.subtitles).map(|id| text.get(id)))
+        })
+        .unwrap_or("");
     text::replace_text(&mut tree.subtitle, subtitle);
     // PARAGON_GUI_TEXT=<text, with \r and \n written out>: the fixed tooltip's text, for looking at how a movie draws
     // one.

@@ -86,7 +86,11 @@ pub(super) fn shown_text(
     // Who speaks as resolved (an inactive speaker's line is the owner's).
     let speaker = mode.speaker().and_then(get).or_else(|| get(owner));
     let speaker = speaker.map_or_default(|o| o.tag.clone());
-    let words = rules::text::plain_line_with_names(&tags, party_names, &talks.text(npc.text));
+    let words = rules::text::plain_line_with_names(
+        &tags,
+        party_names,
+        &talks.line_text(npc.text, npc.inline_text.as_deref()),
+    );
     let mut shown = if words.is_empty() {
         String::new()
     } else {
@@ -109,8 +113,11 @@ pub(super) fn shown_text(
         );
     }
     for (i, r) in mode.replies().iter().enumerate().filter(|_| offered) {
-        let said = r.line().map_or(u32::MAX, |i| file.text(i));
-        let words = rules::text::plain_line_with_names(&tags, party_names, &talks.text(said));
+        let raw = match r.line().and_then(|i| file.line(i)) {
+            Some(l) => talks.line_text(l.text, l.inline_text.as_deref()),
+            None => String::new(),
+        };
+        let words = rules::text::plain_line_with_names(&tags, party_names, &raw);
         let words = if words.is_empty() {
             "[Continue]".to_owned()
         } else {

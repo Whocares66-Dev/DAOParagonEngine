@@ -94,7 +94,7 @@ pub(super) fn subtitle_text(
     install: Res<crate::world::level::Install>,
     tree: Option<Res<SharedTree>>,
     mut start_level: Local<Option<i32>>,
-    mut shown: Local<Option<u32>>,
+    mut shown: Local<Option<(Option<u32>, Option<String>)>>,
     mut tags: Local<Vec<(String, String)>>,
 ) -> Option<Option<String>> {
     let state = state?;
@@ -110,18 +110,21 @@ pub(super) fn subtitle_text(
                     .subtitles()
             })
         });
-        state.cutscene_mode.subtitle().shown(level)
+        let sub = state.cutscene_mode.subtitle();
+        let id = sub.shown(level);
+        let inline = sub.shown_inline(level).map(str::to_owned);
+        (id.is_some() || inline.is_some()).then_some((id, inline))
     });
     if *shown == wanted {
         return Some(None);
     }
-    *shown = wanted;
+    *shown = wanted.clone();
     if tags.is_empty() {
         *tags = crate::conversation::dialogue::talks::dialog_tags(&install.0);
     }
     Some(Some(
         wanted
-            .and_then(|id| talks.as_ref().and_then(|t| t.string(id)))
+            .and_then(|(id, inline)| inline.or_else(|| id.and_then(|id| talks.as_ref().and_then(|t| t.string(id)))))
             .map_or_default(|line| {
                 paragon_core::conversation::text::plain_line(&tags, paragon_core::world::World::from_ecs(world), &line)
             }),
