@@ -78,14 +78,14 @@ fn pcf_vogel(cascade_index: u32, p: vec3<f32>, normal_offset: vec3<f32>, rot: f3
     return sum / f32(taps);
 }
 
-fn sun_shadow_csm_taps(p: vec3<f32>, normal_offset: vec3<f32>, taps: i32) -> f32 {
+fn sun_shadow_csm_taps_fallback(p: vec3<f32>, normal_offset: vec3<f32>, taps: i32, fallback: f32) -> f32 {
     if (lights.n_directional_lights == 0u || (lights.directional_lights[0].flags & 1u) == 0u) {
-        return 1.0;
+        return fallback;
     }
     let sun = &lights.directional_lights[0];
     let num_cascades = (*sun).num_cascades;
     if (num_cascades == 0u) {
-        return 1.0;
+        return fallback;
     }
     let world = vec4<f32>(p, 1.0);
     let view_z = dot(
@@ -96,7 +96,7 @@ fn sun_shadow_csm_taps(p: vec3<f32>, normal_offset: vec3<f32>, taps: i32) -> f32
     let last_cascade = num_cascades - 1u;
     let max_reach = (*sun).cascades[last_cascade].far_bound;
     if (view_depth <= 0.0 || view_depth >= max_reach) {
-        return 1.0;
+        return fallback;
     }
 
     var cascade_idx = num_cascades;
@@ -107,7 +107,7 @@ fn sun_shadow_csm_taps(p: vec3<f32>, normal_offset: vec3<f32>, taps: i32) -> f32
         }
     }
     if (cascade_idx >= num_cascades) {
-        return 1.0;
+        return fallback;
     }
 
     let rot = interleaved_gradient_noise(floor(screen_pixel_of(p))) * SHADOW_TAU;
@@ -126,36 +126,42 @@ fn sun_shadow_csm_taps(p: vec3<f32>, normal_offset: vec3<f32>, taps: i32) -> f32
         }
     }
 
-    // Graceful far-distance fade out over the outer 15% of the furthest cascade.
+    // Graceful far-distance blend back to `fallback` (1.0 for unbaked receivers, baked lightmap
+    // sun visibility for outdoor terrain and architecture) over the outer 15% of the furthest cascade.
     let fade_start = max_reach * 0.85;
     if (view_depth > fade_start) {
         let fade = smoothstep(max_reach, fade_start, view_depth);
-        shadow = mix(1.0, shadow, fade);
+        shadow = mix(fallback, shadow, fade);
     }
     return shadow;
 }
 
 // Primary entry points shared across level, terrain, tree, and character shaders.
-// `sun_shadow_biased` scales the geometric normal-offset bias by each cascade's exact texel size
-// (eliminating self-shadow acne on sloped terrain and architecture across all cascades and LOD modes).
-fn sun_shadow_biased(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>) -> f32 {
+// `sun_shadow_biased_fallback` scales the geometric normal-offset bias by each cascade's exact texel
+// size and replaces baked lightmap sun visibility inside cascade range, smoothly fading back to
+// `fallback` beyond the outer cascade (or when shadows are disabled).
+fn sun_shadow_biased_fallback(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, fallback: f32) -> f32 {
     let ndotl = saturate(dot(geometric, to_light));
     let slope = sqrt(max(1.0 - ndotl * ndotl, 0.0));
     let normal_offset = geometric * (0.85 + 1.5 * slope);
-    return sun_shadow_csm_taps(p, normal_offset, VOGEL_TAPS);
+    return sun_shadow_csm_taps_fallback(p, normal_offset, VOGEL_TAPS, fallback);
+}
+
+fn sun_shadow_biased(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>) -> f32 {
+    return sun_shadow_biased_fallback(p, geometric, to_light, 1.0);
 }
 
 fn sun_shadow(p: vec3<f32>) -> f32 {
-    return sun_shadow_csm_taps(p, vec3<f32>(0.0), VOGEL_TAPS);
+    return sun_shadow_csm_taps_fallback(p, vec3<f32>(0.0), VOGEL_TAPS, 1.0);
 }
 
 fn sun_shadow_taps(p: vec3<f32>, single: bool) -> f32 {
-    return sun_shadow_csm_taps(p, vec3<f32>(0.0), VOGEL_TAPS);
+    return sun_shadow_csm_taps_fallback(p, vec3<f32>(0.0), VOGEL_TAPS, 1.0);
 }
 
 // Lightweight 4-tap Jimenez-rotated Vogel-disk PCF for high-overdraw thin foliage (fronds, leaf cards, grass).
 fn sun_shadow_foliage(p: vec3<f32>) -> f32 {
-    return sun_shadow_csm_taps(p, vec3<f32>(0.0), VOGEL_TAPS_FOLIAGE);
+    return sun_shadow_csm_taps_fallback(p, vec3<f32>(0.0), VOGEL_TAPS_FOLIAGE, 1.0);
 }
 
 // Samples Bevy's shadow cubemap with 12-tap Jimenez-rotated Vogel-disk hardware 2x2 PCF if an

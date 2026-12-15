@@ -45,7 +45,7 @@
 import paragon_engine::render::shaders::dao_common::{game_axes, apply_scene_fog, SceneFog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, dao_terrain_detail, dao_bicubic_lightmap_taps, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief, lamp_falloff, blinn_phong_light};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased, sun_shadow_to_light, point_light_shadow};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased_fallback, sun_shadow_to_light, point_light_shadow};
 
 struct SceneLight {
     pos_reach: vec4<f32>,
@@ -89,8 +89,8 @@ struct DaoTerrain {
 @group(constants::MATERIAL_BIND_GROUP) @binding(14) var reflection_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(17) var<storage, read> dynamic_lights: DynamicLights;
 
-fn terrain_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>) -> f32 {
-    return sun_shadow_biased(p, geometric, to_light);
+fn terrain_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, baked: f32) -> f32 {
+    return sun_shadow_biased_fallback(p, geometric, to_light, baked);
 }
 
 // DATerrain.sta's clamp: a coordinate held half a texel in from the edge.
@@ -245,10 +245,9 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
     if (sm2) {
         lit_authored = lm_srgb + lightmap_raw.a * sun + dynamic_diffuse;
     } else {
-        let shadow = terrain_sun_shadow(p, n, sun_shadow_to_light());
-        let combined_shadow = min(lightmap_raw.a, shadow);
-        let extra_darken = max(lightmap_raw.a - combined_shadow, 0.0);
-        lit_authored = lm_srgb * (1.0 - 0.15 * extra_darken) + sun * combined_shadow + dynamic_diffuse;
+        let lit_shadow = terrain_sun_shadow(p, n, sun_shadow_to_light(), lightmap_raw.a);
+        let extra_darken = max(lightmap_raw.a - lit_shadow, 0.0);
+        lit_authored = lm_srgb * (1.0 - 0.15 * extra_darken) + sun * lit_shadow + dynamic_diffuse;
     }
     var colour = srgb_to_linear_extended(lit_authored) * (albedo * detail.z);
     colour = apply_scene_fog(colour, view.world_position - p, scene_fog[material.fog_scene.x]);
@@ -306,13 +305,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let lightmap_uv = uv * material.lightmap_offset_scale.zw + material.lightmap_offset_scale.xy;
     let lightmap_raw = sample_terrain_lightmap(lightmap_uv, material.lightmap_offset_scale);
     let lm_srgb = iec_linear_to_srgb(lightmap_raw.rgb); // r3
-    // Terrain1.psh's Sh: the maps' shadow, none on what faces away from the sun; it lowers the sun's light
-    // and the bake by 15 percent of itself (0.15 + 0.35 sat(g_vCameraPosition.w), whose w is 0).
+    // Real-time 3-cascade sun shadows (terrain, architecture, foliage, cloth, characters) replace
+    // baked lightmap sun visibility inside cascade reach, smoothly blending back to `lightmap_raw.a`
+    // beyond the outer cascade or when shadows are disabled. This eliminates baked chunk-border
+    // shadow seams while keeping continuous baked RGB indirect light (`lm_srgb`).
     let to_shadow_light = sun_shadow_to_light();
-    let back_face = 1.0 - saturate(dot(n, to_shadow_light) * 10.0);
-    var shadow = 1.0;
-    if (back_face < 1.0) {
-        shadow = max(terrain_sun_shadow(p, geometric, to_shadow_light), back_face);
+    let has_shadow_dir = dot(to_shadow_light, to_shadow_light) > 0.01;
+    let back_face = select(0.0, 1.0 - saturate(dot(n, to_shadow_light) * 10.0), has_shadow_dir);
+    var lit_shadow = lightmap_raw.a;
+    if (has_shadow_dir) {
+        if (back_face < 1.0) {
+            lit_shadow = terrain_sun_shadow(p, geometric, to_shadow_light, lightmap_raw.a);
+        } else {
+            lit_shadow = 0.0;
+        }
     }
     // The specular: the layers' colours by the raw masks, the power in its w.
     let s = mask_a.x * material.specular[0] + mask_a.y * material.specular[1] + mask_a.z * material.specular[2]
@@ -339,13 +345,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         dynamic_specular += fall * dl.specular;
     }
 
-    // Prevent double-darkening baked lightmap shadows while letting dynamic tree, building,
-    // grass, and character shadows darken sunlit terrain cleanly.
-    let lit_shadow = min(lightmap_raw.a, shadow);
-    let extra_darken = max(lightmap_raw.a - lit_shadow, 0.0);
+    // Gently dim baked sunlit bounce where dynamic casters (trees, characters) shadow ground that
+    // was baked unshadowed (`lightmap_raw.a > lit_shadow`), without darkening back-facing slopes.
+    let extra_darken = max(lightmap_raw.a - max(lit_shadow, back_face), 0.0);
     let lm_kept = 1.0 - 0.15 * extra_darken;
     let relief = authored_relief(dao_relief_factor(n, geometric, material.sun_direction.xyz, material.sun_direction.w > 0.0));
-    let irradiance_authored = lit * lightmap_raw.a * lit_shadow
+    let irradiance_authored = lit * lit_shadow
         + lm_srgb * lm_kept * relief
         + linear_to_authored_signed(material.ambient.rgb)
         + dynamic_diffuse;

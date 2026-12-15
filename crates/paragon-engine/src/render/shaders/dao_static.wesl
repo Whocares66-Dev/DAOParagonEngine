@@ -49,7 +49,7 @@ import paragon_engine::render::shaders::dao_common::{game_axes, dao_specular_lig
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::view;
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased, sun_shadow_to_light, point_light_shadow};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased_fallback, sun_shadow_to_light, point_light_shadow};
 @if(BINDLESS)
 import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d, bindless_textures_cube};
 @if(BINDLESS)
@@ -342,8 +342,8 @@ fn sample_relief_level(slot: u32, uv: vec2<f32>, lod: f32) -> vec4<f32> {
     }
 }
 
-fn static_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, fast: bool) -> f32 {
-    return sun_shadow_biased(p, geometric, to_light);
+fn static_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, fallback: f32) -> f32 {
+    return sun_shadow_biased_fallback(p, geometric, to_light, fallback);
 }
 
 // The tint, the fog and the alpha test at the end of every listing: a divide by one less the tint's colour, then its
@@ -849,41 +849,51 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
-    // The dynamic shadow, from the sun's maps, is 1 until they're drawn; the game never shadows a
-    // surface facing away from the shadow light (r2.x = max(shadow, 1 - saturate(N.to_light * 10))).
-    // Reading the shadow-casting directional light preserves the live per-room shadow direction
-    // (`GetShadowDirection` 0x00462290) even when room sunlight colour is black (`sun_direction.w == 0`).
-    let to_shadow_light = sun_shadow_to_light();
-    let back_face = 1.0 - saturate(dot(n, to_shadow_light) * 10.0);
-    var shadow = 1.0;
-    if (back_face < 1.0) {
-        shadow = max(static_sun_shadow(p, geometric, to_shadow_light, fast), back_face);
-    }
-    var pom_shadow = 1.0;
-    if (variant == 7u && relief_hit.fade > 0.001) {
-        let pom_dir = select(to_shadow_light, -material.sun_direction.xyz, material.sun_direction.w > 0.0);
-        if (dot(pom_dir, pom_dir) > 0.01) {
-            let light_ts = vec3<f32>(dot(t, pom_dir), dot(b, pom_dir), dot(geometric, pom_dir));
-            pom_shadow = relief_self_shadow(slot, material.variant.y, relief_hit, light_ts);
-        }
-    }
     let lightmap_uv = in.uv_b * inst_lm_scale.zw + inst_lm_scale.xy;
     // A prop has no lightmap: its lamps and sun count whole, as under a lightmap of alpha 1 and no
     // colour (Prop1.psh adds them to the ambient straight, and its highlight is not lowered).
     let lm_raw = select(sample_lightmap(slot, lightmap_uv, inst_lm_scale), vec4<f32>(0.0, 0.0, 0.0, 1.0), prop);
     let lm_srgb = select(iec_linear_to_srgb(lm_raw.rgb), vec3<f32>(0.0), prop);
+
+    // The dynamic shadow, from the sun's maps, is 1 until they're drawn; the game never shadows a
+    // surface facing away from the shadow light (r2.x = max(shadow, 1 - saturate(N.to_light * 10))).
+    // Reading the shadow-casting directional light preserves the live per-room shadow direction
+    // (`GetShadowDirection` 0x00462290) even when room sunlight colour is black (`sun_direction.w == 0`).
+    // Outdoors (`sun_direction.w > 0`), real-time 3-cascade shadows replace baked `lm_raw.a` inside
+    // cascade reach and smoothly blend back to `lm_raw.a` at far range or when shadows are off.
+    let to_shadow_light = sun_shadow_to_light();
+    let has_shadow_dir = dot(to_shadow_light, to_shadow_light) > 0.01;
+    let back_face = select(0.0, 1.0 - saturate(dot(n, to_shadow_light) * 10.0), has_shadow_dir);
+    let outdoor_sun = material.sun_direction.w > 0.0;
+    let shadow_fallback = select(1.0, lm_raw.a, outdoor_sun);
+    var shadow = shadow_fallback;
+    if (has_shadow_dir) {
+        if (back_face < 1.0) {
+            shadow = static_sun_shadow(p, geometric, to_shadow_light, shadow_fallback);
+            if (!outdoor_sun) {
+                shadow = max(shadow, back_face);
+            }
+        } else if (outdoor_sun) {
+            shadow = 0.0;
+        }
+    }
+    var pom_shadow = 1.0;
+    if (variant == 7u && relief_hit.fade > 0.001) {
+        let pom_dir = select(to_shadow_light, -material.sun_direction.xyz, outdoor_sun);
+        if (dot(pom_dir, pom_dir) > 0.01) {
+            let light_ts = vec3<f32>(dot(t, pom_dir), dot(b, pom_dir), dot(geometric, pom_dir));
+            pom_shadow = relief_self_shadow(slot, material.variant.y, relief_hit, light_ts);
+        }
+    }
     let darken = saturate(material.misc.w) * 0.35 + 0.15;
     var diffuse_shadow = shadow * lm_raw.a;
     var lightmap_kept = darken * (shadow - 1.0) + 1.0;
     var spec_shadow = shadow * max(lm_raw.a, 0.2);
-    if (material.sun_direction.w > 0.0) {
-        // Avoid double-darkening surfaces already shadowed in the baked lightmap while letting
-        // dynamic tree, architecture, grass, and character shadows cleanly shadow sunlit surfaces.
-        let combined_shadow = min(lm_raw.a, shadow);
-        let extra_darken = max(lm_raw.a - combined_shadow, 0.0);
-        diffuse_shadow = combined_shadow;
+    if (outdoor_sun) {
+        let extra_darken = max(lm_raw.a - max(shadow, back_face), 0.0);
+        diffuse_shadow = shadow;
         lightmap_kept = 1.0 - darken * extra_darken;
-        spec_shadow = select(min(shadow, max(lm_raw.a, 0.2)), shadow, prop);
+        spec_shadow = select(max(shadow, 0.2), shadow, prop);
     }
     diffuse_shadow *= pom_shadow;
     spec_shadow *= pom_shadow;

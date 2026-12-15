@@ -554,40 +554,36 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let n = normalize(nm.x * t + nm.y * b + nm.z * geometric);
         shade_normal = n;
         let w = color_multiplier.w;
+        let has_sun = material.sun_direction.w > 0.0;
         let n_dot_l = dot(geometric, l);
-        var shadow = 1.0;
-        if ((material.receives_sun_shadow != 0u || material.sun_direction.w > 0.0) && n_dot_l > -0.1) {
+        let lit_side = saturate(n_dot_l * 5.0 + 0.5);
+        var shadow = select(1.0, 0.0, has_sun);
+        if ((material.receives_sun_shadow != 0u || has_sun) && n_dot_l > -0.1) {
             shadow = sun_shadow_biased(in.world_position, geometric, l);
         }
-        // Preserve crisp directional sunlight vs canopy-shadow contrast on tree trunks without
-        // crushing shadowed bark to pitch black on low-ambient forest maps (e.g. `brc100d` where
-        // `EnvTreeColorTint` averages ~0.18). Real-time canopy shadows already shade the trunk, so
-        // keep ambient intact, add a balanced directional sky/ground bounce proportional to `sun`
-        // (naturally zero at night), and keep ground-contact `up_trunk` gentle so it never
-        // double-darkens on top of real-time canopy self-shadows.
-        let up_hemi = saturate(n.y * 0.5 + 0.5);
-        let wrap = saturate(dot(n, l) * 0.5 + 0.5);
-        let sky_bounce = sun * (0.28 + 0.12 * wrap + 0.08 * up_hemi) * mix(0.72, 1.0, shadow);
-        let direct = max(dot(n, l), 0.0) * sun * shadow;
-        lit = ambient * mix(0.95, 1.0, shadow) + sky_bounce + direct;
+        // Shade tree trunks with real directional sun & shadow contrast: use the level's authored
+        // `EnvTreeColorTint` (`ambient`) on the shadow/back side (softly dimmed to 0.75 in shadow
+        // to match shadowed terrain and foliage) without injecting fake sun glow on back faces.
+        let sun_vis = select(1.0, shadow * lit_side, has_sun);
+        let direct = max(dot(n, l), 0.0) * sun * sun_vis;
+        lit = ambient * mix(0.75, 1.0, sun_vis) + direct;
         let d = darkening(in.height, 1.0, w);
-        let up_trunk = mix(0.82, 1.0, saturate((in.height - 0.5) * 0.22));
-        kept = max(saturate(w * (d * up_trunk - d) + d), 0.78);
+        let up_trunk = mix(0.72, 1.0, saturate((in.height - 0.5) * 0.22));
+        kept = max(saturate(w * (d * up_trunk - d) + d), 0.60);
     } else {
         // spt_fronds.vsh lights per vertex (o2: max(N.L, 0) by g_vLightDiffuse) and
         // spt_leafcards.psh per pixel, both on the geometric normal; the darkening alone.
-        // Fronds, leaf cards, leaf meshes, and grass receive real-time sun shadows. Because
-        // layered boughs cast real-time self-shadows onto lower branches, keep ambient intact,
-        // add soft multi-bounce canopy sky scatter proportional to `sun`, and floor the baked
-        // ground `darkening` term so lower boughs never double-darken into solid black.
+        // Fronds, leaf cards, leaf meshes, and grass receive real-time sun shadows on direct light
+        // and translucency while keeping authored `EnvTreeColorTint` ambient (dimmed to 0.75 in shadow).
+        let has_sun = material.sun_direction.w > 0.0;
         var sh = 1.0;
-        if (material.receives_sun_shadow != 0u || material.sun_direction.w > 0.0) {
+        if (material.receives_sun_shadow != 0u || has_sun) {
             sh = sun_shadow_foliage(in.world_position);
         }
         let translucency = dao_foliage_translucency(geometric, view.world_position - in.world_position, l, sun, sh);
-        let canopy_scatter = sun * (0.14 + 0.10 * saturate(geometric.y * 0.5 + 0.5)) * mix(0.70, 1.0, sh);
-        lit = ambient * mix(0.92, 1.0, sh) + canopy_scatter + max(dot(geometric, l), 0.0) * sun * sh + translucency;
-        kept = max(darkening(in.height, 1.0, color_multiplier.w), 0.70);
+        let sun_vis = select(1.0, sh, has_sun);
+        lit = ambient * mix(0.75, 1.0, sun_vis) + max(dot(geometric, l), 0.0) * sun * sh + translucency;
+        kept = max(darkening(in.height, 1.0, color_multiplier.w), 0.60);
     }
     var dynamic_diffuse = vec3<f32>(0.0);
     let two_sided = part != 0u && part != 3u;

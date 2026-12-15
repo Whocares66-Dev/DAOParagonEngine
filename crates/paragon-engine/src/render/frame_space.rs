@@ -368,7 +368,8 @@ mod tests {
             ),
             (
                 "embedded://paragon_engine/render/shaders/dao_shadow.wesl",
-                r#"fn sun_shadow_biased(p: vec3<f32>, g: vec3<f32>, l: vec3<f32>) -> f32 { return 1.0; }
+                r#"fn sun_shadow_biased_fallback(p: vec3<f32>, g: vec3<f32>, l: vec3<f32>, f: f32) -> f32 { return f; }
+                   fn sun_shadow_biased(p: vec3<f32>, g: vec3<f32>, l: vec3<f32>) -> f32 { return 1.0; }
                    fn sun_shadow_taps(p: vec3<f32>, fast: bool) -> f32 { return 1.0; }
                    fn sun_shadow_foliage(p: vec3<f32>) -> f32 { return 1.0; }
                    fn sun_shadow_prefiltered(p: vec3<f32>, t: texture_2d<f32>, s: sampler) -> f32 { return 1.0; }

@@ -131,7 +131,7 @@ fn specialize_terrain_pipeline(
         .shader_defs
         .iter()
         .any(|def| matches!(def, bevy::shader::ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"));
-    if is_prepass && descriptor.fragment.is_none() {
+    if is_prepass && !mesh_key.contains(bevy::pbr::MeshPipelineKey::DEFERRED_PREPASS) {
         descriptor.primitive.cull_mode = None;
     }
 }

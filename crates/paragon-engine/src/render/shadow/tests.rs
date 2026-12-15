@@ -596,16 +596,17 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     assert!(to_light.contains("(lights.directional_lights[0].flags & 1u) == 0u"));
     assert!(to_light.contains("lights.directional_lights[0].direction_to_light"));
 
-    let csm = crate::render::shader_fn_body(shadow_src, "sun_shadow_csm_taps");
+    let csm = crate::render::shader_fn_body(shadow_src, "sun_shadow_csm_taps_fallback");
     assert!(csm.contains("(*sun).num_cascades"));
     assert!(csm.contains("interleaved_gradient_noise"));
     assert!(csm.contains("pcf_vogel"));
+    assert!(csm.contains("mix(fallback, shadow, fade)"));
     let pcf = crate::render::shader_fn_body(shadow_src, "pcf_vogel");
     assert!(pcf.contains("textureSampleCompareLevel"));
     let main_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow");
     assert!(main_shadow.contains("VOGEL_TAPS"));
-    let biased_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow_biased");
-    assert!(biased_shadow.contains("sun_shadow_csm_taps(p, normal_offset, VOGEL_TAPS)"));
+    let biased_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow_biased_fallback");
+    assert!(biased_shadow.contains("sun_shadow_csm_taps_fallback(p, normal_offset, VOGEL_TAPS, fallback)"));
     assert!(pcf.contains("normal_offset * texel"));
     let foliage_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow_foliage");
     assert!(foliage_shadow.contains("VOGEL_TAPS_FOLIAGE"));
@@ -613,15 +614,15 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     let static_src = include_str!("../shaders/dao_static.wesl");
     let static_frag = crate::render::shader_fn_body(static_src, "fragment");
     assert!(static_frag.contains("sun_shadow_to_light()"));
-    assert!(static_frag.contains("min(lm_raw.a, shadow)"));
+    assert!(!static_frag.contains("min(lm_raw.a, shadow)"));
     assert!(!static_frag.contains("dot(n, -material.sun_direction.xyz) * 10.0"));
-    assert!(crate::render::shader_fn_body(static_src, "static_sun_shadow").contains("sun_shadow_biased("));
+    assert!(crate::render::shader_fn_body(static_src, "static_sun_shadow").contains("sun_shadow_biased_fallback("));
 
     let terrain_src = include_str!("../shaders/dao_terrain.wesl");
     let terrain_frag = crate::render::shader_fn_body(terrain_src, "fragment");
     assert!(terrain_frag.contains("sun_shadow_to_light()"));
-    assert!(terrain_frag.contains("min(lightmap_raw.a, shadow)"));
-    assert!(crate::render::shader_fn_body(terrain_src, "terrain_sun_shadow").contains("sun_shadow_biased("));
+    assert!(!terrain_frag.contains("min(lightmap_raw.a, shadow)"));
+    assert!(crate::render::shader_fn_body(terrain_src, "terrain_sun_shadow").contains("sun_shadow_biased_fallback("));
     assert!(crate::render::shader_fn_body(terrain_src, "terrain3").contains("point_light_shadow("));
 
     let char_src = include_str!("../shaders/dao_character.wesl");
@@ -645,6 +646,8 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     let tree_frag = crate::render::shader_fn_body(tree_main_src, "fragment");
     assert!(tree_frag.contains("sun_shadow_biased("));
     assert!(tree_frag.contains("point_light_shadow("));
+    assert!(!tree_frag.contains("sky_bounce"));
+    assert!(!tree_frag.contains("canopy_scatter"));
 }
 
 #[test]
