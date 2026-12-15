@@ -39,6 +39,38 @@ fn packed_rgb_frame_is_rejected_without_crashing() {
 }
 
 #[test]
+fn chroma_samples_are_centered_and_clamped_at_even_and_odd_edges() {
+    // Constant luma, U increasing across columns and V down rows. At luma
+    // centers the chroma ramp 80, 144, 208 gives 80, 96, 128, 160, 192.
+    // With only two samples the final pixel of an even row clamps to 144.
+    for (side, red, blue) in [
+        (4usize, &[55, 80, 131, 157][..], &[35, 67, 131, 164][..]),
+        (5, &[55, 80, 131, 182, 233][..], &[35, 67, 131, 196, 255][..]),
+    ] {
+        let mut data = format!("YUV4MPEG2 W{side} H{side} F30:1 Ip A1:1 C420jpeg\nFRAME\n").into_bytes();
+        data.extend(std::iter::repeat_n(128, side * side));
+        let chroma = side.div_ceil(2);
+        data.extend((0..chroma * chroma).map(|i| 80 + 64 * (i % chroma) as u8));
+        data.extend((0..chroma * chroma).map(|i| 80 + 64 * (i / chroma) as u8));
+        // The Windows Bink-only build does not include the Y4M demuxer.
+        let mut video = match Video::from_bytes(&data) {
+            Ok(video) => video,
+            Err(_) if cfg!(windows) && side == 4 => return,
+            Err(error) => panic!("could not open {side}x{side} Y4M ramp: {error:?}"),
+        };
+        let paragon_native::Decoded::Frame { rgba, .. } = video.step().expect("decode ramp") else {
+            panic!("expected one YUV420 frame");
+        };
+        assert_eq!(rgba.len(), side * side * 4);
+        for (i, pixel) in rgba.chunks_exact(4).enumerate() {
+            assert_eq!(pixel[0], red[i / side], "red at pixel {i} of {side}x{side}");
+            assert_eq!(pixel[2], blue[i % side], "blue at pixel {i} of {side}x{side}");
+            assert_eq!(pixel[3], 255);
+        }
+    }
+}
+
+#[test]
 fn valid_yuv420p_decodes_and_corrupt_trailing_frame_reports_error_not_eof() {
     // Minimal YUV4MPEG2 stream: 1 valid 2x2 YUV420P frame followed by a corrupt frame header
     // (causes av_read_frame to return AVERROR_INVALIDDATA rather than AVERROR_EOF).

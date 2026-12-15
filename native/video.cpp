@@ -141,30 +141,30 @@ struct Item
 
 // One output channel of binkAlpha.psh / binkNoAlpha.psh (shaders.erf; `fxc /dumpbin`: ps_2_0, `dp4 c, (Y, cR, cB, 1)` with the
 // rows c1, c2 and c3 the listing defines), and the 8-bit back buffer's clamp and round of what the pixel shader writes.
-uint8_t Channel(float y, float cr, float cb, float kY, float kCr, float kCb, float k1)
+inline uint8_t Channel(float y, float cr, float cb, float kY, float kCr, float kCb, float k1)
 {
     float v = kY * y + kCr * cr + kCb * cb + k1;
     v = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
     return static_cast<uint8_t>(v * 255.0f + 0.5f);
 }
 
-// A chroma plane's value at a luma pixel, as the sampler gives it: the half-size plane read bilinearly at the pixel's centre
-// (DrawFrame 0x004D6C50 sets every plane's min, mag and mip filters to the engine's 2, linear, and its addressing to 7), clamped
-// at the edges.
-float ChromaAt(const uint8_t *plane, ptrdiff_t stride, int cw, int ch, int x, int y)
+// DrawFrame (0x004D6C50) samples the half-size planes bilinearly with clamped edges.
+// At luma pixel x the chroma coordinate is x/2 - 0.25. Between samples a and b,
+// the odd pixel is a quarter of the way across, the next even pixel three quarters.
+// Keep the horizontal results in floats so the vertical pass has no extra rounding.
+void ChromaRow(const uint8_t *row, int width, float *out)
 {
-    const float fx = (static_cast<float>(x) + 0.5f) * 0.5f - 0.5f;
-    const float fy = (static_cast<float>(y) + 0.5f) * 0.5f - 0.5f;
-    const int x0 = static_cast<int>(std::floor(fx)), y0 = static_cast<int>(std::floor(fy));
-    const float tx = fx - static_cast<float>(x0), ty = fy - static_cast<float>(y0);
-    auto at = [&](int xx, int yy) {
-        xx = xx < 0 ? 0 : (xx >= cw ? cw - 1 : xx);
-        yy = yy < 0 ? 0 : (yy >= ch ? ch - 1 : yy);
-        return static_cast<float>(plane[static_cast<ptrdiff_t>(yy) * stride + xx]) / 255.0f;
-    };
-    const float top = at(x0, y0) * (1.0f - tx) + at(x0 + 1, y0) * tx;
-    const float bottom = at(x0, y0 + 1) * (1.0f - tx) + at(x0 + 1, y0 + 1) * tx;
-    return top * (1.0f - ty) + bottom * ty;
+    float a = row[0] / 255.0f;
+    out[0] = a;
+    for (int x = 2; x < width; x += 2)
+    {
+        const float b = row[x / 2] / 255.0f;
+        out[x - 1] = a * 0.75f + b * 0.25f;
+        out[x] = a * 0.25f + b * 0.75f;
+        a = b;
+    }
+    if (width % 2 == 0)
+        out[width - 1] = a;
 }
 
 bool SupportedPixelFormat(int fmt)
@@ -189,11 +189,29 @@ bool ToRgba(const AVFrame *f, std::vector<uint8_t> &out)
         return Fail("video frame is missing required image planes");
     const int w = f->width, h = f->height;
     out.resize(static_cast<size_t>(w) * h * 4);
-    const int cw = (w + 1) / 2, ch = (h + 1) / 2;
-    // The neutral chroma a frame without planes gives.
-    const float neutral = 128.0f / 255.0f;
+    // Only two chroma rows contribute at a time. Each row is expanded once for
+    // all four luma rows that sample it. Grayscale keeps both rows neutral.
+    std::vector<float> rows(static_cast<size_t>(w) * 4, 128.0f / 255.0f);
+    auto load = [&](int index) {
+        float *line = rows.data() + static_cast<size_t>(index % 2) * w * 2;
+        if (!gray)
+        {
+            ChromaRow(f->data[1] + static_cast<ptrdiff_t>(index) * f->linesize[1], w, line);
+            ChromaRow(f->data[2] + static_cast<ptrdiff_t>(index) * f->linesize[2], w, line + w);
+        }
+        return line;
+    };
+    const float *bottom = load(0);
+    const float *top = bottom;
     for (int y = 0; y < h; ++y)
     {
+        if (y % 2)
+        {
+            top = bottom;
+            if (y + 1 < h)
+                bottom = load(y / 2 + 1);
+        }
+        const float t = y % 2 ? 0.25f : 0.75f;
         const uint8_t *py = f->data[0] + static_cast<ptrdiff_t>(y) * f->linesize[0];
         const uint8_t *pa = alpha ? f->data[3] + static_cast<ptrdiff_t>(y) * f->linesize[3] : nullptr;
         uint8_t *o = out.data() + static_cast<size_t>(y) * w * 4;
@@ -201,8 +219,8 @@ bool ToRgba(const AVFrame *f, std::vector<uint8_t> &out)
         {
             const float lum = static_cast<float>(py[x]) / 255.0f;
             // The shader's cR (sampler 1) is the frame's V plane and its cB (sampler 2) the U plane.
-            const float cr = gray ? neutral : ChromaAt(f->data[2], f->linesize[2], cw, ch, x, y);
-            const float cb = gray ? neutral : ChromaAt(f->data[1], f->linesize[1], cw, ch, x, y);
+            const float cr = top[w + x] * (1.0f - t) + bottom[w + x] * t;
+            const float cb = top[x] * (1.0f - t) + bottom[x] * t;
             o[0] = Channel(lum, cr, cb, 1.16412354f, 1.59579468f, 0.0f, -0.87065506f);
             o[1] = Channel(lum, cr, cb, 1.16412354f, -0.813476562f, -0.391448975f, 0.529705048f);
             o[2] = Channel(lum, cr, cb, 1.16412354f, 0.0f, 2.01782227f, -1.08166885f);
