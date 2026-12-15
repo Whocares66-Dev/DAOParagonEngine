@@ -156,7 +156,12 @@ fn set_full_screen_under_a_conversation_waits_for_its_end() {
         assert_eq!(t.handle_message_set_full_screen_gui_message("Journal", 1, mode), None);
         assert_eq!(t.handle_message_set_full_screen_gui_message("Map", 1, mode), None);
         assert!(!t.any_screen());
-        assert_eq!(t.full_screens.take_waiting(), Some(Screen::Map), "{mode:?}");
+        use crate::gui::panels::openers::ScreenAsk;
+        assert_eq!(
+            t.full_screens.take_waiting(),
+            Some(ScreenAsk::FullScreen(Screen::Map)),
+            "{mode:?}"
+        );
     }
 }
 

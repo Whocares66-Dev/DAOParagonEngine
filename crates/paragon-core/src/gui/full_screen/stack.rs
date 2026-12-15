@@ -1,4 +1,5 @@
 use super::{CYCLE, Screen};
+use crate::gui::panels::openers::ScreenAsk;
 
 /// `DragonAgeGUISystem`'s full-screen stack and the shown bytes of its scenes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,7 +15,8 @@ pub struct FullScreenStack {
     closed: Vec<Screen>,
     /// The GUI mode's screen (`GameModeGUI` +0x98, `SetScreen` 0x007183C0) asked while a conversation or a cutscene
     /// holds the mode's request (the controller keeps it until that mode is over): the last one asked, shown then.
-    pub(super) waiting: Option<Screen>,
+    /// Keep the request because Inventory alone cannot distinguish loot from equipment.
+    pub(super) waiting: Option<ScreenAsk>,
 }
 
 impl Default for FullScreenStack {
@@ -124,7 +126,7 @@ impl FullScreenStack {
     }
 
     /// The screen asked for while a conversation or a cutscene held the GUI mode's request, taken to be shown now.
-    pub fn take_waiting(&mut self) -> Option<Screen> {
+    pub fn take_waiting(&mut self) -> Option<ScreenAsk> {
         self.waiting.take()
     }
 

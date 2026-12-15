@@ -54,20 +54,26 @@ impl Tree {
     pub fn handle_screen_ask(&mut self, world: &mut World, ask: ScreenAsk) -> Option<Screen> {
         let status = world.world_map().gui_status();
         let mode = world.game_mode_controller().mode();
-        let shown = match ask {
+        let shown = self.show_screen_ask(ask, status, mode);
+        if shown.is_some() && ask != ScreenAsk::Container {
+            world.interface_mut().open_container = None;
+        }
+        shown
+    }
+
+    /// Shared by the rules world and the engine's split ECS resources. A deferred
+    /// ShowContainerGUIMessage must still own the container when Inventory opens.
+    pub fn show_screen_ask(&mut self, ask: ScreenAsk, status: i32, mode: GameMode) -> Option<Screen> {
+        match ask {
             ScreenAsk::FullScreen(screen) => {
                 self.handle_message_set_full_screen_gui_message(screen.name(), status, mode)
             }
             ScreenAsk::Crafting { skill } => self.handle_message_show_crafting_gui_message(skill, status, mode),
             ScreenAsk::Container => {
                 self.written.remove(super::inventory::SHOW_CONTAINER);
-                return self.handle_message_set_full_screen_gui_message(Screen::Inventory.name(), status, mode);
+                self.show_or_defer(Screen::Inventory, ask, mode)
             }
-        };
-        if shown.is_some() {
-            world.interface_mut().open_container = None;
         }
-        shown
     }
 
     /// `DragonAgeGUISystem::HandleMessage_ShowCraftingGUIMessage` (0x0060B300): the skill becomes the crafting scene's

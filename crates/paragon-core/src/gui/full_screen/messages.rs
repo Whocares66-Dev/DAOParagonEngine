@@ -1,4 +1,5 @@
 use super::{Screen, Tree};
+use crate::gui::panels::openers::ScreenAsk;
 use crate::gui::{GameMode, views::Invoke};
 use crate::world::World;
 
@@ -45,8 +46,12 @@ impl Tree {
         if screen == Screen::WorldMap && world_map_status == 0 {
             return None;
         }
+        self.show_or_defer(screen, ScreenAsk::FullScreen(screen), mode)
+    }
+
+    pub(in crate::gui) fn show_or_defer(&mut self, screen: Screen, ask: ScreenAsk, mode: GameMode) -> Option<Screen> {
         if mode.is_dialog_or_cutscene() {
-            self.full_screens.waiting = Some(screen);
+            self.full_screens.waiting = Some(ask);
             return None;
         }
         self.full_screens.show_only(screen);

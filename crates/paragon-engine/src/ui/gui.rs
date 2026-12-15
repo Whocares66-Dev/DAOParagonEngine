@@ -467,6 +467,43 @@ mod tests {
     }
 
     #[test]
+    fn deferred_inventory_keeps_the_kind_of_the_last_request() {
+        use paragon_core::game_modes::game_mode_controller::GameModeController;
+        use paragon_core::gui::GameMode;
+
+        let equipment = ScreenAsk::FullScreen(Screen::Inventory);
+        for (scene, first, last) in [
+            (GameMode::Dialog, equipment, ScreenAsk::Container),
+            (GameMode::Cutscene, equipment, ScreenAsk::Container),
+            (GameMode::Dialog, ScreenAsk::Container, equipment),
+        ] {
+            let (mut app, tree, _) = script_app();
+            app.add_systems(Update, script_screen_asks);
+            app.world_mut()
+                .resource_mut::<GameModeController>()
+                .set_mode_for_test(scene);
+            let mut ui = app.world_mut().resource_mut::<Interface>();
+            ui.open_container = Some(1875);
+            ui.screen_asks.extend([first, last]);
+            app.update();
+            app.update();
+            assert!(!tree.lock().any_screen());
+            assert_eq!(app.world().resource::<Interface>().open_container, Some(1875));
+
+            app.world_mut()
+                .resource_mut::<GameModeController>()
+                .set_mode_for_test(GameMode::Explore);
+            app.update();
+            assert_eq!(tree.lock().top(), Screen::Inventory);
+            let expected = (last == ScreenAsk::Container).then_some(1875);
+            assert_eq!(app.world().resource::<Interface>().open_container, expected);
+            tree.lock().full_screens.pop_all();
+            app.update();
+            assert!(!tree.lock().any_screen());
+        }
+    }
+
+    #[test]
     fn pending_screen_and_selection_requests_wait_for_script_resources() {
         let (mut app, tree, hero) = script_app();
         app.add_systems(Update, (script_screen_asks, quickbars_update).chain());

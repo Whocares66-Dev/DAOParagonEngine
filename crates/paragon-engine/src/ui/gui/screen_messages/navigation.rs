@@ -28,28 +28,29 @@ pub(in crate::ui::gui) fn script_screen_asks(
         return;
     };
     let Some(scripts) = scripts else { return };
-    if interface.screen_asks.is_empty() || tree.lock().front_end != 2 {
+    let mode = controller.mode();
+    // Resume the original request before newer messages. Replaying only the
+    // screen name would turn a deferred container into ordinary equipment.
+    let waiting = {
+        let mut t = tree.lock();
+        if t.front_end != 2 {
+            return;
+        }
+        if mode.is_dialog_or_cutscene() {
+            None
+        } else {
+            t.full_screens.take_waiting()
+        }
+    };
+    if waiting.is_none() && interface.screen_asks.is_empty() {
         return;
     }
     let talks = &*scripts.talks;
     std::mem::swap(&mut *asks, &mut interface.screen_asks);
     let status = world_map.gui_status();
-    let mode = controller.mode();
     let mut needs_chains = None;
-    for ask in asks.drain(..) {
-        let shown = {
-            let mut t = tree.lock();
-            match ask {
-                ScreenAsk::FullScreen(screen) => {
-                    t.handle_message_set_full_screen_gui_message(screen.name(), status, mode)
-                }
-                ScreenAsk::Crafting { skill } => t.handle_message_show_crafting_gui_message(skill, status, mode),
-                ScreenAsk::Container => {
-                    t.written.remove("GUIInventory.ShowContainer");
-                    t.handle_message_set_full_screen_gui_message(Screen::Inventory.name(), status, mode)
-                }
-            }
-        };
+    for ask in waiting.into_iter().chain(asks.drain(..)) {
+        let shown = tree.lock().show_screen_ask(ask, status, mode);
         info!("gui: {ask:?}: {shown:?}");
         // The container's own inventory is its view: shown, it keeps the container the others let go.
         if let Some(screen) = shown.filter(|_| ask != ScreenAsk::Container) {

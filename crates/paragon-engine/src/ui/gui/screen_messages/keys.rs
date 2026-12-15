@@ -22,18 +22,7 @@ pub(in crate::ui::gui) fn screen_keys(
     mut quicksave: ResMut<QuickSaveKey>,
 ) {
     use crate::input::KeyMessage;
-    let mut tree = tree.lock();
-    // A screen asked for during a conversation or a cutscene is shown when the mode that held its request is over.
-    if tree.front_end == 2
-        && !tree.game_mode.is_dialog_or_cutscene()
-        && let Some(screen) = tree.full_screens.take_waiting()
-    {
-        messages
-            .0
-            .lock()
-            .unwrap()
-            .push(format!("GUI.SetFullScreenGUI {}", screen.name()));
-    }
+    let tree = tree.lock();
     // The creation screen's key for going back a page (`CharGenGoBackMessage`, GameModeCharGen's group): the mode's
     // handler (0x007192A0) invokes `CharGen.GoBack` on the creation movie.
     if tree.front_end == 1 {

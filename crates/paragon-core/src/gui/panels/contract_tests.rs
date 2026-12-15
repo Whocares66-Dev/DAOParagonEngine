@@ -113,7 +113,10 @@ fn a_panel_asked_in_a_conversation_shows_when_it_ends() {
         "nothing shown under the conversation"
     );
     assert!(!t.up(Screen::Store));
-    assert_eq!(t.full_screens.take_waiting(), Some(Screen::Store));
+    assert_eq!(
+        t.full_screens.take_waiting(),
+        Some(ScreenAsk::FullScreen(Screen::Store))
+    );
 }
 
 /// ShowCraftingGUI's skill is the crafting scene's Skill, set before anything else (0x0060B34D): of two calls the later
