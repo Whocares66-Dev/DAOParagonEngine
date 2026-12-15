@@ -300,9 +300,10 @@ fn mesh_classification_uses_the_completed_hierarchy_once() {
 }
 
 #[test]
-fn enhanced_architecture_and_foliage_casters_toggle_cleanly() {
+fn enhanced_architecture_terrain_and_foliage_casters_toggle_cleanly() {
     let mut app = outdoor_app();
     let mut statics = Assets::<DaoStatic>::default();
+    let mut terrains = Assets::<DaoTerrain>::default();
     let opaque_wall = statics.add(static_material(0.0, 1.0, Draw::opaque()));
     let punch_fence = statics.add(static_material(2.0, 1.0, Draw::opaque()));
     let black_void = statics.add(static_material(3.0, 1.0, Draw::opaque()));
@@ -310,12 +311,24 @@ fn enhanced_architecture_and_foliage_casters_toggle_cleanly() {
     blended_state.blend = Some(BlendState::ALPHA_BLENDING);
     let alpha_glass = statics.add(static_material(1.0, 1.0, blended_state));
     let fading_roof = statics.add(static_material(0.0, 0.5, Draw::opaque()));
+    let terrain_chunk = terrains.add(DaoTerrain {
+        params: Default::default(),
+        palette: Handle::default(),
+        lightmap: Handle::default(),
+        mask_v: Handle::default(),
+        mask_a: Handle::default(),
+        mask_a2: Handle::default(),
+        normal_palette: Handle::default(),
+        reflection: Handle::default(),
+        state: Draw::opaque(),
+    });
 
     app.insert_resource(statics)
+        .insert_resource(terrains)
         .insert_resource(Quality(ShadowMaps::default()))
         .add_systems(
             Update,
-            (classify, classify_enhanced_architecture, sync_enhanced_casters).chain(),
+            (classify, classify_enhanced_world, sync_enhanced_casters).chain(),
         );
 
     let dome = app.world_mut().spawn(crate::render::sky::SkyDome).id();
@@ -326,6 +339,10 @@ fn enhanced_architecture_and_foliage_casters_toggle_cleanly() {
     let fence = app
         .world_mut()
         .spawn((Mesh3d::default(), MeshMaterial3d(punch_fence)))
+        .id();
+    let hill = app
+        .world_mut()
+        .spawn((Mesh3d::default(), MeshMaterial3d(terrain_chunk.clone())))
         .id();
     let void = app
         .world_mut()
@@ -343,6 +360,10 @@ fn enhanced_architecture_and_foliage_casters_toggle_cleanly() {
         .world_mut()
         .spawn((Mesh3d::default(), MeshMaterial3d(opaque_wall), ChildOf(dome)))
         .id();
+    let sky_hill = app
+        .world_mut()
+        .spawn((Mesh3d::default(), MeshMaterial3d(terrain_chunk), ChildOf(dome)))
+        .id();
     let tree = app
         .world_mut()
         .spawn((Mesh3d::default(), Sorted, NotShadowCaster, EnhancedShadowCaster::FULL))
@@ -353,10 +374,12 @@ fn enhanced_architecture_and_foliage_casters_toggle_cleanly() {
     assert!(app.world().get::<NotShadowCaster>(wall).is_none());
     assert!(app.world().get::<EnhancedShadowCaster>(fence).is_some());
     assert!(app.world().get::<NotShadowCaster>(fence).is_none());
+    assert!(app.world().get::<EnhancedShadowCaster>(hill).is_some());
+    assert!(app.world().get::<NotShadowCaster>(hill).is_none());
     assert!(app.world().get::<NotShadowCaster>(tree).is_none());
 
     // Excluded meshes keep NotShadowCaster and never receive EnhancedShadowCaster.
-    for excluded in [void, glass, roof, sky_wall] {
+    for excluded in [void, glass, roof, sky_wall, sky_hill] {
         assert!(app.world().get::<EnhancedShadowCaster>(excluded).is_none());
         assert!(app.world().get::<NotShadowCaster>(excluded).is_some());
     }
@@ -365,12 +388,14 @@ fn enhanced_architecture_and_foliage_casters_toggle_cleanly() {
     app.world_mut().resource_mut::<Quality>().0.set_graphics_detail_level(0);
     app.update();
     assert!(app.world().get::<NotShadowCaster>(wall).is_some());
+    assert!(app.world().get::<NotShadowCaster>(hill).is_some());
     assert!(app.world().get::<NotShadowCaster>(tree).is_some());
 
     // Re-enabling shadows restores casting immediately.
     app.world_mut().resource_mut::<Quality>().0.set_graphics_detail_level(3);
     app.update();
     assert!(app.world().get::<NotShadowCaster>(wall).is_none());
+    assert!(app.world().get::<NotShadowCaster>(hill).is_none());
     assert!(app.world().get::<NotShadowCaster>(tree).is_none());
 }
 
@@ -579,20 +604,28 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     assert!(pcf.contains("textureSampleCompareLevel"));
     let main_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow");
     assert!(main_shadow.contains("VOGEL_TAPS"));
+    let biased_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow_biased");
+    assert!(biased_shadow.contains("sun_shadow_csm_taps(p, normal_offset, VOGEL_TAPS)"));
+    assert!(pcf.contains("normal_offset * texel"));
     let foliage_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow_foliage");
     assert!(foliage_shadow.contains("VOGEL_TAPS_FOLIAGE"));
 
-    let static_frag = crate::render::shader_fn_body(include_str!("../shaders/dao_static.wesl"), "fragment");
+    let static_src = include_str!("../shaders/dao_static.wesl");
+    let static_frag = crate::render::shader_fn_body(static_src, "fragment");
     assert!(static_frag.contains("sun_shadow_to_light()"));
     assert!(static_frag.contains("min(lm_raw.a, shadow)"));
     assert!(!static_frag.contains("dot(n, -material.sun_direction.xyz) * 10.0"));
+    assert!(crate::render::shader_fn_body(static_src, "static_sun_shadow").contains("sun_shadow_biased("));
 
-    let terrain_frag = crate::render::shader_fn_body(include_str!("../shaders/dao_terrain.wesl"), "fragment");
+    let terrain_src = include_str!("../shaders/dao_terrain.wesl");
+    let terrain_frag = crate::render::shader_fn_body(terrain_src, "fragment");
     assert!(terrain_frag.contains("sun_shadow_to_light()"));
     assert!(terrain_frag.contains("min(lightmap_raw.a, shadow)"));
+    assert!(crate::render::shader_fn_body(terrain_src, "terrain_sun_shadow").contains("sun_shadow_biased("));
+    assert!(crate::render::shader_fn_body(terrain_src, "terrain3").contains("point_light_shadow("));
 
     let char_src = include_str!("../shaders/dao_character.wesl");
-    assert!(char_src.contains("fn character_sun_shadow("));
+    assert!(crate::render::shader_fn_body(char_src, "character_sun_shadow").contains("sun_shadow_biased("));
     for fn_name in ["face_lit", "hair", "eye", "hair2", "fragment"] {
         let body = crate::render::shader_fn_body(char_src, fn_name);
         assert!(
@@ -606,6 +639,12 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     assert!(prepass.contains("alpha_passes(decal.a, in.alpha.x)"));
     let tree_vert = crate::render::shader_fn_body(tree_src, "vertex");
     assert!(tree_vert.contains("wind_move("));
+    let (_, tree_main_src) = tree_src
+        .rsplit_once("@if(!PREPASS_PIPELINE)")
+        .expect("main pass fragment in dao_tree.wesl");
+    let tree_frag = crate::render::shader_fn_body(tree_main_src, "fragment");
+    assert!(tree_frag.contains("sun_shadow_biased("));
+    assert!(tree_frag.contains("point_light_shadow("));
 }
 
 #[test]
@@ -786,4 +825,45 @@ fn late_grass_aabb_enables_shadow_without_camera_motion() {
         .insert(Aabb::from_min_max(-half, half));
     app.update();
     assert!(app.world().get::<NotShadowCaster>(grass).is_none());
+}
+
+#[test]
+fn enhanced_shadows_active_respects_outdoor_sun_moonless_night_and_indoor_rooms() {
+    let quality = Quality(ShadowMaps::default());
+    let sunlit = AreaLook {
+        sky: Some(crate::render::material::sky::DaoSkyParams::default()),
+        sun: Some((Vec3::NEG_Z, Vec3::ONE)),
+        ..default()
+    };
+    let moonless_outdoor = AreaLook {
+        sky: Some(crate::render::material::sky::DaoSkyParams::default()),
+        sun: None,
+        ..default()
+    };
+    let indoor = AreaLook::default();
+
+    assert!(enhanced_shadows_active(Some(&quality), Some(&sunlit), false, true));
+    assert!(!enhanced_shadows_active(Some(&quality), Some(&indoor), true, true));
+    assert!(!enhanced_shadows_active(Some(&quality), Some(&indoor), true, false));
+    // Moonless outdoor night with no VanillaSun activates world casters for practical campfire/torch shadows.
+    assert!(enhanced_shadows_active(
+        Some(&quality),
+        Some(&moonless_outdoor),
+        true,
+        false
+    ));
+    // Without eligible practical point lights, moonless outdoor night stays off.
+    assert!(!enhanced_shadows_active(
+        Some(&quality),
+        Some(&moonless_outdoor),
+        false,
+        false
+    ));
+    // Room-style courtyard with downward VanillaSun keeps architecture casters off so ceilings never black out rooms.
+    assert!(!enhanced_shadows_active(
+        Some(&quality),
+        Some(&moonless_outdoor),
+        true,
+        true
+    ));
 }

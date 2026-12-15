@@ -73,7 +73,7 @@ import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_to_light, point_light_shadow};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased, sun_shadow_to_light, point_light_shadow};
 @if(BINDLESS)
 import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d, bindless_textures_3d, bindless_textures_cube};
 @if(BINDLESS)
@@ -365,12 +365,7 @@ fn character_light_slice() -> vec2<u32> {
 // Characters, armor, faces, eyes, and hair always receive real-time sun shadows on direct sunlight
 // while probe ambient and point/fill lights remain untouched.
 fn character_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>) -> f32 {
-    let dist = length(view.world_position - p);
-    let approx_texel = clamp(dist * 0.00125, 0.014, 0.18);
-    let ndotl = saturate(dot(geometric, to_light));
-    let slope = sqrt(max(1.0 - ndotl * ndotl, 0.0));
-    let biased = p + geometric * (approx_texel * (0.85 + 1.5 * slope));
-    return sun_shadow_taps(biased, false);
+    return sun_shadow_biased(p, geometric, to_light);
 }
 
 // Read rows directly from the uniform buffer; no 192-byte array argument or uniform pointer.

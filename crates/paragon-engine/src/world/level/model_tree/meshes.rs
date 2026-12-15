@@ -41,7 +41,13 @@ pub(super) fn spawn_meshes(
         {
             let shapes = crate::render::cloth::cloth_shapes_for_node(nodes, i, model.phy_shapes(loader.install, file));
             let shape_held = crate::render::cloth::shape_held_vertices(&cloth, &shapes);
-            if loader.spawn_cloth(&mut commands.entity(mesh_entity), &cloth, lighting, shape_held) {
+            if loader.spawn_cloth(
+                &mut commands.entity(mesh_entity),
+                &cloth,
+                lighting,
+                shape_held,
+                assembly.sky_dome,
+            ) {
                 drawn += 1;
             }
             continue;

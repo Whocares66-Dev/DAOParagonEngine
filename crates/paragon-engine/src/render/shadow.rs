@@ -1,10 +1,11 @@
 //! Dynamic directional sun shadows: 3 texel-stabilized cascades (2048×2048) with 16-tap Vogel-disk
 //! hardware PCF, true outdoor sun direction (lifted 50° vanilla clamp), and distance-culled dynamic
-//! shadow casting from characters, alpha-tested SpeedTree foliage, near grass, and opaque outdoor
-//! architecture.
+//! shadow casting from characters, cloth, alpha-tested SpeedTree foliage, near grass, opaque outdoor
+//! architecture, and terrain chunks.
 
 use crate::camera::projection::SplitBlend;
 use crate::render::material::static_mesh::DaoStatic;
+use crate::render::material::terrain::DaoTerrain;
 use crate::render::render_path::{AreaLook, PathCamera};
 use crate::vector::ToGlam;
 use bevy::asset::embedded_asset;
@@ -74,7 +75,7 @@ pub(crate) fn register(app: &mut App) {
         PostUpdate,
         (
             classify,
-            classify_enhanced_architecture,
+            classify_enhanced_world,
             apply,
             far_reach.after(crate::camera::CameraSystems::Apply),
             sync_enhanced_casters.after(TransformSystems::Propagate),
@@ -224,10 +225,10 @@ pub struct NearGrassShadowCaster;
 #[component(storage = "SparseSet")]
 pub(crate) struct Sorted;
 
-/// A `DaoStatic` mesh already inspected for [`EnhancedShadowCaster`] eligibility.
+/// A `DaoStatic` or `DaoTerrain` mesh already inspected for [`EnhancedShadowCaster`] eligibility.
 #[derive(Component)]
 #[component(storage = "SparseSet")]
-struct ArchitectureChecked;
+struct WorldCasterChecked;
 
 /// Marks a mesh currently carrying the `fadeoutobject` submission attribute (`0x10`, `AnimBase::ApplyModelOpacity`
 /// 0x00A61280): excluded from shadow passes while fading out.
@@ -249,6 +250,29 @@ pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::rendering::lights::sun:
 
 fn outdoor_shadows(quality: Option<&Quality>, look: Option<&AreaLook>) -> bool {
     quality.is_none_or(|q| q.0.maps().is_some()) && look.and_then(AreaLook::outdoor_sun).is_some()
+}
+
+/// Whether [`EnhancedShadowCaster`] world meshes (trees, bushes, opaque outdoor architecture, and
+/// terrain chunks) should cast dynamic shadows: always on sunlit/moonlit outdoor levels, and also
+/// on moonless outdoor night levels (sky present, no overhead room `VanillaSun`) while practical
+/// point-light shadow maps are active. Indoor room levels stay off so ceilings never block the
+/// room's downward `VanillaSun` and brazier geometry never self-occludes its own point light.
+fn enhanced_shadows_active(
+    quality: Option<&Quality>,
+    look: Option<&AreaLook>,
+    practical_eligible: bool,
+    has_sun: bool,
+) -> bool {
+    if !quality.is_none_or(|q| q.0.maps().is_some()) {
+        return false;
+    }
+    let Some(look) = look else {
+        return false;
+    };
+    if look.outdoor_sun().is_some() {
+        return true;
+    }
+    look.sky.is_some() && !has_sun && practical_eligible
 }
 
 /// Returns `true` if a `DaoStatic` material represents opaque or alpha-tested solid geometry
@@ -343,28 +367,46 @@ fn classify(
     }
 }
 
-/// Tags newly spawned opaque / alpha-tested `DaoStatic` level architecture (outside `SkyDome`)
-/// with [`EnhancedShadowCaster`] so towers, arches, bridges, and roofs cast real outdoor shadows.
-fn classify_enhanced_architecture(
+/// Tags newly spawned opaque / alpha-tested `DaoStatic` level architecture and `DaoTerrain` chunks
+/// (outside `SkyDome`) with [`EnhancedShadowCaster::FULL`] so towers, arches, bridges, roofs,
+/// hills, and cliffs cast real outdoor shadows across chunk borders.
+fn classify_enhanced_world(
     mut commands: Commands,
     statics: Option<Res<Assets<DaoStatic>>>,
-    meshes: Query<(Entity, &MeshMaterial3d<DaoStatic>, Has<CastsShadow>), (With<Mesh3d>, Without<ArchitectureChecked>)>,
+    static_meshes: Query<
+        (Entity, &MeshMaterial3d<DaoStatic>, Has<CastsShadow>),
+        (With<Mesh3d>, Without<WorldCasterChecked>),
+    >,
+    terrain_meshes: Query<
+        (Entity, Has<CastsShadow>),
+        (
+            With<Mesh3d>,
+            With<MeshMaterial3d<DaoTerrain>>,
+            Without<WorldCasterChecked>,
+        ),
+    >,
     parents: Query<&ChildOf>,
     domes: Query<(), With<crate::render::sky::SkyDome>>,
 ) {
-    let Some(statics) = statics else {
-        return;
-    };
-    for (mesh, material_handle, casts_vanilla) in &meshes {
-        let Some(material) = statics.get(&material_handle.0) else {
-            continue;
-        };
+    if let Some(statics) = statics {
+        for (mesh, material_handle, casts_vanilla) in &static_meshes {
+            let Some(material) = statics.get(&material_handle.0) else {
+                continue;
+            };
+            let mut entity = commands.entity(mesh);
+            entity.insert(WorldCasterChecked);
+            if !casts_vanilla
+                && is_opaque_architecture(material)
+                && !parents.iter_ancestors(mesh).any(|a| domes.contains(a))
+            {
+                entity.insert(EnhancedShadowCaster::FULL);
+            }
+        }
+    }
+    for (mesh, casts_vanilla) in &terrain_meshes {
         let mut entity = commands.entity(mesh);
-        entity.insert(ArchitectureChecked);
-        if !casts_vanilla
-            && is_opaque_architecture(material)
-            && !parents.iter_ancestors(mesh).any(|a| domes.contains(a))
-        {
+        entity.insert(WorldCasterChecked);
+        if !casts_vanilla && !parents.iter_ancestors(mesh).any(|a| domes.contains(a)) {
             entity.insert(EnhancedShadowCaster::FULL);
         }
     }
@@ -398,10 +440,12 @@ pub(crate) fn grass_cull_distances_sq(mid_reach: f32) -> (f32, f32) {
 /// outdoor architecture), distance-culling casters beyond their [`ShadowCullTier`]'s shadow reach
 /// with hysteresis. Runs in O(0) on steady frames and re-evaluates on camera movement (`>= 3 m`),
 /// cascade reach changes, outdoor-sun/shadow-enablement changes, or newly spawned/bounded meshes.
+#[allow(clippy::too_many_arguments)]
 fn sync_enhanced_casters(
     mut commands: Commands,
     quality: Option<Res<Quality>>,
     look: Option<Res<AreaLook>>,
+    lights: Option<Res<crate::world::level::lights::LevelLights>>,
     cameras: Query<&GlobalTransform, With<PathCamera>>,
     suns: Query<&CascadeShadowConfig, With<VanillaSun>>,
     all: Query<
@@ -430,7 +474,12 @@ fn sync_enhanced_casters(
     mut last_camera: Local<Option<Vec3>>,
     mut last_reach: Local<Option<f32>>,
 ) {
-    let active = outdoor_shadows(quality.as_deref(), look.as_deref());
+    let active = enhanced_shadows_active(
+        quality.as_deref(),
+        look.as_deref(),
+        practical_point_shadows_eligible(lights.as_deref()),
+        !suns.is_empty(),
+    );
     let camera_pos = cameras.iter().next().map(GlobalTransform::translation);
     let max_reach = active_max_shadow_reach(&suns);
 
@@ -584,10 +633,12 @@ fn sync_near_grass_casters(
 
 /// Syncs `NotShadowCaster` as `FadeoutObject` (`attribute fadeoutobject`, 0x10) is added or removed
 /// on any shadow caster (`CastsShadow`, `EnhancedShadowCaster`, or `NearGrassShadowCaster`).
+#[allow(clippy::too_many_arguments)]
 fn sync_fadeout_casters(
     mut commands: Commands,
     quality: Option<Res<Quality>>,
     look: Option<Res<AreaLook>>,
+    lights: Option<Res<crate::world::level::lights::LevelLights>>,
     cameras: Query<&GlobalTransform, With<PathCamera>>,
     suns: Query<&CascadeShadowConfig, With<VanillaSun>>,
     added: Query<
@@ -622,6 +673,12 @@ fn sync_fadeout_casters(
         }
     }
     let outdoor_active = outdoor_shadows(quality.as_deref(), look.as_deref());
+    let enhanced_active = enhanced_shadows_active(
+        quality.as_deref(),
+        look.as_deref(),
+        practical_point_shadows_eligible(lights.as_deref()),
+        !suns.is_empty(),
+    );
     let camera_pos = cameras.iter().next().map(GlobalTransform::translation);
     let max_reach = active_max_shadow_reach(&suns);
     let (grass_enable_dist_sq, _) = grass_cull_distances_sq(active_mid_shadow_reach(&suns));
@@ -633,7 +690,7 @@ fn sync_fadeout_casters(
             continue;
         }
         let enhanced_in_range = enhanced.is_some_and(|caster| {
-            outdoor_active
+            enhanced_active
                 && camera_pos.zip(transform).is_none_or(|(eye, t)| {
                     let (enable_dist, _) = enhanced_cull_distances(caster.tier, max_reach);
                     caster_distance(eye, t, aabb) <= enable_dist
@@ -641,9 +698,10 @@ fn sync_fadeout_casters(
         });
         let near_grass = grass
             && outdoor_active
-            && transform
-                .zip(camera_pos)
-                .is_some_and(|(t, eye)| t.translation().distance_squared(eye) <= grass_enable_dist_sq);
+            && transform.zip(camera_pos).is_some_and(|(t, eye)| {
+                let dist = caster_distance(eye, t, aabb);
+                dist * dist <= grass_enable_dist_sq
+            });
         if vanilla || enhanced_in_range || near_grass {
             commands.entity(mesh).try_remove::<NotShadowCaster>();
         }

@@ -383,7 +383,9 @@ fn water_and_flowing_water_ssr_shaders_link_and_validate() {
         ),
         (
             "embedded://paragon_engine/render/shaders/dao_shadow.wesl",
-            r#"fn sun_shadow_taps(p: vec3<f32>, fast: bool) -> f32 { return 1.0; }
+            r#"fn sun_shadow_biased(p: vec3<f32>, g: vec3<f32>, l: vec3<f32>) -> f32 { return 1.0; }
+               fn sun_shadow_taps(p: vec3<f32>, fast: bool) -> f32 { return 1.0; }
+               fn sun_shadow_foliage(p: vec3<f32>) -> f32 { return 1.0; }
                fn sun_shadow_to_light() -> vec3<f32> { return vec3<f32>(0.0, 1.0, 0.0); }
                fn point_light_shadow(p: vec3<f32>, g: vec3<f32>, lp: vec3<f32>) -> f32 { return 1.0; }"#,
         ),
@@ -681,12 +683,12 @@ fn mesh_tangent_local_to_world(_m: mat4x4<f32>, t: vec4<f32>, _instance: u32) ->
     );
 
     let shadow_caller = register(
-        r#"import paragon_engine::render::shaders::dao_shadow::{sun_shadow, sun_shadow_taps, sun_shadow_to_light, point_light_shadow};
+        r#"import paragon_engine::render::shaders::dao_shadow::{sun_shadow, sun_shadow_biased, sun_shadow_taps, sun_shadow_to_light, point_light_shadow};
 @fragment
 fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
     let to_light = sun_shadow_to_light();
     let pt = point_light_shadow(p, vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 2.0, 3.0));
-    return vec4<f32>(sun_shadow(p), sun_shadow_taps(p, true), to_light.x, pt);
+    return vec4<f32>(sun_shadow(p) * sun_shadow_biased(p, vec3<f32>(0.0, 1.0, 0.0), to_light), sun_shadow_taps(p, true), to_light.x, pt);
 }"#,
         "shaders/unified_shadow_caller.wesl",
     );

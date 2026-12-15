@@ -486,8 +486,10 @@ impl Loader<'_> {
         cloth: &paragon_assets::Cloth,
         lighting: &ObjectLighting,
         shape_held: Vec<usize>,
+        sky_dome: bool,
     ) -> bool {
         let (materials, source) = self.bind_material(&cloth.material, None, lighting, None, false);
+        let casts_shadow = !sky_dome && self.cloth_casts_shadow(&materials.vanilla, &cloth.material);
         // Its own mesh: nothing else shares it, the simulation rewrites it.
         let mesh = self.meshes.add(crate::render::cloth::rest_mesh(cloth));
         crate::render::render_path::insert_rendered_mesh(
@@ -498,9 +500,28 @@ impl Loader<'_> {
                 bevy::camera::visibility::NoFrustumCulling,
             ),
             materials,
-            false,
+            casts_shadow,
         );
         source.attach(entity, mesh)
+    }
+
+    /// Whether a cloth sheet's bound material represents opaque or alpha-tested solid fabric
+    /// (banners, flags, tent cloth) eligible to cast dynamic shadows.
+    fn cloth_casts_shadow(&mut self, material: &crate::render::render_path::Vanilla, name: &str) -> bool {
+        use crate::render::render_path::Vanilla;
+        match material {
+            Vanilla::Static(handle) => self
+                .statics
+                .get(handle)
+                .is_some_and(crate::render::shadow::is_opaque_architecture),
+            Vanilla::Character(handle) => {
+                self.characters
+                    .get(handle)
+                    .is_some_and(|m| !matches!(m.effective_alpha_mode(), AlphaMode::Blend))
+                    && self.supports_shadow_group(name)
+            }
+            _ => false,
+        }
     }
 
     /// The distortion pass of a material object whose definition draws one after its surface

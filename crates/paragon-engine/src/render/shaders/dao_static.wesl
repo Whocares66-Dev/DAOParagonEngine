@@ -49,7 +49,7 @@ import paragon_engine::render::shaders::dao_common::{game_axes, dao_specular_lig
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::view;
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_to_light, point_light_shadow};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased, sun_shadow_to_light, point_light_shadow};
 @if(BINDLESS)
 import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d, bindless_textures_cube};
 @if(BINDLESS)
@@ -342,16 +342,8 @@ fn sample_relief_level(slot: u32, uv: vec2<f32>, lod: f32) -> vec4<f32> {
     }
 }
 
-fn shadow_normal_offset(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>) -> vec3<f32> {
-    let dist = length(view.world_position - p);
-    let approx_texel = clamp(dist * 0.00125, 0.014, 0.18);
-    let ndotl = saturate(dot(geometric, to_light));
-    let slope = sqrt(max(1.0 - ndotl * ndotl, 0.0));
-    return p + geometric * (approx_texel * (0.85 + 1.5 * slope));
-}
-
 fn static_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, fast: bool) -> f32 {
-    return sun_shadow_taps(shadow_normal_offset(p, geometric, to_light), fast);
+    return sun_shadow_biased(p, geometric, to_light);
 }
 
 // The tint, the fog and the alpha test at the end of every listing: a divide by one less the tint's colour, then its

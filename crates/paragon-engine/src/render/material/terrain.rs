@@ -101,7 +101,39 @@ impl Material for DaoTerrain {
         "embedded://paragon_engine/render/shaders/dao_terrain.wesl".into()
     }
 
-    state_pipeline!();
+    fn alpha_mode(&self) -> AlphaMode {
+        self.state.alpha_mode()
+    }
+
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        specialize_terrain_pipeline(descriptor, key.mesh_key, &key.bind_group_data);
+        Ok(())
+    }
+}
+
+/// Specializes a [`DaoTerrain`] pipeline. On opaque prepass / shadow-map pipelines
+/// (`PREPASS_PIPELINE` with no fragment stage), disables backface culling so single-sided
+/// perimeter cliffs and ridges whose faces slope away from the sun still block sunlight cleanly.
+fn specialize_terrain_pipeline(
+    descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+    mesh_key: bevy::pbr::MeshPipelineKey,
+    draw: &Draw,
+) {
+    crate::render::state::apply(descriptor, draw);
+    crate::render::material::apply_opaque_no_discard(descriptor, mesh_key);
+    let is_prepass = descriptor
+        .vertex
+        .shader_defs
+        .iter()
+        .any(|def| matches!(def, bevy::shader::ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"));
+    if is_prepass && descriptor.fragment.is_none() {
+        descriptor.primitive.cull_mode = None;
+    }
 }
 
 /// The uniform block of [`DaoVista`], laid out as `shaders/dao_vista.wesl`'s `DaoVista`.
@@ -158,4 +190,74 @@ impl Material for DaoVista {
     }
 
     state_pipeline!();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::render::render_resource::{
+        ColorTargetState, DepthStencilState, Face, FragmentState, MultisampleState, PrimitiveState,
+        RenderPipelineDescriptor, StencilState, TextureFormat, VertexState,
+    };
+    use bevy::shader::ShaderDefVal;
+
+    #[test]
+    fn terrain_prepass_disables_backface_culling_while_main_pass_keeps_draw_cull() {
+        let mut shaders = Assets::<Shader>::default();
+        let dummy = shaders.add(Shader::from_wgsl(
+            "@vertex fn vs() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }",
+            "dummy.wgsl",
+        ));
+        let mut draw = Draw::opaque();
+        draw.cull = Some(Face::Back);
+
+        let base_descriptor = |prepass: bool, has_fragment: bool| RenderPipelineDescriptor {
+            label: None,
+            layout: Vec::new(),
+            immediate_size: 0,
+            vertex: VertexState {
+                shader: dummy.clone(),
+                shader_defs: if prepass {
+                    vec![ShaderDefVal::Bool("PREPASS_PIPELINE".into(), true)]
+                } else {
+                    Vec::new()
+                },
+                entry_point: None,
+                constants: Vec::new(),
+                buffers: Vec::new(),
+            },
+            primitive: PrimitiveState {
+                cull_mode: Some(Face::Back),
+                ..default()
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(bevy::render::render_resource::CompareFunction::GreaterEqual),
+                stencil: StencilState::default(),
+                bias: Default::default(),
+            }),
+            multisample: MultisampleState::default(),
+            fragment: has_fragment.then(|| FragmentState {
+                shader: dummy.clone(),
+                shader_defs: Vec::new(),
+                entry_point: None,
+                constants: Vec::new(),
+                targets: vec![Some(ColorTargetState {
+                    format: TextureFormat::Rgba16Float,
+                    blend: None,
+                    write_mask: bevy::render::render_resource::ColorWrites::ALL,
+                })],
+            }),
+            zero_initialize_workgroup_memory: true,
+        };
+
+        let mut main_pass = base_descriptor(false, true);
+        specialize_terrain_pipeline(&mut main_pass, bevy::pbr::MeshPipelineKey::empty(), &draw);
+        assert_eq!(main_pass.primitive.cull_mode, Some(Face::Back));
+
+        let mut shadow_pass = base_descriptor(true, false);
+        specialize_terrain_pipeline(&mut shadow_pass, bevy::pbr::MeshPipelineKey::empty(), &draw);
+        assert_eq!(shadow_pass.primitive.cull_mode, None);
+    }
 }

@@ -43,7 +43,7 @@ import bevy_pbr::prepass::io::FragmentOutput;
 @if(!PREPASS_PIPELINE)
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 @if(!PREPASS_PIPELINE)
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_foliage};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased, sun_shadow_foliage, point_light_shadow};
 
 @if(PREPASS_PIPELINE)
 @group(0) @binding(0) var<uniform> view: View;
@@ -557,12 +557,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let n_dot_l = dot(geometric, l);
         var shadow = 1.0;
         if ((material.receives_sun_shadow != 0u || material.sun_direction.w > 0.0) && n_dot_l > -0.1) {
-            let dist = length(view.world_position - in.world_position);
-            let approx_texel = clamp(dist * 0.00125, 0.014, 0.18);
-            let ndotl = saturate(n_dot_l);
-            let slope = sqrt(max(1.0 - ndotl * ndotl, 0.0));
-            let biased = in.world_position + geometric * (approx_texel * (0.85 + 1.5 * slope));
-            shadow = sun_shadow_taps(biased, false);
+            shadow = sun_shadow_biased(in.world_position, geometric, l);
         }
         // Preserve crisp directional sunlight vs canopy-shadow contrast on tree trunks without
         // crushing shadowed bark to pitch black on low-ambient forest maps (e.g. `brc100d` where
@@ -607,7 +602,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let d = max(length(to_light), 0.001);
         let ndotl = dot(shade_normal, to_light / d);
         let diffuse_term = select(max(ndotl, 0.0), abs(ndotl), two_sided);
-        dynamic_diffuse += diffuse_term * lamp_falloff(to_light, reach) * linear_to_authored_signed(light.color.rgb);
+        let pt_normal = select(geometric, -geometric, two_sided && dot(geometric, to_light) < 0.0);
+        let fall = lamp_falloff(to_light, reach) * point_light_shadow(in.world_position, pt_normal, light.pos_reach.xyz);
+        dynamic_diffuse += diffuse_term * fall * linear_to_authored_signed(light.color.rgb);
     }
     let albedo = iec_to_working_linear(decal.rgb);
     let irradiance = srgb_to_linear_extended(lit * kept + dynamic_diffuse);

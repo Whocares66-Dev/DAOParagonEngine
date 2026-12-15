@@ -45,7 +45,7 @@
 import paragon_engine::render::shaders::dao_common::{game_axes, apply_scene_fog, SceneFog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, dao_terrain_detail, dao_bicubic_lightmap_taps, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief, lamp_falloff, blinn_phong_light};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_to_light, point_light_shadow};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased, sun_shadow_to_light, point_light_shadow};
 
 struct SceneLight {
     pos_reach: vec4<f32>,
@@ -90,12 +90,7 @@ struct DaoTerrain {
 @group(constants::MATERIAL_BIND_GROUP) @binding(17) var<storage, read> dynamic_lights: DynamicLights;
 
 fn terrain_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>) -> f32 {
-    let dist = length(view.world_position - p);
-    let approx_texel = clamp(dist * 0.00125, 0.014, 0.18);
-    let ndotl = saturate(dot(geometric, to_light));
-    let slope = sqrt(max(1.0 - ndotl * ndotl, 0.0));
-    let biased = p + geometric * (approx_texel * (0.85 + 1.5 * slope));
-    return sun_shadow_taps(biased, false);
+    return sun_shadow_biased(p, geometric, to_light);
 }
 
 // DATerrain.sta's clamp: a coordinate held half a texel in from the edge.
@@ -243,7 +238,8 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
         let d = max(length(to_light), 0.001);
         let ndotl = dot(n, to_light / d);
         let brightness = select(saturate(ndotl), half_lambert_squared(ndotl), sm2);
-        dynamic_diffuse += brightness * lamp_falloff(to_light, reach) * linear_to_authored_signed(light.color.rgb);
+        let fall = lamp_falloff(to_light, reach) * point_light_shadow(p, n, light.pos_reach.xyz);
+        dynamic_diffuse += brightness * fall * linear_to_authored_signed(light.color.rgb);
     }
     var lit_authored: vec3<f32>;
     if (sm2) {

@@ -340,7 +340,7 @@ pub(in crate::world::level) fn spawn(
                     );
                     let shape_held = crate::render::cloth::shape_held_vertices(&cloth, &shapes);
                     let mut entity = commands.entity(node_entity);
-                    if loader.spawn_cloth(&mut entity, &cloth, &lighting, shape_held) {
+                    if loader.spawn_cloth(&mut entity, &cloth, &lighting, shape_held, false) {
                         drawn += 1;
                         if options.room_markers
                             && let Some(id) = room_id
