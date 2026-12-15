@@ -13,6 +13,6 @@ pub use paperdoll::{DEFAULT_APPEARANCE_HEIGHT, FAR, FOV, Framing, NEAR, fit_dist
 pub use pose::{Pose, TAG_PAPERDOLL, UNSET, camera_forced, static_portrait};
 pub use renderer::{
     GENDER_FEMALE, PORTRAIT_CLEAR_COLOR, PORTRAIT_LIGHT_PROBE, PORTRAIT_LIGHT_RIG, PORTRAIT_SCENE_KEEPS_ALPHA,
-    PORTRAIT_SIZE, RefreshClone, Setup, refresh_clone, setup,
+    PORTRAIT_SIZE, RefreshClone, Setup, is_clone_bare_inventory_slot, refresh_clone, setup,
 };
 pub use sliders::{BACKGROUND_SET, background_set, member_tint, paper_moves, rendering_moves};

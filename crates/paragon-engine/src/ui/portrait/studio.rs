@@ -22,7 +22,7 @@ use paragon_core::game::items::{ItemData, list_item_location::Holdings};
 use paragon_core::gui::PortraitRender;
 use paragon_core::gui::portrait::{
     GENDER_FEMALE, PORTRAIT_CLEAR_COLOR, PORTRAIT_FAR, PORTRAIT_FOV, PORTRAIT_NEAR, PORTRAIT_SCENE_KEEPS_ALPHA,
-    PORTRAIT_SIZE, Pose, paper_moves, refresh_clone, rendering_moves,
+    PORTRAIT_SIZE, Pose, is_clone_bare_inventory_slot, paper_moves, refresh_clone, rendering_moves,
 };
 use paragon_core::world::ActiveHero;
 use paragon_core::world::state::{
@@ -130,13 +130,40 @@ struct Current {
     lit: Option<[(Vec3, f32, Vec3); 3]>,
 }
 
-/// Whether a creature figure rebuild should invalidate its portrait: true when the figure or its meshes changed
-/// without being triggered by a temporary cutscene/conversation `cut_worn` toggle.
-fn should_rerender_portrait(
-    before: (Entity, Option<Entity>, usize, Option<i32>),
-    now: (Entity, Option<Entity>, usize, Option<i32>),
-) -> bool {
-    (before.0, before.1, before.2) != (now.0, now.1, now.2) && before.3 == now.3
+/// Portrait-visible state tracked per subject so figure rebuilds that cannot alter the rendered portrait
+/// (weapon swaps, helmet equips, and cutscene `cut_worn` toggles — all stripped by [`refresh_clone`]) do not
+/// trigger redundant offscreen renders and `img://` reloads (which flicker in `portraits.gfx`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum PortraitState {
+    Paperdoll(Entity, Option<Entity>, usize),
+    Creature {
+        appearance: i32,
+        gender: i32,
+        worn: Vec<(i32, u32)>,
+    },
+}
+
+impl PortraitState {
+    fn for_creature(model: Option<&ModelState>, creature: Option<&CreatureData>, holdings: Option<&Holdings>) -> Self {
+        let mut worn: Vec<(i32, u32)> = holdings.map_or_default(|h| {
+            h.equipped
+                .iter()
+                .filter(|&(&slot, _)| !is_clone_bare_inventory_slot(slot))
+                .map(|(&slot, &item)| (slot, item))
+                .collect()
+        });
+        worn.sort_unstable();
+        Self::Creature {
+            appearance: model.map_or(0, |m| m.appearance),
+            gender: paragon_core::world::creature::appearance::gender(creature),
+            worn,
+        }
+    }
+}
+
+/// Whether a subject's portrait-visible state changed enough to re-render its portrait.
+fn should_rerender_portrait(before: &PortraitState, now: &PortraitState) -> bool {
+    before != now
 }
 
 /// The party's members that have no portrait yet are asked for, in the party's order.
@@ -145,7 +172,7 @@ pub(super) fn ask(
     install: Res<Install>,
     (table, subject_data, model_states): (
         Res<Objects>,
-        Query<(&Object, Option<&CreatureData>)>,
+        Query<(&Object, Option<&CreatureData>, Option<&ModelState>, Option<&Holdings>)>,
         Query<&ModelState>,
     ),
     mut renders: MessageReader<PortraitRender>,
@@ -156,7 +183,7 @@ pub(super) fn ask(
     models: crate::creature::figure::Figured<&crate::creature::model_lod::ModelLods>,
     children: Query<&Children>,
     meshes: Query<(), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
-    mut figures: Local<HashMap<u32, (Entity, Option<Entity>, usize, Option<i32>)>>,
+    mut figures: Local<HashMap<u32, PortraitState>>,
     mut live_figures: Local<HashSet<u32>>,
     (mut last_moves, mut members, mut last_rules_gen): (Local<Vec<(u8, f32)>>, Local<Vec<u32>>, Local<u32>),
     (stage, rules_replaced): (
@@ -225,11 +252,15 @@ pub(super) fn ask(
     let subjects = objects
         .iter()
         .filter_map(|(e, d)| {
-            let (object, creature) = subject_data.get(d.0).ok()?;
-            Some((e, object.id, creature.and_then(|c| c.cut_worn)))
+            let (object, creature, model, holdings) = subject_data.get(d.0).ok()?;
+            Some((
+                e,
+                object.id,
+                Some(PortraitState::for_creature(model, creature, holdings)),
+            ))
         })
         .chain(paper.iter().map(|(e, _)| (e, PAPERDOLL, None)));
-    for (entity, object, cut_worn) in subjects {
+    for (entity, object, creature_state) in subjects {
         // Only inspect figures that are portrait candidates or already tracked; skips all placeables and ambient NPCs.
         if !members.contains(&object) && !studio.asked.contains(&object) {
             continue;
@@ -250,9 +281,9 @@ pub(super) fn ask(
         if model.is_none() && count == 0 {
             continue;
         }
-        let now = (entity, model, count, cut_worn);
-        if let Some(before) = figures.insert(object, now)
-            && should_rerender_portrait(before, now)
+        let now = creature_state.unwrap_or(PortraitState::Paperdoll(entity, model, count));
+        if let Some(before) = figures.insert(object, now.clone())
+            && should_rerender_portrait(&before, &now)
         {
             studio.asked.remove(&object);
         }
@@ -779,24 +810,60 @@ mod tests {
         assert_eq!(blend.color, BlendState::ALPHA_BLENDING.color);
     }
 
-    /// Temporary cutscene/conversation `cut_worn` helmet hiding rebuilds the hero's meshes on dialog entry and
-    /// restoration on dialog exit; neither should invalidate the portrait and stall the dialog transition.
+    /// Weapon swaps (main/off hand/ammo), helmet equips, and cutscene `cut_worn` toggles rebuild the 3D world figure
+    /// but are stripped by `refresh_clone`, so none of them should invalidate the portrait; armor or appearance
+    /// changes (and paperdoll figure rebuilds in chargen) still do.
     #[test]
-    fn temporary_cut_worn_redraw_does_not_invalidate_portrait() {
+    fn bare_slot_and_cut_worn_changes_do_not_invalidate_portrait() {
+        let model = ModelState {
+            appearance: 1,
+            ..Default::default()
+        };
+        let mut creature = CreatureData::default();
+        let mut holdings = Holdings::default();
+        holdings.equipped.insert(0, 100); // main hand sword
+        holdings.equipped.insert(1, 101); // off hand shield
+        holdings.equipped.insert(4, 200); // chest armor
+        let initial = PortraitState::for_creature(Some(&model), Some(&creature), Some(&holdings));
+
+        // Weapon swap (bow + arrows replacing sword + shield) and helmet equip keep portrait state identical.
+        holdings.equipped.insert(0, 102);
+        holdings.equipped.remove(&1);
+        holdings.equipped.insert(2, 103); // ammo
+        holdings.equipped.insert(5, 104); // helmet
+        let after_weapon_swap = PortraitState::for_creature(Some(&model), Some(&creature), Some(&holdings));
+        assert!(!should_rerender_portrait(&initial, &after_weapon_swap));
+
+        // Temporary cutscene `cut_worn` helmet toggle keeps portrait state identical.
+        creature.cut_worn = Some(0x37);
+        let in_dialog = PortraitState::for_creature(Some(&model), Some(&creature), Some(&holdings));
+        assert!(!should_rerender_portrait(&after_weapon_swap, &in_dialog));
+
+        // Equipping new chest armor or changing appearance (shapeshift) invalidates the portrait.
+        holdings.equipped.insert(4, 201);
+        let new_armor = PortraitState::for_creature(Some(&model), Some(&creature), Some(&holdings));
+        assert!(should_rerender_portrait(&in_dialog, &new_armor));
+
+        let shifted_model = ModelState {
+            appearance: 60,
+            ..Default::default()
+        };
+        let shifted = PortraitState::for_creature(Some(&shifted_model), Some(&creature), Some(&holdings));
+        assert!(should_rerender_portrait(&new_armor, &shifted));
+
+        // Chargen paperdoll still invalidates when its rendered figure meshes rebuild.
         let mut world = World::new();
-        let creature = world.spawn_empty().id();
+        let paper = world.spawn_empty().id();
         let m1 = world.spawn_empty().id();
         let m2 = world.spawn_empty().id();
-        let m3 = world.spawn_empty().id();
-        let m4 = world.spawn_empty().id();
-        let normal = (creature, Some(m1), 0, None);
-        let in_dialog = (creature, Some(m2), 0, Some(0x37));
-        let back_from_dialog = (creature, Some(m3), 0, None);
-        let equipped_new_gear = (creature, Some(m4), 0, None);
-        assert!(!should_rerender_portrait(normal, in_dialog));
-        assert!(!should_rerender_portrait(in_dialog, back_from_dialog));
-        assert!(should_rerender_portrait(back_from_dialog, equipped_new_gear));
-        assert!(!should_rerender_portrait(normal, normal));
+        assert!(!should_rerender_portrait(
+            &PortraitState::Paperdoll(paper, Some(m1), 0),
+            &PortraitState::Paperdoll(paper, Some(m1), 0),
+        ));
+        assert!(should_rerender_portrait(
+            &PortraitState::Paperdoll(paper, Some(m1), 0),
+            &PortraitState::Paperdoll(paper, Some(m2), 0),
+        ));
     }
 
     fn ask_test_app(tag: &str) -> (App, std::path::PathBuf) {

@@ -95,6 +95,12 @@ fn expression_clip(gender: i32) -> i32 {
 /// ([`crate::animation::character::slot_of_inventory_slot`]).
 const CLONE_BARE_SLOTS: [u8; 3] = [5, 3, 4];
 
+/// Whether `inventory_slot` maps to one of [`CLONE_BARE_SLOTS`] (head/helmet, main hand, off hand, or ranged ammo),
+/// which [`refresh_clone`] strips before photographing the portrait clone.
+pub fn is_clone_bare_inventory_slot(inventory_slot: i32) -> bool {
+    CLONE_BARE_SLOTS.contains(&crate::animation::character::slot_of_inventory_slot(inventory_slot))
+}
+
 /// What `PortraitRenderer::RefreshClone` (0x007F4440) makes of the renderer's clone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RefreshClone<T> {
@@ -141,8 +147,7 @@ pub fn refresh_clone<T>(
     humanoid: bool,
     gender: i32,
 ) -> RefreshClone<T> {
-    use crate::animation::character::slot_of_inventory_slot;
-    worn.retain(|item| !CLONE_BARE_SLOTS.contains(&slot_of_inventory_slot(inventory_slot(item))));
+    worn.retain(|item| !is_clone_bare_inventory_slot(inventory_slot(item)));
     RefreshClone {
         wears: worn,
         clip: (appearance == original && humanoid).then(|| expression_clip(gender)),

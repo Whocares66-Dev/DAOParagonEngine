@@ -28,12 +28,12 @@ pub(super) fn tells_texture_variant(placed: &paragon_assets::Placed) -> bool {
     placed.parts.is_empty() && !placed.instance_id.is_empty()
 }
 
-/// The camera clear colour for a loaded level layout: behind a sky dome with active fog, the
-/// fog's colour (so the horizon matches what lies behind the dome); otherwise black (what interiors,
-/// caves, fogless domes, and unreadable layouts clear to, never inheriting the previous area's
-/// clear colour).
+/// The camera clear colour for a loaded level layout: behind an outdoor terrain sky dome with active
+/// fog, the fog's colour (so the horizon matches what lies behind the dome); otherwise black (what
+/// interiors, room-based courtyards with hidden/unentered rooms, caves, fogless domes, and unreadable
+/// layouts clear to, never inheriting the previous area's clear colour).
 pub(super) fn level_clear_color(layout: Option<&LevelLayout>, look: &AreaLook) -> Color {
-    if layout.is_some_and(|l| !l.sky_dome.is_empty())
+    if layout.is_some_and(|l| l.chunked && !l.sky_dome.is_empty())
         && let Some((colour, _, _)) = look.fog
     {
         Color::linear_rgb(colour.x, colour.y, colour.z)
@@ -509,6 +509,7 @@ mod tests {
     #[test]
     fn clear_color_is_deterministic_for_fogless_domes_and_missing_layouts() {
         let fogged_dome = LevelLayout {
+            chunked: true,
             sky_dome: "sb_day".to_owned(),
             atmosphere: vec![
                 ("AtmoFogColor".to_owned(), vec![0.4, 0.5, 0.6]),
@@ -523,8 +524,20 @@ mod tests {
             Color::linear_rgb(fog_rgb.x, fog_rgb.y, fog_rgb.z)
         );
 
+        // Room-based courtyard with a sky dome and active fog (e.g. Castle Cousland `hrt201d`) clears to
+        // black so hidden/unentered rooms stay black instead of showing the fog tint.
+        let courtyard_rooms = LevelLayout {
+            chunked: false,
+            ..fogged_dome
+        };
+        assert_eq!(
+            level_clear_color(Some(&courtyard_rooms), &area_look(&courtyard_rooms)),
+            Color::BLACK
+        );
+
         // Sky dome with zero-intensity fog clears to black instead of inheriting a prior area's fog.
         let zero_fog_dome = LevelLayout {
+            chunked: true,
             sky_dome: "sb_day".to_owned(),
             atmosphere: vec![
                 ("AtmoFogColor".to_owned(), vec![0.4, 0.5, 0.6]),
