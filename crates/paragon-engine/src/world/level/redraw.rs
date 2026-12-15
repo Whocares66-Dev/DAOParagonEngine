@@ -48,6 +48,22 @@ pub struct DrawnWorn(Option<i32>);
 #[derive(Component, PartialEq, Eq, Debug)]
 pub struct DrawnEquipped(Vec<(i32, u32, Option<u8>)>);
 
+impl DrawnEquipped {
+    pub(super) fn capture<'a>(worn: &Holdings, item_of: impl Fn(u32) -> Option<&'a ItemData>) -> Self {
+        let mut equipped: Vec<_> = worn
+            .equipped
+            .iter()
+            .map(|(&slot, &id)| {
+                let heraldry = item_of(id)
+                    .and_then(|item| (!item.no_template && item.heraldry >= 0).then_some(item.heraldry as u8));
+                (slot, id, heraldry)
+            })
+            .collect();
+        equipped.sort_unstable();
+        Self(equipped)
+    }
+}
+
 /// A creature to be drawn again where it stands (`redraw_worn`), its entity kept, as a cut holds it: `draw_figures`
 /// dresses it, in these looks.
 #[derive(Component)]
@@ -99,19 +115,7 @@ pub fn redraw_worn(
         let now = creature.as_deref().and_then(|c| c.cut_worn);
         let was = drawn.and_then(|d| d.0);
         let equipment_changed = if needs_snapshot || holdings_changed {
-            let mut equipped_now: Vec<_> = worn
-                .equipped
-                .iter()
-                .map(|(&slot, &id)| {
-                    let heraldry = table
-                        .entity(id)
-                        .and_then(|entity| items.get(entity).ok())
-                        .and_then(|(_, item)| (!item.no_template && item.heraldry >= 0).then_some(item.heraldry as u8));
-                    (slot, id, heraldry)
-                })
-                .collect();
-            equipped_now.sort_unstable();
-            let snapshot = DrawnEquipped(equipped_now);
+            let snapshot = DrawnEquipped::capture(&worn, |id| Some(items.get(table.entity(id)?).ok()?.1));
             let diff = prev_equipped.is_some_and(|prev| *prev != snapshot);
             if needs_snapshot || diff {
                 commands.entity(entity).insert(snapshot);
@@ -428,6 +432,55 @@ mod redraw_worn_tests {
     /// The equipped snapshot a drawn creature's figure was last seen with, none before its first frame.
     fn equipped(app: &App, entity: Entity) -> Option<&[(i32, u32, Option<u8>)]> {
         app.world().get::<DrawnEquipped>(entity).map(|worn| worn.0.as_slice())
+    }
+
+    #[test]
+    fn area_entry_change_before_first_update_replaces_the_drawn_outfit_once() {
+        use paragon_core::game::items::{ItemData, ItemTemplate};
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut app = App::new();
+        app.insert_resource(crate::world::level::Install(install.clone()));
+        let mut rules = paragon_core::world::World::default();
+        let area = rules.place(rules.hero()).unwrap().area;
+        let utc = "bec110cr_shianni";
+        let npc = rules.add(ObjectType::Creature, utc, utc, area, default());
+        let [initial, changed] = [("gen_im_cth_nob_e00", 19), ("gen_im_cth_com_e02", 11)].map(|(name, variation)| {
+            let id = rules.add(ObjectType::Item, name, name, area, default());
+            rules.insert_part(
+                id,
+                ItemData::of(&ItemTemplate {
+                    base_item: 38,
+                    variation,
+                    ..default()
+                }),
+            );
+            id
+        });
+        let template = crate::creature::character::template_look(&install, utc, None).unwrap();
+        assert!(
+            template
+                .equipment
+                .iter()
+                .any(|item| item.template == "gen_im_cth_nob_e00")
+        );
+        rules.holdings_mut(npc).unwrap().equipped.insert(SLOT_CHEST, initial);
+        let drawn = DrawnEquipped::capture(rules.holdings(npc).unwrap(), |id| rules.item(id));
+        rules.holdings_mut(npc).unwrap().equipped.insert(SLOT_CHEST, changed);
+        rules.move_into(app.world_mut());
+        app.add_systems(Update, redraw_worn);
+        let entity = crate::scripting::objects::spawn_drawing(app.world_mut(), npc, (DrawnAs(2), drawn));
+        app.update();
+        let look = &app
+            .world()
+            .get::<Redress>(entity)
+            .expect("changed before first frame")
+            .0;
+        assert_eq!(look.equipment[0].template, "gen_im_cth_com_e02");
+        app.world_mut().entity_mut(entity).remove::<Redress>();
+        app.update();
+        assert!(app.world().get::<Redress>(entity).is_none());
     }
 
     #[test]

@@ -222,6 +222,7 @@ pub(super) enum Finish {
         /// Its index among the area's creatures.
         index: usize,
         object: u32,
+        equipped: Option<crate::world::level::redraw::DrawnEquipped>,
         row: Option<i32>,
     },
 }
@@ -250,10 +251,18 @@ fn finish_area(d: &mut Drawing, area: &Area, drawn: AreaDrawn, finish: Vec<Finis
                     d.commands.entity(entity).insert(crate::world::interact::Usable);
                 }
             }
-            Finish::Creature { index, object, row } => {
+            Finish::Creature {
+                index,
+                object,
+                equipped,
+                row,
+            } => {
                 let (Some((entity, built)), Some(placed)) = (creatures[index].take(), area.creatures.get(index)) else {
                     continue;
                 };
+                if let Some(equipped) = equipped {
+                    d.commands.entity(entity).insert(equipped);
+                }
                 if let Some(row) = row {
                     d.commands
                         .entity(entity)

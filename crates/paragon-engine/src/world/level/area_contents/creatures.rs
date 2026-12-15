@@ -262,9 +262,15 @@ pub(super) fn make_creatures(
             paragon_core::world::creature::model_loaded::on_created(&mut f.game, object);
         });
         if drawn_as.is_some() {
+            // The figure already wears the template or saved outfit. Area entry scripts can
+            // change it before redraw_worn first runs, so remember what was drawn here.
+            let equipped = world
+                .holdings(object)
+                .map(|worn| crate::world::level::redraw::DrawnEquipped::capture(worn, |id| world.item(id)));
             finish.push(Finish::Creature {
                 index,
                 object,
+                equipped,
                 row: start_row,
             });
         }
