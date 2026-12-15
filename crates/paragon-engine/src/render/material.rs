@@ -928,7 +928,7 @@ fn fragment() -> @location(0) vec4<f32> {
                 (
                     "embedded://paragon_engine/render/shaders/dao_terrain.wesl",
                     include_str!("shaders/dao_terrain.wesl"),
-                    &[17u32, 40][..],
+                    &[16u32, 17, 40][..],
                 ),
                 (
                     "embedded://paragon_engine/render/shaders/dao_vista.wesl",

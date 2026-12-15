@@ -404,7 +404,7 @@ mod tests {
         let ambient = Vec3::splat(0.25);
         let high = LevelLights::of_lamps(test_lamps(), Vec::new(), 2);
         let lighting = object_lighting(Some(&high), Vec3::ZERO, ambient);
-        assert_eq!(lighting.lamps, vec![1, 3, 4]);
+        assert_eq!(lighting.lamps, vec![3, 4, 1]);
         assert_eq!(lighting.ambient, ambient);
 
         let low = LevelLights::of_lamps(test_lamps(), Vec::new(), 0);

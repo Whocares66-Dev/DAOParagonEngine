@@ -22,7 +22,11 @@ impl Loader<'_> {
             Some(part) => (part.atlas.to_ascii_lowercase(), part.offset_scale),
             None => (String::new(), [0.0, 0.0, 1.0, 1.0]),
         };
-        let cache_key = format!("{key}|{atlas}|{place:?}|{:?}", lighting.probe);
+        let lamp = lighting.lamps.first().copied();
+        let cache_key = format!(
+            "{key}|{atlas}|{place:?}|{:?}|{:?}|{lamp:?}",
+            lighting.probe, self.first_scene_light
+        );
         if let Some(found) = self.cache.terrains.get(&cache_key) {
             return found.clone();
         }
@@ -79,6 +83,18 @@ impl Loader<'_> {
         };
         if let Some((direction, colour)) = sun_uniforms(self.look.sun) {
             (params.sun_direction, params.sun_color) = (direction, colour);
+        }
+        // Use the same GPU rows as static meshes so a flickering lamp changes on both.
+        if let Some(index) = lamp {
+            let row = match self.first_scene_light {
+                Some(first) => first + u32::try_from(index).expect("scene light index fits u32"),
+                None => self
+                    .scene_lights
+                    .append(std::iter::once(crate::world::level::lights::draw_lamp(
+                        &self.lamps[index],
+                    ))),
+            };
+            params.static_lamp = row + 1;
         }
         // The level's fog, whatever it is now: a script or a cutscene changes the scene's row, not the material.
         params.fog_scene = crate::render::material::scene_fog::FogScene::Level.uniform();

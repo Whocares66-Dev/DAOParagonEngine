@@ -1,7 +1,7 @@
 //! Terrain.mat's and Vista.mat's families: a terrain tile's ground and the distant scenery.
 
 use crate::render::material::scene_fog::SCENE_FOG;
-use crate::render::material::static_mesh::DYNAMIC_LIGHTS;
+use crate::render::material::static_mesh::{DYNAMIC_LIGHTS, SCENE_LIGHTS};
 use crate::render::state::Draw;
 use bevy::ecs::system::SystemParamItem;
 use bevy::prelude::*;
@@ -31,6 +31,8 @@ pub struct DaoTerrainParams {
     pub specular: [Vec4; 8],
     /// x: which of the game's shaders, [`TerrainModel`].
     pub model: Vec4,
+    /// One-based row of the tile's first ranked static light. Zero means no lamp.
+    pub static_lamp: u32,
 }
 
 /// Terrain.mat's "HighLod" semantic, Terrain1.vsh and Terrain1.psh: a terrain tile's ground,
@@ -75,6 +77,8 @@ pub struct DaoTerrainBindings {
     #[texture(13, dimension = "cube")]
     #[sampler(14)]
     reflection: Handle<Image>,
+    #[storage(16, read_only, visibility(fragment))]
+    scene_lights: Handle<ShaderBuffer>,
     #[storage(17, read_only, visibility(fragment))]
     dynamic_lights: Handle<ShaderBuffer>,
     #[storage(40, read_only, visibility(fragment))]
@@ -90,6 +94,7 @@ delegate_draw_bindings!(DaoTerrain, DaoTerrainBindings, |m| DaoTerrainBindings {
     mask_a2: m.mask_a2.clone(),
     normal_palette: m.normal_palette.clone(),
     reflection: m.reflection.clone(),
+    scene_lights: SCENE_LIGHTS,
     dynamic_lights: DYNAMIC_LIGHTS,
     scene_fog: SCENE_FOG,
 });

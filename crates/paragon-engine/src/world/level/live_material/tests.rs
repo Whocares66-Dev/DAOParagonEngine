@@ -182,6 +182,40 @@ fn a_character_standin_and_its_original_handle_follow_the_same_semantic_on_a_rou
 }
 
 #[test]
+fn terrain_cache_distinguishes_the_top_ranked_lamp_and_unlit_tiles() {
+    let Some(mut world) = scene() else { return };
+    let tile = |world: &mut World, distances: &[f32]| {
+        let lamps = distances
+            .iter()
+            .map(|&x| LevelLamp {
+                at: Vec3::X * x,
+                colour: Vec3::ONE,
+                radius: 10.0,
+                version: 0,
+                is_static: true,
+                room: None,
+                flicker: default(),
+            })
+            .collect();
+        world.insert_resource(super::super::lights::LevelLights::of_lamps(lamps, Vec::new(), 3));
+        world.insert_resource(super::super::drawing::StaticLevelLamps { first: 7 });
+        let (_, path) = world.run_system_once_with(draw, "brc300d_67_0").unwrap();
+        let Vanilla::Terrain(handle) = path.vanilla else {
+            panic!("expected terrain")
+        };
+        world
+            .resource::<Assets<DaoTerrain>>()
+            .get(&handle)
+            .unwrap()
+            .params
+            .static_lamp
+    };
+    assert_eq!(tile(&mut world, &[5.0, 1.0]), 9);
+    assert_eq!(tile(&mut world, &[1.0, 5.0]), 8);
+    assert_eq!(tile(&mut world, &[]), 0);
+}
+
+#[test]
 fn changing_detail_reselects_the_lamps_in_the_existing_room_draw_row() {
     let Some(mut world) = scene() else { return };
     let lamps = (1..=4)
