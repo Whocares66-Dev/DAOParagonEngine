@@ -1,5 +1,8 @@
-// Encode the exact same half-float value twice. Only the first attachment is blended into.
-// Unchanged samples can then skip writeback entirely, even above the DX9 white point.
+// Encode the scene's linear HDR samples into authored (gamma 2.2) space into a single `colour`
+// attachment so DAO VFX and reticles blend with original DX9 hardware blend states.
+// On decode, compare `colour` against the re-encoded linear `original` sample: unchanged samples
+// pass `original` straight through bit-for-bit (preserving HDR highlights without a second
+// `reference` attachment or `discard` / `LoadOp::Load` stalls on tile-based GPUs).
 import paragon_engine::render::shaders::dao_common::{linear_to_srgb_extended, srgb_to_linear_extended, vfx_finite};
 
 @if(VFX_MSAA)
@@ -11,18 +14,12 @@ import paragon_engine::render::shaders::dao_common::{linear_to_srgb_extended, sr
 @else
 @group(0) @binding(1) var original: texture_2d<f32>;
 
-struct Encoded {
-    @location(0) colour: vec4<f32>,
-    @location(1) reference: vec4<f32>,
-};
-
 // At 1x the sample index is zero, also the only mip. At MSAA rates it selects
 // the matching colour sample, preserving edge coverage independently of depth.
 @fragment
-fn encode(@builtin(position) p: vec4<f32>, @builtin(sample_index) sample: u32) -> Encoded {
+fn encode(@builtin(position) p: vec4<f32>, @builtin(sample_index) sample: u32) -> @location(0) vec4<f32> {
     let c = vfx_finite(textureLoad(source, vec2<i32>(p.xy), i32(sample)));
-    let encoded = vec4<f32>(linear_to_srgb_extended(c.rgb), saturate(c.a));
-    return Encoded(encoded, encoded);
+    return vec4<f32>(linear_to_srgb_extended(c.rgb), saturate(c.a));
 }
 
 // Leave each channel unchanged through white and through any attenuated scene
@@ -41,9 +38,14 @@ fn vfx_shoulder(colour: vec3<f32>, reference: vec3<f32>) -> vec3<f32> {
 fn decode(@builtin(position) p: vec4<f32>, @builtin(sample_index) sample: u32) -> @location(0) vec4<f32> {
     let coord = vec2<i32>(p.xy);
     let c = textureLoad(source, coord, i32(sample));
-    let reference = textureLoad(original, coord, i32(sample));
-    if (all(c == reference)) {
-        discard;
+    let orig_lin = textureLoad(original, coord, i32(sample));
+    let finite_lin = vfx_finite(orig_lin);
+    let reference = vec4<f32>(linear_to_srgb_extended(finite_lin.rgb), saturate(finite_lin.a));
+    // Absorb FP16 quantization from `encode` (10-bit mantissa) so unmodified HDR pixels pass
+    // through bit-for-bit without requiring a separate 265 MB `reference` MSAA target or `discard`.
+    let tol = max(abs(reference) * (1.0 / 512.0), vec4<f32>(1.0 / 2048.0));
+    if (all(abs(c - reference) <= tol)) {
+        return orig_lin;
     }
     // Guard against FP16 accumulation overflow before the shoulder and
     // rounding at the top end of the scene's representable range after it.

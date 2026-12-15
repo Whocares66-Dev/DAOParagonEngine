@@ -22,6 +22,7 @@ use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::texture::TextureCache;
 use bevy::render::view::{ExtractedView, ViewDepthStencilTexture, ViewTarget, ViewUniformOffset};
 use bevy::shader::ShaderDefVal;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{collections::HashMap, ops::Range};
 
 pub(super) struct CompositePlugin;
@@ -60,15 +61,17 @@ impl Plugin for CompositePlugin {
 
 struct Transfer {
     pipeline: CachedRenderPipelineId,
-    group: BindGroup,
+    groups: [BindGroup; 2],
 }
 
 struct Attachments {
-    // Bevy's own multisampled texture only supports RENDER_ATTACHMENT. Use a sampleable
-    // surface for these views, resolving to the original main texture at each boundary.
-    multisampled: Option<TextureView>,
+    // Bevy's own multisampled texture only supports RENDER_ATTACHMENT. Ping-pong between two
+    // sampleable MSAA targets (or ViewTarget's two single-sample textures when MSAA=Off) so
+    // `encode` writes a single `colour` target and `decode` writes the other slot with
+    // `LoadOp::Clear` and zero `discard`, eliminating the third 265 MB `reference` target.
+    multisampled: Option<[TextureView; 2]>,
+    active: AtomicUsize,
     colour: TextureView,
-    reference: TextureView,
     encode: Transfer,
     decode: Transfer,
 }
@@ -88,14 +91,23 @@ impl Views {
         view: Entity,
         target: &'a ViewTarget,
     ) -> RenderPassColorAttachment<'a> {
+        self.attachment_with_resolve(view, target, true)
+    }
+
+    fn attachment_with_resolve<'a>(
+        &'a self,
+        view: Entity,
+        target: &'a ViewTarget,
+        resolve: bool,
+    ) -> RenderPassColorAttachment<'a> {
         let mut attachment = target.get_color_attachment();
-        if let Some(samples) = self
-            .0
-            .get(&view)
-            .and_then(|p| p.attachments.as_ref())
-            .and_then(|a| a.multisampled.as_ref())
+        if let Some(buffers) = self.0.get(&view).and_then(|p| p.attachments.as_ref())
+            && let Some(samples) = buffers.multisampled.as_ref()
         {
-            attachment.view = samples;
+            attachment.view = &samples[buffers.active.load(Ordering::Relaxed)];
+            if !resolve {
+                attachment.resolve_target = None;
+            }
         }
         attachment
     }
@@ -175,10 +187,13 @@ fn prepare(
                 )
                 .default_view
         };
-        let multisampled = (samples > 1).then(|| texture(format));
+        let multisampled = (samples > 1).then(|| [texture(format), texture(format)]);
         let colour = texture(AUTHORED_FORMAT);
-        let reference = texture(AUTHORED_FORMAT);
-        let mut transfer = |decode: bool, source: &TextureView| {
+        let scene_views: [&TextureView; 2] = match multisampled.as_ref() {
+            Some([a, b]) => [a, b],
+            None => [target.main_texture_view(), target.main_texture_other_view()],
+        };
+        let mut transfer = |decode: bool| {
             let (pipeline, layout) = pipelines.entry((format, samples, decode)).or_insert_with(|| {
                 let label = if decode { "decode" } else { "encode" };
                 let binding = || {
@@ -203,7 +218,7 @@ fn prepare(
                 let targets = if decode {
                     vec![Some(format.into())]
                 } else {
-                    vec![Some(AUTHORED_FORMAT.into()); 2]
+                    vec![Some(AUTHORED_FORMAT.into())]
                 };
                 let id = cache.queue_render_pipeline(RenderPipelineDescriptor {
                     label: Some(label.into()),
@@ -225,29 +240,28 @@ fn prepare(
                 (id, layout)
             });
             let layout = cache.get_bind_group_layout(layout);
-            let group = if decode {
-                device.create_bind_group(
-                    "DAO VFX decode",
-                    &layout,
-                    &BindGroupEntries::sequential((source, &reference)),
-                )
-            } else {
-                device.create_bind_group("DAO VFX encode", &layout, &BindGroupEntries::single(source))
-            };
+            let groups = std::array::from_fn(|i| {
+                if decode {
+                    device.create_bind_group(
+                        "DAO VFX decode",
+                        &layout,
+                        &BindGroupEntries::sequential((&colour, scene_views[i])),
+                    )
+                } else {
+                    device.create_bind_group("DAO VFX encode", &layout, &BindGroupEntries::single(scene_views[i]))
+                }
+            });
             Transfer {
                 pipeline: *pipeline,
-                group,
+                groups,
             }
         };
-        let encode = transfer(
-            false,
-            multisampled.as_ref().unwrap_or_else(|| target.main_texture_view()),
-        );
-        let decode = transfer(true, &colour);
+        let encode = transfer(false);
+        let decode = transfer(true);
         plan.attachments = Some(Attachments {
             multisampled,
+            active: AtomicUsize::new(0),
             colour,
-            reference,
             encode,
             decode,
         });
@@ -320,16 +334,26 @@ impl Scene<'_> {
         }
     }
 
-    fn draw(&self, ctx: &mut RenderContext, batch: &Batch) {
+    fn draw(&self, ctx: &mut RenderContext, batch: &Batch, resolve: bool) {
         let authored = matches!(batch, Batch::Gui | Batch::Transparent { authored: true, .. });
         let views = self.world.resource::<Views>();
-        let scene = || views.attachment(self.entity, self.target);
+        let timer = self.world.get_resource::<crate::render::pre_render::GpuPassTimer>();
+        let scene = || views.attachment_with_resolve(self.entity, self.target, resolve);
         let depth = || Some(self.depth.get_attachment(StoreOp::Store));
         if !authored {
+            let pass_label = match batch {
+                Batch::World => "dao_world",
+                Batch::Figures => "dao_figures_alphamask",
+                Batch::Opaque => "dao_opaque",
+                Batch::Transparent { .. } => "dao_trans_linear",
+                Batch::Gui => "dao_gui",
+            };
+            let slot = timer.and_then(|t| t.allocate(pass_label));
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("DAO linear geometry"),
                 color_attachments: &[Some(scene())],
                 depth_stencil_attachment: depth(),
+                timestamp_writes: slot.and_then(|s| timer.map(|t| t.writes(s))),
                 ..default()
             });
             if let Err(err) = self.submit(&mut pass, batch) {
@@ -349,45 +373,83 @@ impl Scene<'_> {
         ) else {
             return;
         };
-        let attachment = |view| {
+        let (enc_label, draw_label, dec_label) = match batch {
+            Batch::Gui => ("vfx_gui_encode", "vfx_gui_draw", "vfx_gui_decode"),
+            _ => ("vfx_trans_encode", "vfx_trans_draw", "vfx_trans_decode"),
+        };
+        let attachment = |view, load| {
             Some(RenderPassColorAttachment {
                 view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: Operations {
-                    load: LoadOp::Load,
+                    load,
                     store: StoreOp::Store,
                 },
             })
         };
+        let idx = buffers.active.load(Ordering::Relaxed);
+        let next = 1 - idx;
         {
+            // Fullscreen encode writes a single `colour` target with LoadOp::Clear (zero RAM read).
+            let slot = timer.and_then(|t| t.allocate(enc_label));
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("DAO encode scene"),
-                color_attachments: &[attachment(&buffers.colour), attachment(&buffers.reference)],
+                color_attachments: &[attachment(&buffers.colour, LoadOp::Clear(default()))],
+                timestamp_writes: slot.and_then(|s| timer.map(|t| t.writes(s))),
                 ..default()
             });
             pass.set_render_pipeline(encode);
-            pass.set_bind_group(0, &buffers.encode.group, &[]);
+            pass.set_bind_group(0, &buffers.encode.groups[idx], &[]);
             pass.draw(0..3, 0..1);
         }
         {
+            let slot = timer.and_then(|t| t.allocate(draw_label));
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("DAO authored geometry"),
-                color_attachments: &[attachment(&buffers.colour)],
+                color_attachments: &[attachment(&buffers.colour, LoadOp::Load)],
                 depth_stencil_attachment: depth(),
+                timestamp_writes: slot.and_then(|s| timer.map(|t| t.writes(s))),
                 ..default()
             });
             if let Err(err) = self.submit(&mut pass, batch) {
                 error!("DAO {batch:?}: {err:?}");
             }
         }
+        // Ping-pong decode into the opposite linear slot with LoadOp::Clear and zero `discard`.
+        let decode_attachment = if let Some(samples) = buffers.multisampled.as_ref() {
+            buffers.active.store(next, Ordering::Relaxed);
+            RenderPassColorAttachment {
+                view: &samples[next],
+                depth_slice: None,
+                resolve_target: resolve.then(|| &**self.target.main_texture_view()),
+                ops: Operations {
+                    load: LoadOp::Clear(default()),
+                    store: StoreOp::Store,
+                },
+            }
+        } else {
+            let post = self.target.post_process_write();
+            buffers.active.store(next, Ordering::Relaxed);
+            RenderPassColorAttachment {
+                view: post.destination,
+                depth_slice: None,
+                resolve_target: None,
+                ops: Operations {
+                    load: LoadOp::Clear(default()),
+                    store: StoreOp::Store,
+                },
+            }
+        };
+        let slot = timer.and_then(|t| t.allocate(dec_label));
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("DAO decode changed samples"),
-            color_attachments: &[Some(scene())],
+            color_attachments: &[Some(decode_attachment)],
+            timestamp_writes: slot.and_then(|s| timer.map(|t| t.writes(s))),
             ..default()
         });
         pass.set_render_pipeline(decode);
-        pass.set_bind_group(0, &buffers.decode.group, &[]);
+        pass.set_bind_group(0, &buffers.decode.groups[idx], &[]);
         pass.draw(0..3, 0..1);
     }
 }
@@ -428,8 +490,10 @@ fn opaque(world: &World, view: ViewQuery<MainView>, mut ctx: RenderContext) {
         return;
     }
     let gui = has_gui(world.resource(), key);
-    for batch in opaque_batches(gui) {
-        scene.draw(&mut ctx, batch);
+    let batches = opaque_batches(gui);
+    for (i, batch) in batches.iter().enumerate() {
+        let is_last = i + 1 == batches.len();
+        scene.draw(&mut ctx, batch, is_last);
     }
 }
 
@@ -440,13 +504,16 @@ fn has_gui(gui: &ViewBinnedRenderPhases<GuiOpaque3d>, key: &bevy::render::view::
 fn transparent(world: &World, view: ViewQuery<MainView>, mut ctx: RenderContext) {
     let entity = view.entity();
     let scene = scene(world, entity, view.into_inner());
-    for (authored, range) in &world.resource::<Views>().0[&entity].runs {
+    let runs = &world.resource::<Views>().0[&entity].runs;
+    for (i, (authored, range)) in runs.iter().enumerate() {
+        let is_last = i + 1 == runs.len();
         scene.draw(
             &mut ctx,
             &Batch::Transparent {
                 authored: *authored,
                 range: range.clone(),
             },
+            is_last,
         );
     }
 }

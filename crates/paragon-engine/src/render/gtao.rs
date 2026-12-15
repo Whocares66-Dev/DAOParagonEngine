@@ -22,7 +22,9 @@
 use crate::render::enhancements::{AoMode, GraphicsEnhancements};
 use crate::render::frame::GameFrameEffects;
 use crate::render::material::scene_fog::{FogScene, SceneFogRow, SceneFogs};
-use crate::render::pre_render::{AttachmentLoad, CachedBindGroup, draw_fullscreen, fullscreen_pipeline};
+use crate::render::pre_render::{
+    AttachmentLoad, CachedBindGroup, GpuPassTimer, draw_fullscreen_timed, fullscreen_pipeline,
+};
 use crate::render::render_path::AreaLook;
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::FullscreenShader;
@@ -710,6 +712,7 @@ pub(crate) fn gtao_pass(
     pipelines: Res<GtaoPipelines>,
     scratch: Res<GtaoScratch>,
     cache: Res<PipelineCache>,
+    timer: Option<Res<GpuPassTimer>>,
     mut bind_groups: Local<GtaoBindGroups>,
     mut ctx: RenderContext,
 ) {
@@ -873,10 +876,12 @@ pub(crate) fn gtao_pass(
         })
         .collect();
 
+    let timer_ref = timer.as_deref();
     let encoder = ctx.command_encoder();
 
     // Pass 0a: MRT depth resolve (`linear_depth` mip 0) + pre-clamped half-res `bounce_color`.
     {
+        let slot = timer_ref.and_then(|t| t.allocate("gtao_prefilter"));
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("dao_gtao_prefilter"),
             color_attachments: &[
@@ -899,6 +904,7 @@ pub(crate) fn gtao_pass(
                     },
                 }),
             ],
+            timestamp_writes: slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
             ..default()
         });
         pass.set_pipeline(prefilter_pipe);
@@ -908,7 +914,8 @@ pub(crate) fn gtao_pass(
 
     // Pass 0b: Weighted 2x2 depth downsample into mips 1..mip_count.
     for (mip_bg, dst_view) in depth_mip_bgs.into_iter().zip(depth_chain.mip_views.iter().skip(1)) {
-        draw_fullscreen(
+        let slot = timer_ref.and_then(|t| t.allocate("gtao_depth_mip"));
+        draw_fullscreen_timed(
             encoder,
             "dao_gtao_depth_mip",
             dst_view,
@@ -916,11 +923,13 @@ pub(crate) fn gtao_pass(
             depth_mip_pipe,
             mip_bg,
             &[],
+            slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
         );
     }
 
     // Pass 1: XeGTAO horizon march + contact shadows + half-res bounce (zero MSAA depth loads).
-    draw_fullscreen(
+    let slot = timer_ref.and_then(|t| t.allocate("gtao_trace"));
+    draw_fullscreen_timed(
         encoder,
         "dao_gtao_trace",
         &ao_a.view,
@@ -928,10 +937,12 @@ pub(crate) fn gtao_pass(
         trace_pipe,
         trace_bg,
         &[],
+        slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
     );
 
     // Pass 2: Horizontal bilateral blur at scratch resolution -> `ao_b`.
-    draw_fullscreen(
+    let slot = timer_ref.and_then(|t| t.allocate("gtao_blur_h"));
+    draw_fullscreen_timed(
         encoder,
         "dao_gtao_blur_h",
         &ao_b.view,
@@ -939,10 +950,12 @@ pub(crate) fn gtao_pass(
         blur_h_pipe,
         blur_h_bg,
         &[],
+        slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
     );
 
     // Pass 3: Vertical bilateral blur at scratch resolution -> `ao_a` (reused).
-    draw_fullscreen(
+    let slot = timer_ref.and_then(|t| t.allocate("gtao_blur_v"));
+    draw_fullscreen_timed(
         encoder,
         "dao_gtao_blur_v",
         &ao_a.view,
@@ -950,10 +963,12 @@ pub(crate) fn gtao_pass(
         blur_v_pipe,
         blur_v_bg,
         &[],
+        slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
     );
 
     // Pass 4: Full-res 2x2 joint bilateral upsample + fog-preserving HDR composite.
-    draw_fullscreen(
+    let slot = timer_ref.and_then(|t| t.allocate("gtao_composite"));
+    draw_fullscreen_timed(
         encoder,
         "dao_gtao_composite",
         post.destination,
@@ -961,6 +976,7 @@ pub(crate) fn gtao_pass(
         composite_pipe,
         composite_bg,
         &[],
+        slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
     );
 }
 
