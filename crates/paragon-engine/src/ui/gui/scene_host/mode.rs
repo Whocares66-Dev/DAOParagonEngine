@@ -15,7 +15,7 @@ use paragon_core::world::worldmap::WorldMap;
 /// The HUD for the movies (`Tree::hud`), as core's mode switch left it
 /// ([`paragon_core::gui::Interface::on_game_mode_changed`], `OnGameModeChanged` 0x0060BC60), with what that switch asks
 /// of the screens reported first: whether one of the twelve panels is up (`IsFullScreenPanelShown` 0x00606DB0) and
-/// whether a box is. A training mode's change runs the rule again (`SetTrainingMode` 0x00692E90 calls
+/// whether a box is. A training mode's change runs the rule again in core's `SetTrainingMode` (0x00692E90 calls
 /// `OnGameModeChanged` after every change, 0x0069316A). The Escape menu's show hides the HUD whatever the mode's change
 /// left (`GUIMainMenu::OnShow` 0x0072E130 → HideHud), and nothing undoes that until the next change; the same show
 /// turns the tutorials off first ([`paragon_core::world::World::gui_main_menu_on_show`]).
@@ -24,13 +24,10 @@ pub(in crate::ui::gui) fn hud_on_mode_change(
     module: Option<Res<ActiveModule>>,
     objects: Option<Res<Objects>>,
     mut interface: Option<ResMut<Interface>>,
-    mode: Option<Res<GameModeController>>,
     object_data: Query<(), With<paragon_core::world::state::object::Object>>,
-    mut last_training: Local<Option<i32>>,
     mut menu_was_up: Local<bool>,
 ) {
-    let (Some(tree), Some(module), Some(objects), Some(interface), Some(mode)) =
-        (tree, module, objects, interface.as_deref_mut(), mode)
+    let (Some(tree), Some(module), Some(objects), Some(interface)) = (tree, module, objects, interface.as_deref_mut())
     else {
         return;
     };
@@ -38,10 +35,6 @@ pub(in crate::ui::gui) fn hud_on_mode_change(
     let mut t = tree.lock();
     t.training = training != 0;
     t.report_screens(interface);
-    if last_training.is_some_and(|last| last != training) {
-        interface.on_game_mode_changed(mode.mode());
-    }
-    *last_training = Some(training);
     let menu = t.up(Screen::MainMenu);
     if menu && !*menu_was_up {
         if objects
