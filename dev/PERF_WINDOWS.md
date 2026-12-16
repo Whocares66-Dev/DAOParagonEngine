@@ -2,6 +2,18 @@
 
 Keep Vulkan on Windows. At Ostagar Night the GPU had headroom at 1080p. Rendering four times as many pixels consumed that headroom while the CPU still set roughly the same pace. After reducing character lighting work, 1080p reached 90.4 FPS while 4K reached 82.1 FPS at 99% GPU utilization. In the Wilds fight 4K performance depends strongly on MSAA. See the resolution sweep below before comparing older results.
 
+## Gameplay after the optimizations
+
+On the RTX 3090 at 3840×2160 with Vulkan, 8× MSAA and VSync off, exploration averaged over 60 FPS. The Wilds fight averaged 55.9 FPS. These runs used the retained changes with GPU profiling off, before rebasing onto the newer master. The earlier experiments below use different builds and, in some cases, different effective sample counts.
+
+| Scene | Average FPS | 1% low FPS | Frames over 16.67 ms |
+| --- | ---: | ---: | ---: |
+| Ostagar Night | 69.7 | 64.1 | 0.0% |
+| Denerim market | 63.6 | 57.0 | 5.7% |
+| Wilds combat | 55.9 | 44.4 | 79.7% |
+
+Pool two ten-second runs per scene, reversing the scene order for the second pass. The 1% low is 1,000 divided by the mean duration in milliseconds of the slowest 1% of frames. Median utilization of the game's graphics queue ranged from 99.5% to 100% across the six runs.
+
 ## Native MSAA and resolution scaling
 
 The launcher and the game's menu already offered 8×. The fixed 4× cap in `render/render_path.rs` affected every platform. Earlier comparisons used the same underlying DragonAge.ini with `AntialiasingLevel=8`, so both sides of those tests actually rendered at 4×. The overlay file used in benchmarks overrides VSync separately. Specify the sample count explicitly to reproduce older measurements.
@@ -113,7 +125,7 @@ Reproduced an unpaused fight with four party members and five hurlocks in the Ko
 
 At 1080p the first combat trace spent 2.45 ms/frame in the movie driver, including 0.58 ms in hit testing, 0.53 ms ticking movies, 0.26 ms rendering floaties, 0.24 ms delivering tokens and 0.21 ms rendering portraits. The minimap averaged 0.06 ms. Mouse position matters because hit testing is skipped outside the window. The world loop took 2.22 ms including nested work. At 4K a separate GPU capture reached 99% utilisation. The median sampled GPU span was 6.66 ms with 5.37 ms of timed passes. It excludes parts of the frame.
 
-The first trial combined inline execution of four short schedules with a single ActionScript call to poll both observer queues. Release builds had trace support compiled in, the CPU and GPU profilers off and info-level system spans filtered out. Two ten-second samples per build and scene, in opposite orders, gave the following results against `f93e933ec`.
+The first trial combined inline execution of four short schedules with a single ActionScript call to poll both observer queues. Release builds had trace support compiled in, the CPU and GPU profilers off and info-level system spans filtered out. Two ten-second samples per build and scene, in opposite orders, gave the following results against the build before native 8× MSAA and inline scheduling.
 
 | Scene | FPS control → trial | p95 ms | p99 ms |
 | --- | ---: | ---: | ---: |
@@ -157,7 +169,13 @@ In the Wilds at 8× with VSync and profiling off, switch the intermediate betwee
 
 A separate 4K fight with GPU timestamps measured 0.66 ms per portrait redraw, 0.36 ms for the quickbar, 1.96 ms for floating text and 2.84 ms for the minimap. Text sometimes spanned too much of the screen to crop. The minimap used a nested blend. The mix of active movies changes between fights, so use the alternating runs for the overall gain.
 
-The instrumented build offered six intermediate sizes. The final fork keeps the three seen in the combat samples, at 3840×270, 1920×1080 and 3840×1080 for 4K. The pool shares them across movies and may retain additional GPU memory. At 8× the three RGBA8 color buffers with resolves total about 249 MiB before stencil and allocation overhead. A separate Vulkan readback test on the three-size path matched full-frame masked rectangles and pixel-snapped bitmaps exactly at 4K with 8×, 4× and no MSAA, including clearing disused pixels. Live paused captures still have moving pixels. The comparison switch, readback harness and per-movie probes were temporary.
+The instrumented build offered six intermediate sizes. The first Ruffle revision kept the three seen in the combat samples, at 3840×270, 1920×1080 and 3840×1080 for 4K. The pool shares them across movies and may retain additional GPU memory. At 8× the three RGBA8 color buffers with resolves total about 249 MiB before stencil and allocation overhead. A separate Vulkan readback test on the three-size path matched full-frame masked rectangles and pixel-snapped bitmaps exactly at 4K with 8×, 4× and no MSAA, including clearing disused pixels. Live paused captures still have moving pixels. The comparison switch, readback harness and per-movie probes were temporary.
+
+### Portrait target sizing
+
+At 4K the portrait art spanned at most 528×976 in three ten-second Wilds fights. In Denerim and Ostagar it spanned up to 366×976. [Ruffle 78913389d](https://github.com/Whocares66-Dev/ruffle/commit/78913389d4f5dcbb6f303465bc156ad4c898fcc5) narrows the panel target from 1920×1080 to 640×1080 at 4K. This removes 47.5 MiB from one 8× RGBA8 allocation with resolve, before stencil. Larger artwork can use a full-width target. The full stage, sample count and retained picture stay the same. A Vulkan test of the final pool compared ten masked layouts and subsequent clears at 8×, 4× and off. Every readback matched the full-frame path.
+
+In a broader trial, portrait redraws fell from 0.66 to 0.28 ms. The only other redrawn movie in the Denerim sample was the navigation bar, which kept its strip. Using the alternating blocks above, Denerim improved in 17/20 pairs, from 62.94 to 63.44 FPS. The trial also allowed some nested blends and shortened the full-width band for floating text. The minimap still took 2.90 ms per redraw, and two fights pooled at 58.13 → 58.16 FPS with p95 rising from 19.72 to 20.75 ms. Dropped both extra changes. The gameplay numbers describe the trial. The final narrower panel was checked separately for pixel accuracy.
 
 ### Isolating worker dispatch
 

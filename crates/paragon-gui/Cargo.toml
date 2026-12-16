@@ -26,9 +26,9 @@ flate2 = "1"
 paragon-assets = { workspace = true, default-features = false }
 paragon-core = { workspace = true, optional = true }
 # Pinned to Whocares66-Dev/ruffle `dao-paragon` branch.
-ruffle_core = { git = "https://github.com/Whocares66-Dev/ruffle", rev = "b2cc24feab70364f7aaf17a52d78ea0b61266ee6", optional = true, features = ["default_compatibility_rules"] }
-ruffle_render = { git = "https://github.com/Whocares66-Dev/ruffle", rev = "b2cc24feab70364f7aaf17a52d78ea0b61266ee6", optional = true }
-ruffle_render_wgpu = { git = "https://github.com/Whocares66-Dev/ruffle", rev = "b2cc24feab70364f7aaf17a52d78ea0b61266ee6", optional = true }
+ruffle_core = { git = "https://github.com/Whocares66-Dev/ruffle", rev = "78913389d4f5dcbb6f303465bc156ad4c898fcc5", optional = true, features = ["default_compatibility_rules"] }
+ruffle_render = { git = "https://github.com/Whocares66-Dev/ruffle", rev = "78913389d4f5dcbb6f303465bc156ad4c898fcc5", optional = true }
+ruffle_render_wgpu = { git = "https://github.com/Whocares66-Dev/ruffle", rev = "78913389d4f5dcbb6f303465bc156ad4c898fcc5", optional = true }
 wgpu = { version = "30.0.1", optional = true }
 futures = { version = "0.3", optional = true }
 url = { version = "2", optional = true }
