@@ -127,6 +127,9 @@ pub(in crate::save::capture) fn creature_of(
         follower_substate: Some(follower_info::for_script_get_follower_sub_state(world, id)),
         follower_locked: Some(follower_info::for_script_is_follower_locked(world, id)),
         follower_follow: Some(follower_info::for_script_get_follow_party_leader(world, id)),
+        // The heartbeat's interval +0xC98 as 0x405B, written whether or not it beats (`SetFloat` after the `HasField`
+        // of DAODecomp `CCCreature.cpp`:9746): 0 for a creature with none, as the constructor and EndHeartbeat leave it.
+        heartbeat_interval: Some(c.heartbeat.unwrap_or(0.0)),
         roam_radius: Some(c.roam_radius),
         roam_center: Some(c.roam.as_ref().map_or([0.0; 3], |r| r.position.to_array())),
         // The pool reference (+0xB60): the name (0x405E) is the resource's, with its extension, as the exe's CreatePool

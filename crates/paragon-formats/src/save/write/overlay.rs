@@ -343,6 +343,7 @@ fn overlay_creature(
         follower_substate: overlay_opt(base.map(|b| b.follower_substate), c.follower_substate, 0),
         follower_locked: overlay_opt(base.map(|b| b.follower_locked), c.follower_locked, false),
         follower_follow: overlay_opt(base.map(|b| b.follower_follow), c.follower_follow, false),
+        heartbeat_interval: overlay_opt(base.map(|b| b.heartbeat_interval), c.heartbeat_interval, 0.0),
         roam_radius: overlay_opt(base.map(|b| b.roam_radius), c.roam_radius, 0.0),
         roam_center: overlay_opt(base.map(|b| b.roam_center), c.roam_center, [0.0; 3]),
         pool_name: overlay_str(hb, base.and_then(|b| b.pool_name.as_ref()), c.pool_name.as_ref()),

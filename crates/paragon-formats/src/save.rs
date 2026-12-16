@@ -39,7 +39,7 @@
 //! # What is read
 //!
 //! Every part paragon-assets's `Saved*` records carry, from the version and the metadata to the event queue. Left out,
-//! though the loaders read them: a creature's looping animation, interaction radius, heartbeat, ghost, statue,
+//! though the loaders read them: a creature's looping animation, interaction radius, ghost, statue,
 //! show-as-ally, can-change-equipment, max items, crafting recipes, treasure group, default sound set and minimised
 //! headers; a placeable's RoomIDs (not saved); a trap's and a transition's fields (written, ignored on load).
 

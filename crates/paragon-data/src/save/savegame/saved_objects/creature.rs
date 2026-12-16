@@ -59,9 +59,12 @@ pub fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
 /// Left of `CCCreature::LoadFromStruct` (0x006BE980), for DAOLib's creature record (`dl_sv_creature`) does not carry
 /// them: the ghost and statue bytes (0x4053, 0x4056), CanChangeEquipment (0x404F), ShowAsAllyOnMap (0x4055), the
 /// treasure group (0x3F7E), the minimized skill and talent headers (0x4057, 0x4058) and the default sound set (0x4238);
-/// the template's stand. The importance (0x3F87, +0xCF8) is kept by the spawn, from the area's saved list. The
-/// heartbeat interval (0x405B) is read only outside a saved game's load (the load-mode bytes at 0x006BF4D3 and
-/// 0x006BF4DC).
+/// the template's stand. The importance (0x3F87, +0xCF8) is kept by the spawn, from the area's saved list.
+///
+/// The heartbeat interval (0x405B, +0xC98) is read (0x006BF4E5 to 0x006BF508) unless a hero is being imported: the two
+/// bytes tested before it (0x006BF4D3, 0x006BF4DC) are the save proxy's +0x180 and +0x181, which only
+/// `SaveLoadProxy::ImportHeroFromSave` (0x006D1850) sets (0x006D1960, 0x006D1957) and clears again (0x006D1A3E,
+/// 0x006D1A37), so a saved game's load restores it and the creature's HEARTBEAT2 goes on. No import calls this yet.
 pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // Every field of the record is named here, so one added to it cannot be forgotten: it will not compile until it is
     // restored below or listed with its reason.
@@ -88,6 +91,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         follower_substate: _,
         follower_locked: _,
         follower_follow: _,
+        heartbeat_interval: _,
         roam_radius: _,
         roam_center: _,
         has_stats: _,
@@ -349,6 +353,11 @@ fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
             // at 0x0074AAC8).
             if let Some(morph_name) = c.appearance.morph_name.as_deref().filter(|m| !m.is_empty()) {
                 cd.morph_name = paragon_core::animation::character::set_morph_name(morph_name).to_owned();
+            }
+            // The heartbeat's interval (+0xC98), kept where the struct lacks the field (0x006BF4F3). Its running sum
+            // (+0xC9C) is neither saved nor touched here.
+            if let Some(interval) = c.heartbeat_interval {
+                cd.heartbeat = Some(interval);
             }
             let roam_radius = c.roam_radius.unwrap_or(0.0);
             cd.roam_radius = roam_radius;

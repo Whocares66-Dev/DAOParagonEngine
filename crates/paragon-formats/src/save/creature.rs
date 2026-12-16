@@ -261,6 +261,10 @@ pub struct SavedCreature {
     pub follower_substate: Option<i32>,
     pub follower_locked: Option<bool>,
     pub follower_follow: Option<bool>,
+    /// SavegameCreatureHeartbeatInterval (16475): the seconds between two EVENT_TYPE_HEARTBEAT2 (+0xC98), 0 for a
+    /// creature with no heartbeat. `CCCreature::SaveToStruct` (0x006B2470) writes it wherever the struct has the field,
+    /// and `LoadFromStruct` (0x006BE980) reads it at 0x006BF4E5 where the struct has it.
+    pub heartbeat_interval: Option<f32>,
     pub roam_radius: Option<f32>,
     pub roam_center: Option<[f32; 3]>,
     pub pool_name: Option<String>,
@@ -386,6 +390,7 @@ impl SavedCreature {
             follower_substate: fields::int(s, l::PARTY_SUBSTATE),
             follower_locked: fields::flag(s, l::PARTY_LOCKED),
             follower_follow: fields::flag(s, l::PARTY_FOLLOW),
+            heartbeat_interval: fields::float(s, l::HEARTBEAT_INTERVAL),
             roam_radius: fields::unset_aware(s, l::ROAM_RADIUS, fields::float),
             roam_center: fields::unset_aware(s, l::ROAM_CENTER, fields::vec3),
             pool_name: fields::unset_aware(s, l::POOL_NAME, fields::text),
