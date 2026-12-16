@@ -96,6 +96,8 @@ fn level_up_request(creature: u32, auto: Option<i32>, entered: bool) -> Option<(
         .init_resource::<CharGenState>()
         .init_resource::<crate::scripting::ScriptCache>()
         .init_resource::<Time<Virtual>>()
+        // The mode the world is in published as the app starts: creation's enter, where it was entered, is a switch.
+        .add_plugins(crate::modes::ModesPlugin)
         .add_systems(Update, front_end);
     app.update();
     assert_eq!(

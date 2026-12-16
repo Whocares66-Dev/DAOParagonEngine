@@ -329,12 +329,7 @@ impl Plugin for GuiPlugin {
                         .chain(),
                     (
                         crate::ui::death::sync_captured,
-                        crate::ui::death::tell.pipe(crate::ui::death::leave).run_if(
-                            |mode: Res<State<paragon_core::gui::GameMode>>,
-                             up: Res<crate::ui::death::DeathScreenUp>| {
-                                *mode.get() == paragon_core::gui::GameMode::Dead || up.0
-                            },
-                        ),
+                        crate::ui::death::tell.pipe(crate::ui::death::leave),
                     )
                         .chain(),
                 )

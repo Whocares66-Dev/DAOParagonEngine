@@ -80,8 +80,14 @@ pub(crate) fn pregame(
     mode: Res<State<GameMode>>,
     install: Res<Install>,
     mut music: MessageWriter<MusicCommand>,
-    mut in_menu: Local<bool>,
+    switches: Option<MessageReader<StateTransitionEvent<GameMode>>>,
+    mut entered: Local<bool>,
 ) {
+    // Each switch into the pregame mode is an enter, done once the start menu is up and its movies over; read every
+    // frame, whatever returns below.
+    if switches.is_some_and(|mut s| s.read().any(|s| s.entered == Some(GameMode::Pregame))) {
+        *entered = true;
+    }
     let mut t = tree.lock();
     let i = &*interface;
     if t.front_end == 2 && *mode.get() == GameMode::Pregame && !t.to_start_menu {
@@ -95,15 +101,14 @@ pub(crate) fn pregame(
         t.to_start_menu = true;
         return;
     }
-    let menu = t.front_end == 0 && !t.movie_playing;
-    if menu && !*in_menu {
+    if t.front_end == 0 && !t.movie_playing && std::mem::take(&mut *entered) {
         // `GameModePregame::Enter` (0x0064CB50): the data's scene pushed, and the theme set (SetTheme, CALL 0x005BB510
         // at 0x0064CC91); the credits named as `ReturnToStartMenu` (0x005DD310) does, over the resource manager's
         // `HasResource`.
         let theme = t.game_mode_pregame_enter(&paragon_assets::language(), |file| install.0.has(file));
+        info!("front end: the pregame mode entered (theme {theme})");
         music.write(MusicCommand::Theme(theme.into()));
     }
-    *in_menu = menu;
 }
 
 /// The theme the credits play at the game's end (the string at 0x00AFED64).
