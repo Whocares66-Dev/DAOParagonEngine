@@ -229,6 +229,10 @@ extern "C"
     int64_t dl_collision_add_trees(dl_collision *collision, const dl_tree_instance *trees, size_t count);
     void dl_collision_prop_enable(dl_collision *collision, uint32_t prop, int enabled);
     void dl_collision_prop_set_mask(dl_collision *collision, uint32_t prop, uint32_t mask);
+    // Gives each box of a placeable its trigger twin, the box grown by `margin` on every half extent, a shape of the
+    // placeable's that the rays and the overlaps meet and the sweeps and the controller do not (CreateTriggerShapes
+    // 0x00820120); 0 takes the twins away.
+    void dl_collision_prop_set_trigger_margin(dl_collision *collision, uint32_t prop, float margin);
     void dl_collision_prop_set_pose(dl_collision *collision, uint32_t prop, const float at[3], const float turn[4]);
     uint32_t dl_collision_prop_own_mask(const dl_collision *collision, uint32_t prop);
     uint32_t dl_collision_prop_node_count(const dl_collision *collision, uint32_t prop);

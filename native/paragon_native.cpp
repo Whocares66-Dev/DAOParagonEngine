@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <exception>
 #include <limits>
 #include <map>
@@ -224,6 +225,25 @@ struct dl_collision
         bool enabled = true;
         // Groups mask override (PhysicsActor::SetGroupsMask 0x0081E5F0); 0 keeps each shape's own.
         std::uint32_t mask = 0;
+        // Over 0: each box of the placeable has a trigger twin, the box at its own pose with every half extent grown
+        // by this (CCPlaceable::AddToScene 0x0074F7A0 calls PhysicsActor::CreateTriggerShapes 0x00820120 with 0.2 for a
+        // type whose EnableCollisionEvent is set; Physics::MakeTriggerBoxShapeDesc 0x0081C9B0 makes one for a box and
+        // none for a sphere, capsule, mesh or convex: `isBox()`, else null). The twin is a shape of the box's own
+        // actor with the box's groups mask (and the actor's, when PhysicsActor::SetGroupsMask 0x0081E5F0 writes every
+        // shape of the actor). What the game's SDK (PhysXCore.dll 2.8.1.21) does with a trigger shape, query by query:
+        // - rays (raycastAny/All/ClosestShape and Bounds): met as any shape. The six per-shape callbacks pass over a
+        //   shape for NX_SF_DISABLE_RAYCASTING alone (`testb $0x40` on the shape's flags at 0x100D0DCB, 0x100D0F82,
+        //   0x100D1092, 0x100D17DE, 0x100D20EE, 0x100D2A9E) and then apply the groups-mask filter; the engine's all-hits
+        //   report keeps a hit whose shape has a user record (RaycastReportAll::onHit 0x00828400), which a twin has,
+        //   its box's owner copied to it (0x00820120). So NearestHit and CastAll meet the twins;
+        // - overlaps (overlapSphere/AABB/OBB/CapsuleShapes): met as any shape. Their per-shape filter passes over a
+        //   shape for its actor's NX_AF_DISABLE_COLLISION alone (0x100CB3FC, and the exact tests' 0x100CB555,
+        //   0x100CB6C5, 0x100CB835) before the groups mask. So CapsuleMeets counts the twins for an overlap;
+        // - sweeps (linearOBBSweep, linearCapsuleSweep): passed over (`testb $0x7` on the flags, then `jne`, at
+        //   0x100CD0FB and 0x100CDAFE in the sweeps' shared worker 0x100CCEB0). So no sweep here meets a twin;
+        // - the character controller (nxcharacter.dll): passed over (its gathering of the touched shapes skips one
+        //   whose `getFlag(NX_TRIGGER_ENABLE)` answers, `pushl $0x7` at 0x10008999). So the controller's move does not.
+        float triggerMargin = 0.0F;
         // Model's sound material (first top node's MMHNodeSoundMaterial; 0 with none).
         std::int32_t soundMaterial = 0;
         Pose placed;
@@ -249,6 +269,43 @@ struct dl_collision
 
 namespace
 {
+
+// A box's trigger twin (Physics::MakeTriggerBoxShapeDesc 0x0081C9B0): the box at its own pose, each half extent grown
+// by the margin, its groups mask the box's.
+Solid TriggerTwin(const Solid &box, float margin)
+{
+    Solid twin = box;
+    for (auto &half : twin.dimensions)
+        half += margin;
+    return twin;
+}
+
+// Calls `visit(twin, bits)` for each trigger twin of a placeable that `mask` meets: one for each of its boxes
+// (dl_collision::Prop::triggerMargin), under the placeable's mask where it has one written over its shapes'.
+template <class F> void ForEachTwin(const dl_collision::Prop &p, std::uint32_t mask, F &&visit)
+{
+    if (!p.enabled || p.triggerMargin <= 0.0F)
+        return;
+    for (std::size_t at = 0; at < p.solids.size(); ++at)
+    {
+        const auto &box = p.solids[at];
+        const std::uint32_t bits = p.mask != 0 ? p.mask : box.bits0;
+        if (box.kind == physics::Kind::Box && physics::Meets(bits, mask))
+            visit(TriggerTwin(box, p.triggerMargin), bits, at);
+    }
+}
+
+// Where a ray enters a trigger twin, as the SDK's box answers a ray (BoxShape::raycast 0x1003A060 in PhysXCore.dll
+// 2.8.1.21): the one point of entry, and nothing for a ray that starts inside the box (NxRayAABBIntersect2 0x1017A440
+// answers 0 for an origin within the bounds on every axis, 0x1017A602..0x1017A619, and the shape answers false,
+// 0x1003A41A). physics::Ray answers the far face for a start inside, marked `back`.
+std::optional<physics::RayHit> TwinRay(const Solid &twin, const Point &from, const Point &dir, float least, float most)
+{
+    auto hit = physics::Ray(from, dir, least, most, twin.kind, twin.dimensions, twin.radius, twin.height, twin.pose);
+    if (hit && hit->back)
+        return std::nullopt;
+    return hit;
+}
 
 const physics::Bounds *SolidIndexOf(const dl_collision &c, const dl_collision::Prop &p)
 {
@@ -299,7 +356,9 @@ CapsuleBox BoxOf(const physics::Capsule &capsule)
             {capsule.radius, capsule.radius, capsule.p1[2] - capsule.p0[2]}};
 }
 
-bool CapsuleMeets(const dl_collision &c, const physics::Capsule &capsule, std::uint32_t mask,
+// `triggers`: whether the placeables' trigger twins count, as they do for the SDK's overlaps and do not for its
+// sweeps (dl_collision::Prop::triggerMargin).
+bool CapsuleMeets(const dl_collision &c, const physics::Capsule &capsule, std::uint32_t mask, bool triggers,
                   const std::optional<CapsuleBox> &box = std::nullopt)
 {
     auto meets = [&](const MaskedMeshes &trees, const std::vector<Solid> &solids, const physics::Bounds *index,
@@ -328,8 +387,20 @@ bool CapsuleMeets(const dl_collision &c, const physics::Capsule &capsule, std::u
     if (meets(c.level, c.solids, c.solidIndex.get(), 0))
         return true;
     for (const auto &prop : c.props)
-        if (prop.enabled && meets(prop.meshes, prop.solids, SolidIndexOf(c, prop), prop.mask))
+    {
+        if (!prop.enabled)
+            continue;
+        if (meets(prop.meshes, prop.solids, SolidIndexOf(c, prop), prop.mask))
             return true;
+        bool twinMet = false;
+        if (triggers)
+            ForEachTwin(prop, mask, [&](const Solid &twin, std::uint32_t, std::size_t) {
+                twinMet = twinMet || physics::Overlaps(capsule, twin.kind, twin.dimensions, twin.radius, twin.height,
+                                                       twin.pose);
+            });
+        if (twinMet)
+            return true;
+    }
     return false;
 }
 
@@ -479,9 +550,16 @@ bool NearestHit(const dl_collision &c, const Point &from, const Point &dir, std:
     };
     cast(c.level, c.solids, c.solidIndex.get(), -1, 0, 0);
     for (std::size_t i = 0; i < c.props.size(); ++i)
-        if (c.props[i].enabled)
-            cast(c.props[i].meshes, c.props[i].solids, SolidIndexOf(c, c.props[i]), static_cast<std::int32_t>(i),
-                 c.props[i].mask, c.props[i].soundMaterial);
+    {
+        const auto &p = c.props[i];
+        if (!p.enabled)
+            continue;
+        const auto prop = static_cast<std::int32_t>(i);
+        cast(p.meshes, p.solids, SolidIndexOf(c, p), prop, p.mask, p.soundMaterial);
+        ForEachTwin(p, mask, [&](const Solid &twin, std::uint32_t bits, std::size_t) {
+            keep(TwinRay(twin, from, dir, least, best), bits, twin.room, p.soundMaterial, prop, &twin);
+        });
+    }
     return found;
 }
 
@@ -560,10 +638,23 @@ uint32_t CastAll(const dl_collision *c, const float from[3], const float to[3], 
             };
 
             cast(c->level, c->solids, c->solidIndex.get(), -1, 0, 0);
+            // The twins the hits point at, kept until their edge angles are worked out below.
+            std::deque<Solid> twins;
             for (std::size_t i = 0; i < c->props.size(); ++i)
-                if (c->props[i].enabled)
-                    cast(c->props[i].meshes, c->props[i].solids, SolidIndexOf(*c, c->props[i]),
-                         static_cast<std::int32_t>(i), c->props[i].mask, c->props[i].soundMaterial);
+            {
+                const auto &p = c->props[i];
+                if (!p.enabled)
+                    continue;
+                const auto prop = static_cast<std::int32_t>(i);
+                cast(p.meshes, p.solids, SolidIndexOf(*c, p), prop, p.mask, p.soundMaterial);
+                // One hit a twin, where the ray enters it, on either kind of all-hits ray: the SDK's box answers a ray
+                // once (TwinRay), and the two-sided ray's far faces are the stepping ray's own.
+                ForEachTwin(p, mask, [&](const Solid &made, std::uint32_t bits, std::size_t at) {
+                    const Solid &twin = twins.emplace_back(made);
+                    if (const auto h = TwinRay(twin, a, unit, kRayEpsilon, length))
+                        record(*h, bits, twin.room, p.soundMaterial, prop, &twin, 1, p.solids.size() + at, 0);
+                });
+            }
 
             const auto order = [](const RankedHit &lhs, const RankedHit &rhs) {
                 return std::tie(lhs.hit.distance, lhs.hit.prop, lhs.isSolid, lhs.shape, lhs.sub) <
@@ -867,6 +958,14 @@ extern "C"
         });
     }
 
+    void dl_collision_prop_set_trigger_margin(dl_collision *c, uint32_t prop, float margin)
+    {
+        Guard([&] {
+            if (c && prop < c->props.size())
+                c->props[prop].triggerMargin = margin;
+        });
+    }
+
     void dl_collision_prop_set_pose(dl_collision *c, uint32_t prop, const float at[3], const float turn[4])
     {
         Guard([&] {
@@ -995,7 +1094,7 @@ extern "C"
                 if (!c || !feet)
                     return 0;
                 const auto capsule = physics::CreatureCapsule({feet[0], feet[1], feet[2]}, radius, height, centre_above);
-                return CapsuleMeets(*c, capsule, mask, BoxOf(capsule)) ? 1 : 0;
+                return CapsuleMeets(*c, capsule, mask, true, BoxOf(capsule)) ? 1 : 0;
             },
             0);
     }
@@ -1007,7 +1106,7 @@ extern "C"
                 if (!c || !centre)
                     return 0;
                 const auto sphere = physics::SphereAt({centre[0], centre[1], centre[2]}, radius);
-                return CapsuleMeets(*c, sphere, mask) ? 1 : 0;
+                return CapsuleMeets(*c, sphere, mask, true) ? 1 : 0;
             },
             0);
     }
@@ -1021,7 +1120,7 @@ extern "C"
                     return 0;
                 const Point a{from[0], from[1], from[2]};
                 const physics::Capsule capsule{a, Point{a[0], a[1], a[2] + height}, radius};
-                if (CapsuleMeets(*c, capsule, mask))
+                if (CapsuleMeets(*c, capsule, mask, false))
                 {
                     std::copy(a.begin(), a.end(), centre);
                     return 1;

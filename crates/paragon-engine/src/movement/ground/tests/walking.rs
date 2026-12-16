@@ -671,3 +671,71 @@ fn walk_segment_caps_a_climb_at_the_clearance() {
         "uncapped: passes over it"
     );
 }
+
+/// GroundHeight (0x00685430) beside a placeable with trigger twins (`Ground::set_trigger_twins`): its rays are the
+/// SDK's closest and all-shapes rays, which meet a twin as any shape. A placeable's twin has its box's mask, so over a
+/// Nonwalkable placeable (an invisible area transition's 0x81000004) ray 1 meets the Nonwalkable twin where it met the
+/// Nonwalkable box or, in the margin about the box, the floor, and ray 2 gives the floor either way: the ground of a
+/// creature standing in the twin's margin is the floor it stands on.
+#[test]
+fn ground_height_0x00685430_a_nonwalkable_trigger_twin_is_no_ground() {
+    /// The door's box, 1 m on a side, stands on the floor beside the origin's column: the column is in the twin's
+    /// margin and clear of the box.
+    const DOOR_PROP: u32 = 1;
+    let g = floors(true, &[(0.0, PLACEABLES_GROUP)]);
+    let door = add(
+        &g,
+        OWNER + 1,
+        &phy_of_actors(&[[0.0; 3]]),
+        &[],
+        [HALF_EXTENT + TRIGGER_MARGIN * 0.5, 0.0, HALF_EXTENT],
+        true,
+    );
+    assert_eq!(door, DOOR_PROP);
+    g.0.collision
+        .write()
+        .unwrap()
+        .set_prop_mask(door, PLACEABLES_GROUP | NONWALKABLE);
+    assert!(near(ground_z(&g, 0.0), 0.0));
+    g.set_trigger_twins(door, true);
+    // From the floor (ray 1 starts inside the twin, which answers nothing) and from over the twin (ray 1 meets its
+    // top, Nonwalkable, and ray 2 takes the floor).
+    assert!(near(ground_z(&g, 0.0), 0.0));
+    assert!(near(ground_z(&g, 2.0), 0.0));
+    // The cutscene actors' trace (0x007D8EB0) passes over it too.
+    assert_eq!(g.trace_ground_height([0.0, 0.0, 0.0], 5.0), Some(0.0));
+}
+
+/// A creature's controller and a trigger twin (`Ground::set_trigger_twins`): the controller's move passes over
+/// trigger shapes (nxcharacter.dll skips a shape whose `getFlag(NX_TRIGGER_ENABLE)` answers, 0x10008999), so a walker
+/// goes through the twin's margin and is stopped by the box, where it was stopped before the scene had twins; its
+/// report capsule overlaps the twin there, which is the collision event's (`Ground::placeable_contacts_into`).
+#[test]
+fn a_controller_walks_through_a_trigger_twin_to_its_box() {
+    let wall = |twins: bool| {
+        let g = scene(&[]);
+        // A floor 20 m across, its top at 0, and a wall 2 m high across the walker's way, its near face 2 m along x.
+        let slab = |half: [f32; 3]| phy_with_box_dimensions(&[(PHY_BOX, [0.0; 3], true)], PHY_MASK_PLACEABLES, half);
+        add(&g, OWNER, &slab([10.0, 10.0, 0.5]), &[], [0.0, 0.0, -0.5], true);
+        let prop = add(&g, OWNER + 1, &slab([0.25, 2.0, 1.0]), &[], [2.25, 0.0, 1.0], true);
+        g.set_trigger_twins(prop, twins);
+        g
+    };
+    let walk = |g: &Ground| {
+        let mut feet = [0.0, 0.0, 0.0];
+        let mut slide = controller::Slide(0.0);
+        for _ in 0..120 {
+            let stepped = g.controller_step(feet, [3.0, 0.0], CAPSULE, &[], &mut slide, 1.0 / 30.0);
+            feet = stepped.feet.to_array();
+        }
+        feet[0]
+    };
+    let bare = walk(&wall(false));
+    let twinned = walk(&wall(true));
+    assert!((bare - twinned).abs() < 1e-4, "{bare} {twinned}");
+    assert!(
+        twinned > 2.0 - TRIGGER_MARGIN - CAPSULE.radius + 0.05,
+        "in the twin's margin: {twinned}"
+    );
+    assert!(twinned < 2.0 - CAPSULE.radius + 0.01, "stopped by the box: {twinned}");
+}

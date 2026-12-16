@@ -349,3 +349,137 @@ fn room_hits_ignores_stacked_props_above_level_floor() {
     let hits = scene.room_hits([0.0, 0.0, 10.0]);
     assert!(!hits.is_empty() && hits.iter().all(|&r| r == 7), "{hits:?}");
 }
+
+/// A placeable's trigger twins in every query of the scene, each as the game's SDK treats a trigger shape
+/// (`Collision::set_prop_trigger_margin`). The twin of a box is the box at its own pose with each half extent grown by
+/// the margin and the box's groups mask (`PhysicsActor::CreateTriggerShapes` 0x00820120 over `MakeTriggerBoxShapeDesc`
+/// 0x0081C9B0), a shape of the placeable's own actor; a sphere, a capsule or a mesh has none (`isBox()`, else null).
+/// - Rays meet it, once, where they enter it, as the placeable's shape, and not from inside it (PhysXCore.dll
+///   2.8.1.21: the raycast callbacks pass over `NX_SF_DISABLE_RAYCASTING` alone, 0x100D0F82; `BoxShape::raycast`
+///   0x1003A060).
+/// - Overlaps count it (their filter passes over the actor's `NX_AF_DISABLE_COLLISION` alone, 0x100CB3FC).
+/// - Sweeps pass through it (`testb $0x7` then `jne`, 0x100CD0FB) and so does the controller (nxcharacter.dll
+///   0x10008999).
+#[test]
+fn a_placeables_trigger_twin_is_met_by_rays_and_overlaps_and_not_by_sweeps_or_the_controller() {
+    const MARGIN: f32 = 0.2;
+    /// The box's half extent, and where its twin's face is.
+    const HALF: f32 = 0.5;
+    const TWIN: f32 = HALF + MARGIN;
+    let mut scene = Collision::new();
+    let prop = placeable(
+        &mut scene,
+        &[box_part(PLACEABLES, [0.0; 3], [HALF; 3])],
+        [0.0; 3],
+        UNTURNED,
+    );
+    // A sphere beside it: no kind but a box has a twin.
+    let ball = placeable(
+        &mut scene,
+        &[round_part(super::SPHERE, [0.0; 3], HALF, 0.0)],
+        [0.0, 10.0, 0.0],
+        UNTURNED,
+    );
+    let (from, to) = ([-4.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+    let first = |scene: &Collision, from: [f32; 3], to: [f32; 3]| scene.cast(from, to, PLACEABLES);
+    let entry = |scene: &Collision| first(scene, from, to).expect("the placeable").distance;
+    let ball_entry = |scene: &Collision| {
+        first(scene, [-4.0, 10.0, 0.0], [4.0, 10.0, 0.0])
+            .expect("the sphere")
+            .distance
+    };
+    let capsule_beside =
+        |scene: &Collision| scene.overlaps_capsule([TWIN - 0.05, 0.0, -0.2], 0.05, 0.1, 0.2, PLACEABLES);
+    let sphere_beside = |scene: &Collision| scene.overlaps_sphere([TWIN - 0.05, 0.0, 0.0], 0.05, PLACEABLES);
+    assert!((entry(&scene) - (4.0 - HALF)).abs() < 1e-3, "the box's face");
+    assert!(!capsule_beside(&scene) && !sphere_beside(&scene));
+
+    scene.set_prop_trigger_margin(prop, MARGIN);
+    scene.set_prop_trigger_margin(ball, MARGIN);
+
+    // The closest ray: the twin's face, the placeable's own.
+    let hit = first(&scene, from, to).expect("the twin");
+    assert!((hit.distance - (4.0 - TWIN)).abs() < 1e-3, "the twin's face: {hit:?}");
+    assert_eq!(hit.prop, Some(prop));
+    assert_eq!(hit.bits0 & PLACEABLES, PLACEABLES);
+    assert!((ball_entry(&scene) - (4.0 - HALF)).abs() < 1e-3, "a sphere has no twin");
+    // The twin is grown on every axis: a ray passing 0.1 m over the box meets the twin alone.
+    let over = first(&scene, [-4.0, 0.0, HALF + 0.1], [4.0, 0.0, HALF + 0.1]).expect("the twin");
+    assert_eq!(over.prop, Some(prop));
+    // A ray that starts inside the twin does not meet it: the box's face is the first.
+    let inside = first(&scene, [-(TWIN - 0.1), 0.0, 0.0], to).expect("the box");
+    assert!((inside.distance - (TWIN - 0.1 - HALF)).abs() < 1e-3, "{inside:?}");
+    // And one that starts inside it and leaves by its far face meets nothing.
+    assert!(first(&scene, [TWIN - 0.1, 0.0, 0.0], to).is_none());
+    // Every hit of a ray: the twin once, where the ray enters it, then the box's faces, all the placeable's.
+    let fronts = scene.cast_all_front(from, to, PLACEABLES, 8);
+    let distances: Vec<f32> = fronts.iter().map(|h| h.distance).collect();
+    assert_eq!(fronts.len(), 2, "{fronts:?}");
+    assert!(
+        (distances[0] - (4.0 - TWIN)).abs() < 1e-3 && (distances[1] - (4.0 - HALF)).abs() < 1e-3,
+        "{distances:?}"
+    );
+    assert!(fronts.iter().all(|h| h.prop == Some(prop)));
+    let all = scene.cast_all(from, to, PLACEABLES, 8);
+    assert_eq!(all.len(), 3, "the twin's entry and the box's two faces: {all:?}");
+    // A ray under a mask the box is not in meets neither.
+    assert!(first(&scene, from, to).is_some() && scene.cast(from, to, STATIC_GEOMETRY).is_none());
+    // A placeable's mask written over its shapes' is its twins' too (`PhysicsActor::SetGroupsMask` 0x0081E5F0 writes
+    // every shape of the actor).
+    scene.set_prop_mask(prop, STATIC_GEOMETRY);
+    let masked = scene
+        .cast(from, to, STATIC_GEOMETRY)
+        .expect("the twin under the written mask");
+    assert!((masked.distance - (4.0 - TWIN)).abs() < 1e-3);
+    assert!(first(&scene, from, to).is_none());
+    scene.set_prop_mask(prop, 0);
+
+    // The overlaps count the twin.
+    assert!(capsule_beside(&scene) && sphere_beside(&scene));
+    assert!(!scene.overlaps_sphere([TWIN + 0.1, 0.0, 0.0], 0.05, PLACEABLES));
+    assert!(!scene.overlaps_sphere([TWIN - 0.05, 0.0, 0.0], 0.05, STATIC_GEOMETRY));
+
+    // The sweeps pass through it and stop at the box.
+    let stop = scene
+        .sweep_capsule([-4.0, 0.0, 0.0], [0.0, 0.0, 0.0], 0.1, 0.1, PLACEABLES)
+        .expect("the box");
+    assert!((stop[0] + HALF + 0.1).abs() < 1e-2, "{stop:?}");
+    let touch = scene
+        .sweep_first([-4.0, 0.0, -0.05], 0.1, 0.1, [4.0, 0.0, 0.0], PLACEABLES, &[])
+        .expect("the box");
+    assert!((touch.point[0] + HALF).abs() < 1e-2, "{touch:?}");
+    // A sweep that starts inside the twin, clear of the box, is not stopped where it starts.
+    let started_inside = scene.sweep_capsule([-(TWIN - 0.02), 0.0, 0.0], [0.0, 0.0, 0.0], 0.05, 0.05, PLACEABLES);
+    assert!(
+        started_inside.is_some_and(|at| (at[0] + HALF + 0.05).abs() < 1e-2),
+        "{started_inside:?}"
+    );
+    // And so does a controller: it walks into the twin and is stopped by the box.
+    let movement = super::super::ControllerMove {
+        centre: [-3.0, 0.0, 0.0],
+        radius: 0.2,
+        height: 0.2,
+        motion: [3.0, 0.0, 0.0],
+        step_offset: 0.0,
+        contact_offset: 0.01,
+        slope_limit: 0.5,
+        min_distance: 0.001,
+        elapsed: 1.0 / 30.0,
+        mask: PLACEABLES,
+    };
+    let walked = scene
+        .move_controller(movement, &[])
+        .expect("the controller moves")
+        .centre[0];
+    assert!(walked > -(TWIN + 0.2) + 0.05, "inside the twin's reach: {walked}");
+    assert!((walked + HALF + 0.2).abs() < 0.05, "against the box: {walked}");
+
+    // A placeable out of the scene has no twin in it.
+    scene.set_prop_enabled(prop, false);
+    assert!(first(&scene, from, to).is_none() && !sphere_beside(&scene));
+    scene.set_prop_enabled(prop, true);
+    // The twins taken away, the box's face is the first again and the overlaps are the box's.
+    scene.set_prop_trigger_margin(prop, 0.0);
+    assert!((entry(&scene) - (4.0 - HALF)).abs() < 1e-3);
+    assert!(!capsule_beside(&scene) && !sphere_beside(&scene));
+}

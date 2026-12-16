@@ -1133,3 +1133,149 @@ fn the_hero_walks_from_the_prisoners_cage_up_the_ramp_to_alistair() {
         );
     }
 }
+
+/// Redcliffe's Fade (`arl300ar_fade`), the portal to platform 4: an invisible double door (`plc_invisdbldr_01_0`, one
+/// box 4 m by 0.3 m by 3.4 m) the area places 0.776 m under the ramp's surface, its model with no crust hook, so the
+/// ray of a use runs to a point under the ground (`Combat::LineOfSight` 0x0067C750, `GetStrikePoint` 0x0074D580) and
+/// meets the ramp 0.7 m short of it. Its type has EnableCollisionEvent, so its box has a trigger twin 0.2 m larger
+/// (`CCPlaceable::AddToScene` 0x0074F7A0), which the SDK's rays meet as the door's own shape, the ray's target, which
+/// lets the sight through (`CCArea::LineOfSight` 0x0067C4BB). The twin stands out of the ramp before the door:
+/// - `MeleeRingSpot` (0x0074F240): a patch spot is seen from a head high enough, and is the spot; else
+///   `GetSafeLocation` about the door passes over the candidates whose footprint ray meets the twin, and the spot is
+///   0.64 m before the door;
+/// - from either the use's ray meets the twin before the ramp, for an elf's head and a human's: `UseObject`
+///   (0x007A78F0) goes on to the door's USE.
+///
+/// Without the twin (as the scene was before it had them) the one spot is 0.56 m before the door, and the ramp is met
+/// first from it: the use is refused (-1) wherever it starts.
+#[test]
+fn the_fades_buried_portal_is_seen_from_its_use_spot_through_its_trigger_twin() {
+    use paragon_core::game::combat::attack::line_of_sight::{PLC_AT_DEST_AREA_TAG, sight_ray_from};
+    use paragon_core::game::traps::{REPORT_CAPSULE_SCALE, TRIGGER_MARGIN};
+    /// The portal's type, "Area Transition, Invisible, Double".
+    const APPEARANCE: i32 = 162;
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let area = Area::read(&install, "arl300ar_fade").expect("area");
+    let mut grid = bare_grid(&install, &area.layout);
+    let ground = Ground::read(&install, &area.layout)
+        .walk()
+        .cloned()
+        .expect("the Fade's collision");
+    let mut world = paragon_core::world::World::default();
+    let mut door = None;
+    for p in &area.placeables {
+        let Some(appearance) = crate::world::area::placeable_appearance(&install, &p.template) else {
+            continue;
+        };
+        let id = add_placed(&mut world, p, appearance, 0);
+        world.placeable_mut(id).expect("placeable").load(p.state);
+        stamp_placed(&install, &mut grid, p, p.state);
+        if p.tag == "arl300ip_to_platform_4" {
+            assert_eq!(appearance, APPEARANCE);
+            door = Some(id);
+        } else {
+            add_placeable_shapes(&install, &world, &ground, id, appearance, false);
+        }
+    }
+    let door = door.expect("the portal");
+    // Its type's BaseType (a door's, the byte the template's load sets) and its instance's destination, which together
+    // make its sight ray take the level's shapes too (`HasLosMask` 0x0074D250).
+    world.placeable_mut(door).expect("placeable").base_type =
+        paragon_data::placeable_types::base_type(&install, APPEARANCE);
+    world
+        .script_state_mut(door)
+        .expect("its locals")
+        .locals
+        .strings
+        .insert(PLC_AT_DEST_AREA_TAG.into(), "arl300ar_fade".into());
+    let place = world.place(door).expect("placed");
+    let origin = place.position.glam();
+    let (phy, mmh) = crate::movement::ground::model_shapes(&install, "plc_invisdbldr_01_0").expect("its shapes");
+    let prop = ground
+        .add_placeable(
+            door,
+            &phy,
+            &mmh,
+            origin.to_array(),
+            Quat::from_rotation_z(place.facing().to_radians()).to_array(),
+            true,
+            true,
+        )
+        .expect("the door's prop");
+    assert!(crate::movement::ground::has_collision_event(&install, APPEARANCE));
+    let surface = ground.height([origin.x, origin.y, origin.z + 2.0]);
+    assert!(
+        (surface - origin.z - 0.776).abs() < 0.01,
+        "the ramp over the origin is at {surface}"
+    );
+    // A party member's movement radius, max(0.6 x PersonalSpace, 0.1) of the floor 0.35 (0x006B1ED0).
+    let probe = SafeProbe {
+        half: 0.6 * WALKER_RADIUS,
+        ..SafeProbe::default()
+    };
+    // Where the save's hero stands, 30 m off, and a place 1.6 m before the door on the ramp.
+    let starts = [Vec2::new(71.53, 75.74), Vec2::new(75.6, 46.7)];
+    // GetHeight(1) of an elf, of a human, and the default.
+    let heads = [1.45, 1.54, DEFAULT_HEAD];
+    let spot = |start: Vec2, head: f32| {
+        let user = start.extend(ground.height([start.x, start.y, origin.z + 3.0]));
+        use_spot(
+            &install,
+            &grid,
+            &world,
+            door,
+            Some(&ground),
+            user,
+            WALKER_RADIUS,
+            head,
+            false,
+            &probe,
+        )
+        .expect("a spot")
+    };
+    let sees = |from: Vec2, head: f32| {
+        let feet = ground.height([from.x, from.y, origin.z + 3.0]);
+        let ray = sight_ray_from(&world, from.extend(feet + head).core(), door).expect("a ray");
+        ground.attack_sight(
+            ray.from.to_array(),
+            ray.to.to_array(),
+            door,
+            ray.end.to_array(),
+            ray.mask,
+        )
+    };
+    let facing = paragon_core::world::doors::facing_direction(place.facing());
+    let before = |at: Vec2| (at - origin.truncate()).dot(Vec2::new(facing.x, facing.y));
+    // The scene without the twin: the one spot, and the ramp met first from it.
+    for start in starts {
+        for head in heads {
+            let bare = spot(start, head);
+            assert!(
+                bare.distance(origin.truncate() + Vec2::new(0.25, 0.5)) < 0.01,
+                "{start} {head}: {bare}"
+            );
+            assert!(!sees(bare, head), "{start} {head}: the ramp is met first");
+        }
+    }
+    // And with it.
+    ground.set_trigger_twins(prop, true);
+    for start in starts {
+        for head in heads {
+            let twinned = spot(start, head);
+            assert!(
+                sees(twinned, head),
+                "{start} {head}: the twin is met above the ground, before the ramp"
+            );
+            // The spot is clear of the twin: the walk to it raises no collision event, the use is the click's own.
+            assert!(before(twinned) - REPORT_CAPSULE_SCALE * probe.half > 0.15 + TRIGGER_MARGIN);
+        }
+    }
+    // From the ramp the patch's spots are passed over and the spot is the first of the rings about the door clear of
+    // the twin, 0.64 m before it; from afar a human's head sees the door from the patch's line spot, 1.06 m before it.
+    let near = spot(starts[1], heads[1]);
+    assert!(near.distance(origin.truncate() + Vec2::new(0.5, 0.5)) < 0.01, "{near}");
+    let far = spot(starts[0], DEFAULT_HEAD);
+    assert!((before(far) - 1.056).abs() < 0.01, "{far}");
+}

@@ -291,3 +291,148 @@ fn raycast_all_segment_meets_only_shapes_in_the_mask() {
     assert_eq!(g.object_ids(from, to, PLACEABLES_GROUP).len(), 1);
     assert!(g.object_ids(from, to, SIGHT_MASK & !PLACEABLES_GROUP).is_empty());
 }
+
+/// Fixture: the prop of the first placeable put in a scene.
+const FIRST_PROP: u32 = 0;
+
+/// A placeable's trigger twin under the cursor's ray (`Ground::set_trigger_twins`; `CastCursorRay` 0x0070B590 over
+/// `RaycastAllRay` 0x0082E830, the SDK's all-shapes ray, which meets a trigger shape as any other): the ray meets the
+/// twin [`TRIGGER_MARGIN`] before the box, as the placeable's own shape, and `World::Raycast` still keeps one hit for
+/// the object. An object standing before the twin is met first, one behind it after; a camera inside the twin meets
+/// the box and not the twin.
+#[test]
+fn cast_cursor_ray_0x0070b590_meets_a_trigger_twin_as_its_placeables_one_hit() {
+    const BEFORE: u32 = 8;
+    const BEHIND: u32 = 9;
+    let g = boxes_at(&[
+        (OWNER, [5.0, 0.0, 0.0]),
+        (BEFORE, [3.0, 0.0, 0.0]),
+        (BEHIND, [8.0, 0.0, 0.0]),
+    ]);
+    let face = 5.0 - HALF_EXTENT;
+    let met = |g: &Ground, eye: f32| -> Vec<(Option<u32>, f32)> {
+        g.cursor_hits([eye, 0.0, 0.0], [1.0, 0.0, 0.0])
+            .iter()
+            .map(|(hit, owner)| (*owner, eye + hit.distance))
+            .collect()
+    };
+    let at = |hits: &[(Option<u32>, f32)], owner: u32| {
+        hits.iter()
+            .find(|(o, _)| *o == Some(owner))
+            .map(|(_, x)| *x)
+            .expect("met")
+    };
+    let bare = met(&g, 0.0);
+    assert_eq!(
+        bare.iter().map(|(o, _)| *o).collect::<Vec<_>>(),
+        [Some(BEFORE), Some(OWNER), Some(BEHIND)]
+    );
+    assert!((at(&bare, OWNER) - face).abs() < 1e-3, "{bare:?}");
+    g.set_trigger_twins(FIRST_PROP, true);
+    let twinned = met(&g, 0.0);
+    assert_eq!(
+        twinned.iter().map(|(o, _)| *o).collect::<Vec<_>>(),
+        [Some(BEFORE), Some(OWNER), Some(BEHIND)],
+        "one hit for each object, in the same order"
+    );
+    assert!(
+        (at(&twinned, OWNER) - (face - TRIGGER_MARGIN)).abs() < 1e-3,
+        "{twinned:?}"
+    );
+    assert!((at(&twinned, BEFORE) - at(&bare, BEFORE)).abs() < 1e-6);
+    assert!((at(&twinned, BEHIND) - at(&bare, BEHIND)).abs() < 1e-6);
+    // From inside the twin, before the box: the box's face.
+    let inside = met(&g, face - TRIGGER_MARGIN * 0.5);
+    assert!((at(&inside, OWNER) - face).abs() < 1e-3, "{inside:?}");
+}
+
+/// A sound's ray (`SoundOcclusionCache::Query` 0x00A2C700 over `RaycastAllSegment` 0x0082E420) meets a placeable's
+/// trigger twin and then its box, a hit each, both the placeable's: the fold takes the placeable's
+/// `placeable_types.OcclusionFactor` once more. Every type with EnableCollisionEvent has the factor 0 in the game's
+/// table (rows 159, 162, 233, 272 and 523), so the fold is what it was.
+#[test]
+fn collect_ray_hits_meets_a_trigger_twin_and_its_box() {
+    use paragon_core::audio::occlusion::{Occluder, direct_occlusion};
+    let g = boxes_at(&[(OWNER, [5.0, 0.0, 0.0])]);
+    let ray = |g: &Ground| g.sound_ray([0.0; 3], [10.0, 0.0, 0.0]);
+    assert_eq!(ray(&g).len(), 1);
+    g.set_trigger_twins(FIRST_PROP, true);
+    let met = ray(&g);
+    assert_eq!(
+        met.iter().map(|(_, o)| *o).collect::<Vec<_>>(),
+        [Some(OWNER), Some(OWNER)],
+        "{met:?}"
+    );
+    let face = 5.0 - HALF_EXTENT;
+    assert!((met[0].0.distance - (face - TRIGGER_MARGIN)).abs() < 1e-3, "{met:?}");
+    assert!((met[1].0.distance - face).abs() < 1e-3, "{met:?}");
+    assert!(met.iter().all(|(hit, _)| hit.bits0 & PLACEABLES_GROUP != 0));
+    let silent = Occluder::Placeable(0.0);
+    assert_eq!(direct_occlusion(&[silent, silent]), direct_occlusion(&[silent]));
+}
+
+/// The perception ray (`Ground::sees`, FindPerceptionNewcomers 0x006B8540 over `RaycastClosestSegment` 0x0082DEB0)
+/// and a trigger twin: the closest-shape ray meets the twin as it meets the box, so a twinned placeable hides a
+/// creature from [`TRIGGER_MARGIN`] farther out on every side, and a creature standing inside the twin is not hidden
+/// by it (the SDK's box answers nothing to a ray that starts inside it).
+#[test]
+fn is_segment_clear_0x0067c530_a_trigger_twin_blocks_the_perception_ray_as_its_box_does() {
+    let eye = paragon_core::game::combat::perception::EYE_HEIGHT;
+    let (w, a, b) = two_apart(20.0);
+    // A box whose underside is half the margin over the eyes' line.
+    let over = boxes_at(&[(OWNER, [10.0, 0.0, eye + HALF_EXTENT + TRIGGER_MARGIN * 0.5])]);
+    assert!(over.sees(&w, a, b));
+    over.set_trigger_twins(FIRST_PROP, true);
+    assert!(!over.sees(&w, a, b), "the twin reaches down across the line");
+    // A creature inside the twin of a box beside it, and one beyond: the twin is not met from inside, and nothing
+    // else is between them.
+    let (w, a, b) = two_apart(5.0);
+    let beside = boxes_at(&[(OWNER, [0.0, HALF_EXTENT + TRIGGER_MARGIN * 0.5, eye])]);
+    beside.set_trigger_twins(FIRST_PROP, true);
+    assert!(beside.sees(&w, a, b));
+}
+
+/// SetPosition's snap and its like (`OverlapCapsule` 0x0082EC20, the SDK's overlapCapsuleShapes) count a trigger
+/// twin, and the camera's sweep (`SweepCapsule` 0x0082F600, linearCapsuleSweep) does not: a capsule standing in the
+/// twin's margin overlaps, and a swept one stops at the box.
+#[test]
+fn overlap_capsule_0x0082ec20_counts_a_trigger_twin_and_a_sweep_does_not() {
+    let g = boxes_at(&[(OWNER, [5.0, 0.0, 0.0])]);
+    let face = 5.0 - HALF_EXTENT;
+    // A capsule whose side is half the margin short of the box.
+    let radius = 0.1;
+    let feet = [face - TRIGGER_MARGIN * 0.5 - radius, 0.0, -0.25];
+    let overlaps = |g: &Ground| g.overlaps_capsule(feet, radius, 0.3, 0.25);
+    let swept = |g: &Ground| g.camera_sweep([0.0; 3], [5.0, 0.0, 0.0], radius, PLACEABLES_GROUP);
+    assert!(!overlaps(&g));
+    let bare = swept(&g).expect("the box");
+    g.set_trigger_twins(FIRST_PROP, true);
+    assert!(overlaps(&g));
+    let twinned = swept(&g).expect("the box");
+    assert!((twinned[0] - bare[0]).abs() < 1e-6, "{bare:?} {twinned:?}");
+    assert!((twinned[0] - (face - radius)).abs() < 1e-2, "{twinned:?}");
+}
+
+/// `CCArea::IsSegmentClearExceptMover` (0x0067CFA0) casts from its second point to its first (the pushes at
+/// 0x0067D091..0x0067D09F), and the SDK's box answers nothing to a ray that starts inside it: a segment given from
+/// inside a trigger twin's margin out of it is cast from outside in and meets the twin, and the same segment given the
+/// other way round starts inside the twin and is clear. IsLocationSafe's footprint ray (0x0073DE70) is the first kind
+/// at a candidate whose low corner is in a twin.
+#[test]
+fn is_segment_clear_except_mover_casts_from_its_second_point_into_a_trigger_twin() {
+    let g = boxes_at(&[(OWNER, [5.0, 0.0, 0.0])]);
+    let face = 5.0 - HALF_EXTENT;
+    let lift = paragon_core::world::placement::RAY_LIFT;
+    let inside = [face - TRIGGER_MARGIN * 0.5, 0.0, -lift];
+    let outside = [face - 1.0, 0.0, -lift];
+    assert!(g.segment_clear_except_creatures(inside, outside) && g.segment_clear_except_creatures(outside, inside));
+    g.set_trigger_twins(FIRST_PROP, true);
+    assert!(
+        !g.segment_clear_except_creatures(inside, outside),
+        "cast from outside into the twin"
+    );
+    assert!(
+        g.segment_clear_except_creatures(outside, inside),
+        "cast from inside the twin out"
+    );
+}

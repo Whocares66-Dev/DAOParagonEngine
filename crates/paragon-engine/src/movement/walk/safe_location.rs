@@ -52,19 +52,21 @@ pub fn get_safe_location(grid: &WalkGrid, at: [f32; 3], ask: SafeLocationAsk, pr
 }
 
 /// IsLocationSafe's ray at a candidate (DAOLib dev/PATHFINDING.md :61, :409, :415, 266466d, 0x0073DEA1..0x0073DF06 and
-/// 0x0067CFA0, mask 0x02011134): from (x - s, y - s, z) to (x + s, y + s, z + 2 s), both ends lifted 0.500001
-/// (0xB0DAA0), s the probe's half. The closest hit alone decides: it passes when nothing is hit, or the closest is the
-/// mover's own controller (flag 0x10 and the mover's id, 0x0067D0C9); the creatures' controllers, the mover's own among
-/// them, are tested here as capsules in the scene's order (INFERRED: a creature shape's flags byte is 0x10 and its id
-/// is the creature's).
+/// 0x0067CFA0, mask 0x02011134): from (x + s, y + s, z + 2 s) down to (x - s, y - s, z), both ends lifted 0.500001
+/// (0xB0DAA0), s the probe's half. `CCArea::IsLocationSafe` (0x0073DE70) gives `IsSegmentClearExceptMover` (0x0067CFA0)
+/// the low corner first and the high one second (stored at 0x0073DEEA and 0x0073DF01), and that casts from its second
+/// point to its first (the pushes at 0x0067D091..0x0067D09F: the ray's origin `to`, its end `from`), so the ray runs
+/// down. The closest hit alone decides: it passes when nothing is hit, or the closest is the mover's own controller
+/// (flag 0x10 and the mover's id, 0x0067D0C9); the creatures' controllers, the mover's own among them, are tested here
+/// as capsules in the scene's order (INFERRED: a creature shape's flags byte is 0x10 and its id is the creature's).
 pub(crate) fn ray_clear(ground: Option<&Ground>, probe: &SafeProbe, at: [f32; 3]) -> bool {
     const LIFT: f32 = paragon_core::world::placement::RAY_LIFT;
     if !probe.creatures_clear(Vec2::new(at[0], at[1]).core()) {
         return false;
     }
     let s = probe.half;
-    let from = Vec3::new(at[0] - s, at[1] - s, at[2] + LIFT);
-    let to = Vec3::new(at[0] + s, at[1] + s, at[2] + 2.0 * s + LIFT);
+    let from = Vec3::new(at[0] + s, at[1] + s, at[2] + 2.0 * s + LIFT);
+    let to = Vec3::new(at[0] - s, at[1] - s, at[2] + LIFT);
     let direction = to - from;
     let reach = direction.length();
     let along = |placed: Placed| {
@@ -131,10 +133,11 @@ mod physics_tests {
     const BODY_RADIUS: f32 = 0.1;
     /// Fixture: its centre's height over the feet.
     const BODY_ABOVE: f32 = 0.9;
-    /// Fixture: the feet of the nearer of two controllers along the ray's diagonal.
-    const NEAR_FEET: CoreVec3 = CoreVec3::new(-0.1, -0.1, 0.0);
+    /// Fixture: the feet of the nearer of two controllers along the ray, which starts at the footprint's high corner
+    /// (x + s, y + s) and runs down to its low one (0x0067D091..0x0067D09F).
+    const NEAR_FEET: CoreVec3 = CoreVec3::new(0.25, 0.25, 0.0);
     /// Fixture: the feet of the farther.
-    const FAR_FEET: CoreVec3 = CoreVec3::new(0.25, 0.25, 0.0);
+    const FAR_FEET: CoreVec3 = CoreVec3::new(-0.1, -0.1, 0.0);
     /// Fixture: the probe's half size.
     const PROBE_HALF: f32 = 0.35;
 
@@ -175,10 +178,11 @@ mod physics_tests {
 
     /// Fixture: the radius of the level's ball a test's ray meets.
     const BALL_RADIUS: f32 = 0.05;
-    /// Fixture: a ball on the footprint's diagonal ahead of the near controller (the ray at x = y = -0.25 is at z 0.6).
-    const BALL_BEFORE: [f32; 3] = [-0.25, -0.25, 0.6];
-    /// Fixture: a ball on the diagonal behind both controllers (the ray at x = y = 0.25 is at z 1.1).
-    const BALL_BEHIND: [f32; 3] = [0.25, 0.25, 1.1];
+    /// Fixture: a ball on the footprint's diagonal ahead of the controller at [`FAR_FEET`] (the ray, running down from
+    /// the high corner, is at z 1.1 at x = y = 0.25).
+    const BALL_BEFORE: [f32; 3] = [0.25, 0.25, 1.1];
+    /// Fixture: a ball on the diagonal behind that controller (the ray at x = y = -0.25 is at z 0.6).
+    const BALL_BEHIND: [f32; 3] = [-0.25, -0.25, 0.6];
 
     /// `IsSegmentClearExceptMover` 0x0067CFA0 with the flag clear, as IsLocationSafe casts it: the level's shapes and
     /// the controllers are one closest-hit ray (0x0067D0A9). A level shape behind the mover's own controller lets it
@@ -217,11 +221,11 @@ mod physics_tests {
         let (before, behind) = (ball(BALL_BEFORE), ball(BALL_BEHIND));
         assert!(!ray_clear(Some(&behind), &probe(None), at), "the level's shape alone");
         assert!(
-            ray_clear(Some(&behind), &probe(Some(NEAR_FEET)), at),
+            ray_clear(Some(&behind), &probe(Some(FAR_FEET)), at),
             "the mover first, the level behind"
         );
         assert!(
-            !ray_clear(Some(&before), &probe(Some(NEAR_FEET)), at),
+            !ray_clear(Some(&before), &probe(Some(FAR_FEET)), at),
             "the level first, the mover behind"
         );
         let empty = Ground::empty();

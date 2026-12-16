@@ -264,6 +264,23 @@ impl Collision {
         unsafe { sys::dl_collision_prop_set_mask(self.0, prop, mask) }
     }
 
+    /// Gives each box of a placeable its trigger twin: the box at its own pose with every half extent grown by
+    /// `margin`, its groups mask the box's (`PhysicsActor::CreateTriggerShapes` 0x00820120 over
+    /// `MakeTriggerBoxShapeDesc` 0x0081C9B0, which makes one for a box and none for any other kind of shape;
+    /// `CCPlaceable::AddToScene` 0x0074F7A0 calls it with 0.2 for a type whose EnableCollisionEvent is set). The twin is
+    /// a trigger shape of the placeable's own actor, and each query treats it as the game's SDK treats a trigger shape
+    /// (PhysXCore.dll 2.8.1.21 and nxcharacter.dll, read query by query at the native scene's `triggerMargin`):
+    /// - the rays meet it ([`Self::cast`], [`Self::cast_all`], [`Self::cast_all_front`]), once, where they enter it,
+    ///   and not from inside it, as the SDK's box answers a ray; the hit is the placeable's (its prop, its mask);
+    /// - the overlaps count it ([`Self::overlaps_capsule`], [`Self::overlaps_sphere`]);
+    /// - the sweeps pass through it ([`Self::sweep_capsule`], [`Self::sweep_first`]), and so does the controller
+    ///   ([`Self::controller_move`]).
+    ///
+    /// 0 takes the twins away.
+    pub fn set_prop_trigger_margin(&mut self, prop: u32, margin: f32) {
+        unsafe { sys::dl_collision_prop_set_trigger_margin(self.0, prop, margin) }
+    }
+
     /// Moves a placeable's root pose to `at` turned by quaternion `turn` (x, y, z, w), updating its static and
     /// kinematic shapes and controller-scene actors in place without resetting the scene.
     pub fn set_prop_pose(&mut self, prop: u32, at: [f32; 3], turn: [f32; 4]) {
