@@ -8,7 +8,6 @@ use paragon_core::game_modes::enter_leave::ModeStates;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::{GameMode, Interface};
-use paragon_core::world::ActiveModule;
 use paragon_core::world::state::{effects_holder::Effects, object_table::Objects};
 use paragon_core::world::worldmap::WorldMap;
 
@@ -17,36 +16,24 @@ use paragon_core::world::worldmap::WorldMap;
 /// of the screens reported first: whether one of the twelve panels is up (`IsFullScreenPanelShown` 0x00606DB0) and
 /// whether a box is. A training mode's change runs the rule again in core's `SetTrainingMode` (0x00692E90 calls
 /// `OnGameModeChanged` after every change, 0x0069316A). The Escape menu's show hides the HUD whatever the mode's change
-/// left (`GUIMainMenu::OnShow` 0x0072E130 → HideHud), and nothing undoes that until the next change; the same show
-/// turns the tutorials off first ([`paragon_core::world::World::gui_main_menu_on_show`]).
-pub(in crate::ui::gui) fn hud_on_mode_change(
-    tree: Option<Res<SharedTree>>,
-    module: Option<Res<ActiveModule>>,
-    objects: Option<Res<Objects>>,
-    mut interface: Option<ResMut<Interface>>,
-    object_data: Query<(), With<paragon_core::world::state::object::Object>>,
-    mut menu_was_up: Local<bool>,
-) {
-    let (Some(tree), Some(module), Some(objects), Some(interface)) = (tree, module, objects, interface.as_deref_mut())
-    else {
+/// left, and nothing undoes that until the next change: that show is a scene hook ([`main_menu_on_show`]).
+pub(in crate::ui::gui) fn hud_on_mode_change(tree: Option<Res<SharedTree>>, mut interface: Option<ResMut<Interface>>) {
+    let (Some(tree), Some(interface)) = (tree, interface.as_deref_mut()) else {
         return;
     };
     let training = interface.training_mode;
     let mut t = tree.lock();
     t.training = training != 0;
     t.report_screens(interface);
-    let menu = t.up(Screen::MainMenu);
-    if menu && !*menu_was_up {
-        if objects
-            .entity(module.0)
-            .is_some_and(|entity| object_data.contains(entity))
-        {
-            interface.tutorials.enabled = false;
-        }
-        interface.hide_hud();
-    }
-    *menu_was_up = menu;
     t.hud = interface.hud;
+}
+
+/// `GUIMainMenu::OnShow` (0x0072E130), at each show of the Escape menu's scene: the tutorials off where there is a
+/// module ([`paragon_core::world::World::gui_main_menu_on_show`]), then the HUD hidden (the menu's +0xB8, slot +0x74,
+/// `HideHud` 0x00606D50, at 0x0072E179) whatever the mode's change left.
+pub(crate) fn main_menu_on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
+    cx.world.gui_main_menu_on_show();
+    cx.world.interface_mut().hide_hud();
 }
 
 pub(super) const SUMMON_LINK: i32 = 0x3F1;

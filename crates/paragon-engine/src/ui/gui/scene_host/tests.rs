@@ -224,8 +224,9 @@ fn the_creation_movies_end_message_is_delivered_after_its_scene_closes() {
     assert!(state.hero_stats_due);
 }
 
-/// `GUIMainMenu::OnShow` 0x0072E130: the Escape menu's show turns the tutorials off (0x0072E169) and hides the HUD
-/// (0x0072E179, HideHud) whatever the mode's change left: here explore's shown HUD, the mode not yet switched.
+/// `GUIMainMenu::OnShow` 0x0072E130, the Escape menu's scene hook: its show turns the tutorials off (0x0072E169) and
+/// hides the HUD (0x0072E179, HideHud) whatever the mode's change left: here explore's shown HUD, the mode not yet
+/// switched; shown again over itself (closed and shown in one call), it does so again.
 #[test]
 fn the_escape_menus_show_hides_the_hud_and_turns_the_tutorials_off() {
     let mut world = paragon_core::world::World::default();
@@ -237,8 +238,17 @@ fn the_escape_menus_show_hides_the_hud_and_turns_the_tutorials_off() {
     let tree = SharedTree::default();
     let mut app = App::new();
     rules::rules_into(app.world_mut(), world);
+    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
     app.insert_resource(tree.clone())
-        .add_systems(Update, hud_on_mode_change);
+        .insert_resource(crate::world::level::Install(std::sync::Arc::new(
+            paragon_assets::Index::build(&empty, None, None).unwrap(),
+        )))
+        .init_resource::<crate::scripting::ScriptCache>()
+        .init_resource::<Talks>()
+        .init_resource::<crate::ui::saves::SaveJob>()
+        .init_resource::<CharGenState>()
+        .add_message::<crate::ui::scenes::SceneChange>()
+        .add_systems(Update, (crate::ui::scenes::hooks, hud_on_mode_change).chain());
     app.update();
     assert_eq!(tree.lock().hud, Hud::Up);
     assert!(rules::rules(app.world()).interface().tutorials.enabled);
@@ -251,6 +261,10 @@ fn the_escape_menus_show_hides_the_hud_and_turns_the_tutorials_off() {
     app.world_mut().resource_mut::<Interface>().tutorials.enabled = true;
     app.update();
     assert!(rules::rules(app.world()).interface().tutorials.enabled);
+    // `ShowOnlyFullScreen` (0x00611740) of the menu up: its Close and its OnShow, so the tutorials off again.
+    tree.lock().full_screens.show_only(Screen::MainMenu);
+    app.update();
+    assert!(!rules::rules(app.world()).interface().tutorials.enabled);
 }
 
 /// A tree past the start menu with `screen` alone up.

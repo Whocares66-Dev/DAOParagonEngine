@@ -133,28 +133,28 @@ pub(crate) fn start_credits_music(end_credits: bool, chargen: bool) -> MusicComm
     }
 }
 
-/// The credits' show and hide (GUICredits slots 6 and 7): the text read as the scene comes, and the music's credits
-/// start and end.
+/// The credits' show and hide (GUICredits slots 6 and 7, `OnShow` 0x0071FBC0 and `Close` 0x0071F620), at each show
+/// and close of their scene ([`crate::ui::scenes::SceneChange`], in the order called): the text read as the scene
+/// comes, and the music's credits start and end.
 pub(crate) fn show(
     tree: Res<SharedTree>,
     install: Res<Install>,
     mut music: MessageWriter<MusicCommand>,
-    mut was_up: Local<bool>,
+    changes: Option<MessageReader<crate::ui::scenes::SceneChange>>,
 ) {
-    let mut t = tree.lock();
-    let up = t.up(Screen::Credits);
-    if up == std::mem::replace(&mut *was_up, up) {
-        return;
-    }
-    if up {
-        t.credits_text = read_credits(&install.0, &t.credits_name);
-        if t.credits_text.is_none() {
-            warn!("credits: no {}", t.credits_name);
+    let Some(mut changes) = changes else { return };
+    for change in changes.read().filter(|c| c.screen == Screen::Credits) {
+        let mut t = tree.lock();
+        if change.shown {
+            t.credits_text = read_credits(&install.0, &t.credits_name);
+            if t.credits_text.is_none() {
+                warn!("credits: no {}", t.credits_name);
+            }
+            music.write(start_credits_music(t.end_credits, t.credits_chargen)); // 0x005BBA20, from GUICredits::OnShow 0x0071FBC0
+        } else {
+            t.credits_text = None;
+            music.write(end_credits_music(&mut t));
         }
-        music.write(start_credits_music(t.end_credits, t.credits_chargen)); // 0x005BBA20, from GUICredits::OnShow 0x0071FBC0
-    } else {
-        t.credits_text = None;
-        music.write(end_credits_music(&mut t));
     }
 }
 

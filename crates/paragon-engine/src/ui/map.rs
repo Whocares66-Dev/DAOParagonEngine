@@ -194,8 +194,9 @@ pub struct Batch {
     north: Option<(String, i32)>,
     /// The GUI system's accumulator (+0x158) and the count of batches built.
     batches: SharedMapBatches,
-    /// Whether the full map was up last frame: its batch is built when it is shown (`GUIMap::OnShow` 0x0072F410).
-    map_was_up: bool,
+    /// The full map shown since its batch was last built (`GUIMap::OnShow` 0x0072F410 builds it), told by the scene
+    /// hooks ([`crate::ui::scenes::SceneChange`]).
+    map_shown: bool,
     /// Cached localized race names (`RACES_TABLE`) for `Objects.<id>.Stats.RaceName` map tooltips.
     races: HashMap<i32, String>,
     /// Cached `waypointtypes` (table 106) `Icon` strings by waypoint type ID.
@@ -233,7 +234,12 @@ pub fn map_view(
     mut cache: Local<Option<(String, String, Option<AreaMap>)>>,
     mut fog: Local<Fog>,
     (camera, time, mut batch): (Option<Res<crate::camera::GameCamera>>, Res<Time<Real>>, Local<Batch>),
+    scenes: Option<MessageReader<crate::ui::scenes::SceneChange>>,
 ) -> MapViewTold {
+    // Read every frame, whatever returns early below, so a show waits for the batch it asks.
+    if scenes.is_some_and(|mut s| s.read().any(|c| c.screen == Screen::Map && c.shown)) {
+        batch.map_shown = true;
+    }
     let settings = crate::settings::Settings::in_world(world);
     let rules_generation = world.get_resource::<rules::RulesReplaced>().map_or(0, |r| r.0);
     let mut fog_reset = fog.sync_rules_generation(rules_generation);
@@ -393,8 +399,7 @@ pub fn map_view(
     // `UpdateSharedMapCreatures` (0x00610D50) is called for the minimap each frame (`CCParty::UpdateHostileIndicators`
     // 0x00633E10) and for the full map when it is shown (`GUIMap::OnShow` 0x0072F410, with -1 s), on the one
     // accumulator.
-    let shown_now = map_up && !batch.map_was_up;
-    batch.map_was_up = map_up;
+    let shown_now = std::mem::take(&mut batch.map_shown) && map_up;
     let scale = tree.lock().minimap_scale;
     let (mut minimap_batch, mut map_batch): (Option<Built>, Option<Built>) = (None, None);
     for (minimap, dt) in [(true, time.delta_secs()), (false, MAP_ON_SHOW_DT)] {
