@@ -58,7 +58,7 @@ pub use interface::{
 };
 pub use notifications::{
     AlertRequest, ApprovalNotice, FloatyRequest, ItemsReceived, LevelUpNotice, Notice, PartyMade, Popup,
-    PortraitRender, QuestBanner, QuestNotice,
+    PortraitRender, QuestBanner, QuestNotice, ResponsesShown,
 };
 
 /// The creature local SetPhysicsController writes: the engine's well-known script variable 11, key {0, 0xB} (DAOLib

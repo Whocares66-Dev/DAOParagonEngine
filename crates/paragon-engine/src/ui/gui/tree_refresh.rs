@@ -76,6 +76,7 @@ impl RefreshCache {
 /// The data tree made again from the rules, each frame.
 pub(super) fn refresh_tree(
     mut selection_changes: MessageReader<SelectionChanged>,
+    mut responses_shown: MessageReader<paragon_core::gui::ResponsesShown>,
     tree: Res<SharedTree>,
     world: &World,
     install: Res<Install>,
@@ -175,6 +176,11 @@ pub(super) fn refresh_tree(
         .as_ref()
         .is_some_and(crate::conversation::cutscene::Playing::runs_on_past_voice);
     tree.conversation = dialogue.shown(&talks, held.0, cut_runs_on, time.elapsed_secs());
+    // Each run of the dialogue's `ShowResponses` (0x00690B70) tells the movie's observers of the replies and of the
+    // ready flag, whatever the two now hold.
+    for _ in responses_shown.read() {
+        tree.responses_shown();
+    }
     if let Some(c) = &tree.conversation
         && c.responses.iter().any(|(_, icon)| *icon != 0)
     {

@@ -13,10 +13,12 @@ impl Screen {
         (self.npc_line, &self.replies)
     }
 
-    /// `ShowResponses` (0x00690B70): the replies offered, an empty list until the line's time is up.
-    pub(in crate::conversation) fn offer(&mut self, replies: Vec<u32>) {
+    /// `ShowResponses` (0x00690B70): the replies offered, an empty list until the line's time is up, and the run told
+    /// the interface ([`crate::gui::ResponsesShown`]), whose observers of the replies and the ready flag each run tells.
+    pub(in crate::conversation) fn offer(&mut self, world: &mut crate::world::World, replies: Vec<u32>) {
         self.replies.clear();
         self.replies.extend(replies.into_iter().map(Reply::of));
+        world.tell(crate::gui::ResponsesShown);
     }
 
     /// `PlayLine`'s tail in a dialogue (0x007F2197): the line played, shown or passed over, its action run, is the one

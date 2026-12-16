@@ -171,7 +171,7 @@ impl Conversation {
         }
         let played = self.finish_line(talk, line, Some(screen));
         if played == Played::GoesOn && !passed {
-            screen.offer(Vec::new());
+            screen.offer(talk.world, Vec::new());
         }
         (played, passed)
     }
@@ -255,7 +255,7 @@ impl Conversation {
                 file.line(i)
                     .map_or((false, false), |r| (!talk.files.line_shows_no_text(r), r.fast_path))
             });
-            screen.offer(offered);
+            screen.offer(talk.world, offered);
         }
         self.spoken.passed = 0;
         ReplyOffer::Shown

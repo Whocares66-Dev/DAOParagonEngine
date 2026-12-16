@@ -86,6 +86,9 @@ pub struct Lists {
     by_list: HashMap<List, Attribute<(usize, u64)>>,
     /// `GUI.SelectedChar` (+0x15C): the screens' creature, none where there is none.
     selected_char: Attribute<Option<u32>>,
+    /// `Conversation.ResponsesReady`'s notices beyond its value's own changes: one for each run of `ShowResponses`
+    /// ([`Lists::responses_shown`]).
+    responses_ready: Notices,
 }
 
 impl Lists {
@@ -118,6 +121,25 @@ impl Lists {
     /// The notices `GUI.SelectedChar` has sent.
     pub fn selected_char_notices(&self) -> Notices {
         self.selected_char.notices()
+    }
+
+    /// A run of `GameModeDialog::ShowResponses` (0x00690B70, [`crate::gui::ResponsesShown`]): it tells the observers of
+    /// the replies whatever the list holds (its `responses.NotifyObservers()`) and those of the ready flag, which
+    /// `ClearResponses` (0x00690700) sets false and the run's end true (`Set` 0x007358C0, a different value each time;
+    /// the movie is told once, the last value, `ScaleformTokenObserver::OnTokenChanged` 0x00524BA0): an offer made
+    /// while the flag is still set from the one before (a shown line's continue taken into the offer of a line passed
+    /// over) is told as the first was, the flag's text the same. The movie draws the replies as its
+    /// `Conversation.ShowResponses(true)` runs (seen in play: called by hand over an offer not told, it drew the three
+    /// replies), which its observer of the flag calls (inferred, #169, from drive_movies.rs's reading of
+    /// Conversation.as).
+    pub fn responses_shown(&mut self) {
+        self.responses_ready = self.responses_ready.next();
+        self.notify(List::Responses);
+    }
+
+    /// The notices `Conversation.ResponsesReady` has sent.
+    pub fn responses_ready_notices(&self) -> Notices {
+        self.responses_ready
     }
 }
 
@@ -221,6 +243,12 @@ impl Tree {
         );
     }
 
+    /// A run of `GameModeDialog::ShowResponses` (0x00690B70) told ([`crate::gui::ResponsesShown`]): the observers of
+    /// the replies and of the ready flag told whatever they hold ([`Lists::responses_shown`]).
+    pub fn responses_shown(&mut self) {
+        self.lists.responses_shown();
+    }
+
     /// The level-up's or creation's list of a kind made again (`AbilityChains::Find` 0x0062E9C0): held, and told to its
     /// observers whatever it holds (0x0062EA45), so each icon watching a member reads it again.
     pub fn chains_found(&mut self, kind: i32, chains: Vec<super::ChainView>) {
@@ -271,6 +299,7 @@ impl Tree {
                         trail = fold_notice(trail, n);
                     }
                 }
+                ["Conversation", "ResponsesReady"] => trail = fold_notice(trail, l.responses_ready_notices()),
                 [root, list, ..] => {
                     let list = match (*root, *list) {
                         ("Journal", "PlotList") => Some(List::ActiveQuests),
