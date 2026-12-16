@@ -1,5 +1,5 @@
 //! Prints what an area places: its creatures and placeables (template, tag, place, active), its
-//! script triggers (tag, kind, script, place) and waypoints: `cargo run --example area --
+//! script triggers (tag, kind, script, place, outline) and waypoints: `cargo run --example area --
 //! bhm600ar_fade_harrowing`.
 use paragon_assets::{Area, AreaObject, Index};
 fn main() {
@@ -25,10 +25,15 @@ fn main() {
     for t in &area.triggers {
         line("trigger", &t.object);
         println!(
-            "          kind {} script {} ({} corners)",
+            "          kind {} script {} ({} corners): {}",
             t.kind,
             t.script,
-            t.outline.len()
+            t.outline.len(),
+            t.outline
+                .iter()
+                .map(|p| format!("({:.2} {:.2} {:.2})", p[0], p[1], p[2]))
+                .collect::<Vec<_>>()
+                .join(" ")
         );
     }
 }
