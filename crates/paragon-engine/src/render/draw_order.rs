@@ -114,6 +114,7 @@ impl Plugin for DrawOrderPlugin {
 #[derive(Resource, Default)]
 struct StageEntities {
     rings: MainEntityHashSet,
+    ring_boxes: MainEntityHashMap<Mat4>,
     characters: MainEntityHashSet,
     bounds_origins: MainEntityHashMap<Vec3>,
     sub_orders: MainEntityHashMap<u32>,
@@ -122,6 +123,7 @@ struct StageEntities {
 fn extract_stages(
     changed: Extract<Query<(Entity, &DrawStage), Changed<DrawStage>>>,
     mut removed: Extract<RemovedComponents<DrawStage>>,
+    bounds: Extract<Query<(&Aabb, &GlobalTransform)>>,
     changed_bounds: Extract<
         Query<
             (Entity, &Aabb, &GlobalTransform),
@@ -152,6 +154,17 @@ fn extract_stages(
                 stages.rings.remove(&entity);
                 stages.characters.insert(entity);
             }
+        }
+    }
+    // Ring meshes use the ordinary mesh transform without vertex deformation. Sample this frame's
+    // world transforms even for retained phase items, so moving a parent also moves the scissor.
+    let stages = &mut *stages;
+    stages.ring_boxes.clear();
+    for &ring in &stages.rings {
+        if let Ok((aabb, transform)) = bounds.get(ring.id()) {
+            let local =
+                Mat4::from_scale_rotation_translation(aabb.half_extents.into(), Quat::IDENTITY, aabb.center.into());
+            stages.ring_boxes.insert(ring, transform.to_matrix() * local);
         }
     }
     for entity in removed_bounds.read() {

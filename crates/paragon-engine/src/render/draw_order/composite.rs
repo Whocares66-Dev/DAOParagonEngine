@@ -65,14 +65,14 @@ struct Transfer {
 }
 
 struct Attachments {
-    // Bevy's own multisampled texture only supports RENDER_ATTACHMENT. Ping-pong between two
-    // sampleable MSAA targets (or ViewTarget's two single-sample textures when MSAA=Off) so
-    // `encode` writes a single `colour` target and `decode` writes the other slot with
-    // `LoadOp::Clear` and zero `discard`, eliminating the third 265 MB `reference` target.
+    // Bevy's own multisampled texture only supports RENDER_ATTACHMENT. Use two sampleable
+    // MSAA slots (or ViewTarget's pair at 1x). Fullscreen transfers swap them, while rings
+    // borrow the spare slot for the original samples inside their rectangles.
     multisampled: Option<[TextureView; 2]>,
     active: AtomicUsize,
     colour: TextureView,
     encode: Transfer,
+    rings: Option<Transfer>,
     decode: Transfer,
 }
 
@@ -144,7 +144,9 @@ fn prepare(
     device: Res<RenderDevice>,
     assets: Res<AssetServer>,
     fullscreen: Res<FullscreenShader>,
-    mut pipelines: Local<HashMap<(TextureFormat, u32, bool), (CachedRenderPipelineId, BindGroupLayoutDescriptor)>>,
+    mut pipelines: Local<
+        HashMap<(TextureFormat, u32, &'static str), (CachedRenderPipelineId, BindGroupLayoutDescriptor)>,
+    >,
 ) {
     views.0.clear();
     for (entity, view, target) in &targets {
@@ -162,7 +164,8 @@ fn prepare(
                         && uses_authored_target(cache.get_render_pipeline_descriptor(item.pipeline))
                 }),
         );
-        let needed = has_gui(&gui, key) || groups.iter().any(|(authored, _)| *authored);
+        let has_rings = has_gui(&gui, key);
+        let needed = has_rings || groups.iter().any(|(authored, _)| *authored);
         let plan = views.0.entry(entity).or_default();
         plan.runs = groups;
         if !needed {
@@ -193,9 +196,9 @@ fn prepare(
             Some([a, b]) => [a, b],
             None => [target.main_texture_view(), target.main_texture_other_view()],
         };
-        let mut transfer = |decode: bool| {
-            let (pipeline, layout) = pipelines.entry((format, samples, decode)).or_insert_with(|| {
-                let label = if decode { "decode" } else { "encode" };
+        let mut transfer = |label: &'static str| {
+            let decode = label == "decode";
+            let (pipeline, layout) = pipelines.entry((format, samples, label)).or_insert_with(|| {
                 let binding = || {
                     let ty = TextureSampleType::Float { filterable: false };
                     if samples > 1 {
@@ -215,10 +218,10 @@ fn prepare(
                         &BindGroupLayoutEntries::single(ShaderStages::FRAGMENT, binding()),
                     )
                 };
-                let targets = if decode {
-                    vec![Some(format.into())]
-                } else {
-                    vec![Some(AUTHORED_FORMAT.into())]
+                let targets = match label {
+                    "decode" => vec![Some(format.into())],
+                    "encode_rings" => vec![Some(AUTHORED_FORMAT.into()), Some(format.into())],
+                    _ => vec![Some(AUTHORED_FORMAT.into())],
                 };
                 let id = cache.queue_render_pipeline(RenderPipelineDescriptor {
                     label: Some(label.into()),
@@ -256,13 +259,16 @@ fn prepare(
                 groups,
             }
         };
-        let encode = transfer(false);
-        let decode = transfer(true);
+        let encode = transfer("encode");
+        // Without MSAA the extra attachment and load cost more than a full transfer.
+        let rings = (samples > 1 && has_rings).then(|| transfer("encode_rings"));
+        let decode = transfer("decode");
         plan.attachments = Some(Attachments {
             multisampled,
             active: AtomicUsize::new(0),
             colour,
             encode,
+            rings,
             decode,
         });
     }
@@ -294,7 +300,70 @@ fn opaque_batches(gui: bool) -> &'static [Batch] {
     }
 }
 
+// A projected box is bounded by its corners while all w are positive. For a box that
+// crosses the eye plane, use the ordinary whole-frame path instead of clipping the ring.
+fn ring_rect(clip_from_box: Mat4, viewport: URect) -> Option<URect> {
+    let mut lo = Vec2::INFINITY;
+    let mut hi = Vec2::NEG_INFINITY;
+    for x in [-1., 1.] {
+        for y in [-1., 1.] {
+            for z in [-1., 1.] {
+                let p = clip_from_box * Vec4::new(x, y, z, 1.);
+                if p.w <= 0. || !p.is_finite() {
+                    return None;
+                }
+                let uv = p.xy() / p.w * Vec2::new(0.5, -0.5) + Vec2::splat(0.5);
+                lo = lo.min(uv);
+                hi = hi.max(uv);
+            }
+        }
+    }
+    // Round outwards and leave a pixel for rasterization and matrix rounding.
+    let size = viewport.size().as_vec2();
+    Some(URect {
+        min: viewport.min + ((lo * size).floor() - Vec2::ONE).clamp(Vec2::ZERO, size).as_uvec2(),
+        max: viewport.min + ((hi * size).ceil() + Vec2::ONE).clamp(Vec2::ZERO, size).as_uvec2(),
+    })
+}
+
 impl Scene<'_> {
+    fn ring_rects(&self) -> Option<Vec<URect>> {
+        let phase = self
+            .world
+            .resource::<ViewBinnedRenderPhases<GuiOpaque3d>>()
+            .get(&self.view.retained_view_entity)?;
+        // mark_ring requests individual draws. Never omit a draw if the phase layout changes.
+        if !phase.batchable_meshes.is_empty()
+            || !phase.multidrawable_meshes.is_empty()
+            || !phase.non_mesh_items.is_empty()
+        {
+            return None;
+        }
+        let texture = self.target.main_texture();
+        let size = UVec2::new(texture.width(), texture.height());
+        let viewport = self
+            .viewport
+            .as_ref()
+            .map_or(URect::from_corners(UVec2::ZERO, size), |v| {
+                URect::from_corners(v.physical_position, v.physical_position + v.physical_size)
+            });
+        let clip = self
+            .view
+            .clip_from_world
+            .unwrap_or_else(|| self.view.clip_from_view * self.view.world_from_view.to_matrix().inverse());
+        let boxes = &self.world.resource::<super::StageEntities>().ring_boxes;
+        let mut rects = Vec::new();
+        let mut remaining = size.x * size.y;
+        for ring in phase.unbatchable_meshes.values().flat_map(|bin| bin.entities.keys()) {
+            let rect = ring_rect(clip * *boxes.get(ring)?, viewport)?;
+            if !rect.is_empty() {
+                remaining = remaining.checked_sub(rect.width() * rect.height())?;
+                rects.push(rect);
+            }
+        }
+        Some(rects)
+    }
+
     fn submit<'w>(
         &'w self,
         pass: &mut TrackedRenderPass<'w>,
@@ -367,8 +436,18 @@ impl Scene<'_> {
             .as_ref()
             .expect("prepared authored draw");
         let cache = self.world.resource::<PipelineCache>();
+        let (encoder, rects) = if let (Batch::Gui, Some(rings)) = (batch, &buffers.rings)
+            && let Some(rects) = self.ring_rects()
+        {
+            if rects.is_empty() {
+                return;
+            }
+            (rings, Some(rects))
+        } else {
+            (&buffers.encode, None)
+        };
         let (Some(encode), Some(decode)) = (
-            cache.get_render_pipeline(buffers.encode.pipeline),
+            cache.get_render_pipeline(encoder.pipeline),
             cache.get_render_pipeline(buffers.decode.pipeline),
         ) else {
             return;
@@ -390,18 +469,35 @@ impl Scene<'_> {
         };
         let idx = buffers.active.load(Ordering::Relaxed);
         let next = 1 - idx;
+        // Overlap is harmless: both transfers overwrite with identical samples, and all
+        // rings still blend exactly once in their original order between the transfers.
+        let transfer = |pass: &mut TrackedRenderPass| {
+            if let Some(rects) = &rects {
+                for r in rects {
+                    pass.set_scissor_rect(r.min.x, r.min.y, r.width(), r.height());
+                    pass.draw(0..3, 0..1);
+                }
+            } else {
+                pass.draw(0..3, 0..1);
+            }
+        };
         {
-            // Fullscreen encode writes a single `colour` target with LoadOp::Clear (zero RAM read).
+            let clear = LoadOp::Clear(default());
+            let spare = buffers
+                .multisampled
+                .as_ref()
+                .and_then(|views| attachment(&views[next], clear));
+            let targets = [attachment(&buffers.colour, clear), spare];
             let slot = timer.and_then(|t| t.allocate(enc_label));
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("DAO encode scene"),
-                color_attachments: &[attachment(&buffers.colour, LoadOp::Clear(default()))],
+                color_attachments: &targets[..if rects.is_some() { 2 } else { 1 }],
                 timestamp_writes: slot.and_then(|s| timer.map(|t| t.writes(s))),
                 ..default()
             });
             pass.set_render_pipeline(encode);
-            pass.set_bind_group(0, &buffers.encode.groups[idx], &[]);
-            pass.draw(0..3, 0..1);
+            pass.set_bind_group(0, &encoder.groups[idx], &[]);
+            transfer(&mut pass);
         }
         {
             let slot = timer.and_then(|t| t.allocate(draw_label));
@@ -416,8 +512,13 @@ impl Scene<'_> {
                 error!("DAO {batch:?}: {err:?}");
             }
         }
-        // Ping-pong decode into the opposite linear slot with LoadOp::Clear and zero `discard`.
-        let decode_attachment = if let Some(samples) = buffers.multisampled.as_ref() {
+        // Only the full-frame path swaps slots. For rings, load the scene and restore
+        // just the converted regions using the linear samples saved during encode.
+        let decode_attachment = if rects.is_some() {
+            let mut current = scene();
+            current.ops.load = LoadOp::Load;
+            current
+        } else if let Some(samples) = buffers.multisampled.as_ref() {
             buffers.active.store(next, Ordering::Relaxed);
             RenderPassColorAttachment {
                 view: &samples[next],
@@ -449,8 +550,9 @@ impl Scene<'_> {
             ..default()
         });
         pass.set_render_pipeline(decode);
-        pass.set_bind_group(0, &buffers.decode.groups[idx], &[]);
-        pass.draw(0..3, 0..1);
+        let original = if rects.is_some() { next } else { idx };
+        pass.set_bind_group(0, &buffers.decode.groups[original], &[]);
+        transfer(&mut pass);
     }
 }
 
@@ -516,6 +618,37 @@ fn transparent(world: &World, view: ViewQuery<MainView>, mut ctx: RenderContext)
             is_last,
         );
     }
+}
+
+#[test]
+fn ring_scissors_cover_edges_in_an_offset_viewport() {
+    let viewport = URect::new(20, 30, 220, 130);
+    let flat =
+        Mat4::from_scale_rotation_translation(Vec3::new(0.25, 0.5, 0.), Quat::IDENTITY, Vec3::new(-0.75, 0.5, 0.));
+    assert_eq!(ring_rect(flat, viewport), Some(URect::new(20, 30, 71, 81)));
+    assert_eq!(ring_rect(Mat4::IDENTITY, viewport), Some(viewport));
+    for offset in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y] {
+        let clipped = Mat4::from_translation(offset * 3.);
+        assert!(ring_rect(clipped, viewport).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn ring_crossing_the_eye_plane_or_missing_projection_needs_full_transfer() {
+    use bevy::camera::CameraProjection;
+    let viewport = URect::new(0, 0, 3840, 2160);
+    let projection = PerspectiveProjection {
+        fov: 1.,
+        aspect_ratio: 16. / 9.,
+        ..default()
+    }
+    .get_clip_from_view();
+    assert_eq!(ring_rect(projection, viewport), None);
+    assert_eq!(ring_rect(Mat4::NAN, viewport), None);
+    let visible = projection * Mat4::from_translation(Vec3::NEG_Z * 10.);
+    let rect = ring_rect(visible, viewport).unwrap();
+    assert!(rect.contains(UVec2::new(1920, 1080)));
+    assert!(rect.width() < 500 && rect.height() < 500);
 }
 
 #[test]

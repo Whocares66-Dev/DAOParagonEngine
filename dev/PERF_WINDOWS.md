@@ -35,9 +35,25 @@ Repeated the fixed-camera fight with `PARAGON_GPU=1` at 8×, 4× and off, then i
 | Gameplay HUD offscreen redraw | 4.06 / 3.89 | 2.59 / 3.37 | 3.96 / 2.85 |
 | HUD composite | 0.55 / 0.54 | 0.56 / 0.56 | 0.56 / 0.56 |
 
-The selection rings draw between the world and characters. The rings and transparent effects each need their own blend in the original game's color space. The four full-screen conversions in `dao_vfx_composite.wesl` process about 265 million samples per frame at 4K 8×. Together they took 4.35–4.38 ms. The ring draw itself took 0.02–0.31 ms. Reducing the area converted for rings is worth investigating if it preserves untouched HDR samples, edge coverage and draw order.
+The selection rings draw between the world and characters. The rings and transparent effects each need their own blend in the original game's color space. The four full-screen conversions in `dao_vfx_composite.wesl` process about 265 million samples per frame at 4K 8×. Together they took 4.35–4.38 ms. The ring draw itself took 0.02–0.31 ms.
 
 Ruffle uses a separate quality setting. Two more profiled 8× runs with only `PARAGON_GUI_QUALITY=high` changed from the default High16x16 measured 2.18 and 2.32 ms for offscreen redraw. Pooled frame time fell from 22.12 to 20.33 ms (45.20 to 49.19 FPS). The dynamic fight changes which movies redraw. The lower setting can make text coarser. The default remains unchanged.
+
+### Selection ring transfers
+
+The ring texture has translucent pixels. Keep the original source-alpha blend in gamma 2.2 space between the world and the characters (DAOLib `dev/EFFECTS.md`, Reticle.sta). With MSAA, project the queued ring bounds and restrict the two color transfers to those rectangles. Encode saves the original linear samples in the spare scene slot, then decode updates the current slot in place. The geometry still draws once, including where rings overlap. Missing bounds, a box crossing the eye plane or more work than a full screen use the existing full transfer.
+
+The fixed-camera Wilds fight on the RTX 3090 at 4K with VSync off gave these sampled `vfx_gui_encode` plus `vfx_gui_decode` timings. Compare the first capture above with a ten-second follow-up at each setting. They cover the conversion passes only.
+
+| MSAA | Full frame | Ring rectangles |
+| --- | ---: | ---: |
+| 8× | 2.09 ms | 0.73 ms |
+| 4× | 0.71 ms | 0.28 ms |
+| Off | 0.21 ms | 0.23 ms |
+
+Leave the full-frame path in place with MSAA off. For throughput, a temporary release launcher alternated the two paths every 0.55 s in two live 8× fights, reversing the starting path. Both had the same extraction code. Skip the first five and last two intervals in each block. With GPU diagnostics off the rectangles won 18 of 20 adjacent pairs, saving 1.38 ms on average. Pooled throughput rose from 44.93 to 47.92 FPS (+6.7%). The p95 frame time fell from 26.14 to 25.41 ms. These short runs include changing combat and HUD work.
+
+Compared paused full-frame, cropped and full-frame screenshots in sequence. Among pixels identical in both reference captures, the 8× gameplay view matched exactly. The 8× overhead view and the 4× gameplay view differed by at most one 8-bit level. Captures preceded the fix for unnecessary one-pixel work at the edge of the viewport for fully offscreen boxes.
 
 ## Live HUD and combat
 
