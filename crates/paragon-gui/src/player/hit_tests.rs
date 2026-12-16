@@ -116,55 +116,60 @@ fn a_small_view_scales_its_point() {
     assert_eq!(g.viewport_to_stage(0.0, 0.0), (0.0, 0.0));
 }
 
+/// A white rectangle shape `id`, `w` by `h` pixels from the origin.
+fn rect_shape(id: u16, w: i32, h: i32) -> ruffle_core::swf::Tag<'static> {
+    use ruffle_core::swf::{
+        self, Color, FillStyle, Point, PointDelta, Rectangle, Shape, ShapeRecord, ShapeStyles, StyleChangeData, Tag,
+        Twips,
+    };
+
+    let tw = Twips::from_pixels_i32(w);
+    let th = Twips::from_pixels_i32(h);
+    Tag::DefineShape(Box::new(Shape {
+        version: 1,
+        id,
+        shape_bounds: Rectangle {
+            x_min: Twips::ZERO,
+            x_max: tw,
+            y_min: Twips::ZERO,
+            y_max: th,
+        },
+        edge_bounds: Rectangle::default(),
+        flags: swf::ShapeFlag::empty(),
+        styles: ShapeStyles {
+            fill_styles: vec![FillStyle::Color(Color::WHITE)],
+            line_styles: vec![],
+        },
+        shape: vec![
+            ShapeRecord::StyleChange(Box::new(StyleChangeData {
+                move_to: Some(Point::new(Twips::ZERO, Twips::ZERO)),
+                fill_style_0: None,
+                fill_style_1: Some(1),
+                line_style: None,
+                new_styles: None,
+            })),
+            ShapeRecord::StraightEdge {
+                delta: PointDelta::new(tw, Twips::ZERO),
+            },
+            ShapeRecord::StraightEdge {
+                delta: PointDelta::new(Twips::ZERO, th),
+            },
+            ShapeRecord::StraightEdge {
+                delta: PointDelta::new(-tw, Twips::ZERO),
+            },
+            ShapeRecord::StraightEdge {
+                delta: PointDelta::new(Twips::ZERO, -th),
+            },
+        ],
+    }))
+}
+
 /// Builds a 1024x768 SWF with a timeline `clip_depth` mask covering `(0, 0)..(100, 100)` over a child MovieClip
 /// (`map_mc`) whose filled square spans `(0, 0)..(800, 600)` — matching `minimap.gfx`'s circular mask over
 /// `MapImage_mc`.
 fn timeline_masked_swf() -> Vec<u8> {
     use ruffle_core::swf::{
-        self, Color, Compression, FillStyle, Fixed8, Header, PlaceObject, PlaceObjectAction, Point, PointDelta,
-        Rectangle, Shape, ShapeRecord, ShapeStyles, Sprite, StyleChangeData, Tag, Twips,
-    };
-
-    let rect_shape = |id: u16, w: i32, h: i32| -> Tag<'static> {
-        let tw = Twips::from_pixels_i32(w);
-        let th = Twips::from_pixels_i32(h);
-        Tag::DefineShape(Box::new(Shape {
-            version: 1,
-            id,
-            shape_bounds: Rectangle {
-                x_min: Twips::ZERO,
-                x_max: tw,
-                y_min: Twips::ZERO,
-                y_max: th,
-            },
-            edge_bounds: Rectangle::default(),
-            flags: swf::ShapeFlag::empty(),
-            styles: ShapeStyles {
-                fill_styles: vec![FillStyle::Color(Color::WHITE)],
-                line_styles: vec![],
-            },
-            shape: vec![
-                ShapeRecord::StyleChange(Box::new(StyleChangeData {
-                    move_to: Some(Point::new(Twips::ZERO, Twips::ZERO)),
-                    fill_style_0: None,
-                    fill_style_1: Some(1),
-                    line_style: None,
-                    new_styles: None,
-                })),
-                ShapeRecord::StraightEdge {
-                    delta: PointDelta::new(tw, Twips::ZERO),
-                },
-                ShapeRecord::StraightEdge {
-                    delta: PointDelta::new(Twips::ZERO, th),
-                },
-                ShapeRecord::StraightEdge {
-                    delta: PointDelta::new(-tw, Twips::ZERO),
-                },
-                ShapeRecord::StraightEdge {
-                    delta: PointDelta::new(Twips::ZERO, -th),
-                },
-            ],
-        }))
+        self, Compression, Fixed8, Header, PlaceObject, PlaceObjectAction, Rectangle, Sprite, Tag, Twips,
     };
 
     let map_sprite = Tag::DefineSprite(Sprite {
@@ -297,4 +302,172 @@ fn scaleform_mouse_cursor_constants_and_cursor_type_updates() {
     g.shared.mouse_cursor.set(Some(MouseCursor::Arrow));
     g.sync_mouse_cursor();
     assert!(g.take_traces().is_empty());
+}
+
+/// Two clips of one name under the root, as `fademap.gfx`'s pin holds them at the end of its unlock animation: a 100 by
+/// 100 `Button_mc` at depth 1 (frame script: `this.mark = "lower"`) and a 50 by 50 `Button_mc` at depth 5 over it
+/// (`"upper"`), and `_root.pickMark = function() { return Mouse.getTopMostEntity(25, 25, true).mark; }`.
+fn same_named_children_swf() -> Vec<u8> {
+    use ruffle_core::swf::avm1::types::{Action, DefineFunction, Push, Value as AvmValue};
+    use ruffle_core::swf::{
+        Compression, Fixed8, Header, PlaceObject, PlaceObjectAction, Rectangle, Sprite, SwfStr, Tag, Twips, write_swf,
+    };
+
+    fn compile(actions: &[Action<'_>]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut writer = ruffle_core::swf::avm1::write::Writer::new(&mut out, 8);
+        for action in actions {
+            writer.write_action(action).expect("write AVM1 action");
+        }
+        out.push(0); // End
+        out
+    }
+    fn sprite(id: u16, shape: u16, script: &[u8]) -> Tag<'_> {
+        Tag::DefineSprite(Sprite {
+            id,
+            num_frames: 1,
+            tags: vec![
+                Tag::PlaceObject(Box::new(PlaceObject {
+                    version: 2,
+                    action: PlaceObjectAction::Place(shape),
+                    depth: 1,
+                    matrix: None,
+                    color_transform: None,
+                    ratio: None,
+                    name: None,
+                    clip_depth: None,
+                    class_name: None,
+                    filters: None,
+                    background_color: None,
+                    blend_mode: None,
+                    clip_actions: None,
+                    has_image: false,
+                    is_bitmap_cached: None,
+                    is_visible: None,
+                    amf_data: None,
+                })),
+                Tag::DoAction(script),
+                Tag::ShowFrame,
+            ],
+        })
+    }
+    let str = |s: &'static str| AvmValue::Str(SwfStr::from_utf8_str(s));
+    let mark = |m: &'static str| {
+        compile(&[
+            Action::Push(Push {
+                values: vec![str("this")],
+            }),
+            Action::GetVariable,
+            Action::Push(Push {
+                values: vec![str("mark"), str(m)],
+            }),
+            Action::SetMember,
+        ])
+    };
+    let (lower_mark, upper_mark) = (mark("lower"), mark("upper"));
+    let pick_body = compile(&[
+        Action::Push(Push {
+            values: vec![
+                AvmValue::Bool(true),
+                AvmValue::Int(25),
+                AvmValue::Int(25),
+                AvmValue::Int(3),
+                str("Mouse"),
+            ],
+        }),
+        Action::GetVariable,
+        Action::Push(Push {
+            values: vec![str("getTopMostEntity")],
+        }),
+        Action::CallMethod,
+        Action::Push(Push {
+            values: vec![str("mark")],
+        }),
+        Action::GetMember,
+        Action::Return,
+    ]);
+    let root_script = compile(&[Action::DefineFunction(DefineFunction {
+        name: SwfStr::from_utf8_str("pickMark"),
+        params: vec![],
+        actions: &pick_body,
+    })]);
+    let place = |id: u16, depth: u16| {
+        Tag::PlaceObject(Box::new(PlaceObject {
+            version: 2,
+            action: PlaceObjectAction::Place(id),
+            depth,
+            matrix: None,
+            color_transform: None,
+            ratio: None,
+            name: Some(SwfStr::from_utf8_str("Button_mc")),
+            clip_depth: None,
+            class_name: None,
+            filters: None,
+            background_color: None,
+            blend_mode: None,
+            clip_actions: None,
+            has_image: false,
+            is_bitmap_cached: None,
+            is_visible: None,
+            amf_data: None,
+        }))
+    };
+    let header = Header {
+        compression: Compression::None,
+        version: 8,
+        stage_size: Rectangle {
+            x_min: Twips::ZERO,
+            x_max: Twips::from_pixels_i32(1024),
+            y_min: Twips::ZERO,
+            y_max: Twips::from_pixels_i32(768),
+        },
+        frame_rate: Fixed8::from_f32(30.0),
+        num_frames: 1,
+    };
+    let tags = [
+        rect_shape(1, 100, 100),
+        rect_shape(2, 50, 50),
+        sprite(10, 1, &lower_mark),
+        sprite(11, 2, &upper_mark),
+        place(10, 1),
+        place(11, 5),
+        Tag::DoAction(root_script.as_slice()),
+        Tag::ShowFrame,
+    ];
+    let mut out = Vec::new();
+    write_swf(&header, &tags, &mut out).expect("write synthetic SWF");
+    out
+}
+
+/// Scaleform's `Mouse.getTopMostEntity` walks the display list, so of two children of one name the one at the higher
+/// depth is met first: on a newly unlocked Fade map island the pick names the unlocked `Button_mc`'s hit area, as
+/// Ruffle's own pick does, not the faded-out locked `Button_mc` under it (qa/mage issue 4). The names the pick renames
+/// for a moment are put back: the name still reaches the lower child.
+#[test]
+fn the_pick_meets_a_child_hidden_by_a_name_it_shares() {
+    let view = (1024, 768);
+    let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+        width: view.0,
+        height: view.1,
+        scale_factor: view_scale(view),
+    });
+    let mut g = Gui::new(
+        Box::new(renderer),
+        &same_named_children_swf(),
+        "same_names_test",
+        view,
+        Box::new(|_| None),
+        None,
+        &[],
+    )
+    .unwrap();
+    g.tick(0.0);
+    g.tick(33.0);
+    assert_eq!(g.get_variable("_root.Button_mc.mark"), Value::String("lower".into()));
+    assert_eq!(g.invoke("_root", "pickMark", &[]), Value::String("upper".into()));
+    assert_eq!(g.get_variable("_root.Button_mc.mark"), Value::String("lower".into()));
+    assert_eq!(
+        g.get_variable("_root.Button_mc._name"),
+        Value::String("Button_mc".into())
+    );
 }
