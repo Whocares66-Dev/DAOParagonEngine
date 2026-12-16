@@ -358,7 +358,7 @@ impl Loader<'_> {
                 return Some(self.eye_material_with(object, own_texture, Some(look.tint), lighting));
             }
             "face.mat" => {
-                let kind = FaceBake {
+                let mut kind = FaceBake {
                     diffuse: wanted("mml_tdiffuse")?,
                     mask: wanted("mml_ttintmask")?,
                     age: wanted("mml_tagediffusemap"),
@@ -366,6 +366,7 @@ impl Loader<'_> {
                     emotions: [wanted("mml_temotionsmask0"), wanted("mml_temotionsmask1")],
                     tattoo: wanted("mml_ttattoomask"),
                 };
+                kind.skip_unused_layers(look);
                 // Baked once for the figures alike (issue #93), on the pool, as stored for the character shader
                 // (the shader works in the game's gamma space).
                 let key = format!("{kind:?} {look:?}");
