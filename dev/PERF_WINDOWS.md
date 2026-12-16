@@ -112,6 +112,22 @@ The initial Wilds exploration camera measured 1.00 ms for redraws and 0.54 ms fo
 
 Each of these movies has an interface-sized target. A 3840×2160 RGBA8 picture is 31.6 MiB even when its visible art is small. Ruffle draws through multisampled intermediate targets, resolves and copies to the retained picture. UI sampling is independent of scene MSAA. The measurements isolate movie command buffers including those operations. They do not separately time the resolve, copy or individual vector draws. The lower sampling level can reduce text quality and is only a comparison.
 
+### Smaller HUD render targets at the same sample count
+
+[Ruffle b2cc24fea](https://github.com/Whocares66-Dev/ruffle/commit/b2cc24feab70364f7aaf17a52d78ea0b61266ee6) caches each tessellated mesh's local bounds. On a changed, transparent kept frame, it bounds the transformed meshes, snapped bitmaps and rectangles that can write color. It renders into a smaller pooled intermediate when the content fits. The final copy clears the full picture and places the region at native pixel scale. Large layers, nested surfaces, 3D and backdrop draws retain the full path. No movie timing, sample count, layer order or input mapping changed.
+
+In the Wilds at 8× with VSync and profiling off, switch the intermediate between full size and bounded in the same process every 0.55 seconds for 20 blocks. Reverse the starting order in a second run at 4K. From each block with boundary frame numbers A and B, use intervals A+6 through B−2. Pool frame intervals by path for FPS and p95. Keep the combat camera fixed and verify the fight advances. The 1080p check used one run.
+
+| View | Full → bounded FPS | Mean ms | p95 ms | Faster paired blocks |
+| --- | ---: | ---: | ---: | ---: |
+| 4K combat | 49.61 → 53.63 | 20.16 → 18.65 | 24.15 → 21.34 | 19/20 |
+| 4K exploration | 75.87 → 80.97 | 13.18 → 12.35 | 15.08 → 13.13 | 20/20 |
+| 1080p combat | 82.74 → 82.26 | 12.09 → 12.16 | 14.60 → 14.82 | 5/10 |
+
+A separate 4K fight with GPU timestamps measured 0.66 ms per portrait redraw, 0.36 ms for the quickbar, 1.96 ms for floating text and 2.84 ms for the minimap. Text sometimes spanned too much of the screen to crop. The minimap used a nested blend. The mix of active movies changes between fights, so use the alternating runs for the overall gain.
+
+The instrumented build offered six intermediate sizes. The final fork keeps the three seen in the combat samples, at 3840×270, 1920×1080 and 3840×1080 for 4K. The pool shares them across movies and may retain additional GPU memory. At 8× the three RGBA8 color buffers with resolves total about 249 MiB before stencil and allocation overhead. A separate Vulkan readback test on the three-size path matched full-frame masked rectangles and pixel-snapped bitmaps exactly at 4K with 8×, 4× and no MSAA, including clearing disused pixels. Live paused captures still have moving pixels. The comparison switch, readback harness and per-movie probes were temporary.
+
 ### Isolating worker dispatch
 
 The retained change runs First, PreUpdate, StateTransition and Last with Bevy's single-threaded executor in the main app. Update, PostUpdate, ClientPass and the render app keep their existing executors. No system edges, deferred command barriers or update frequencies changed. This trades potential overlap of tiny systems for lower dispatch overhead. Recheck if large jobs move into these stages.
