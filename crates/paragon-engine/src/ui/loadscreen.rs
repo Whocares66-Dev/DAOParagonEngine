@@ -39,15 +39,93 @@ use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::worldmap::WorldMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 /// Paragon's own gates, not the exe's: the exe has no time or frame count here. `GameModeLoading::SetLoadKind`
 /// (0x006C63F0, decompiled) only chooses the scene and begins the load's state machine; the screen leaves when that is
-/// done (the `!loading` test below, the engine's own condition) and the movie plays its Outro. What these two add is
-/// for this port's pipeline compiles, which run in the background after the load is done (Bevy compiles pipelines on
-/// its own threads): the most time without load progress, in seconds (a stalled load is shown anyway), and the
-/// frames in a row with nothing compiling before the area counts as ready to draw.
-const STALL_SECONDS: f32 = 40.0;
+/// done (the `!loading` test below, the engine's own condition) and the movie plays its Outro. What these add is for
+/// this port's background work, the pool's textures and clips and the pipelines Bevy compiles on its own threads,
+/// which go on after the load is done: the bounds of a [`Wait`] on them, and the frames in a row with nothing pending
+/// before the area counts as ready to draw.
 const CALM_FRAMES: u32 = 3;
+
+/// The longest a [`Wait`] goes on with its work not shrinking: master's whole-load cap of 40 s (October's load screen,
+/// #87), kept as the stall bound once progress could be seen.
+pub(crate) const WAIT_STALL: Duration = Duration::from_secs(40);
+
+/// The longest a [`Wait`] goes on in all, progress or none: work finished as fast as more is queued never stalls, so
+/// without it the wait could last for ever. The slowest honest load sets it. Release builds are ready in at most 9.7 s
+/// over the campaign's 237 areas (dev/AREAS.md); the unoptimized build at about 5 FPS had drained only 981 of 3,145
+/// queued textures and clips when the old 40 s cap closed the screen (dev/PERF_WINDOWS.md, "Slow loading"), so at that
+/// rate its whole load takes about 130 s. Three minutes lets that finish with room to spare, and a wedged load still
+/// ends.
+pub(crate) const WAIT_MOST: Duration = Duration::from_secs(180);
+
+/// How long the movie's Outro may run once the area is ready (`load_town`'s, sped up in `drive_movies` to about
+/// 0.3 s) before the scene closes without its end, as master's cap gave it (`SHOWN_MOST + 5.0`).
+const OUTRO_MOST: Duration = Duration::from_secs(5);
+
+/// Paragon's own bound on waiting for background work (the load screen's, a portrait's), with no exe counterpart:
+/// it gives up when its work has not shrunk for [`WAIT_STALL`], or has lasted [`WAIT_MOST`] whatever its progress.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Wait {
+    began: Instant,
+    progressed: Instant,
+    remaining: Option<usize>,
+}
+
+/// Why a [`Wait`] gave up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GaveUp {
+    /// No progress for [`WAIT_STALL`].
+    Stalled,
+    /// [`WAIT_MOST`] in all, with progress still being made.
+    Ceiling,
+}
+
+impl Wait {
+    pub(crate) fn begin(now: Instant) -> Self {
+        Self {
+            began: now,
+            progressed: now,
+            remaining: None,
+        }
+    }
+
+    /// Notes the work still to do: less than last time is progress.
+    pub(crate) fn note(&mut self, remaining: usize, now: Instant) {
+        if self.remaining.is_some_and(|last| remaining < last) {
+            self.progressed = now;
+        }
+        self.remaining = Some(remaining);
+    }
+
+    /// Progress the count does not show (a step of the waiter's own).
+    pub(crate) fn progress(&mut self, now: Instant) {
+        self.progressed = now;
+    }
+
+    /// The time since the wait began.
+    pub(crate) fn elapsed(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.began)
+    }
+
+    /// The time since the last progress.
+    fn idle(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.progressed)
+    }
+
+    /// Whether the wait is over without its work done, and why.
+    pub(crate) fn gave_up(&self, now: Instant) -> Option<GaveUp> {
+        if self.elapsed(now) > WAIT_MOST {
+            Some(GaveUp::Ceiling)
+        } else if self.idle(now) > WAIT_STALL {
+            Some(GaveUp::Stalled)
+        } else {
+            None
+        }
+    }
+}
 
 /// Which scene: Loading 0x0E (the `load_town` movie, with the hint), LightLoading 0x21 (`load_light`, the word alone),
 /// or the world map 0x10, which a load shows in their place when the map is usable (0x006C6060, read in the GOG exe:
@@ -95,9 +173,8 @@ pub struct LoadScreen {
     /// The movies are drawn over the game's frame (gui.rs, #179), which is black under them while the world is not
     /// drawn: the backdrop node, which would lie over them, is not shown.
     pub over_frame: bool,
-    since: Option<std::time::Instant>,
-    last_progress: Option<std::time::Instant>,
-    remaining: usize,
+    /// The wait on the area's background work, from the screen up; the Outro's own from when it begins.
+    wait: Option<Wait>,
     calm: u32,
     pending: bool,
     /// The text of the last `SetLoadHint`: the scene's attribute lives on after it (0x00652730).
@@ -337,9 +414,7 @@ fn run(
         screen.outro = false;
         screen.closed = false;
         screen.calm = 0;
-        screen.since = Some(std::time::Instant::now());
-        screen.last_progress = screen.since;
-        screen.remaining = 0;
+        screen.wait = Some(Wait::begin(Instant::now()));
         // SetLoadHint resolved its row when it was called (core); a text the talk table lacks leaves the earlier one.
         let mut script_hint_set = false;
         if let Some(talks) = talks.as_deref()
@@ -385,7 +460,13 @@ fn run(
     }
     if screen.up {
         let remaining = pending_assets.as_ref().map_or(0, |p| p.remaining()) + compiling.waiting();
-        advance_outro(&mut screen, loading, remaining, !roots.is_empty() && !meshes.is_empty());
+        advance_outro(
+            &mut screen,
+            loading,
+            remaining,
+            !roots.is_empty() && !meshes.is_empty(),
+            Instant::now(),
+        );
     }
     let held = screen.up && screen.kind == Kind::WorldMap && screen.world_map;
     let hold = (generation.as_deref().map_or(0, |generation| generation.0), held);
@@ -395,17 +476,14 @@ fn run(
     }
 }
 
-fn advance_outro(screen: &mut ResMut<LoadScreen>, loading: bool, remaining: usize, drew_level: bool) {
-    let shown = screen.since.map_or(0.0, |t| t.elapsed().as_secs_f32());
+fn advance_outro(screen: &mut ResMut<LoadScreen>, loading: bool, remaining: usize, drew_level: bool, now: Instant) {
+    // Worked on a copy, written back only when it changes, so a frame that changes nothing leaves the screen unchanged.
+    let mut wait = screen.wait.unwrap_or_else(|| Wait::begin(now));
+    let shown = wait.elapsed(now).as_secs_f32();
     if !screen.outro {
-        // The engine's own condition (the load mode over) and the draw's: a level with meshes, nothing compiling.
+        // The engine's own condition (the load mode over) and the draw's: a level with meshes, nothing pending.
         let ready = !loading && drew_level && remaining == 0;
-        if remaining != screen.remaining {
-            if remaining < screen.remaining {
-                screen.last_progress = Some(std::time::Instant::now());
-            }
-            screen.remaining = remaining;
-        }
+        wait.note(remaining, now);
         let calm = if ready { screen.calm + 1 } else { 0 };
         if screen.calm != calm {
             screen.calm = calm;
@@ -413,22 +491,23 @@ fn advance_outro(screen: &mut ResMut<LoadScreen>, loading: bool, remaining: usiz
         if screen.calm >= CALM_FRAMES {
             screen.outro = true;
             info!("load screen: the area is ready after {shown:.1} s");
-        } else if screen
-            .last_progress
-            .is_some_and(|t| t.elapsed().as_secs_f32() > STALL_SECONDS)
-        {
+        } else if let Some(gave_up) = wait.gave_up(now) {
             screen.outro = true;
-            warn!("load screen: timed out after {shown:.1} s with {remaining} assets and pipelines pending");
+            warn!("load screen: gave up ({gave_up:?}) after {shown:.1} s, {remaining} assets and pipelines pending");
         }
         if screen.outro {
-            screen.last_progress = Some(std::time::Instant::now());
+            // The Outro's own time runs from here.
+            wait.progress(now);
         }
+    }
+    if screen.wait != Some(wait) {
+        screen.wait = Some(wait);
     }
     // The scene's close (`GUIScene::Close` 0x00A55910): only a scene whose `b` has the outro bit waits on its movie's
     // Outro (`load_town`, accelerated in `drive_movies` so ready areas reveal smoothly in ~0.3 s); LightLoading and
     // the world map close at once.
     let waits = paragon_core::gui::scenes::gui_scene_close(screen.kind.b()).leave == SceneLeave::PlayOutro;
-    let outro_stalled = screen.last_progress.is_some_and(|t| t.elapsed().as_secs_f32() > 5.0);
+    let outro_stalled = wait.idle(now) > OUTRO_MOST;
     if screen.outro && (!screen.movie || !waits || screen.closed || outro_stalled) {
         screen.up = false;
         screen.outro = false;
@@ -582,12 +661,13 @@ mod tests {
 
         // Queue a pending background image and leave GameMode::Loading.
         app.world_mut().resource_mut::<PendingAssets>().push_test_pending();
-        // A slow frame crossed the original 40 s limit while one of two jobs completed.
+        // A slow frame crossed the stall bound while one of two jobs completed: progress, so the wait goes on.
         {
             let mut screen = app.world_mut().resource_mut::<LoadScreen>();
-            screen.since = Some(std::time::Instant::now() - std::time::Duration::from_secs(41));
-            screen.last_progress = screen.since;
-            screen.remaining = 2;
+            let began = std::time::Instant::now() - (super::WAIT_STALL + std::time::Duration::from_secs(1));
+            let mut wait = super::Wait::begin(began);
+            wait.note(2, began);
+            screen.wait = Some(wait);
         }
         app.world_mut()
             .resource_mut::<GameModeController>()
@@ -607,6 +687,94 @@ mod tests {
         for _ in 0..super::CALM_FRAMES {
             app.update();
         }
+        assert!(!app.world().resource::<LoadScreen>().up);
+    }
+
+    /// A wait whose work keeps shrinking is not stalled, but ends at the ceiling all the same; one whose work stops
+    /// shrinking ends after the stall bound; a count that rises is no progress.
+    #[test]
+    fn wait_gives_up_at_the_ceiling_under_steady_churn_and_after_a_stall() {
+        use super::{GaveUp, WAIT_MOST, WAIT_STALL, Wait};
+        use std::time::{Duration, Instant};
+
+        let t0 = Instant::now();
+        let mut churn = Wait::begin(t0);
+        churn.note(10, t0);
+        let second = Duration::from_secs(1);
+        let mut at = t0;
+        // One job done and one queued every second: the count drops, then rises back.
+        while at < t0 + WAIT_MOST {
+            at += second;
+            churn.note(9, at);
+            churn.note(10, at);
+            assert_eq!(churn.gave_up(at), None, "{:?} in", at - t0);
+        }
+        at += second;
+        churn.note(9, at);
+        assert_eq!(churn.gave_up(at), Some(GaveUp::Ceiling));
+
+        let mut stuck = Wait::begin(t0);
+        stuck.note(3, t0);
+        stuck.note(4, t0 + second);
+        assert_eq!(stuck.gave_up(t0 + WAIT_STALL), None);
+        assert_eq!(stuck.gave_up(t0 + WAIT_STALL + second), Some(GaveUp::Stalled));
+        stuck.progress(t0 + WAIT_STALL);
+        assert_eq!(stuck.gave_up(t0 + WAIT_STALL + second), None);
+    }
+
+    /// The screen comes down at the ceiling even while the load keeps making progress.
+    #[test]
+    fn load_screen_gives_up_at_the_ceiling_while_assets_keep_arriving() {
+        use super::{LoadScreenPlugin, ModuleLoaded, WAIT_MOST, Wait};
+        use crate::world::level::pending::PendingAssets;
+        use bevy::prelude::*;
+        use paragon_core::game_modes::game_mode_controller::GameModeController;
+        use paragon_core::gui::{GameMode, Interface};
+        use paragon_core::save::marks::SaveMarks;
+        use paragon_core::world::state::object_table::Objects;
+        use paragon_core::world::worldmap::WorldMap;
+
+        let mut app = App::new();
+        app.add_plugins(LoadScreenPlugin)
+            .init_resource::<ModuleLoaded>()
+            .init_resource::<Objects>()
+            .init_resource::<GameModeController>()
+            .init_resource::<Interface>()
+            .init_resource::<SaveMarks>()
+            .init_resource::<WorldMap>()
+            .init_resource::<PendingAssets>();
+        app.world_mut()
+            .spawn((crate::world::level::LevelRoot, Mesh3d::default()));
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Loading);
+        app.update();
+        assert!(app.world().resource::<LoadScreen>().up);
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Explore);
+        app.world_mut().resource_mut::<PendingAssets>().push_test_pending();
+
+        // Up for one second short of the ceiling, the last job done just now and another still queued.
+        let now = std::time::Instant::now();
+        let began = now - (WAIT_MOST - std::time::Duration::from_secs(1));
+        let mut wait = Wait::begin(began);
+        wait.note(2, began);
+        wait.note(1, now);
+        app.world_mut().resource_mut::<LoadScreen>().wait = Some(wait);
+        app.update();
+        assert!(
+            app.world().resource::<LoadScreen>().up,
+            "under the ceiling with progress, the screen waits"
+        );
+
+        // Past the ceiling, still with progress: the screen gives up and, with no movie, comes down at once.
+        let began = now - (WAIT_MOST + std::time::Duration::from_secs(1));
+        let mut wait = Wait::begin(began);
+        wait.note(2, began);
+        wait.note(1, now);
+        app.world_mut().resource_mut::<LoadScreen>().wait = Some(wait);
+        app.update();
         assert!(!app.world().resource::<LoadScreen>().up);
     }
 }

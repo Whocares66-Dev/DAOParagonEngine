@@ -8,6 +8,7 @@
 use crate::world::level::pictures::{Pending, PictureStats, put_pictures};
 use crate::world::pool::{Poll, Waiting};
 use bevy::prelude::*;
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 /// Per-frame wall-clock budget for draining completed background assets into Bevy asset stores so a
@@ -53,10 +54,27 @@ impl PendingAssets {
         self.pictures.len() + self.clips.len()
     }
 
+    /// The pictures still to come that fill any of `wanted`'s images (a portrait's figure's textures).
+    pub(crate) fn pictures_for(&self, wanted: &HashSet<AssetId<Image>>) -> usize {
+        if wanted.is_empty() {
+            return 0;
+        }
+        self.pictures
+            .iter()
+            .filter(|pending| pending.handles.iter().any(|handle| wanted.contains(&handle.id())))
+            .count()
+    }
+
     #[cfg(test)]
     pub(crate) fn push_test_pending(&mut self) {
+        self.push_test_pending_for(Vec::new());
+    }
+
+    /// A picture still to come for `handles`.
+    #[cfg(test)]
+    pub(crate) fn push_test_pending_for(&mut self, handles: Vec<Handle<Image>>) {
         self.push_pictures([Pending {
-            handles: Vec::new(),
+            handles,
             cache_key: None,
             task: crate::world::level::pictures::Work::Done(Ok(Vec::new())),
         }]);

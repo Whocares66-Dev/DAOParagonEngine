@@ -195,6 +195,13 @@ macro_rules! character_material {
             pub after_opaque: bool,
         }
 
+        impl DaoCharacter {
+            /// Every texture the material binds, in its bindings' order.
+            pub(crate) fn textures(&self) -> impl Iterator<Item = &Handle<Image>> {
+                [$(&self.$field,)+].into_iter()
+            }
+        }
+
         #[derive(AsBindGroup)]
         #[data(0, DaoCharacterUniform, binding_array(10))]
         #[bindless(index_table(range(0..34)))]
