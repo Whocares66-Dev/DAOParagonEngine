@@ -128,6 +128,21 @@ class Mesh
 // making, use and release take one process-wide lock (see ControllerLock in physx_queries.cpp).
 inline constexpr std::uint32_t kWalkable = 0x02000000U;
 
+// The level's walk grid as the controller reads it: `open` holds columns * rows bytes, row by row from
+// (baseX, baseY), nonzero for a cell a creature may stand in (a kind below 7, Grid::CellKind 0x00A49070).
+struct Navigation
+{
+    float baseX = 0.0F;
+    float baseY = 0.0F;
+    float cell = 0.0F;
+    std::uint32_t columns = 0;
+    std::uint32_t rows = 0;
+    std::vector<std::uint8_t> open;
+
+    // Whether the cell over (x, y) is open; never off the grid.
+    bool Open(double x, double y) const;
+};
+
 class ControllerScene
 {
   public:
@@ -135,12 +150,18 @@ class ControllerScene
     ~ControllerScene();
     ControllerScene(const ControllerScene &) = delete;
     ControllerScene &operator=(const ControllerScene &) = delete;
-    std::size_t Add(const Mesh &mesh, std::uint32_t mask, const Pose &pose = {}, bool enabled = true);
+    // `level` marks a shape of the level's own static physics, the only ones the walk grid speaks for
+    // (SetNavigation): a placeable closes its cells by a patch the grid given here does not hold.
+    std::size_t Add(const Mesh &mesh, std::uint32_t mask, const Pose &pose = {}, bool enabled = true,
+                    bool level = false);
     // A solid; a kinematic one (a .phy cobj of MMHNodeCollisionObjType 1, which PhysicsActor::Create makes with
     // NX_BF_KINEMATIC) is a kinematic actor that SetPose moves. Its actor's number, none for a solid with no geometry.
     std::optional<std::size_t> Add(Kind kind, const Point &dimensions, float radius, float height, const Pose &pose,
                                    std::uint32_t mask, bool kinematic = false, bool enabled = true,
-                                   std::optional<float> clutterTop = std::nullopt);
+                                   std::optional<float> clutterTop = std::nullopt, bool level = false);
+    // The level's walk grid: a non-walkable mesh of the level met over an open cell, no higher than the step,
+    // supports a step as the floor does (Move), since the grid is the game's word on where a creature may stand.
+    void SetNavigation(std::shared_ptr<const Navigation> navigation);
     // Updates an actor's query mask or scene membership in place without rebuilding the scene.
     void SetMask(std::size_t actor, std::uint32_t mask);
     void SetEnabled(std::size_t actor, bool enabled);

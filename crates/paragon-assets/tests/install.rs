@@ -2029,6 +2029,32 @@ fn tavern_hearth_tables_and_spit_block_the_controller_but_allow_sliding() {
     }
 }
 
+/// Ostagar's ramp up to the old temple: the tapering north end of its west side wall (a NONWALKABLE mesh of the
+/// level, its top 0.36 m above the floor at y 485.6) lies over cells the walk grid has open, and a path from beside the
+/// wall to the upper level runs east along that row (the hero ordered from (656.0, 485.4) to (662, 470)). The capsule
+/// steps over it and comes down on the ramp's foot; taken for a prop it slid south along the wall's face and stopped
+/// at x 656.0.
+#[test]
+fn ostagars_ramp_wall_end_is_stepped_over_on_its_open_cells() {
+    let Some(mut scene) = installed_collision("ost000t") else {
+        return;
+    };
+    let floor = 5.10;
+    let mut centre = [655.6, 485.6, floor + 0.8];
+    let mut peak = centre[2];
+    for _ in 0..40 {
+        centre = scene
+            .move_controller(level_controller(centre, 0.06, 0.), &[])
+            .expect("controller step")
+            .centre;
+        peak = peak.max(centre[2]);
+    }
+    assert!(
+        centre[0] > 657.4 && peak > floor + 0.8 + 0.3 && (centre[2] - floor - 0.8).abs() < 0.1,
+        "ended at {centre:?}, peak {peak}"
+    );
+}
+
 /// The last tread below the villagers in Wilhelm's cellar has a raised lip on the walkable floor.
 #[test]
 fn the_honnleath_cellar_stair_reaches_the_landing() {

@@ -246,6 +246,8 @@ struct dl_collision
     std::map<std::pair<std::uint64_t, std::size_t>, std::shared_ptr<const physics::Mesh>> meshCache;
     std::unique_ptr<physics::ControllerScene> controllerScene;
     std::vector<physics::Capsule> controllerOthersScratch;
+    // The level's walk grid for the controller (dl_collision_set_navigation), none until given.
+    std::shared_ptr<const physics::Navigation> navigation;
 };
 
 namespace
@@ -678,6 +680,37 @@ extern "C"
                 return added;
             },
             int64_t{-1});
+    }
+
+    int dl_collision_set_navigation(dl_collision *c, float base_x, float base_y, float cell_size, uint32_t columns,
+                                    uint32_t rows, const uint8_t *open)
+    {
+        return Guard(
+            [&]() -> int {
+                const auto count = static_cast<size_t>(columns) * rows;
+                if (!c || (count > 0 && !open))
+                {
+                    Fail("null collision scene or navigation cells");
+                    return -1;
+                }
+                if (!std::isfinite(base_x) || !std::isfinite(base_y) || !std::isfinite(cell_size) || cell_size <= 0.0F)
+                {
+                    Fail("invalid navigation grid");
+                    return -1;
+                }
+                auto navigation = std::make_shared<physics::Navigation>();
+                navigation->baseX = base_x;
+                navigation->baseY = base_y;
+                navigation->cell = cell_size;
+                navigation->columns = columns;
+                navigation->rows = rows;
+                navigation->open.assign(open, open + count);
+                c->navigation = std::move(navigation);
+                if (c->controllerScene)
+                    c->controllerScene->SetNavigation(c->navigation);
+                return 0;
+            },
+            -1);
     }
 
     int64_t dl_collision_add_prop_parsed(dl_collision *c, const dl_parsed_prop_shape *shapes, size_t shape_count,
@@ -1267,9 +1300,11 @@ extern "C"
             {
                 auto scene = std::make_unique<physics::ControllerScene>();
                 for (const auto &mesh : c->level.entries)
-                    scene->Add(*mesh.mesh, mesh.bits0, mesh.pose);
+                    scene->Add(*mesh.mesh, mesh.bits0, mesh.pose, true, true);
                 for (const auto &s : c->solids)
-                    scene->Add(s.kind, s.dimensions, s.radius, s.height, s.pose, s.bits0, false, true, s.clutterTop);
+                    scene->Add(s.kind, s.dimensions, s.radius, s.height, s.pose, s.bits0, false, true, s.clutterTop,
+                               true);
+                scene->SetNavigation(c->navigation);
                 for (auto &prop : c->props)
                     AttachPropToControllerScene(*scene, prop);
                 c->controllerScene = std::move(scene);

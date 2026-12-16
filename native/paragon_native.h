@@ -220,6 +220,12 @@ extern "C"
     int64_t dl_collision_add_level_parsed(dl_collision *collision, const dl_parsed_mesh *meshes, size_t mesh_count,
                                           const dl_parsed_level_shape *shapes, size_t shape_count);
 
+    // Gives the controller the level's walk grid: `open` holds `columns` * `rows` bytes, row by row from
+    // (`base_x`, `base_y`), nonzero where a creature may stand, each cell `cell_size` a side. A non-walkable mesh of
+    // the level met over an open cell then supports a step (dl_collision_controller_move). Returns 0, or -1 on error.
+    int dl_collision_set_navigation(dl_collision *collision, float base_x, float base_y, float cell_size,
+                                    uint32_t columns, uint32_t rows, const uint8_t *open);
+
     // Adds pre-parsed placeable shapes at `at` turned by quaternion `turn` (x, y, z, w); returns prop id, or -1 if no
     // valid shapes were added (or on error). `mesh_cache_key` (0 to disable caching) shares cooked meshes across
     // placements of the same model.

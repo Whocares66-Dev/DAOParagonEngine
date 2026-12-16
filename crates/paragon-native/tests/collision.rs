@@ -890,6 +890,83 @@ fn a_low_square_lip_across_a_walkable_floor_does_not_trap_small_steps() {
     }
 }
 
+/// A non-walkable kerb of the level lying across the walker's way, its near half over open cells of the walk grid and
+/// its far half over closed ones, so its footprint is not open and it is no floor clutter. As a triangle mesh, where
+/// the grid is open the capsule climbs it within its step, as the exe's does (NxController::move, DAOLib
+/// dev/PATHFINDING.md "moveCharacter"); where the grid is closed, above the step, with no grid given, or as a box (a
+/// hearth's kind), the rule that keeps capsules off props stands. Ostagar's ramp has such an end of a side wall's
+/// mesh, 0.36 m high on open cells.
+#[test]
+fn controller_climbs_a_low_nonwalkable_level_mesh_only_over_open_navigation_cells() {
+    const TOP: f32 = 0.36;
+    const FLOOR: &str = r#"<NxBoxShapeDesc dimensions="20 20 0.5"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 0 0 -0.5</localPose><NxGroupsMask bits0="33554464"/></NxShapeDesc></NxBoxShapeDesc>"#;
+    for (mesh, along, grid, step, crosses) in [
+        (true, 0.5, true, 0.5, true),
+        (true, -0.5, true, 0.5, false),
+        (true, 0.5, false, 0.5, false),
+        (true, 0.5, true, 0.3, false),
+        (false, 0.5, true, 0.5, false),
+    ] {
+        let half = TOP * 0.5;
+        let (meshes, kerb) = if mesh {
+            (
+                format!(
+                    r#"<NxTriangleMeshDesc id="kerb"><NxSimpleTriangleMesh>
+                    <points>0.75 -1 0 1.25 -1 0 1.25 1 0 0.75 1 0 0.75 -1 {TOP} 1.25 -1 {TOP} 1.25 1 {TOP} 0.75 1 {TOP}</points>
+                    <triangles>4 5 6 4 6 7 0 3 7 0 7 4 1 5 6 1 6 2 0 4 5 0 5 1 3 2 6 3 6 7</triangles>
+                    </NxSimpleTriangleMesh></NxTriangleMeshDesc>"#
+                ),
+                r#"<NxTriangleMeshShapeDesc meshData="kerb"><NxShapeDesc><NxGroupsMask bits0="16777248"/></NxShapeDesc></NxTriangleMeshShapeDesc>"#.to_owned(),
+            )
+        } else {
+            (
+                String::new(),
+                format!(
+                    r#"<NxBoxShapeDesc dimensions="0.25 1 {half}"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 1 0 {half}</localPose><NxGroupsMask bits0="16777248"/></NxShapeDesc></NxBoxShapeDesc>"#
+                ),
+            )
+        };
+        let mut scene = Collision::new();
+        scene
+            .add_level_with_navigation(
+                &level_bytes(&meshes, &format!("{kerb}{FLOOR}"), IDENTITY, None),
+                |_, y| y >= 0.,
+            )
+            .unwrap();
+        if grid {
+            // Half-metre cells from (-20, -20): open where y is 0 or more.
+            scene
+                .set_navigation([-20., -20.], 0.5, 80, 80, |row, _| row >= 40)
+                .unwrap();
+        }
+        let mut centre = [0., along, 0.8];
+        let mut peak = centre[2];
+        for _ in 0..40 {
+            centre = scene
+                .move_controller(
+                    ControllerMove {
+                        centre,
+                        radius: 0.21,
+                        height: 0.98,
+                        step_offset: step,
+                        ..controller_move([0.05, 0., -9.81])
+                    },
+                    &[],
+                )
+                .unwrap()
+                .centre;
+            peak = peak.max(centre[2]);
+        }
+        let case = format!("mesh {mesh}, along {along}, grid {grid}, step {step}: {centre:?}, peak {peak}");
+        assert!((centre[2] - 0.8).abs() < 0.03, "{case}");
+        if crosses {
+            assert!(centre[0] > 1.9 && (peak - 0.8 - TOP).abs() < 0.03, "{case}");
+        } else {
+            assert!(centre[0] < 0.75 && peak < 0.83, "{case}");
+        }
+    }
+}
+
 #[test]
 fn controller_crosses_only_supported_open_floor_clutter_within_step_budget() {
     for (top, open, support, step, crosses) in [

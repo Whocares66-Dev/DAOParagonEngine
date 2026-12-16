@@ -136,6 +136,34 @@ impl Collision {
         usize::try_from(n).map_err(|_| last_error())
     }
 
+    /// Gives the controller the level's walk grid as it is before any placeable's patch: `open` holds `columns` by
+    /// `rows` cells of `cell_size` a side, row by row from `base`, true where a creature may stand. A non-walkable
+    /// triangle mesh of the level's own static physics that a capsule meets over an open cell, no higher than its
+    /// step, then supports the step as the floor does ([`Collision::move_controller`]): the grid is the game's word on
+    /// where a creature may stand, cell by cell, where [`Collision::add_level_with_navigation`]'s footprint test
+    /// speaks for a whole box alone. The exe's capsule climbs what is no higher than its step, judging a mesh by the
+    /// touched triangle's normal (`NxController::move`, DAOLib dev/PATHFINDING.md "moveCharacter"), as PhysX 5 does;
+    /// the analytic primitives (a hearth's boxes) and a placeable's shapes (its cells are closed by a patch this grid
+    /// does not hold) are left to the rule that keeps capsules off props.
+    pub fn set_navigation(
+        &mut self,
+        base: [f32; 2],
+        cell_size: f32,
+        columns: u32,
+        rows: u32,
+        open: impl Fn(u32, u32) -> bool,
+    ) -> Result<()> {
+        let cells: Vec<u8> = (0..rows)
+            .flat_map(|row| (0..columns).map(move |column| (row, column)))
+            .map(|(row, column)| u8::from(open(row, column)))
+            .collect();
+        // SAFETY: `cells` holds columns * rows bytes and lives for this call, which copies them.
+        let done = unsafe {
+            sys::dl_collision_set_navigation(self.0, base[0], base[1], cell_size, columns, rows, cells.as_ptr())
+        };
+        if done == 0 { Ok(()) } else { Err(last_error()) }
+    }
+
     /// Adds the static actors the engine makes for SpeedTree trees (`SpeedTreeInstance::CreatePhysicsActor`,
     /// 0x005313E0): each tree's collision objects, scaled and placed as the instance, at mask 0x01001020. The shapes
     /// added.

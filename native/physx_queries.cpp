@@ -566,7 +566,8 @@ struct ControllerScene::Impl
     }
 
     std::size_t Add(const physx::PxGeometry &geometry, const physx::PxTransform &pose, std::uint32_t mask,
-                    bool kinematic = false, bool enabled = true, std::optional<float> clutterTop = std::nullopt)
+                    bool kinematic = false, bool enabled = true, std::optional<float> clutterTop = std::nullopt,
+                    bool level = false)
     {
         auto &physics = runtime->Physics();
         physx::PxRigidActor *actor = nullptr;
@@ -587,9 +588,10 @@ struct ControllerScene::Impl
             actor->release();
             throw std::runtime_error("PhysX query shape creation failed");
         }
-        // Only word0 participates in mask filtering. The CCT hit report owns the other words.
+        // Only word0 participates in mask filtering. The CCT hit report owns the other words: the clutter's flag
+        // and top, and whether the shape is the level's own (HitReport::onShapeHit).
         shape->setQueryFilterData(physx::PxFilterData(mask, clutterTop.has_value(),
-                                                      std::bit_cast<std::uint32_t>(clutterTop.value_or(0)), 0));
+                                                      std::bit_cast<std::uint32_t>(clutterTop.value_or(0)), level));
         actor->attachShape(*shape);
         shape->release();
         if (enabled)
@@ -610,6 +612,8 @@ struct ControllerScene::Impl
         float minNonWalkableNormalZ = 1.0F;
         float nonWalkableNormalX = 0.0F;
         float nonWalkableNormalY = 0.0F;
+        // The level's walk grid, none until the scene is given one (ControllerScene::SetNavigation).
+        std::shared_ptr<const Navigation> navigation;
 
         void Reset()
         {
@@ -630,6 +634,20 @@ struct ControllerScene::Impl
             const auto bits = data.word0;
             if ((bits & kNonWalkable) != 0 && (bits & kWalkable) == 0)
             {
+                // The walk grid is the game's word on where a creature may stand, cell by cell, and the exe's
+                // capsule climbs what is no higher than its step. On a triangle mesh PhysX 5 judges the climb as
+                // the game's PhysX did, by the touched triangle's own normal (NxController::move, DAOLib
+                // dev/PATHFINDING.md "moveCharacter": "a mesh triangle's face normal, or the hit normal
+                // otherwise"); it is on the analytic primitives that it differs and the rule below is needed. So a
+                // mesh of the level that carries NONWALKABLE and reaches into an open cell (the tapering end of a
+                // ramp's side wall at Ostagar, 0.36 m high where the grid routes a walk across it) supports a step
+                // there. A primitive does not (a tavern's hearth is boxes over open cells), nor a placeable's
+                // shape, whose cells are closed by its patch, which this grid does not hold. Inferred
+                // (dev/inferences.csv): the move was not watched in the game at that kerb.
+                if (data.word3 && navigation && hit.worldPos.z <= stepLimit &&
+                    hit.shape->getGeometry().getType() == physx::PxGeometryType::eTRIANGLEMESH &&
+                    navigation->Open(hit.worldPos.x, hit.worldPos.y))
+                    return;
                 // A low box edge across the floor (e.g. stair trim) can support a step.
                 // A zero-step retry changes a downward contact into a steep side contact
                 // with the same edge, trapping the capsule even on a clear walk grid.
@@ -698,23 +716,41 @@ ControllerScene::ControllerScene() : impl_(std::make_unique<Impl>())
 
 ControllerScene::~ControllerScene() = default;
 
-std::size_t ControllerScene::Add(const Mesh &mesh, std::uint32_t mask, const Pose &pose, bool enabled)
+bool Navigation::Open(double x, double y) const
+{
+    if (cell <= 0.0F)
+        return false;
+    const double column = std::floor((x - baseX) / cell);
+    const double row = std::floor((y - baseY) / cell);
+    if (column < 0.0 || row < 0.0 || column >= columns || row >= rows)
+        return false;
+    const auto at = static_cast<std::size_t>(row) * columns + static_cast<std::size_t>(column);
+    return at < open.size() && open[at] != 0;
+}
+
+std::size_t ControllerScene::Add(const Mesh &mesh, std::uint32_t mask, const Pose &pose, bool enabled, bool level)
 {
     const physx::PxTriangleMeshGeometry geometry(mesh.impl_->mesh, physx::PxMeshScale(),
                                                  physx::PxMeshGeometryFlag::eDOUBLE_SIDED);
     const std::lock_guard lock(ControllerLock());
-    return impl_->Add(geometry, Transform(pose), mask, false, enabled);
+    return impl_->Add(geometry, Transform(pose), mask, false, enabled, std::nullopt, level);
+}
+
+void ControllerScene::SetNavigation(std::shared_ptr<const Navigation> navigation)
+{
+    const std::lock_guard lock(ControllerLock());
+    impl_->hitReport.navigation = std::move(navigation);
 }
 
 std::optional<std::size_t> ControllerScene::Add(Kind kind, const Point &dimensions, float radius, float height,
                                                 const Pose &pose, std::uint32_t mask, bool kinematic, bool enabled,
-                                                std::optional<float> clutterTop)
+                                                std::optional<float> clutterTop, bool level)
 {
     const auto primitive = PrimitiveOf(kind, dimensions, radius, height, pose);
     if (!primitive)
         return std::nullopt;
     const std::lock_guard lock(ControllerLock());
-    return impl_->Add(primitive->geometry.any(), primitive->pose, mask, kinematic, enabled, clutterTop);
+    return impl_->Add(primitive->geometry.any(), primitive->pose, mask, kinematic, enabled, clutterTop, level);
 }
 
 void ControllerScene::SetMask(std::size_t actor, std::uint32_t mask)
