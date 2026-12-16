@@ -89,6 +89,15 @@ pub(super) fn add_engine_plugins(app: &mut App) {
         is_touch_enabled: false,
     })
     .insert_resource(bevy::ui::picking_backend::UiPickingSettings { require_markers: true });
+    // These short schedules spend more time dispatching tiny jobs than they save by overlapping them.
+    // Keep Bevy's ordering and deferred command barriers. Update, PostUpdate and ClientPass stay parallel.
+    let run_inline = |schedule: &mut Schedule| {
+        schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+    };
+    app.edit_schedule(First, run_inline)
+        .edit_schedule(PreUpdate, run_inline)
+        .edit_schedule(StateTransition, run_inline)
+        .edit_schedule(Last, run_inline);
     app.add_plugins(render::hdr_output::HdrOutputPlugin);
     if gpu_diagnostics {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
