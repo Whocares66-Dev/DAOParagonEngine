@@ -89,14 +89,38 @@ fn cascade_taps(cascade_index: u32, max_taps: i32) -> i32 {
     return min(max_taps, VOGEL_TAPS_FAR);
 }
 
-fn sun_shadow_csm_taps_fallback(p: vec3<f32>, normal_offset: vec3<f32>, taps: i32, fallback: f32) -> f32 {
+// Whether the sun's maps are Paragon's real-time ones, whose casters outdoors are the terrain, the architecture, the
+// trees, the cloth and the figures: `DIRECTIONAL_LIGHT_FLAGS_AFFECTS_LIGHTMAPPED_MESH_DIFFUSE` (bit 2, `4u`, set by
+// shadow.rs's `apply`). Unset, the maps are the game's own (2x1024, the figures alone, 4-tap PCF).
+fn sun_shadow_replaces_baked() -> bool {
+    return lights.n_directional_lights != 0u && (lights.directional_lights[0].flags & 4u) != 0u;
+}
+
+// The sun's visibility at a receiver as the two terms the game's shaders keep: `baked`, what the level's bake says of
+// the place, and `maps`, what the shadow maps cast over it at run time. The baked term is a lightmap's alpha, and on a
+// tree g_vColorMultiplier.w, the EnvTreeColorTint's alpha (0x0052E1D0 copies it to the instance unchanged). That the
+// alpha is the bake's sun visibility at the tree is inferred from the files and the listings (dev/inferences.csv): it
+// is 0 or above 0.95 on 96.5% of ost100d's 11528 placed trees and on 89.5% of brc300d's 2339, whatever the species
+// (a tree's nearest neighbour of another species shares its side 84% of the time), and spt_branch.psh, spt_fronds.psh
+// and spt_leafcards.psh read it only as the factor of the maps' shadow in the darkening (w sh).
+struct SunVisibility {
+    baked: f32,
+    maps: f32,
+};
+
+// A receiver's two terms from its baked visibility and the sun's maps. The game's maps hold the figures alone: the
+// baked term stays and the maps are a second term beside it. Where the maps hold the casters the bake stood for
+// (`replace_baked`: Paragon's real-time maps under an outdoor sun), inside cascade reach they are the baked term
+// (fading back to the level's own over the outer cascade's last 15%) and leave nothing more to cast. With no sun maps
+// the baked term stands alone.
+fn sun_visibility(p: vec3<f32>, normal_offset: vec3<f32>, taps: i32, baked: f32, replace_baked: bool) -> SunVisibility {
     if (lights.n_directional_lights == 0u || (lights.directional_lights[0].flags & 1u) == 0u) {
-        return fallback;
+        return SunVisibility(baked, 1.0);
     }
     let sun = &lights.directional_lights[0];
     let num_cascades = (*sun).num_cascades;
     if (num_cascades == 0u) {
-        return fallback;
+        return SunVisibility(baked, 1.0);
     }
     let world = vec4<f32>(p, 1.0);
     let view_z = dot(
@@ -107,7 +131,7 @@ fn sun_shadow_csm_taps_fallback(p: vec3<f32>, normal_offset: vec3<f32>, taps: i3
     let last_cascade = num_cascades - 1u;
     let max_reach = (*sun).cascades[last_cascade].far_bound;
     if (view_depth <= 0.0 || view_depth >= max_reach) {
-        return fallback;
+        return SunVisibility(baked, 1.0);
     }
 
     var cascade_idx = num_cascades;
@@ -118,16 +142,13 @@ fn sun_shadow_csm_taps_fallback(p: vec3<f32>, normal_offset: vec3<f32>, taps: i3
         }
     }
     if (cascade_idx >= num_cascades) {
-        return fallback;
+        return SunVisibility(baked, 1.0);
     }
 
     let rot = interleaved_gradient_noise(floor(screen_pixel_of(p))) * SHADOW_TAU;
-    // `DIRECTIONAL_LIGHT_FLAGS_AFFECTS_LIGHTMAPPED_MESH_DIFFUSE` (bit 2, `4u`) signals Paragon's
-    // full real-time shadow mode (terrain + architecture + foliage + characters replacing baked
-    // `lightmap.a` inside cascade reach). When unset (vanilla shadows mode), only characters cast
-    // into 2×1024 cascades using fast 4-tap PCF combined with baked `lightmap.a` via `min()`.
-    let replace_baked = ((*sun).flags & 4u) != 0u;
-    let effective_taps = select(VOGEL_TAPS_FAR, cascade_taps(cascade_idx, taps), replace_baked);
+    // The game's own maps are filtered with 4 taps; Paragon's real-time maps by cascade.
+    let realtime = sun_shadow_replaces_baked();
+    let effective_taps = select(VOGEL_TAPS_FAR, cascade_taps(cascade_idx, taps), realtime);
     var shadow = pcf_vogel(cascade_idx, p, normal_offset, rot, effective_taps);
 
     // Smooth cross-fade into the next cascade across the overlap zone.
@@ -140,7 +161,7 @@ fn sun_shadow_csm_taps_fallback(p: vec3<f32>, normal_offset: vec3<f32>, taps: i3
             let next_taps = select(
                 VOGEL_TAPS_FAR,
                 max(cascade_taps(next_idx, taps) / 2, VOGEL_TAPS_FAR),
-                replace_baked,
+                realtime,
             );
             let next_shadow = pcf_vogel(next_idx, p, normal_offset, rot, next_taps);
             let t = smoothstep(blend_start, far_bound, view_depth);
@@ -148,14 +169,47 @@ fn sun_shadow_csm_taps_fallback(p: vec3<f32>, normal_offset: vec3<f32>, taps: i3
         }
     }
 
-    // Graceful far-distance fade out over the outer 15% of the furthest cascade.
+    // Graceful far-distance fade out over the outer 15% of the furthest cascade: to the baked term where the maps
+    // replace it, to no cast shadow where they stand beside it.
+    var fade = 1.0;
     let fade_start = max_reach * 0.85;
     if (view_depth > fade_start) {
-        let fade = smoothstep(max_reach, fade_start, view_depth);
-        let fade_target = select(1.0, fallback, replace_baked);
-        shadow = mix(fade_target, shadow, fade);
+        fade = smoothstep(max_reach, fade_start, view_depth);
     }
-    return select(min(fallback, shadow), shadow, replace_baked);
+    if (replace_baked) {
+        return SunVisibility(mix(baked, shadow, fade), 1.0);
+    }
+    return SunVisibility(baked, mix(1.0, shadow, fade));
+}
+
+// The one visibility a receiver whose shader multiplies its sun by a single factor takes (terrain, level models,
+// figures): the lesser of the two terms.
+fn sun_shadow_csm_taps_fallback(p: vec3<f32>, normal_offset: vec3<f32>, taps: i32, fallback: f32) -> f32 {
+    let visibility = sun_visibility(p, normal_offset, taps, fallback, sun_shadow_replaces_baked());
+    return min(visibility.baked, visibility.maps);
+}
+
+// The normal-offset bias of a solid receiver, scaled per cascade texel in `pcf_vogel`: larger at grazing sun.
+fn sun_shadow_normal_offset(geometric: vec3<f32>, to_light: vec3<f32>) -> vec3<f32> {
+    let ndotl = saturate(dot(geometric, to_light));
+    let slope = sqrt(max(1.0 - ndotl * ndotl, 0.0));
+    return geometric * (0.85 + 1.5 * slope);
+}
+
+// The two terms for a solid receiver that keeps them apart (a SpeedTree branch), biased along its geometric normal.
+fn sun_visibility_biased(
+    p: vec3<f32>,
+    geometric: vec3<f32>,
+    to_light: vec3<f32>,
+    baked: f32,
+    replace_baked: bool,
+) -> SunVisibility {
+    return sun_visibility(p, sun_shadow_normal_offset(geometric, to_light), VOGEL_TAPS, baked, replace_baked);
+}
+
+// The two terms for high-overdraw thin foliage (fronds, leaf cards, leaf meshes, grass): 4 taps, no normal offset.
+fn sun_visibility_foliage(p: vec3<f32>, baked: f32, replace_baked: bool) -> SunVisibility {
+    return sun_visibility(p, vec3<f32>(0.0), VOGEL_TAPS_FOLIAGE, baked, replace_baked);
 }
 
 // Primary entry points shared across level, terrain, tree, and character shaders.
@@ -163,10 +217,7 @@ fn sun_shadow_csm_taps_fallback(p: vec3<f32>, normal_offset: vec3<f32>, taps: i3
 // size and replaces baked lightmap sun visibility inside cascade range, smoothly fading back to
 // `fallback` beyond the outer cascade (or when shadows are disabled).
 fn sun_shadow_biased_fallback(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, fallback: f32) -> f32 {
-    let ndotl = saturate(dot(geometric, to_light));
-    let slope = sqrt(max(1.0 - ndotl * ndotl, 0.0));
-    let normal_offset = geometric * (0.85 + 1.5 * slope);
-    return sun_shadow_csm_taps_fallback(p, normal_offset, VOGEL_TAPS, fallback);
+    return sun_shadow_csm_taps_fallback(p, sun_shadow_normal_offset(geometric, to_light), VOGEL_TAPS, fallback);
 }
 
 fn sun_shadow_biased(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>) -> f32 {
@@ -179,11 +230,6 @@ fn sun_shadow(p: vec3<f32>) -> f32 {
 
 fn sun_shadow_taps(p: vec3<f32>, single: bool) -> f32 {
     return sun_shadow_csm_taps_fallback(p, vec3<f32>(0.0), VOGEL_TAPS, 1.0);
-}
-
-// Lightweight 4-tap Jimenez-rotated Vogel-disk PCF for high-overdraw thin foliage (fronds, leaf cards, grass).
-fn sun_shadow_foliage(p: vec3<f32>) -> f32 {
-    return sun_shadow_csm_taps_fallback(p, vec3<f32>(0.0), VOGEL_TAPS_FOLIAGE, 1.0);
 }
 
 // Samples Bevy's shadow cubemap with 12-tap Jimenez-rotated Vogel-disk hardware 2x2 PCF if an

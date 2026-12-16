@@ -43,7 +43,7 @@ import bevy_pbr::prepass::io::FragmentOutput;
 @if(!PREPASS_PIPELINE)
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 @if(!PREPASS_PIPELINE)
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased, sun_shadow_foliage, point_light_shadow};
+import paragon_engine::render::shaders::dao_shadow::{SunVisibility, sun_shadow_replaces_baked, sun_visibility_biased, sun_visibility_foliage, point_light_shadow};
 
 @if(PREPASS_PIPELINE)
 @group(0) @binding(0) var<uniform> view: View;
@@ -452,33 +452,34 @@ fn fragment(in: VertexOutput) {
     tree_prepass_discard(in);
 }
 
-// The darkening toward the ground: 1 + 0.6 (w sh - 1), where sh is the sun's shadow factor, raised
-// by a smoothstep over 2 to 10 m (spt_branch.psh c20/c21, spt_fronds.psh c15/c18), saturated.
+// The darkening toward the ground: 1 + 0.6 (w sh - 1), raised by a smoothstep over 2 to 10 m of height and saturated
+// (spt_branch.psh c20/c21, spt_fronds.psh c15/c18, spt_leafcards.psh c7/c8). `w` is the sun's baked visibility at the
+// tree (g_vColorMultiplier.w) and `sh` what the shadow maps cast on the pixel: a tree the bake found in shade keeps
+// 0.4 of its light at the ground and all of it from about 8 m up, with no shadow map read at all.
 @if(!PREPASS_PIPELINE)
 fn darkening(height: f32, sh: f32, w: f32) -> f32 {
     let s = saturate((height - 2.0) * 0.125);
     return saturate(s * s * (3.0 - 2.0 * s) + (w * sh - 1.0) * 0.6 + 1.0);
 }
 
-// Ambient sky-hemisphere floor for SpeedTrees (which lack lightmaps and light probes).
-// Uses the brighter of desaturated sun bounce (clear daytime maps like Lothering) and the active
-// level's sky/horizon fog colour (bright overcast forests like `brc300d`/`brc100d`, where BioWare
-// baked near-zero `EnvTreeColorTint` and dim direct sun under a bright foggy sky dome), while
-// naturally dropping low at night and to zero indoors (`!has_sun`).
+// What the fronds, leaf cards and leaf meshes keep of their light (ambient and sun alike): the darkening less half of
+// what the shadow maps take (spt_fronds.psh c18.w), never under a quarter (c14.w; spt_leafcards.psh c8.w, which
+// reads no map: `sh` 1).
 @if(!PREPASS_PIPELINE)
-fn tree_sky_floor(sun: vec3<f32>, fog: SceneFog, has_sun: bool, sun_scale: f32, fog_scale: f32) -> vec3<f32> {
-    if (!has_sun) {
-        return vec3<f32>(0.0);
-    }
-    let sun_luma = dot(sun, vec3<f32>(0.299, 0.587, 0.114));
-    let sky_sun = mix(sun, vec3<f32>(sun_luma), 0.65) * sun_scale;
-    var sky_fog = vec3<f32>(0.0);
-    if (fog.params.y > 0.0) {
-        let fog_srgb = linear_to_authored_signed(fog.colour.rgb);
-        let fog_luma = dot(fog_srgb, vec3<f32>(0.299, 0.587, 0.114));
-        sky_fog = mix(fog_srgb, vec3<f32>(fog_luma), 0.40) * fog_scale;
-    }
-    return max(sky_sun, sky_fog);
+fn foliage_kept(height: f32, sh: f32, w: f32) -> f32 {
+    return max(darkening(height, sh, w) - 0.5 * (1.0 - sh), 0.25);
+}
+
+// What a branch keeps (spt_branch.psh): the maps' shadow first lerped toward lit by minus the geometric normal's N.L
+// (lrp r1.x, -r0.z, c16.y, r0.x: none on a face turned from the sun, twice over on one turned to it), the darkening
+// scaled up the trunk by (h - 0.5) 0.157 + 0.45 (c22.x, c22.y) as much as w says, less half of what the shadow takes
+// (c21.w), never under a quarter (c16.w).
+@if(!PREPASS_PIPELINE)
+fn branch_kept(height: f32, n_dot_l: f32, shadow: f32, w: f32) -> f32 {
+    let sh = -n_dot_l + (1.0 + n_dot_l) * shadow;
+    let d = darkening(height, sh, w);
+    let up_trunk = (height - 0.5) * 0.157142863 + 0.45;
+    return max(saturate(w * (d * up_trunk - d) + d) - 0.5 * (1.0 - sh), 0.25);
 }
 
 @if(!PREPASS_PIPELINE)
@@ -553,6 +554,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var shade_normal = geometric;
     var lit: vec3<f32>;
     var kept: f32;
+    // The sun's two visibility terms (dao_shadow.wesl's SunVisibility) are the tree's baked one, g_vColorMultiplier.w,
+    // and what the shadow maps cast. The game's maps (the figures alone) are read by the parts whose shader reads them
+    // (`receives_sun_shadow`) and darken through `sh`. Under an outdoor sun Paragon's real-time maps hold the terrain,
+    // the architecture and the trees the bake stood for, so every part reads them in the baked term's place (as the
+    // terrain and the level models read them in their lightmap's alpha's) and nothing is left to cast: a tree in a
+    // hill's or a crown's shadow is then lit as the game lights one its bake found in shade, never by the tint alone.
+    // Not told apart there: a figure's shadow, which darkens as the bake's shade does and no further.
+    let maps_replace_baked = material.sun_direction.w > 0.0 && sun_shadow_replaces_baked();
+    let samples_sun_maps = material.receives_sun_shadow != 0u || maps_replace_baked;
     if (part == 3u) {
         // spt_billboards0.psh: the atlas's normal (x y z, * 2 - 1) in the quad's frame, by the sun (c4) times the
         // lighting scalars lerped by c4.w (trees.rs's tree_billboard_light), times the tint's w term
@@ -575,40 +585,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let nm = textureSample(normal_texture, normal_sampler, in.uv).xyz * 2.0 - 1.0;
         let n = normalize(nm.x * t + nm.y * b + nm.z * geometric);
         shade_normal = n;
-        let w = color_multiplier.w;
-        let has_sun = material.sun_direction.w > 0.0;
-        let n_dot_l = dot(geometric, l);
-        let lit_side = saturate(n_dot_l * 5.0 + 0.5);
-        var shadow = select(1.0, 0.0, has_sun);
-        if ((material.receives_sun_shadow != 0u || has_sun) && n_dot_l > -0.1) {
-            shadow = sun_shadow_biased(in.world_position, geometric, l);
+        lit = ambient + max(dot(n, l), 0.05) * sun;
+        var sun_light = SunVisibility(color_multiplier.w, 1.0);
+        if (samples_sun_maps) {
+            sun_light = sun_visibility_biased(in.world_position, geometric, l, color_multiplier.w, maps_replace_baked);
         }
-        // Shade tree trunks with real directional sun & shadow contrast while flooring shadowed
-        // ambient with `tree_sky_floor` so both clear-day maps (Lothering) and bright-haze dark-tint
-        // forests (`brc300d`/`brc100d`) stay legible without flattening sun vs shadow contrast.
-        let base_ambient = max(ambient, tree_sky_floor(sun, fog_row, has_sun, 0.48, 0.62));
-        let sun_vis = select(1.0, shadow * lit_side, has_sun);
-        let direct = max(dot(n, l), 0.0) * sun * sun_vis;
-        lit = base_ambient * mix(0.85, 1.0, sun_vis) + direct;
-        let d = darkening(in.height, 1.0, w);
-        let up_trunk = mix(0.78, 1.0, saturate((in.height - 0.5) * 0.22));
-        kept = max(saturate(w * (d * up_trunk - d) + d), 0.78);
+        kept = branch_kept(in.height, dot(geometric, l), sun_light.maps, sun_light.baked);
     } else {
-        // spt_fronds.vsh lights per vertex (o2: max(N.L, 0) by g_vLightDiffuse) and
-        // spt_leafcards.psh per pixel, both on the geometric normal; the darkening alone.
-        // Fronds, leaf cards, leaf meshes, and grass receive real-time sun shadows on direct light
-        // and translucency while flooring near-zero `EnvTreeColorTint` via `tree_sky_floor` so
-        // forest canopy shadows stay legible without brightening normal areas.
-        let has_sun = material.sun_direction.w > 0.0;
-        var sh = 1.0;
-        if (material.receives_sun_shadow != 0u || has_sun) {
-            sh = sun_shadow_foliage(in.world_position);
+        // spt_fronds.vsh lights per vertex (o2: max(N.L, 0) by g_vLightDiffuse) and spt_leafcards.psh per pixel, both
+        // on the geometric normal. The fronds read the shadow maps; the leaf cards and leaf meshes read none
+        // (`receives_sun_shadow` 0) and take the baked term alone, which Paragon's real-time maps replace for them too.
+        var sun_light = SunVisibility(color_multiplier.w, 1.0);
+        if (samples_sun_maps) {
+            sun_light = sun_visibility_foliage(in.world_position, color_multiplier.w, maps_replace_baked);
         }
-        let base_ambient = max(ambient, tree_sky_floor(sun, fog_row, has_sun, 0.30, 0.42));
-        let translucency = dao_foliage_translucency(geometric, view.world_position - in.world_position, l, sun, sh);
-        let sun_vis = select(1.0, sh, has_sun);
-        lit = base_ambient * mix(0.85, 1.0, sun_vis) + max(dot(geometric, l), 0.0) * sun * sh + translucency;
-        kept = max(darkening(in.height, 1.0, color_multiplier.w), 0.72);
+        lit = ambient + max(dot(geometric, l), 0.0) * sun
+            + dao_foliage_translucency(geometric, view.world_position - in.world_position, l, sun, sun_light.maps);
+        kept = foliage_kept(in.height, sun_light.maps, sun_light.baked);
     }
     var dynamic_diffuse = vec3<f32>(0.0);
     let two_sided = part != 0u && part != 3u;

@@ -596,20 +596,24 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     assert!(to_light.contains("(lights.directional_lights[0].flags & 1u) == 0u"));
     assert!(to_light.contains("lights.directional_lights[0].direction_to_light"));
 
-    let csm = crate::render::shader_fn_body(shadow_src, "sun_shadow_csm_taps_fallback");
+    let csm = crate::render::shader_fn_body(shadow_src, "sun_visibility");
     assert!(csm.contains("(*sun).num_cascades"));
     assert!(csm.contains("interleaved_gradient_noise"));
     assert!(csm.contains("pcf_vogel"));
-    assert!(csm.contains("((*sun).flags & 4u) != 0u"));
-    assert!(csm.contains("select(min(fallback, shadow), shadow, replace_baked)"));
+    assert!(
+        crate::render::shader_fn_body(shadow_src, "sun_shadow_replaces_baked")
+            .contains("(lights.directional_lights[0].flags & 4u) != 0u")
+    );
     let pcf = crate::render::shader_fn_body(shadow_src, "pcf_vogel");
     assert!(pcf.contains("textureSampleCompareLevel"));
     let main_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow");
     assert!(main_shadow.contains("VOGEL_TAPS"));
     let biased_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow_biased_fallback");
-    assert!(biased_shadow.contains("sun_shadow_csm_taps_fallback(p, normal_offset, VOGEL_TAPS, fallback)"));
+    assert!(biased_shadow.contains(
+        "sun_shadow_csm_taps_fallback(p, sun_shadow_normal_offset(geometric, to_light), VOGEL_TAPS, fallback)"
+    ));
     assert!(pcf.contains("normal_offset * texel"));
-    let foliage_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow_foliage");
+    let foliage_shadow = crate::render::shader_fn_body(shadow_src, "sun_visibility_foliage");
     assert!(foliage_shadow.contains("VOGEL_TAPS_FOLIAGE"));
 
     let static_src = include_str!("../shaders/dao_static.wesl");
@@ -645,10 +649,118 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
         .rsplit_once("@if(!PREPASS_PIPELINE)")
         .expect("main pass fragment in dao_tree.wesl");
     let tree_frag = crate::render::shader_fn_body(tree_main_src, "fragment");
-    assert!(tree_frag.contains("sun_shadow_biased("));
+    assert!(tree_frag.contains("sun_visibility_biased("));
+    assert!(tree_frag.contains("sun_visibility_foliage("));
     assert!(tree_frag.contains("point_light_shadow("));
     assert!(!tree_frag.contains("sky_bounce"));
     assert!(!tree_frag.contains("canopy_scatter"));
+}
+
+/// The sun's visibility has two terms, and which one the shadow maps are decides how dark a shadowed plant is. The
+/// game's maps (the figures alone) are the cast term beside the baked one; Paragon's real-time maps (terrain,
+/// architecture, trees) are the baked term itself, as on the terrain, whose lightmap's alpha they replace.
+#[test]
+fn sun_visibility_keeps_the_games_maps_beside_the_baked_term_and_puts_real_time_maps_in_its_place() {
+    let src = include_str!("../shaders/dao_shadow.wesl");
+    let both = crate::render::shader_fn_body(src, "sun_visibility");
+    // No sun, no cascade or out of reach: the level's baked term alone.
+    assert_eq!(both.matches("return SunVisibility(baked, 1.0);").count(), 4);
+    assert!(both.contains("return SunVisibility(mix(baked, shadow, fade), 1.0);"));
+    assert!(both.contains("return SunVisibility(baked, mix(1.0, shadow, fade));"));
+    // A receiver with one factor takes the lesser, by Paragon's maps the maps alone: what the terrain and the level
+    // models read (`select(min(fallback, shadow), shadow, replace_baked)` before the terms were named).
+    let single = crate::render::shader_fn_body(src, "sun_shadow_csm_taps_fallback");
+    assert!(single.contains("sun_visibility(p, normal_offset, taps, fallback, sun_shadow_replaces_baked())"));
+    assert!(single.contains("return min(visibility.baked, visibility.maps);"));
+    let terms = |baked: f32, maps: f32, replace: bool| if replace { (maps, 1.0) } else { (baked, maps) };
+    for baked in [0.0, 0.3, 1.0] {
+        for maps in [0.0, 0.5, 1.0] {
+            let (b, c) = terms(baked, maps, true);
+            assert_eq!(b.min(c), maps);
+            let (b, c) = terms(baked, maps, false);
+            assert_eq!(b.min(c), baked.min(maps));
+        }
+    }
+
+    // The trees take both terms, and only under an outdoor sun do Paragon's maps stand for the bake.
+    let tree_src = include_str!("../shaders/dao_tree.wesl");
+    let (_, tree_main) = tree_src.rsplit_once("@if(!PREPASS_PIPELINE)").unwrap();
+    let tree = crate::render::shader_fn_body(tree_main, "fragment");
+    assert!(tree.contains("let maps_replace_baked = material.sun_direction.w > 0.0 && sun_shadow_replaces_baked();"));
+    assert!(tree.contains("let samples_sun_maps = material.receives_sun_shadow != 0u || maps_replace_baked;"));
+    assert!(tree.contains("kept = branch_kept(in.height, dot(geometric, l), sun_light.maps, sun_light.baked);"));
+    assert!(tree.contains("kept = foliage_kept(in.height, sun_light.maps, sun_light.baked);"));
+    // The sun itself is never multiplied by a shadow: none of the spt_* listings does it, and the tint left alone is
+    // near black (the Korcari Wilds' bushes and the Dalish forest's trunks under real-time shadows).
+    assert!(tree.contains("lit = ambient + max(dot(n, l), 0.05) * sun;"));
+    assert!(tree.contains("lit = ambient + max(dot(geometric, l), 0.0) * sun\n"));
+    for lift in ["tree_sky_floor", "base_ambient", "let sun_vis ", "lit_side"] {
+        assert!(!tree_src.contains(lift), "{lift}");
+    }
+}
+
+/// What a SpeedTree part keeps of its light, by the listings (spt_branch.psh c16, c20 to c22; spt_fronds.psh c14, c15,
+/// c18; spt_leafcards.psh c7, c8): `w` the baked visibility (g_vColorMultiplier.w), `sh` what the maps cast.
+#[test]
+fn a_shadowed_tree_keeps_the_light_the_listings_leave_it() {
+    let src = include_str!("../shaders/dao_tree.wesl");
+    let darkening_src = crate::render::shader_fn_body(src, "darkening");
+    assert!(darkening_src.contains("let s = saturate((height - 2.0) * 0.125);"));
+    assert!(darkening_src.contains("return saturate(s * s * (3.0 - 2.0 * s) + (w * sh - 1.0) * 0.6 + 1.0);"));
+    assert!(
+        crate::render::shader_fn_body(src, "foliage_kept")
+            .contains("return max(darkening(height, sh, w) - 0.5 * (1.0 - sh), 0.25);")
+    );
+    let branch_src = crate::render::shader_fn_body(src, "branch_kept");
+    assert!(branch_src.contains("let sh = -n_dot_l + (1.0 + n_dot_l) * shadow;"));
+    assert!(branch_src.contains("let d = darkening(height, sh, w);"));
+    assert!(branch_src.contains("let up_trunk = (height - 0.5) * 0.157142863 + 0.45;"));
+    assert!(branch_src.contains("return max(saturate(w * (d * up_trunk - d) + d) - 0.5 * (1.0 - sh), 0.25);"));
+
+    let darkening = |height: f32, sh: f32, w: f32| {
+        let s = ((height - 2.0) * 0.125).clamp(0.0, 1.0);
+        (s * s * (3.0 - 2.0 * s) + (w * sh - 1.0) * 0.6 + 1.0).clamp(0.0, 1.0)
+    };
+    let foliage_kept = |height: f32, sh: f32, w: f32| (darkening(height, sh, w) - 0.5 * (1.0 - sh)).max(0.25);
+    let branch_kept = |height: f32, n_dot_l: f32, shadow: f32, w: f32| {
+        let sh = -n_dot_l + (1.0 + n_dot_l) * shadow;
+        let d = darkening(height, sh, w);
+        let up_trunk = (height - 0.5) * 0.157_142_86 + 0.45;
+        ((w * (d * up_trunk - d) + d).clamp(0.0, 1.0) - 0.5 * (1.0 - sh)).max(0.25)
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
+
+    // In the open (w 1, nothing cast): all of the light on a frond or leaf at any height, and on a branch the trunk's
+    // own scale, 0.45 at half a metre, whole from 4 m.
+    for height in [0.0, 1.5, 6.0, 30.0] {
+        assert!(near(foliage_kept(height, 1.0, 1.0), 1.0));
+    }
+    assert!(near(branch_kept(0.5, 0.7, 1.0, 1.0), 0.45));
+    assert!(near(branch_kept(4.0, 0.7, 1.0, 1.0), 1.0));
+    // Where the bake found shade (w 0), and so where Paragon's real-time maps find it: 0.4 at the ground, rising
+    // over 2 to 10 m to the whole, on every part and whichever way a branch faces. Never the quarter, never black.
+    for n_dot_l in [-1.0, 0.0, 1.0] {
+        assert!(near(branch_kept(0.5, n_dot_l, 1.0, 0.0), 0.4));
+        assert!(near(branch_kept(6.0, n_dot_l, 1.0, 0.0), 0.9));
+        assert!(near(branch_kept(10.0, n_dot_l, 1.0, 0.0), 1.0));
+    }
+    assert!(near(foliage_kept(0.0, 1.0, 0.0), 0.4));
+    assert!(near(foliage_kept(6.0, 1.0, 0.0), 0.9));
+    for height in [0.0, 0.5, 1.0, 2.0, 3.5, 5.0, 8.0, 15.0, 40.0] {
+        for visible in [0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0] {
+            assert!(foliage_kept(height, 1.0, visible) > 0.4 - 1e-6);
+            // A branch from half a metre up, where the trunk's own scale is 0.45.
+            assert!(branch_kept(height.max(0.5), 0.5, 1.0, visible) > 0.4 - 1e-6);
+        }
+    }
+    // What the game's maps cast (a figure's shadow) is the harder term: half of its lack again, down to the quarter
+    // at the ground and to half above 10 m; none of it on a branch's face turned from the sun.
+    assert!(near(foliage_kept(0.0, 0.0, 1.0), 0.25));
+    assert!(near(foliage_kept(12.0, 0.0, 1.0), 0.5));
+    assert!(near(foliage_kept(0.0, 0.0, 0.0), 0.25));
+    assert!(near(branch_kept(0.5, 1.0, 0.0, 1.0), 0.25));
+    assert!(near(branch_kept(0.5, 0.0, 0.0, 1.0), 0.25));
+    assert!(near(branch_kept(4.0, -1.0, 0.0, 1.0), branch_kept(4.0, -1.0, 1.0, 1.0)));
 }
 
 #[test]

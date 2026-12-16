@@ -371,7 +371,10 @@ mod tests {
                 r#"fn sun_shadow_biased_fallback(p: vec3<f32>, g: vec3<f32>, l: vec3<f32>, f: f32) -> f32 { return f; }
                    fn sun_shadow_biased(p: vec3<f32>, g: vec3<f32>, l: vec3<f32>) -> f32 { return 1.0; }
                    fn sun_shadow_taps(p: vec3<f32>, fast: bool) -> f32 { return 1.0; }
-                   fn sun_shadow_foliage(p: vec3<f32>) -> f32 { return 1.0; }
+                   struct SunVisibility { baked: f32, maps: f32 };
+                   fn sun_shadow_replaces_baked() -> bool { return false; }
+                   fn sun_visibility_biased(p: vec3<f32>, g: vec3<f32>, l: vec3<f32>, baked: f32, replace_baked: bool) -> SunVisibility { return SunVisibility(baked, 1.0); }
+                   fn sun_visibility_foliage(p: vec3<f32>, baked: f32, replace_baked: bool) -> SunVisibility { return SunVisibility(baked, 1.0); }
                    fn sun_shadow_prefiltered(p: vec3<f32>, t: texture_2d<f32>, s: sampler) -> f32 { return 1.0; }
                    fn sun_shadow_to_light() -> vec3<f32> { return vec3<f32>(0.0, 1.0, 0.0); }
                    fn point_light_shadow(p: vec3<f32>, g: vec3<f32>, lp: vec3<f32>) -> f32 { return 1.0; }"#,
