@@ -313,7 +313,8 @@ pub fn picker_submit(world: &mut World, offered: &[u32], chosen: &[u32]) {
             queue_event(world, PARTYMEMBER_DROPPED, Some(o));
         }
     }
-    world.party_state_mut().membership.set_picker_order(chosen);
+    // Slots order the events. Retained members keep their positions relative to each other,
+    // and newly active followers join via membership::add when the scripts handle the events.
     let hero = world.hero();
     for &o in chosen {
         if o != PICKER_FREE && (o == hero || togglable(world, o)) {

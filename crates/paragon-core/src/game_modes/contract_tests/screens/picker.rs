@@ -670,7 +670,7 @@ fn accept_makes_the_dropped_available_and_sets_no_other_state() {
 }
 
 #[test]
-fn accept_preserves_chosen_slot_order_for_existing_and_newly_activated_followers() {
+fn accept_keeps_active_order_and_joins_new_followers_when_their_events_run() {
     use crate::game::party::membership::{ACTIVE, AVAILABLE, set_follower_state};
     use crate::world::state::object::ObjectType;
 
@@ -706,25 +706,26 @@ fn accept_preserves_chosen_slot_order_for_existing_and_newly_activated_followers
         &[hero, alistair, morrigan, leliana]
     );
 
-    // Reordering already-active followers immediately updates the active party order.
+    // Swapping two occupied picker slots without changing membership leaves the HUD unchanged.
     let offered = [alistair, morrigan, leliana];
     picker_submit(&mut w, &offered, &[hero, alistair, leliana, morrigan]);
     assert_eq!(
         w.party_state().membership.active(),
-        &[hero, alistair, leliana, morrigan]
+        &[hero, alistair, morrigan, leliana]
     );
 
-    // Inserting a newly activated follower ahead of an already-active follower keeps chosen order.
+    // A follower picked into a gap joins through SetFollowerState, after the retained followers.
     set_follower_state(&mut w, leliana, AVAILABLE);
     assert_eq!(w.party_state().membership.active(), &[hero, alistair, morrigan]);
     picker_submit(&mut w, &offered, &[hero, alistair, leliana, morrigan]);
+    assert_eq!(w.party_state().membership.active(), &[hero, alistair, morrigan]);
     set_follower_state(&mut w, leliana, ACTIVE);
     assert_eq!(
         w.party_state().membership.active(),
-        &[hero, alistair, leliana, morrigan]
+        &[hero, alistair, morrigan, leliana]
     );
 
-    // Reopening the picker shows chosen slots in the active party's order.
+    // Reopening the picker reflects the HUD, even when the submitted slots differed.
     let (reopened_chosen, _) = picker_start(&w);
-    assert_eq!(reopened_chosen, vec![hero, alistair, leliana, morrigan]);
+    assert_eq!(reopened_chosen, vec![hero, alistair, morrigan, leliana]);
 }
