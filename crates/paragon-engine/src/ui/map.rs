@@ -35,7 +35,7 @@ use std::collections::HashMap;
 
 use paragon_core::gui::panels::map::{
     AreaMap, Built, MAP_ON_SHOW_DT, MMI_LOWER_LEFT, MMI_TEXTURE_COORDS, MMI_UPPER_RIGHT, MapCreatureInfo, MiniMapInfo,
-    area_load_minimap, camera_orientation, layout_bounds, pins, shared_map_batch_due, update_shared_map_creatures,
+    SharedMapBatches, area_load_minimap, camera_orientation, layout_bounds, pins, update_shared_map_creatures,
 };
 use paragon_core::gui::panels::world_map::{TravelPoll, WorldMapView};
 use paragon_core::world::worldmap::maps::map_image_name;
@@ -192,10 +192,8 @@ impl Fog {
 pub struct Batch {
     /// The area's `North`, by its tag.
     north: Option<(String, i32)>,
-    /// The GUI system's accumulator (+0x158, core's `shared_map_batch_due`).
-    since: f32,
-    /// The count of map batch builds.
-    serial: u64,
+    /// The GUI system's accumulator (+0x158) and the count of batches built.
+    batches: SharedMapBatches,
     /// Whether the full map was up last frame: its batch is built when it is shown (`GUIMap::OnShow` 0x0072F410).
     map_was_up: bool,
     /// Cached localized race names (`RACES_TABLE`) for `Objects.<id>.Stats.RaceName` map tooltips.
@@ -403,28 +401,15 @@ pub fn map_view(
         if !minimap && !shown_now {
             continue;
         }
-        let Some(step) = shared_map_batch_due(&mut batch.since, dt, minimap) else {
-            continue;
-        };
         // The icons' places are the creatures' (`MapIcon`, +0xD10), the build's from the last build of the frame or
         // else the world's, kept by [`world_map_view`]: the build reads no icon of the world's.
-        let icons = told.icons.get_or_insert_with(|| world.map_icons());
-        let mut built = update_shared_map_creatures(world, map, (pivot, look), step, scale, minimap, icons);
-        // Skip bumping the minimap serial (and invoking Flash `MiniMap.Instance.UpdateMinimap`) when the
-        // 15 Hz batch matches what the minimap already displays.
-        if minimap {
-            let t = tree.lock();
-            let prev = &t.mapview.minimap_batch;
-            if prev.serial != 0
-                && prev.ids == built.ids
-                && prev.positions == built.positions
-                && prev.flags == built.flags
-            {
-                continue;
-            }
-        }
-        batch.serial += 1;
-        built.serial = batch.serial;
+        let icons = &mut told.icons;
+        let Some(built) = batch.batches.update(dt, minimap, |step| {
+            let icons = icons.get_or_insert_with(|| world.map_icons());
+            update_shared_map_creatures(world, map, (pivot, look), step, scale, minimap, icons)
+        }) else {
+            continue;
+        };
         if minimap {
             minimap_batch = Some(built);
         } else {
