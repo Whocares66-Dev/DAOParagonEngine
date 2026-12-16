@@ -267,7 +267,7 @@ impl Plugin for GuiPlugin {
                     }),
                     crate::ui::map::map_view
                         .pipe(crate::ui::map::world_map_view)
-                        .after(super::loadscreen::LoadScreenUpdate),
+                        .after(script_screen_asks),
                     crate::ui::map::script_open,
                     crate::ui::map::label_keys,
                     crate::ui::options_menu::alt_enter,
@@ -458,6 +458,61 @@ mod tests {
             .init_resource::<ScriptCache>()
             .init_resource::<Talks>();
         (app, tree, hero)
+    }
+
+    #[test]
+    fn fade_map_opens_with_the_primary_map_player_marker() {
+        use crate::ui::map::{map_view, world_map_view};
+        use paragon_core::world::worldmap::maps::{MapDef, PinDef};
+
+        let (mut app, tree, _) = script_app();
+        let mut world = paragon_core::world::World::default();
+        world.add_world_maps(vec![MapDef {
+            name: "fade_map.map".into(),
+            tag: "fade".into(),
+            pins: vec![PinDef {
+                tag: "raw".into(),
+                area: "cir300ar_fade".into(),
+                name: 0,
+                tooltip: 0,
+                waypoint: String::new(),
+                terrain: 0,
+                icon: 0,
+                state: 1,
+                x: 0,
+                y: 0,
+            }],
+            ..default()
+        }]);
+        let map = world.world_map().map_tagged("fade").unwrap();
+        let pin = world.world_map().pin_tagged(map, "raw").unwrap();
+        world.set_world_map_primary(map);
+        world.world_map_mut().set_player_location(map, pin);
+        app.insert_resource(world.world_map().clone())
+            .insert_resource(crate::world::level::LevelName("cir300".into()))
+            .init_resource::<crate::ui::portrait::Registered>()
+            .init_resource::<Time<Real>>()
+            .add_systems(
+                Update,
+                (
+                    script_screen_asks,
+                    map_view.pipe(world_map_view).after(script_screen_asks),
+                    crate::ui::fademap::refresh.after(script_screen_asks),
+                ),
+            );
+        app.world_mut()
+            .resource_mut::<Interface>()
+            .screen_asks
+            .push(ScreenAsk::FullScreen(Screen::FadeMap));
+        app.update();
+        let t = tree.lock();
+        assert_eq!(t.top(), Screen::FadeMap);
+        for path in [
+            "WorldMap.FadeMap.PlayerLocation.AreaTag",
+            "WorldMap.PrimaryMap.PlayerLocation.AreaTag",
+        ] {
+            assert_eq!(t.get(path).as_deref(), Some("cir300ar_fade"), "{path}");
+        }
     }
 
     #[test]
