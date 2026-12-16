@@ -18,7 +18,6 @@ struct DaoCharacter {
     falloff: vec4<f32>,
     misc: vec4<f32>,
     variant: vec4<f32>,
-    irradiance: array<vec4<f32>, 12>,
     tint_mask: array<vec4<f32>, 10>,
     fog_scene: vec4<u32>,
     hair: vec4<f32>,

@@ -49,8 +49,8 @@ impl CharacterLightData {
 
 /// Per-material slot layout matching `struct CharacterSlot` in `dao_character.wesl`:
 /// `[0..16]` = `light_slice: vec4<u32>`, `[16..32]` = `head: vec4<f32>`, `[32..64]` = `emotions: [vec4<f32>; 2]`,
-/// `[64..96]` = `rmp: [vec4<f32>; 2]`.
-const SLOT_BYTES: usize = 96;
+/// `[64..96]` = `rmp: [vec4<f32>; 2]`, `[96..288]` = `irradiance: [vec4<f32>; 12]`.
+const SLOT_BYTES: usize = 96 + size_of::<[Vec4; 12]>();
 const INITIAL_LIGHT_ROWS: usize = 4096;
 const INITIAL_SLICE_SLOTS: usize = 2048;
 
@@ -82,6 +82,12 @@ fn write_rmp_into(rmp: [Vec4; 2], dst: &mut [u8; SLOT_BYTES]) {
         .zip(rmp[0].to_array().into_iter().chain(rmp[1].to_array()))
     {
         *chunk = value.to_ne_bytes();
+    }
+}
+
+fn write_irradiance_into(irradiance: &[Vec4; 12], dst: &mut [u8; SLOT_BYTES]) {
+    for (row, value) in dst[96..].as_chunks_mut::<16>().0.iter_mut().zip(irradiance) {
+        row.copy_from_slice(value.to_array().map(f32::to_ne_bytes).as_flattened());
     }
 }
 
@@ -238,6 +244,16 @@ impl CharacterLights {
     pub(crate) fn mark_material_dirty(&mut self, id: AssetId<DaoCharacter>) {
         if !self.full_rebuild {
             self.dirty_materials.push(id);
+        }
+    }
+
+    /// The CPU copy lives on the material, so a full rebuild or a new slot also picks up the latest sample.
+    pub(crate) fn update_irradiance(&mut self, id: AssetId<DaoCharacter>, irradiance: &[Vec4; 12]) {
+        if let Some(&slot) = self.slots.get(&id) {
+            write_irradiance_into(irradiance, &mut self.slices[slot as usize]);
+            let start = slot as usize * SLOT_BYTES;
+            self.dirty_slices.push(start..start + SLOT_BYTES);
+            self.slot_dirty = true;
         }
     }
 
@@ -610,6 +626,7 @@ fn sync_character_lights_inner(
             write_slice_header(row, start_u32, count_u32);
             slot_ranges[slot_idx] = (start_u32, count_u32, count_u32);
         }
+        write_irradiance_into(&material.params.irradiance, row);
         if let Some(face) = faces.get(&id).copied() {
             face.write_into(row);
         }
@@ -780,6 +797,56 @@ mod light_tests {
     }
 
     #[test]
+    fn probe_changes_update_only_the_assigned_slot_and_survive_rebuild() {
+        let mut app = App::new();
+        app.init_resource::<CharacterLights>()
+            .init_resource::<Assets<DaoCharacter>>()
+            .init_resource::<Assets<ShaderBuffer>>()
+            .add_systems(PostUpdate, sync_character_lights);
+        let handle = app
+            .world_mut()
+            .resource_mut::<Assets<DaoCharacter>>()
+            .add(base_character());
+        app.update();
+        let slot = app.world().resource::<CharacterLights>().slots[&handle.id()] as usize;
+        let probe = std::array::from_fn(|i| Vec4::new(i as f32, -1.0, 0.25, 0.5));
+        app.world_mut()
+            .resource_mut::<Assets<DaoCharacter>>()
+            .bypass_change_detection()
+            .get_mut_untracked(&handle)
+            .unwrap()
+            .params
+            .irradiance = probe;
+        app.world_mut()
+            .resource_mut::<CharacterLights>()
+            .update_irradiance(handle.id(), &probe);
+        app.update();
+
+        let lights = app.world().resource::<CharacterLights>();
+        assert_eq!(lights.last_slices_upload.len(), 1);
+        assert_eq!(lights.last_slices_upload[0], slot * SLOT_BYTES..(slot + 1) * SLOT_BYTES);
+        let check = |app: &App| {
+            let buffers = app.world().resource::<Assets<ShaderBuffer>>();
+            let rows = buffers
+                .get(&CHARACTER_LIGHT_SLICES)
+                .unwrap()
+                .cast_slice::<[u8; SLOT_BYTES]>()
+                .unwrap();
+            assert_eq!(rows[0], [0; SLOT_BYTES]);
+            let values = rows[slot][96..]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_ne_bytes(*b));
+            assert!(values.eq(probe.into_iter().flat_map(|v| v.to_array())));
+        };
+        check(&app);
+        app.world_mut().resource_mut::<CharacterLights>().mark_dirty();
+        app.update();
+        check(&app);
+    }
+
+    #[test]
     fn face_heads_updates_bound_private_material_slot() {
         use super::super::{FaceHead, face_heads};
         use crate::render::render_path::{PathMaterials, Vanilla};
@@ -837,8 +904,8 @@ mod light_tests {
         assert_eq!(read_slice(buffers, 0), [0, 0, 0, 0]);
         assert_eq!(size_of::<CharacterLightData>(), 32);
         assert_eq!(std::mem::offset_of!(CharacterLightData, color), 16);
-        // The fog is the scenes' table's (scene_fog.rs) and face head/emotions + rmp live in CharacterSlot.
-        assert_eq!(DaoCharacterUniform::min_size().get(), 752);
+        // The fog is the scenes' table's (scene_fog.rs) and face head/emotions, rmp and irradiance live in CharacterSlot.
+        assert_eq!(DaoCharacterUniform::min_size().get(), 560);
 
         let inputs: Vec<_> = (0..128)
             .map(|i| PointLight {
@@ -1007,7 +1074,7 @@ mod light_tests {
         coalesce_byte_ranges(&mut many, 100_000, MAX_DISJOINT_UPLOADS);
         assert_eq!(many, vec![0..(39 * 200 + 96)]);
 
-        // End-to-end: updating two distant face slots emits two 96-byte upload ranges rather than one huge span.
+        // End-to-end: updating two distant face slots emits two single-slot upload ranges rather than one huge span.
         let mut app = App::new();
         app.init_resource::<CharacterLights>()
             .init_resource::<Assets<DaoCharacter>>()

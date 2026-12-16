@@ -91,7 +91,6 @@ struct DaoCharacter {
     // half the texture's alpha; z 1 where the alpha written is the decal's times the opacity (Ch1Alph); w 1
     // where the emissive mask is added
     variant: vec4<f32>,
-    irradiance: array<vec4<f32>, 12>, // g_mLightParams: red's rows, green's, blue's
     tint_mask: array<vec4<f32>, 10>,  // mml_vTintMaskColours
     fog_scene: vec4<u32>, // which scene's fog the material takes: its row of scene_fog (render/material/scene_fog.rs)
     hair: vec4<f32>,                  // mml_vHairParameters (variant 3)
@@ -123,6 +122,7 @@ struct CharacterSlot {
     // mml_vRMPSettings (the remote material, c22 and c23): (tint.rgb x the effect's tint.rgb, the effect's tint.w),
     // then (alpha, fresnel falloff, inverted fresnel 0 or 1, 1). Alpha 0 is none.
     rmp: array<vec4<f32>, 2>,
+    irradiance: array<vec4<f32>, 12>, // g_mLightParams: red, green and blue matrix rows
 };
 
 @if(BINDLESS) {
@@ -321,23 +321,13 @@ fn character_slot() -> CharacterSlot {
     @if(BINDLESS) {
         let buf = material_indices[g_slot].character_light_slices;
         if (slot >= arrayLength(&character_light_slices_array[buf].rows)) {
-            return CharacterSlot(
-                vec4<u32>(0u),
-                vec4<f32>(0.0),
-                array<vec4<f32>, 2>(vec4<f32>(0.0), vec4<f32>(0.0)),
-                array<vec4<f32>, 2>(vec4<f32>(0.0), vec4<f32>(0.0)),
-            );
+            return CharacterSlot();
         }
         return character_light_slices_array[buf].rows[slot];
     }
     @else {
         if (slot >= arrayLength(&character_light_slices)) {
-            return CharacterSlot(
-                vec4<u32>(0u),
-                vec4<f32>(0.0),
-                array<vec4<f32>, 2>(vec4<f32>(0.0), vec4<f32>(0.0)),
-                array<vec4<f32>, 2>(vec4<f32>(0.0), vec4<f32>(0.0)),
-            );
+            return CharacterSlot();
         }
         return character_light_slices[slot];
     }
@@ -368,22 +358,14 @@ fn character_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>)
     return sun_shadow_biased(p, geometric, to_light);
 }
 
-// Read rows directly from the uniform buffer; no 192-byte array argument or uniform pointer.
 // n^T M n, with the rows of the red, green and blue matrices in that order, in baked root-irradiance units.
 // The final row is added directly, matching the original homogeneous normal (n.w == 1).
 fn probe_authored(n: vec4<f32>) -> vec3<f32> {
-    @if(BINDLESS) {
-        let red = n.x * material_array[g_mat].irradiance[0] + n.y * material_array[g_mat].irradiance[1] + n.z * material_array[g_mat].irradiance[2] + material_array[g_mat].irradiance[3];
-        let green = n.x * material_array[g_mat].irradiance[4] + n.y * material_array[g_mat].irradiance[5] + n.z * material_array[g_mat].irradiance[6] + material_array[g_mat].irradiance[7];
-        let blue = n.x * material_array[g_mat].irradiance[8] + n.y * material_array[g_mat].irradiance[9] + n.z * material_array[g_mat].irradiance[10] + material_array[g_mat].irradiance[11];
-        return vec3<f32>(dot(red, n), dot(green, n), dot(blue, n));
-    }
-    @else {
-        let red = n.x * material.irradiance[0] + n.y * material.irradiance[1] + n.z * material.irradiance[2] + material.irradiance[3];
-        let green = n.x * material.irradiance[4] + n.y * material.irradiance[5] + n.z * material.irradiance[6] + material.irradiance[7];
-        let blue = n.x * material.irradiance[8] + n.y * material.irradiance[9] + n.z * material.irradiance[10] + material.irradiance[11];
-        return vec3<f32>(dot(red, n), dot(green, n), dot(blue, n));
-    }
+    let m = character_slot().irradiance;
+    let red = n.x * m[0] + n.y * m[1] + n.z * m[2] + m[3];
+    let green = n.x * m[4] + n.y * m[5] + n.z * m[6] + m[7];
+    let blue = n.x * m[8] + n.y * m[9] + n.z * m[10] + m[11];
+    return vec3<f32>(dot(red, n), dot(green, n), dot(blue, n));
 }
 
 // The creature's gore on this mesh (`gore::tag`): x the body's depth, y the face's, 0 for none.
