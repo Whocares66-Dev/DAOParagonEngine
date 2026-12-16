@@ -139,6 +139,10 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         module_overrides: _,
         looping_animation: _, // played by the drawn creature's clips (area_contents.rs, `SavedAnimation`)
     } = c;
+    // The load's first step (0x006BE980's head, before the common object read): the first-entry flag (+0xC54) set, so
+    // that being put in an area sends the creature no SPAWN again (`CCCreature::SetLocation` 0x006B6BC0); a hero's
+    // import alone clears it (the save proxy's +0x180 and +0x181, as for the heartbeat below).
+    f.game.world.mark_spawned(id);
     let queued = f.game.world.queue_len();
     // An area's pooled creature rejoins its area's pool, in the order the area's creatures are restored (the exe's
     // SetLocation 0x006B6E0B adds it as it enters). The party's own pool is another thing.

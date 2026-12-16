@@ -404,6 +404,17 @@ pub fn place_party(
         world.tell(crate::world::state::movement_controller::HardStopped { creature: m });
         world.tell(crate::world::state::movement_controller::PathCleared { creature: m });
     }
+    // Every pool creature is then put in the area through its slot 0xF8 (`creature->SetLocation(area, &safe, 0)`, the
+    // loop's last call but one, 0x006C73C0): `CCCreature::SetLocation` 0x006B6BC0, whose head queues the creature's
+    // SPAWN where its first-entry flag (+0xC54) is clear and sets the flag ([`World::add_to_area`]). A hero just made
+    // is the one pool creature no area's read and no script's CreateObject has put in an area: its first arrival is
+    // where player_core's SPAWN gives it its heartbeat (InitHeartbeat at player_core.ncs 0x120a). A creature a save
+    // restored has the flag set by its load (`CCCreature::LoadFromStruct` 0x006BE980). The exe sends it only where the
+    // creature's area is another (0x006B6BC0's first test); the load has put the hero in the area already
+    // ([`crate::world::area::enter_area`]), so the flag alone decides here.
+    for &m in &pool {
+        world.add_to_area(m);
+    }
     for m in pool.into_iter().filter(|m| *m != hero && !plays.contains(m)) {
         world.put_in_area(m, area);
         object::set_object_active(world, m, false); // CCObject::SetActive 0x00698CD0

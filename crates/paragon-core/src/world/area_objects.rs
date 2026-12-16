@@ -233,7 +233,8 @@ impl World {
 
     /// `object` taken out of the area it is in and put in `area`'s lists and team, with no event and no SPAWN: what the
     /// area's own load and the party's placement do (`CCArea::RemoveFromObjectLists` 0x0067FC10, `AddToObjectLists`
-    /// 0x00682450, `AddObjectToTeam` 0x00687980). Into the area it is in, nothing changes; [`OBJECT_INVALID`] leaves it
+    /// 0x00682450, `AddObjectToTeam` 0x00687980); the placement's first-entry SPAWN is
+    /// [`crate::world::transition::place_party`]'s. Into the area it is in, nothing changes; [`OBJECT_INVALID`] leaves it
     /// in none.
     pub fn put_in_area(&mut self, object: u32, area: u32) {
         let Some(from) = self.place(object).map(|o| o.area) else {
