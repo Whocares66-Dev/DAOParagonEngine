@@ -954,4 +954,92 @@ mod tests {
             );
         }
     }
+
+    /// `FacialAnimationPlayer::Update` (0x00850FB0) ticks a face on the position of the sound attached to its own
+    /// player (+0x10), which has none until the face has started it. A face begun while another speaker's voice still
+    /// sounds in its slot (a cut's line spoken over the line before it) shall run on the frame clock and start its own
+    /// voice, however far the other voice has played: ticked on that voice's position it would be past its end at once
+    /// and never start its voice.
+    #[test]
+    fn a_face_waiting_to_start_its_voice_is_not_ticked_on_another_voice_of_its_slot() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let actor = actor(&install, "humanmale.fxa").expect("actor");
+        let set = set_of(&install, "36454_m").expect("line");
+        let anim = set.find("36454_m").expect("animation");
+        let (start, end) = (set.anim_start(anim), set.anim_end(anim));
+        let bone_count = actor.bone_names().len();
+        let mut app = App::new();
+        app.init_resource::<Time<Virtual>>()
+            .insert_resource(crate::audio::mixer::tests::test_mixer())
+            .add_message::<StartVoice>()
+            .add_message::<RestartVoice>()
+            .add_systems(Update, clock);
+        // The line before's voice, another speaker's, in the same slot: further in than the new face is long.
+        let slot = VoiceSlot::Conversation;
+        let other = app.world_mut().spawn_empty().id();
+        let (wave, position) = (end + end, end + 1.0);
+        let voice = crate::audio::mixer::tests::test_voice_sounding(
+            &mut app.world_mut().resource_mut::<crate::audio::mixer::Mixer>(),
+            other,
+            wave,
+            position,
+        );
+        app.world_mut().entity_mut(other).insert((
+            Speaking(slot),
+            crate::audio::MixerVoice {
+                voices: vec![voice],
+                speaker: None,
+                at_listener: false,
+            },
+        ));
+        let creature = app
+            .world_mut()
+            .spawn((
+                Visibility::Inherited,
+                FacePlay {
+                    instance: Instance::play(start, end),
+                    end,
+                    voice_pending: true,
+                    set,
+                    anim,
+                    slot: Some(slot),
+                    looping: false,
+                },
+            ))
+            .id();
+        app.world_mut().spawn((
+            FigureOf(creature),
+            FaceRig {
+                actor,
+                bones: vec![None; bone_count],
+                pose: FacePose::new(vec![Some(0); bone_count]),
+                head_base: vec![false; bone_count],
+                applied: Vec::new(),
+            },
+        ));
+        // The frame the face begins in, then one half way through it, its lead run out.
+        let lead = (-start).max(0.0);
+        let mut starts = Vec::new();
+        for seconds in [0.0, lead + end / 2.0] {
+            app.world_mut()
+                .resource_mut::<Time<Virtual>>()
+                .advance_by(std::time::Duration::from_secs_f32(seconds));
+            app.update();
+            starts.extend(
+                app.world_mut()
+                    .resource_mut::<Messages<StartVoice>>()
+                    .drain()
+                    .map(|m| m.slot),
+            );
+        }
+        assert_eq!(starts, vec![slot], "the face starts its own voice, once");
+        let face = app.world().get::<FacePlay>(creature).unwrap();
+        assert!(
+            face.plays_conversation_voice(),
+            "and is not finished by the other voice"
+        );
+        assert!(!face.voice_pending);
+    }
 }

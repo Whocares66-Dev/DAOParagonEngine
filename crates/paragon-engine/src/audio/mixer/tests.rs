@@ -72,6 +72,17 @@ fn sounding(entity: Entity, seconds: f32) -> Live {
     }
 }
 
+/// A voice of the mixer that sounds as `entity`, `position` seconds into a wave of `seconds`: what
+/// [`Mixer::position_ms`] answers of it.
+pub(crate) fn test_voice_sounding(m: &mut Mixer, entity: Entity, seconds: f32, position: f32) -> VoiceId {
+    let id = m.play(test_spec());
+    m.voices.get_mut(&id).unwrap().state = State::Live(Live {
+        age: position,
+        ..sounding(entity, seconds)
+    });
+    id
+}
+
 fn clip(samples: Vec<i16>, channels: u16, start: usize, lead: usize, looping: bool) -> Clip {
     let controls = Arc::new(Controls::default());
     controls.set(1.0, 0.5);
