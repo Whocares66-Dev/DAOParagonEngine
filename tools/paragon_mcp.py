@@ -74,12 +74,13 @@ def rpc(method, params=None, timeout=10.0, port=PORT):
 
 
 def has_remote(exe):
-    """Whether the exe was built with the remote control: its method names are in the binary. tools/check.ps1 ends
-    with a plain `cargo build`, which leaves an exe without it, and a launch then waits for an answer that never
-    comes."""
+    """Check the feature-gated environment key in settings.rs. Optimized builds can
+    register status without storing its name contiguously. Keep recognizing older
+    binaries by their status method. The RPC handshake confirms the server is live."""
     try:
         with open(exe, "rb") as f:
-            return b"paragon/status" in f.read()
+            binary = f.read()
+            return b"PARAGON_REMOTE" in binary or b"paragon/status" in binary
     except OSError:
         return False
 

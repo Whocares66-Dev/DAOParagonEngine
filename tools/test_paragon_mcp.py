@@ -174,6 +174,14 @@ class LaunchAndInstances(unittest.TestCase):
             f.write(b"paragon/status" if with_remote else b"plain binary")
         return exe
 
+    def test_remote_release_without_a_contiguous_status_method_name(self):
+        with tempfile.TemporaryDirectory() as root:
+            exe = self._make_fake_exe(root, with_remote=False)
+            self.assertFalse(paragon_mcp.has_remote(exe))
+            with open(exe, "ab") as f:
+                f.write(b"PARAGON_REMOTE")
+            self.assertTrue(paragon_mcp.has_remote(exe))
+
     # #29: stale exited instances must not forward commands or reuse port associations.
     def test_stale_instance_cannot_send_commands_to_replacement_on_same_port(self):
         with tempfile.TemporaryDirectory() as root:
