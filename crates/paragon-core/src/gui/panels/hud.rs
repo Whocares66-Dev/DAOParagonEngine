@@ -12,12 +12,15 @@ use crate::gui::tree::Tree;
 use crate::gui::views::Member;
 
 impl Tree {
-    /// The world's party object as the tree reads it. A party other than the one the alerts belong to is a new one,
-    /// made by `CCParty::CCParty` (0x0063A3C0), whose alert container is built empty (`Notifications::Notifications`
-    /// 0x00629520, the CALL at 0x0063A81E on +0x330): no alert, no uber alert, no level-up mark and nothing notified.
-    pub fn set_party(&mut self, party: u32) {
-        if self.party != party {
-            self.party = party;
+    /// The world's party object as the tree reads it. `made` says the party is a new one, made by `CCParty::CCParty`
+    /// (0x0063A3C0) since the tree last read it ([`crate::gui::PartyMade`]), whose alert container is built empty
+    /// (`Notifications::Notifications` 0x00629520, the CALL at 0x0063A81E on +0x330): no alert, no uber alert, no
+    /// level-up mark and nothing notified. The id does not say so: a save's load makes its party under the id the save
+    /// holds (`CCPlayer::CreateParty` 0x0069D200 from `GameModeLoading::UpdateGameLoad` 0x006C76F0), the old party's
+    /// own where the save is of the game being played.
+    pub fn set_party(&mut self, party: u32, made: bool) {
+        self.party = party;
+        if made {
             self.alerts = Default::default();
         }
     }
@@ -104,22 +107,34 @@ mod tests {
     use crate::gui::tree::Tree;
 
     /// `CCParty::CCParty` 0x0063A3C0 builds a new party's alert container empty (`Notifications::Notifications`
-    /// 0x00629520 at 0x0063A81E): the old party's alerts, uber alerts and level-up marks are not the new one's. The
-    /// same party keeps them.
+    /// 0x00629520 at 0x0063A81E): the old party's alerts, uber alerts and level-up marks are not the new one's, under
+    /// a new object id or under the old party's (a save's load: `CCPlayer::CreateParty` 0x0069D200 given the save's
+    /// ObjectID by `GameModeLoading::UpdateGameLoad` 0x006C76F0). The same party keeps them.
     #[test]
     fn a_new_partys_alerts_are_empty() {
         use crate::gui::panels::approval::AlertView;
-        let mut tree = Tree::default();
-        tree.set_party(5);
-        tree.alerts.list.push(AlertView::default());
-        tree.alerts.uber.push_back(AlertView::default());
-        tree.alerts.level_up.push(9);
-        tree.set_party(5);
+        let alerted = || {
+            let mut tree = Tree::default();
+            tree.set_party(5, true);
+            tree.alerts.list.push(AlertView::default());
+            tree.alerts.uber.push_back(AlertView::default());
+            tree.alerts.level_up.push(9);
+            tree
+        };
+        let mut tree = alerted();
+        tree.set_party(5, false);
         assert_eq!(tree.alerts.list.len(), 1, "the same party keeps its alerts");
-        tree.set_party(6);
-        assert!(tree.alerts.list.is_empty());
-        assert!(tree.alerts.uber.is_empty());
-        assert!(tree.alerts.level_up.is_empty());
+        for (party, what) in [
+            (6, "a new party under a new id"),
+            (5, "a new party under the old one's id"),
+        ] {
+            let mut tree = alerted();
+            tree.set_party(party, true);
+            assert!(tree.alerts.list.is_empty(), "{what}");
+            assert!(tree.alerts.uber.is_empty(), "{what}");
+            assert!(tree.alerts.level_up.is_empty(), "{what}");
+            assert_eq!(tree.party, party, "{what}");
+        }
     }
 
     /// A creature view of id `id` and name `name`.

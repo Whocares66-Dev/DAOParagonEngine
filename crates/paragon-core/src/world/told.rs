@@ -40,7 +40,9 @@ fn each_told(v: &mut impl EachTold) {
     // The effects' pictures: the effects' visuals, the objects' activity, the objects destroyed and the engine's own
     // placements, one stream in the order told.
     v.each::<crate::game::effects::visuals::VisualOrder>();
-    // The interface: the notices and alerts, the portraits to render again and the scripts' calls into movies.
+    // The interface: a party made anew, the notices and alerts, the portraits to render again and the scripts' calls
+    // into movies.
+    v.each::<crate::gui::PartyMade>();
     v.each::<crate::gui::ApprovalNotice>();
     v.each::<crate::gui::ItemsReceived>();
     v.each::<crate::gui::LevelUpNotice>();

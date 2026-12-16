@@ -118,6 +118,16 @@ pub struct LevelUpNotice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct ItemsReceived;
 
+/// A party made anew, told the interface: `CCParty::CCParty` (0x0063A3C0) has run, so the party the world holds now has
+/// the alert container its constructor built empty (`Notifications::Notifications` 0x00629520, the CALL at 0x0063A81E
+/// on +0x330), whatever its object id. A save's load makes its party under the id the save holds
+/// (`GameModeLoading::UpdateGameLoad` 0x006C76F0, the create-party step: `CCPlayer::CreateParty` 0x0069D200 given the
+/// party list's ObjectID), which is the id of the party it replaces wherever the save is of the game being played, so
+/// the id does not tell a new party from the old one. The host's interface empties its alerts on it
+/// (`Tree::set_party`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct PartyMade;
+
 /// A creature whose portrait `CCCreature::UpdatePortrait` (0x006AE2D0) renders again, which renders on every call
 /// (`PortraitRenderer::Render(1, 1, 1)` at 0x006AE347, no test of a change), told to the host's portrait studio in
 /// order.
