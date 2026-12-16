@@ -75,6 +75,11 @@ fn told(w: &mut World) -> bool {
     w.party_state_mut().selection.take_changed()
 }
 
+/// How many `SetSelection`s that changed the selection were told the host since the last asked.
+fn sets(w: &mut World) -> usize {
+    w.take_told::<crate::game::party::selection::SelectionSet>().len()
+}
+
 /// Every event raised so far, dropped.
 fn quiet(w: &mut World) {
     w.truncate_queue(0);
@@ -460,21 +465,17 @@ fn a_click_on_the_whole_selection_changes_nothing() {
     told(&mut w);
     clicks(&mut w);
     quiet(&mut w);
-    let serial = w.party_state().selection.serial();
+    sets(&mut w);
     assert!(click(&mut w, hero, false));
     assert!(!set_selection(&mut w, hero, true));
     assert!(on_selects(&w).is_empty());
     assert_eq!(clicks(&mut w), 0);
     assert!(!told(&mut w));
     assert!(take_input_group_refreshes(&mut w).is_empty());
-    assert_eq!(w.party_state().selection.serial(), serial);
+    assert_eq!(sets(&mut w), 0);
     assert_eq!(w.party_state().catch_up.get(&a), Some(&1.0));
     restore_selected(&mut w, hero, hero);
-    assert_eq!(
-        w.party_state().selection.serial(),
-        serial,
-        "a load's restore of the same"
-    );
+    assert_eq!(sets(&mut w), 0, "a load's restore of the same");
     assert_eq!(selection(&w), [hero]);
 }
 
@@ -607,7 +608,7 @@ fn making_the_selection_one_creature() {
         take_input_group_refreshes(&mut w);
         told(&mut w);
         clicks(&mut w);
-        let serial = w.party_state().selection.serial();
+        sets(&mut w);
         let id = id.map_or(OBJECT_INVALID, |i| all[i]);
         assert_eq!(set_selection(&mut w, id, with_click), answer, "{case}");
         let after: Vec<u32> = after.iter().map(|&i| all[i]).collect();
@@ -616,7 +617,7 @@ fn making_the_selection_one_creature() {
         assert_eq!(take_input_group_refreshes(&mut w), refreshed, "{case}");
         assert_eq!(clicks(&mut w), played, "{case}");
         assert!(told(&mut w), "{case}");
-        assert_eq!(w.party_state().selection.serial(), serial + 1, "{case}");
+        assert_eq!(sets(&mut w), 1, "{case}");
         assert!(w.party_state().catch_up.is_empty(), "{case}");
     }
     let (mut w, hero) = hero_alone();
@@ -1129,18 +1130,18 @@ fn select_all_toggles_between_the_party_and_its_first() {
 fn a_load_restores_the_saved_selection() {
     let (mut w, hero, a, _) = three();
     assert!(set_selection_list(&mut w, &[a, hero], true));
-    let serial = w.party_state().selection.serial();
+    sets(&mut w);
     restore_selected(&mut w, OBJECT_INVALID, hero);
     assert_eq!(control(&w), (vec![a, hero], a), "a saved -1");
-    assert_eq!(w.party_state().selection.serial(), serial, "a saved -1");
+    assert_eq!(sets(&mut w), 0, "a saved -1");
     let s = stranger(&mut w, "s");
     clicks(&mut w);
     restore_selected(&mut w, s, hero);
     assert_eq!(control(&w), (vec![s], s), "a creature outside the party");
     assert_eq!(clicks(&mut w), 0);
-    let serial = w.party_state().selection.serial();
+    assert_eq!(sets(&mut w), 1, "the stranger selected");
     restore_selected(&mut w, s, hero);
-    assert_eq!(w.party_state().selection.serial(), serial, "already the selection");
+    assert_eq!(sets(&mut w), 0, "already the selection");
 }
 
 /// When a new game's hero joins, the party shall immediately make the hero the leader and the whole selection.
