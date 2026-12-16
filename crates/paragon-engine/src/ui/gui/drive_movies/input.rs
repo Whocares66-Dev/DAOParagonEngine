@@ -19,6 +19,8 @@ pub(super) struct WindowInput {
     pub(super) notches: f32,
     pub(super) pointer_buttons: [bool; 3],
     pub(super) remote_down: [bool; 3],
+    /// The remote control is at the window (`GuiInput::attend`): the movies keep their focus flag.
+    pub(super) remote_focus: bool,
     pub(super) shift: bool,
     pub(super) layout: u16,
     pub(super) taken: GuiTaken,
@@ -75,6 +77,7 @@ fn collect_input(
             button_events.push((id, false));
         }
     }
+    let remote_focus = remote.at_window();
     let remote_down = {
         let GuiInput { events, down, .. } = &mut *remote;
         for event in events.drain(..) {
@@ -182,6 +185,7 @@ fn collect_input(
         notches,
         pointer_buttons,
         remote_down,
+        remote_focus,
         shift,
         layout,
         taken,
@@ -320,4 +324,53 @@ fn vk_of(key: KeyCode) -> Option<u32> {
         Quote => 0xDE,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn world() -> World {
+        let mut world = World::new();
+        world.init_resource::<ButtonInput<MouseButton>>();
+        world.init_resource::<ButtonInput<KeyCode>>();
+        world.init_resource::<Messages<MouseWheel>>();
+        world.init_resource::<Messages<KeyboardInput>>();
+        world.init_resource::<Messages<WindowFocused>>();
+        world.init_resource::<Messages<Ime>>();
+        world.init_resource::<GuiInput>();
+        world.init_resource::<GuiTaken>();
+        world
+    }
+
+    /// The movies' focus as the drive is given it: the window's own changes, SetFocus and KillFocus as the system
+    /// reports them, and the remote control at the window, which holds the flag over an unfocused window from its
+    /// first input on (its press is a frame's button event beside it). A player's frames carry only the window's.
+    #[test]
+    fn the_remote_at_the_window_is_reported_beside_the_windows_focus() {
+        let mut world = world();
+        let window = world.spawn_empty().id();
+        let (mut raw, mut keep) = (Raw::default(), Kept::default());
+        world.write_message(WindowFocused { window, focused: false });
+        let frame = read(&mut world, &mut raw, &mut keep);
+        assert!(!frame.remote_focus, "a player's window: its focus alone");
+        assert_eq!(keep.focus_events, [false]);
+
+        world
+            .resource_mut::<GuiInput>()
+            .push("press", 640.0, 360.0, 0, 1.0)
+            .unwrap();
+        let frame = read(&mut world, &mut raw, &mut keep);
+        assert!(frame.remote_focus);
+        assert_eq!(keep.button_events, [(0, true)]);
+        assert!(keep.focus_events.is_empty(), "the window is told nothing");
+
+        // Kept on the frames after, whatever the window's focus does.
+        world.write_message(WindowFocused { window, focused: true });
+        world.write_message(WindowFocused { window, focused: false });
+        let frame = read(&mut world, &mut raw, &mut keep);
+        assert!(frame.remote_focus);
+        assert_eq!(keep.focus_events, [true, false]);
+        assert!(keep.button_events.is_empty());
+    }
 }

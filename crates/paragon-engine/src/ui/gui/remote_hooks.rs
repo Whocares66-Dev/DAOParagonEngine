@@ -21,6 +21,8 @@ pub struct GuiInput {
     /// The remote control's buttons as they stand (left, right, middle: the engine's numbers), what `Input::IsDown`
     /// answers of them.
     pub(super) down: [bool; 3],
+    /// The remote control's hands are at the window ([`GuiInput::attend`]): set by its first input and kept.
+    at_window: bool,
 }
 
 #[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
@@ -32,14 +34,35 @@ pub(super) enum RemoteEvent {
 
 #[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
 impl GuiInput {
+    /// The remote control puts its hands to the window: from now the movies have their focus whatever the system's.
+    /// A movie without its focus flag takes no event but SetFocus (`HandleEvent` 0x009503F0, the flag at +0xAE9), and
+    /// the flag follows the window's focus (SetFocus and KillFocus, types 8 and 9, from `WindowFocused`); a player's
+    /// input comes only to a focused window, the remote's to any. So the drive tells SetFocus to each movie found
+    /// without the flag while the remote is at the window ([`GuiInput::at_window`]), before the frame's input, and
+    /// the remote's click, key, move and wheel are admitted as a player's are at a focused window.
+    ///
+    /// The window is not asked to be focused for it: `Window::focused` set is a request to the system (bevy_winit's
+    /// `changed_windows` calls winit's `focus_window`), which takes the focus from the application the person is
+    /// using. (A remote-control rule; the game has only the window's focus.)
+    pub fn attend(&mut self) {
+        self.at_window = true;
+    }
+
+    /// Whether the remote control has sent the window any input ([`GuiInput::attend`]).
+    pub fn at_window(&self) -> bool {
+        self.at_window
+    }
+
     /// The remote control's pointer set: it stands for the window's until the real mouse moves.
     pub fn point(&mut self, x: f64, y: f64) {
+        self.attend();
         self.cursor = Some((x, y));
         self.real_at = None;
     }
 
     /// A test's typing: the text, as keys.
     pub fn type_text(&mut self, text: &str) {
+        self.attend();
         self.events.push(RemoteEvent::Text(text.to_owned()));
     }
 
@@ -185,5 +208,42 @@ mod tests {
         app.world_mut().resource_mut::<GuiInput>().point(5.0, 5.0);
         app.update();
         assert_eq!(app.world().resource::<GuiInput>().cursor, Some((5.0, 5.0)));
+    }
+
+    /// The remote control is at the window from its first input of any kind (the pointer, a button, the wheel,
+    /// typing), and stays: its pointer given up to the person's mouse does not take the movies' focus back, since the
+    /// remote's next key or click may come at any time. A player's game, never sent any, has none.
+    #[test]
+    fn the_remote_is_at_the_window_from_its_first_input() {
+        assert!(!GuiInput::default().at_window());
+        let inputs: [fn(&mut GuiInput); 5] = [
+            |g| g.attend(),
+            |g| g.point(1.0, 2.0),
+            |g| g.type_text("a"),
+            |g| g.push("press", 1.0, 2.0, 0, 1.0).unwrap(),
+            |g| g.push("wheel", 1.0, 2.0, 0, 1.0).unwrap(),
+        ];
+        for send in inputs {
+            let mut remote = GuiInput::default();
+            send(&mut remote);
+            assert!(remote.at_window());
+        }
+
+        let mut app = App::new();
+        let mut window = Window::default();
+        window.set_physical_cursor_position(Some(bevy::math::DVec2::new(100.0, 100.0)));
+        let window = app.world_mut().spawn((window, PrimaryWindow)).id();
+        app.init_resource::<GuiInput>()
+            .add_systems(Update, release_remote_pointer);
+        app.world_mut().resource_mut::<GuiInput>().point(912.0, 16.0);
+        app.update();
+        app.world_mut()
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_physical_cursor_position(Some(bevy::math::DVec2::new(300.0, 200.0)));
+        app.update();
+        let remote = app.world().resource::<GuiInput>();
+        assert_eq!(remote.cursor, None);
+        assert!(remote.at_window());
     }
 }
