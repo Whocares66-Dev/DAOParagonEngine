@@ -7,8 +7,15 @@ pub(super) fn add_window_systems(
     app: &mut App,
     options: &paragon_core::gui::panels::options::Options,
     startup_size: UVec2,
+    background: bool,
 ) {
-    app.insert_resource(Platform::from_options(options))
+    let mut platform = Platform::from_options(options);
+    if background {
+        // A launch for automation stays a window whatever FullScreen says: exclusive full screen takes the display,
+        // and on Windows the focus with it (winit's `force_window_active`).
+        platform.0.full_screen = false;
+    }
+    app.insert_resource(platform)
         .insert_resource(StartupWindowSize(startup_size))
         .insert_resource(crate::render::render_scale::RenderResolution::with_selected(
             startup_size,
@@ -68,6 +75,21 @@ pub fn create_main_window(size: UVec2, vsync: bool) -> Window {
         // the OS desktop behind the window (e.g. macOS Metal dark outlines on Static1_Punch edges).
         composite_alpha_mode: bevy::window::CompositeAlphaMode::Opaque,
         ..default()
+    }
+}
+
+/// The main window of a launch for automation ([`crate::settings::Startup::background`]): made without the system's
+/// focus, so the application the person is using keeps it. `Window::focused` at creation is what Bevy and winit make
+/// the window and the app with (Bevy 0.20, bevy#24702). On macOS the event loop starts with
+/// `with_activate_ignoring_other_apps(false)` when no startup window is to be focused (bevy_winit's
+/// `WinitPlugin::build`), `create_windows` asks no `focus_window` (winit's `activateIgnoringOtherApps(true)`), and the
+/// window is ordered in for an app that is not the active one, behind the active app's key window. On Windows winit
+/// shows the window with SW_SHOWNOACTIVATE (`with_active(false)`, its MARKER_ACTIVATE flag). The person's own click on
+/// the window focuses it as it does any window; the remote control's input needs no focus (remote/input.rs).
+pub(super) fn background_window(window: Window) -> Window {
+    Window {
+        focused: false,
+        ..window
     }
 }
 
@@ -409,6 +431,30 @@ mod tests {
         assert_eq!(read("[VideoOptions]\nFullScreen=0\n"), platform(false, false));
         assert_eq!(read("[VideoOptions]\nFullScreen=1\n"), platform(true, false));
         assert_eq!(read("[VideoOptions]\nResolutionWidth=800\n"), platform(true, false));
+    }
+
+    /// A launch for automation shall make its window without the system's focus (bevy_winit then neither activates
+    /// the app nor focuses the window) and keep it a window whatever FullScreen says; a player's launch shall be as it
+    /// was, focused and full screen by its option.
+    #[test]
+    fn a_background_launch_makes_an_unfocused_window_that_stays_a_window() {
+        let player = create_main_window(UVec2::new(1280, 720), true);
+        assert!(player.focused, "a player's window is made focused");
+        let background = background_window(player.clone());
+        assert!(!background.focused);
+        assert_eq!(background.title, player.title);
+        assert_eq!(background.resolution, player.resolution);
+        assert_eq!(background.position, player.position);
+
+        let full_screen =
+            paragon_core::gui::panels::options::Options::from_texts(Some("[VideoOptions]\nFullScreen=1\n"), None);
+        let made = |background: bool| {
+            let mut app = App::new();
+            add_window_systems(&mut app, &full_screen, UVec2::new(1280, 720), background);
+            *app.world().resource::<Platform>()
+        };
+        assert_eq!(made(false), platform(true, false));
+        assert_eq!(made(true), platform(false, false));
     }
 
     /// The system: the primary window's focus lost (WM_ACTIVATE inactive then WM_KILLFOCUS) ends the orbit's hold
