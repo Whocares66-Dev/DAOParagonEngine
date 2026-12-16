@@ -92,6 +92,26 @@ The first trial combined inline execution of four short schedules with a single 
 
 Combat differences reversed between pairs at both resolutions. The 4K control runs alone varied from 60.02 to 69.05 FPS with the GPU at 99%. The combined trial provides no evidence of a combat gain. In separate traces the same Ostagar view took 0.228 ms/frame to pump tokens in both builds. Dropped the bridge change. The order check reported the same 214 unordered Update pairs in all four traces.
 
+### Actual HUD redraws in combat
+
+The `gui render` CPU span ends after Ruffle builds its commands and can include a fingerprint hit. In the pinned fork, `render/wgpu/src/backend.rs::submit_frame` can skip submission if the movie keeps its previous texture and the commands and bitmaps are unchanged. In `interface_over_frame`, a kept layer with no command buffer only needs compositing. A replay uses the existing scene picture. Neither path submits the 3D world again.
+
+For a 4K 8× Wilds capture, count render requests at `Movie::draw` and actual buffers after fingerprinting. Measure GPU time around each submitted kept buffer. Discard the initial partial second. These nine complete one-second reports covered 446 frames. The times are the median of eight readings of the rolling average **per redraw**. The last column comes from a second fight at the same scene MSAA with only `PARAGON_GUI_QUALITY=high` changed.
+
+| Movie | Requests | Redraws | Reused frames | Default ms | High ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Floating text | 383 | 361 | 85 | 2.46 | 1.31 |
+| Portraits | 281 | 281 | 165 | 2.29 | 1.24 |
+| Minimap | 287 | 49 | 397 | 2.83 | 1.70 |
+| Quickbar | 274 | 2 | 444 | 2.41 | 1.30 |
+| Navigation bar | 273 | 273 | 173 | 0.13 | 0.12 |
+
+The default run measured 4.00 ms/frame for offscreen movie draws and 0.54 ms to combine the HUD with the game image. The quickbar in another 8× run redrew on all 395 sampled frames. Its two redraws here give a weak cost estimate on their own. The other run also measured 2.41 ms per quickbar redraw. No movie replayed over the scene in either sample. Counts can straddle a frame boundary between the main and render threads.
+
+The initial Wilds exploration camera measured 1.00 ms for redraws and 0.54 ms for combining the HUD in another capture. Across 680 sampled frames only portraits and navigation submitted new buffers, 272 each. Floating text, minimap and quickbar each made 273 requests and submitted none.
+
+Each of these movies has an interface-sized target. A 3840×2160 RGBA8 picture is 31.6 MiB even when its visible art is small. Ruffle draws through multisampled intermediate targets, resolves and copies to the retained picture. UI sampling is independent of scene MSAA. The measurements isolate movie command buffers including those operations. They do not separately time the resolve, copy or individual vector draws. The lower sampling level can reduce text quality and is only a comparison.
+
 ### Isolating worker dispatch
 
 The retained change runs First, PreUpdate, StateTransition and Last with Bevy's single-threaded executor in the main app. Update, PostUpdate, ClientPass and the render app keep their existing executors. No system edges, deferred command barriers or update frequencies changed. This trades potential overlap of tiny systems for lower dispatch overhead. Recheck if large jobs move into these stages.
