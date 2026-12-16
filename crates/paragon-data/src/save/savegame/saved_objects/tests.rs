@@ -495,6 +495,49 @@ fn the_original_appearance_comes_back() {
     );
 }
 
+/// The Fade forms use narrower model kinds than the elf who takes them. Load a
+/// transformed save and actually dismiss the form through the script command.
+#[test]
+fn a_saved_shape_can_return_to_the_players_original_model() {
+    use paragon_core::scripting::commands::names::SET_APPEARANCE_TYPE;
+    use paragon_core::scripting::machine::{Host, Machine};
+    use paragon_core::scripting::value::Value;
+    use paragon_formats::character::{can_take_appearance, kind_mask};
+
+    struct Appearances;
+    impl paragon_core::world::game::Data for Appearances {
+        fn model_takes_appearance(&self, first: i32, target: i32) -> Option<bool> {
+            let model = |row| match row {
+                2 => "P",           // elf
+                6 | 12 | 28 => "H", // Golem, Spirit and Burning Man
+                37 => "W",          // mouse
+                _ => "",
+            };
+            Some(can_take_appearance(kind_mask(model(first)), model(target)))
+        }
+    }
+
+    for form in [28, 12, 37, 6] {
+        let (mut world, id) = appearance_loaded(&SavedCreature {
+            appearance: SavedAppearance {
+                kind: Some(form),
+                original: Some(2),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        assert_eq!(world.model_state(id).unwrap().appearance, form);
+        let mut machine = Machine::default();
+        machine.caller = id;
+        machine.push(Value::Int(-1));
+        machine.push(Value::Object(id));
+        let mut f = functions(&mut world);
+        f.game.tables = &Appearances;
+        f.call(&mut machine, SET_APPEARANCE_TYPE, 2).unwrap();
+        assert_eq!(world.model_state(id).unwrap().appearance, 2, "leaving form {form}");
+    }
+}
+
 /// A creature in no area: (world, creature).
 fn creature_alone() -> (World, u32) {
     let mut world = World::default();

@@ -334,6 +334,10 @@ fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
             // A saved 0 is not stored (`JZ` at 0x0074A965).
             if let Some(original) = c.appearance.original.filter(|&t| t != 0) {
                 cd.original_appearance = Some(original);
+                // A fresh creature has no first model yet. If loaded mid-transformation,
+                // the temporary model's narrower capabilities can reject the original
+                // when SetAppearanceType(-1) tries to restore it.
+                cd.first_appearance.get_or_insert(original);
             }
             // `CAppearance::LoadFromStruct` (0x0074A890): the decapitated byte (0x3FC5).
             cd.decapitated = c.appearance.decapitated.unwrap_or(false);
