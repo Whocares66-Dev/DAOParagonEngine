@@ -11,6 +11,27 @@ use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::rooms::RoomMasks;
 use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState, place::Place};
 use paragon_core::world::state::object_table::Objects;
+use std::sync::Mutex;
+
+/// A room probe needs the template's model presence, even for a runtime object with no drawing yet.
+/// Keep that one bit per template on the install. Mounting or reloading overrides clears Index::kept.
+/// The height still follows the live appearance and position.
+fn has_model(install: &Index, object: &Object) -> bool {
+    if object.kind != ObjectType::Placeable {
+        return true;
+    }
+    #[derive(Default)]
+    struct PlaceableModels(Mutex<HashMap<String, bool>>);
+
+    let models = install.kept(PlaceableModels::default);
+    let template = &object.resref;
+    if let Some(&present) = models.0.lock().unwrap().get(template) {
+        return present;
+    }
+    let present = crate::world::area::placeable_model(install, template).is_some();
+    models.0.lock().unwrap().insert(template.clone(), present);
+    present
+}
 
 /// Typed ECS parameters for [`Ground::room_of_parts`], avoiding a whole-`World` schedule barrier.
 #[derive(SystemParam)]
@@ -56,9 +77,7 @@ impl Ground {
         world.get(place.area).filter(|a| a.kind == ObjectType::Area)?;
         let height = self.0.install.as_deref().map_or(0.0, |install| {
             let data = InstallData::new(install, None);
-            let has_model =
-                o.kind != ObjectType::Placeable || crate::world::area::placeable_model(install, &o.resref).is_some();
-            paragon_core::world::objects::get_height(world, &data, id, has_model)
+            paragon_core::world::objects::get_height(world, &data, id, has_model(install, o))
         });
         self.cached_room(id, place.position, height)
     }
@@ -78,10 +97,14 @@ impl Ground {
         }
         let height = self.0.install.as_deref().map_or(0.0, |install| {
             let data = InstallData::new(install, None);
-            let has_model = object.kind != ObjectType::Placeable
-                || crate::world::area::placeable_model(install, &object.resref).is_some();
-            let height =
-                paragon_core::world::objects::object_height(&data, object, Some(place), model, creature, has_model);
+            let height = paragon_core::world::objects::object_height(
+                &data,
+                object,
+                Some(place),
+                model,
+                creature,
+                has_model(install, object),
+            );
             // Keep the typed visibility probe above the floor even for floor-snapped body bags.
             if object.kind == ObjectType::Placeable && model.is_some() {
                 height.max(0.25)

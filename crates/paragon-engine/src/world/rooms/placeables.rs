@@ -66,7 +66,7 @@ pub(super) fn placeable_ai_updates(
     }
     let ground = ground.as_deref().and_then(Ground::walk);
     for (entity, drawn) in &drawings {
-        let (id, area_id, door, in_area, room) = {
+        let (door, in_area, room) = {
             let Ok((&ObjectId(id), object, place, _, model, _)) = objects.get(drawn.0) else {
                 continue;
             };
@@ -82,10 +82,14 @@ pub(super) fn placeable_ai_updates(
                 .and_then(|e| objects.get(e).ok())
                 .is_some_and(|(_, area_obj, ..)| area_obj.kind == ObjectType::Area);
             let door = areas.rooms(area_id).is_some_and(|rooms| rooms.is_door(id));
-            let room = ground.and_then(|g| g.room_of_parts(id, object, place, in_area, model, None));
-            (id, area_id, door, in_area, room)
+            // Doors use the two rooms they connect, never the room under the door itself.
+            let room = if door {
+                None
+            } else {
+                ground.and_then(|g| g.room_of_parts(id, object, place, in_area, model, None))
+            };
+            (door, in_area, room)
         };
-        let _ = (id, area_id);
         let Ok((_, _, _, has_standing, mut model, mut placeable)) = objects.get_mut(drawn.0) else {
             continue;
         };
