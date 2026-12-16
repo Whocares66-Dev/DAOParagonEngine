@@ -39,6 +39,21 @@ The selection rings draw between the world and characters. The rings and transpa
 
 Ruffle uses a separate quality setting. Two more profiled 8× runs with only `PARAGON_GUI_QUALITY=high` changed from the default High16x16 measured 2.18 and 2.32 ms for offscreen redraw. Pooled frame time fell from 22.12 to 20.33 ms (45.20 to 49.19 FPS). The dynamic fight changes which movies redraw. The lower setting can make text coarser. The default remains unchanged.
 
+### Occlusion depth pyramid in Denerim
+
+Bevy fork `01e663c5e` reduces the four overlapping 2×2 depth gathers together. Adjacent virtual texels have source origins at most one pixel apart on each axis. Nine loads per MSAA sample cover the same texels as the previous sixteen. The minimum still includes every sample, so a single uncovered sample can keep an object visible. The depth prepass, culling decisions and pass order are unchanged.
+
+Used the RTX 3090 on Windows Vulkan with VSync off, 8× MSAA, the depth prepass and occlusion culling enabled. Load `Hero/Slot_70` in `den200ar_market`, move the party to the square around [60, 55], then set the camera at [52, 55, 1.9] looking at [55, 69, 0.1] with a 60° vertical FOV. Check that the camera stays fixed during unpaused exploration. A temporary launcher loaded either shader into the same release executable at startup, isolating the shader from the fork's separate empty work-item fix. Pool ten-second runs with GPU diagnostics off. Run original, optimized, optimized, original at 4K. The 1080p check used one pair, optimized first.
+
+| Resolution | Original FPS | Optimized FPS | Mean ms before → after | p95 ms before → after | Game graphics busy |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 3840×2160 | 57.33 | 63.09 | 17.44 → 15.85 | 18.55 → 16.71 | 99.6–99.9% |
+| 1920×1080 | 79.47 | 80.22 | 12.58 → 12.47 | 14.09 → 14.09 | 50–52% |
+
+The 4K gain was 10.0% across 1,169 original and 1,284 optimized frames. The single 1080p pair shows little change. In separate 4K runs with `PARAGON_GPU=1`, the median of the final eight rolling averages for `early_downsample_depth` fell from 1.81 to 1.07 ms. This timer covers just the early pass.
+
+A standalone Vulkan test compared GPU readbacks of every mip from both shaders. All 84 cases matched byte for byte across MSAA off, 2×, 4× and 8×. Inputs included odd and power-of-two dimensions, random depths, holes in the last sample, border minima and varying which sample held the minimum. A separate float32 check verified the gather-origin bound for every axis length from 1 through 16,384.
+
 ### Selection ring transfers
 
 The ring texture has translucent pixels. Keep the original source-alpha blend in gamma 2.2 space between the world and the characters (DAOLib `dev/EFFECTS.md`, Reticle.sta). With MSAA, project the queued ring bounds and restrict the two color transfers to those rectangles. Encode saves the original linear samples in the spare scene slot, then decode updates the current slot in place. The geometry still draws once, including where rings overlap. Missing bounds, a box crossing the eye plane or more work than a full screen use the existing full transfer.
