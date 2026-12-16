@@ -232,6 +232,11 @@ pub struct WorldMap {
     /// The screen asked up by `OpenPrimaryWorldMap` or `StartTravelling` (their `SetFullScreenGUIMessage("WorldMap")`),
     /// down by `ClosePrimaryWorldMap`: the host shows the movie while it is set.
     screen_asked: bool,
+    /// Each ask and each take-down of the screen, in order, until the host carries it out (true up, false down): the
+    /// exe sends its message at every call (`OpenPrimaryWorldMap` 0x006FFF40's `SetFullScreenGUIMessage("WorldMap")`,
+    /// `ClosePrimaryWorldMap` 0x006FFFF0), so a second ask after the player closed the map shows it again. A load's
+    /// world map has none of the game before's.
+    screen_requests: std::collections::VecDeque<bool>,
     journey: journey::Journey,
     load_hold: load_hold::LoadHold,
 }
@@ -295,6 +300,16 @@ impl WorldMap {
     /// Whether a script or a journey has asked for the world map's screen.
     pub fn screen_asked(&self) -> bool {
         self.screen_asked
+    }
+
+    /// The first ask (true) or take-down (false) of the screen the host has not carried out yet.
+    pub fn screen_request(&self) -> Option<bool> {
+        self.screen_requests.front().copied()
+    }
+
+    /// The first request carried out.
+    pub fn take_screen_request(&mut self) -> Option<bool> {
+        self.screen_requests.pop_front()
     }
 
     /// The map of a tag (`WorldMap::FindMapByName` 0x00700EB0): the first whose tag equals it exactly.

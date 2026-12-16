@@ -735,40 +735,39 @@ pub fn label_keys(
     }
 }
 
-/// A script's open of the world map (`OpenPrimaryWorldMap`, command 757) shows the screen, as `CloseWorldMap` (387)
-/// hides it. An open asked while the screen cannot come up (out of the game, another screen closing, a load's mode)
-/// waits until it can, rather than being taken as done (#158).
+/// A script's open of the world map (`OpenPrimaryWorldMap`, command 757, or a journey's) shows the screen, as
+/// `ClosePrimaryWorldMap` (387) hides it: each call is a request core keeps ([`WorldMap::screen_request`]), carried
+/// out in order, so an open after the player closed the map shows it again and a load's world map brings none of the
+/// game before's. An open asked while the screen cannot come up (out of the game, another screen closing) waits, with
+/// those behind it, until it can, rather than being taken as done (#158).
+///
+/// [`WorldMap::screen_request`]: paragon_core::world::worldmap::WorldMap::screen_request
 pub fn script_open(
     tree: Res<SharedTree>,
-    world_map: Res<paragon_core::world::worldmap::WorldMap>,
+    mut world_map: ResMut<paragon_core::world::worldmap::WorldMap>,
     controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
-    mut last: Local<bool>,
 ) {
-    let want = world_map.screen_asked();
-    if want == *last {
-        return;
-    }
-    let mut t = tree.lock();
-    if want {
-        if t.front_end != 2 || t.picker.is_some() {
-            return;
-        }
-        *last = true;
-        // OpenPrimaryWorldMap (0x006FFF40) only sends SetFullScreenGUIMessage("WorldMap"), which the handler
-        // (0x0060B260) drops while the world map's GUI status is 0: the open is taken as done and nothing shows.
-        let status = world_map.gui_status();
-        if !t.up(Screen::WorldMap)
-            && t.handle_message_set_full_screen_gui_message(Screen::WorldMap.name(), status, controller.mode())
-                .is_some()
-        {
-            // Send, 0x006FFFB2
-            info!("gui: world map opened (OpenPrimaryWorldMap)");
-        }
-    } else {
-        *last = false;
-        if t.front_end == 2 && t.up(Screen::WorldMap) {
+    while let Some(up) = world_map.screen_request() {
+        let mut t = tree.lock();
+        if up {
+            if t.front_end != 2 || t.picker.is_some() {
+                return;
+            }
+            // OpenPrimaryWorldMap (0x006FFF40) only sends SetFullScreenGUIMessage("WorldMap"), which the handler
+            // (0x0060B260) drops while the world map's GUI status is 0: the open is taken as done and nothing shows.
+            let status = world_map.gui_status();
+            if !t.up(Screen::WorldMap)
+                && t.handle_message_set_full_screen_gui_message(Screen::WorldMap.name(), status, controller.mode())
+                    .is_some()
+            {
+                // Send, 0x006FFFB2
+                info!("gui: world map opened (OpenPrimaryWorldMap)");
+            }
+        } else if t.front_end == 2 && t.up(Screen::WorldMap) {
             t.full_screens.hide_and_unstack(Screen::WorldMap);
         }
+        drop(t);
+        world_map.take_screen_request();
     }
 }
 

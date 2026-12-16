@@ -846,6 +846,15 @@ fn the_world_map_commands_pop_their_arguments() {
     let mut w = World::default();
     assert_eq!(command(&mut w, OPEN_PRIMARY_WORLD_MAP, &[], 0), Ok(Vec::new()));
     assert!(w.world_map().screen_asked());
+    // Each call is a request of its own, as each sends its message: an open after an open carried out (the player
+    // having closed the map meanwhile) asks again.
+    assert_eq!(w.world_map_mut().take_screen_request(), Some(true));
+    assert_eq!(w.world_map().screen_request(), None);
+    assert_eq!(command(&mut w, OPEN_PRIMARY_WORLD_MAP, &[], 0), Ok(Vec::new()));
+    assert_eq!(command(&mut w, CLOSE_PRIMARY_WORLD_MAP, &[], 0), Ok(Vec::new()));
+    assert_eq!(w.world_map_mut().take_screen_request(), Some(true));
+    assert_eq!(w.world_map_mut().take_screen_request(), Some(false));
+    assert_eq!(w.world_map().screen_request(), None);
 }
 
 /// While the world map is up, its movie shall read the status a script last set, the index of the pin last clicked and
