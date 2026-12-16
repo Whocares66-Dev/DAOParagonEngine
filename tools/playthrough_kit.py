@@ -30,6 +30,8 @@ OUTPUT = ROOT / "scratch" / "playthrough"
 STATE = ("status", "snapshot", "area_objects", "journal", "watchdog", "perf", "party")
 LOG = logging.getLogger("playthrough")
 ENCOUNTER_RADIUS = 25.0
+# script.ldf's COMMAND_TYPE_WAIT: a party member's AI waits when it perceives no enemy (paragon-core `commands::WAIT`).
+COMMAND_WAIT = 13
 
 # Keyword arguments match BRP verbatim, including camelCase arguments like targetId.
 METHODS = """
@@ -539,7 +541,9 @@ class ParagonClient:
                 self._event("combat_idle", members=sorted(idle), watchdog=diagnostic)
             reported = idle
             for actor in allies:
-                if actor["current_command"] is not None or actor["queued_commands"]:
+                # A member waiting for want of a perceived enemy is as idle as one with no command: a player
+                # orders the attack. Hostiles that perceive no one stand still, and so would the whole fight.
+                if actor["current_command"] not in (None, COMMAND_WAIT) or actor["queued_commands"]:
                     continue
                 if not (actor["is_controlled"] or actor["id"] in idle or actor["id"] == area["hero"]["id"]):
                     continue
