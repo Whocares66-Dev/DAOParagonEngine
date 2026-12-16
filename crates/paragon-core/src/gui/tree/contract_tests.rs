@@ -104,6 +104,40 @@ fn a_list_built_again_tells_the_paths_through_it() {
     );
 }
 
+/// Property 2 (`GameModeDialog::ShowResponses` 0x00690B70, `ClearResponses` 0x00690700): each run, told the tree
+/// (`ResponsesShown`), tells the observers of the replies whatever the list holds and those of the ready flag, cleared
+/// and set again, though its text is the "1" it was: replies offered in place of others while the flag is set are told
+/// as the first were, and with no run no one is told.
+#[test]
+fn a_run_of_show_responses_tells_the_ready_flags_observers_its_text_the_same() {
+    use crate::gui::views::ConversationView;
+    let offer = |replies: &[&str]| ConversationView {
+        responses: replies.iter().map(|r| ((*r).to_owned(), 0)).collect(),
+        ready: true,
+        ..ConversationView::default()
+    };
+    let mut t = Tree {
+        conversation: Some(offer(&[""])),
+        ..Tree::default()
+    };
+    let mut ready = TokenObserver::new("Conversation.ResponsesReady", 0.0);
+    let mut replies = TokenObserver::new("Conversation.Responses", 0.0);
+    t.responses_shown();
+    assert_eq!(look(&mut t, &mut ready, FRAME), Some(Some("1".into())));
+    assert_eq!(look(&mut t, &mut replies, FRAME), Some(Some(String::new())));
+    assert_eq!(look(&mut t, &mut ready, FRAME), None, "no run, no one told");
+    // The continue taken into the offer of a line passed over: other replies, the flag still set.
+    t.conversation = Some(offer(&["One", "Two", "Three"]));
+    t.responses_shown();
+    assert_eq!(look(&mut t, &mut ready, FRAME), Some(Some("1".into())));
+    assert_eq!(look(&mut t, &mut replies, FRAME), Some(Some(String::new())));
+    assert_eq!(look(&mut t, &mut ready, FRAME), None);
+    // The same replies shown again by another run are told too (`responses.NotifyObservers()`).
+    t.responses_shown();
+    assert_eq!(look(&mut t, &mut replies, FRAME), Some(Some(String::new())));
+    assert_eq!(look(&mut t, &mut ready, FRAME), Some(Some("1".into())));
+}
+
 /// Property 2 (0x005C6C80, 0x005C6650): an observer of a root not filed yet is told when the object is filed.
 #[test]
 fn a_root_filed_later_tells_its_observers() {

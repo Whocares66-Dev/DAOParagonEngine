@@ -13,6 +13,10 @@ pub struct FullScreenStack {
     last_ring: Screen,
     /// The scenes closed whose movies are still to be told `FinishSceneFromGame`, in the order closed.
     closed: Vec<Screen>,
+    /// Each scene shown (true: its `OnShow`, from `ShowScene` 0x0060AEB0) and closed (false: its `Close`, from
+    /// `CloseScene` 0x00606650), in the order called, until the host's scene hooks take them: a scene closed and shown
+    /// again before they look (`ShowOnlyFullScreen` 0x00611740 of the scene up) is both.
+    changes: Vec<(Screen, bool)>,
     /// The GUI mode's screen (`GameModeGUI` +0x98, `SetScreen` 0x007183C0) asked while a conversation or a cutscene
     /// holds the mode's request (the controller keeps it until that mode is over): the last one asked, shown then.
     /// Keep the request because Inventory alone cannot distinguish loot from equipment.
@@ -27,6 +31,7 @@ impl Default for FullScreenStack {
             shown: Vec::new(),
             last_ring: Screen::Inventory,
             closed: Vec::new(),
+            changes: Vec::new(),
             waiting: None,
         }
     }
@@ -125,6 +130,11 @@ impl FullScreenStack {
         std::mem::take(&mut self.closed)
     }
 
+    /// The scenes shown (true) and closed (false) since the host last took them, in the order called.
+    pub fn take_changes(&mut self) -> Vec<(Screen, bool)> {
+        std::mem::take(&mut self.changes)
+    }
+
     /// The screen asked for while a conversation or a cutscene held the GUI mode's request, taken to be shown now.
     pub fn take_waiting(&mut self) -> Option<ScreenAsk> {
         self.waiting.take()
@@ -141,6 +151,7 @@ impl FullScreenStack {
     pub fn show(&mut self, screen: Screen) {
         if !self.shown.contains(&screen) {
             self.shown.push(screen);
+            self.changes.push((screen, true));
         }
     }
 
@@ -150,6 +161,36 @@ impl FullScreenStack {
         if let Some(at) = self.shown.iter().position(|s| *s == screen) {
             self.shown.remove(at);
             self.closed.push(screen);
+            self.changes.push((screen, false));
         }
+    }
+}
+
+#[cfg(test)]
+mod changes_tests {
+    use super::*;
+
+    /// `ShowScene` (0x0060AEB0) runs a scene's `OnShow` only for a scene not shown, and `CloseScene` (0x00606650) its
+    /// `Close` only for one shown; `ShowOnlyFullScreen` (0x00611740) of the scene up closes it and shows it again, both
+    /// told in that order.
+    #[test]
+    fn each_show_and_close_is_told_in_order_a_reopen_of_the_scene_up_included() {
+        let mut s = FullScreenStack::default();
+        s.show_and_push(Screen::Options);
+        s.show(Screen::Options);
+        assert_eq!(
+            s.take_changes(),
+            [(Screen::Options, true)],
+            "a scene shown already is not shown again"
+        );
+        s.show_only(Screen::Options);
+        assert_eq!(s.take_changes(), [(Screen::Options, false), (Screen::Options, true)]);
+        s.show_only(Screen::Journal);
+        s.close(Screen::Options);
+        assert_eq!(
+            s.take_changes(),
+            [(Screen::Options, false), (Screen::Journal, true)],
+            "a scene closed already is not closed again"
+        );
     }
 }

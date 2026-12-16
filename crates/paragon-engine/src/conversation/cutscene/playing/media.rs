@@ -31,10 +31,17 @@ pub(in super::super) fn face_moves_head(x: &Action) -> bool {
 }
 
 /// A spoken line's voice as `ActionSpeakLine::ActionSpeakLine` (0x007DC0D0) reads it: its line's string id ([`NULL`]
-/// for none), its bank and its NoVOIngame (5565); none for an action of another type.
-fn spoken(x: &Action) -> Option<(u32, &str, bool)> {
+/// for none), optional inline text, its bank and its NoVOIngame (5565); none for an action of another type.
+fn spoken(x: &Action) -> Option<(u32, Option<String>, &str, bool)> {
     match &x.kind {
-        Kind::SpeakLine(line) => Some((line_text(x), line.vo_bank.as_str(), line.no_vo_in_game)),
+        Kind::SpeakLine(line) => Some((
+            line_text(x),
+            line.text
+                .as_ref()
+                .and_then(|t| (!t.text.is_empty()).then(|| t.text.clone())),
+            line.vo_bank.as_str(),
+            line.no_vo_in_game,
+        )),
         _ => None,
     }
 }
@@ -64,7 +71,7 @@ impl Playing {
     pub(in super::super) fn has_voice_action(&self) -> bool {
         !self.no_voice
             && self.cut.actors.iter().flat_map(|a| &a.actions).any(|x| {
-                spoken(x).is_some_and(|(text, bank, no_vo)| {
+                spoken(x).is_some_and(|(text, _, bank, no_vo)| {
                     paragon_core::conversation::cutscene::actions::action_speak_line_voice(text, bank, no_vo)
                 })
             })
@@ -129,7 +136,8 @@ impl Playing {
                         .push(CutsceneSound::Curves { actor, action, values });
                 }
                 Started::Line(a, n) => {
-                    let (text, bank, no_vo) = spoken(&self.cut.actors[a].actions[n]).unwrap_or((NULL, "", false));
+                    let (text, inline_text, bank, no_vo) =
+                        spoken(&self.cut.actors[a].actions[n]).unwrap_or((NULL, None, "", false));
                     // An action with CutsceneActionSpeakLineNoVOIngame (5565, read into the action at 0x007DC2A7) skips
                     // the project load, the event and the face.
                     let voice =
@@ -138,6 +146,7 @@ impl Playing {
                     // The line's first run hands its text to the cutscene mode (SetSubtitle, CALL 0x007CFA94).
                     self.line_starts.push(LineStart {
                         text: paragon_core::conversation::cutscene::actions::action_speak_line_update(text),
+                        inline_text,
                         voice,
                         actor: a,
                     });

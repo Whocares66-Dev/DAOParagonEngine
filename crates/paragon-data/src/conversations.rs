@@ -47,6 +47,10 @@ fn line_of(l: &Line) -> FileLine {
     FileLine {
         player: l.kind == Kind::Player,
         text: l.text.as_ref().map_or(NULL, |t| t.strref),
+        inline_text: l
+            .text
+            .as_ref()
+            .and_then(|t| (!t.text.is_empty()).then(|| t.text.clone())),
         speaker: l.speaker.clone().unwrap_or_default(),
         listener: l.listener.clone().unwrap_or_default(),
         icon: l.icon.unwrap_or(0),
@@ -80,5 +84,54 @@ fn check_of(c: Option<&PlotCheck>) -> Check {
         test: c.test.unwrap_or(TEST_DEFAULT),
         script: c.script.unwrap_or_default(),
         parameter: c.parameter.unwrap_or(0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_formats::plot::LocalisedString;
+
+    #[test]
+    fn line_of_preserves_embedded_inline_text_and_omits_empty() {
+        let embedded = Line {
+            kind: Kind::Npc,
+            text: Some(LocalisedString {
+                strref: 431_222,
+                text: "Ah, a casteless. Perfect.".to_owned(),
+            }),
+            speaker: None,
+            listener: None,
+            icon: None,
+            visibility: None,
+            ambient: None,
+            condition: None,
+            action: None,
+            cut: None,
+            animation: None,
+            skip: None,
+            fast_path: None,
+            no_vo_in_game: None,
+            revert_animation: None,
+            slide_show_texture: None,
+            stage_name: None,
+            stage_at_current_location: None,
+            children: Vec::new(),
+            switches: Vec::new(),
+        };
+        let fl = line_of(&embedded);
+        assert_eq!(fl.text, 431_222);
+        assert_eq!(fl.inline_text.as_deref(), Some("Ah, a casteless. Perfect."));
+
+        let strref_only = Line {
+            text: Some(LocalisedString {
+                strref: 12345,
+                text: String::new(),
+            }),
+            ..embedded
+        };
+        let fl2 = line_of(&strref_only);
+        assert_eq!(fl2.text, 12345);
+        assert_eq!(fl2.inline_text, None);
     }
 }

@@ -37,6 +37,7 @@ impl Plugin for CutscenePlugin {
             };
         app.init_resource::<Cutscenes>()
             .init_resource::<FollowedLine>()
+            .init_resource::<super::CutsceneDrives>()
             .add_message::<CutsceneSound>()
             .add_message::<crate::render::vfx::PlaceTeleport>()
             .configure_sets(

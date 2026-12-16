@@ -451,8 +451,8 @@ fn use_world_map_as_screen_turns_the_black_backing_on_only_for_the_maps_load() {
         ..Tree::default()
     };
     t.full_screens.show_and_push(Screen::WorldMap);
-    let (mut was_up, mut was_map) = (false, false);
-    t.book_scene(&mut was_up, &mut was_map);
+    let changes = t.full_screens.take_changes();
+    t.book_scene(&changes);
     assert!(t.bookback.show_black, "the map as the load's screen");
 
     for before in [false, true] {
@@ -463,8 +463,8 @@ fn use_world_map_as_screen_turns_the_black_backing_on_only_for_the_maps_load() {
         };
         t.full_screens.show_and_push(Screen::WorldMap);
         t.bookback.show_black = before;
-        let (mut was_up, mut was_map) = (false, false);
-        t.book_scene(&mut was_up, &mut was_map);
+        let changes = t.full_screens.take_changes();
+        t.book_scene(&changes);
         assert_eq!(t.bookback.show_black, before, "another screen: untouched");
     }
 }

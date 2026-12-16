@@ -44,8 +44,35 @@ pub struct Cutscenes {
 /// mode's subtitle, and, where it asks for a voice, its bank and its speaker.
 pub(crate) struct LineStart {
     pub(super) text: Option<u32>,
+    pub(super) inline_text: Option<String>,
     pub(super) voice: Option<(String, u32, Option<u32>)>,
     pub(super) actor: usize,
+}
+
+/// What the cut's drivers keep of the objects they drove, from one frame to the next: the creatures a SetGore action
+/// drove, whose gore its `Reset` clears at the cut's end (`ActionSetGore::Reset` 0x007CFD00), and the weapons a
+/// DrawWeapon action hung, by creature, with the drawing and the ask. A session's end (a load, a return to the menu:
+/// `end_session`) drops it with the cut: the objects it names are gone with their world, and another world's objects
+/// of the same ids are not the cut's (the exe's are destroyed, each action with its actor, before the load's world is
+/// made).
+#[derive(Resource, Default)]
+pub(crate) struct CutsceneDrives {
+    pub(super) gore: bevy::platform::collections::HashSet<u32>,
+    pub(super) weapons: bevy::platform::collections::HashMap<u32, (Entity, (bool, bool))>,
+}
+
+/// A session's cuts let go: the cut playing, the line followed and what the drivers kept, as a load or a return to
+/// the menu ends the world they played in.
+pub(crate) fn end_session(world: &mut World) {
+    if let Some(mut cutscenes) = world.get_resource_mut::<Cutscenes>() {
+        *cutscenes = Default::default();
+    }
+    if let Some(mut followed) = world.get_resource_mut::<FollowedLine>() {
+        *followed = Default::default();
+    }
+    if let Some(mut drives) = world.get_resource_mut::<CutsceneDrives>() {
+        *drives = Default::default();
+    }
 }
 
 /// The last presentation staged by either follow pass. The mode owns the load outcome.

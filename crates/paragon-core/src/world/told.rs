@@ -40,7 +40,10 @@ fn each_told(v: &mut impl EachTold) {
     // The effects' pictures: the effects' visuals, the objects' activity, the objects destroyed and the engine's own
     // placements, one stream in the order told.
     v.each::<crate::game::effects::visuals::VisualOrder>();
-    // The interface: the notices and alerts, the portraits to render again and the scripts' calls into movies.
+    // The interface: a party made anew, the runs of the dialogue's ShowResponses, the notices and alerts, the portraits to render again and the scripts' calls
+    // into movies.
+    v.each::<crate::gui::PartyMade>();
+    v.each::<crate::gui::ResponsesShown>();
     v.each::<crate::gui::ApprovalNotice>();
     v.each::<crate::gui::ItemsReceived>();
     v.each::<crate::gui::LevelUpNotice>();
@@ -72,6 +75,8 @@ fn each_told(v: &mut impl EachTold) {
     v.each::<crate::conversation::scene_objects::ReleasePlay>();
     // The band pass asked to run at the LodManager's next update.
     v.each::<crate::game::performing::BandPassAsked>();
+    // The selection set anew, whose old and new first creature's music regions are left and entered.
+    v.each::<crate::game::party::selection::SelectionSet>();
     // The roofs shown for a scene and given back, as the scene modes call the controller's fade.
     v.each::<crate::game_modes::roof_fade::ShowRoofsForScene>();
     // Each CTlkTable::SetGender call from ForScript_SetPartyLeader or leader CCCreature::SetGender.

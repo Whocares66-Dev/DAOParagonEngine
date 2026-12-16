@@ -192,8 +192,14 @@ fn drain_core_events(events: Option<ResMut<ModCoreEvents>>, mut writers: CoreEve
     }
 }
 
-/// Emits high-level state-transition messages ([`AreaChanged`], [`CombatStateChanged`], [`DialogueLine`])
-/// observed from Paragon's live ECS state.
+/// Emits high-level state-transition messages ([`AreaChanged`], [`CombatStateChanged`], [`DialogueLine`]), each on
+/// the event that makes it, not on a value seen to differ:
+/// - [`AreaChanged`] when an area is shown (`AreaToShow` is inserted at each area transition and each load, a load of
+///   the same area included), once the hero stands in it, with the area shown before;
+/// - [`CombatStateChanged`] at each switch of the game mode into or out of combat (`StateTransitionEvent<GameMode>`,
+///   core's switch as published), not at the first mode;
+/// - [`DialogueLine`] at each line the dialogue mode shows (`ShowLine` bumps the line's presentation), the same line
+///   shown again included.
 #[expect(
     clippy::too_many_arguments,
     reason = "observes area, combat, and dialogue transitions"
@@ -203,21 +209,31 @@ pub(super) fn emit_world_state_events(
     objects: Option<Res<paragon_core::world::state::object_table::Objects>>,
     places: Query<&paragon_core::world::state::object::place::Place>,
     base_objects: Query<&paragon_core::world::state::object::Object>,
-    mode: Option<Res<State<paragon_core::gui::GameMode>>>,
+    (area_shown, switches): (
+        Option<Res<crate::world::level::AreaToShow>>,
+        Option<MessageReader<StateTransitionEvent<paragon_core::gui::GameMode>>>,
+    ),
     dialogue: Option<Res<crate::conversation::dialogue::Dialogue>>,
     talks: Option<Res<Talks>>,
-    mut area_changed: MessageWriter<AreaChanged>,
-    mut combat_changed: MessageWriter<CombatStateChanged>,
-    mut dialogue_line: MessageWriter<DialogueLine>,
-    mut last_area: Local<Option<u32>>,
-    mut last_combat: Local<Option<bool>>,
-    mut last_line: Local<Option<(u32, u32)>>,
+    (mut area_changed, mut combat_changed, mut dialogue_line): (
+        MessageWriter<AreaChanged>,
+        MessageWriter<CombatStateChanged>,
+        MessageWriter<DialogueLine>,
+    ),
+    (mut last_area, mut area_pending, mut last_line): (
+        Local<Option<u32>>,
+        Local<bool>,
+        Local<Option<paragon_core::conversation::dialogue_mode::LinePresentation>>,
+    ),
 ) {
-    if let (Some(hero), Some(objects)) = (hero, objects)
+    if area_shown.is_some_and(|a| a.is_changed()) {
+        *area_pending = true;
+    }
+    if *area_pending
+        && let (Some(hero), Some(objects)) = (hero, objects)
         && let Some(entity) = objects.entity(hero.0)
         && let Ok(place) = places.get(entity)
         && place.area != 0
-        && *last_area != Some(place.area)
     {
         let area_tag = objects
             .entity(place.area)
@@ -229,34 +245,38 @@ pub(super) fn emit_world_state_events(
             area_tag,
         });
         *last_area = Some(place.area);
+        *area_pending = false;
     }
 
-    if let Some(mode) = mode {
-        let in_combat = *mode.get() == paragon_core::gui::GameMode::Combat;
-        if *last_combat != Some(in_combat) {
-            if last_combat.is_some() {
-                combat_changed.write(CombatStateChanged { in_combat });
-            }
-            *last_combat = Some(in_combat);
+    for switch in switches
+        .into_iter()
+        .flat_map(|mut s| s.read().copied().collect::<Vec<_>>())
+    {
+        let (Some(exited), Some(entered)) = (switch.exited, switch.entered) else {
+            continue;
+        };
+        let in_combat = entered == paragon_core::gui::GameMode::Combat;
+        if (exited == paragon_core::gui::GameMode::Combat) != in_combat {
+            combat_changed.write(CombatStateChanged { in_combat });
         }
     }
 
     if let Some(dialogue) = dialogue {
-        if let (Some(speaker), Some(line), Some(file)) =
-            (dialogue.speaker(), dialogue.mode.shown_line(), dialogue.mode.file())
+        let shown = dialogue.mode.presentation();
+        if let (Some(presentation), Some(speaker), Some(line), Some(file)) = (
+            shown,
+            dialogue.speaker(),
+            dialogue.mode.shown_line(),
+            dialogue.mode.file(),
+        ) && *last_line != Some(presentation)
         {
-            let current = (speaker, line);
-            if *last_line != Some(current) {
-                let text = file
-                    .line(line)
-                    .and_then(|npc| talks.as_deref().and_then(|t| t.string(npc.text)))
-                    .unwrap_or_default();
-                dialogue_line.write(DialogueLine { speaker, text });
-                *last_line = Some(current);
-            }
-        } else if last_line.is_some() {
-            *last_line = None;
+            let text = file
+                .line(line)
+                .and_then(|npc| talks.as_deref().and_then(|t| t.string(npc.text)))
+                .unwrap_or_default();
+            dialogue_line.write(DialogueLine { speaker, text });
         }
+        *last_line = shown;
     }
 }
 
@@ -324,4 +344,69 @@ fn mod_tables_follow_replaced_campaign_install() {
     app.update();
     fs::remove_dir_all(root).unwrap();
     check(&app, "DAO_PRC_EP_1", 22);
+}
+
+/// An area shown is an [`AreaChanged`] each time, the same area shown again by a load included; a switch into or out
+/// of combat is a [`CombatStateChanged`] each time, and a forced re-entry of a mode is none.
+#[test]
+fn world_state_events_follow_the_shows_and_the_switches() {
+    use paragon_core::game_modes::game_mode_controller::GameModeController;
+    use paragon_core::gui::GameMode;
+    use paragon_core::world::state::object::ObjectType;
+    let mut world = paragon_core::world::World::default();
+    let area = world.add(
+        ObjectType::Area,
+        "a",
+        "a",
+        world.module(),
+        paragon_core::math::Vec3::ZERO,
+    );
+    let hero = world.hero();
+    world.put_in_area(hero, area);
+    let mut app = App::new();
+    world.move_into(app.world_mut());
+    app.add_plugins(crate::modes::ModesPlugin)
+        .add_message::<AreaChanged>()
+        .add_message::<CombatStateChanged>()
+        .add_message::<DialogueLine>()
+        .add_systems(Update, emit_world_state_events);
+    let areas = |app: &mut App| {
+        app.world_mut()
+            .resource_mut::<Messages<AreaChanged>>()
+            .drain()
+            .map(|a| (a.previous_area, a.area))
+            .collect::<Vec<_>>()
+    };
+    let combats = |app: &mut App| {
+        app.world_mut()
+            .resource_mut::<Messages<CombatStateChanged>>()
+            .drain()
+            .map(|c| c.in_combat)
+            .collect::<Vec<_>>()
+    };
+    app.update();
+    assert!(areas(&mut app).is_empty(), "no area shown yet");
+    for (shown, previous) in [
+        ("the area shown", None),
+        ("the same area shown again by a load", Some(area)),
+    ] {
+        app.insert_resource(crate::world::level::AreaToShow(None));
+        app.update();
+        assert_eq!(areas(&mut app), [(previous, area)], "{shown}");
+        app.update();
+        assert!(areas(&mut app).is_empty(), "{shown}: once");
+    }
+    combats(&mut app);
+    for (mode, told) in [
+        (GameMode::Combat, vec![true]),
+        (GameMode::Combat, vec![]),
+        (GameMode::Explore, vec![false]),
+    ] {
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_game_mode(mode, true, None);
+        crate::modes::update_for_test(app.world_mut());
+        app.update();
+        assert_eq!(combats(&mut app), told, "{mode:?}");
+    }
 }

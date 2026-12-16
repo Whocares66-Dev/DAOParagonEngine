@@ -45,9 +45,6 @@ pub struct Selection {
     /// The selection changed since the host last asked: it sends the interface its `SelectionChanged` message (the
     /// observer ends by resetting the screens' selected character, 0x00637430).
     changed: bool,
-    /// How many times `SetSelection` has changed the selection: the music regions the old and the new first creature
-    /// stand in leave and enter again by it (the exe's loops over their triggers, 0x00636A1B and 0x00636B05).
-    serial: u64,
     /// The creatures `CCCreature::RefreshInputEffectGroups` (0x0069F200) is to be run on, in order, until the host
     /// takes them: `SetSelection`'s for the creature it selected (after 0x00636B05) and `RefreshPoolMemberState`'s for
     /// a pool member that is the controlled one (0x006BBDCB).
@@ -60,7 +57,6 @@ impl Default for Selection {
             ids: Vec::new(),
             controlled: OBJECT_INVALID,
             changed: false,
-            serial: 0,
             input_group_refreshes: Vec::new(),
         }
     }
@@ -70,11 +66,6 @@ impl Selection {
     /// The selected ids in the order selected.
     pub fn ids(&self) -> &[u32] {
         &self.ids
-    }
-
-    /// How many times `SetSelection` has changed the selection.
-    pub fn serial(&self) -> u64 {
-        self.serial
     }
 
     /// Whether the selection changed since the host last asked; asking clears it.
@@ -154,7 +145,8 @@ fn on_selection_changed(world: &mut World, previous: &[u32]) {
 }
 
 /// The selection made one creature (`CCParty::SetSelection` 0x006368F0): false where it already is just that. In order:
-/// - the old first creature's music regions are left (its triggers told, 0x00636A1B: [`Selection::serial`]);
+/// - the old first creature's music regions are left (its triggers told, 0x00636A1B) and the new one's entered
+///   (0x00636B05): the host is told ([`SelectionSet`]);
 /// - the list is emptied and, for a creature, holds the id; its triggers told and its input groups refreshed
 ///   (`RefreshInputEffectGroups` 0x0069F200); the training mode hears of a selection other than the leader's
 ///   (`TutorialControl::SendEvent(0x424, 0)` 0x00636B73);
@@ -171,9 +163,9 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
     }
     let previous = selection(world);
     let found = is_creature(world, o);
+    world.party_state_mut().selection.ids = if found { vec![o] } else { Vec::new() };
+    world.tell(SelectionSet);
     let s = &mut world.party_state_mut().selection;
-    s.ids = if found { vec![o] } else { Vec::new() };
-    s.serial += 1;
     // A change of control requests the refresh in store_controlled, including box selection.
     // Single selection also refreshes when narrowing a group to its existing controller.
     if found && s.controlled == o {
@@ -192,6 +184,12 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
     }
     found
 }
+
+/// A `SetSelection` (0x006368F0) that changed the selection, told the host: the old first creature's triggers are
+/// left (`OnExit` of each, 0x00636A1B) and the new one's entered (0x00636B05), so the music regions it stands in are
+/// crossed again for the creature now controlled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct SelectionSet;
 
 /// The interface sound row `SetSelection` (0x006368F0) plays: `PlayGUISound(0x2B, "Click")`.
 pub(crate) const SELECTION_CLICK: i32 = 0x2B;

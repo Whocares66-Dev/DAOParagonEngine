@@ -477,9 +477,9 @@ fn facial_animation_player_update_0x00850fb0_a_finishing_tick_begins_the_fade() 
 /// (0x00851188).
 #[test]
 fn facial_animation_player_update_0x00850fb0_ticks_at_the_voice_and_starts_it() {
-    assert_eq!(clock_position(Some(1.5), false), Some(1.5));
-    assert_eq!(clock_position(Some(1.5), true), None);
-    assert_eq!(clock_position(None, false), None);
+    assert_eq!(clock_position(Some(1.5), true, false), Some(1.5));
+    assert_eq!(clock_position(Some(1.5), true, true), None);
+    assert_eq!(clock_position(None, true, false), None);
     let mut heard = Instance::play(0.0, 4.0);
     let tick = heard.tick(10.0, 1.5);
     assert_eq!((tick, heard.local_time()), (Tick::NotStarted, 1.5));
@@ -490,6 +490,25 @@ fn facial_animation_player_update_0x00850fb0_ticks_at_the_voice_and_starts_it() 
     assert_eq!(tick, Tick::NotStarted);
     assert!(step(tick, true, false, true).voice_start);
     assert!(!step(led.tick(10.6, -1.0), true, false, true).voice_start, "once");
+}
+
+/// FacialAnimationPlayer::Update 0x00850FB0 reads the position of the sound attached to its own player (+0x10,
+/// `GetPlaybackPositionMs` 0x005B65C0), which it has not started before the face's first tick past 0: the voice of
+/// the line before, still sounding 5.2 s in when a 4 s face begins, is not its clock. Taken as the clock it finished
+/// the face on its first tick, before the tick that starts the voice: the line was never heard.
+#[test]
+fn facial_animation_player_update_0x00850fb0_a_face_not_yet_heard_is_not_ticked_at_the_voice_before() {
+    let before = Some(5.2);
+    assert_eq!(clock_position(before, false, false), None);
+    let mut face = Instance::play(0.0, 4.0);
+    let tick = face.tick(10.0, clock_position(before, false, false).unwrap_or(-1.0));
+    assert_eq!((tick, face.local_time()), (Tick::NotStarted, 0.0));
+    assert!(step(tick, true, false, true).voice_start);
+    assert!(face.is_playing());
+    // Its own voice, once started, is its clock.
+    assert_eq!(clock_position(Some(0.5), true, false), Some(0.5));
+    assert_eq!(face.tick(10.6, 0.5), Tick::Running);
+    assert_eq!(face.local_time(), 0.5);
 }
 
 /// FacialAnimationPlayer::Update 0x00850FB0: a looping face that finishes stops its voice and plays again

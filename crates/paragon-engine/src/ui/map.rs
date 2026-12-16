@@ -35,7 +35,7 @@ use std::collections::HashMap;
 
 use paragon_core::gui::panels::map::{
     AreaMap, Built, MAP_ON_SHOW_DT, MMI_LOWER_LEFT, MMI_TEXTURE_COORDS, MMI_UPPER_RIGHT, MapCreatureInfo, MiniMapInfo,
-    area_load_minimap, camera_orientation, layout_bounds, pins, shared_map_batch_due, update_shared_map_creatures,
+    SharedMapBatches, area_load_minimap, camera_orientation, layout_bounds, pins, update_shared_map_creatures,
 };
 use paragon_core::gui::panels::world_map::{TravelPoll, WorldMapView};
 use paragon_core::world::worldmap::maps::map_image_name;
@@ -192,12 +192,11 @@ impl Fog {
 pub struct Batch {
     /// The area's `North`, by its tag.
     north: Option<(String, i32)>,
-    /// The GUI system's accumulator (+0x158, core's `shared_map_batch_due`).
-    since: f32,
-    /// The count of map batch builds.
-    serial: u64,
-    /// Whether the full map was up last frame: its batch is built when it is shown (`GUIMap::OnShow` 0x0072F410).
-    map_was_up: bool,
+    /// The GUI system's accumulator (+0x158) and the count of batches built.
+    batches: SharedMapBatches,
+    /// The full map shown since its batch was last built (`GUIMap::OnShow` 0x0072F410 builds it), told by the scene
+    /// hooks ([`crate::ui::scenes::SceneChange`]).
+    map_shown: bool,
     /// Cached localized race names (`RACES_TABLE`) for `Objects.<id>.Stats.RaceName` map tooltips.
     races: HashMap<i32, String>,
     /// Cached `waypointtypes` (table 106) `Icon` strings by waypoint type ID.
@@ -235,7 +234,12 @@ pub fn map_view(
     mut cache: Local<Option<(String, String, Option<AreaMap>)>>,
     mut fog: Local<Fog>,
     (camera, time, mut batch): (Option<Res<crate::camera::GameCamera>>, Res<Time<Real>>, Local<Batch>),
+    scenes: Option<MessageReader<crate::ui::scenes::SceneChange>>,
 ) -> MapViewTold {
+    // Read every frame, whatever returns early below, so a show waits for the batch it asks.
+    if scenes.is_some_and(|mut s| s.read().any(|c| c.screen == Screen::Map && c.shown)) {
+        batch.map_shown = true;
+    }
     let settings = crate::settings::Settings::in_world(world);
     let rules_generation = world.get_resource::<rules::RulesReplaced>().map_or(0, |r| r.0);
     let mut fog_reset = fog.sync_rules_generation(rules_generation);
@@ -395,37 +399,22 @@ pub fn map_view(
     // `UpdateSharedMapCreatures` (0x00610D50) is called for the minimap each frame (`CCParty::UpdateHostileIndicators`
     // 0x00633E10) and for the full map when it is shown (`GUIMap::OnShow` 0x0072F410, with -1 s), on the one
     // accumulator.
-    let shown_now = map_up && !batch.map_was_up;
-    batch.map_was_up = map_up;
+    let shown_now = std::mem::take(&mut batch.map_shown) && map_up;
     let scale = tree.lock().minimap_scale;
     let (mut minimap_batch, mut map_batch): (Option<Built>, Option<Built>) = (None, None);
     for (minimap, dt) in [(true, time.delta_secs()), (false, MAP_ON_SHOW_DT)] {
         if !minimap && !shown_now {
             continue;
         }
-        let Some(step) = shared_map_batch_due(&mut batch.since, dt, minimap) else {
-            continue;
-        };
         // The icons' places are the creatures' (`MapIcon`, +0xD10), the build's from the last build of the frame or
         // else the world's, kept by [`world_map_view`]: the build reads no icon of the world's.
-        let icons = told.icons.get_or_insert_with(|| world.map_icons());
-        let mut built = update_shared_map_creatures(world, map, (pivot, look), step, scale, minimap, icons);
-        // The movie also depends on its asynchronously loaded map and mask. Equal creature
-        // arrays let us skip rebuilding their data, but not the game's 15 Hz display update.
-        if minimap {
-            let mut t = tree.lock();
-            t.mapview.minimap_refresh = true;
-            let prev = &t.mapview.minimap_batch;
-            if prev.serial != 0
-                && prev.ids == built.ids
-                && prev.positions == built.positions
-                && prev.flags == built.flags
-            {
-                continue;
-            }
-        }
-        batch.serial += 1;
-        built.serial = batch.serial;
+        let icons = &mut told.icons;
+        let Some(built) = batch.batches.update(dt, minimap, |step| {
+            let icons = icons.get_or_insert_with(|| world.map_icons());
+            update_shared_map_creatures(world, map, (pivot, look), step, scale, minimap, icons)
+        }) else {
+            continue;
+        };
         if minimap {
             minimap_batch = Some(built);
         } else {
@@ -751,40 +740,39 @@ pub fn label_keys(
     }
 }
 
-/// A script's open of the world map (`OpenPrimaryWorldMap`, command 757) shows the screen, as `CloseWorldMap` (387)
-/// hides it. An open asked while the screen cannot come up (out of the game, another screen closing, a load's mode)
-/// waits until it can, rather than being taken as done (#158).
+/// A script's open of the world map (`OpenPrimaryWorldMap`, command 757, or a journey's) shows the screen, as
+/// `ClosePrimaryWorldMap` (387) hides it: each call is a request core keeps ([`WorldMap::screen_request`]), carried
+/// out in order, so an open after the player closed the map shows it again and a load's world map brings none of the
+/// game before's. An open asked while the screen cannot come up (out of the game, another screen closing) waits, with
+/// those behind it, until it can, rather than being taken as done (#158).
+///
+/// [`WorldMap::screen_request`]: paragon_core::world::worldmap::WorldMap::screen_request
 pub fn script_open(
     tree: Res<SharedTree>,
-    world_map: Res<paragon_core::world::worldmap::WorldMap>,
+    mut world_map: ResMut<paragon_core::world::worldmap::WorldMap>,
     controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
-    mut last: Local<bool>,
 ) {
-    let want = world_map.screen_asked();
-    if want == *last {
-        return;
-    }
-    let mut t = tree.lock();
-    if want {
-        if t.front_end != 2 || t.picker.is_some() {
-            return;
-        }
-        *last = true;
-        // OpenPrimaryWorldMap (0x006FFF40) only sends SetFullScreenGUIMessage("WorldMap"), which the handler
-        // (0x0060B260) drops while the world map's GUI status is 0: the open is taken as done and nothing shows.
-        let status = world_map.gui_status();
-        if !t.up(Screen::WorldMap)
-            && t.handle_message_set_full_screen_gui_message(Screen::WorldMap.name(), status, controller.mode())
-                .is_some()
-        {
-            // Send, 0x006FFFB2
-            info!("gui: world map opened (OpenPrimaryWorldMap)");
-        }
-    } else {
-        *last = false;
-        if t.front_end == 2 && t.up(Screen::WorldMap) {
+    while let Some(up) = world_map.screen_request() {
+        let mut t = tree.lock();
+        if up {
+            if t.front_end != 2 || t.picker.is_some() {
+                return;
+            }
+            // OpenPrimaryWorldMap (0x006FFF40) only sends SetFullScreenGUIMessage("WorldMap"), which the handler
+            // (0x0060B260) drops while the world map's GUI status is 0: the open is taken as done and nothing shows.
+            let status = world_map.gui_status();
+            if !t.up(Screen::WorldMap)
+                && t.handle_message_set_full_screen_gui_message(Screen::WorldMap.name(), status, controller.mode())
+                    .is_some()
+            {
+                // Send, 0x006FFFB2
+                info!("gui: world map opened (OpenPrimaryWorldMap)");
+            }
+        } else if t.front_end == 2 && t.up(Screen::WorldMap) {
             t.full_screens.hide_and_unstack(Screen::WorldMap);
         }
+        drop(t);
+        world_map.take_screen_request();
     }
 }
 

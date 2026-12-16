@@ -300,6 +300,25 @@ class KitTests(unittest.TestCase):
             call(kind="ability", tag="#1", targetId=3, ability=9), call(kind="attack", tag="#2", targetId=3)])
         game.loot.assert_called_once_with(container=3)
 
+    @patch.object(kit.time, "sleep")
+    def test_fight_orders_members_waiting_for_want_of_a_target(self, _):
+        game = self.game
+        game.setup_party_tactics = Mock()
+        game.status = Mock(return_value=dict(mode="combat", loading=False, conversation=False))
+        game.watchdog = Mock(return_value={"issues": []})
+        game.command = Mock()
+        game.quickbar = Mock(return_value={"slots": []})
+        game.loot = Mock(return_value={"failed": False})
+        hero = dict(id=1, active=True, position=[0, 0, 0], is_party_member=True, is_controlled=True, dead=False,
+                    hostile_to_hero=False, alive=True, current_command=kit.COMMAND_WAIT, queued_commands=0)
+        enemy = dict(hero, id=3, position=[20, 0, 0], is_party_member=False, hostile_to_hero=True,
+                     is_controlled=False, current_command=kit.COMMAND_WAIT)
+        fight = dict(hero=hero, creatures=[hero, enemy])
+        won = dict(hero=hero, creatures=[hero, dict(enemy, dead=True, alive=False, lootable=False)], placeables=[])
+        game.area_objects = Mock(side_effect=[fight, fight, won, won])
+        game.fight_nearby(allow_immortal_fallback=False)
+        game.command.assert_called_once_with(kind="attack", tag="#1", targetId=3)
+
     def test_loot_skips_inactive_combat_actor_and_its_hidden_bag(self):
         game = self.game
         game.loot = Mock(return_value={"failed": False})

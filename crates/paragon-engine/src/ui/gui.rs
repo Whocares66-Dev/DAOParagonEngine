@@ -24,6 +24,7 @@ use crate::ui::gui::frame::{
 use crate::ui::gui::lend::Lend;
 use crate::ui::gui::movies::{Movies, convert_ahead, spawn_nodes, sync_mod_movies};
 use crate::ui::gui::remote_hooks::{GuiInput, release_remote_pointer};
+pub(crate) use crate::ui::gui::scene_host::main_menu_on_show;
 use crate::ui::gui::scene_host::{
     QuickSaveKey, book_blur, book_scene, chargen_left, explore_select_default, front_end, hud_on_mode_change,
     quit_asked, saving_scene, scene_events, screen_pause, screens,
@@ -250,6 +251,7 @@ impl Plugin for GuiPlugin {
                     .chain()
                     .in_set(crate::frame::InterfacePhase::Present),
             )
+            .add_message::<crate::ui::scenes::SceneChange>()
             .init_resource::<TalkAsked>()
             .init_resource::<CharGenState>()
             .init_resource::<crate::ui::death::DeathScreenUp>()
@@ -272,10 +274,7 @@ impl Plugin for GuiPlugin {
                     crate::ui::options_menu::apply,
                     crate::ui::options_menu::key_remap,
                     crate::ui::credits::pregame,
-                    crate::ui::credits::show.run_if(|tree: Res<SharedTree>| {
-                        let t = tree.lock();
-                        t.up(paragon_core::gui::full_screen::Screen::Credits) || t.credits_text.is_some()
-                    }),
+                    crate::ui::credits::show,
                 )
                     .chain()
                     .in_set(crate::frame::InterfacePhase::Views),
@@ -330,12 +329,7 @@ impl Plugin for GuiPlugin {
                         .chain(),
                     (
                         crate::ui::death::sync_captured,
-                        crate::ui::death::tell.pipe(crate::ui::death::leave).run_if(
-                            |mode: Res<State<paragon_core::gui::GameMode>>,
-                             up: Res<crate::ui::death::DeathScreenUp>| {
-                                *mode.get() == paragon_core::gui::GameMode::Dead || up.0
-                            },
-                        ),
+                        crate::ui::death::tell.pipe(crate::ui::death::leave),
                     )
                         .chain(),
                 )

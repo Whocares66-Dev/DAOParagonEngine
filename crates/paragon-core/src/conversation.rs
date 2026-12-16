@@ -84,4 +84,12 @@ pub trait Files {
     fn shows_no_text(&self, strref: u32) -> bool {
         strref == u32::MAX || self.text_empty(strref)
     }
+
+    /// Whether a conversation line shows nothing: neither a non-empty embedded string nor a non-empty talk-table entry.
+    fn line_shows_no_text(&self, line: &file::FileLine) -> bool {
+        if line.inline_text.as_deref().is_some_and(|s| !s.is_empty()) {
+            return false;
+        }
+        self.shows_no_text(line.text)
+    }
 }

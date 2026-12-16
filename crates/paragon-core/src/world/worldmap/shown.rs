@@ -26,15 +26,18 @@ impl WorldMap {
         self.gui_status = status;
     }
 
-    /// `OpenPrimaryWorldMap` (0x006FFF40): the world map's screen asked for, whether or not a primary map is set. The
-    /// interface refuses it while the GUI status is 0 (0x0060B260).
+    /// `OpenPrimaryWorldMap` (0x006FFF40): the world map's screen asked for, whether or not a primary map is set, and the
+    /// ask kept for the host as a request of its own ([`WorldMap::screen_request`]). The interface refuses it while the
+    /// GUI status is 0 (0x0060B260).
     pub fn open_screen(&mut self) {
         self.screen_asked = true;
+        self.screen_requests.push_back(true);
     }
 
-    /// `ClosePrimaryWorldMap` (0x006FFFF0): the screen hidden.
+    /// `ClosePrimaryWorldMap` (0x006FFFF0): the screen hidden, a request of its own for the host.
     pub fn close_screen(&mut self) {
         self.screen_asked = false;
+        self.screen_requests.push_back(false);
     }
 
     /// The map of an id, none where the id is not a map (`CClientExoApp::GetMapObjectById` 0x005D5A00 tests the type).

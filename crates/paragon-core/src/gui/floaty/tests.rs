@@ -1809,6 +1809,19 @@ fn update_interaction_markers_0x0070d340_the_highlight_key_forces_the_creatures_
     assert!(layer.find(c, Kind::Stats).is_some(), "held");
 }
 
+#[test]
+fn a_target_alone_shows_a_plate_until_selection_clears() {
+    let (mut h, c) = marker_host();
+    let mut layer = FloatyLayer::default();
+    h.w.creature_data_mut(c).cursor_targeted = true;
+    layer.markers(&h, false, &Choices::default());
+    let plate = layer.find(c, Kind::Stats).expect("target without hover or Tab");
+    h.w.creature_data_mut(c).cursor_targeted = false;
+    layer.markers(&h, false, &Choices::default());
+    assert_eq!(layer.find(c, Kind::Stats), None);
+    assert_eq!(layer.batch.destroy_ids, [plate]);
+}
+
 /// 0x0070D3DD-0x0070D3E4: an id that names no object is passed over and the walk goes on to the next.
 #[test]
 fn update_interaction_markers_0x0070d340_a_gone_object_is_passed_over() {

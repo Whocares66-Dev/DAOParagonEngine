@@ -41,6 +41,11 @@ pub(super) fn make_area_object(world: &mut paragon_core::world::World, area: &Ar
         area.declared_locals(),
         area.name_strref.map(|s| s as i32),
     );
+    if let Some(text) = &area.name_text
+        && let Some(o) = world.get_mut(id)
+    {
+        o.name.text = Some(text.clone());
+    }
     // Built from a struct of the save tree under its saved id: its triggers and areas of effect raise no ENTER or EXIT
     // until the party is placed (`CCArea::Load` 0x0068B1B0, the word set at 0x0068B36D).
     // The rooms the party had seen in it (field 0x3E92, read by `CCArea::Load` 0x0068B1B0).

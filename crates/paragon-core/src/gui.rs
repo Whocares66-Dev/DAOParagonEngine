@@ -57,8 +57,8 @@ pub use interface::{
     TOURNAMENT_SLOTS,
 };
 pub use notifications::{
-    AlertRequest, ApprovalNotice, FloatyRequest, ItemsReceived, LevelUpNotice, Notice, Popup, PortraitRender,
-    QuestBanner, QuestNotice,
+    AlertRequest, ApprovalNotice, FloatyRequest, ItemsReceived, LevelUpNotice, Notice, PartyMade, Popup,
+    PortraitRender, QuestBanner, QuestNotice, ResponsesShown,
 };
 
 /// The creature local SetPhysicsController writes: the engine's well-known script variable 11, key {0, 0xB} (DAOLib

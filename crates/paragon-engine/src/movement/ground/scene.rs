@@ -202,10 +202,7 @@ impl Ground {
                 return Err("PARAGON_NO_GROUND".to_string());
             }
             let mut collision = Collision::new();
-            let shapes = match grid {
-                Some(g) => g.add_collision(&mut collision, bytes).map_err(|e| e.to_string())?,
-                None => collision.add_level(bytes).map_err(|e| e.to_string())?,
-            };
+            let shapes = collision.add_level(bytes).map_err(|e| e.to_string())?;
             info!(
                 "{level}: collision of {shapes} shapes, {} triangles",
                 collision.triangle_count()

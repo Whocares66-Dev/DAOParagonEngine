@@ -66,7 +66,9 @@ impl World {
         self.plots_mut().manager.reset();
         // The alert container (+0x330) is built empty (`Notifications::Notifications` 0x00629520, the CALL at
         // 0x0063A81E): an alert raised before this went into the old party's container, so what the host has not taken
-        // yet is not the new party's. What the host already took, `Tree::set_party` empties.
+        // yet is not the new party's. What the host already took, `Tree::set_party` empties, told of the new party
+        // here: its object id may be the old party's (a save's load makes it under the save's).
+        self.tell(crate::gui::PartyMade);
         self.forget_told::<crate::gui::ApprovalNotice>();
         self.forget_told::<crate::gui::LevelUpNotice>();
         self.forget_told::<crate::gui::AlertRequest>();
@@ -77,6 +79,38 @@ impl World {
         // `push 0x3f800000` for MapZoom's Set, `push 0` for LegendVisible's (0x0069D200).
         self.interface_mut().map_zoom = 1.0;
         self.interface_mut().legend_visible = false;
+    }
+}
+
+#[cfg(test)]
+mod party_tests {
+    use super::*;
+
+    /// `CCPlayer::CreateParty` (0x0069D200) makes a new `CCParty` (0x0063A3C0), whose alert container is built empty
+    /// (0x00629520 at 0x0063A81E): the host is told of each party made, once, with nothing of the alerts raised before
+    /// it, and is told so whatever the new party's id comes to be (a load's is the save's, the old party's own).
+    #[test]
+    fn create_party_0x0069d200_tells_the_host_a_party_was_made() {
+        /// An id a save might hold for its party, free in a world just made.
+        const SAVED: u32 = 0x40;
+        let mut w = World::default();
+        assert_eq!(
+            w.take_told::<crate::gui::PartyMade>().len(),
+            1,
+            "the world's first party"
+        );
+        w.tell(crate::gui::ItemsReceived);
+        w.create_party();
+        assert_eq!(w.take_told::<crate::gui::PartyMade>().len(), 1, "the party made since");
+        assert!(
+            w.take_told::<crate::gui::ItemsReceived>().is_empty(),
+            "the old party's alert is not the new one's"
+        );
+        // A load's renumbering to the id the save holds tells nothing more: it is the same party.
+        let made = w.party();
+        w.rekey(made, SAVED);
+        assert_eq!(w.party(), SAVED);
+        assert!(w.take_told::<crate::gui::PartyMade>().is_empty());
     }
 }
 

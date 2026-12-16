@@ -9,6 +9,7 @@ use super::{
 };
 use crate::render::material::character::DaoCharacter;
 use crate::scripting::Draws;
+use crate::ui::loadscreen::Wait;
 use crate::world::level::{Install, figures::Paperdoll};
 use bevy::camera::Hdr;
 use bevy::camera::visibility::RenderLayers;
@@ -30,6 +31,7 @@ use paragon_core::world::state::{
     object_table::Objects,
 };
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 /// Where the portrait's scene stands: far under the level.
 pub(super) const SCENE_AT: Vec3 = Vec3::new(0.0, -2000.0, 0.0);
@@ -121,8 +123,11 @@ struct Current {
     /// Render target edge size (pixels) of `image`.
     size: u32,
     frames: u32,
-    /// Total frames elapsed since this portrait was started, used to time out stalled renders.
-    age: u32,
+    /// The wait on its work, which gives the portrait up when it stalls or runs too long (the load screen's bounds:
+    /// its textures come from the same pool as the area's).
+    wait: Wait,
+    /// The figure's own textures, known once it is dressed: the background work the picture waits on.
+    textures: HashSet<AssetId<Image>>,
     /// The frames in a row no pipeline has been waiting.
     quiet: u32,
     read: bool,
@@ -534,12 +539,26 @@ pub(super) fn make(
     // compiling), then the readback.
     let studio = &mut *studio;
     if let Some(current) = studio.current.as_mut() {
-        current.age += 1;
-        if current.age >= 300 {
+        let now = Instant::now();
+        // The pictures still to come for the figure's own textures.
+        let own_pending =
+            |textures: &HashSet<AssetId<Image>>| pending_assets.as_ref().map_or(0, |p| p.pictures_for(textures));
+        // Its progress: until the figure is dressed its textures are not known, and while any is still to come it
+        // waits in the pool's queue with the area's, so the queue's draining is its progress. Once its own textures
+        // are in, the frames it counts towards the read are (below), and the area's queue no longer matters.
+        if !current.read && (!current.dressed || own_pending(&current.textures) > 0) {
+            current
+                .wait
+                .note(pending_assets.as_ref().map_or(0, |p| p.remaining()), now);
+        }
+        if let Some(gave_up) = current.wait.gave_up(now) {
             let c = studio.current.take().expect("checked Some above");
             warn!(
-                "portrait: timed out waiting for {} after {} frames (dressed={}, read={})",
-                c.name, c.age, c.dressed, c.read
+                "portrait: gave up ({gave_up:?}) waiting for {} after {:.1} s (dressed={}, read={})",
+                c.name,
+                c.wait.elapsed(now).as_secs_f32(),
+                c.dressed,
+                c.read
             );
             commands.entity(c.camera).try_despawn();
             commands.entity(c.light).try_despawn();
@@ -560,6 +579,7 @@ pub(super) fn make(
                     && let Some(mut material) = characters.get(handle).cloned()
                 {
                     material.state = material.state.apply_state(PORTRAIT_SCENE_KEEPS_ALPHA);
+                    current.textures.extend(material.textures().map(Handle::id));
                     let own = characters.add(material);
                     crate::render::render_path::PathMaterials::bind_private_character(&mut entity, &own);
                     current.materials.push(own);
@@ -607,13 +627,13 @@ pub(super) fn make(
                     }
                 }
             }
-            // Counted once the figure is dressed and all pending background assets have arrived.
-            let assets_ready = pending_assets
-                .as_deref()
-                .is_none_or(crate::world::level::pending::PendingAssets::is_empty);
-            if assets_ready {
+            // Counted once the figure is dressed and its own textures have arrived, whatever else the pool still makes.
+            if own_pending(&current.textures) == 0 {
                 current.frames += 1;
                 current.quiet = if compiling.waiting() == 0 { current.quiet + 1 } else { 0 };
+                if !current.read {
+                    current.wait.progress(now);
+                }
             } else {
                 current.quiet = 0;
             }
@@ -769,7 +789,8 @@ pub(super) fn make(
         image: handle,
         size,
         frames: 0,
-        age: 0,
+        wait: Wait::begin(Instant::now()),
+        textures: HashSet::new(),
         quiet: 0,
         read: false,
         lit: None,
@@ -927,7 +948,8 @@ mod tests {
             image: default(),
             size: PORTRAIT_SIZE,
             frames: 0,
-            age: 0,
+            wait: Wait::begin(Instant::now()),
+            textures: HashSet::new(),
             quiet: 0,
             read: false,
             lit: None,
@@ -939,6 +961,93 @@ mod tests {
         let face = world.get::<FaceHead>(mesh).unwrap();
         assert_eq!(face.head, head);
         assert_eq!(&face.material, bound);
+    }
+
+    /// A dressed portrait counts its frames towards the read once its own textures are in, whatever the area's queue
+    /// still holds; while one of its own is still to come it waits, and it gives up at the ceiling even while the
+    /// queue keeps draining.
+    #[test]
+    fn portrait_waits_on_its_own_textures_and_gives_up_at_the_ceiling() {
+        use crate::render::material::character::base_character;
+        use crate::ui::loadscreen::WAIT_MOST;
+        use crate::world::level::pending::PendingAssets;
+        use bevy::ecs::system::RunSystemOnce;
+
+        let (mut app, dir) = ask_test_app("own_textures");
+        app.init_resource::<Registered>()
+            .init_resource::<Compiling>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<DaoCharacter>>()
+            .init_resource::<PendingAssets>()
+            .insert_resource(PortraitRig {
+                lights: default(),
+                cube: String::new(),
+            });
+        let world = app.world_mut();
+        let decal = world.resource_mut::<Assets<Image>>().reserve_handle();
+        let mut material = base_character();
+        material.decal = decal.clone();
+        let material = world.resource_mut::<Assets<DaoCharacter>>().add(material);
+        let scene = world.spawn(Transform::IDENTITY).id();
+        let sitter = world.spawn((Transform::IDENTITY, ChildOf(scene))).id();
+        world.spawn((ChildOf(sitter), Mesh3d::default(), MeshMaterial3d(material)));
+        {
+            let mut pending = world.resource_mut::<PendingAssets>();
+            pending.push_test_pending_for(vec![decal.clone()]);
+            pending.push_test_pending();
+        }
+        world.resource_mut::<Studio>().current = Some(Current {
+            member: 1,
+            name: String::new(),
+            camera: Entity::PLACEHOLDER,
+            scene,
+            sitter,
+            pose: Pose::DEFAULT,
+            light: Entity::PLACEHOLDER,
+            bones: default(),
+            materials: Vec::new(),
+            dressed: false,
+            clip: None,
+            image: default(),
+            size: PORTRAIT_SIZE,
+            frames: 0,
+            wait: Wait::begin(Instant::now()),
+            textures: HashSet::new(),
+            quiet: 0,
+            read: false,
+            lit: None,
+        });
+        let current = |world: &World| {
+            let current = world.resource::<Studio>().current.as_ref();
+            current.map(|c| (c.dressed, c.frames, c.textures.contains(&decal.id())))
+        };
+
+        // Dressed, its decal still to come: no frame counted.
+        world.run_system_once_with(make, None).unwrap();
+        assert_eq!(current(world), Some((true, 0, true)));
+
+        // Its decal in, an area texture still to come: the frames count.
+        {
+            let mut pending = world.resource_mut::<PendingAssets>();
+            pending.advance_generation();
+            pending.push_test_pending();
+        }
+        world.run_system_once_with(make, None).unwrap();
+        assert_eq!(current(world), Some((true, 1, true)));
+
+        // Waiting on its decal again past the ceiling, the queue having just drained a job: given up.
+        world
+            .resource_mut::<PendingAssets>()
+            .push_test_pending_for(vec![decal.clone()]);
+        {
+            let began = Instant::now() - (WAIT_MOST + std::time::Duration::from_secs(1));
+            let mut wait = Wait::begin(began);
+            wait.note(3, began);
+            world.resource_mut::<Studio>().current.as_mut().unwrap().wait = wait;
+        }
+        world.run_system_once_with(make, None).unwrap();
+        assert_eq!(current(world), None);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

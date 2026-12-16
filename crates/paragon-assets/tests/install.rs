@@ -1952,8 +1952,7 @@ fn installed_collision(level: &str) -> Option<paragon_assets::Collision> {
     let grid = paragon_assets::Grid::parse(&index.read(&format!("{level}.arl")).unwrap()).unwrap();
     let mut scene = paragon_assets::Collision::new();
     let opf = index.read(&format!("{level}.opf")).ok();
-    grid.add_collision(&mut scene, opf.as_deref().unwrap_or(&grid.collision))
-        .unwrap();
+    scene.add_level(opf.as_deref().unwrap_or(&grid.collision)).unwrap();
     Some(scene)
 }
 
@@ -1994,21 +1993,31 @@ fn ortan_floor_clutter_crosses_in_both_directions_without_stalling() {
     }
 }
 
+/// The Spoiled Princess's taproom (lak103d). Its tables (a box whose top is 0.72 m over the floor, a capsule lying
+/// 1.04 m high) and its cooking spit (a capsule lying across its stand 1.05 m high, four spheres at its feet) rise
+/// above the capsule's 0.5 m step: walked into, each stops the capsule on the floor, and a sideways push slides it
+/// along. The hearth's slab (actor 40's lower box, 0.29 m over the floor) is within the step and is climbed, though its
+/// mask says Nonwalkable (0x81002020): the exe's controller move reads no mask (`CCCreature::UpdateController`
+/// 0x006B6880, NxCharacter's tests of the touch alone; DAOLib dev/PATHFINDING.md, "moveCharacter"). No walk leads onto
+/// it, as the walk grid has its cells closed (kind 9); only steering does.
 #[test]
-fn tavern_hearth_tables_and_spit_block_the_controller_but_allow_sliding() {
+fn tavern_tables_and_spit_block_the_controller_and_the_hearths_slab_is_a_step() {
     let Some(mut scene) = installed_collision("lak103d") else {
         return;
     };
     let diagonal = std::f32::consts::FRAC_1_SQRT_2;
-    for (actor, x, y, dx, dy) in [
+    let z = 0.03533 + 0.8;
+    // The slab's top, 0.29 m over the floor.
+    let slab = 0.122_493 + 0.200_444 + 0.8;
+    for (actor, x, y, dx, dy, climbed) in [
         // Approach the exposed left half of the hearth, clear of adjacent props.
-        (40, 16.8674 - 0.5, -4.9164 - 0.5, diagonal, -diagonal),
-        (76, 13.4975, -4.959, 0., -1.),
-        (77, 11.7598, -2.1073, 0., 1.),
-        (151, 1.3632, -15.4932, -diagonal, -diagonal),
+        (40, 16.8674 - 0.5, -4.9164 - 0.5, diagonal, -diagonal, true),
+        (76, 13.4975, -4.959, 0., -1., false),
+        (77, 11.7598, -2.1073, 0., 1., false),
+        (151, 1.3632, -15.4932, -diagonal, -diagonal, false),
     ] {
-        let z = 0.03533 + 0.8;
         let mut centre = [x - dx * 1.2, y - dy * 1.2, z];
+        let mut peak = z;
         for i in 0..24 {
             let lateral = if i < 12 { 0. } else { 0.02 };
             centre = scene
@@ -2018,15 +2027,50 @@ fn tavern_hearth_tables_and_spit_block_the_controller_but_allow_sliding() {
                 )
                 .unwrap()
                 .centre;
+            peak = peak.max(centre[2]);
             let remaining = (x - centre[0]) * dx + (y - centre[1]) * dy;
             assert!(
-                remaining > 0.5 && (centre[2] - z).abs() < 0.06,
+                climbed || (remaining > 0.5 && (centre[2] - z).abs() < 0.06),
                 "actor {actor} step {i}: {centre:?}"
             );
         }
-        let slide = (x - centre[0]) * dy - (y - centre[1]) * dx;
-        assert!(slide > 0.1, "{actor}: {centre:?} slide {slide}");
+        if climbed {
+            assert!(
+                (peak - slab).abs() < 0.06 && (centre[2] - slab).abs() < 0.06,
+                "{actor}: {centre:?} peak {peak}"
+            );
+        } else {
+            let slide = (x - centre[0]) * dy - (y - centre[1]) * dx;
+            assert!(slide > 0.1, "{actor}: {centre:?} slide {slide}");
+        }
     }
+}
+
+/// Ostagar's ramp up to the old temple: the tapering north end of its west side wall (a mesh of the level whose mask
+/// says Nonwalkable, 0x81002020, its top 0.36 m above the floor at y 485.6) lies over cells the walk grid has open, and
+/// a path from beside the wall to the upper level runs east along that row (the hero ordered from (656.0, 485.4) to
+/// (662, 470)). The capsule steps over it within its 0.5 m step and comes down on the ramp's foot, as the exe's
+/// controller, which reads no mask, would (`CCCreature::UpdateController` 0x006B6880); taken for a prop it slid south
+/// along the wall's face and stopped at x 656.0.
+#[test]
+fn ostagars_ramp_wall_end_is_stepped_over() {
+    let Some(mut scene) = installed_collision("ost000t") else {
+        return;
+    };
+    let floor = 5.10;
+    let mut centre = [655.6, 485.6, floor + 0.8];
+    let mut peak = centre[2];
+    for _ in 0..40 {
+        centre = scene
+            .move_controller(level_controller(centre, 0.06, 0.), &[])
+            .expect("controller step")
+            .centre;
+        peak = peak.max(centre[2]);
+    }
+    assert!(
+        centre[0] > 657.4 && peak > floor + 0.8 + 0.3 && (centre[2] - floor - 0.8).abs() < 0.1,
+        "ended at {centre:?}, peak {peak}"
+    );
 }
 
 /// The last tread below the villagers in Wilhelm's cellar has a raised lip on the walkable floor.

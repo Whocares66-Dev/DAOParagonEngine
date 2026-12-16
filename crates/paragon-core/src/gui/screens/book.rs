@@ -32,36 +32,37 @@ impl Tree {
         true
     }
 
-    /// The book's show and hide on `GUIBookback`'s switches: going away, or going up on a back not shown, it starts
-    /// with its contents hidden (`SetShowBookBack(false)` 0x0060B1CD, OnShow 0x007169D0, Close 0x00717090), until its
-    /// frame 2 asks for them ([`Self::book_message`]). The world map serving as the loading screen
-    /// (`GameModeLoading::UseWorldMapAsScreen` 0x006C60D5) turns the black backing on, its close (0x0072EF61) off.
-    /// `was_up` and `was_map` are the book's and the world map's state at the last call, kept by the caller.
-    pub fn book_scene(&mut self, was_up: &mut bool, was_map: &mut bool) {
+    /// The book's show and hide at each show and close of a scene with the book bit (8), in the order the stack made
+    /// them (`changes`, [`crate::gui::full_screen::FullScreenStack::take_changes`]), in the game: a close
+    /// (`GUIScene::Close` 0x00A55910, the bit tested at 0x00A5595E) calls `SetShowBookBack(false)` (0x0060B1A0), the
+    /// contents hidden; a show (`GUIScene::OnShow`) `SetShowBookBack(true)`, which leaves the contents (JNZ 0x0060B1BC),
+    /// then `ShowScene(0x3B)`, whose `GUIBookback::OnShow` (0x007169D0) runs only on a back not shown (+0xBC, JNZ
+    /// 0x007169DA) and hides the contents. Each sets the `GUI.ShowBookBack` attribute, whose observers are told at
+    /// each change ([`crate::gui::tree::lists::Lists::set_show_book_back`]). So a Tab from one book screen to another
+    /// (its close, then the other's show, `ShowOnlyFullScreen` 0x00611740) hides the contents and tells bookback.gfx's
+    /// observer of `GUI.ShowBookBack` twice, the text "1" at the end, on which the book asks for them again
+    /// (`ShowBookContents`, [`Self::book_message`]; seen in play). The world map's close (0x0072EF61) turns the black backing off;
+    /// the world map serving as the loading screen (`GameModeLoading::UseWorldMapAsScreen` 0x006C60D5) turns it on.
+    pub fn book_scene(&mut self, changes: &[(Screen, bool)]) {
         let t = self;
-        let up = t.book_up();
-        if up != *was_up {
-            *was_up = up;
-            // `SetShowBookBack` (0x0060B1A0): the book's scenes shown with the screen, its contents hidden when it
-            // goes.
-            if up {
-                // OnShow (0x007169D0) hides the contents only on a back not yet shown (+0xBC, JNZ 0x007169DA);
-                // `SetShowBookBack(true)` itself leaves them (JNZ 0x0060B1BC).
-                if !t.bookback.back_up {
-                    t.bookback.show_contents = false;
+        for &(screen, shown) in changes {
+            if screen.book() && t.front_end == crate::gui::tree::IN_GAME {
+                t.lists.set_show_book_back(shown);
+                if shown {
+                    if !t.bookback.back_up {
+                        t.bookback.show_contents = false;
+                    }
+                    t.bookback.book_shown();
+                } else {
+                    t.bookback.book_hidden();
                 }
-                t.bookback.book_shown();
-            } else {
-                t.bookback.book_hidden();
+            }
+            if screen == Screen::WorldMap && !shown {
+                t.bookback.show_black = false;
             }
         }
-        let map = t.up(Screen::WorldMap);
-        if t.loading_map && t.loading_up && map {
+        if t.loading_map && t.loading_up && t.up(Screen::WorldMap) {
             t.bookback.show_black = true;
         }
-        if *was_map && !map {
-            t.bookback.show_black = false;
-        }
-        *was_map = map;
     }
 }

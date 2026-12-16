@@ -61,16 +61,14 @@ fn expected_install() -> PathBuf {
 /// Windows: the folder GOG's installer records, the folder the game's own installer records (a Steam or a disc
 /// install), then [`expected_install`]. Elsewhere there are no such records, and it is [`expected_install`] alone.
 fn recorded_installs() -> Vec<PathBuf> {
-    let mut folders = Vec::new();
     #[cfg(windows)]
-    folders.extend(
-        [(GOG_GAME_KEY, "path"), (registry::BIOWARE_KEY, "Path")]
-            .into_iter()
-            .filter_map(|(key, value)| registry::local_machine_string(key, value))
-            .map(PathBuf::from),
-    );
-    folders.push(expected_install());
-    folders
+    let recorded = [(GOG_GAME_KEY, "path"), (registry::BIOWARE_KEY, "Path")]
+        .into_iter()
+        .filter_map(|(key, value)| registry::local_machine_string(key, value))
+        .map(PathBuf::from);
+    #[cfg(not(windows))]
+    let recorded = std::iter::empty();
+    recorded.chain([expected_install()]).collect()
 }
 
 #[cfg(test)]

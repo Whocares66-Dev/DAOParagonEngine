@@ -34,7 +34,9 @@ use crate::ui::gui::SharedTree;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::game::party::{PartyData, approval::ApprovalRecord};
-use paragon_core::gui::{AlertRequest, ApprovalNotice, ItemsReceived, LevelUpNotice, QuestBanner, QuestNotice};
+use paragon_core::gui::{
+    AlertRequest, ApprovalNotice, ItemsReceived, LevelUpNotice, PartyMade, QuestBanner, QuestNotice,
+};
 use paragon_core::world::ActiveParty;
 use paragon_core::world::codex::CodexUpdate;
 use paragon_core::world::state::object::Object;
@@ -46,7 +48,8 @@ use paragon_core::gui::panels::approval::*;
 /// The notices' messages, which the rules tell and [`refresh`] reads every frame, with no run condition (a reader
 /// skipped through a pause would read its backlog late).
 pub(crate) fn add_notices(app: &mut App) {
-    app.add_message::<ApprovalNotice>()
+    app.add_message::<PartyMade>()
+        .add_message::<ApprovalNotice>()
         .add_message::<ItemsReceived>()
         .add_message::<LevelUpNotice>()
         .add_message::<AlertRequest>()
@@ -58,6 +61,7 @@ pub(crate) fn add_notices(app: &mut App) {
 /// What the rules raised for the notifications since the last frame, each kind in the order raised.
 #[derive(SystemParam)]
 pub(crate) struct Notices<'w, 's> {
+    parties: MessageReader<'w, 's, PartyMade>,
     approvals: MessageReader<'w, 's, ApprovalNotice>,
     items: MessageReader<'w, 's, ItemsReceived>,
     level_ups: MessageReader<'w, 's, LevelUpNotice>,
@@ -111,8 +115,10 @@ pub(crate) fn refresh(
     let name = |id| object(id).map_or_else(String::new, |o| o.name.get_text(|id| talks.string(id)));
     let mut tree = tree.lock();
     // Before the notices are taken in: they were raised on the party the world has now, whose container a new party's
-    // constructor built empty (`Tree::set_party`).
-    tree.set_party(active_party.0);
+    // constructor built empty (`Tree::set_party`). A party made since the last frame is told (`PartyMade`): a load's is
+    // under the id of the party it replaces, so the id alone does not show it.
+    let made = told.parties.read().count() > 0;
+    tree.set_party(active_party.0, made);
     if *previous != party.approval || talks.is_changed() || tree.approvals.len() != party.approval.len() {
         tree.approvals.clear();
         tree.approvals.extend(party.approval.iter().map(|r| {
@@ -273,5 +279,56 @@ mod tests {
             "the pause keeps the message"
         );
         assert_eq!(shown(&app), [AMOUNT], "not shown again");
+    }
+
+    /// A save loaded while the alerts of the game played are still up (a quest's banner waiting, "Items received"
+    /// shown) starts with none of them: the load makes a new party (`GameModeLoading::UpdateGameLoad` 0x006C76F0's
+    /// `CCPlayer::CreateParty` 0x0069D200), whose alert container its constructor builds empty (0x00629520 at
+    /// 0x0063A81E), under the id the save holds, which is the old party's own for a save of the same game. What the
+    /// loaded game raises itself (its level-up mark) is shown.
+    #[test]
+    fn a_loaded_games_party_of_the_same_id_starts_with_no_alerts() {
+        let mut app = App::new();
+        app.add_plugins((bevy::time::TimePlugin, crate::modes::ModesPlugin))
+            .init_resource::<SharedTree>()
+            .init_resource::<Talks>()
+            .init_resource::<crate::ui::portrait::PortraitNames>()
+            .add_systems(Update, refresh);
+        paragon_core::world::World::install(app.world_mut());
+        add_notices(&mut app);
+        app.update();
+        let party = app.world().resource::<ActiveParty>().0;
+        app.world_mut().write_message(ItemsReceived);
+        app.world_mut().write_message(QuestBanner {
+            resref: "pre100pt_generic".into(),
+            name: "Joining the Grey Wardens".into(),
+            priority: 0,
+        });
+        app.update();
+        let counts = |app: &App| {
+            let tree = app.world().resource::<SharedTree>().lock();
+            (
+                tree.alerts.list.len(),
+                tree.alerts.uber.len(),
+                tree.alerts.level_up.clone(),
+            )
+        };
+        assert_eq!(counts(&app), (1, 1, vec![]), "the alerts of the game played");
+        // The load: the save's world made beside, its party under the same id, in place of the one played.
+        let mut loaded = paragon_core::world::World::default();
+        assert_eq!(loaded.party(), party, "the save's party has the id of the one played");
+        let hero = loaded.hero();
+        loaded.tell(LevelUpNotice {
+            creature: hero,
+            set: true,
+        });
+        crate::scripting::rules::unload_module(app.world_mut(), loaded);
+        assert_eq!(app.world().resource::<ActiveParty>().0, party);
+        app.update();
+        assert_eq!(
+            counts(&app),
+            (1, 0, vec![hero]),
+            "only the loaded game's own level-up mark"
+        );
     }
 }

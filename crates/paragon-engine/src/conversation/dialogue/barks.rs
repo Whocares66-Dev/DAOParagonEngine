@@ -207,7 +207,11 @@ fn play_events(
                 // The voice and the floating text are a creature's (`GetCreatureById` in `PlayLine` 0x006FE4A0); a
                 // speaker of another kind plays the gesture alone.
                 let text = if play.speaks {
-                    paragon_core::conversation::text::plain_line(tags, world, &talks.text(play.text))
+                    paragon_core::conversation::text::plain_line(
+                        tags,
+                        world,
+                        &talks.line_text(play.text, play.inline_text.as_deref()),
+                    )
                 } else {
                     String::new()
                 };

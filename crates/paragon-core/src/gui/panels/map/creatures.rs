@@ -205,14 +205,38 @@ pub fn map_creatures(w: &crate::world::World, members: &[u32], controlled: u32) 
 
 /// The batch a map scene's movie is given (`SharedLibrary.SharedMap.BatchCreatureIDs`,
 /// `...BatchCreaturePositionsOrientations`, `...BatchCreatureFlags`), as `UpdateSharedMapCreatures` builds it: an id,
-/// three floats (x, y, turn in the map's pixels) and flags for each element. `serial` counts the builds, so the host
-/// sends each batch once.
+/// three floats (x, y, turn in the map's pixels) and flags for each element. `serial` numbers it among the builds
+/// ([`SharedMapBatches::update`]), so the host sends each batch once.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Built {
     pub ids: Vec<i32>,
     pub positions: Vec<f32>,
     pub flags: Vec<i32>,
     pub serial: u64,
+}
+
+/// The GUI system's batches for the map scenes (`UpdateSharedMapCreatures` 0x00610D50): the accumulator the two scenes
+/// share (+0x158, [`shared_map_batch_due`]) and the count of batches built, which numbers each ([`Built::serial`]).
+#[derive(Clone, Debug, Default)]
+pub struct SharedMapBatches {
+    since: f32,
+    built: u64,
+}
+
+impl SharedMapBatches {
+    /// A call of `UpdateSharedMapCreatures` (0x00610D50) for a scene, `dt` on: where a batch is due
+    /// ([`shared_map_batch_due`]), `build` makes it from the step and it is numbered as a new one. The exe sends every
+    /// batch it builds (the three `SetVariableArray` calls) and calls the minimap's `UpdateMinimap` after each, whether
+    /// or not it repeats the one before, so the movie lays itself out within a period of anything it reads changing:
+    /// its batch, or the tokens it observes (the area's picture and extents, the pivot, the scale), which a movie made
+    /// again by a load is told frames after its first batch. No batch is held back for repeating the last.
+    pub fn update(&mut self, dt: f32, minimap: bool, build: impl FnOnce(f32) -> Built) -> Option<Built> {
+        let step = shared_map_batch_due(&mut self.since, dt, minimap)?;
+        let mut built = build(step);
+        self.built = self.built.wrapping_add(1);
+        built.serial = self.built;
+        Some(built)
+    }
 }
 
 /// The flag added to an element [`clamp_to_map_radius`] leaves inside the rim (`ADD dword ptr [EAX], 0x10` at

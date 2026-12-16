@@ -144,6 +144,8 @@ pub struct Area {
     pub min_importance: Option<i32>,
     /// Its `Name` LocString's strref (the member at +0x158 of `CCArea`, DAOLib dev/GUI.md): what GetName answers.
     pub name_strref: Option<u32>,
+    /// Its `Name` LocString's inline text (`ReadFieldCExoLocString` 0x00A37300), where the `.are` embeds one.
+    pub name_text: Option<String>,
 }
 
 /// A trigger an area places: its object, its kind (3 reverb, 4 sounds, 5 music; -1 from a
@@ -321,6 +323,7 @@ impl Area {
             saved_file: None,
             min_importance: None,
             name_strref: area.name,
+            name_text: area.name_text,
         })
     }
 }

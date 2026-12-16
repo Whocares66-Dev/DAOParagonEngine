@@ -19,7 +19,7 @@ use bevy::render::render_phase::{
 };
 use bevy::render::render_resource::CachedRenderPipelineId;
 use bevy::render::sync_world::{MainEntity, MainEntityHashSet};
-use bevy::render::view::{ExtractedView, NoIndirectDrawing, RenderVisibleEntities};
+use bevy::render::view::{ExtractedView, NoIndirectDrawing, RenderVisibleEntities, RetainedViewEntity};
 use std::ops::Range;
 
 /// One retained opaque phase per DAO submission group. Separate instance buffers let us
@@ -101,6 +101,31 @@ pub(super) struct StageQueue<'w, 's> {
     gpu_support: Res<'w, GpuPreprocessingSupport>,
 }
 
+/// Gives every view that has an `Opaque3d` phase this frame a staged phase too, emptied when the stage has no entities
+/// (`staged` false), instead of leaving the view without one.
+///
+/// Bevy's GPU preprocessing keeps each phase's work-item buffers per view across frames and clears them every frame,
+/// but only `batch_and_prepare_binned_render_phase` gives a view's buffers this frame's late occlusion-culling dispatch
+/// arguments (`init_work_item_buffers`), and it does so only for the views the phase has. The late mesh preprocessing
+/// pass (`late_gpu_preprocess`) dispatches for every view that still has buffers. A staged phase removed from a live
+/// view (the rings' phase when a line cut takes the selection rings away) therefore left that view's late dispatch
+/// reading offset 0 of an argument buffer not written this frame: last frame's counts, last frame's late work items, and
+/// indirect-parameter metadata not rebuilt this frame, so `mesh_preprocess.wesl` stored `MeshUniform`s far outside the
+/// phase's output buffer (`output[base_output_index + early + late]`). Unchecked on Metal, those stores page-faulted or
+/// wedged the GPU (dev/qa/gpu-hang.md).
+fn prepare_stage_phases<const GUI: bool>(
+    phases: &mut ViewBinnedRenderPhases<StagedOpaque3d<GUI>>,
+    views: impl IntoIterator<Item = (RetainedViewEntity, GpuPreprocessingMode)>,
+    staged: bool,
+) {
+    for (view, mode) in views {
+        if !staged && phases.get(&view).is_some_and(|phase| !phase.is_empty()) {
+            phases.remove(&view);
+        }
+        phases.prepare_for_new_frame(view, mode);
+    }
+}
+
 /// Move newly queued opaque stage meshes to their own retained phase. Use the same visibility deltas, asset
 /// retries and specialization as Bevy's material queue. Changes and removals invalidate the stage bin as well.
 pub(super) fn queue_stage<const GUI: bool>(
@@ -116,21 +141,30 @@ pub(super) fn queue_stage<const GUI: bool>(
         &queue.stages.characters
     };
     phases.retain(|view, _| opaque.contains_key(view));
-    if entities.is_empty() {
-        phases.clear();
-        return;
-    }
-    let draw_function = draws.read().id::<DrawMaterial>();
-    for (view, visible, no_indirect) in &queue.views {
-        let key = view.retained_view_entity;
-        let Some(opaque) = opaque.get_mut(&key) else { continue };
-        let mode = queue.gpu_support.min(if no_indirect {
+    let mode = |no_indirect: bool| {
+        queue.gpu_support.min(if no_indirect {
             GpuPreprocessingMode::PreprocessingOnly
         } else {
             GpuPreprocessingMode::Culling
-        });
-        phases.prepare_for_new_frame(key, mode);
-        let phase = phases.get_mut(&key).unwrap();
+        })
+    };
+    prepare_stage_phases(
+        &mut phases,
+        queue
+            .views
+            .iter()
+            .filter(|(view, _, _)| opaque.contains_key(&view.retained_view_entity))
+            .map(|(view, _, no_indirect)| (view.retained_view_entity, mode(no_indirect))),
+        !entities.is_empty(),
+    );
+    if entities.is_empty() {
+        return;
+    }
+    let draw_function = draws.read().id::<DrawMaterial>();
+    for (view, visible, _) in &queue.views {
+        let key = view.retained_view_entity;
+        let Some(opaque) = opaque.get_mut(&key) else { continue };
+        let Some(phase) = phases.get_mut(&key) else { continue };
         let Some(visible) = visible.get::<Mesh3d>() else {
             continue;
         };
@@ -192,6 +226,48 @@ pub(super) fn queue_stage<const GUI: bool>(
                 mesh.current_uniform_index,
                 BinnedRenderPhaseType::mesh(mesh.should_batch(), &queue.gpu_support),
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::asset::UntypedAssetId;
+    use bevy::render::mesh::allocator::MeshSlabs;
+    use bevy::render::render_phase::{BinnedRenderPhase, InputUniformIndex};
+
+    fn view(index: u32) -> RetainedViewEntity {
+        RetainedViewEntity::new(MainEntity::from(Entity::PLACEHOLDER), None, index)
+    }
+
+    /// A view keeps its staged phase, emptied, when the stage loses its last entity: Bevy prepares a phase's late
+    /// occlusion-culling dispatch only for the views the phase has.
+    #[test]
+    fn an_emptied_stage_keeps_an_empty_phase_for_every_view_with_an_opaque_phase() {
+        let mode = GpuPreprocessingMode::Culling;
+        let mut phases = ViewBinnedRenderPhases::<GuiOpaque3d>::default();
+        prepare_stage_phases(&mut phases, [(view(0), mode), (view(1), mode)], true);
+        phases.get_mut(&view(0)).unwrap().add(
+            Opaque3dBatchSetKey {
+                pipeline: CachedRenderPipelineId::INVALID,
+                draw_function: DrawFunctionId(0),
+                material_bind_group_index: None,
+                slabs: MeshSlabs::default(),
+                lightmap_slab: None,
+            },
+            Opaque3dBinKey {
+                asset_id: UntypedAssetId::from(AssetId::<Mesh>::default()),
+            },
+            (Entity::PLACEHOLDER, MainEntity::from(Entity::PLACEHOLDER)),
+            InputUniformIndex(0),
+            BinnedRenderPhaseType::UnbatchableMesh,
+        );
+        assert!(!phases[&view(0)].is_empty());
+
+        prepare_stage_phases(&mut phases, [(view(0), mode), (view(1), mode)], false);
+        for index in 0..2 {
+            assert!(phases.get(&view(index)).is_some_and(BinnedRenderPhase::is_empty));
         }
     }
 }

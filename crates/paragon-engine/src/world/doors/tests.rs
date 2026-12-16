@@ -1017,3 +1017,119 @@ fn the_hero_walks_from_havens_arrival_to_the_chantry() {
         assert!(walked.distance(end.glam()) < 0.05, "to {to:?}: {walked:?}");
     }
 }
+
+/// Ostagar's king's camp (pre100ar_kings_camp, layout ost000t): a talk order to Alistair, who stands at (662.39,
+/// 462.37) on the temple's level, given from the prisoner's cage at (632, 531). The way up is the stone ramp, whose
+/// foot is entered across the north end of its side wall, at about (656.5, 485.8). The wall is a mesh of the
+/// level's (mask 0x81002020, NONWALKABLE among its bits) whose top comes down to the ground there: 0.23 m over it at
+/// y 485.9, 0.47 m at 485.4. The walk grid has the cells over that end walkable (rows 664 and 665, columns 364 and
+/// 365) and the wall's own cells from where its top is a step over the ground, so RequestPath's path crosses the
+/// low end ((655.38, 485.95) to (658.97, 485.67)), and the walker's capsule steps over it as the game's does
+/// (`CCCreature::UpdateController` 0x006B6880: one `NxController::move` under 0x2011134 with the step offset 0.5, no
+/// test of the shape's mask). Walked as the move update walks it (RequestPath once a frame with the follower's next
+/// waypoint, `AdvanceAlongPath` 0x00A63F40, the controller through the level's shapes and the placeables'), from the
+/// cage and from the corner west of the wall at (655.99, 485.11), the walk reaches Alistair's place. (While the native
+/// controller refused a step onto a shape whose mask says Nonwalkable, the capsule slid south along the wall's west
+/// face into that corner and stood there, which ended the talk order with "stood too long", -4.)
+#[test]
+fn the_hero_walks_from_the_prisoners_cage_up_the_ramp_to_alistair() {
+    /// The controlled creature's AI level, the highest (`AIMaster`'s lists are 0 to 4): the standing count runs above
+    /// level 1.
+    const CONTROLLED_AI_LEVEL: i32 = 4;
+    let Some((app, _, area, _)) = area_on_grid("pre100ar_kings_camp") else {
+        return;
+    };
+    let install = &app.world().resource::<crate::world::level::Install>().0;
+    let world = rules::rules(app.world());
+    let grid = grid(&app);
+    let ground = Ground::read(install, &area.layout);
+    for id in world.ids() {
+        let (Some(o), Some(appearance)) = (world.get(id), world.model_state(id).map(|m| m.appearance)) else {
+            continue;
+        };
+        if o.kind == ObjectType::Placeable && appearance > 0 && world.activity(id).is_some_and(|a| a.active) {
+            add_placeable_shapes(install, world, &ground, id, appearance, false);
+        }
+    }
+    let scene = crate::movement::walkgrid::SceneOf(Some(&ground));
+    // The hero's mover: a human's personal space, the stand-in's class and no time limit.
+    let mover = Mover {
+        size: WALKER_RADIUS,
+        ..Mover::default()
+    };
+    let to = Vec2::new(662.39, 462.37);
+    // A walk as the move update makes it: where it ends, and whether it ended by standing too long (the update's
+    // standing count out of combat, `Stall`).
+    let walk = |from: Vec2| {
+        let mut search = None;
+        let mut rng = paragon_core::random::Randoms::default();
+        let mut stall = paragon_core::game::combat::melee_ring::Stall::default();
+        stall.restart();
+        let mut slide = Slide(0.0);
+        let mut feet = [from.x, from.y, grid.cell_height(from.core())];
+        let mut path: Vec<paragon_core::math::Vec3> = Vec::new();
+        let mut next = 0;
+        let mut stood = false;
+        for _ in 0..3000 {
+            let here = Vec2::new(feet[0], feet[1]);
+            let request = grid.request(
+                &mut search,
+                here.core(),
+                to.core(),
+                mover,
+                Some(next),
+                &|_| false,
+                Some(&scene),
+                None,
+                &mut rng,
+            );
+            match request.answer {
+                paragon_core::ai::pathfinding::request_path::Answer::Path { points, .. } if points.len() > 1 => {
+                    // A path's first walk heads for its second point; a grown one keeps the walker's waypoint.
+                    next = if path.is_empty() {
+                        1
+                    } else {
+                        paragon_core::ai::movement::grown_path_next(next, points.len(), 1)
+                    };
+                    path = points;
+                }
+                paragon_core::ai::pathfinding::request_path::Answer::NoPath
+                | paragon_core::ai::pathfinding::request_path::Answer::Barred(_) => break,
+                _ => {}
+            }
+            if path.is_empty() {
+                continue;
+            }
+            let flat: Vec<paragon_core::math::Vec2> = path.iter().map(|p| p.xy()).collect();
+            let advance = paragon_core::ai::movement::aim_along_path(
+                here.core(),
+                &flat,
+                next,
+                paragon_core::ai::movement::STOP_RADIUS,
+                RUN_STEP,
+                Vec2::ZERO.core(),
+            );
+            feet = step_feet(&ground, feet, advance.position.glam(), &mut slide);
+            if advance.passed {
+                next = paragon_core::ai::movement::advance_waypoint(next, path.len()).unwrap_or(next);
+            }
+            let now = Vec2::new(feet[0], feet[1]);
+            stood = stall.stood(now.core(), FRAME * 1000.0, false, CONTROLLED_AI_LEVEL);
+            if advance.done || stood {
+                break;
+            }
+        }
+        (Vec2::new(feet[0], feet[1]), stood, path)
+    };
+    for from in [Vec2::new(632.0, 531.0), Vec2::new(655.99, 485.11)] {
+        let (end, stood, path) = walk(from);
+        assert!(
+            path.last().is_some_and(|p| p.xy().glam().distance(to) < 0.05),
+            "from {from:?}: the path ends at Alistair's place: {path:?}"
+        );
+        assert!(
+            !stood && end.distance(to) < 0.05,
+            "from {from:?}: the walk ends at {end:?}, stood too long: {stood}"
+        );
+    }
+}

@@ -139,8 +139,7 @@ class ControllerScene
     // A solid; a kinematic one (a .phy cobj of MMHNodeCollisionObjType 1, which PhysicsActor::Create makes with
     // NX_BF_KINEMATIC) is a kinematic actor that SetPose moves. Its actor's number, none for a solid with no geometry.
     std::optional<std::size_t> Add(Kind kind, const Point &dimensions, float radius, float height, const Pose &pose,
-                                   std::uint32_t mask, bool kinematic = false, bool enabled = true,
-                                   std::optional<float> clutterTop = std::nullopt);
+                                   std::uint32_t mask, bool kinematic = false, bool enabled = true);
     // Updates an actor's query mask or scene membership in place without rebuilding the scene.
     void SetMask(std::size_t actor, std::uint32_t mask);
     void SetEnabled(std::size_t actor, bool enabled);

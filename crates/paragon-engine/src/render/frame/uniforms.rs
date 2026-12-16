@@ -14,6 +14,24 @@ pub(super) struct PassValues {
     v: [Vec4; SLOTS / 4],
 }
 
+/// Minimum fade ramp in metres, matching `max(fade, 0.001)` in the DoF shaders.
+const MIN_DOF_FADE: f32 = 0.001;
+
+/// Returns the matching `dof_compose` step's `fFarFade` for a `dof_downsample` step so the
+/// downsampler can compute signed near/far CoC with the exact same ramp as composition.
+fn dof_far_fade_after(steps: &[PlannedStep], from: usize) -> f32 {
+    steps[from + 1..]
+        .iter()
+        .find_map(|step| match step {
+            PlannedStep::Draw(draw) if SEMANTICS[draw.semantic].entry == "dof_compose" => match draw.values.first() {
+                Some(PlannedValue::Literal(v)) => Some(v.max(MIN_DOF_FADE)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .unwrap_or(1.0)
+}
+
 impl PassValues {
     pub(super) fn pack(
         draw: &PlannedDraw,
@@ -40,6 +58,21 @@ impl PassValues {
         Self {
             v: std::array::from_fn(|i| Vec4::from_slice(&floats[i * 4..i * 4 + 4])),
         }
+    }
+
+    pub(super) fn pack_step(
+        steps: &[PlannedStep],
+        at: usize,
+        draw: &PlannedDraw,
+        main: Extent3d,
+        grade: Vec4,
+        size_of: impl Fn(&Arc<str>) -> (u32, u32),
+    ) -> Self {
+        let mut packed = Self::pack(draw, main, grade, size_of);
+        if SEMANTICS[draw.semantic].entry == "dof_downsample" {
+            packed.v[1].y = dof_far_fade_after(steps, at);
+        }
+        packed
     }
 
     fn bit_eq(self, other: Self) -> bool {
@@ -82,11 +115,11 @@ impl FramePipelines {
         let (last_values, packed_values) = (&mut dispatch.last_values, &mut dispatch.packed_values);
         packed_values.clear();
         let mut has_draws = false;
-        for step in &plan.steps {
+        for (at, step) in plan.steps.iter().enumerate() {
             match step {
                 PlannedStep::Draw(draw) => {
                     has_draws = true;
-                    packed_values.push(Some(PassValues::pack(draw, main, grade, size_of)));
+                    packed_values.push(Some(PassValues::pack_step(&plan.steps, at, draw, main, grade, size_of)));
                 }
                 PlannedStep::Copy { .. } => packed_values.push(None),
             }
@@ -203,5 +236,35 @@ mod tests {
 
         a.v[0].x = -0.0;
         assert!(values_match(&[Some(a)], &[Some(b)]));
+    }
+
+    #[test]
+    fn dof_downsample_packs_matching_compose_far_fade_in_slot_five() {
+        let down = SEMANTICS.iter().position(|s| s.entry == "dof_downsample").unwrap();
+        let compose = SEMANTICS.iter().position(|s| s.entry == "dof_compose").unwrap();
+        let down_draw = draw(down, [1.0, 5.0, 2.0, 1000.0, 0.1].map(PlannedValue::Literal).to_vec());
+        let compose_draw = draw(
+            compose,
+            [20.0, 5.0, 2.0, 1000.0, 1.0, 0.0, 0.1]
+                .map(PlannedValue::Literal)
+                .to_vec(),
+        );
+        let steps = vec![PlannedStep::Draw(down_draw.clone()), PlannedStep::Draw(compose_draw)];
+        let packed = PassValues::pack_step(&steps, 0, &down_draw, Extent3d::default(), Vec4::ONE, |_| (0, 0));
+        assert_eq!(packed.v[1].x, 0.1);
+        assert_eq!(packed.v[1].y, 20.0);
+
+        // Zero far fade clamps to MIN_DOF_FADE to match dof_compose.
+        let zero_steps = vec![
+            PlannedStep::Draw(down_draw.clone()),
+            PlannedStep::Draw(draw(compose, vec![PlannedValue::Literal(0.0)])),
+        ];
+        let zero_packed = PassValues::pack_step(&zero_steps, 0, &down_draw, Extent3d::default(), Vec4::ONE, |_| (0, 0));
+        assert_eq!(zero_packed.v[1].y, MIN_DOF_FADE);
+
+        // Standalone downsample without a following compose falls back to 1.0.
+        let lone_steps = vec![PlannedStep::Draw(down_draw.clone())];
+        let lone_packed = PassValues::pack_step(&lone_steps, 0, &down_draw, Extent3d::default(), Vec4::ONE, |_| (0, 0));
+        assert_eq!(lone_packed.v[1].y, 1.0);
     }
 }

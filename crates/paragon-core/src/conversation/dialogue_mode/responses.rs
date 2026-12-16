@@ -84,7 +84,8 @@ impl DialogueMode {
         reply
             .line()
             .zip(self.file())
-            .is_none_or(|(i, file)| files.shows_no_text(file.text(i)))
+            .and_then(|(i, file)| file.line(i))
+            .is_none_or(|line| files.line_shows_no_text(line))
     }
 
     /// Whether the first reply offered is a continue: the -1, or a reply with no text (0x0068DD25 to 0x0068DD61).
@@ -283,8 +284,9 @@ impl DialogueMode {
         };
         let reply = reply.line();
         if let Some(text) = reply
-            .map(|r| conversation.file().text(r))
-            .filter(|&t| !talk.files.shows_no_text(t))
+            .and_then(|r| conversation.file().line(r))
+            .filter(|line| !talk.files.line_shows_no_text(line))
+            .map(|line| line.text)
         {
             talk.world.plots_mut().journal.add_player_line(text);
         }

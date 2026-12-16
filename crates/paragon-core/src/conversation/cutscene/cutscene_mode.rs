@@ -50,16 +50,26 @@ pub struct CutsceneMode {
 /// The exe stores the empty text where the line has a voice and the subtitles option (`CClientOptions+0x78`) is below
 /// 1, read as the line is set; here the option is read as the text is shown ([`Subtitle::shown`]), the interface's
 /// options being the host's. Only a change of the option during a voiced line tells the two apart.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Subtitle {
     line: Option<u32>,
+    inline_text: Option<String>,
     voiced: bool,
 }
 
 impl Subtitle {
     /// `SetSubtitle`: the line's text, with whether its voice plays.
     pub fn set(&mut self, line: Option<u32>, voiced: bool) {
-        *self = Self { line, voiced };
+        self.set_inline(line, None, voiced);
+    }
+
+    /// `SetSubtitle`: the line's text (strref and optional embedded `.cut` string), with whether its voice plays.
+    pub fn set_inline(&mut self, line: Option<u32>, inline_text: Option<String>, voiced: bool) {
+        *self = Self {
+            line,
+            inline_text: inline_text.filter(|s| !s.is_empty()),
+            voiced,
+        };
     }
 
     /// `ClearSubtitle`: emptied where `line` is none or is the line shown, so a line's voice ending clears only its
@@ -73,6 +83,13 @@ impl Subtitle {
     /// The text shown with the subtitles option at `level`: nothing for a voiced line below 1.
     pub fn shown(&self, level: i32) -> Option<u32> {
         self.line.filter(|_| level >= 1 || !self.voiced)
+    }
+
+    /// Embedded inline subtitle text when visible at `level`, if the `.cut` action carried one.
+    pub fn shown_inline(&self, level: i32) -> Option<&str> {
+        (level >= 1 || !self.voiced)
+            .then_some(self.inline_text.as_deref())
+            .flatten()
     }
 }
 

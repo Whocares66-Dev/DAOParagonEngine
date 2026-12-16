@@ -37,5 +37,19 @@ fn main() {
         if let Some(action) = &line.action {
             println!("    do {action:?}");
         }
+        if line.cut.is_some()
+            || line.skip.unwrap_or(0) != 0
+            || line.stage_name.as_deref().is_some_and(|s| !s.is_empty())
+        {
+            println!(
+                "    cut {:?} skip {:?} novo {:?} stage {:?} here {:?} fast {:?}",
+                line.cut,
+                line.skip,
+                line.no_vo_in_game,
+                line.stage_name,
+                line.stage_at_current_location,
+                line.fast_path
+            );
+        }
     }
 }

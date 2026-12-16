@@ -1,5 +1,7 @@
 # Performance Audit & Profiling Analysis
 
+See the [Windows measurements](PERF_WINDOWS.md) for the 1080p and 4K Vulkan and DX12 runs, the corrected GPU timer and follow-up priorities. The measurements below were taken on macOS.
+
 This document summarizes the multi-model static performance audit, live tracing/profiling measurements across real Dragon Age: Origins saves and areas, Tier-1 bug and localized performance fixes landed on `agy/optimize`, and Tier-2 architectural issues analyzed for review before larger refactors.
 
 ## 1. Methodology & Profiling Tooling

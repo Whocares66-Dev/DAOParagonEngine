@@ -198,8 +198,9 @@ fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, m
     }
 }
 
-/// The controlled creature's crossing of the music regions; a change of the controlled creature leaves the old one's
-/// and enters the new one's (`CCParty::SetSelection` 0x006368F0). Its place is the world's, whether the follow has
+/// The controlled creature's crossing of the music regions; a selection set anew leaves the old first creature's and
+/// enters the new one's (`CCParty::SetSelection` 0x006368F0, told by core's `SelectionSet`; read every frame, the
+/// regions' absence aside, so none waits). Its place is the world's, whether the follow has
 /// marked the new creature yet or not; else its drawing's where it stands this frame, its transforms brought up to date
 /// ([`crate::transforms::world_transform`]: this runs in `Update`, before the frame's propagation, where a creature
 /// drawn this frame would stand at the origin and leave its region).
@@ -212,10 +213,9 @@ fn regions(
     mode: Res<State<paragon_core::gui::GameMode>>,
     player: Query<Entity, With<crate::movement::follow::Controlled>>,
     transforms: bevy::transform::helper::TransformHelper,
-    mut seen: Local<u64>,
+    mut sets: MessageReader<paragon_core::game::party::selection::SelectionSet>,
 ) {
-    let serial = party.selection.serial();
-    let switched = std::mem::replace(&mut *seen, serial) != serial;
+    let switched = sets.read().count() > 0;
     if music.regions.is_empty() || !listener.placed {
         return;
     }

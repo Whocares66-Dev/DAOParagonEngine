@@ -76,6 +76,7 @@ impl RefreshCache {
 /// The data tree made again from the rules, each frame.
 pub(super) fn refresh_tree(
     mut selection_changes: MessageReader<SelectionChanged>,
+    mut responses_shown: MessageReader<paragon_core::gui::ResponsesShown>,
     tree: Res<SharedTree>,
     world: &World,
     install: Res<Install>,
@@ -137,9 +138,11 @@ pub(super) fn refresh_tree(
             .read(&format!("{tag}.are"))
             .ok()
             .and_then(|b| paragon_assets::Area::parse(&b).ok())
-            .and_then(|a| a.name)
-            .filter(|id| *id > 0)
-            .and_then(|id| talks.string(id))
+            .and_then(|a| {
+                a.name_text
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| a.name.filter(|id| *id > 0).and_then(|id| talks.string(id)))
+            })
             .unwrap_or_default();
         *area_names = (tag, name);
     }
@@ -173,6 +176,11 @@ pub(super) fn refresh_tree(
         .as_ref()
         .is_some_and(crate::conversation::cutscene::Playing::runs_on_past_voice);
     tree.conversation = dialogue.shown(&talks, held.0, cut_runs_on, time.elapsed_secs());
+    // Each run of the dialogue's `ShowResponses` (0x00690B70) tells the movie's observers of the replies and of the
+    // ready flag, whatever the two now hold.
+    for _ in responses_shown.read() {
+        tree.responses_shown();
+    }
     if let Some(c) = &tree.conversation
         && c.responses.iter().any(|(_, icon)| *icon != 0)
     {
@@ -187,8 +195,12 @@ pub(super) fn refresh_tree(
         .playing
         .as_ref()
         .filter(|p| !p.is_line_cut())
-        .and_then(|_| w.conversation_state().cutscene_mode.subtitle().shown(tree.subtitles))
-        .map_or("", |id| text.get(id));
+        .and_then(|_| {
+            let sub = w.conversation_state().cutscene_mode.subtitle();
+            sub.shown_inline(tree.subtitles)
+                .or_else(|| sub.shown(tree.subtitles).map(|id| text.get(id)))
+        })
+        .unwrap_or("");
     text::replace_text(&mut tree.subtitle, subtitle);
     // PARAGON_GUI_TEXT=<text, with \r and \n written out>: the fixed tooltip's text, for looking at how a movie draws
     // one.

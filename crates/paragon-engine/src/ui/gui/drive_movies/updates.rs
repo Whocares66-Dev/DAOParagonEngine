@@ -56,9 +56,8 @@ pub(super) fn deliver(
     // map.rs builds each scene's batch when `UpdateSharedMapCreatures` (0x00610D50) would: the minimap's at
     // most 15 times a second, the full map's when it is shown. Each is sent once its movie has started (the
     // exe's gate: the scene's movie found, `ScaleformManager::FindMovie`).
-    let (pending, fogged, refresh) = if matches!(name, "minimap" | "map") && started {
-        let mut t = tree.lock();
-        let refresh = name == "minimap" && std::mem::take(&mut t.mapview.minimap_refresh);
+    let (pending, fogged) = if matches!(name, "minimap" | "map") && started {
+        let t = tree.lock();
         let (built, sent) = if name == "minimap" {
             (&t.mapview.minimap_batch, &mut map_batch.0)
         } else {
@@ -85,9 +84,9 @@ pub(super) fn deliver(
                 ),
             )
         });
-        (pending, name == "map" && t.mapview.fogged, refresh)
+        (pending, name == "map" && t.mapview.fogged)
     } else {
-        (None, false, false)
+        (None, false)
     };
     // The area map's fog: the clip for `mapmask` holds the picture through the explored ground (gui_map.rs,
     // fog.rs), shown as it is, in the place of the three layers' `alpha` and `erase` blends, which Ruffle does
@@ -106,13 +105,10 @@ pub(super) fn deliver(
             gui.enforce_variable(path, ExternalValue::Bool(false));
         }
     }
-    let update = refresh || pending.is_some();
     if let Some((ids, positions, flags)) = pending {
         gui.set_variable("SharedLibrary.SharedMap.BatchCreatureIDs", ids);
         gui.set_variable("SharedLibrary.SharedMap.BatchCreaturePositionsOrientations", positions);
         gui.set_variable("SharedLibrary.SharedMap.BatchCreatureFlags", flags);
-    }
-    if update {
         if name == "minimap" {
             gui.invoke("MiniMap.Instance", "UpdateMinimap", &[]);
         } else {

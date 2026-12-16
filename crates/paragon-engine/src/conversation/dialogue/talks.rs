@@ -104,20 +104,32 @@ impl Talks {
     /// A reply's text and icon as `GameModeDialog::AddResponse` (0x00690810, core's `text::reply_text`) gives them to
     /// the movie, "(Continue.)" being string 181162 when `continue_text` (dialog +0x1B4).
     #[cfg(feature = "gui")]
-    pub(super) fn reply(&self, text: u32, icon: i32, continue_text: bool) -> (String, i32) {
+    pub(super) fn reply(&self, text: u32, inline: Option<&str>, icon: i32, continue_text: bool) -> (String, i32) {
         rules::text::reply_text(
-            self.text(text),
+            self.line_text(text, inline),
             icon,
             |icon| self.icon_label(icon),
             || self.empty_reply(continue_text).0,
         )
     }
 
+    pub(super) fn line_text(&self, id: u32, inline: Option<&str>) -> String {
+        if let Some(s) = inline
+            && !s.is_empty()
+        {
+            return s.to_owned();
+        }
+        self.text(id)
+    }
+
+    /// Talk-table text for `id` (`LocString::GetText` 0x004D1EB0 / `CTlkTable::GetString` 0x004E4990):
+    /// empty for `u32::MAX` or any string id absent from the loaded talk tables so empty continue replies
+    /// in modules without `.tlk` tables (e.g. `PC_GAMER_TALE`) are treated as empty rather than `<id>`.
     pub(super) fn text(&self, id: u32) -> String {
         if id == u32::MAX {
             return String::new();
         }
-        self.string(id).unwrap_or_else(|| format!("<{id}>"))
+        self.string(id).unwrap_or_default()
     }
 }
 

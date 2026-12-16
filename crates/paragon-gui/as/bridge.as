@@ -114,6 +114,59 @@ _global.daoHandles = function(mc)
    return typeof mc.onPress == "function" || typeof mc.onRelease == "function" || typeof mc.onReleaseOutside == "function" || typeof mc.onRollOver == "function" || typeof mc.onRollOut == "function" || typeof mc.onDragOver == "function";
 };
 
+// Every clip `mc` holds, each once. A name reaches only the lowest-depth child that bears it (Flash's and Ruffle's
+// lookup), while `for in` lists a child's name once for each child that bears it; Scaleform's pick walks the display
+// list itself and meets every child. So a name listed more than once is looked up again with the children already found
+// under it renamed for the moment, and their names are put back. The Fade map's pin (fademap.gfx, fadeButton_m) is
+// such a clip: its unlock animation places the unlocked Button_mc at depth 5 over the locked Button_mc at depth 1,
+// fading out, and stops at frame 30 with both, so a pick by name met only the faded-out locked one where Ruffle's own
+// pick (the left button's onPress) meets the unlocked one's HitArea_mc (qa/mage issue 4).
+_global.daoChildren = function(mc)
+{
+   var count = new Object();
+   var names = new Array();
+   for(var k in mc)
+   {
+      var c = mc[k];
+      if(typeof c == "movieclip" && c._parent == mc && c._name == k)
+      {
+         if(count["$" + k] == undefined)
+         {
+            count["$" + k] = 0;
+            names.push(k);
+         }
+         count["$" + k]++;
+      }
+   }
+   var kids = new Array();
+   for(var i = 0; i < names.length; i++)
+   {
+      var n = names[i];
+      if(count["$" + n] == 1)
+      {
+         kids.push(mc[n]);
+         continue;
+      }
+      var same = new Array();
+      for(var j = 0; j < count["$" + n]; j++)
+      {
+         var s = mc[n];
+         if(typeof s != "movieclip" || s._parent != mc || s._name != n)
+         {
+            break;
+         }
+         same.push(s);
+         s._name = "__daoChildren" + j;
+      }
+      for(var m = 0; m < same.length; m++)
+      {
+         same[m]._name = n;
+         kids.push(same[m]);
+      }
+   }
+   return kids;
+};
+
 // The topmost clip at a point (in stage pixels) under `mc`, as Scaleform's pick finds it (HitTest_ShapesNoInvisible): only a
 // visible shape counts, of a clip that is visible and not hitTestDisable (the extension MovieUtils.HideMovie and DisableHitTest
 // set, which Flash and Ruffle do not know), nor in one that is. The answer is {top, hit}: `top` the topmost clip, its children
@@ -129,33 +182,24 @@ _global.daoPick = function(mc, all, x, y)
       return {top: null, hit: false};
    }
    var kids = new Array();
-   for(var k in mc)
+   var held = _global.daoChildren(mc);
+   for(var h = 0; h < held.length; h++)
    {
-      var c = mc[k];
-      if(typeof c == "movieclip" && c._parent == mc)
-      {
-         kids.push({d: c.getDepth(), c: c});
-      }
+      kids.push({d: held[h].getDepth(), c: held[h]});
    }
    kids.sort(function(a, b)
    {
       return b.d - a.d;
    });
-   var seen = new Object();
    var hit = false;
    for(var i = 0; i < kids.length; i++)
    {
-      var c = kids[i].c;
-      if(seen[c._name] != true)
+      var r = _global.daoPick(kids[i].c, all, x, y);
+      if(r.top != null)
       {
-         seen[c._name] = true;
-         var r = _global.daoPick(c, all, x, y);
-         if(r.top != null)
-         {
-            return r;
-         }
-         hit = hit || r.hit;
+         return r;
       }
+      hit = hit || r.hit;
    }
    if(!hit && mc != _root)
    {
@@ -301,9 +345,10 @@ flash.external.ExternalInterface.addCallback("daoOver", null, function()
       {
          return true;
       }
-      for(var k in t)
+      var held = _global.daoChildren(t);
+      for(var k = 0; k < held.length; k++)
       {
-         if(typeof t[k] == "movieclip" && t[k]._parent == t && _global.daoHandles(t[k]))
+         if(_global.daoHandles(held[k]))
          {
             return true;
          }

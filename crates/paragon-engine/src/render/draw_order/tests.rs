@@ -6,6 +6,39 @@ use bevy::render::render_phase::{PhaseItem, SortedRenderPhase};
 use bevy::render::render_resource::CachedRenderPipelineId;
 
 #[test]
+fn particles_sort_at_the_emitter_and_convert_at_the_cloud() {
+    let mut main = bevy::render::MainWorld::default();
+    let translation = Vec3::new(100., 5., 42.);
+    let node = Vec3::new(0., 1., 0.);
+    let cloud = Vec3::new(10., 2., 3.);
+    let id = main
+        .spawn((
+            MeshMaterial3d::<DaoVfx>(default()),
+            Aabb::from_min_max(cloud - Vec3::ONE, cloud + Vec3::ONE),
+            GlobalTransform::from_translation(translation),
+            SortOrigin::Node(node),
+            ViewVisibility::VISIBLE,
+        ))
+        .id();
+    let mut render = World::new();
+    render.init_resource::<StageEntities>();
+    render.insert_resource(main);
+    render.run_system_once(extract_stages).unwrap();
+    let stages = render.resource::<StageEntities>();
+    let entity = MainEntity::from(id);
+    assert_eq!(stages.bounds_origins[&entity], translation + node);
+    let projected = stages.transfer_boxes[&entity];
+    assert_eq!(projected.transform_point3(Vec3::ZERO), translation + cloud);
+    assert_eq!(projected.transform_point3(Vec3::ONE), translation + cloud + Vec3::ONE);
+    render
+        .resource_mut::<bevy::render::MainWorld>()
+        .entity_mut(id)
+        .insert(ViewVisibility::HIDDEN);
+    render.run_system_once(extract_stages).unwrap();
+    assert!(!render.resource::<StageEntities>().transfer_boxes.contains_key(&entity));
+}
+
+#[test]
 fn characters_keep_their_batched_stage() {
     let mut app = App::new();
     app.add_plugins(DrawOrderPlugin);
@@ -133,7 +166,7 @@ fn the_key_orders_as_the_squared_distance() {
     }
 }
 
-/// World-baked transparent meshes (`SortByBounds`, placed at `Transform::IDENTITY` under the level root, including
+/// World-baked transparent meshes (`SortOrigin`, placed at `Transform::IDENTITY` under the level root, including
 /// GPU-computed VFX emitters such as Spell Wisp whose static `RenderMesh.aabb_center` stays at `Vec3::ZERO`) must
 /// sort by their extracted world-space ECS `Aabb` centre instead of `Vec3::ZERO`, so they draw in front of both the
 /// `SkyDome` clouds (`DaoClouds`, biased behind geometry) and distant transparent foliage.
@@ -152,7 +185,7 @@ fn sort_by_bounds_uses_extracted_aabb_center_for_gpu_vfx() {
     let mut main_world = bevy::render::MainWorld::default();
     let wisp_entity = main_world
         .spawn((
-            SortByBounds,
+            SortOrigin::BoundsCenter,
             Aabb::from_min_max(wisp_center - Vec3::splat(0.5), wisp_center + Vec3::splat(0.5)),
             GlobalTransform::IDENTITY,
         ))
@@ -219,11 +252,11 @@ fn sort_by_bounds_uses_extracted_aabb_center_for_gpu_vfx() {
         "sky, clouds, and distant foliage must draw before the nearer GPU-computed Spell Wisp"
     );
 
-    // Removing SortByBounds removes the cached bounds origin on the next extract.
+    // Removing SortOrigin removes the cached bounds origin on the next extract.
     render_world
         .resource_mut::<bevy::render::MainWorld>()
         .entity_mut(wisp_entity)
-        .remove::<SortByBounds>();
+        .remove::<SortOrigin>();
     render_world.run_system_once(extract_stages).unwrap();
     assert!(
         !render_world

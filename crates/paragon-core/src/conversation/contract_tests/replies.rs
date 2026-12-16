@@ -216,6 +216,46 @@ fn a_voiced_lines_lone_continue_is_taken_when_its_voice_ends() {
     assert_eq!(s.mode.shown_line(), Some(2), "taken once the voice ended");
 }
 
+/// Each run of `ShowResponses` shall be told the host, which tells the movie's observers of the replies and of the
+/// ready flag at each: a shown line's empty list, its offer, and the offer of a line passed over that its continue,
+/// taken by itself, walks into with no line shown between (a line cut's followers, their Skip set: the Dalish origin's
+/// hunters). [PlayLine 0x007F1EF0; OfferReplies 0x007F1A40; ShowResponses 0x00690B70; ClearResponses 0x00690700]
+#[test]
+fn each_run_of_show_responses_is_told_the_host() {
+    use crate::gui::ResponsesShown;
+    let mut passed_over = npc(11, &[3, 4]);
+    passed_over.skip = true;
+    let lines = vec![
+        Some(npc(10, &[1])),
+        Some(reply(0, &[2])),
+        Some(passed_over),
+        Some(reply(20, &[])),
+        Some(reply(21, &[])),
+    ];
+    let mut s = Stage::new(file(lines, &[0]));
+    s.world.forget_told::<ResponsesShown>();
+    s.begin();
+    assert_eq!(
+        s.world.take_told::<ResponsesShown>().len(),
+        1,
+        "the shown line's empty list"
+    );
+    s.voice(Some(2.0));
+    s.update(1.8);
+    assert_eq!(s.mode.replies(), [Reply::Line(1)]);
+    assert_eq!(s.world.take_told::<ResponsesShown>().len(), 1, "the line's offer");
+    s.update(0.3);
+    s.update(0.0);
+    assert_eq!(s.mode.shown_line(), Some(0), "no line shown since");
+    assert_eq!(s.mode.replies(), [Reply::Line(3), Reply::Line(4)]);
+    assert!(s.mode.offered());
+    assert_eq!(
+        s.world.take_told::<ResponsesShown>().len(),
+        1,
+        "the offer of the line passed over is a run of its own"
+    );
+}
+
 /// After the dialogue mode takes a continue by itself, the dialogue mode shall refuse a reply chosen for 1.0 s.
 /// [Update 0x0068DDD0: +0x258 = 1.0 at 0x0068DF4A and 0x0068DEA4; HandleMessage_SelectResponseMessage 0x0068D050]
 #[test]

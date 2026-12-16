@@ -431,3 +431,31 @@ fn update_shared_map_creatures_0x00610d50_one_element_per_creature_and_the_camer
     assert_eq!(b.positions.len(), 3 * b.ids.len());
     assert_eq!(&b.positions[6..8], &[200.0, 200.0]);
 }
+
+/// `UpdateSharedMapCreatures` (0x00610D50) sends every batch it builds, the minimap's each period: a batch that repeats
+/// the last is numbered anew and so sent (a movie made again by a load, told its tokens after its first batch, lays
+/// itself out at the next), and a period not yet due builds none.
+#[test]
+fn update_shared_map_creatures_0x00610d50_sends_each_periods_batch_though_it_repeats_the_last() {
+    let same = |_step| Built {
+        ids: vec![0, 3],
+        positions: vec![171.9, 453.9, -139.5, 171.9, 453.9, 0.0],
+        flags: vec![0, 0x10],
+        serial: 0,
+    };
+    let mut batches = SharedMapBatches::default();
+    let first = batches.update(MINIMAP_PERIOD, true, same).expect("a period is due");
+    let part = MINIMAP_PERIOD * 0.6;
+    assert!(batches.update(part, true, same).is_none(), "not yet due");
+    let second = batches.update(part, true, same).expect("the next period is due");
+    assert_eq!(
+        (&second.ids, &second.positions, &second.flags),
+        (&first.ids, &first.positions, &first.flags),
+        "the hero stood still"
+    );
+    assert_ne!(second.serial, first.serial, "a new batch, sent though it repeats");
+    let map = batches
+        .update(0.0, false, same)
+        .expect("the full map's batch is built when asked");
+    assert_ne!(map.serial, second.serial);
+}

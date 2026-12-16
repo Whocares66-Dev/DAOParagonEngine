@@ -251,9 +251,10 @@ pub(super) fn refresh(
 
     let controlled = paragon_core::game::party::selection::controlled(w.party_state());
     tree.in_camp = paragon_core::game::party::membership::in_camp(w);
-    // A selection's change makes the screens' creature the controlled one (`CCParty::OnSelectionChanged` 0x00637220).
-    let selection_changed = selection_changes.read().count() > 0;
-    if tree.last_controlled != controlled || selection_changed {
+    // A selection's change makes the screens' creature the controlled one (`CCParty::OnSelectionChanged` 0x00637220,
+    // the only caller of `CCPlayer::SetControlled`, so a change of the controlled creature is one of these): told by
+    // the party's observer, a load's restored selection's included, never read off the controlled id.
+    if selection_changes.read().count() > 0 {
         tree.on_selection_changed(controlled);
     }
     // Nobody controlled: no member is the selected one.

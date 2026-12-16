@@ -3,7 +3,10 @@
 //! the area's effects, its layer 5 only among that list's.
 //!
 //! The scene's distance is the main pass's depth buffer here; the game writes it into a second target (oC1) that its
-//! shaders encode, and the effect decodes (dao_dof.wesl says how).
+//! shaders encode, and the effect decodes (dao_dof.wesl says how). Unlike vanilla's unweighted point-sampled blur
+//! (which bled brightly lit in-focus character silhouettes into dark blurred backgrounds and shimmered on MSAA edges),
+//! Paragon packs a signed near/far CoC into the half-resolution alpha channel, rejects in-focus taps during background
+//! downsampling/blurring/upsampling, and averages far CoC across all MSAA depth samples during composition.
 //!
 //! Under the game's multisampling (AntialiasingLevel above 0, g_multisampleRequest 0x00C1EB48) the game's distance is
 //! not the scene's: Renderer::SelectDepthPath (0x00459230) disables da_depth, so nothing writes the second target in

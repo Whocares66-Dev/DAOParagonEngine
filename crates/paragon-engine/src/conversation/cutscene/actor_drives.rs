@@ -5,7 +5,7 @@ use crate::scripting::ObjectDrawings;
 use crate::vector::ToGlam;
 use bevy::ecs::system::SystemParam;
 use bevy::mesh::MeshTag;
-use bevy::platform::collections::{HashMap, HashSet};
+use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use paragon_core::conversation::cutscene as rules;
 use paragon_core::conversation::cutscene::player::{Attachment, attach_to_object_node, link_node};
@@ -81,10 +81,10 @@ pub(super) fn drive_gore(
         }
     }
     // The cut ended (or the actor let its object go): each SetGore action's Reset (0x007CFD00).
-    for &object in scene.driven.difference(&scene.reset_due) {
+    for &object in scene.driven.gore.difference(&scene.reset_due) {
         set_gore(object, 0.0);
     }
-    std::mem::swap(&mut *scene.driven, &mut *scene.reset_due);
+    std::mem::swap(&mut scene.driven.gore, &mut *scene.reset_due);
 }
 
 /// What SetGore reads of the app beside the rules: the cut, the creatures it drove, a figure's meshes, and the commands
@@ -93,7 +93,7 @@ pub(super) fn drive_gore(
 pub(super) struct GoreScene<'w, 's> {
     commands: Commands<'w, 's>,
     cutscenes: Res<'w, Cutscenes>,
-    driven: Local<'s, HashSet<u32>>,
+    driven: ResMut<'w, super::CutsceneDrives>,
     reset_due: Local<'s, HashSet<u32>>,
     children: Query<'w, 's, &'static Children>,
     paths: Query<'w, 's, &'static crate::render::render_path::PathMaterials>,
@@ -247,10 +247,11 @@ pub(super) fn drive_weapons(
     mut commands: Commands,
     objects: ObjectDrawings,
     weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
-    mut driven: Local<HashMap<u32, (Entity, (bool, bool))>>,
+    mut drives: ResMut<super::CutsceneDrives>,
     mut bound_objects: Local<Vec<u32>>,
     mut wanted: Local<Vec<(u32, (bool, bool))>>,
 ) {
+    let driven = &mut drives.weapons;
     wanted.clear();
     if let Some(playing) = cutscenes.playing.as_ref() {
         for acted in &playing.actors {
@@ -426,6 +427,33 @@ mod tests {
         assert_eq!(gore_of(&app, without), 0.6, "no SetGore action, no reset");
     }
 
+    /// A load in the middle of a cut ends the session (`end_session`, the load's teardown): the creatures a SetGore
+    /// action drove are gone with their world, and the loaded world's creature of the same id keeps the gore it was
+    /// loaded with, as the exe's actions go with their destroyed actors before the load's world is made.
+    #[test]
+    fn a_load_mid_cut_leaves_the_loaded_worlds_creature_of_the_same_id_as_loaded() {
+        /// Fixture: the gore the loaded game's creature was saved with.
+        const SAVED: f32 = 0.6;
+        let (world, ids) = creatures(1);
+        let c = ids[0];
+        let mut app = gore_app(world);
+        gore_actor(&mut app, 0).object = Some(c);
+        gore_actor(&mut app, 0).gore = Some(0.25);
+        app.update();
+        assert_eq!(gore_of(&app, c), 0.25);
+        super::super::end_session(app.world_mut());
+        let (mut loaded, loaded_ids) = creatures(1);
+        assert_eq!(
+            loaded_ids,
+            [c],
+            "the loaded game's creature has the id of the one the cut drove"
+        );
+        loaded.model_state_mut(c).unwrap().gore = SAVED;
+        crate::scripting::rules::unload_module(app.world_mut(), loaded);
+        app.update();
+        assert_eq!(gore_of(&app, c), SAVED);
+    }
+
     /// Fixture: a rules' world of `n` creatures in the module, and their ids.
     fn creatures(n: usize) -> (paragon_core::world::World, Vec<u32>) {
         let mut world = paragon_core::world::World::default();
@@ -443,7 +471,9 @@ mod tests {
     fn gore_app_with(world: paragon_core::world::World, cut: Cutscene) -> App {
         let mut app = App::new();
         world.move_into(app.world_mut());
-        app.init_resource::<Cutscenes>().add_systems(Update, drive_gore);
+        app.init_resource::<Cutscenes>()
+            .init_resource::<super::super::CutsceneDrives>()
+            .add_systems(Update, drive_gore);
         app.world_mut().resource_mut::<Cutscenes>().playing = Some(play(cut));
         app
     }

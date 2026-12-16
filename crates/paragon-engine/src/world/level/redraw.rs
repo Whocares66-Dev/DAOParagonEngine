@@ -64,6 +64,14 @@ impl DrawnEquipped {
     }
 }
 
+/// What an area's creature wore when its template's read had equipped it, for a figure drawn from that template alone
+/// before the creature was made (`area_contents::creatures::make_creatures`): the figure's clothes. A script that runs
+/// between that read and the figure's first frame can leave the creature in other things (an area's load event that
+/// equips it, its SPAWN's scaling of its items' materials), which `redraw_worn`'s first snapshot would take as what
+/// is drawn. Checked against what it wears then, once, and let go.
+#[derive(Component)]
+pub struct DrawnIn(pub(super) Vec<paragon_assets::LookItem>);
+
 /// A creature to be drawn again where it stands (`redraw_worn`), its entity kept, as a cut holds it: `draw_figures`
 /// dresses it, in these looks.
 #[derive(Component)]
@@ -72,8 +80,11 @@ pub struct Redress(pub(super) paragon_assets::Look);
 /// A creature other than the hero whose cut or equipment changed what it wears, drawn again in place where that
 /// changes its looks (Actor::Bind's IsDifferentFrom 0x00747EF0, then SetAppearance; `OnItemEquipped` 0x006C16E0 for
 /// armour/robes/weapons). The hero's is `redraw_hero`. Its looks are core's read of the creature's equipment over the
-/// rules' world ([`crate::creature::character::worn_items`]); its writes are commands. The initial snapshot is taken once.
-/// Later frames check changes to holdings, equipped items and cut state.
+/// rules' world ([`crate::creature::character::worn_items`]); its writes are commands. The initial snapshot is taken once,
+/// and with it a figure drawn from its template alone is checked against what its creature wears by then ([`DrawnIn`]):
+/// the exe builds a creature's model from its equipment as it is and tells the appearance of every equip
+/// (`OnItemEquipped` 0x006C16E0), whenever a script makes it. Later frames check changes to holdings, equipped items
+/// and cut state.
 pub fn redraw_worn(
     mut commands: Commands,
     install: Res<Install>,
@@ -89,7 +100,16 @@ pub fn redraw_worn(
     changed: Query<(), Or<(Changed<CreatureData>, Changed<Holdings>)>>,
     changed_items: Query<(), Changed<ItemData>>,
     untracked: Query<(), (With<DrawnAs>, Without<Player>, Without<DrawnEquipped>)>,
-    creatures: Query<(Entity, &Draws, Option<&DrawnWorn>, Option<&DrawnEquipped>), (With<DrawnAs>, Without<Player>)>,
+    creatures: Query<
+        (
+            Entity,
+            &Draws,
+            Option<&DrawnWorn>,
+            Option<&DrawnEquipped>,
+            Option<&DrawnIn>,
+        ),
+        (With<DrawnAs>, Without<Player>),
+    >,
 ) {
     use crate::creature::character::template_look;
     use paragon_core::animation::character::{cut_keeps, wears_otherwise};
@@ -97,7 +117,7 @@ pub fn redraw_worn(
     if !items_changed && changed.is_empty() && untracked.is_empty() {
         return;
     }
-    for (entity, object, drawn, prev_equipped) in &creatures {
+    for (entity, object, drawn, prev_equipped, drawn_in) in &creatures {
         let Ok((o, model, worn, creature, properties)) = objects.get(object.0) else {
             continue;
         };
@@ -124,6 +144,16 @@ pub fn redraw_worn(
         } else {
             false
         };
+        // Its first snapshot: the figure is in its template's clothes, the creature in what the scripts left it.
+        let outgrown = needs_snapshot
+            && drawn_in.is_some_and(|drawn_in| {
+                commands.entity(entity).remove::<DrawnIn>();
+                drawn_in.0
+                    != crate::creature::character::worn_items_from_parts(Some(&worn), |id| {
+                        items.get(table.entity(id)?).ok()
+                    })
+            });
+        let equipment_changed = equipment_changed || outgrown;
         if now == was && !equipment_changed {
             continue;
         }
@@ -601,6 +631,90 @@ mod redraw_worn_tests {
         app.update();
         assert_eq!(equipped(&app, entity), Some([(SLOT_MAIN, sword, None)].as_slice()));
         assert!(app.world().get::<Redress>(entity).is_some());
+    }
+}
+
+#[cfg(test)]
+mod drawn_in_tests {
+    use super::{DrawnEquipped, DrawnIn, Redress, redraw_worn};
+    use crate::world::level::creature_spawn::DrawnAs;
+    use bevy::prelude::*;
+    use paragon_core::game::items::{ItemData, ItemTemplate, SLOT_CHEST};
+    use paragon_core::world::state::object::ObjectType;
+
+    /// The appearance the creatures are drawn as.
+    const DRAWN: i32 = 1;
+    /// The clothes a template's read equips, and the armour a script equips in their place.
+    const DRESS: &str = "gen_im_cth_nob_af0";
+    const LEATHERS: &str = "gen_im_arm_cht_lgt_rlr";
+
+    /// When a script equipped an area's creature otherwise between its template's read and its figure's first frame
+    /// (bhn200ar_castle_after_siege's load event takes Teyrna Eleanor's dress and equips the leathers of her pack,
+    /// EquipItem at 0x06e5, 0x070c and 0x0733 of the script), that first frame shall draw the figure again in what
+    /// the creature wears; a creature still in what its template's read gave it shall be left as drawn; and the
+    /// record of what the figures were drawn in shall be let go once checked.
+    #[test]
+    fn a_figure_drawn_from_its_template_is_redressed_where_a_script_equipped_its_creature_first() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut app = App::new();
+        app.insert_resource(crate::world::level::Install(install));
+        let mut rules = paragon_core::world::World::default();
+        let here = rules.place(rules.hero()).unwrap().area;
+        let wear = |rules: &mut paragon_core::world::World, creature: u32, template: &str| {
+            let item = rules.add(ObjectType::Item, template, template, here, default());
+            let mut data = ItemData::of(&ItemTemplate::default());
+            data.owner = creature;
+            rules.insert_part(item, data);
+            rules.holdings_mut(creature).unwrap().equipped.insert(SLOT_CHEST, item);
+        };
+        let [equipped_by_script, as_its_template] =
+            ["eleanor", "bryce"].map(|tag| rules.add(ObjectType::Creature, tag, "pre100cr_daveth", here, default()));
+        // The template's read: each in the dress, which their figures are drawn in.
+        let drawn_in = [equipped_by_script, as_its_template].map(|creature| {
+            wear(&mut rules, creature, DRESS);
+            crate::creature::character::worn_items(&rules, creature)
+        });
+        assert_eq!(drawn_in[0][0].template, DRESS);
+        // The area's load event, before any frame: the leathers in the dress's place.
+        wear(&mut rules, equipped_by_script, LEATHERS);
+        rules.move_into(app.world_mut());
+        app.add_systems(Update, redraw_worn);
+        let [changed, kept] = [(equipped_by_script, 0), (as_its_template, 1)].map(|(creature, i)| {
+            crate::scripting::objects::spawn_drawing(
+                app.world_mut(),
+                creature,
+                (DrawnAs(DRAWN), DrawnIn(drawn_in[i].clone())),
+            )
+        });
+        app.update();
+        let look = &app
+            .world()
+            .get::<Redress>(changed)
+            .expect("equipped by a script before its first frame: drawn again")
+            .0;
+        assert_eq!(
+            look.equipment
+                .iter()
+                .map(|item| item.template.as_str())
+                .collect::<Vec<_>>(),
+            [LEATHERS],
+            "in what it wears now"
+        );
+        assert!(
+            app.world().get::<Redress>(kept).is_none(),
+            "still in what its template's read gave it: left as drawn"
+        );
+        for figure in [changed, kept] {
+            assert!(app.world().get::<DrawnIn>(figure).is_none(), "checked once, let go");
+            assert!(app.world().get::<DrawnEquipped>(figure).is_some(), "its snapshot taken");
+        }
+        // No frame after draws either again.
+        app.world_mut().entity_mut(changed).remove::<Redress>();
+        app.update();
+        assert!(app.world().get::<Redress>(changed).is_none());
+        assert!(app.world().get::<Redress>(kept).is_none());
     }
 }
 

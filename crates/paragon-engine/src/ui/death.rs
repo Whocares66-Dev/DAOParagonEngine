@@ -27,8 +27,7 @@ use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::gui::{GameMode, Interface};
 
-/// Whether the death screen was active on the previous frame, used to gate [`tell`] so it only borrows `&World` while
-/// dead or on the frame leaving death.
+/// Whether the death screen was set up by the mode's enter and not yet taken down by its leave.
 #[derive(Resource, Default)]
 pub(crate) struct DeathScreenUp(pub(crate) bool);
 
@@ -39,57 +38,76 @@ pub(crate) fn sync_captured(tree: Res<SharedTree>, interface: Res<Interface>) {
     }
 }
 
-/// What the screen reads, kept in the tree while the mode lasts; the save list made for the load as the mode is
-/// entered. Read over the rules; whether the mode is active and whether it was left this frame are answered for
-/// [`leave`], which writes it.
+/// A step of the death mode's switches, in the order made: its leave, or its enter with the hint it shows.
+pub(crate) enum DeathStep {
+    Leave,
+    Enter { hint: String },
+}
+
+/// The death mode's enters and leaves (`GameModeDead`, mode 2), read off each switch core made
+/// (`StateTransitionEvent<GameMode>`, every frame, so none waits), a forced re-entry of the mode a leave and an enter:
+/// at an enter in the game, the hint's text and the save list made for the load (`GameModeDead::Enter`, the save list
+/// at 0x0076E239), for [`leave`] to write in order.
 pub(crate) fn tell(
     tree: Res<SharedTree>,
-    mode: Res<State<GameMode>>,
+    switches: Option<MessageReader<StateTransitionEvent<GameMode>>>,
     interface: Res<Interface>,
-    up: Res<DeathScreenUp>,
     world: &World,
     install: Res<Install>,
     talks: Res<Talks>,
-) -> (bool, bool) {
-    let dead = *mode.get() == GameMode::Dead && tree.lock().front_end == 2;
-    if dead && !up.0 {
+) -> Vec<DeathStep> {
+    let mut steps = Vec::new();
+    for switch in switches
+        .into_iter()
+        .flat_map(|mut s| s.read().copied().collect::<Vec<_>>())
+    {
+        if switch.exited == Some(GameMode::Dead) {
+            steps.push(DeathStep::Leave);
+        }
+        if switch.entered != Some(GameMode::Dead) || tree.lock().front_end != 2 {
+            continue;
+        }
         // SetDeathHint's row was resolved when it was called (core): the text of the StrRef kept.
         let hint = interface
             .death_hint
             .and_then(|strref| talks.string(strref))
             .unwrap_or_default();
-        {
-            let mut t = tree.lock();
-            t.death_hint = hint;
-            t.saves.mode = 2;
-        }
         let world = paragon_core::world::World::from_ecs(world);
         crate::ui::saves::choose_hero_and_refresh_saves(&tree, world, &install.0, &talks); // CALL 0x006D15D0 at 0x0076E239
-        let t = tree.lock();
         info!(
             "death screen: up ({}captured), hint {:?}, {} saves",
             if interface.captured_on_death { "" } else { "not " },
-            t.death_hint,
-            t.saves.files.len()
+            hint,
+            tree.lock().saves.files.len()
         );
+        steps.push(DeathStep::Enter { hint });
     }
-    let left = up.0 && !dead;
-    (dead, left)
+    steps
 }
 
-/// The mode's leave as [`tell`] saw it (paragon-core's `game_mode_dead_leave`, 0x0076E2D0): the scene closed, its hint
-/// emptied, the full-screen screens popped; then whether the death was captured kept in the tree.
+/// The steps [`tell`] read, in order: a leave of a screen set up (paragon-core's `game_mode_dead_leave`, 0x0076E2D0:
+/// the scene closed, its hint emptied, the full-screen screens popped), an enter's hint and the save screen's load
+/// mode; then whether the death was captured kept in the tree.
 pub(crate) fn leave(
-    In((dead, left)): In<(bool, bool)>,
+    In(steps): In<Vec<DeathStep>>,
     tree: Res<SharedTree>,
     mut up: ResMut<DeathScreenUp>,
     mut interface: ResMut<paragon_core::gui::Interface>,
 ) {
-    if up.0 != dead {
-        up.0 = dead;
-    }
-    if left {
-        paragon_core::game_modes::screens::game_mode_dead_leave(&mut interface, &mut tree.lock());
+    for step in steps {
+        match step {
+            DeathStep::Leave if up.0 => {
+                up.0 = false;
+                paragon_core::game_modes::screens::game_mode_dead_leave(&mut interface, &mut tree.lock());
+            }
+            DeathStep::Leave => {}
+            DeathStep::Enter { hint } => {
+                up.0 = true;
+                let mut t = tree.lock();
+                t.death_hint = hint;
+                t.saves.mode = 2;
+            }
+        }
     }
     tree.lock().captured = interface.captured_on_death;
 }

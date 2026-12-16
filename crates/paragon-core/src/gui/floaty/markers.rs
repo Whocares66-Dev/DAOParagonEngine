@@ -71,25 +71,33 @@ impl FloatyLayer {
             self.plot_area = f.area();
             self.plot.clear();
         }
-        for id in w.ids() {
-            let (Some(o), Some(place), Some(model)) = (w.get(id), w.place(id), w.model_state(id)) else {
-                continue;
-            };
-            if !matches!(o.kind, ObjectType::Creature | ObjectType::Placeable) || Some(place.area) != f.area() {
+        // Iterate in ID order without allocating an ID list or fetching place and model for items.
+        for o in w.objects() {
+            if !matches!(o.kind, ObjectType::Creature | ObjectType::Placeable) {
                 continue;
             }
-            let in_world = in_world(f, id);
+            let id = o.id;
+            let (Some(place), Some(model)) = (w.place(id), w.model_state(id)) else {
+                continue;
+            };
+            if Some(place.area) != f.area() {
+                continue;
+            }
+            let in_world = model.scene.shown();
             let to_camera = place.position.distance(eye);
             let interactive = w.standing(id).is_some_and(interact::interactive);
             let lit = highlight_key || model.highlighted;
             if explore {
+                let target = o.kind == ObjectType::Creature && w.creature(id).is_some_and(|c| c.cursor_targeted);
                 let stats = match o.kind {
+                    // No plate unless targeted, hovered or forced. Still clear a previous plate below.
+                    ObjectType::Creature if !lit && !target => false,
                     ObjectType::Creature => {
                         // `CCCreature::UpdateInteractionMarker` (0x006A52C0): its tests, which core holds.
                         let party = f.members().contains(&id);
                         floaty_stats::creature_stats_floaty(floaty_stats::StatsInputs {
                             // +0xA10, 0x006A52CA: set by `UpdateSelectedTargetMarker` (0x00712700) before this pass.
-                            target: w.creature(id).is_some_and(|c| c.cursor_targeted),
+                            target,
                             hover: model.highlighted, // +0x42D, 0x006A52D3
                             force: highlight_key, // the highlight key's `IsDown`, the call's argument (0x0070D340), 0x006A52DA
                             active: w

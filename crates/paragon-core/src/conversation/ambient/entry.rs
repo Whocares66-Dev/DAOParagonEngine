@@ -101,6 +101,7 @@ pub struct BarkPlay {
     pub owner: u32,
     pub speaker: u32,
     pub text: u32,
+    pub inline_text: Option<String>,
     pub voice_bank: String,
     pub no_vo_in_game: bool,
     pub animation: Option<u32>,

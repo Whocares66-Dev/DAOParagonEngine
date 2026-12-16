@@ -118,6 +118,26 @@ pub struct LevelUpNotice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct ItemsReceived;
 
+/// A party made anew, told the interface: `CCParty::CCParty` (0x0063A3C0) has run, so the party the world holds now has
+/// the alert container its constructor built empty (`Notifications::Notifications` 0x00629520, the CALL at 0x0063A81E
+/// on +0x330), whatever its object id. A save's load makes its party under the id the save holds
+/// (`GameModeLoading::UpdateGameLoad` 0x006C76F0, the create-party step: `CCPlayer::CreateParty` 0x0069D200 given the
+/// party list's ObjectID), which is the id of the party it replaces wherever the save is of the game being played, so
+/// the id does not tell a new party from the old one. The host's interface empties its alerts on it
+/// (`Tree::set_party`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct PartyMade;
+
+/// A run of `GameModeDialog::ShowResponses` (0x00690B70), told the interface: the run empties the replies and clears
+/// the ready flag (`ClearResponses` 0x00690700), fills the list, tells the list's observers whatever it holds
+/// (`responses.NotifyObservers()`) and sets the flag again (`responsesReady.Set(true)`), so the movie's observers of
+/// `Conversation.Responses` and `Conversation.ResponsesReady` are told at every run, though the list and the flag may
+/// end as they were (an offer made while the flag is still set from the one before). Told for a shown line's empty list
+/// (`PlayLine` 0x007F1EF0) as for an offer (`OfferReplies` 0x007F1A40); the host's interface tells the observers on it
+/// (`Tree::responses_shown`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct ResponsesShown;
+
 /// A creature whose portrait `CCCreature::UpdatePortrait` (0x006AE2D0) renders again, which renders on every call
 /// (`PortraitRenderer::Render(1, 1, 1)` at 0x006AE347, no test of a change), told to the host's portrait studio in
 /// order.

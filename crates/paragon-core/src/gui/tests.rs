@@ -38,6 +38,7 @@ mod cutscene;
 mod game_modes;
 mod host_screens;
 mod hud;
+mod load_twice;
 mod plot_givers;
 mod popup;
 mod scoreboard;

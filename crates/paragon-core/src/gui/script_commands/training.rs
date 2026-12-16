@@ -19,6 +19,9 @@ use crate::gui::{GUI_HIGHLIGHTS, GameMode};
 ///   does (`GUIPartyPicker` +0xC0, 0x0069312F: scene 0x1B of the GUI system, slot +0x60,
 ///   [`crate::gui::Interface::picker_was_paused`]), so its `Close` puts no pause back.
 ///
+/// Either way, last, the GUI system's `OnGameModeChanged` (0x0060BC60, called at 0x0069316A after every change:
+/// [`crate::gui::Interface::on_game_mode_changed`]) sets the HUD for the mode as it now stands.
+///
 /// The pause is the game's (`CClientExoApp::SetPaused` 0x005D6740, [`crate::world::World::set_paused`]): the begin
 /// pauses before the session is kept (0x00692F9B, 0x00692FD0) and the ending unpauses after it is cleared
 /// (0x00693064, 0x00693140), so the training's refusal of an unpause never meets its own ending.
@@ -65,6 +68,7 @@ pub(crate) fn set_training_mode(game: &mut Game<'_>, requested: i32) {
             GameMode::PartyPicker => ui.picker_was_paused = false, // GUIPartyPicker +0xC0, 0x0069312F
             _ => {}
         }
+        on_game_mode_changed(game);
         return;
     }
     if game.world.game_mode_controller().mode().is_explore_or_combat() {
@@ -84,6 +88,14 @@ pub(crate) fn set_training_mode(game: &mut Game<'_>, requested: i32) {
             game.print(format!("training begin {mode}: {error}"));
         }
     }
+    on_game_mode_changed(game);
+}
+
+/// `DragonAgeGUISystem::OnGameModeChanged` (0x0060BC60) as `SetTrainingMode` ends a change with it (0x0069316A): the
+/// HUD for the game mode as it stands then.
+fn on_game_mode_changed(game: &mut Game<'_>) {
+    let mode = game.world.game_mode_controller().mode();
+    game.world.interface_mut().on_game_mode_changed(mode);
 }
 
 #[cfg(test)]

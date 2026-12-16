@@ -126,17 +126,3 @@ pub fn levelup_target(
 pub fn keeps_world_map_up(world_map_kind: bool, map_shown: bool, travel_state: u8) -> bool {
     world_map_kind && map_shown && travel_state != 0
 }
-
-/// The rows of the screens that went and that came between `was` and `now`, which becomes `was`.
-pub fn edges(was: &mut [bool], now: &[bool]) -> (Vec<usize>, Vec<usize>) {
-    let (mut gone, mut came) = (Vec::new(), Vec::new());
-    for (i, (w, n)) in was.iter_mut().zip(now).enumerate() {
-        if *w && !n {
-            gone.push(i);
-        } else if !*w && *n {
-            came.push(i);
-        }
-        *w = *n;
-    }
-    (gone, came)
-}

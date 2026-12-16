@@ -102,6 +102,23 @@ fn set_training_mode_0x00692e90_a_change_resets_the_step_waited_for() {
     assert_eq!(world.interface().tutorials.waiting, None);
 }
 
+/// Each change ends with the GUI system's `OnGameModeChanged` (0x0060BC60, called at 0x0069316A), the HUD set for the
+/// mode as it stands: a HUD the Escape menu's show hid (`HideHud` 0x00606D50) is up again after a session begun and
+/// after one ended; the same session again changes nothing, the HUD left hidden.
+#[test]
+fn set_training_mode_0x00692e90_ends_each_change_with_on_game_mode_changed() {
+    let mut world = training_world();
+    for (mode, what) in [(3, "a session begun"), (0, "the session ended")] {
+        world.interface_mut().hide_hud();
+        assert_eq!(world.interface().hud, views::Hud::Down);
+        set_training(&mut world, mode, None);
+        assert_eq!(world.interface().hud, views::Hud::Up, "{what}");
+    }
+    world.interface_mut().hide_hud();
+    set_training(&mut world, 0, None);
+    assert_eq!(world.interface().hud, views::Hud::Down, "no change, no call");
+}
+
 /// A change from a session under way OR-s its bit into `CompletedTraining` (0x00692F30-0x00692F57), whether the change
 /// is to another session or the ending; a change from none marks nothing.
 #[test]

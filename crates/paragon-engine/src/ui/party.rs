@@ -148,7 +148,7 @@ pub(crate) fn pointer(
     mut scratch: Local<PointerScratch>,
     mut commands: Commands,
 ) {
-    let (over, click, over_gui) = {
+    let (over, click) = {
         let mut input = input.p1();
         let Some(over) = pointer_over(&read, &interface, input.remote.cursor, &mut scratch) else {
             if input.remote.last_press.is_some() {
@@ -160,12 +160,11 @@ pub(crate) fn pointer(
         if remote_click {
             input.remote.last_press = None;
         }
-        let over_gui = input.gui.0 && !remote_click;
         if !input.gui.0 {
             input.gui.0 = true;
         }
-        let click = input.mouse.just_pressed(MouseButton::Left) || remote_click;
-        (over, click, over_gui)
+        let pressed = input.mouse.just_pressed(MouseButton::Left) || remote_click;
+        (over, stage_takes_press(pressed, input.over_interface.over))
     };
     let mut t = read.tree.lock();
     let runs = t.picker_phase.runs();
@@ -185,12 +184,19 @@ pub(crate) fn pointer(
         }
     }
     drop(t);
-    if click
-        && !over_gui
-        && let Some(over) = over
-    {
+    if click && let Some(over) = over {
         commands.run_system_cached_with(select_under_cursor, over);
     }
+}
+
+/// Whether a left press is the stage's SelectPartyMemberUnderCursorMessage: the handler (0x00768AE0) does nothing while
+/// the pointer is over the interface, `MouseOverInterface` (0x00511420 through the GUI system's slot 0x11C, the test at
+/// 0x00768B26): a movie's visible shape under the pointer or a movie holding the capture
+/// ([`crate::ui::hud::PointerOverGui`], what the movies' frame found). Not whether a movie's button took the press:
+/// partypicker.gfx's Accept and Remove All answer clicks from their listeners, so a press on them is not "taken", and the
+/// figure lying behind Accept was toggled by it. A press from the remote control's `paragon/gui` is the same press.
+fn stage_takes_press(pressed: bool, mouse_over_interface: bool) -> bool {
+    pressed && !mouse_over_interface
 }
 
 /// A stage click only changes the picker's slots. Selecting outside camp requests a portrait only
@@ -250,6 +256,7 @@ fn select_under_cursor(
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct PointerInput<'w> {
     gui: ResMut<'w, crate::ui::hud::GuiTaken>,
+    over_interface: Res<'w, crate::ui::hud::PointerOverGui>,
     remote: ResMut<'w, crate::ui::gui::remote_hooks::GuiInput>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
 }
@@ -642,6 +649,16 @@ mod scene_tests {
             .unwrap();
         assert_eq!(tree.lock().picker.as_ref().unwrap().chosen, [hero, follower, 100]);
         assert_eq!(app.world().resource::<Messages<PortraitRender>>().len(), before + 1);
+    }
+
+    /// A press over a movie's drawing (the Accept button, its frame) shall not reach the stage, whether or not a
+    /// movie's button takes it and whether it came from the window or the remote control; off the interface it does
+    /// (`HandleMessage_SelectPartyMemberUnderCursorMessage` 0x00768AE0's `MouseOverInterface` test at 0x00768B26).
+    #[test]
+    fn a_press_over_the_interface_does_not_reach_the_stage() {
+        assert!(!stage_takes_press(true, true), "over the movie: the movie's alone");
+        assert!(stage_takes_press(true, false), "off the movies: the stage's");
+        assert!(!stage_takes_press(false, false), "no press");
     }
 
     #[test]

@@ -243,6 +243,29 @@ pub(super) struct FaceBake {
     pub(super) tattoo: Option<String>,
 }
 
+impl FaceBake {
+    /// Drop inputs that cannot affect the baked diffuse before caching, reading or decoding them.
+    /// Live expressions and age normals bind their own maps independently in `tinted_material`.
+    pub(super) fn skip_unused_layers(&mut self, look: &convert::FaceLook) {
+        if look.age[0] == Vec4::ZERO && look.age[1] == Vec4::ZERO && look.age[2].w == 0.0 {
+            self.age = None;
+        }
+        if look.facial_hair_weights == [Vec4::ZERO; 2] {
+            self.stubble = None;
+        }
+        if look.tattoo[0] == Vec4::ZERO {
+            self.tattoo = None;
+        }
+        if self.age.is_none() || look.age[0] == Vec4::ZERO {
+            self.emotions[0] = None;
+        }
+        // The second mask also selects brows versus beard.
+        if self.stubble.is_none() && (self.age.is_none() || look.age[1] == Vec4::ZERO) {
+            self.emotions[1] = None;
+        }
+    }
+}
+
 /// A figure's tinted bake (convert.rs), in sRGB.
 fn baked(install: &Index, face: FaceBake, look: &convert::FaceLook) -> Result<Image, String> {
     let _phase = paragon_assets::profile::phase("tinted bake (pool)");
@@ -743,6 +766,47 @@ mod tests {
     use super::{PictureStats, picture_hash, read_volume, slot_is_color_texture};
     use bevy::image::{ImageAddressMode, ImageSampler};
     use bevy::prelude::*;
+
+    #[test]
+    fn diffuse_bake_keeps_only_the_masks_used_by_age_and_facial_hair() {
+        let all = super::FaceBake {
+            diffuse: "skin".into(),
+            mask: "tint".into(),
+            age: Some("age".into()),
+            stubble: Some("stubble".into()),
+            emotions: [Some("first".into()), Some("second".into())],
+            tattoo: Some("tattoo".into()),
+        };
+        let mut look = crate::convert::FaceLook {
+            tint: [Vec4::ONE; 10],
+            facial_hair_colour: Vec3::ONE,
+            facial_hair_weights: [Vec4::ZERO; 2],
+            age: [Vec4::ZERO; 6],
+            tattoo: [Vec4::ZERO; 5],
+        };
+        look.age[3] = Vec4::ONE; // Normal map only.
+        let mut face = all.clone();
+        face.skip_unused_layers(&look);
+        assert!(face.age.is_none() && face.stubble.is_none() && face.tattoo.is_none());
+        assert_eq!(face.emotions, [None, None]);
+
+        look.age[2].w = 0.5;
+        look.facial_hair_weights[1] = Vec4::X;
+        let mut face = all.clone();
+        face.skip_unused_layers(&look);
+        assert_eq!(face.age, all.age);
+        assert_eq!(face.stubble, all.stubble);
+        assert_eq!(face.emotions, [None, all.emotions[1].clone()]);
+
+        look.age[0] = Vec4::X;
+        look.age[1] = Vec4::W;
+        look.facial_hair_weights = [Vec4::ZERO; 2];
+        look.tattoo[0] = Vec4::Z;
+        let mut face = all.clone();
+        face.skip_unused_layers(&look);
+        assert_eq!(face.emotions, all.emotions);
+        assert_eq!(face.tattoo, all.tattoo);
+    }
 
     #[test]
     fn authored_color_slots_use_srgb() {

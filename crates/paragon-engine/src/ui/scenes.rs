@@ -42,16 +42,27 @@
 //!   movie in the install), and the online screens' hooks (Screenshots, ContentManager, PurchaseConfirm, the
 //!   scoreboard, AchievementUnlocked, CommunityFeatures, Login): no online side.
 //!
-//! The hooks run in [`hooks`], a frame after the change at the earliest, where the engine runs them in the call that
-//! shows or closes: the one difference of timing, which no scene's hook reads (each reads the state the change left).
+//! The shows and closes are the core stack's own record of its `ShowScene` and `CloseScene` calls, in their order
+//! (`FullScreenStack::take_changes`), not a scene's state compared frame to frame: a scene closed and shown again in
+//! one frame (`ShowOnlyFullScreen` 0x00611740 of the scene up) runs its `Close` and its `OnShow`. [`hooks`] runs them,
+//! a frame after the change at the earliest, where the engine runs them in the call that shows or closes: the one
+//! difference of timing, which no scene's hook reads (each reads the state the change left). It also tells the app
+//! each one ([`SceneChange`]) for the screens' own systems that do their show's or close's work.
 
 use crate::ui::gui::{
     SharedTree,
     dispatch::{Cx, HookResources, with_cx},
 };
 use bevy::prelude::*;
-use paragon_core::gui::full_screen::{SCREENS, Screen};
-use paragon_core::gui::system::edges;
+use paragon_core::gui::full_screen::Screen;
+
+/// A full-screen scene shown (`shown`: its `OnShow`, from `ShowScene` 0x0060AEB0) or closed (its `Close`, from
+/// `CloseScene` 0x00606650), told by [`hooks`] in the order the stack called them.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneChange {
+    pub screen: Screen,
+    pub shown: bool,
+}
 
 /// What the engine does as a scene comes up or goes.
 enum Hook {
@@ -69,6 +80,7 @@ fn on_show(screen: Screen) -> Option<Hook> {
         Screen::Store => Some(Hook::Rules(crate::ui::store::on_show)),
         Screen::Chanters => Some(Hook::Rules(crate::ui::chanters::on_show)),
         Screen::Crafting => Some(Hook::Rules(crate::ui::crafting::on_show)),
+        Screen::MainMenu => Some(Hook::Rules(crate::ui::gui::main_menu_on_show)),
         _ => None,
     }
 }
@@ -88,34 +100,33 @@ fn on_close(screen: Screen) -> Option<Hook> {
     }
 }
 
-/// The scene hooks, run as a screen comes up or goes: the closes first (the engine closes the full-screen screens up
-/// before it shows the next), then the shows. A screen is up as the base or pushed over it
-/// ([`paragon_core::gui::tree::Tree::up`]). Queue the synchronous hooks only on screen edges.
+/// The scene hooks, run for each scene shown or closed since the last frame, in the order the stack showed and closed
+/// them (the closes of `ShowOnlyFullScreen` 0x00611740 before its show), and each told the app.
 pub(crate) fn hooks(
     tree: Option<Res<SharedTree>>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     ready: Option<HookResources>,
-    mut was: Local<[bool; SCREENS.len()]>,
+    mut told: MessageWriter<SceneChange>,
     mut commands: Commands,
 ) {
     let (Some(tree), Some(_)) = (tree, talks) else {
         return;
     };
-    let now = {
-        let t = tree.lock();
-        SCREENS.map(|screen| t.up(screen))
+    let changes = {
+        let mut t = tree.lock();
+        let changes = t.full_screens.take_changes();
+        // The book's show and hide, in the calls' order and before the movies' next tick, as the exe's run inside the
+        // show and the close: a book screen's movie asks for the contents at its second frame, after them.
+        t.book_scene(&changes);
+        changes
     };
-    let (gone, came) = edges(&mut *was, &now);
-    for i in &gone {
-        info!("gui: scene {} closed", SCREENS[*i].name());
+    for &(screen, up) in &changes {
+        info!("gui: scene {} {}", screen.name(), if up { "shown" } else { "closed" });
+        told.write(SceneChange { screen, shown: up });
     }
-    for i in &came {
-        info!("gui: scene {} shown", SCREENS[*i].name());
-    }
-    let hooks = gone
+    let hooks = changes
         .into_iter()
-        .filter_map(|i| on_close(SCREENS[i]))
-        .chain(came.into_iter().filter_map(|i| on_show(SCREENS[i])))
+        .filter_map(|(screen, up)| if up { on_show(screen) } else { on_close(screen) })
         .collect::<Vec<_>>();
     if hooks.is_empty() || ready.is_none() {
         return;
@@ -144,33 +155,25 @@ pub(crate) fn hooks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::gui::full_screen::FullScreenStack;
 
-    /// The screen's row in [`SCREENS`].
-    fn row(screen: Screen) -> usize {
-        SCREENS.iter().position(|s| *s == screen).expect("a scene of the table")
-    }
-
-    /// The edges from no screen up to `first` alone, then to `then` alone (none: nothing up).
-    fn from_to(first: Screen, then: Option<Screen>) -> (Vec<usize>, Vec<usize>) {
-        let mut was = vec![false; SCREENS.len()];
-        let mut now = was.clone();
-        now[row(first)] = true;
-        assert_eq!(edges(&mut was, &now), (vec![], vec![row(first)]));
-        // Nothing changed: nothing told.
-        assert_eq!(edges(&mut was, &now), (vec![], vec![]));
-        now[row(first)] = false;
-        if let Some(then) = then {
-            now[row(then)] = true;
-        }
-        edges(&mut was, &now)
+    /// What the hooks get of the stack's calls: each scene closed and shown, in the order called.
+    fn changes(f: impl FnOnce(&mut FullScreenStack)) -> Vec<(Screen, bool)> {
+        let mut s = FullScreenStack::default();
+        f(&mut s);
+        s.take_changes()
     }
 
     #[test]
     fn a_screen_that_goes_is_told_before_the_one_that_comes() {
         // A Tab from the options to the Escape menu: the one that went, and the one that came.
         assert_eq!(
-            from_to(Screen::Options, Some(Screen::MainMenu)),
-            (vec![row(Screen::Options)], vec![row(Screen::MainMenu)])
+            changes(|s| {
+                s.show_and_push(Screen::Options);
+                s.take_changes();
+                s.show_only(Screen::MainMenu);
+            }),
+            [(Screen::Options, false), (Screen::MainMenu, true)]
         );
         // The options carry the hooks of the revert, the inventory's the backpack view made anew (0x00731280) and the
         // off-hand move.
@@ -178,13 +181,21 @@ mod tests {
         assert!(on_close(Screen::Inventory).is_some() && on_show(Screen::Inventory).is_some());
     }
 
-    /// `GUIOptions::Close` (0x0072EC00): however the options screen goes (a Tab to another screen here), its revert is
-    /// the Options row's close hook, told as the screen goes, the generic close being the screen taken down (the tail
-    /// jump at 0x0072EC11 to `GUIScene::Close` 0x00A55910).
+    /// `GUIOptions::Close` (0x0072EC00): however the options screen goes (a Tab to another screen here, or shown again
+    /// over itself), its revert is the Options row's close hook, told as the screen goes, the generic close being the
+    /// screen taken down (the tail jump at 0x0072EC11 to `GUIScene::Close` 0x00A55910).
     #[test]
     fn close_0x0072ec00_reverts_whenever_the_options_screen_goes() {
-        let (gone, _) = from_to(Screen::Options, Some(Screen::Journal));
-        assert_eq!(gone, vec![row(Screen::Options)]);
+        let again = changes(|s| {
+            s.show_and_push(Screen::Options);
+            s.take_changes();
+            s.show_only(Screen::Options);
+        });
+        assert_eq!(
+            again,
+            [(Screen::Options, false), (Screen::Options, true)],
+            "closed and shown again"
+        );
         let Some(Hook::Rules(close)) = on_close(Screen::Options) else {
             panic!("options close hook");
         };
@@ -197,7 +208,14 @@ mod tests {
     /// The journal's `Close` (0x00707CB0) runs as its screen goes, after the base close (0x00707CD6) has taken it down.
     #[test]
     fn the_journal_runs_its_close_when_its_screen_goes() {
-        assert_eq!(from_to(Screen::Journal, None), (vec![row(Screen::Journal)], vec![]));
+        assert_eq!(
+            changes(|s| {
+                s.show_and_push(Screen::Journal);
+                s.take_changes();
+                s.pop();
+            }),
+            [(Screen::Journal, false)]
+        );
         assert!(on_close(Screen::Journal).is_some());
     }
 }

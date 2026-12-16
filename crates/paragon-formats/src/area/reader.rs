@@ -1,5 +1,5 @@
 use super::Area;
-use super::fields::{flag, strref, text, variables};
+use super::fields::{flag, loc_text, strref, text, variables};
 use super::objects::{creature, placeable, placed, sound, trigger, waypoint};
 use crate::bytes::ReadError;
 use crate::gff3;
@@ -19,6 +19,7 @@ pub fn read(bytes: &[u8]) -> Result<Area, ReadError> {
     let root = file.root();
     Ok(Area {
         name: strref(&root, "Name"),
+        name_text: loc_text(&root, "Name"),
         tag: text(&root, "Tag"),
         template_res_ref: text(&root, "TemplateResRef"),
         script: text(&root, "ScriptResRefID"),

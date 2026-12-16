@@ -49,9 +49,8 @@ mod target;
 use self::chargen::{char_gen_save_info, hero_stats_taken, hero_stats_xml, save_info_steps, update_character_portrait};
 pub use self::studio::Studio;
 use self::studio::{ask, make, subject, sync_generation};
-use self::target::count_compiling;
+pub(crate) use crate::ui::loadscreen::Compiling;
 use bevy::prelude::*;
-use bevy::render::{Render, RenderApp, RenderSystems};
 use paragon_core::gui::PortraitRender;
 use paragon_core::gui::views::Invoke;
 
@@ -60,8 +59,7 @@ pub(crate) use self::rows::paper_default;
 pub use self::rows::tint_of;
 pub(crate) use self::sitter::{ClonedFrom, collect_bones, copy_of, pose as pose_sitter, reset_to_rest, sitter_look};
 pub(crate) use self::target::{
-    Compiling, DisplayScale, drawn, figure_camera, figure_meshes, gamma_target, scaled_figure_size, stand_in_light,
-    unpadded,
+    DisplayScale, drawn, figure_camera, figure_meshes, gamma_target, scaled_figure_size, stand_in_light, unpadded,
 };
 
 /// The render layer the portrait camera sees (the creature is on it as well as layer 0).
@@ -111,13 +109,11 @@ fn script_messages(mut calls: MessageReader<Invoke>, tree: Res<crate::ui::gui::S
 }
 
 pub(crate) fn register(app: &mut App) {
-    let compiling = Compiling::default();
     app.init_resource::<Registered>()
         .add_message::<Invoke>()
         .add_message::<PortraitRender>()
         .init_resource::<PortraitNames>()
         .init_resource::<Studio>()
-        .insert_resource(compiling.clone())
         .init_resource::<crate::save::savewrite::HeroFolder>()
         .add_systems(
             Update,
@@ -136,9 +132,4 @@ pub(crate) fn register(app: &mut App) {
                 .in_set(crate::frame::InterfacePhase::Views),
         )
         .add_systems(Update, script_messages.in_set(crate::frame::InterfacePhase::Views));
-    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-        render_app
-            .insert_resource(compiling)
-            .add_systems(Render, count_compiling.in_set(RenderSystems::Cleanup));
-    }
 }

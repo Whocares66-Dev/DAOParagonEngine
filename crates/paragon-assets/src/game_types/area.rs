@@ -29,6 +29,8 @@ pub struct Area {
     pub variables: AreaVars,
     /// Its display name's string reference (the Name field; none where it has none).
     pub name: Option<u32>,
+    /// Its display name's first inline string, where the `.are` embeds one.
+    pub name_text: Option<String>,
     /// Its `North` (0 to 3): the quarter turns its map is laid at (`CCArea::ReadAreaFields` 0x00682A70, `Area.North`).
     pub north: i32,
     pub creatures: Vec<AreaObject>,
@@ -91,6 +93,7 @@ impl Area {
             area_id,
             variables,
             name: Some(area.name).filter(|n| *n != u32::MAX),
+            name_text: area.name_text,
             north: area.north,
             creatures,
             placeables,

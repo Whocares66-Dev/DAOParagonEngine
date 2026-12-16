@@ -8,52 +8,32 @@ use paragon_core::game_modes::enter_leave::ModeStates;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::{GameMode, Interface};
-use paragon_core::world::ActiveModule;
 use paragon_core::world::state::{effects_holder::Effects, object_table::Objects};
 use paragon_core::world::worldmap::WorldMap;
 
 /// The HUD for the movies (`Tree::hud`), as core's mode switch left it
 /// ([`paragon_core::gui::Interface::on_game_mode_changed`], `OnGameModeChanged` 0x0060BC60), with what that switch asks
 /// of the screens reported first: whether one of the twelve panels is up (`IsFullScreenPanelShown` 0x00606DB0) and
-/// whether a box is. A training mode's change runs the rule again (`SetTrainingMode` 0x00692E90 calls
+/// whether a box is. A training mode's change runs the rule again in core's `SetTrainingMode` (0x00692E90 calls
 /// `OnGameModeChanged` after every change, 0x0069316A). The Escape menu's show hides the HUD whatever the mode's change
-/// left (`GUIMainMenu::OnShow` 0x0072E130 → HideHud), and nothing undoes that until the next change; the same show
-/// turns the tutorials off first ([`paragon_core::world::World::gui_main_menu_on_show`]).
-pub(in crate::ui::gui) fn hud_on_mode_change(
-    tree: Option<Res<SharedTree>>,
-    module: Option<Res<ActiveModule>>,
-    objects: Option<Res<Objects>>,
-    mut interface: Option<ResMut<Interface>>,
-    mode: Option<Res<GameModeController>>,
-    object_data: Query<(), With<paragon_core::world::state::object::Object>>,
-    mut last_training: Local<Option<i32>>,
-    mut menu_was_up: Local<bool>,
-) {
-    let (Some(tree), Some(module), Some(objects), Some(interface), Some(mode)) =
-        (tree, module, objects, interface.as_deref_mut(), mode)
-    else {
+/// left, and nothing undoes that until the next change: that show is a scene hook ([`main_menu_on_show`]).
+pub(in crate::ui::gui) fn hud_on_mode_change(tree: Option<Res<SharedTree>>, mut interface: Option<ResMut<Interface>>) {
+    let (Some(tree), Some(interface)) = (tree, interface.as_deref_mut()) else {
         return;
     };
     let training = interface.training_mode;
     let mut t = tree.lock();
     t.training = training != 0;
     t.report_screens(interface);
-    if last_training.is_some_and(|last| last != training) {
-        interface.on_game_mode_changed(mode.mode());
-    }
-    *last_training = Some(training);
-    let menu = t.up(Screen::MainMenu);
-    if menu && !*menu_was_up {
-        if objects
-            .entity(module.0)
-            .is_some_and(|entity| object_data.contains(entity))
-        {
-            interface.tutorials.enabled = false;
-        }
-        interface.hide_hud();
-    }
-    *menu_was_up = menu;
     t.hud = interface.hud;
+}
+
+/// `GUIMainMenu::OnShow` (0x0072E130), at each show of the Escape menu's scene: the tutorials off where there is a
+/// module ([`paragon_core::world::World::gui_main_menu_on_show`]), then the HUD hidden (the menu's +0xB8, slot +0x74,
+/// `HideHud` 0x00606D50, at 0x0072E179) whatever the mode's change left.
+pub(crate) fn main_menu_on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
+    cx.world.gui_main_menu_on_show();
+    cx.world.interface_mut().hide_hud();
 }
 
 pub(super) const SUMMON_LINK: i32 = 0x3F1;
@@ -152,20 +132,6 @@ fn closing_stacked_popup_behind_dialog_does_not_leave_gui_paused() {
     fn frame_head(world: &mut World) {
         rules::rules_mut(world).update_game_mode(&mut NoHost);
     }
-    let mut app = App::new();
-    let tree = SharedTree::default();
-    tree.lock().front_end = 2;
-    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
-    let install = paragon_assets::Index::build(&empty, None, None).unwrap();
-    rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-    app.insert_resource(tree.clone())
-        .insert_resource(crate::world::level::Install(std::sync::Arc::new(install)))
-        .init_resource::<crate::conversation::dialogue::talks::Talks>()
-        .add_systems(
-            Update,
-            (frame_head, queue_requests, crate::ui::popup::show, screen_pause).chain(),
-        );
-
     // Both requests originate after the frame head, while Explore still shows pending boxes.
     fn queue_requests(world: &mut World, mut queued: Local<bool>) {
         if std::mem::replace(&mut *queued, true) {
@@ -191,6 +157,20 @@ fn closing_stacked_popup_behind_dialog_does_not_leave_gui_paused() {
             argument: None,
         });
     }
+    let mut app = App::new();
+    let tree = SharedTree::default();
+    tree.lock().front_end = 2;
+    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+    let install = paragon_assets::Index::build(&empty, None, None).unwrap();
+    rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+    app.insert_resource(tree.clone())
+        .insert_resource(crate::world::level::Install(std::sync::Arc::new(install)))
+        .init_resource::<crate::conversation::dialogue::talks::Talks>()
+        .add_systems(
+            Update,
+            (frame_head, queue_requests, crate::ui::popup::show, screen_pause).chain(),
+        );
+
     app.update();
     assert!(tree.lock().full_screens.ids().contains(&Screen::PopupLayer));
     app.update();

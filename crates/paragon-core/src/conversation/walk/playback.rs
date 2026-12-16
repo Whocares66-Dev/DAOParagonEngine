@@ -127,7 +127,7 @@ impl Conversation {
             return (Played::Ends, false);
         };
         if self.start.is_none() {
-            if l.ambient || !passed_over(talk.files.shows_no_text(l.text), l) {
+            if l.ambient || !passed_over(talk.files.line_shows_no_text(l), l) {
                 if !l.ambient {
                     self.spoken.passed = 0;
                 }
@@ -158,7 +158,7 @@ impl Conversation {
         let Some(l) = self.file.line(line) else {
             return (Played::Ends, false);
         };
-        let passed = passed_over(talk.files.shows_no_text(l.text), l);
+        let passed = passed_over(talk.files.line_shows_no_text(l), l);
         if passed {
             self.spoken.passed += 1;
         } else {
@@ -171,7 +171,7 @@ impl Conversation {
         }
         let played = self.finish_line(talk, line, Some(screen));
         if played == Played::GoesOn && !passed {
-            screen.offer(Vec::new());
+            screen.offer(talk.world, Vec::new());
         }
         (played, passed)
     }
@@ -190,7 +190,7 @@ impl Conversation {
         let Some(l) = self.file.line(line) else {
             return Played::Ends;
         };
-        if talk.files.shows_no_text(l.text) {
+        if talk.files.line_shows_no_text(l) {
             self.spoken.passed += 1;
         } else {
             let speaker = tags::speaker_of(talk.world, self.owner, &l.speaker);
@@ -233,7 +233,7 @@ impl Conversation {
                 if first.is_none() {
                     first = Some(i);
                 }
-                if !worded && (bark || !talk.files.shows_no_text(r.text)) {
+                if !worded && (bark || !talk.files.line_shows_no_text(r)) {
                     worded = true;
                 }
                 if collect_all {
@@ -241,7 +241,7 @@ impl Conversation {
                 }
             }
         }
-        if !worded && passed_over(talk.files.shows_no_text(l.text), l) {
+        if !worded && passed_over(talk.files.line_shows_no_text(l), l) {
             if let Some(screen) = screen {
                 screen.passed_on();
             }
@@ -253,9 +253,9 @@ impl Conversation {
         {
             let offered = line_rules::offered_replies(&available, bark, |i| {
                 file.line(i)
-                    .map_or((false, false), |r| (!talk.files.shows_no_text(r.text), r.fast_path))
+                    .map_or((false, false), |r| (!talk.files.line_shows_no_text(r), r.fast_path))
             });
-            screen.offer(offered);
+            screen.offer(talk.world, offered);
         }
         self.spoken.passed = 0;
         ReplyOffer::Shown

@@ -98,6 +98,8 @@ pub(super) fn make_creatures(
         let mut template_state = Vec::new();
         let mut instance_state = Vec::new();
         let mut start_row = None;
+        // What its template's read equips it with, which its figure, drawn from the template before it was made, wears.
+        let mut worn = None;
         if let Some(kind) = world.get(object).map(|o| o.kind) {
             // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9),
             // perception range (`CCCreatureStats::LoadFromTemplate` 0x0071F520), Importance (+0xCF8), and
@@ -233,6 +235,7 @@ pub(super) fn make_creatures(
                     // `CCArea::CreateObjectFromTemplate` (0x0068631A) ends in `RestoreState` (0x006A8AC0).
                     paragon_core::world::creature::restore_state::restore_state(f.game.world, object);
                 });
+                worn = Some(crate::creature::character::worn_items(world, object));
             }
             // Its ambient idle (`ChooseAmbientIdle` 0x006A26D0, at the end of the template's read, 0x006C0BB1): the
             // first pose of its AMBIENT_ANIM_PATTERN as its next animation, where its ambient state has ENABLED and
@@ -262,16 +265,21 @@ pub(super) fn make_creatures(
             paragon_core::world::creature::model_loaded::on_created(&mut f.game, object);
         });
         if drawn_as.is_some() {
-            // The figure already wears the template or saved outfit. Area entry scripts can
-            // change it before redraw_worn first runs, so remember what was drawn here.
-            let equipped = world
-                .holdings(object)
-                .map(|worn| crate::world::level::redraw::DrawnEquipped::capture(worn, |id| world.item(id)));
+            // Template figures carry DrawnIn until their first live outfit comparison.
+            // A saved figure already has its live equipment, so snapshot it before area scripts run.
+            let equipped = if worn.is_none() {
+                world
+                    .holdings(object)
+                    .map(|items| crate::world::level::redraw::DrawnEquipped::capture(items, |id| world.item(id)))
+            } else {
+                None
+            };
             finish.push(Finish::Creature {
                 index,
                 object,
                 equipped,
                 row: start_row,
+                worn,
             });
         }
     }

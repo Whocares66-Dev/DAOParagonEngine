@@ -1,6 +1,5 @@
 #include "physx_queries.h"
 
-#include <bit>
 #include <PxPhysicsAPI.h>
 #include <characterkinematic/PxCapsuleController.h>
 #include <characterkinematic/PxControllerManager.h>
@@ -566,7 +565,7 @@ struct ControllerScene::Impl
     }
 
     std::size_t Add(const physx::PxGeometry &geometry, const physx::PxTransform &pose, std::uint32_t mask,
-                    bool kinematic = false, bool enabled = true, std::optional<float> clutterTop = std::nullopt)
+                    bool kinematic = false, bool enabled = true)
     {
         auto &physics = runtime->Physics();
         physx::PxRigidActor *actor = nullptr;
@@ -587,9 +586,8 @@ struct ControllerScene::Impl
             actor->release();
             throw std::runtime_error("PhysX query shape creation failed");
         }
-        // Only word0 participates in mask filtering. The CCT hit report owns the other words.
-        shape->setQueryFilterData(physx::PxFilterData(mask, clutterTop.has_value(),
-                                                      std::bit_cast<std::uint32_t>(clutterTop.value_or(0)), 0));
+        // Only word0 participates in mask filtering.
+        shape->setQueryFilterData(physx::PxFilterData(mask, 0, 0, 0));
         actor->attachShape(*shape);
         shape->release();
         if (enabled)
@@ -598,57 +596,89 @@ struct ControllerScene::Impl
         return actors.size() - 1;
     }
 
-    // DAO collision mask bits (paragon-formats/src/collision.rs).
-    static constexpr std::uint32_t kNonWalkable = 0x01000000U;
-
+    // The tests NxCharacter 2.8 makes of a move's down pass, as the exe's controller has them: nxcharacter.dll's
+    // moveCharacter, which CCCreature::UpdateController 0x006B6880 drives through PhysicsControllerCapsule::Move
+    // 0x00838240 (DAOLib dev/PATHFINDING.md, "The controller's descriptor and its move"). When the down pass touched
+    // something, the move is one the capsule may not walk if the contact lies above the capsule's bottom before the
+    // move plus the step (constrained climbing), or, the move falling and the touch not another controller's, if the
+    // touched surface's normal has a z of at least 0 and under the slope limit: a mesh triangle's face normal, the
+    // hit normal otherwise. Such a move is run again as the walk experiment (Move). Nothing else is asked of what is
+    // met: neither its groups mask (Nonwalkable 0x01000000 among it) nor the walk grid takes part, and the hit report
+    // the exe gives (0x00837D30) has no owner, so its onShapeHit (0x00837C00) answers nothing.
+    //
+    // PhysX 5's controller makes the slope test only of a static actor's triangles, a mesh's and a box's (it
+    // tessellates a box), and takes constrained climbing only after its side pass touched a steep such triangle. So
+    // this report makes constrained climbing of every touch, and the slope test of the touches PhysX 5 leaves alone:
+    // a sphere's and a capsule's by the hit normal, a moving actor's mesh triangle by its face normal and a moving
+    // actor's box by the hit normal. A static triangle's slope is left to the SDK, which differs from 2.8 there in one
+    // point: it skips the test where the touched triangle rises no higher than the step above the capsule's bottom.
+    // Unported, inferred (dev/inferences.csv): whether 2.8 sweeps a box as a box (judged by its hit normal) or as
+    // triangles (the DLL's touched kinds, 0x10008880, keep boxes beside meshes; the sweep is not read), and whether it
+    // refuses a steep triangle no higher than the step that its down pass touches at an edge, which turns on which
+    // triangle its sweep reports there (not read).
     struct HitReport : physx::PxUserControllerHitReport
     {
-        float stepLimit = 0.0F;
-        double lowEdgeLimit = 0.0;
-        bool nonWalkableSupport = false;
-        bool walkableSupport = false;
-        float minNonWalkableNormalZ = 1.0F;
-        float nonWalkableNormalX = 0.0F;
-        float nonWalkableNormalY = 0.0F;
+        // A touch's triangle index where it met no triangle (PX_INVALID_U32 in the SDK's sources).
+        static constexpr physx::PxU32 kNoTriangle = 0xFFFFFFFFU;
+
+        // The capsule's bottom before the move plus its step, its slope limit, and whether the move falls: the
+        // terms of the tests (Move sets them).
+        double stepTop = 0.0;
+        float slope = 0.0F;
+        bool falling = false;
+        // Whether the last down pass's touch makes the move one the capsule may not walk.
+        bool nonWalkable = false;
+        // The side passes' touches' normals, summed level: the upright walls of the walk experiment (Move).
+        float sideNormalX = 0.0F;
+        float sideNormalY = 0.0F;
 
         void Reset()
         {
-            nonWalkableSupport = false;
-            walkableSupport = false;
-            minNonWalkableNormalZ = 1.0F;
-            nonWalkableNormalX = 0.0F;
-            nonWalkableNormalY = 0.0F;
+            nonWalkable = false;
+            sideNormalX = 0.0F;
+            sideNormalY = 0.0F;
+        }
+
+        // moveCharacter moves straight up by the step, then level, then straight down, so a sweep is the down pass's
+        // when its direction is straight down, and the side pass's when it is not straight up or down.
+        static bool StraightUpOrDown(const physx::PxVec3 &dir) { return dir.x == 0.0F && dir.y == 0.0F; }
+
+        void Touched(const physx::PxControllerHit &hit, std::optional<float> normalZ)
+        {
+            if (StraightUpOrDown(hit.dir))
+            {
+                if (hit.dir.z < 0.0F)
+                    nonWalkable = hit.worldPos.z > stepTop ||
+                                  (normalZ && falling && *normalZ >= 0.0F && *normalZ < slope);
+                return;
+            }
+            sideNormalX += hit.worldNormal.x;
+            sideNormalY += hit.worldNormal.y;
         }
 
         void onShapeHit(const physx::PxControllerShapeHit &hit) override
         {
-            if (hit.worldNormal.z <= 0.05F || !hit.shape)
+            if (!hit.shape || !hit.actor)
                 return;
-            const auto data = hit.shape->getQueryFilterData();
-            if (data.word1 && std::bit_cast<float>(data.word2) <= stepLimit)
-                return;
-            const auto bits = data.word0;
-            if ((bits & kNonWalkable) != 0 && (bits & kWalkable) == 0)
-            {
-                // A low box edge across the floor (e.g. stair trim) can support a step.
-                // A zero-step retry changes a downward contact into a steep side contact
-                // with the same edge, trapping the capsule even on a clear walk grid.
-                if (hit.shape->getGeometry().getType() == physx::PxGeometryType::eBOX &&
-                    hit.worldPos.z <= lowEdgeLimit)
-                    return;
-                nonWalkableSupport = true;
-                if (hit.worldNormal.z < minNonWalkableNormalZ)
-                    minNonWalkableNormalZ = hit.worldNormal.z;
-                nonWalkableNormalX += hit.worldNormal.x;
-                nonWalkableNormalY += hit.worldNormal.y;
-            }
-            else
-            {
-                walkableSupport = true;
-            }
+            // A static actor's triangle, a mesh's or a box's, the SDK judges itself (a box's touch names no
+            // triangle: the SDK's tessellation of it has none of the shape's own).
+            const auto type = hit.shape->getGeometry().getType();
+            const bool mesh = type == physx::PxGeometryType::eTRIANGLEMESH && hit.triangleIndex != kNoTriangle;
+            if ((mesh || type == physx::PxGeometryType::eBOX) && hit.actor->is<physx::PxRigidStatic>())
+                return Touched(hit, std::nullopt);
+            if (!mesh)
+                return Touched(hit, hit.worldNormal.z);
+            physx::PxTriangle triangle;
+            physx::PxMeshQuery::getTriangle(
+                static_cast<const physx::PxTriangleMeshGeometry &>(hit.shape->getGeometry()),
+                physx::PxShapeExt::getGlobalPose(*hit.shape, *hit.actor), hit.triangleIndex, triangle);
+            physx::PxVec3 normal;
+            triangle.normal(normal);
+            Touched(hit, normal.z);
         }
 
-        void onControllerHit(const physx::PxControllersHit &) override {}
+        // Another creature's capsule: constrained climbing only, as the slope test leaves another controller alone.
+        void onControllerHit(const physx::PxControllersHit &hit) override { Touched(hit, std::nullopt); }
         void onObstacleHit(const physx::PxControllerObstacleHit &) override {}
     } hitReport;
 
@@ -707,14 +737,13 @@ std::size_t ControllerScene::Add(const Mesh &mesh, std::uint32_t mask, const Pos
 }
 
 std::optional<std::size_t> ControllerScene::Add(Kind kind, const Point &dimensions, float radius, float height,
-                                                const Pose &pose, std::uint32_t mask, bool kinematic, bool enabled,
-                                                std::optional<float> clutterTop)
+                                                const Pose &pose, std::uint32_t mask, bool kinematic, bool enabled)
 {
     const auto primitive = PrimitiveOf(kind, dimensions, radius, height, pose);
     if (!primitive)
         return std::nullopt;
     const std::lock_guard lock(ControllerLock());
-    return impl_->Add(primitive->geometry.any(), primitive->pose, mask, kinematic, enabled, clutterTop);
+    return impl_->Add(primitive->geometry.any(), primitive->pose, mask, kinematic, enabled);
 }
 
 void ControllerScene::SetMask(std::size_t actor, std::uint32_t mask)
@@ -833,73 +862,46 @@ std::uint32_t ControllerScene::Move(const Point &centre, float radius, float hei
     } cctFilter(others.size());
     const physx::PxFilterData groups(mask, 0, 0, 0);
     const physx::PxControllerFilters filters(&groups, &filter, &cctFilter);
-    // Compare contact height to the starting feet, independent of the length of a frame.
-    // Keep the exception within the bottom hemisphere and half the allowed step height.
-    const float feet = centre[2] - height * 0.5F - radius - skin;
-    impl_->hitReport.stepLimit = feet + step;
-    impl_->hitReport.lowEdgeLimit = feet + std::min(radius, step * 0.5F);
-    const auto climbedNonWalkable = [&](const physx::PxExtendedVec3 &pos) {
-        return static_cast<float>(pos.z) > centre[2] + 0.005F && impl_->hitReport.nonWalkableSupport &&
-               !impl_->hitReport.walkableSupport;
-    };
-    const auto steepNonWalkable = [&](const physx::PxExtendedVec3 &pos) {
-        return climbedNonWalkable(pos) &&
-               (impl_->hitReport.minNonWalkableNormalZ < slope || static_cast<float>(pos.z) > centre[2] + 0.16F);
-    };
-    impl_->hitReport.Reset();
+    // The terms of NxCharacter 2.8's tests (HitReport): the capsule's bottom before the move, its centre less half
+    // its height and its radius (the swept capsule's half height, height * 0.5 + radius), plus the step.
+    auto &report = impl_->hitReport;
+    report.stepTop = static_cast<double>(centre[2]) - height * 0.5 - radius + step;
+    report.slope = slope;
+    report.falling = motion[2] < 0.0F;
+    report.Reset();
     auto flags = mover.move(Vector(motion), minDistance, dt, filters);
     auto at = mover.getPosition();
-    // PhysX 5's CCT skips slope validation on analytic primitives (spheres, capsules, boxes)
-    // and can auto-step or roll its bottom hemisphere up onto NONWALKABLE props (such as
-    // fireplace hearths or cooking spits). Retry with stepOffset = 0 so the capsule does not
-    // auto-step onto tall ledges, while still allowing it to roll naturally over gentle low floor
-    // clutter (swords, bones, debris whose contact normal satisfies `slope`). If the bottom
-    // hemisphere still rolls up a steep or tall NONWALKABLE shape (`minNonWalkableNormalZ < slope`
-    // or climb > 0.16 m), project out the into-obstacle horizontal component so it slides on the
-    // floor instead of climbing into mid-air.
-    if (climbedNonWalkable(at))
+    if (report.nonWalkable)
     {
+        // 2.8's walk experiment (moveCharacter run again from the move's start, the touched surfaces' normals laid
+        // level and no up pass): the side pass slides along what it meets as along an upright wall and cannot climb
+        // it, so the capsule ends no higher than it began. PhysX 5 is asked for the move again with no step; where
+        // its side pass still rode up a touched surface, for the move with the motion into the touched surfaces taken
+        // off, level, and where even that rode up, for the fall alone. A rise under the least distance a move takes
+        // is none.
+        const auto again = [&](const Point &move) {
+            mover.setPosition(position(centre));
+            mover.invalidateCache();
+            mover.setStepOffset(0.0F);
+            report.Reset();
+            flags = mover.move(Vector(move), minDistance, dt, filters);
+            at = mover.getPosition();
+        };
+        const auto rose = [&] { return at.z > static_cast<double>(centre[2]) + minDistance; };
         if (step > 0.0F)
+            again(motion);
+        if (rose())
         {
-            mover.setPosition(position(centre));
-            mover.invalidateCache();
-            mover.setStepOffset(0.0F);
-            impl_->hitReport.Reset();
-            flags = mover.move(Vector(motion), minDistance, dt, filters);
-            at = mover.getPosition();
-        }
-        if (steepNonWalkable(at))
-        {
-            const float nx = impl_->hitReport.nonWalkableNormalX;
-            const float ny = impl_->hitReport.nonWalkableNormalY;
-            const float nlen = std::hypot(nx, ny);
-            Point slideMotion = {0.0F, 0.0F, motion[2]};
-            if (nlen > 1.0e-4F)
+            const physx::PxVec3 level(motion[0], motion[1], 0.0F);
+            physx::PxVec3 wall(report.sideNormalX, report.sideNormalY, 0.0F);
+            const float into = wall.normalizeSafe() > 0.0F ? level.dot(wall) : 0.0F;
+            if (into < 0.0F)
             {
-                const float ux = nx / nlen;
-                const float uy = ny / nlen;
-                const float into = motion[0] * ux + motion[1] * uy;
-                if (into < 0.0F)
-                {
-                    slideMotion[0] = motion[0] - into * ux;
-                    slideMotion[1] = motion[1] - into * uy;
-                }
+                const physx::PxVec3 along = level - wall * into;
+                again({along.x, along.y, motion[2]});
             }
-            mover.setPosition(position(centre));
-            mover.invalidateCache();
-            mover.setStepOffset(0.0F);
-            impl_->hitReport.Reset();
-            flags = mover.move(Vector(slideMotion), minDistance, dt, filters);
-            at = mover.getPosition();
-            if (steepNonWalkable(at))
-            {
-                mover.setPosition(position(centre));
-                mover.invalidateCache();
-                mover.setStepOffset(0.0F);
-                impl_->hitReport.Reset();
-                flags = mover.move(Vector({0.0F, 0.0F, motion[2]}), minDistance, dt, filters);
-                at = mover.getPosition();
-            }
+            if (rose())
+                again({0.0F, 0.0F, motion[2]});
         }
     }
     out = {static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)};

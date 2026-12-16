@@ -280,7 +280,7 @@ fn a_new_plays_record_holds_the_commands_loops_next_lead_and_blend() {
         written(&block).data.ints(),
         [181, 0, 0, 0, 0, 0, 0, BLOCK_BLEND_FOLLOW_ON]
     );
-    let mut instant = block.clone();
+    let mut instant = block;
     instant.set_int(3, 0);
     assert_eq!(instant.to_saved().data.ints(), [181, 1, 0, 0, 0, 0, 0, 2]);
     assert_eq!(written(&instant).data.ints(), [181, 0, 0, 0, 0, 0, 0, 2]);

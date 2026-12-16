@@ -20,6 +20,12 @@ use crate::gui::tree::{BookBack, ItemView, StoreView};
 use crate::world::World;
 
 /// A tree with a book screen (the skills) up in game: `book_up` holds.
+/// The book's frame: the shows and closes the stack made since the last, taken as the host's scene hooks take them.
+fn book_frame(t: &mut Tree) {
+    let changes = t.full_screens.take_changes();
+    t.book_scene(&changes);
+}
+
 fn book_tree() -> Tree {
     let mut t = Tree {
         front_end: 2,
@@ -35,13 +41,12 @@ fn book_tree() -> Tree {
 #[test]
 fn gui_scene_close_0x00a55910_of_a_book_scene_clears_show_book_back() {
     let mut t = book_tree();
-    let (mut was_up, mut was_map) = (false, false);
-    t.book_scene(&mut was_up, &mut was_map);
+    book_frame(&mut t);
     t.book_message("ShowBookContents", 0);
     assert_eq!(t.get("GUI.ShowBookBack").as_deref(), Some("1"));
     assert!(t.bookback.show_contents);
     t.pop_full_screens();
-    t.book_scene(&mut was_up, &mut was_map);
+    book_frame(&mut t);
     assert_eq!(t.get("GUI.ShowBookBack").as_deref(), Some("0"));
     assert!(!t.bookback.show_contents);
 }
@@ -185,10 +190,8 @@ fn game_mode_pregame_enter_0x0064cb50_sets_the_menu_theme() {
 fn on_show_0x007169d0_raises_the_back_scene() {
     let mut t = book_tree();
     assert!(!t.bookback.back_up);
-    let (mut was_up, mut was_map) = (false, false);
-    t.book_scene(&mut was_up, &mut was_map);
+    book_frame(&mut t);
     assert!(t.bookback.back_up);
-    assert!(was_up);
 }
 
 /// A fresh show sets ShowContents (+0xC0) to 0 (slot +0x54 with 0, 0x007169F2), whatever it held: the movie
@@ -197,8 +200,7 @@ fn on_show_0x007169d0_raises_the_back_scene() {
 fn on_show_0x007169d0_hides_the_contents_on_a_fresh_show() {
     let mut t = book_tree();
     t.bookback.show_contents = true;
-    let (mut was_up, mut was_map) = (false, false);
-    t.book_scene(&mut was_up, &mut was_map);
+    book_frame(&mut t);
     assert!(!t.bookback.show_contents);
     assert_eq!(t.get("GUIBookback.ShowContents").as_deref(), Some("0"));
 }
@@ -209,8 +211,7 @@ fn on_show_0x007169d0_leaves_show_black() {
     for black in [false, true] {
         let mut t = book_tree();
         t.bookback.show_black = black;
-        let (mut was_up, mut was_map) = (false, false);
-        t.book_scene(&mut was_up, &mut was_map);
+        book_frame(&mut t);
         assert_eq!(t.bookback.show_black, black);
     }
 }
@@ -220,12 +221,11 @@ fn on_show_0x007169d0_leaves_show_black() {
 #[test]
 fn on_show_0x007169d0_when_already_shown_does_nothing() {
     let mut t = book_tree();
-    let (mut was_up, mut was_map) = (false, false);
-    t.book_scene(&mut was_up, &mut was_map);
+    book_frame(&mut t);
     assert!(t.book_message("ShowBookContents", 0));
     assert!(t.bookback.show_contents);
     let before = t.bookback;
-    t.book_scene(&mut was_up, &mut was_map);
+    book_frame(&mut t);
     assert_eq!(t.bookback, before);
     assert!(t.bookback.show_contents && t.bookback.back_up);
 }
@@ -235,8 +235,7 @@ fn on_show_0x007169d0_when_already_shown_does_nothing() {
 #[test]
 fn close_0x00717090_from_the_hide_book_back_message() {
     let mut t = book_tree();
-    let (mut was_up, mut was_map) = (false, false);
-    t.book_scene(&mut was_up, &mut was_map);
+    book_frame(&mut t);
     t.book_message("ShowBookContents", 0);
     assert!(t.book_message("GUIBookback.HideBookBack", 0));
     assert!(t.bookback.back_up && t.bookback.show_contents, "the book up: held");
@@ -253,11 +252,10 @@ fn close_0x00717090_from_the_hide_book_back_message() {
 #[test]
 fn set_show_book_back_0x0060b1a0_sets_the_attribute() {
     let mut t = book_tree();
-    let (mut was_up, mut was_map) = (false, false);
-    t.book_scene(&mut was_up, &mut was_map);
+    book_frame(&mut t);
     assert_eq!(t.get("GUI.ShowBookBack").as_deref(), Some("1"));
     t.full_screens.pop_all();
-    t.book_scene(&mut was_up, &mut was_map);
+    book_frame(&mut t);
     assert_eq!(t.get("GUI.ShowBookBack").as_deref(), Some("0"));
     // Cleared, the outro's HideBookBack (0x00717120) now closes the back.
     assert!(t.bookback.back_up);
@@ -270,13 +268,12 @@ fn set_show_book_back_0x0060b1a0_sets_the_attribute() {
 #[test]
 fn set_show_book_back_0x0060b1a0_false_hides_only_the_contents() {
     let mut t = book_tree();
-    let (mut was_up, mut was_map) = (false, false);
-    t.book_scene(&mut was_up, &mut was_map);
+    book_frame(&mut t);
     t.book_message("ShowBookContents", 0);
     t.book_message("ShowBookFront", 0);
     t.bookback.show_black = true;
     t.full_screens.pop_all();
-    t.book_scene(&mut was_up, &mut was_map);
+    book_frame(&mut t);
     assert_eq!(
         t.bookback,
         BookBack {
@@ -294,16 +291,46 @@ fn set_show_book_back_0x0060b1a0_false_hides_only_the_contents() {
 #[test]
 fn set_show_book_back_0x0060b1a0_true_leaves_the_contents() {
     let mut t = book_tree();
-    let (mut was_up, mut was_map) = (false, false);
-    t.book_scene(&mut was_up, &mut was_map);
+    book_frame(&mut t);
     t.full_screens.pop_all();
-    t.book_scene(&mut was_up, &mut was_map);
+    book_frame(&mut t);
     assert!(t.bookback.back_up, "the outro has not hidden the back yet");
     t.book_message("ShowBookContents", 0);
     t.full_screens.show_only(Screen::Skills);
-    t.book_scene(&mut was_up, &mut was_map);
+    book_frame(&mut t);
     assert!(t.bookback.show_contents);
     assert_eq!(t.get("GUI.ShowBookBack").as_deref(), Some("1"));
+}
+
+/// A Tab from one book screen to another (`ShowOnlyFullScreen` 0x00611740: the first's close, then the other's show,
+/// in one frame): the close's `SetShowBookBack(false)` (0x0060B1A0) hides the contents, the show's
+/// `SetShowBookBack(true)` leaves them so (JNZ 0x0060B1BC) and the back, still shown, takes no `OnShow` (0x007169DA):
+/// the contents wait for the book to ask again (`ShowBookContents` 0x00716A40), the back and the attribute up, the
+/// attribute's observer told of its two sets (`Set` 0x007358C0).
+#[test]
+fn a_tab_between_book_screens_hides_the_contents_until_the_book_asks_again() {
+    use crate::gui::tree::observer::TokenObserver;
+    let mut t = book_tree();
+    book_frame(&mut t);
+    let mut back = TokenObserver::new("GUI.ShowBookBack", 0.0);
+    t.file_lists();
+    assert!(back.update(t.walk("GUI.ShowBookBack"), 0.1), "first look");
+    t.book_message("ShowBookContents", 0);
+    assert!(t.bookback.show_contents);
+    t.full_screens.show_only(Screen::Inventory);
+    assert!(Screen::Inventory.book());
+    book_frame(&mut t);
+    assert!(!t.bookback.show_contents, "hidden by the close");
+    assert!(t.bookback.back_up);
+    assert_eq!(t.get("GUI.ShowBookBack").as_deref(), Some("1"));
+    // The attribute set false and true again: its observer is told, the text "1" as it was.
+    t.file_lists();
+    assert!(back.update(t.walk("GUI.ShowBookBack"), 0.1), "told of the Tab");
+    assert_eq!(back.told(), Some("1"));
+    t.file_lists();
+    assert!(!back.update(t.walk("GUI.ShowBookBack"), 0.1), "once");
+    assert!(t.book_message("ShowBookContents", 0));
+    assert!(t.bookback.show_contents);
 }
 
 /// The contents hidden by a show come back only on `ShowBookContents` (0x00716A40) after it: shown, the book's
@@ -312,8 +339,7 @@ fn set_show_book_back_0x0060b1a0_true_leaves_the_contents() {
 fn on_show_0x007169d0_then_show_book_contents_shows_them() {
     let mut t = book_tree();
     t.bookback.show_contents = true;
-    let (mut was_up, mut was_map) = (false, false);
-    t.book_scene(&mut was_up, &mut was_map);
+    book_frame(&mut t);
     assert!(!t.bookback.show_contents);
     t.book_message("ShowBookContents", 0);
     assert_eq!(t.get("GUIBookback.ShowContents").as_deref(), Some("1"));

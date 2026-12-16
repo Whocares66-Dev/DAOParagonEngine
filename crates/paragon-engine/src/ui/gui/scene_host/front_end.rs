@@ -23,10 +23,22 @@ pub(in crate::ui::gui) fn front_end(
     module: Option<Res<crate::world::level::module_events::ModuleLoaded>>,
     video: Option<Res<crate::ui::video::Movies>>,
     p: FrontEndState,
-    mut listed: Local<bool>,
-    mut in_chargen: Local<bool>,
+    switches: Option<MessageReader<StateTransitionEvent<GameMode>>>,
+    (mut pregame_entered, mut chargen_entered_asked): (Local<bool>, Local<bool>),
     mut commands: Commands,
 ) {
+    // The switches core made, read every frame whatever returns below: the pregame's enter waits for the start menu,
+    // creation's is the host's at its switch.
+    for entered in switches
+        .into_iter()
+        .flat_map(|mut s| s.read().map(|s| s.entered).collect::<Vec<_>>())
+    {
+        match entered {
+            Some(GameMode::Pregame) => *pregame_entered = true,
+            Some(GameMode::CharGen) => *chargen_entered_asked = true,
+            _ => {}
+        }
+    }
     let (Some(tree), Some(module), Some(video)) = (tree, module, video) else {
         return;
     };
@@ -129,17 +141,15 @@ pub(in crate::ui::gui) fn front_end(
         }
         t.front_end
     };
-    // The hero list, and its first character chosen, as the start menu comes up (GameModePregame's start, 0x0064CB50 →
-    // 0x006D0720).
-    if front == 0 && !*listed {
+    // The hero list, and its first character chosen, as the start menu comes up after the pregame mode's enter
+    // (`GameModePregame::Enter` 0x0064CB50 → `ResetForPregame` 0x006D0720), once a switch.
+    if front == 0 && std::mem::take(&mut *pregame_entered) {
         commands.run_system_cached(refresh_pregame_saves);
     }
-    *listed = front == 0;
-    let now = mode.mode() == GameMode::CharGen;
-    if now && !*in_chargen {
+    // Creation's enter (`GameModeCharGen::Enter` 0x00719540), at each switch into the mode, a forced re-entry included.
+    if std::mem::take(&mut *chargen_entered_asked) && mode.mode() == GameMode::CharGen {
         chargen_entered(&tree, selection::controlled(&party), &mut interface);
     }
-    *in_chargen = now;
 }
 
 fn refresh_pregame_saves(world: &World, tree: Res<SharedTree>, install: Res<Install>, talks: Res<Talks>) {

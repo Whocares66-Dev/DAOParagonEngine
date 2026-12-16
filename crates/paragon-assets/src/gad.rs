@@ -62,12 +62,10 @@ impl Gad {
     /// The gob's translation at a time (seconds), none where it has no keys.
     pub fn position_at(&self, time: f32) -> Option<[f32; 3]> {
         let (from, to, fraction) = keys_around(&self.gad.translation, time, |k| k.time)?;
-        let mut position = [0.0; 3];
-        for i in 0..3 {
+        Some(std::array::from_fn(|i| {
             let a = from.position[i];
-            position[i] = a + ((to.position[i] - a) * fraction);
-        }
-        Some(position)
+            a + ((to.position[i] - a) * fraction)
+        }))
     }
 
     /// The gob's rotation at a time (seconds), x, y, z, w; none where it has no keys.

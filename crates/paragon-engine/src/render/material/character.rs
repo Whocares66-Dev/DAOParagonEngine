@@ -47,6 +47,8 @@ macro_rules! character_params {
             /// Uploaded per-material via `CharacterSlot` (`CHARACTER_LIGHT_SLICES`) so pulsing effects do not dirty
             /// `Assets<DaoCharacter>` or rebuild bindless slabs.
             pub rmp: [Vec4; 2],
+            /// Probe matrices sampled at the animated figure, uploaded through its shared light slot.
+            pub irradiance: [Vec4; 12],
             pub(crate) light_slice: UVec4,
         }
 
@@ -83,7 +85,6 @@ character_params! {
     /// (Hair2.psh). y 1 where cut out below half the texture's alpha; for hair cards (3), 0 for the solid cores
     /// (HairAlpha.mat's passes 1 and 2) and 1 for the blended edges (passes 3 and 4).
     variant: Vec4,
-    irradiance: [Vec4; 12],
     /// mml_vTintMaskColours: the opacities, then a diffuse and a specular colour per mask channel.
     tint_mask: [Vec4; 10],
     /// Which scene's fog the material takes ([`FogScene::uniform`](crate::render::material::scene_fog::FogScene::uniform)): x its row of the shared [`SCENE_FOG`](crate::render::material::scene_fog::SCENE_FOG).
@@ -192,6 +193,13 @@ macro_rules! character_material {
             pub orders: crate::render::state::GroupOrders,
             /// HairAlpha's second pass draws after the opaque phase despite having no blend.
             pub after_opaque: bool,
+        }
+
+        impl DaoCharacter {
+            /// Every texture the material binds, in its bindings' order.
+            pub(crate) fn textures(&self) -> impl Iterator<Item = &Handle<Image>> {
+                [$(&self.$field,)+].into_iter()
+            }
         }
 
         #[derive(AsBindGroup)]

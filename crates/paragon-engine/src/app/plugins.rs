@@ -8,6 +8,7 @@ use crate::{
 use bevy::app::PluginGroupBuilder;
 use bevy::camera_controller::free_camera::FreeCameraPlugin;
 use bevy::prelude::*;
+use bevy::render::settings::Backends;
 use std::path::PathBuf;
 
 /// The engine's plugins and the window's: Bevy's (its audio and gamepads left out, the log, the renderer on Vulkan, the
@@ -40,19 +41,20 @@ pub(super) fn add_engine_plugins(app: &mut App) {
                 custom_layer: custom_log_layers,
                 ..default()
             })
-            // Vulkan, the backend wgpu has picked on Windows in every run (issue #93: all 876 logs kept), unless
-            // WGPU_BACKEND names another. Bevy's default asks for every backend, and wgpu then makes a D3D12 device on
+            // Limit Windows to Vulkan (#93 and dev/PERF_WINDOWS.md). Bevy's default makes a D3D12 device on
             // each adapter and an OpenGL context to compare them before taking Vulkan's: 0.4 s on a quiet machine, 4 to
             // 6 s when other games hold the GPU, which made the start 10 to 12 s in place of 5 to 6.
             .set(bevy::render::RenderPlugin {
                 render_creation: bevy::render::settings::WgpuSettings {
-                    backends: Some(bevy::render::settings::Backends::from_env().unwrap_or(
-                        if cfg!(target_os = "macos") {
-                            bevy::render::settings::Backends::METAL
+                    backends: Some(if cfg!(target_os = "windows") {
+                        Backends::VULKAN
+                    } else {
+                        Backends::from_env().unwrap_or(if cfg!(target_os = "macos") {
+                            Backends::METAL
                         } else {
-                            bevy::render::settings::Backends::VULKAN
-                        },
-                    )),
+                            Backends::VULKAN
+                        })
+                    }),
                     // TEXADD_BORDER, which the game's states name (Sky.sta's smpCelestialBody, the shadow maps'): the
                     // pictures' samplers take it from their pass (render/state.rs's Sampler).
                     features: bevy::render::settings::WgpuFeatures::ADDRESS_MODE_CLAMP_TO_BORDER
@@ -87,6 +89,15 @@ pub(super) fn add_engine_plugins(app: &mut App) {
         is_touch_enabled: false,
     })
     .insert_resource(bevy::ui::picking_backend::UiPickingSettings { require_markers: true });
+    // These short schedules spend more time dispatching tiny jobs than they save by overlapping them.
+    // Keep Bevy's ordering and deferred command barriers. Update, PostUpdate and ClientPass stay parallel.
+    let run_inline = |schedule: &mut Schedule| {
+        schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+    };
+    app.edit_schedule(First, run_inline)
+        .edit_schedule(PreUpdate, run_inline)
+        .edit_schedule(StateTransition, run_inline)
+        .edit_schedule(Last, run_inline);
     app.add_plugins(render::hdr_output::HdrOutputPlugin);
     if gpu_diagnostics {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);

@@ -12,7 +12,7 @@ use bevy::render::Extract;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
     AsBindGroup, AsBindGroupError, BindGroupBuilder, BindGroupLayout, BindGroupLayoutEntry, BufferId, CompareFunction,
-    RenderPipelineDescriptor, ShaderType,
+    Face, RenderPipelineDescriptor, ShaderType,
 };
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
@@ -436,8 +436,9 @@ impl Material for DaoTree {
         }
     }
 
-    /// The vertex layout the shader reads, and no culling for fronds and leaves, which are seen
-    /// from both sides. A branch is culled as the game's are.
+    /// The vertex layout the shader reads, and each pass's culling ([`tree_cull_mode`]): none for fronds and leaves,
+    /// which are seen from both sides; a branch culled in colour and depth as the game's are, and casting shadows from
+    /// both faces.
     fn specialize(
         _pipeline: &bevy::pbr::MaterialPipeline,
         descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
@@ -472,9 +473,7 @@ impl Material for DaoTree {
             ])?
         };
         descriptor.vertex.buffers = vec![vertex_layout];
-        if key.bind_group_data.two_sided {
-            descriptor.primitive.cull_mode = None;
-        }
+        descriptor.primitive.cull_mode = tree_cull_mode(key.bind_group_data.two_sided, descriptor, key.mesh_key);
         // The faded draw (`DrawFadedInstances` 0x00534CF0) turns on the override `SpeedTreeModel::CreateMaterials`
         // (0x0052D870) gave each of the four materials: mode 2's blend over the pass and no depth write.
         // Never disable depth writes in prepass / shadow-map pipelines (`PREPASS_PIPELINE`), or faded tactical trees
@@ -482,6 +481,43 @@ impl Material for DaoTree {
         apply_tree_depth_and_blend(descriptor, key.mesh_key, key.bind_group_data.faded);
         Ok(())
     }
+}
+
+/// The faces a SpeedTree part's pass culls, by the states its material gives each pass
+/// (`SpeedTreeModel::CreateMaterials` 0x0052D870 makes `SPT_Branch`, `SPT_Fronds` and `SPT_LeafCards`; their `.mat`
+/// and `.sta` files are in the install's `materials.erf` and `states.erf`, `DS_CULLMODE` read by
+/// `ParseDeviceStateName` 0x004F93B0):
+///
+/// - A branch's colour pass (the `default` semantic, `SPT_Branch.sta`) and its depth pass (the `DepthWrite` semantic,
+///   `DepthPass.sta`, which `SpeedTreeModel::DrawInstance` 0x00530C20 sets in the Umbra depth pass) are both
+///   `CULL_CW`: the same faces, Bevy's `Back` for this geometry, so the camera's depth prepass culls as the colour pass
+///   does (else a root's inner face hides the ground in the prepass and, compared `Equal` in the main pass, leaves the
+///   clear colour showing).
+/// - Fronds and leaves (`SPT_Fronds.sta`, `SPT_LeafCards.sta`, which the leaf meshes share) are `CULL_NONE`.
+/// - Shadow maps: the exe draws none for trees. CreateMaterials looks up the `PSSM` semantics (`PSSM.sta`, `CULL_CW`)
+///   into +0xD14, +0xD18 and +0xD1C, but nothing reads them; the Umbra depth pass is the only override DrawInstance
+///   makes. Paragon's sun and practical-light shadows are its own enhancement, so a branch casts from both faces: its
+///   shadow is the whole branch's silhouette whatever the light's angle, open root flares and stubs included, as
+///   terrain's shadow pass does (terrain.rs) and the D3D9 level-shadow reference casts (DAOElgaraShaders
+///   `LevelShadows.cpp` `SetState`, `D3DCULL_NONE`); the shadow's depth bias, not culling, keeps the lit faces clear.
+fn tree_cull_mode(two_sided: bool, descriptor: &RenderPipelineDescriptor, mesh_key: MeshPipelineKey) -> Option<Face> {
+    (!two_sided && !is_shadow_pass(descriptor, mesh_key)).then_some(Face::Back)
+}
+
+/// Whether a prepass pipeline draws a shadow map rather than the camera's depth prepass. Bevy keys a shadow view with
+/// its light's projection (`check_views_lights_need_specialization`, bevy_pbr render/light.rs: orthographic for a
+/// directional light, perspective for a point or spot light), while the camera's prepass key holds only its MSAA and
+/// prepass bits (`check_prepass_views_need_specialization`, bevy_pbr prepass/mod.rs), whose projection reads as
+/// `VIEW_PROJECTION_NONSTANDARD`.
+fn is_shadow_pass(descriptor: &RenderPipelineDescriptor, mesh_key: MeshPipelineKey) -> bool {
+    let is_prepass = descriptor
+        .vertex
+        .shader_defs
+        .iter()
+        .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"));
+    is_prepass
+        && mesh_key.intersection(MeshPipelineKey::VIEW_PROJECTION_RESERVED_BITS)
+            != MeshPipelineKey::VIEW_PROJECTION_NONSTANDARD
 }
 
 fn apply_tree_depth_and_blend(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshPipelineKey, faded: bool) {
@@ -638,6 +674,56 @@ mod tests {
     fn create_materials_0x0052d870_the_override_leaves_the_cull() {
         assert!(!DaoTreeKey::from(&tree(TreePart::Branch, 0.5)).two_sided);
         assert!(DaoTreeKey::from(&tree(TreePart::Frond, 0.5)).two_sided);
+    }
+
+    /// A branch culls in its colour pass and the camera's depth prepass as `SPT_Branch.sta` and `DepthPass.sta` do
+    /// (both `CULL_CW`), and casts its enhancement shadows (the sun's and a practical light's) from both faces, the exe
+    /// having no tree shadow pass; fronds and leaves cull nothing anywhere.
+    #[test]
+    fn create_materials_0x0052d870_branch_culls_in_colour_and_depth_but_not_in_shadow_maps() {
+        use super::tree_cull_mode;
+        use bevy::pbr::MeshPipelineKey;
+        use bevy::render::render_resource::{Face, RenderPipelineDescriptor, VertexState};
+        use bevy::shader::ShaderDefVal;
+
+        let pass = |prepass: bool| RenderPipelineDescriptor {
+            vertex: VertexState {
+                shader_defs: if prepass {
+                    vec![ShaderDefVal::Bool("PREPASS_PIPELINE".into(), true)]
+                } else {
+                    Vec::new()
+                },
+                ..default()
+            },
+            ..default()
+        };
+        let msaa = MeshPipelineKey::from_msaa_samples(4);
+        let colour = (
+            pass(false),
+            msaa | MeshPipelineKey::DEPTH_PREPASS | MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE,
+        );
+        let depth = (pass(true), msaa | MeshPipelineKey::DEPTH_PREPASS);
+        let sun = (
+            pass(true),
+            MeshPipelineKey::DEPTH_PREPASS
+                | MeshPipelineKey::VIEW_PROJECTION_ORTHOGRAPHIC
+                | MeshPipelineKey::UNCLIPPED_DEPTH_ORTHO,
+        );
+        let practical = (
+            pass(true),
+            MeshPipelineKey::DEPTH_PREPASS | MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE,
+        );
+        let branch = DaoTreeKey::from(&tree(TreePart::Branch, 1.0)).two_sided;
+        assert_eq!(tree_cull_mode(branch, &colour.0, colour.1), Some(Face::Back));
+        assert_eq!(tree_cull_mode(branch, &depth.0, depth.1), Some(Face::Back));
+        assert_eq!(tree_cull_mode(branch, &sun.0, sun.1), None);
+        assert_eq!(tree_cull_mode(branch, &practical.0, practical.1), None);
+        for part in [TreePart::Frond, TreePart::Leaf, TreePart::LeafMesh] {
+            let two_sided = DaoTreeKey::from(&tree(part, 1.0)).two_sided;
+            for (descriptor, key) in [&colour, &depth, &sun, &practical] {
+                assert_eq!(tree_cull_mode(two_sided, descriptor, *key), None, "{part:?}");
+            }
+        }
     }
 
     #[test]

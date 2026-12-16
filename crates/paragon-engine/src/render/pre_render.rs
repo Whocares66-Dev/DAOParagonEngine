@@ -18,8 +18,7 @@ use bevy::render::{GpuResourceAppExt, Render, RenderApp, RenderStartup, RenderSy
 use bevy::shader::{Shader, ShaderDefVal};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use wgpu::{QuerySet, QuerySetDescriptor, QueryType, RenderPassTimestampWrites};
 
@@ -110,24 +109,79 @@ const MAX_PASS_TIMESTAMPS: u32 = 128;
 
 enum TimerReadback {
     Idle,
-    Submitted {
-        count: u32,
-        spans: Vec<(&'static str, u32, u32)>,
-    },
-    Mapping {
-        count: u32,
-        spans: Vec<(&'static str, u32, u32)>,
-        ready: Arc<AtomicBool>,
-    },
+    Submitted,
+    Mapping(Arc<OnceLock<bool>>),
 }
 
 struct GpuPassTimerInner {
     state: TimerReadback,
-    next_idx: u32,
-    spans: Vec<(&'static str, u32, u32)>,
-    frames: u32,
-    accum: BTreeMap<&'static str, (f64, u32)>,
+    labels: Vec<&'static str>,
+    stats: PassTimings,
     last_log: Instant,
+}
+
+#[derive(Default)]
+struct PassTimings {
+    frames: u32,
+    span_ms: f64,
+    passes: BTreeMap<&'static str, (f64, u32)>,
+}
+
+impl PassTimings {
+    fn record(&mut self, labels: &[&'static str], bytes: &[u8], period_ns: f64) {
+        let ms_per_tick = period_ns / 1_000_000.0;
+        let mut intervals: Vec<_> = labels
+            .iter()
+            .zip(bytes.as_chunks::<16>().0)
+            .map(|(&label, pair)| {
+                let begin = u64::from_le_bytes(*pair.first_chunk().unwrap());
+                let end = u64::from_le_bytes(*pair.last_chunk().unwrap());
+                (begin, end, label)
+            })
+            .collect();
+        // Encoding order need not be GPU start order. On Metal the vertex and fragment stages can overlap.
+        // Attribute overlap once, to the earlier pass. Only the elapsed span includes gaps between passes.
+        intervals.sort_by_key(|p| p.0);
+        let Some(&(first, _, _)) = intervals.first() else {
+            return;
+        };
+        let mut last = first;
+        for (begin, end, label) in intervals {
+            let entry = self.passes.entry(label).or_default();
+            entry.0 += end.saturating_sub(last.max(begin)) as f64 * ms_per_tick;
+            entry.1 += 1;
+            last = last.max(end);
+        }
+        self.span_ms += (last - first) as f64 * ms_per_tick;
+        self.frames += 1;
+    }
+
+    fn summary(&self) -> String {
+        let frames = f64::from(self.frames);
+        let mut rows: Vec<_> = self
+            .passes
+            .iter()
+            .map(|(label, &(ms, calls))| (label, ms, calls))
+            .collect();
+        rows.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let sum = self.passes.values().map(|(ms, _)| ms).sum::<f64>() / frames;
+        let span = self.span_ms / frames;
+        let mut line = format!(
+            "PARAGON_GPU passes ({} frames, sum={sum:.2}ms, span={span:.2}ms)",
+            self.frames
+        );
+        for (label, ms, calls) in rows {
+            use std::fmt::Write;
+            write!(
+                line,
+                " {label}={:.2}ms ({:.1}x)",
+                ms / frames,
+                f64::from(calls) / frames
+            )
+            .unwrap();
+        }
+        line
+    }
 }
 
 /// Pass-boundary hardware GPU timer using `RenderPassDescriptor::timestamp_writes`
@@ -149,14 +203,12 @@ impl GpuPassTimer {
     /// the previous frame's readback is in flight or the query set is full.
     pub(crate) fn allocate(&self, label: &'static str) -> Option<(u32, u32)> {
         let mut inner = self.inner.lock().expect("gpu pass timer lock");
-        if !matches!(inner.state, TimerReadback::Idle) || inner.next_idx + 2 > MAX_PASS_TIMESTAMPS {
+        let begin = inner.query_count();
+        if !matches!(inner.state, TimerReadback::Idle) || begin + 2 > MAX_PASS_TIMESTAMPS {
             return None;
         }
-        let begin = inner.next_idx;
-        let end = begin + 1;
-        inner.next_idx += 2;
-        inner.spans.push((label, begin, end));
-        Some((begin, end))
+        inner.labels.push(label);
+        Some((begin, begin + 1))
     }
 
     /// Builds a `RenderPassTimestampWrites` referencing a slot reserved by [`Self::allocate`].
@@ -200,13 +252,18 @@ fn init_gpu_pass_timer(mut commands: Commands, device: Res<RenderDevice>, queue:
         timestamp_period_ns,
         inner: Mutex::new(GpuPassTimerInner {
             state: TimerReadback::Idle,
-            next_idx: 0,
-            spans: Vec::new(),
-            frames: 0,
-            accum: BTreeMap::new(),
+            labels: Vec::new(),
+            stats: PassTimings::default(),
             last_log: Instant::now(),
         }),
     });
+}
+
+impl GpuPassTimerInner {
+    // Every allocation reserves consecutive begin/end queries. Keep the labels until readback finishes.
+    fn query_count(&self) -> u32 {
+        self.labels.len() as u32 * 2
+    }
 }
 
 fn poll_gpu_pass_timer(timer: Option<Res<GpuPassTimer>>, device: Res<RenderDevice>) {
@@ -214,76 +271,34 @@ fn poll_gpu_pass_timer(timer: Option<Res<GpuPassTimer>>, device: Res<RenderDevic
         return;
     };
     let mut inner = timer.inner.lock().expect("gpu pass timer lock");
-    match std::mem::replace(&mut inner.state, TimerReadback::Idle) {
+    match &inner.state {
         TimerReadback::Idle => {}
-        TimerReadback::Submitted { count, spans } => {
-            let ready = Arc::new(AtomicBool::new(false));
+        TimerReadback::Submitted => {
+            let ready = Arc::new(OnceLock::new());
             let flag = Arc::clone(&ready);
-            let slice = timer.read_buf.slice(..u64::from(count) * 8);
+            let slice = timer.read_buf.slice(..u64::from(inner.query_count()) * 8);
             slice.map_async(MapMode::Read, move |res| {
-                if res.is_ok() {
-                    flag.store(true, Ordering::Release);
-                }
+                let _ = flag.set(res.is_ok());
             });
             let _ = device.wgpu_device().poll(wgpu::PollType::Poll);
-            inner.state = TimerReadback::Mapping { count, spans, ready };
+            inner.state = TimerReadback::Mapping(ready);
         }
-        TimerReadback::Mapping { count, spans, ready } => {
+        TimerReadback::Mapping(ready) => {
             let _ = device.wgpu_device().poll(wgpu::PollType::Poll);
-            if !ready.load(Ordering::Acquire) {
-                inner.state = TimerReadback::Mapping { count, spans, ready };
-                return;
-            }
-            if let Ok(view) = timer.read_buf.slice(..u64::from(count) * 8).get_mapped_range() {
-                let ticks: Vec<u64> = view.as_chunks::<8>().0.iter().map(|&b| u64::from_le_bytes(b)).collect();
-                let mut prev_end: Option<u64> = None;
-                let mut first_begin: Option<u64> = None;
-                let mut last_end: u64 = 0;
-                for (label, begin, end) in spans {
-                    if let (Some(&t0), Some(&t1)) = (ticks.get(begin as usize), ticks.get(end as usize)) {
-                        first_begin = Some(first_begin.map_or(t0, |fb| fb.min(t0)));
-                        last_end = last_end.max(t1);
-                        // On Apple Silicon TBDR, `begin` is vertex-stage start and `end` is fragment-stage end,
-                        // so `t1 - t0` overlaps across passes. Measuring `t1 - max(prev_end, t0)` gives true
-                        // non-overlapping GPU completion time per pass whose sum matches total GPU wall time.
-                        let start = prev_end.map_or(t0, |pe| pe.max(t0));
-                        let ms = (t1.saturating_sub(start) as f64) * timer.timestamp_period_ns / 1_000_000.0;
-                        prev_end = Some(prev_end.map_or(t1, |pe| pe.max(t1)));
-                        let entry = inner.accum.entry(label).or_insert((0.0, 0));
-                        entry.0 += ms;
-                        entry.1 += 1;
-                    }
+            let Some(&mapped) = ready.get() else { return };
+            if mapped {
+                let slice = timer.read_buf.slice(..u64::from(inner.query_count()) * 8);
+                if let Ok(view) = slice.get_mapped_range() {
+                    let GpuPassTimerInner { stats, labels, .. } = &mut *inner;
+                    stats.record(labels, &view, timer.timestamp_period_ns);
                 }
-                if let Some(fb) = first_begin {
-                    let span_ms = (last_end.saturating_sub(fb) as f64) * timer.timestamp_period_ns / 1_000_000.0;
-                    let entry = inner.accum.entry("_total_span").or_insert((0.0, 0));
-                    entry.0 += span_ms;
-                    entry.1 += 1;
-                }
+                timer.read_buf.unmap();
             }
-            timer.read_buf.unmap();
-            inner.frames += 1;
-            inner.next_idx = 0;
-            if inner.last_log.elapsed() >= Duration::from_secs(1) && inner.frames > 0 {
-                let frames = f64::from(inner.frames);
-                let mut rows: Vec<(&'static str, f64, f64)> = inner
-                    .accum
-                    .iter()
-                    .map(|(&label, &(ms, calls))| (label, ms / frames, f64::from(calls) / frames))
-                    .collect();
-                rows.sort_by(|a, b| b.1.total_cmp(&a.1));
-                let total: f64 = rows.iter().map(|r| r.1).sum();
-                let summary: Vec<String> = rows
-                    .iter()
-                    .map(|(l, ms, calls)| format!("{l}={ms:.2}ms ({calls:.1}x)"))
-                    .collect();
-                info!(
-                    "PARAGON_GPU metal passes ({} frames, sum={total:.2}ms): {}",
-                    inner.frames,
-                    summary.join(", ")
-                );
-                inner.accum.clear();
-                inner.frames = 0;
+            inner.labels.clear();
+            inner.state = TimerReadback::Idle;
+            if inner.last_log.elapsed() >= Duration::from_secs(1) && inner.stats.frames > 0 {
+                info!("{}", inner.stats.summary());
+                inner.stats = PassTimings::default();
                 inner.last_log = Instant::now();
             }
         }
@@ -299,15 +314,14 @@ fn resolve_gpu_pass_timer(
         return;
     };
     let mut inner = timer.inner.lock().expect("gpu pass timer lock");
-    if !matches!(inner.state, TimerReadback::Idle) || inner.next_idx == 0 {
+    if !matches!(inner.state, TimerReadback::Idle) || inner.labels.is_empty() {
         return;
     }
-    let count = inner.next_idx;
-    let spans = std::mem::take(&mut inner.spans);
+    let count = inner.query_count();
     let encoder = ctx.command_encoder();
     encoder.resolve_query_set(&timer.query_set, 0..count, &timer.resolve_buf, 0);
     encoder.copy_buffer_to_buffer(&timer.resolve_buf, 0, &timer.read_buf, 0, u64::from(count) * 8);
-    inner.state = TimerReadback::Submitted { count, spans };
+    inner.state = TimerReadback::Submitted;
 }
 
 /// Per-frame shared command encoder for pre-render GPU compute dispatches and texture/buffer copies.
@@ -457,4 +471,19 @@ fn fullscreen_descriptors_preserve_color_and_msaa_state() {
             }
         );
     }
+}
+
+#[test]
+fn gpu_pass_sum_counts_overlap_once_and_excludes_gaps() {
+    let mut stats = PassTimings::default();
+    let ticks = [15_u64, 25, 10, 20, 30, 34];
+    let bytes: Vec<_> = ticks.into_iter().flat_map(u64::to_le_bytes).collect();
+    stats.record(&["a", "b", "a"], &bytes, 1_000_000.0);
+    stats.record(&["b"], &bytes[..16], 1_000_000.0);
+    assert_eq!(stats.passes["a"], (9.0, 2));
+    assert_eq!(stats.passes["b"], (20.0, 2));
+    assert_eq!(
+        stats.summary(),
+        "PARAGON_GPU passes (2 frames, sum=14.50ms, span=17.00ms) b=10.00ms (1.0x) a=4.50ms (1.0x)"
+    );
 }

@@ -21,7 +21,7 @@ pub use objects::{
     pick_skips, targeted_player,
 };
 pub use scenes::{
-    GUI_OPENED, changes_hero, edges, go_to_gui_with_follower, gui_closed, gui_opened,
+    GUI_OPENED, changes_hero, go_to_gui_with_follower, gui_closed, gui_opened,
     handle_message_show_container_gui_message, keeps_world_map_up, levelup_target,
 };
 pub use tables::{

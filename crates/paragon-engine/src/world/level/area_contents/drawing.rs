@@ -224,6 +224,9 @@ pub(super) enum Finish {
         object: u32,
         equipped: Option<crate::world::level::redraw::DrawnEquipped>,
         row: Option<i32>,
+        /// What its template's read equipped it with, where its figure was drawn from that template alone
+        /// ([`DrawnIn`](crate::world::level::redraw::DrawnIn)); none for one a save restores, drawn as saved.
+        worn: Option<Vec<paragon_assets::LookItem>>,
     },
 }
 
@@ -256,12 +259,18 @@ fn finish_area(d: &mut Drawing, area: &Area, drawn: AreaDrawn, finish: Vec<Finis
                 object,
                 equipped,
                 row,
+                worn,
             } => {
                 let (Some((entity, built)), Some(placed)) = (creatures[index].take(), area.creatures.get(index)) else {
                     continue;
                 };
                 if let Some(equipped) = equipped {
                     d.commands.entity(entity).insert(equipped);
+                }
+                if let Some(worn) = worn {
+                    d.commands
+                        .entity(entity)
+                        .insert(crate::world::level::redraw::DrawnIn(worn));
                 }
                 if let Some(row) = row {
                     d.commands

@@ -749,7 +749,13 @@ pub(crate) mod tests {
             eprintln!("Skipping GPU assertions because wgpu found no adapter");
             return None;
         };
-        let (device, queue) = block_on(adapter.request_device(&Default::default())).unwrap();
+        // Ruffle picks its sample count from the adapter's format capabilities. Enable those counts
+        // on the test device too, so an adapter advertising 8x MSAA can create the movie pipeline.
+        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: adapter.features() & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES,
+            ..default()
+        }))
+        .unwrap();
         Some(Device {
             instance,
             adapter,

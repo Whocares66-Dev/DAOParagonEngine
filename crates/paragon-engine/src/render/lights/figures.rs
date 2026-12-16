@@ -715,7 +715,7 @@ pub(super) const AMBIENT_W: f32 = 1.0;
 /// Bind the full point-light slice and the sun and probe uniforms to a figure's material.
 fn fill_figure(
     materials: &mut ResMut<Assets<DaoCharacter>>,
-    character_lights: Option<&mut CharacterLights>,
+    mut character_lights: Option<&mut CharacterLights>,
     handle: &Handle<DaoCharacter>,
     points: &[CharacterLightData],
     sun_colour: Vec4,
@@ -739,34 +739,34 @@ fn fill_figure(
         || params.dynamic_light != [Vec4::ZERO; 2]
         || sun_colour != params.sun_color
         || sun_direction != params.sun_direction
-        || *irradiance != params.irradiance
         || *cube != material.reflection;
-    if uniforms_changed {
-        if let Some(mut material) = materials.get_mut(handle) {
-            let params = &mut material.params;
-            params.ambient = ambient;
-            if points_changed {
-                params.set_character_lights(points);
-                if let Some(character_lights) = character_lights {
-                    character_lights.mark_material_dirty(handle.id());
-                }
-            }
-            params.dynamic_light = [Vec4::ZERO; 2];
-            params.sun_color = sun_colour;
-            params.sun_direction = sun_direction;
-            params.irradiance = *irradiance;
-            if *cube != material.reflection {
-                material.reflection = cube.clone();
+    let probe_changed = *irradiance != params.irradiance;
+
+    // Only uniform and texture changes require Bevy to re-prepare the material. The shared light
+    // buffers carry both torch flicker and the probe sampled at the figure's animated position.
+    if uniforms_changed && let Some(mut material) = materials.get_mut(handle) {
+        let params = &mut material.params;
+        params.ambient = ambient;
+        params.dynamic_light = [Vec4::ZERO; 2];
+        params.sun_color = sun_colour;
+        params.sun_direction = sun_direction;
+        if *cube != material.reflection {
+            material.reflection = cube.clone();
+        }
+    }
+    if (points_changed || probe_changed)
+        && let Some(material) = materials.bypass_change_detection().get_mut_untracked(handle)
+    {
+        if points_changed {
+            material.params.set_character_lights(points);
+            if let Some(lights) = character_lights.as_deref_mut() {
+                lights.mark_material_dirty(handle.id());
             }
         }
-    } else if points_changed {
-        // Point lights are read from the shared `CHARACTER_LIGHTS` storage buffer rather than the
-        // material uniform block. Bypass `ResMut<Assets<DaoCharacter>>` change detection as well as
-        // `AssetEvent<DaoCharacter>` so flicker updates stay on the incremental `dirty_materials` path.
-        if let Some(material) = materials.bypass_change_detection().get_mut_untracked(handle) {
-            material.params.set_character_lights(points);
-            if let Some(character_lights) = character_lights {
-                character_lights.mark_material_dirty(handle.id());
+        if probe_changed {
+            material.params.irradiance = *irradiance;
+            if let Some(lights) = character_lights {
+                lights.update_irradiance(handle.id(), irradiance);
             }
         }
     }

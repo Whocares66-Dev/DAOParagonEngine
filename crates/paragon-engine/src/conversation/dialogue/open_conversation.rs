@@ -241,7 +241,9 @@ impl Dialogue {
             .filter(|_| offered)
             .filter_map(|r| match r {
                 Reply::Continue => Some(talks.empty_reply(waits)),
-                Reply::Line(i) => file.line(*i).map(|l| talks.reply(l.text, l.icon, waits)),
+                Reply::Line(i) => file
+                    .line(*i)
+                    .map(|l| talks.reply(l.text, l.inline_text.as_deref(), l.icon, waits)),
             })
             .collect();
         // Conversation.HasResponses excludes a lone blank automatic continue. The movie
@@ -249,7 +251,7 @@ impl Dialogue {
         // intermediate list loses the notification when real choices immediately follow.
         let ready = !responses.is_empty() && !matches!(responses.as_slice(), [(text, _)] if text.is_empty());
         Some(paragon_core::gui::tree::ConversationView {
-            line: talks.text(npc.text),
+            line: talks.line_text(npc.text, npc.inline_text.as_deref()),
             responses,
             ready,
             has_voice: self.mode.has_voice(),
@@ -279,7 +281,10 @@ impl Dialogue {
             .replies()
             .iter()
             .map(|r| {
-                let words = talks.text(r.line().map_or(u32::MAX, |i| file.text(i)));
+                let words = match r.line().and_then(|i| file.line(i)) {
+                    Some(l) => talks.line_text(l.text, l.inline_text.as_deref()),
+                    None => String::new(),
+                };
                 if words.is_empty() {
                     "[Continue]".to_owned()
                 } else {
@@ -287,7 +292,7 @@ impl Dialogue {
                 }
             })
             .collect();
-        Some((speaker, talks.text(npc.text), replies))
+        Some((speaker, talks.line_text(npc.text, npc.inline_text.as_deref()), replies))
     }
 }
 

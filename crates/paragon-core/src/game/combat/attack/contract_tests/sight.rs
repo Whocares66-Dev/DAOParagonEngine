@@ -7,7 +7,7 @@ use super::*;
 use crate::game::combat::attack::line_of_sight::{
     CREATURE_SIGHT_MASK, DEFAULT_HEAD, NO_IGNORE, PLACEABLE_SIGHT_MASK, PLC_AT_DEST_AREA_TAG, RAISED_END_REACH,
     SIGHT_BLOCKING_DOOR, attack_sight_ray, head_height, line_of_sight_passes, line_of_sight_raised, point_sight_ray,
-    ranged_sight_offset, sight_ray,
+    ranged_sight_offset, sight_ray, use_sight,
 };
 use crate::game::combat::attack::tests_support::{PLAIN, weapon};
 use crate::game::combat::combat_data::DrawnHand;
@@ -245,7 +245,6 @@ fn a_transition_buried_in_a_ramp_can_be_used_but_not_through_a_wall() {
     let visible = |r: crate::game::combat::attack::line_of_sight::SightRay| {
         r.to == floor && r.end == floor && r.mask == CREATURE_SIGHT_MASK
     };
-    use crate::game::combat::attack::line_of_sight::use_sight;
     assert!(use_sight(&mut f.game, me, portal, visible));
     assert!(!use_sight(&mut f.game, me, portal, |_| false));
     assert!(!use_sight(&mut f.game, me, ordinary, visible));

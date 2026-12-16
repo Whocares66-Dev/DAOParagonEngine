@@ -78,9 +78,11 @@ pub(in crate::ui::gui) fn script_screen_asks(
     }
 }
 
-/// A full-screen scene a message has shown: what its show does that needs the install and the scripts. Any loot panel
-/// is let go; the skills' and the spells' list is made before the movie's first read of it; the journal's show fills
-/// its groups (0x00708280) before the movie reads them.
+/// A full-screen scene a message has shown: what its show does that needs the install and the scripts. A loot panel the
+/// show closed is let go (`inventory_was_up`: whether the inventory was up before it, core's
+/// `Tree::shown_alone_lets_container_go`: the inventory a script's OpenInventory asked for under a conversation, shown
+/// now that it is over, keeps its container); the skills' and the spells' list is made before the movie's first read
+/// of it; the journal's show fills its groups (0x00708280) before the movie reads them.
 pub(super) fn full_screen_shown(
     tree: &SharedTree,
     world: &mut paragon_core::world::World,
@@ -88,8 +90,11 @@ pub(super) fn full_screen_shown(
     cache: &crate::scripting::ScriptCache,
     talks: &Talks,
     screen: Screen,
+    inventory_was_up: bool,
 ) {
-    if world.interface().open_container.is_some() {
+    if world.interface().open_container.is_some()
+        && paragon_core::gui::tree::Tree::shown_alone_lets_container_go(screen, inventory_was_up)
+    {
         world.interface_mut().open_container = None;
     }
     let selected = {

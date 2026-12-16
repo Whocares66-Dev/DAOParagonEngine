@@ -25,12 +25,16 @@ use paragon_formats::plot::LocalisedString;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// A line of the test's conversation; `text` `u32::MAX` for none. A line with a strref carries the string as its own
+/// embedded text: the fixture install has no talk tables, and a strref they do not hold reads as empty
+/// (`LocString::Resolve` 0x004D1D50 assigns "" where `CTlkTable::GetString` 0x004E4990 finds nothing), which would make
+/// an NPC line passed over (`OfferReplies` 0x007F1A40) and a reply a continue taken by itself (`Update` 0x0068DDD0).
 fn line(kind: Kind, text: u32, next: Option<u32>) -> Line {
     Line {
         kind,
         text: (text != u32::MAX).then_some(LocalisedString {
             strref: text,
-            ..default()
+            text: format!("Line {text}."),
         }),
         children: next.into_iter().collect(),
         no_vo_in_game: Some(1),
