@@ -86,33 +86,6 @@ fn per_cell<T: Clone>(mut list: Vec<T>, columns: i32, rows: i32) -> Vec<T> {
 }
 
 impl Grid {
-    /// Load the level before any dynamic navigation stamps. Cell kinds below 7 are open
-    /// (Grid::CellKind, 0x00A49070). Missing or out-of-range cells never authorize stepping.
-    #[cfg(feature = "native")]
-    pub fn add_collision(&self, scene: &mut crate::Collision, physics: &[u8]) -> Result<usize> {
-        let open = |row: usize, col: usize| {
-            self.cells
-                .get(row * self.columns as usize + col)
-                .is_some_and(|b| b & 15 < 7)
-        };
-        let shapes = scene.add_level_with_navigation(physics, |x, y| {
-            let col = ((x - self.base[0]) / self.cell_size).floor();
-            let row = ((y - self.base[1]) / self.cell_size).floor();
-            (0.0..self.columns as f32).contains(&col)
-                && (0.0..self.rows as f32).contains(&row)
-                && open(row as usize, col as usize)
-        })?;
-        // The same open cells, for the capsule's own test of what it meets (`Collision::set_navigation`).
-        scene.set_navigation(
-            [self.base[0], self.base[1]],
-            self.cell_size,
-            u32::try_from(self.columns).unwrap_or(0),
-            u32::try_from(self.rows).unwrap_or(0),
-            |row, col| open(row as usize, col as usize),
-        )?;
-        Ok(shapes)
-    }
-
     /// Reads the walk grid of a level's layout (`<level>.arl`). Returns `Ok(None)` when the `.arl` is a valid GFF4
     /// layout that legitimately defines no walk grid (e.g. a cutscene-only layout such as `den510c`), and `Err` when
     /// the `.arl` bytes are corrupted or unreadable.

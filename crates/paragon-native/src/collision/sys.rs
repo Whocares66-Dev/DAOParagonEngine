@@ -83,7 +83,6 @@ impl DlParsedMesh {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct DlParsedLevelShape {
-    pub open_footprint: u32,
     pub kind: u32,
     pub bits0: u32,
     pub room: i32,
@@ -125,15 +124,6 @@ unsafe extern "C" {
         shapes: *const DlParsedLevelShape,
         shape_count: usize,
     ) -> i64;
-    pub fn dl_collision_set_navigation(
-        collision: *mut DlCollision,
-        base_x: f32,
-        base_y: f32,
-        cell_size: f32,
-        columns: u32,
-        rows: u32,
-        open: *const u8,
-    ) -> i32;
     pub fn dl_collision_add_prop_parsed(
         collision: *mut DlCollision,
         shapes: *const DlParsedPropShape,

@@ -152,7 +152,6 @@ struct Solid
     Pose localPose;
     std::int32_t room = -1;
     std::int32_t sound = 0;
-    std::optional<float> clutterTop = std::nullopt;
 };
 
 struct LazyBounds
@@ -246,8 +245,6 @@ struct dl_collision
     std::map<std::pair<std::uint64_t, std::size_t>, std::shared_ptr<const physics::Mesh>> meshCache;
     std::unique_ptr<physics::ControllerScene> controllerScene;
     std::vector<physics::Capsule> controllerOthersScratch;
-    // The level's walk grid for the controller (dl_collision_set_navigation), none until given.
-    std::shared_ptr<const physics::Navigation> navigation;
 };
 
 namespace
@@ -634,7 +631,6 @@ extern "C"
                     Fail("null meshes pointer");
                     return -1;
                 }
-                std::vector<size_t> openFootprints;
                 int64_t added = 0;
                 for (size_t i = 0; i < shape_count; ++i)
                 {
@@ -654,8 +650,6 @@ extern "C"
                     }
                     else if (PrimitiveKind(kind))
                     {
-                        if (s.open_footprint)
-                            openFootprints.push_back(c->solids.size());
                         c->solids.push_back({s.bits0, kind, {s.dimensions[0], s.dimensions[1], s.dimensions[2]},
                                              s.radius, s.height, pose, Pose{}, s.room, s.sound});
                         ++added;
@@ -663,54 +657,10 @@ extern "C"
                 }
                 c->level.Build();
                 c->solidIndex = c->solids.empty() ? nullptr : SolidIndex(c->solids);
-                // Require a walkable floor intersecting the box, independently of actor order.
-                // Keep its absolute top for the CCT only. Other queries see the original mask.
-                for (const auto index : openFootprints)
-                {
-                    auto &s = c->solids[index];
-                    const auto bounds = physics::BoundsOf(s.kind, s.dimensions, s.radius, s.height, s.pose);
-                    Point from = s.pose.translation;
-                    from[2] = bounds[1][2];
-                    dl_collision_hit floor{};
-                    if (NearestHit(*c, from, {0, 0, -1}, physics::kWalkable, kRayEpsilon,
-                                   from[2] - bounds[0][2] + kRayEpsilon, floor) && floor.prop < 0)
-                        s.clutterTop = from[2];
-                }
                 c->controllerScene.reset();
                 return added;
             },
             int64_t{-1});
-    }
-
-    int dl_collision_set_navigation(dl_collision *c, float base_x, float base_y, float cell_size, uint32_t columns,
-                                    uint32_t rows, const uint8_t *open)
-    {
-        return Guard(
-            [&]() -> int {
-                const auto count = static_cast<size_t>(columns) * rows;
-                if (!c || (count > 0 && !open))
-                {
-                    Fail("null collision scene or navigation cells");
-                    return -1;
-                }
-                if (!std::isfinite(base_x) || !std::isfinite(base_y) || !std::isfinite(cell_size) || cell_size <= 0.0F)
-                {
-                    Fail("invalid navigation grid");
-                    return -1;
-                }
-                auto navigation = std::make_shared<physics::Navigation>();
-                navigation->baseX = base_x;
-                navigation->baseY = base_y;
-                navigation->cell = cell_size;
-                navigation->columns = columns;
-                navigation->rows = rows;
-                navigation->open.assign(open, open + count);
-                c->navigation = std::move(navigation);
-                if (c->controllerScene)
-                    c->controllerScene->SetNavigation(c->navigation);
-                return 0;
-            },
-            -1);
     }
 
     int64_t dl_collision_add_prop_parsed(dl_collision *c, const dl_parsed_prop_shape *shapes, size_t shape_count,
@@ -1300,11 +1250,9 @@ extern "C"
             {
                 auto scene = std::make_unique<physics::ControllerScene>();
                 for (const auto &mesh : c->level.entries)
-                    scene->Add(*mesh.mesh, mesh.bits0, mesh.pose, true, true);
+                    scene->Add(*mesh.mesh, mesh.bits0, mesh.pose);
                 for (const auto &s : c->solids)
-                    scene->Add(s.kind, s.dimensions, s.radius, s.height, s.pose, s.bits0, false, true, s.clutterTop,
-                               true);
-                scene->SetNavigation(c->navigation);
+                    scene->Add(s.kind, s.dimensions, s.radius, s.height, s.pose, s.bits0);
                 for (auto &prop : c->props)
                     AttachPropToControllerScene(*scene, prop);
                 c->controllerScene = std::move(scene);

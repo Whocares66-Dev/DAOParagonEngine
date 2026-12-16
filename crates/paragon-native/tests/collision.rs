@@ -149,65 +149,42 @@ fn sdk_controller_stops_at_walls_and_slides_with_sdk_policy() {
     assert_ne!(moved.flags & 4, 0);
 }
 
+/// A 0.32 m box across the floor is a step within the capsule's 0.5 m, climbed alike whether its mask says Nonwalkable
+/// (0x01000020) or Walkable (0x02000020): the exe's controller move (`CCCreature::UpdateController` 0x006B6880, one
+/// `NxController::move` under 0x2011134) reads no shape's mask beyond that filter, and NxCharacter 2.8 knows none of
+/// the game's bits (DAOLib dev/PATHFINDING.md, "The controller's descriptor and its move"). A sword lying on the floor
+/// is walked over.
 #[test]
-fn sdk_controller_does_not_climb_low_nonwalkable_props_but_still_climbs_walkable_steps() {
-    // Low 0.32 m box marked STATIC_GEOMETRY | NONWALKABLE (0x0100_0020 = 16777248):
-    // must block/slide along the floor instead of stepping up onto it.
-    let mut nonwalkable_scene = level(
-        "",
-        concat!(
-            r#"<NxBoxShapeDesc dimensions="20 20 0.5"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 0 0 -0.5</localPose><NxGroupsMask bits0="33554464"/></NxShapeDesc></NxBoxShapeDesc>"#,
-            r#"<NxBoxShapeDesc dimensions="0.5 2 0.16"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 1.5 0 0.16</localPose><NxGroupsMask bits0="16777248"/></NxShapeDesc></NxBoxShapeDesc>"#,
-        ),
-        IDENTITY,
-    );
-    let mut centre = [0.0f32, 0.0, 0.85];
-    for _ in 0..10 {
-        let moved = nonwalkable_scene
-            .move_controller(
-                ControllerMove {
-                    centre,
-                    ..controller_move([0.2, 0.1, -9.81])
-                },
-                &[],
-            )
-            .unwrap();
-        centre = moved.centre;
-        assert!(
-            centre[2] < 0.87,
-            "controller climbed onto low NONWALKABLE prop: {moved:?}"
+fn a_low_step_is_climbed_whatever_its_walkable_bits() {
+    let mut ends = Vec::new();
+    for bits in [0x0100_0020, 0x0200_0020] {
+        let mut scene = level(
+            "",
+            &format!(
+                r#"<NxBoxShapeDesc dimensions="20 20 0.5"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 0 0 -0.5</localPose><NxGroupsMask bits0="33554464"/></NxShapeDesc></NxBoxShapeDesc><NxBoxShapeDesc dimensions="0.5 2 0.16"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 1.5 0 0.16</localPose><NxGroupsMask bits0="{bits}"/></NxShapeDesc></NxBoxShapeDesc>"#
+            ),
+            IDENTITY,
         );
+        let mut centre = [0.0f32, 0.0, 0.85];
+        for _ in 0..10 {
+            centre = scene
+                .move_controller(
+                    ControllerMove {
+                        centre,
+                        ..controller_move([0.2, 0.0, -9.81])
+                    },
+                    &[],
+                )
+                .unwrap()
+                .centre;
+        }
+        assert!(
+            (centre[2] - 1.17).abs() < 0.03,
+            "bits {bits:#x}: the 0.32 m step is climbed (centre z about 1.17): {centre:?}"
+        );
+        ends.push(centre);
     }
-    assert!(centre[0] < 1.0, "passed through blocked box: {centre:?}");
-    assert!(centre[1] > 0.5, "should still slide along the obstacle: {centre:?}");
-
-    // Same 0.32 m step marked STATIC_GEOMETRY | WALKABLE (0x0200_0020 = 33554464):
-    // must climb normally via stepOffset.
-    let mut walkable_scene = level(
-        "",
-        concat!(
-            r#"<NxBoxShapeDesc dimensions="20 20 0.5"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 0 0 -0.5</localPose><NxGroupsMask bits0="33554464"/></NxShapeDesc></NxBoxShapeDesc>"#,
-            r#"<NxBoxShapeDesc dimensions="0.5 2 0.16"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 1.5 0 0.16</localPose><NxGroupsMask bits0="33554464"/></NxShapeDesc></NxBoxShapeDesc>"#,
-        ),
-        IDENTITY,
-    );
-    let mut centre = [0.0f32, 0.0, 0.85];
-    for _ in 0..10 {
-        let moved = walkable_scene
-            .move_controller(
-                ControllerMove {
-                    centre,
-                    ..controller_move([0.2, 0.0, -9.81])
-                },
-                &[],
-            )
-            .unwrap();
-        centre = moved.centre;
-    }
-    assert!(
-        (centre[2] - 1.17).abs() < 0.03,
-        "controller should climb walkable 0.32 m step (expected centre.z ~1.17): {centre:?}"
-    );
+    assert_eq!(ends[0], ends[1], "the mask makes no difference");
 
     // Small flat floor clutter (like `prp_wpnsword_01_0`: a 0.073 m radius capsule lying flat on the
     // floor with PROPS | NONWALKABLE) must be walked right over instead of acting as a wall.
@@ -890,116 +867,86 @@ fn a_low_square_lip_across_a_walkable_floor_does_not_trap_small_steps() {
     }
 }
 
-/// A non-walkable kerb of the level lying across the walker's way, its near half over open cells of the walk grid and
-/// its far half over closed ones, so its footprint is not open and it is no floor clutter. As a triangle mesh, where
-/// the grid is open the capsule climbs it within its step, as the exe's does (NxController::move, DAOLib
-/// dev/PATHFINDING.md "moveCharacter"); where the grid is closed, above the step, with no grid given, or as a box (a
-/// hearth's kind), the rule that keeps capsules off props stands. Ostagar's ramp has such an end of a side wall's
-/// mesh, 0.36 m high on open cells.
+/// A kerb across the floor, a triangle mesh 0.36 m high: the capsule steps over it within its 0.5 m step and comes down
+/// beyond, whatever its mask (Nonwalkable 0x01000020, Walkable 0x02000020 or the static bit alone), and with a 0.2 m
+/// step it is a wall (the step is counted from the capsule's bottom, which stands the 0.1 m skin over the floor). The exe's move reads no mask and no walk grid (`CCCreature::UpdateController` 0x006B6880); a
+/// mesh's triangle is judged by NxCharacter's own tests, which PhysX 5 makes of it too (DAOLib dev/PATHFINDING.md,
+/// "moveCharacter"). Ostagar's ramp has such an end of a side wall's mesh, 0.36 m high where a path crosses it.
 #[test]
-fn controller_climbs_a_low_nonwalkable_level_mesh_only_over_open_navigation_cells() {
+fn a_low_kerb_mesh_is_stepped_over_whatever_its_mask() {
     const TOP: f32 = 0.36;
     const FLOOR: &str = r#"<NxBoxShapeDesc dimensions="20 20 0.5"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 0 0 -0.5</localPose><NxGroupsMask bits0="33554464"/></NxShapeDesc></NxBoxShapeDesc>"#;
-    for (mesh, along, grid, step, crosses) in [
-        (true, 0.5, true, 0.5, true),
-        (true, -0.5, true, 0.5, false),
-        (true, 0.5, false, 0.5, false),
-        (true, 0.5, true, 0.3, false),
-        (false, 0.5, true, 0.5, false),
-    ] {
-        let half = TOP * 0.5;
-        let (meshes, kerb) = if mesh {
-            (
-                format!(
-                    r#"<NxTriangleMeshDesc id="kerb"><NxSimpleTriangleMesh>
-                    <points>0.75 -1 0 1.25 -1 0 1.25 1 0 0.75 1 0 0.75 -1 {TOP} 1.25 -1 {TOP} 1.25 1 {TOP} 0.75 1 {TOP}</points>
-                    <triangles>4 5 6 4 6 7 0 3 7 0 7 4 1 5 6 1 6 2 0 4 5 0 5 1 3 2 6 3 6 7</triangles>
-                    </NxSimpleTriangleMesh></NxTriangleMeshDesc>"#
-                ),
-                r#"<NxTriangleMeshShapeDesc meshData="kerb"><NxShapeDesc><NxGroupsMask bits0="16777248"/></NxShapeDesc></NxTriangleMeshShapeDesc>"#.to_owned(),
-            )
-        } else {
-            (
-                String::new(),
-                format!(
-                    r#"<NxBoxShapeDesc dimensions="0.25 1 {half}"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 1 0 {half}</localPose><NxGroupsMask bits0="16777248"/></NxShapeDesc></NxBoxShapeDesc>"#
-                ),
-            )
-        };
-        let mut scene = Collision::new();
-        scene
-            .add_level_with_navigation(
-                &level_bytes(&meshes, &format!("{kerb}{FLOOR}"), IDENTITY, None),
-                |_, y| y >= 0.,
-            )
-            .unwrap();
-        if grid {
-            // Half-metre cells from (-20, -20): open where y is 0 or more.
-            scene
-                .set_navigation([-20., -20.], 0.5, 80, 80, |row, _| row >= 40)
-                .unwrap();
-        }
-        let mut centre = [0., along, 0.8];
-        let mut peak = centre[2];
-        for _ in 0..40 {
-            centre = scene
-                .move_controller(
-                    ControllerMove {
-                        centre,
-                        radius: 0.21,
-                        height: 0.98,
-                        step_offset: step,
-                        ..controller_move([0.05, 0., -9.81])
-                    },
-                    &[],
-                )
-                .unwrap()
-                .centre;
-            peak = peak.max(centre[2]);
-        }
-        let case = format!("mesh {mesh}, along {along}, grid {grid}, step {step}: {centre:?}, peak {peak}");
-        assert!((centre[2] - 0.8).abs() < 0.03, "{case}");
-        if crosses {
-            assert!(centre[0] > 1.9 && (peak - 0.8 - TOP).abs() < 0.03, "{case}");
-        } else {
-            assert!(centre[0] < 0.75 && peak < 0.83, "{case}");
+    let meshes = format!(
+        r#"<NxTriangleMeshDesc id="kerb"><NxSimpleTriangleMesh>
+        <points>0.75 -1 0 1.25 -1 0 1.25 1 0 0.75 1 0 0.75 -1 {TOP} 1.25 -1 {TOP} 1.25 1 {TOP} 0.75 1 {TOP}</points>
+        <triangles>4 5 6 4 6 7 0 3 7 0 7 4 1 5 6 1 6 2 0 4 5 0 5 1 3 2 6 3 6 7</triangles>
+        </NxSimpleTriangleMesh></NxTriangleMeshDesc>"#
+    );
+    for bits in [0x0100_0020, 0x0200_0020, 0x20] {
+        for (step, crosses) in [(0.5, true), (0.2, false)] {
+            let kerb = format!(
+                r#"<NxTriangleMeshShapeDesc meshData="kerb"><NxShapeDesc><NxGroupsMask bits0="{bits}"/></NxShapeDesc></NxTriangleMeshShapeDesc>"#
+            );
+            let mut scene = level(&meshes, &format!("{kerb}{FLOOR}"), IDENTITY);
+            let mut centre = [0., 0., 0.8];
+            let mut peak = centre[2];
+            for _ in 0..40 {
+                centre = scene
+                    .move_controller(
+                        ControllerMove {
+                            centre,
+                            radius: 0.21,
+                            height: 0.98,
+                            step_offset: step,
+                            ..controller_move([0.05, 0., -9.81])
+                        },
+                        &[],
+                    )
+                    .unwrap()
+                    .centre;
+                peak = peak.max(centre[2]);
+            }
+            let case = format!("bits {bits:#x}, step {step}: {centre:?}, peak {peak}");
+            assert!((centre[2] - 0.8).abs() < 0.03, "{case}");
+            if crosses {
+                assert!(centre[0] > 1.9 && (peak - 0.8 - TOP).abs() < 0.03, "{case}");
+            } else {
+                assert!(centre[0] < 0.75 && peak < 0.83, "{case}");
+            }
         }
     }
 }
 
+/// A log within the step (a capsule of radius 0.2 lying on the floor): NxCharacter 2.8 judges the down pass's touch of
+/// a primitive by the hit normal. Where the capsule's bottom first comes down on the log far out on its rounded side
+/// (a short move a frame), that normal is steeper than the slope limit, the move is run again as the walk experiment
+/// and the log is a wall; where it first comes down well over it (a long move), the normal is within the limit and the
+/// capsule climbs (DAOLib dev/PATHFINDING.md, "moveCharacter"). PhysX 5 makes no such test of a capsule or a sphere
+/// (HitReport in native/physx_queries.cpp). A box kerb 0.29 m high PhysX 5 tessellates and judges as triangles, by its
+/// faces, so it is a step at either pace. The mask plays no part.
 #[test]
-fn controller_crosses_only_supported_open_floor_clutter_within_step_budget() {
-    for (top, open, support, step, crosses) in [
-        (0.225, true, true, 0.5, true),
-        (0.290, true, true, 0.5, true),
-        (0.288, false, true, 0.5, false),
-        (0.290, true, false, 0.5, false),
-        (0.290, true, true, 0.2, false),
+fn a_logs_edge_is_judged_by_its_hit_normal_and_a_boxs_by_its_faces() {
+    const FLOOR: &str = r#"<NxBoxShapeDesc dimensions="20 20 0.5"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 0 0 -0.5</localPose><NxGroupsMask bits0="33554464"/></NxShapeDesc></NxBoxShapeDesc>"#;
+    // The box's near face at x 0.75, the log's axis along y at x 1.0.
+    const BOX: &str = r#"<NxBoxShapeDesc dimensions="0.25 1 0.145"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 1 0 0.145</localPose><NxGroupsMask bits0="16777248"/></NxShapeDesc></NxBoxShapeDesc>"#;
+    const LOG: &str = r#"<NxCapsuleShapeDesc radius="0.2" height="2.0"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 1 0 0.2</localPose><NxGroupsMask bits0="16777248"/></NxShapeDesc></NxCapsuleShapeDesc>"#;
+    for (name, shape, pace, crosses) in [
+        ("box", BOX, 0.05, true),
+        ("box", BOX, 0.2, true),
+        ("log", LOG, 0.05, false),
+        ("log", LOG, 0.2, true),
     ] {
-        let half = top * 0.5;
-        let floor = if support { 33554464 } else { 32 };
-        let shapes = format!(
-            r#"
-            <NxBoxShapeDesc dimensions="0.25 1 {half}"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 1 0 {half}</localPose><NxGroupsMask bits0="16777248"/></NxShapeDesc></NxBoxShapeDesc>
-            <NxBoxShapeDesc dimensions="20 20 0.5"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 0 0 -0.5</localPose><NxGroupsMask bits0="{floor}"/></NxShapeDesc></NxBoxShapeDesc>"#
-        );
-        let mut scene = Collision::new();
-        scene
-            .add_level_with_navigation(&level_bytes("", &shapes, IDENTITY, None), |_, y| open || y < 0.4)
-            .unwrap();
-        let hit = scene.cast([1., 0., 2.], [1., 0., -1.], 32).unwrap();
-        assert_eq!(hit.bits0, 0x0100_0020);
+        let mut scene = level("", &format!("{shape}{FLOOR}"), IDENTITY);
         let mut centre = [0., 0., 0.8];
         let mut peak = centre[2];
-        for _ in 0..40 {
+        for _ in 0..(2.4 / pace) as usize {
             centre = scene
                 .move_controller(
                     ControllerMove {
                         centre,
                         radius: 0.21,
                         height: 0.98,
-                        step_offset: step,
-                        ..controller_move([0.05, 0., -9.81])
+                        ..controller_move([pace, 0., -9.81])
                     },
                     &[],
                 )
@@ -1007,17 +954,12 @@ fn controller_crosses_only_supported_open_floor_clutter_within_step_budget() {
                 .centre;
             peak = peak.max(centre[2]);
         }
-        assert!((centre[2] - 0.8).abs() < 0.03, "{centre:?}");
+        let case = format!("{name} at {pace}: {centre:?}, peak {peak}");
+        assert!((centre[2] - 0.8).abs() < 0.03, "{case}");
         if crosses {
-            assert!(
-                centre[0] > 1.9 && (peak - 0.8 - top).abs() < 0.03,
-                "{centre:?}, peak {peak}"
-            );
+            assert!(centre[0] > 1.9 && peak > 0.8 + 0.2, "{case}");
         } else {
-            assert!(
-                centre[0] < 0.75 && peak < 0.83,
-                "{centre:?}, peak {peak}, {top}, {support}, {step}"
-            );
+            assert!(centre[0] < 0.75 && peak < 0.8 + 0.03, "{case}");
         }
     }
 }

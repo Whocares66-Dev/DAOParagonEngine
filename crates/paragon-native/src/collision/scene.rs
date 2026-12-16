@@ -68,13 +68,6 @@ fn build_parsed_prop_shape(
 impl Collision {
     /// Adds a level's static shapes from its `.opf`; returns how many shapes it made.
     pub fn add_level(&mut self, opf: &[u8]) -> Result<usize> {
-        self.add_level_with_navigation(opf, |_, _| false)
-    }
-
-    /// As `add_level`, with the level's unpatched navigation cells. Only static boxes with an
-    /// open footprint can be floor clutter. The native scene checks physical support after
-    /// building its spatial index and uses each moving controller's own step budget.
-    pub fn add_level_with_navigation(&mut self, opf: &[u8], walkable: impl Fn(f32, f32) -> bool) -> Result<usize> {
         let Some(physics) = formats::static_physics_of(opf) else {
             return Err(Error("not a static physics collection".into()));
         };
@@ -100,24 +93,9 @@ impl Collision {
                     continue;
                 }
                 let pose = formats::compose(actor.global_pose, shape.local_pose);
-                let bits = shape.groups_mask[0];
-                let [dx, dy, _] = shape.dimensions;
-                // Sample the centre and the centres of both halves along each local axis.
-                let open = !actor.has_body
-                    && shape.kind == formats::Kind::Box
-                    && bits
-                        & (formats::STATIC_GEOMETRY | formats::NONWALKABLE | formats::WALKABLE | formats::TERRAIN_WALL)
-                        == formats::STATIC_GEOMETRY | formats::NONWALKABLE
-                    && [[0., 0.], [dx, 0.], [-dx, 0.], [0., dy], [0., -dy]]
-                        .into_iter()
-                        .all(|[x, y]| {
-                            let [x, y, _] = formats::apply(pose, [x * 0.5, y * 0.5, 0.]);
-                            walkable(x, y)
-                        });
                 shapes.push(sys::DlParsedLevelShape {
-                    open_footprint: u32::from(open),
                     kind: shape.kind as u32,
-                    bits0: bits,
+                    bits0: shape.groups_mask[0],
                     room: actor.room,
                     sound,
                     mesh_index: if is_mesh { shape.mesh } else { -1 },
@@ -134,34 +112,6 @@ impl Collision {
             sys::dl_collision_add_level_parsed(self.0, meshes.as_ptr(), meshes.len(), shapes.as_ptr(), shapes.len())
         };
         usize::try_from(n).map_err(|_| last_error())
-    }
-
-    /// Gives the controller the level's walk grid as it is before any placeable's patch: `open` holds `columns` by
-    /// `rows` cells of `cell_size` a side, row by row from `base`, true where a creature may stand. A non-walkable
-    /// triangle mesh of the level's own static physics that a capsule meets over an open cell, no higher than its
-    /// step, then supports the step as the floor does ([`Collision::move_controller`]): the grid is the game's word on
-    /// where a creature may stand, cell by cell, where [`Collision::add_level_with_navigation`]'s footprint test
-    /// speaks for a whole box alone. The exe's capsule climbs what is no higher than its step, judging a mesh by the
-    /// touched triangle's normal (`NxController::move`, DAOLib dev/PATHFINDING.md "moveCharacter"), as PhysX 5 does;
-    /// the analytic primitives (a hearth's boxes) and a placeable's shapes (its cells are closed by a patch this grid
-    /// does not hold) are left to the rule that keeps capsules off props.
-    pub fn set_navigation(
-        &mut self,
-        base: [f32; 2],
-        cell_size: f32,
-        columns: u32,
-        rows: u32,
-        open: impl Fn(u32, u32) -> bool,
-    ) -> Result<()> {
-        let cells: Vec<u8> = (0..rows)
-            .flat_map(|row| (0..columns).map(move |column| (row, column)))
-            .map(|(row, column)| u8::from(open(row, column)))
-            .collect();
-        // SAFETY: `cells` holds columns * rows bytes and lives for this call, which copies them.
-        let done = unsafe {
-            sys::dl_collision_set_navigation(self.0, base[0], base[1], cell_size, columns, rows, cells.as_ptr())
-        };
-        if done == 0 { Ok(()) } else { Err(last_error()) }
     }
 
     /// Adds the static actors the engine makes for SpeedTree trees (`SpeedTreeInstance::CreatePhysicsActor`,
