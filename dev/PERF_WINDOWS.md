@@ -84,6 +84,22 @@ The comparison switches only transparent effects. Both paths use the ring optimi
 
 The strongest savings are where small effects previously needed a full transfer. Separate GPU captures measured 0.28 ms for the two transparent transfers in Wilds exploration and 1.98 ms in combat. The dense fight does not establish a consistent gain. Two paused full-frame references around each regional capture differed from each other as effects continued animating. In Wilds exploration the pixels common to the two references differed by at most two 8-bit levels at 8×. Visual checks of 4× and 8× combat found no obvious clipping, but animated pixels prevent an exact comparison.
 
+### Effect overlap and opaque shading
+
+In the same 4K 8× setup with VSync off, sample the rectangles submitted for the authored color transfers. At Ostagar Night the transfers covered 40% of the screen counting repeated work. The exact union was 30%. Search the last 32 regions for merges that never increase the pixel count. Replaying 40 samples reduced mean coverage to 35% and the average number of regions from 27.6 to 7.7. The cap bounds CPU cost for large clouds. Only the overwrite passes change order. Each effect still draws once in scene order.
+
+In two unpaused Ostagar Night runs, alternate the original and trial code in 0.55 s blocks, reversing which runs first. Use intervals A+6 through B−2 as above. The trial won all 20 pairs, saving 0.14 ms on average. Pooled FPS rose from 67.93 to 68.57 and p95 fell from 15.62 to 15.50 ms. The trial also bounded boxes crossing the eye plane, which did not occur in the sampled Ostagar intervals. In two Wilds fights the combination won 11/20 pairs (58.67 → 59.06 FPS). Kept the merge only. Ambiguous crossings still get full transfers.
+
+For the opaque breakdown, temporarily insert GPU timestamps between material families inside the existing passes. Include alpha masks. These numbers overlap the outer pass timers and depend on pipeline overlap. Use the fixed-camera market and Wilds views above and the initial Ostagar Night camera. Combat shows the range across three fights.
+
+| GPU ms/frame | Static meshes | Terrain | Trees | Characters |
+| --- | ---: | ---: | ---: | ---: |
+| Denerim market | 1.58 | 0.79 | 0.03 | 0.18 |
+| Ostagar Night | 0.42 | 0.20 | 0.85 | 0.82 |
+| Wilds combat | 0.99–1.01 | 0.34–0.42 | 0.21–0.24 | 0.43–0.54 |
+
+Tried skipping unused lightmap reads on props and shadow work for back-facing point lights. With the same release binary and only the static shader changed, the Denerim opaque pass measured 2.849, 2.813, 2.818 and 2.794 ms in original, trial, trial, original order. The direction reversed. Left the shader unchanged.
+
 ## Live HUD and combat
 
 Reproduced an unpaused fight with four party members and five hurlocks in the Korcari Wilds. Load `Darrian1/Slot_25`, wait for exploration plus six seconds, and move the test pointer to the window centre with `paragon/gui`. Send `paragon/command` with `kind=jump`, `clear=true` in this order. Let combat run two seconds, take a snapshot and camera reading, allow another half second and sample ten seconds using the method under Reproduction. Require combat mode at both ends, hostile targets and changed health. The starting positions are repeatable. Attacks, deaths, camera motion and frame cost vary between fights.

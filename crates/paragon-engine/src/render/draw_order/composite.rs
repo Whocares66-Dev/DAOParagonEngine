@@ -340,19 +340,18 @@ fn area(rect: URect) -> u32 {
     rect.width() * rect.height()
 }
 
-// Adjacent emitters often cover the same pixels. Merge only when the enclosing
-// rectangle costs no more. Each entry is pushed and popped at most once.
+// Scene order need not match screen order. A bounded lookback also finds overlap
+// between non-adjacent draws without a quadratic search through large particle groups.
 fn add_region(rects: &mut Vec<URect>, mut rect: URect) {
     if rect.is_empty() {
         return;
     }
-    while let Some(&last) = rects.last() {
-        let union = rect.union(last);
-        if area(union) > area(rect) + area(last) {
-            break;
+    for i in (0..rects.len()).rev().take(32) {
+        let union = rect.union(rects[i]);
+        if area(union) <= area(rect) + area(rects[i]) {
+            rects.swap_remove(i);
+            rect = union;
         }
-        rects.pop();
-        rect = union;
     }
     rects.push(rect);
 }
@@ -714,6 +713,18 @@ fn adjacent_clouds_merge_without_increasing_transfer_area() {
     add_region(&mut regions, URect::default());
     add_region(&mut regions, URect::new(90, 90, 100, 100));
     assert_eq!(regions, [URect::new(0, 0, 12, 10), URect::new(90, 90, 100, 100)]);
+}
+
+#[test]
+fn unrelated_draws_do_not_prevent_merging_overlapping_transfers() {
+    let mut rects = Vec::new();
+    let large = URect::new(10, 10, 80, 80);
+    let other = URect::new(90, 90, 100, 100);
+    add_region(&mut rects, large);
+    add_region(&mut rects, other);
+    add_region(&mut rects, URect::new(15, 15, 30, 30));
+    assert_eq!(rects.len(), 2);
+    assert!(rects.contains(&large) && rects.contains(&other));
 }
 
 #[test]
