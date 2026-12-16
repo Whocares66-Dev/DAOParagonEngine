@@ -19,7 +19,7 @@ pub use head::{
 pub use model::{
     MODEL_KIND_H, MODEL_KIND_P, MODEL_KIND_S, MODEL_KIND_W, UNIT_ANIMATION_SCALE, UNSAVED_MORPH_NAME,
     build_appearance_model_takes_head, build_appearance_model_takes_player_morph, clip_translation_scale,
-    get_model_kind, hero_preset, model_kind_of_row, model_scale, saved_morph_name, set_morph_name,
+    get_model_kind, hero_head_morph, hero_preset, model_kind_of_row, model_scale, saved_morph_name, set_morph_name,
 };
 pub use tint::{
     CHEST_NODES, FACIAL_HAIR_SLOTS, MATERIAL_TYPES, TATTOO_TINT_LABELS, TINT_BLOCK_DEFAULT, TINT_BLOCK_DEFAULT_COLOUR,

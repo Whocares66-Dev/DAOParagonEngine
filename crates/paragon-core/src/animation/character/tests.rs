@@ -1232,6 +1232,32 @@ fn a_clips_translation_keys_take_the_figures_scale_unless_the_clip_ignores_it() 
     assert_eq!(clip_translation_scale(UNIT_ANIMATION_SCALE, false), [1.0, 1.0, 1.0]);
 }
 
+/// `BuildAppearanceModel` (0x006C0DE0) and `SETAPPEARANCETYPE` (0x00674C80): in its own appearance the hero's head is the
+/// save's morph, else its named one, else the first preset; in a shape the named morph alone, and none where it has
+/// none, so the shape's own head is drawn (the Fade's spirit form, an arcane horror, was drawn headless with the elf
+/// preset over a body that takes no morph: qa/mage issue 5).
+#[test]
+fn hero_head_morph_in_a_shape_is_only_the_named_morph() {
+    let own = |embedded: Option<&str>, named: Option<&str>| {
+        hero_head_morph(
+            true,
+            embedded.map(str::to_owned),
+            named.map(str::to_owned),
+            Some(2),
+            Some(1),
+        )
+    };
+    assert_eq!(own(Some("saved"), Some("named")), "saved");
+    assert_eq!(own(None, Some("named")), "named");
+    assert_eq!(own(None, None), "em_cps_p01.mop");
+    assert_eq!(own(None, Some("")), "em_cps_p01.mop");
+    let shaped =
+        |named: Option<&str>| hero_head_morph(false, Some("saved".into()), named.map(str::to_owned), Some(2), Some(1));
+    assert_eq!(shaped(None), "");
+    assert_eq!(shaped(Some("")), "");
+    assert_eq!(shaped(Some("named")), "named");
+}
+
 #[test]
 fn the_hero_preset_is_the_races_and_genders() {
     assert_eq!(hero_preset(Some(3), Some(2)), "hf_cps_p01.mop");
