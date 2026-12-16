@@ -98,8 +98,8 @@ pub(super) fn make_creatures(
         let mut template_state = Vec::new();
         let mut instance_state = Vec::new();
         let mut start_row = None;
-        // What its template's read equips it with, which its figure, drawn from the template before it was made, wears.
-        let mut worn = None;
+        // What its figure was drawn in: what its template's read equips it with, or what a save restores it in.
+        let worn;
         if let Some(kind) = world.get(object).map(|o| o.kind) {
             // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9),
             // perception range (`CCCreatureStats::LoadFromTemplate` 0x0071F520), Importance (+0xCF8), and
@@ -191,6 +191,11 @@ pub(super) fn make_creatures(
             with_world_functions(world, install, script_cache, None, |f| {
                 saved_objects::apply_saved(f, object, saved, None);
             });
+            // Its figure is drawn as saved (`creature_looks_of`), and an area's load event can equip it otherwise
+            // before that figure's first frame, as one of a template can: den510ar_arl_estate's, entered again from
+            // the dungeon once Howe is dead, puts Anora in Howe's guard disguise (EquipItem at 0x0649, 0x0670, 0x0697
+            // and 0x06be of the script), where the exe's equip tells her appearance (`OnItemEquipped` 0x006C16E0).
+            worn = Some(crate::creature::character::worn_items(world, object));
             // The row it was saved looping (`CCObject::LoadFromStruct` 0x00698ED0, 0x00698F90 to 0x00699045), where the
             // save has one, played again in place of the pause its drawing stood it in: a creature saved sitting sits
             // (#566). The exe asks for an animation base, which every creature has (made with its template's read,

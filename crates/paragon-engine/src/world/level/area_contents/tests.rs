@@ -237,3 +237,103 @@ fn changed_placement_counts_keep_geometry_but_rebuild_looks_and_models() {
         assert!(!prepared.meshes.is_empty());
     }
 }
+
+/// Howe's estate, whose load event puts Anora in Howe's guard disguise once Howe is dead (den510ar_arl_estate's script,
+/// EquipItem at 0x0649, 0x0670, 0x0697 and 0x06be), which runs when the area is entered again from the dungeon, built
+/// from the save tree.
+const HOWES_ESTATE: &str = "den510ar_arl_estate";
+const ANORA: &str = "den510cr_anora";
+/// The gown the save tree keeps her in.
+const GOWN: &str = "gen_im_cth_nob_c00";
+/// The ids she and her gown are saved under in this test: any the area's own objects do not take.
+const SAVED_ANORA_ID: u32 = 0x0007_0002;
+const SAVED_GOWN_ID: u32 = 0x0007_0003;
+
+/// When an area is made from the save tree (a load, or an area left before and entered again), a creature it restores
+/// is drawn as saved, and the area's load event can equip it otherwise before its figure's first frame, as it can one
+/// made from its template (the exe's equip tells the appearance at once, `OnItemEquipped` 0x006C16E0). So the drawing
+/// shall be given what the restored creature was restored in ([`crate::world::level::redraw::DrawnIn`]), for
+/// `redraw_worn`'s first snapshot to compare with what it wears by then. Anora was drawn in her gown, though her area's
+/// load had equipped the disguise, until a reload.
+#[test]
+fn a_creature_the_save_tree_restores_gives_its_figure_what_it_was_restored_in() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let area = Area::read(&install, HOWES_ESTATE).expect("Howe's estate");
+    let anora = area.creatures.iter().find(|c| c.tag == ANORA).expect("Anora").clone();
+    let saved = paragon_formats::save::SavedArea {
+        tag: area.tag.clone(),
+        creatures: vec![paragon_formats::save::SavedCreature {
+            id: Some(SAVED_ANORA_ID),
+            template: Some(format!("{}.utc", anora.template)),
+            tag: Some(anora.tag.clone()),
+            position: Some(anora.at.to_array()),
+            orientation: Some(anora.turn.to_array()),
+            active: Some(true),
+            // Kept by the save tree's creature list at any detail (`CreatureSelection::keeps_saved`).
+            importance: Some(1),
+            equipment: Some(vec![paragon_formats::save::SavedItem {
+                id: Some(SAVED_GOWN_ID),
+                template: Some(GOWN.to_owned()),
+                tag: Some(GOWN.to_owned()),
+                position: Some([paragon_core::game::items::SLOT_CHEST as f32, 0.0, 0.0]),
+                stack: Some(1),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut restored = area;
+    area_overlay::overlay_area(&mut restored, &saved, 0);
+    restored.creatures.retain(|c| c.saved.is_some());
+    restored.placeables.clear();
+    assert_eq!(restored.creatures.len(), 1, "Anora alone, as the save tree keeps her");
+    let mut world = paragon_core::world::World::default();
+    let area_object = make_area_object(&mut world, &restored);
+    let looks = creature_looks_of(&install, &restored);
+    let cache = ScriptCache::default();
+    let env = ContentsEnv {
+        install: &install,
+        script_cache: &cache,
+        area_object,
+    };
+    // Her figure, as the drawing reserves it before her object is made.
+    let figure = crate::world::level::creature_spawn::Creature {
+        figure: Entity::PLACEHOLDER,
+        models: Vec::new(),
+        appearance: looks[0].as_ref().map(|l| l.appearance),
+        gender: 0,
+        drawn: 0,
+        rest: default(),
+        rest_rotations: default(),
+        animation_scale: Vec3::ONE,
+        bind: default(),
+        record: default(),
+        arrangements: default(),
+        look_bones: default(),
+        face: None,
+    };
+    let drawn = drawing::AreaDrawn {
+        placeables: Vec::new(),
+        creatures: vec![Some((Entity::PLACEHOLDER, figure))],
+        drawn: 0,
+    };
+    let models = placeable_models(&install, &restored);
+    let (_, finish) = make_area_contents(&mut world, &env, &restored, &looks, &models, Some(&drawn));
+    let worn = finish
+        .iter()
+        .find_map(|f| match f {
+            drawing::Finish::Creature { object, worn, .. } if *object == SAVED_ANORA_ID => Some(worn.clone()),
+            _ => None,
+        })
+        .expect("her figure is finished");
+    let worn = worn.expect("what she was restored in, for her figure's first frame");
+    assert_eq!(
+        worn.iter().map(|item| item.template.as_str()).collect::<Vec<_>>(),
+        [GOWN],
+        "her gown, as saved"
+    );
+    assert_eq!(worn, crate::creature::character::worn_items(&world, SAVED_ANORA_ID));
+}

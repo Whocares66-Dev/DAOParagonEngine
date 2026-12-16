@@ -49,10 +49,11 @@ pub struct DrawnWorn(Option<i32>);
 pub struct DrawnEquipped(Vec<(i32, u32, Option<u8>)>);
 
 /// What an area's creature wore when its template's read had equipped it, for a figure drawn from that template alone
-/// before the creature was made (`area_contents::creatures::make_creatures`): the figure's clothes. A script that runs
-/// between that read and the figure's first frame can leave the creature in other things (an area's load event that
-/// equips it, its SPAWN's scaling of its items' materials), which `redraw_worn`'s first snapshot would take as what
-/// is drawn. Checked against what it wears then, once, and let go.
+/// before the creature was made, or when a save (or the save tree of an area left before) restored it, for a figure
+/// drawn as saved (`area_contents::creatures::make_creatures`): the figure's clothes. A script that runs between that
+/// read and the figure's first frame can leave the creature in other things (an area's load event that equips it, its
+/// SPAWN's scaling of its items' materials), which `redraw_worn`'s first snapshot would take as what is drawn. Checked
+/// against what it wears then, once, and let go.
 #[derive(Component)]
 pub struct DrawnIn(pub(super) Vec<paragon_assets::LookItem>);
 
