@@ -147,11 +147,17 @@ pub fn face_duration(start: f32, end: f32) -> f32 {
     end.max(end - start)
 }
 
-/// The clock a face is ticked with: the voice's position when one is heard and the manager's ignore flag
-/// (`SetIgnoreVoicePosition` 0x0084D370, the byte at +0xC8 that `UpdatePlayers` 0x0084CAF0 hands each `Update`; only
-/// the `capturemovie` launch option sets it) is clear, else none and FaceFX's own clock.
-pub fn clock_position(heard: Option<f32>, ignore_voice_position: bool) -> Option<f32> {
-    heard.filter(|_| !ignore_voice_position)
+/// The clock a face is ticked with (`FacialAnimationPlayer::Update` 0x00850FB0, 0x008510DE to 0x00851146): the position
+/// of the sound attached to the player (+0x10), read through `SoundEventInstance::GetPlaybackPositionMs` (0x005B65C0;
+/// `CContent_FMOD`'s 0x005C05F0 answers the first channel of that event's own group, `GetChannelGroupPositionMs`
+/// 0x005BF2C0), so the face's own voice and never another's. `heard` is that voice's position where it sounds;
+/// `sound_started` whether the face has started it (`SoundEventInstance::Start`, 0x00851188): until then there is none
+/// (inferred, #169: an event not yet started plays no channel, FMOD's own answer), though the line's voice before may
+/// still sound. None either where the manager's ignore flag (`SetIgnoreVoicePosition` 0x0084D370, the byte at +0xC8
+/// that `UpdatePlayers` 0x0084CAF0 hands each `Update`; only the `capturemovie` launch option sets it) is set. With
+/// none the face runs on FaceFX's own clock.
+pub fn clock_position(heard: Option<f32>, sound_started: bool, ignore_voice_position: bool) -> Option<f32> {
+    heard.filter(|_| sound_started && !ignore_voice_position)
 }
 
 /// The face's name of a voice clip: its sample's, `36667_m` of `bhm100_jowan/36667_m.wav`.
