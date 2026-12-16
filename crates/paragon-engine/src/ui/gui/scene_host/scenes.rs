@@ -151,12 +151,12 @@ fn sync_saving_scene(tree: &SharedTree, mut saving: Mut<crate::save::saving::Sav
     t.saving_outro = saving.screen.outro;
 }
 
-/// The book's show and hide on `GUIBookback`'s switches: going away, or going up on a back not shown, it starts with
-/// its contents hidden (`SetShowBookBack(false)` 0x0060B1CD, OnShow 0x007169D0, Close 0x00717090), until its frame 2
-/// asks for them ([`book_message`]). The world map serving as the loading screen
-/// (`GameModeLoading::UseWorldMapAsScreen` 0x006C60D5) turns the black backing on, its close (0x0072EF61) off.
-pub(in crate::ui::gui) fn book_scene(tree: Res<SharedTree>, mut was_up: Local<bool>, mut was_map: Local<bool>) {
-    tree.lock().book_scene(&mut was_up, &mut was_map);
+/// The world map as the loading screen turning the book's black backing on (`GameModeLoading::UseWorldMapAsScreen`
+/// 0x006C60D5), each frame; the book's show and hide at each show and close of a book scene, and the world map's close
+/// turning the backing off (0x0072EF61), are the scene hooks' ([`crate::ui::scenes::hooks`]), run where the stack's
+/// shows and closes are taken, before the movies' next tick.
+pub(in crate::ui::gui) fn book_scene(tree: Res<SharedTree>) {
+    tree.lock().book_scene(&[]);
 }
 
 /// The book's messages, which bookback.gfx and bookfront.gfx send: `GUIBookback.ShowBookContents` (0x00716A40: the

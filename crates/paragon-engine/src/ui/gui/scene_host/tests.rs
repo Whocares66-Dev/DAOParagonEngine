@@ -693,10 +693,14 @@ fn register_handler_hide_book_back_message_0x00717420_is_taken_and_touches_nothi
     }
 }
 
-/// The app that runs the book's switches ([`book_scene`]) over `tree`.
+/// The app that runs the book's switches ([`book_scene`]) over `tree`, after the scene hooks that tell it the shows
+/// and closes.
 fn book_app(tree: &SharedTree) -> App {
     let mut app = App::new();
-    app.insert_resource(tree.clone()).add_systems(Update, book_scene);
+    app.insert_resource(tree.clone())
+        .init_resource::<Talks>()
+        .add_message::<crate::ui::scenes::SceneChange>()
+        .add_systems(Update, (crate::ui::scenes::hooks, book_scene).chain());
     app
 }
 
@@ -731,8 +735,10 @@ fn close_0x0072ef40_turns_the_black_backing_off() {
     assert!(!tree.lock().bookback.show_black);
 }
 
-/// SetShowBlack (0x00716A00) writes ShowBlack (+0xD0) alone: the world map closed off a book screen still up leaves
-/// ShowContents and the two book scenes (0x3B, 0x3C) as they were.
+/// SetShowBlack (0x00716A00) writes ShowBlack (+0xD0) alone; the world map's base close before it (`GUIScene::Close`
+/// 0x00A55910 at 0x0072EF43) is a book scene's (bit 8), whose `SetShowBookBack(false)` (0x0060B1A0) hides the contents:
+/// closed off a book screen still up, the map leaves the two book scenes (0x3B, 0x3C) as they were, the contents hidden
+/// until the book asks again.
 #[test]
 fn close_0x0072ef40_changes_only_show_black() {
     let tree = tree_with(Screen::Journal);
@@ -754,6 +760,7 @@ fn close_0x0072ef40_changes_only_show_black() {
         after,
         BookBack {
             show_black: false,
+            show_contents: false,
             ..before
         }
     );

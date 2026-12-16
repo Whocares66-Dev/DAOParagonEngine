@@ -112,7 +112,14 @@ pub(crate) fn hooks(
     let (Some(tree), Some(_)) = (tree, talks) else {
         return;
     };
-    let changes = tree.lock().full_screens.take_changes();
+    let changes = {
+        let mut t = tree.lock();
+        let changes = t.full_screens.take_changes();
+        // The book's show and hide, in the calls' order and before the movies' next tick, as the exe's run inside the
+        // show and the close: a book screen's movie asks for the contents at its second frame, after them.
+        t.book_scene(&changes);
+        changes
+    };
     for &(screen, up) in &changes {
         info!("gui: scene {} {}", screen.name(), if up { "shown" } else { "closed" });
         told.write(SceneChange { screen, shown: up });

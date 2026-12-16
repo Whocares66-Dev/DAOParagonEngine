@@ -86,6 +86,10 @@ pub struct Lists {
     by_list: HashMap<List, Attribute<(usize, u64)>>,
     /// `GUI.SelectedChar` (+0x15C): the screens' creature, none where there is none.
     selected_char: Attribute<Option<u32>>,
+    /// `GUI.ShowBookBack` (+0x268, `SetShowBookBack` 0x0060B1A0 through its `Set` 0x007358C0): set at each show and
+    /// close of a book screen, telling its observers at each change, a close and a show in one frame two of them
+    /// ([`Lists::set_show_book_back`]).
+    show_book_back: Attribute<bool>,
     /// `Conversation.ResponsesReady`'s notices beyond its value's own changes: one for each run of `ShowResponses`
     /// ([`Lists::responses_shown`]).
     responses_ready: Notices,
@@ -135,6 +139,18 @@ impl Lists {
     pub fn responses_shown(&mut self) {
         self.responses_ready = self.responses_ready.next();
         self.notify(List::Responses);
+    }
+
+    /// `SetShowBookBack` (0x0060B1A0): the attribute set, its observers told when it differs (`Set` 0x007358C0). A
+    /// Tab between two book screens sets it false and true again in one frame: bookback.gfx's observer of
+    /// `GUI.ShowBookBack` is told, though the text ends as it was, and the book asks for its contents again.
+    pub fn set_show_book_back(&mut self, show: bool) {
+        self.show_book_back.set(show);
+    }
+
+    /// The notices `GUI.ShowBookBack` has sent.
+    pub fn show_book_back_notices(&self) -> Notices {
+        self.show_book_back.notices()
     }
 
     /// The notices `Conversation.ResponsesReady` has sent.
@@ -300,6 +316,7 @@ impl Tree {
                     }
                 }
                 ["Conversation", "ResponsesReady"] => trail = fold_notice(trail, l.responses_ready_notices()),
+                ["GUI", "ShowBookBack"] => trail = fold_notice(trail, l.show_book_back_notices()),
                 [root, list, ..] => {
                     let list = match (*root, *list) {
                         ("Journal", "PlotList") => Some(List::ActiveQuests),
