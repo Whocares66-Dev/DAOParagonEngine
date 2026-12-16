@@ -651,40 +651,48 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     assert!(!tree_frag.contains("canopy_scatter"));
 }
 
-/// A tree reads the sun's shadow maps only while they are the game's own (the figures' shadows). Paragon's real-time
-/// maps hold the terrain, the architecture and the trees too, which the game never casts on a tree: read as the
-/// listings' shadow term they put every tree in a crown's or a hill's shadow at the listings' floor, a quarter of its
-/// light, on top of its baked shade.
+/// Under an outdoor sun Paragon's real-time maps hold the world (terrain, architecture, the trees and grass
+/// themselves), and every tree part reads them: they dim the part's sun alone, never under the listings' own shade
+/// floor, and the listings' shadow-map term (down to a quarter of all the light, made for a figure's shadow) takes
+/// none of them. With the game's own maps, and in a room, the listings' parts read the maps into that term as before.
 #[test]
-fn trees_read_the_games_own_sun_maps_and_none_that_hold_the_world() {
+fn real_time_sun_maps_dim_a_trees_sun_to_the_listings_shade_floor_and_no_further() {
     let shadow_src = include_str!("../shaders/dao_shadow.wesl");
     assert!(
         crate::render::shader_fn_body(shadow_src, "sun_shadow_replaces_baked")
             .contains("(lights.directional_lights[0].flags & 4u) != 0u")
     );
     let tree_src = include_str!("../shaders/dao_tree.wesl");
+    // The floors are the listings' constants: 1 - 0.6 (spt_fronds.psh c15.y, spt_leafcards.psh c7.z) and the trunk
+    // scale's 0.45 (spt_branch.psh c22.y).
+    assert!(tree_src.contains("const FOLIAGE_SHADE_FLOOR: f32 = 0.4;"));
+    assert!(tree_src.contains("const BRANCH_SHADE_FLOOR: f32 = 0.45;"));
+    let shade_src = crate::render::shader_fn_body(tree_src, "sun_shade");
+    assert!(shade_src.contains("return shade_floor + (1.0 - shade_floor) * saturate(maps);"));
+    let sun_shade = |floor: f32, maps: f32| floor + (1.0 - floor) * maps.clamp(0.0, 1.0);
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
+    for floor in [0.4, 0.45] {
+        // All of the sun where the maps see it, the floor in full shadow, between by the visibility; never black.
+        assert!(near(sun_shade(floor, 1.0), 1.0));
+        assert!(near(sun_shade(floor, 0.0), floor));
+        assert!(near(sun_shade(floor, 0.5), floor + (1.0 - floor) * 0.5));
+        assert!(near(sun_shade(floor, -0.5), floor) && near(sun_shade(floor, 1.5), 1.0));
+    }
+    // The fronds' and leaves' floor is the listings' darkening at w 0: 1 + 0.6 (v - 1).
+    for v in [0.0, 0.25, 0.5, 1.0] {
+        assert!(near(sun_shade(0.4, v), 1.0 + 0.6 * (v - 1.0)));
+    }
+
     let (_, tree_main) = tree_src.rsplit_once("@if(!PREPASS_PIPELINE)").unwrap();
     let tree = crate::render::shader_fn_body(tree_main, "fragment");
-    assert!(tree.contains(
-        "let reads_sun_maps = material.receives_sun_shadow != 0u\n        && !(material.sun_direction.w > 0.0 && sun_shadow_replaces_baked());"
-    ));
-    let reads = |part_reads: bool, outdoor_sun: bool, real_time: bool| part_reads && !(outdoor_sun && real_time);
-    // The game's maps: the parts whose listing reads them, under a sun or a room's shadow direction.
-    assert!(reads(true, true, false) && reads(true, false, false));
-    assert!(!reads(false, true, false));
-    // Paragon's real-time maps: none under an outdoor sun, where the world casts into them; in a room they hold the
-    // figures alone still.
-    assert!(!reads(true, true, true) && !reads(false, true, true));
-    assert!(reads(true, false, true));
-    // Both samples are behind that one test, and the sun itself is multiplied by no shadow, as in the listings: the
-    // tint left alone is near black.
+    assert!(tree.contains("let world_in_maps = material.sun_direction.w > 0.0 && sun_shadow_replaces_baked();"));
+    assert!(tree.contains("let reads_sun_maps = material.receives_sun_shadow != 0u || world_in_maps;"));
     assert_eq!(tree.matches("if (reads_sun_maps) {").count(), 2);
-    assert_eq!(
-        tree.matches("sun_shadow_biased(").count() + tree.matches("sun_shadow_foliage(").count(),
-        2
-    );
-    assert!(tree.contains("lit = ambient + max(dot(n, l), 0.05) * sun;"));
-    assert!(tree.contains("lit = ambient + max(dot(geometric, l), 0.0) * sun\n"));
+    assert_eq!(tree.matches("if (world_in_maps) {").count(), 2);
+    assert!(tree.contains("sun_kept = sun_shade(BRANCH_SHADE_FLOOR, shadow);\n            shadow = 1.0;"));
+    assert!(tree.contains("sun_kept = sun_shade(FOLIAGE_SHADE_FLOOR, sh);\n            sh = 1.0;"));
+    assert!(tree.contains("lit = ambient + max(dot(n, l), 0.05) * sun * sun_kept;"));
+    assert!(tree.contains("lit = ambient + max(dot(geometric, l), 0.0) * sun * sun_kept\n"));
     assert!(tree.contains("kept = branch_kept(in.height, dot(geometric, l), shadow, color_multiplier.w);"));
     assert!(tree.contains("kept = foliage_kept(in.height, sh, color_multiplier.w);"));
     for lift in ["tree_sky_floor", "base_ambient", "sun_vis", "lit_side"] {

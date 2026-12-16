@@ -482,6 +482,19 @@ fn branch_kept(height: f32, n_dot_l: f32, shadow: f32, w: f32) -> f32 {
     return max(saturate(w * (d * up_trunk - d) + d) - 0.5 * (1.0 - sh), 0.25);
 }
 
+// The least of its sun a shaded tree part keeps, from the listings' own shade terms: the fronds', leaf cards' and leaf
+// meshes' darkening 1 + 0.6 (w - 1), 0.4 at w 0 (spt_fronds.psh c15.y, spt_leafcards.psh c7.z), and the trunk's scale
+// (h - 0.5) 0.157 + 0.45 at its foot, 0.45 (spt_branch.psh c22.y).
+const FOLIAGE_SHADE_FLOOR: f32 = 0.4;
+const BRANCH_SHADE_FLOOR: f32 = 0.45;
+
+// What Paragon's real-time sun maps leave of a tree part's sun (not of its tint): the visibility floored, floor + (1 -
+// floor) v, so nothing in a shadow goes black. Every caster counts, the part's own tree or clump among them.
+@if(!PREPASS_PIPELINE)
+fn sun_shade(shade_floor: f32, maps: f32) -> f32 {
+    return shade_floor + (1.0 - shade_floor) * saturate(maps);
+}
+
 @if(!PREPASS_PIPELINE)
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -556,16 +569,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var kept: f32;
     // The shadow maps the listings read hold only what is flagged to cast at run time, the figures and their like
     // (shadow.rs's CastsShadow): a SpeedTree forest draws into no shadow map and no partition takes it for a caster
-    // (0x005370D0, its vtable's slot +0x20 0x005C5E80; DAOLib dev/TREES.md), nor the terrain. What the world shades of a
-    // tree is the baked term alone,
-    // g_vColorMultiplier.w (the EnvTreeColorTint's alpha, inferred to be the bake's sun visibility at the tree:
-    // dev/inferences.csv), which keeps 0.4 of the light at the ground; the maps' term is harder, down to a quarter, and
-    // made for a figure's shadow. Under an outdoor sun Paragon's real-time maps hold the terrain, the architecture and
-    // the trees themselves, and one map cannot tell them from the figures: read as the maps' term they put every tree
-    // under a crown or behind a hill at the quarter on top of its baked shade (black trunks and bushes). So a tree reads
-    // the maps only while they are the game's own. Not drawn under real-time maps: a figure's shadow on a tree.
-    let reads_sun_maps = material.receives_sun_shadow != 0u
-        && !(material.sun_direction.w > 0.0 && sun_shadow_replaces_baked());
+    // (0x005370D0, its vtable's slot +0x20 0x005C5E80; DAOLib dev/TREES.md), nor the terrain. Their shadow goes into
+    // the listings' own term (`sh`), down to a quarter of the part's light. Under an outdoor sun Paragon's real-time
+    // maps hold the terrain, the architecture and the trees themselves: read into that term they put every tree under
+    // a crown or behind a hill at the quarter. There every part reads them (grass blade on grass blade, tree on tree)
+    // and they dim the sun alone, never under the listings' shade floor (`sun_shade`); the listings' term takes none.
+    let world_in_maps = material.sun_direction.w > 0.0 && sun_shadow_replaces_baked();
+    let reads_sun_maps = material.receives_sun_shadow != 0u || world_in_maps;
     if (part == 3u) {
         // spt_billboards0.psh: the atlas's normal (x y z, * 2 - 1) in the quad's frame, by the sun (c4) times the
         // lighting scalars lerped by c4.w (trees.rs's tree_billboard_light), times the tint's w term
@@ -588,11 +598,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let nm = textureSample(normal_texture, normal_sampler, in.uv).xyz * 2.0 - 1.0;
         let n = normalize(nm.x * t + nm.y * b + nm.z * geometric);
         shade_normal = n;
-        lit = ambient + max(dot(n, l), 0.05) * sun;
         var shadow = 1.0;
         if (reads_sun_maps) {
             shadow = sun_shadow_biased(in.world_position, geometric, l);
         }
+        var sun_kept = 1.0;
+        if (world_in_maps) {
+            sun_kept = sun_shade(BRANCH_SHADE_FLOOR, shadow);
+            shadow = 1.0;
+        }
+        lit = ambient + max(dot(n, l), 0.05) * sun * sun_kept;
         kept = branch_kept(in.height, dot(geometric, l), shadow, color_multiplier.w);
     } else {
         // spt_fronds.vsh lights per vertex (o2: max(N.L, 0) by g_vLightDiffuse) and spt_leafcards.psh per pixel, both
@@ -602,8 +617,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (reads_sun_maps) {
             sh = sun_shadow_foliage(in.world_position);
         }
-        lit = ambient + max(dot(geometric, l), 0.0) * sun
-            + dao_foliage_translucency(geometric, view.world_position - in.world_position, l, sun, sh);
+        var sun_kept = 1.0;
+        if (world_in_maps) {
+            sun_kept = sun_shade(FOLIAGE_SHADE_FLOOR, sh);
+            sh = 1.0;
+        }
+        lit = ambient + max(dot(geometric, l), 0.0) * sun * sun_kept
+            + dao_foliage_translucency(geometric, view.world_position - in.world_position, l, sun, sh * sun_kept);
         kept = foliage_kept(in.height, sh, color_multiplier.w);
     }
     var dynamic_diffuse = vec3<f32>(0.0);
