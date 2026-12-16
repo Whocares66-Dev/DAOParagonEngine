@@ -17,12 +17,12 @@ use std::sync::Mutex;
 /// Keep that one bit per template on the install. Mounting or reloading overrides clears Index::kept.
 /// The height still follows the live appearance and position.
 fn has_model(install: &Index, object: &Object) -> bool {
-    if object.kind != ObjectType::Placeable {
-        return true;
-    }
     #[derive(Default)]
     struct PlaceableModels(Mutex<HashMap<String, bool>>);
 
+    if object.kind != ObjectType::Placeable {
+        return true;
+    }
     let models = install.kept(PlaceableModels::default);
     let template = &object.resref;
     if let Some(&present) = models.0.lock().unwrap().get(template) {

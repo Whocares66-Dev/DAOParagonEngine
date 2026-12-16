@@ -80,7 +80,7 @@ pub(super) fn merged_indexed_meshes(set: &Indexed, placements: &[ChunkPlacement]
     for placement in placements {
         let row_tag = [placement.instance_row as f32, 1.0];
         let foot = placement.offset;
-        for i in 0..src_verts {
+        for (i, &handedness) in base_handedness.iter().enumerate() {
             let p = Vec3::from_array(set.positions[i]);
             let pos = foot + placement.rotation * (p * placement.scale);
             let n = (placement.rotation * Vec3::from_array(set.normals[i])).normalize_or_zero();
@@ -88,7 +88,7 @@ pub(super) fn merged_indexed_meshes(set: &Indexed, placements: &[ChunkPlacement]
             vertices.positions.push(pos.to_array());
             vertices.normals.push(n.to_array());
             vertices.uv.push(set.uv[i]);
-            vertices.tangents.push(t.extend(base_handedness[i]).to_array());
+            vertices.tangents.push(t.extend(handedness).to_array());
             vertices.winds.push(set.wind[i]);
             vertices.turns.push([foot.x, foot.y, foot.z, p.z * placement.scale]);
             uv1.push(row_tag);

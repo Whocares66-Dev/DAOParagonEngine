@@ -217,12 +217,12 @@ fn modulate_sh_by_visibility(base: &[Vec4; 12], vis: &[f32; DIRS_COUNT]) -> [Vec
     }
     let tables = &*SH_TABLES;
     let mut samples = [Vec3::ZERO; DIRS_COUNT];
-    for i in 0..DIRS_COUNT {
+    for (i, sample) in samples.iter_mut().enumerate() {
         let mut v = 0.0f32;
-        for j in 0..DIRS_COUNT {
-            v += tables.cos_w[i][j] * vis[j];
+        for (&weight, &visibility) in tables.cos_w[i].iter().zip(vis) {
+            v += weight * visibility;
         }
-        samples[i] = eval_sh_matrix(base, tables.dirs[i]) * v;
+        *sample = eval_sh_matrix(base, tables.dirs[i]) * v;
     }
     fit_sh_matrix(&samples)
 }
