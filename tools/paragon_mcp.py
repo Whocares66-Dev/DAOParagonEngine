@@ -642,9 +642,9 @@ TOOLS = {
     ),
     "paragon_equip": (
         forward("paragon/equip"),
-        "Equip an item a creature (tag) carries, by its tag or resource (item), in an inventory slot (default 0, the "
-        "main hand), as the inventory screen does.",
-        {"tag": "string", "item": "string", "slot": "number"},
+        "Equip an item on a creature (tag) as the inventory screen does. For item, use the numeric id from "
+        "paragon_object's inventory. Slot defaults to 0 (main hand).",
+        {"tag": "string", "item": "integer", "slot": "integer"},
     ),
     "paragon_use": (
         forward("paragon/use"),
