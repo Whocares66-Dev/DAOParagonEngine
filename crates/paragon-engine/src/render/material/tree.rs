@@ -501,23 +501,7 @@ impl Material for DaoTree {
 ///   terrain's shadow pass does (terrain.rs) and the D3D9 level-shadow reference casts (DAOElgaraShaders
 ///   `LevelShadows.cpp` `SetState`, `D3DCULL_NONE`); the shadow's depth bias, not culling, keeps the lit faces clear.
 fn tree_cull_mode(two_sided: bool, descriptor: &RenderPipelineDescriptor, mesh_key: MeshPipelineKey) -> Option<Face> {
-    (!two_sided && !is_shadow_pass(descriptor, mesh_key)).then_some(Face::Back)
-}
-
-/// Whether a prepass pipeline draws a shadow map rather than the camera's depth prepass. Bevy keys a shadow view with
-/// its light's projection (`check_views_lights_need_specialization`, bevy_pbr render/light.rs: orthographic for a
-/// directional light, perspective for a point or spot light), while the camera's prepass key holds only its MSAA and
-/// prepass bits (`check_prepass_views_need_specialization`, bevy_pbr prepass/mod.rs), whose projection reads as
-/// `VIEW_PROJECTION_NONSTANDARD`.
-fn is_shadow_pass(descriptor: &RenderPipelineDescriptor, mesh_key: MeshPipelineKey) -> bool {
-    let is_prepass = descriptor
-        .vertex
-        .shader_defs
-        .iter()
-        .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"));
-    is_prepass
-        && mesh_key.intersection(MeshPipelineKey::VIEW_PROJECTION_RESERVED_BITS)
-            != MeshPipelineKey::VIEW_PROJECTION_NONSTANDARD
+    (!two_sided && !super::is_shadow_pass(descriptor, mesh_key)).then_some(Face::Back)
 }
 
 fn apply_tree_depth_and_blend(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshPipelineKey, faded: bool) {

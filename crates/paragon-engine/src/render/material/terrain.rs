@@ -121,9 +121,9 @@ impl Material for DaoTerrain {
     }
 }
 
-/// Specializes a [`DaoTerrain`] pipeline. On opaque prepass / shadow-map pipelines
-/// (`PREPASS_PIPELINE` with no fragment stage), disables backface culling so single-sided
-/// perimeter cliffs and ridges whose faces slope away from the sun still block sunlight cleanly.
+/// Cast terrain shadows from both sides of a ridge. The camera's depth and color passes
+/// must cull the same faces. Otherwise a camera under the terrain sees depth from the
+/// underside with no corresponding color, hiding the scene beyond it.
 fn specialize_terrain_pipeline(
     descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
     mesh_key: bevy::pbr::MeshPipelineKey,
@@ -131,12 +131,7 @@ fn specialize_terrain_pipeline(
 ) {
     crate::render::state::apply(descriptor, draw);
     crate::render::material::apply_opaque_no_discard(descriptor, mesh_key);
-    let is_prepass = descriptor
-        .vertex
-        .shader_defs
-        .iter()
-        .any(|def| matches!(def, bevy::shader::ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"));
-    if is_prepass && !mesh_key.contains(bevy::pbr::MeshPipelineKey::DEFERRED_PREPASS) {
+    if super::is_shadow_pass(descriptor, mesh_key) {
         descriptor.primitive.cull_mode = None;
     }
 }
@@ -207,7 +202,9 @@ mod tests {
     use bevy::shader::ShaderDefVal;
 
     #[test]
-    fn terrain_prepass_disables_backface_culling_while_main_pass_keeps_draw_cull() {
+    fn terrain_only_casts_two_sided_into_shadow_maps() {
+        use bevy::pbr::MeshPipelineKey as Key;
+
         let mut shaders = Assets::<Shader>::default();
         let dummy = shaders.add(Shader::from_wgsl(
             "@vertex fn vs() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }",
@@ -257,12 +254,21 @@ mod tests {
             zero_initialize_workgroup_memory: true,
         };
 
+        let depth = Key::DEPTH_PREPASS;
         let mut main_pass = base_descriptor(false, true);
-        specialize_terrain_pipeline(&mut main_pass, bevy::pbr::MeshPipelineKey::empty(), &draw);
+        specialize_terrain_pipeline(&mut main_pass, depth | Key::VIEW_PROJECTION_PERSPECTIVE, &draw);
         assert_eq!(main_pass.primitive.cull_mode, Some(Face::Back));
 
-        let mut shadow_pass = base_descriptor(true, false);
-        specialize_terrain_pipeline(&mut shadow_pass, bevy::pbr::MeshPipelineKey::empty(), &draw);
-        assert_eq!(shadow_pass.primitive.cull_mode, None);
+        for key in [depth, depth | Key::NORMAL_PREPASS, depth | Key::MOTION_VECTOR_PREPASS] {
+            let mut camera = base_descriptor(true, key != depth);
+            specialize_terrain_pipeline(&mut camera, key, &draw);
+            assert_eq!(camera.primitive.cull_mode, main_pass.primitive.cull_mode, "{key:?}");
+        }
+
+        for projection in [Key::VIEW_PROJECTION_PERSPECTIVE, Key::VIEW_PROJECTION_ORTHOGRAPHIC] {
+            let mut shadow_pass = base_descriptor(true, false);
+            specialize_terrain_pipeline(&mut shadow_pass, depth | projection, &draw);
+            assert_eq!(shadow_pass.primitive.cull_mode, None, "{projection:?}");
+        }
     }
 }
