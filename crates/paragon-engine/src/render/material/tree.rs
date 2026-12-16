@@ -12,7 +12,7 @@ use bevy::render::Extract;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
     AsBindGroup, AsBindGroupError, BindGroupBuilder, BindGroupLayout, BindGroupLayoutEntry, BufferId, CompareFunction,
-    RenderPipelineDescriptor, ShaderType,
+    Face, RenderPipelineDescriptor, ShaderType,
 };
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
@@ -472,9 +472,9 @@ impl Material for DaoTree {
             ])?
         };
         descriptor.vertex.buffers = vec![vertex_layout];
-        if key.bind_group_data.two_sided {
-            descriptor.primitive.cull_mode = None;
-        }
+        // Bevy defaults to two-sided depth and back-face culled color. A root's inner face would
+        // hide the ground in the prepass, then leave the clear color exposed in the main pass.
+        descriptor.primitive.cull_mode = (!key.bind_group_data.two_sided).then_some(Face::Back);
         // The faded draw (`DrawFadedInstances` 0x00534CF0) turns on the override `SpeedTreeModel::CreateMaterials`
         // (0x0052D870) gave each of the four materials: mode 2's blend over the pass and no depth write.
         // Never disable depth writes in prepass / shadow-map pipelines (`PREPASS_PIPELINE`), or faded tactical trees
