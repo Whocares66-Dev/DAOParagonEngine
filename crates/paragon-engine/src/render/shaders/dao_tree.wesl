@@ -489,10 +489,16 @@ const FOLIAGE_SHADE_FLOOR: f32 = 0.4;
 const BRANCH_SHADE_FLOOR: f32 = 0.45;
 
 // What Paragon's real-time sun maps leave of a tree part's sun (not of its tint): the visibility floored, floor + (1 -
-// floor) v, so nothing in a shadow goes black. Every caster counts, the part's own tree or clump among them.
+// floor) v, so nothing in a shadow goes black. Every caster counts, the part's own tree or clump among them. `baked`
+// (g_vColorMultiplier.w) has darkened the part in the listing already, so the sun is shaded once, by the lesser of the
+// two visibilities: a part the bake found in shade is at the floor and a real-time shadow takes it no lower; a part
+// the bake found lit takes every real-time shadow down to the floor.
 @if(!PREPASS_PIPELINE)
-fn sun_shade(shade_floor: f32, maps: f32) -> f32 {
-    return shade_floor + (1.0 - shade_floor) * saturate(maps);
+fn sun_shade(shade_floor: f32, maps: f32, baked: f32) -> f32 {
+    let w = saturate(baked);
+    let at_both = shade_floor + (1.0 - shade_floor) * min(saturate(maps), w);
+    let at_baked = shade_floor + (1.0 - shade_floor) * w;
+    return at_both / at_baked;
 }
 
 @if(!PREPASS_PIPELINE)
@@ -604,7 +610,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         var sun_kept = 1.0;
         if (world_in_maps) {
-            sun_kept = sun_shade(BRANCH_SHADE_FLOOR, shadow);
+            sun_kept = sun_shade(BRANCH_SHADE_FLOOR, shadow, color_multiplier.w);
             shadow = 1.0;
         }
         lit = ambient + max(dot(n, l), 0.05) * sun * sun_kept;
@@ -619,7 +625,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         var sun_kept = 1.0;
         if (world_in_maps) {
-            sun_kept = sun_shade(FOLIAGE_SHADE_FLOOR, sh);
+            sun_kept = sun_shade(FOLIAGE_SHADE_FLOOR, sh, color_multiplier.w);
             sh = 1.0;
         }
         lit = ambient + max(dot(geometric, l), 0.0) * sun * sun_kept

@@ -668,19 +668,40 @@ fn real_time_sun_maps_dim_a_trees_sun_to_the_listings_shade_floor_and_no_further
     assert!(tree_src.contains("const FOLIAGE_SHADE_FLOOR: f32 = 0.4;"));
     assert!(tree_src.contains("const BRANCH_SHADE_FLOOR: f32 = 0.45;"));
     let shade_src = crate::render::shader_fn_body(tree_src, "sun_shade");
-    assert!(shade_src.contains("return shade_floor + (1.0 - shade_floor) * saturate(maps);"));
-    let sun_shade = |floor: f32, maps: f32| floor + (1.0 - floor) * maps.clamp(0.0, 1.0);
+    assert!(shade_src.contains("let w = saturate(baked);"));
+    assert!(shade_src.contains("let at_both = shade_floor + (1.0 - shade_floor) * min(saturate(maps), w);"));
+    assert!(shade_src.contains("let at_baked = shade_floor + (1.0 - shade_floor) * w;"));
+    assert!(shade_src.contains("return at_both / at_baked;"));
+    // The floored visibility, and the sun a part keeps in all: the listing's baked shade times `sun_shade`.
+    let floored = |floor: f32, v: f32| floor + (1.0 - floor) * v.clamp(0.0, 1.0);
+    let sun_shade = |floor: f32, maps: f32, baked: f32| floored(floor, maps.min(baked)) / floored(floor, baked);
+    let sun_in_all = |floor: f32, maps: f32, baked: f32| floored(floor, baked) * sun_shade(floor, maps, baked);
     let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
     for floor in [0.4, 0.45] {
-        // All of the sun where the maps see it, the floor in full shadow, between by the visibility; never black.
-        assert!(near(sun_shade(floor, 1.0), 1.0));
-        assert!(near(sun_shade(floor, 0.0), floor));
-        assert!(near(sun_shade(floor, 0.5), floor + (1.0 - floor) * 0.5));
-        assert!(near(sun_shade(floor, -0.5), floor) && near(sun_shade(floor, 1.5), 1.0));
+        // The bake's shade and a real-time shadow together: the floor once, not the floor squared.
+        assert!(near(sun_in_all(floor, 0.0, 0.0), floor));
+        assert!(near(sun_shade(floor, 0.0, 0.0), 1.0));
+        // Lit by the bake, in a real-time shadow: the floor.
+        assert!(near(sun_in_all(floor, 0.0, 1.0), floor));
+        // Lit by both: unchanged.
+        assert!(near(sun_in_all(floor, 1.0, 1.0), 1.0));
+        // Shaded by the bake and seen by the maps: the listing's shade alone.
+        assert!(near(sun_in_all(floor, 1.0, 0.0), floor));
+        for baked in [0.0, 0.2, 0.5, 0.8, 1.0] {
+            for maps in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                // The lesser visibility through the floor, once; never under the floor.
+                let kept = sun_in_all(floor, maps, baked);
+                assert!(
+                    near(kept, floored(floor, maps.min(baked))),
+                    "{floor} {maps} {baked}: {kept}"
+                );
+                assert!(kept > floor - 1e-6 && sun_shade(floor, maps, baked) < 1.0 + 1e-6);
+            }
+        }
     }
     // The fronds' and leaves' floor is the listings' darkening at w 0: 1 + 0.6 (v - 1).
     for v in [0.0, 0.25, 0.5, 1.0] {
-        assert!(near(sun_shade(0.4, v), 1.0 + 0.6 * (v - 1.0)));
+        assert!(near(floored(0.4, v), 1.0 + 0.6 * (v - 1.0)));
     }
 
     let (_, tree_main) = tree_src.rsplit_once("@if(!PREPASS_PIPELINE)").unwrap();
@@ -689,8 +710,12 @@ fn real_time_sun_maps_dim_a_trees_sun_to_the_listings_shade_floor_and_no_further
     assert!(tree.contains("let reads_sun_maps = material.receives_sun_shadow != 0u || world_in_maps;"));
     assert_eq!(tree.matches("if (reads_sun_maps) {").count(), 2);
     assert_eq!(tree.matches("if (world_in_maps) {").count(), 2);
-    assert!(tree.contains("sun_kept = sun_shade(BRANCH_SHADE_FLOOR, shadow);\n            shadow = 1.0;"));
-    assert!(tree.contains("sun_kept = sun_shade(FOLIAGE_SHADE_FLOOR, sh);\n            sh = 1.0;"));
+    assert!(
+        tree.contains(
+            "sun_kept = sun_shade(BRANCH_SHADE_FLOOR, shadow, color_multiplier.w);\n            shadow = 1.0;"
+        )
+    );
+    assert!(tree.contains("sun_kept = sun_shade(FOLIAGE_SHADE_FLOOR, sh, color_multiplier.w);\n            sh = 1.0;"));
     assert!(tree.contains("lit = ambient + max(dot(n, l), 0.05) * sun * sun_kept;"));
     assert!(tree.contains("lit = ambient + max(dot(geometric, l), 0.0) * sun * sun_kept\n"));
     assert!(tree.contains("kept = branch_kept(in.height, dot(geometric, l), shadow, color_multiplier.w);"));
