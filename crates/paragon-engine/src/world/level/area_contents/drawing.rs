@@ -223,6 +223,9 @@ pub(super) enum Finish {
         index: usize,
         object: u32,
         row: Option<i32>,
+        /// What its template's read equipped it with, where its figure was drawn from that template alone
+        /// ([`DrawnIn`](crate::world::level::redraw::DrawnIn)); none for one a save restores, drawn as saved.
+        worn: Option<Vec<paragon_assets::LookItem>>,
     },
 }
 
@@ -250,10 +253,20 @@ fn finish_area(d: &mut Drawing, area: &Area, drawn: AreaDrawn, finish: Vec<Finis
                     d.commands.entity(entity).insert(crate::world::interact::Usable);
                 }
             }
-            Finish::Creature { index, object, row } => {
+            Finish::Creature {
+                index,
+                object,
+                row,
+                worn,
+            } => {
                 let (Some((entity, built)), Some(placed)) = (creatures[index].take(), area.creatures.get(index)) else {
                     continue;
                 };
+                if let Some(worn) = worn {
+                    d.commands
+                        .entity(entity)
+                        .insert(crate::world::level::redraw::DrawnIn(worn));
+                }
                 if let Some(row) = row {
                     d.commands
                         .entity(entity)
