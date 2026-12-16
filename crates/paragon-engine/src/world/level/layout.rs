@@ -475,7 +475,10 @@ fn spawn_shadow_sun(
     layout: Option<&LevelLayout>,
     room_shadows: bool,
 ) {
-    let direction = if let Some((direction, _)) = look.outdoor_sun() {
+    // PrepareFrame (0x00462360) uses a terrain layout's direction even when only the
+    // figures get sunlight. The map projects their shadows onto the baked level lighting.
+    // Keep outdoor_sun's sky and colour checks for outdoor effects and world casters.
+    let direction = if let Some(direction) = look.terrain_shadow_direction() {
         direction
     } else if !layout.is_some_and(|l| l.chunked) && room_shadows {
         // A room level has no sun, and its shadows follow a room's dynamic shadow (`steer_sun`): the sun that casts
@@ -498,7 +501,7 @@ mod tests {
     use paragon_assets::LevelLayout;
 
     #[test]
-    fn only_outdoor_terrain_or_enabled_room_spawns_a_shadow_sun() {
+    fn terrain_without_a_direction_and_rooms_without_dynamic_shadows_skip_the_shadow_sun() {
         for (chunked, room_shadows, expected) in [(true, true, 0), (false, true, 1), (false, false, 0)] {
             let layout = LevelLayout {
                 chunked,
@@ -520,6 +523,34 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn enclosed_terrain_keeps_the_authored_shadow_direction_without_an_environmental_sun() {
+        // orz100d.arl fields 3150, 3152 and 3149. The Commons has cast shadows on the floor
+        // during orz200cs_guardsmen_fight, despite the black level sunlight.
+        let layout = LevelLayout {
+            chunked: true,
+            sun_direction: [-0.07427, 0.8595462, -0.5056325],
+            sun_colour: [0., 0., 0., 1.],
+            sun_colour_char: Some([0.71, 0.50, 0.29, 1.]),
+            ..default()
+        };
+        let look = area_look(&layout);
+        assert!(look.outdoor_sun().is_none());
+        let mut world = World::new();
+        let root = world.spawn_empty().id();
+        super::spawn_shadow_sun(&mut world.commands(), root, &look, Some(&layout), false);
+        world.flush();
+        let (light, transform) = world.query::<(&DirectionalLight, &Transform)>().single(&world).unwrap();
+        assert!(light.shadow_maps_enabled);
+        assert_eq!(light.color, Color::BLACK);
+        assert!(
+            transform
+                .forward()
+                .dot(Vec3::from_array(layout.sun_direction).normalize())
+                > 0.9999
+        );
     }
 
     #[test]

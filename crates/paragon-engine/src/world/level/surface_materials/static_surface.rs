@@ -149,7 +149,9 @@ impl Loader<'_> {
         params.variant.y = parameter("mml_freliefaspect")
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(1.0);
-        if let Some((direction, colour)) = sun_uniforms(self.look.sun) {
+        // dao_static uses sun_direction.w to replace baked outdoor sun visibility.
+        // With only figure lighting, the shadow map darkens the baked surface instead.
+        if let Some((direction, colour)) = sun_uniforms(self.look.outdoor_sun()) {
             (params.sun_direction, params.sun_color) = (direction, colour);
         }
         // The level's fog, whatever it is now: a script or a cutscene changes the scene's row, not the material.
