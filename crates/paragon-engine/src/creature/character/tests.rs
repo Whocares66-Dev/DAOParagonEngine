@@ -412,9 +412,18 @@ fn hero_look_uses_creatures_named_morph_for_preset_campaign_heroes() {
     // Without CharGen made_head or SavegamePlayerMorph, use the hero's own named morph.
     assert_eq!(hero_look(&world).expect("looks").head_morph, "hf_lel000_leliana");
 
-    // Shapeshifting into another appearance must not apply the humanoid head morph.
+    // In a shape the scripts gave her the named morph still applies: SETAPPEARANCETYPE (0x00674C80) keeps the
+    // appearance's morph name (CopyFrom) and only empties the loaded morph, which GetHeadMorph (0x0074A7C0) loads
+    // again by that name, and BuildAppearanceModel (0x006C0DE0) heads a shape of kind H or P from it (PartModelName
+    // 0x0074AB40 takes a morph's parts first). This test expected the race's preset here, which no exe path gives: in
+    // a shape a hero with no named morph has none, and the shape's own head rows head it (the Fade's spirit form, an
+    // arcane horror, was drawn headless under the preset: qa/mage issue 5).
     world.model_state_mut(hero).expect("hero model").appearance = 42;
-    assert_eq!(hero_look(&world).expect("looks").head_morph, "hf_cps_p01.mop");
+    assert_eq!(hero_look(&world).expect("looks").head_morph, "hf_lel000_leliana");
+    world.creature_mut(hero).expect("hero creature").morph_name =
+        paragon_core::animation::character::UNSAVED_MORPH_NAME.to_owned();
+    assert_eq!(hero_look(&world).expect("looks").head_morph, "");
+    world.creature_mut(hero).expect("hero creature").morph_name = "hf_lel000_leliana".to_owned();
     world.model_state_mut(hero).expect("hero model").appearance = 15;
 
     // Embedded save morph and CharGen made_head still take precedence over creature.morph_name.
