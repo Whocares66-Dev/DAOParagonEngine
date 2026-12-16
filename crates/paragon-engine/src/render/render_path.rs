@@ -18,7 +18,8 @@ use bevy::prelude::*;
 use bevy::render::RenderApp;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::occlusion_culling::OcclusionCulling;
-use bevy::render::render_resource::TextureUsages;
+use bevy::render::render_resource::{TextureFormat, TextureFormatFeatureFlags, TextureUsages, WgpuFeatures};
+use bevy::render::renderer::{RenderAdapter, RenderDevice};
 use bevy::render::view::{DebandDither, Msaa, Tonemapping};
 
 pub struct RenderPathPlugin;
@@ -503,14 +504,50 @@ pub(crate) fn apply_materials(
     }
 }
 
-/// The multisampling the game's device is made with: VideoOptions.AntialiasingLevel, the sample count of the back
-/// buffer (DragonAge.ini; 0 or 1 none), capped at 4x (`Msaa::Sample4`) because WebGPU / Metal `Depth32Float` does not
-/// support 8x MSAA on Apple Silicon and many adapters.
-fn game_msaa(options_file: Option<&std::path::Path>) -> Msaa {
-    match crate::ui::options::load_from(options_file).number("VideoOptions.AntialiasingLevel") as u32 {
-        0 | 1 => Msaa::Off,
-        2 | 3 => Msaa::Sample2,
-        _ => Msaa::Sample4,
+/// The HDR scene, authored blends, distortion mask and depth prepass must agree on the sample count.
+fn supported_msaa(requested: u32, flags: impl Fn(TextureFormat) -> TextureFormatFeatureFlags) -> Msaa {
+    let resolved = flags(TextureFormat::Rgba16Float) & flags(crate::render::distortion_mask::MASK_FORMAT);
+    if !resolved.contains(TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE) {
+        return Msaa::Off;
+    }
+    let common = resolved
+        & flags(crate::render::material::effects::AUTHORED_FORMAT)
+        & flags(bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT);
+    [Msaa::Sample8, Msaa::Sample4, Msaa::Sample2]
+        .into_iter()
+        .find(|msaa| msaa.samples() <= requested && common.sample_count_supported(msaa.samples()))
+        .unwrap_or(Msaa::Off)
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct GameMsaa<'w> {
+    adapter: Option<Res<'w, RenderAdapter>>,
+    device: Option<Res<'w, RenderDevice>>,
+}
+
+impl GameMsaa<'_> {
+    pub(crate) fn select(&self, options: &paragon_core::gui::panels::options::Options) -> Msaa {
+        let requested = options.number("VideoOptions.AntialiasingLevel") as u32;
+        if requested <= 1 {
+            return Msaa::Off;
+        }
+        let features = self.device.as_ref().map_or_default(|d| d.features());
+        let msaa = supported_msaa(requested, |format| {
+            if features.contains(WgpuFeatures::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
+                && let Some(adapter) = &self.adapter
+            {
+                adapter.get_texture_format_features(format).flags
+            } else {
+                format.guaranteed_format_features(features).flags
+            }
+        });
+        if msaa.samples() != requested {
+            warn_once!(
+                "Requested {requested}x MSAA is unsupported for this camera. Using {} sample(s) per pixel",
+                msaa.samples()
+            );
+        }
+        msaa
     }
 }
 
@@ -523,13 +560,16 @@ fn set_up_cameras(
     mut commands: Commands,
     added: Query<Entity, Added<PathCamera>>,
     settings: Option<Res<crate::settings::Settings>>,
+    msaa: GameMsaa,
 ) {
     for camera in &added {
         let mut camera = commands.entity(camera);
         set_camera_frame_space(&mut camera);
         camera.insert((
             CameraMainTextureUsages::default().with(TextureUsages::COPY_DST),
-            game_msaa(settings.as_ref().and_then(|s| s.options_file.as_deref())),
+            msaa.select(&crate::ui::options::load_from(
+                settings.as_ref().and_then(|s| s.options_file.as_deref()),
+            )),
             ShadowFilteringMethod::Hardware2x2,
             // The game's frame effects, the grade among them (frame.rs).
             crate::render::frame::GameFrameEffects,
@@ -547,6 +587,32 @@ fn set_up_cameras(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn msaa_obeys_the_requested_level_and_the_weakest_attachment() {
+        use TextureFormatFeatureFlags as Flags;
+        let four = Flags::MULTISAMPLE_X4 | Flags::MULTISAMPLE_RESOLVE;
+        let all = four | Flags::MULTISAMPLE_X2 | Flags::MULTISAMPLE_X8;
+        for (level, expected) in [
+            (0, Msaa::Off),
+            (1, Msaa::Off),
+            (2, Msaa::Sample2),
+            (4, Msaa::Sample4),
+            (8, Msaa::Sample8),
+        ] {
+            assert_eq!(supported_msaa(level, |_| all), expected);
+        }
+        for limited in [
+            TextureFormat::Depth32Float,
+            TextureFormat::Rgba16Float,
+            TextureFormat::Rgba8Unorm,
+        ] {
+            let flags = |format| if format == limited { four } else { all };
+            assert_eq!(supported_msaa(8, flags), Msaa::Sample4);
+            assert_eq!(supported_msaa(2, flags), Msaa::Off);
+        }
+        assert_eq!(supported_msaa(8, |_| Flags::MULTISAMPLE_X8), Msaa::Off);
+    }
 
     #[test]
     fn camera_uses_linear_hdr_with_dithering() {

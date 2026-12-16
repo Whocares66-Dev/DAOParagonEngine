@@ -62,7 +62,7 @@ mod tests;
 /// DistortionMask's autoclear (`da_distortion.ffx.xml`).
 const MASK_CLEAR: [f32; 4] = [0.5, 0.5, 0.5, 0.705];
 /// The offset and blend alpha use the game's 8-bit precision in both frame spaces.
-const MASK_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
+pub(super) const MASK_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 
 /// An entity whose mesh the game draws into the distortion mask: a distortion emitter's quads, or a level surface's
 /// distortion pass (DADistortionMask.mat's Particle, Particle_CS and Default semantics).

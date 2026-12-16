@@ -158,6 +158,8 @@ pub struct ApplyFrame<'w, 's> {
     windows: Query<'w, 's, &'static mut Window, With<bevy::window::PrimaryWindow>>,
     monitors: Query<'w, 's, &'static bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
     render_resolution: Option<ResMut<'w, crate::render::render_scale::RenderResolution>>,
+    msaa: crate::render::render_path::GameMsaa<'w>,
+    cameras: Query<'w, 's, &'static mut Msaa, With<crate::render::render_path::PathCamera>>,
 }
 
 /// What the options tell the rules ([`apply`]): the difficulty, an OK's OPTIONS_CHANGED, the gore and the loot's
@@ -266,6 +268,8 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
         mut windows,
         monitors,
         mut render_resolution,
+        msaa,
+        mut cameras,
     } = frame;
     let mut t = tree.lock();
     if !t.options.loaded() {
@@ -314,6 +318,10 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
         && let Ok(monitor) = monitors.single()
         && let Some(change) = t.options.take_display_change()
     {
+        let samples = msaa.select(saved);
+        for mut camera in &mut cameras {
+            camera.set_if_neq(samples);
+        }
         if let DisplayChange::Mode(mode) = change
             && let Some(res) = render_resolution.as_deref_mut()
         {

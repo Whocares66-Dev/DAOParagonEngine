@@ -162,6 +162,9 @@ fn prepared_masks_follow_view_targets_and_release_after_120_empty_frames() {
             .disable::<bevy::gilrs::GilrsPlugin>(),
     )
     .add_plugins(DistortionMaskPlugin);
+    // The mask pass reads the scene attachments even without the full game compositor.
+    app.sub_app_mut(RenderApp)
+        .init_resource::<crate::render::draw_order::composite::Views>();
     app.finish();
     app.cleanup();
 
@@ -239,6 +242,20 @@ fn prepared_masks_follow_view_targets_and_release_after_120_empty_frames() {
     app.update();
     let hdr = prepared(&app, a).unwrap();
     assert_ne!(hdr.copy.id(), sampled_id);
+    // Apply the game's 8x choice with this adapter's actual fallback, leaving the second view alone.
+    let selected = app
+        .world_mut()
+        .run_system_once(|msaa: crate::render::render_path::GameMsaa| {
+            let options = paragon_core::gui::panels::options::Options::from_texts(
+                Some("[VideoOptions]\nAntialiasingLevel=8\n"),
+                None,
+            );
+            msaa.select(&options)
+        })
+        .unwrap();
+    app.world_mut().entity_mut(a).insert(selected);
+    app.update();
+    assert_eq!(prepared(&app, a).unwrap().samples, selected.samples());
     assert_eq!(other, prepared(&app, b).unwrap().copy.id());
     app.world_mut().entity_mut(a).remove::<PathCamera>();
     app.update();
