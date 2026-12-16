@@ -188,6 +188,39 @@ mod tests {
     #[derive(Resource, Default)]
     struct Hooks(Vec<&'static str>);
 
+    /// A switch between explore and combat shall run the hooks of [`ExploreOrCombat`]'s exit and enter, as the combat
+    /// mode's own `Enter` and `Leave` run the explore mode's (`GameModeCombat::Enter` 0x0076E5B0, `Leave` 0x0076E630):
+    /// each transition of the mode is one of the computed state too, its value the same included.
+    #[test]
+    fn a_switch_between_explore_and_combat_runs_the_explore_or_combat_hooks() {
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.add_plugins(ModesPlugin)
+            .init_resource::<Hooks>()
+            .add_systems(OnExit(ExploreOrCombat), |mut h: ResMut<Hooks>| {
+                h.0.push("leave");
+            })
+            .add_systems(OnEnter(ExploreOrCombat), |mut h: ResMut<Hooks>| {
+                h.0.push("enter");
+            });
+        app.update();
+        for mode in [GameMode::Explore, GameMode::Combat, GameMode::Explore] {
+            app.world_mut()
+                .resource_mut::<GameModeController>()
+                .set_game_mode(mode, true, None);
+            update_for_test(app.world_mut());
+            assert_eq!(*app.world().resource::<State<GameMode>>().get(), mode);
+        }
+        app.world_mut().resource_mut::<Hooks>().0.clear();
+        for mode in [GameMode::Combat, GameMode::Explore] {
+            app.world_mut()
+                .resource_mut::<GameModeController>()
+                .set_game_mode(mode, true, None);
+            update_for_test(app.world_mut());
+        }
+        assert_eq!(app.world().resource::<Hooks>().0, ["leave", "enter", "leave", "enter"]);
+    }
+
     /// When a forced request for the current mode is taken, the switch shall run that mode's leave hooks, then its
     /// enter hooks, once each, at the switch: the exe leaves and enters again (`TakeRequest` takes a forced request for
     /// the current mode, 0x00640D3E; `SwitchMode` 0x00641D30 calls the Leave at 0x00641DB0 and the Enter at
