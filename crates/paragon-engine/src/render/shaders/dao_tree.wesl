@@ -43,7 +43,7 @@ import bevy_pbr::prepass::io::FragmentOutput;
 @if(!PREPASS_PIPELINE)
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 @if(!PREPASS_PIPELINE)
-import paragon_engine::render::shaders::dao_shadow::{SunVisibility, sun_shadow_replaces_baked, sun_visibility_biased, sun_visibility_foliage, point_light_shadow};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased, sun_shadow_foliage, sun_shadow_replaces_baked, point_light_shadow};
 
 @if(PREPASS_PIPELINE)
 @group(0) @binding(0) var<uniform> view: View;
@@ -453,9 +453,9 @@ fn fragment(in: VertexOutput) {
 }
 
 // The darkening toward the ground: 1 + 0.6 (w sh - 1), raised by a smoothstep over 2 to 10 m of height and saturated
-// (spt_branch.psh c20/c21, spt_fronds.psh c15/c18, spt_leafcards.psh c7/c8). `w` is the sun's baked visibility at the
-// tree (g_vColorMultiplier.w) and `sh` what the shadow maps cast on the pixel: a tree the bake found in shade keeps
-// 0.4 of its light at the ground and all of it from about 8 m up, with no shadow map read at all.
+// (spt_branch.psh c20/c21, spt_fronds.psh c15/c18, spt_leafcards.psh c7/c8). `w` is g_vColorMultiplier.w and `sh`
+// what the shadow maps cast on the pixel: a tree whose w is 0 keeps 0.4 of its light at the ground and all of it
+// from about 8 m up, with no shadow map read at all.
 @if(!PREPASS_PIPELINE)
 fn darkening(height: f32, sh: f32, w: f32) -> f32 {
     let s = saturate((height - 2.0) * 0.125);
@@ -554,15 +554,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var shade_normal = geometric;
     var lit: vec3<f32>;
     var kept: f32;
-    // The sun's two visibility terms (dao_shadow.wesl's SunVisibility) are the tree's baked one, g_vColorMultiplier.w,
-    // and what the shadow maps cast. The game's maps (the figures alone) are read by the parts whose shader reads them
-    // (`receives_sun_shadow`) and darken through `sh`. Under an outdoor sun Paragon's real-time maps hold the terrain,
-    // the architecture and the trees the bake stood for, so every part reads them in the baked term's place (as the
-    // terrain and the level models read them in their lightmap's alpha's) and nothing is left to cast: a tree in a
-    // hill's or a crown's shadow is then lit as the game lights one its bake found in shade, never by the tint alone.
-    // Not told apart there: a figure's shadow, which darkens as the bake's shade does and no further.
-    let maps_replace_baked = material.sun_direction.w > 0.0 && sun_shadow_replaces_baked();
-    let samples_sun_maps = material.receives_sun_shadow != 0u || maps_replace_baked;
+    // The shadow maps the listings read hold only what is flagged to cast at run time, the figures and their like
+    // (shadow.rs's CastsShadow): a SpeedTree forest draws into no shadow map and no partition takes it for a caster
+    // (0x005370D0, its vtable's slot +0x20 0x005C5E80; DAOLib dev/TREES.md), nor the terrain. What the world shades of a
+    // tree is the baked term alone,
+    // g_vColorMultiplier.w (the EnvTreeColorTint's alpha, inferred to be the bake's sun visibility at the tree:
+    // dev/inferences.csv), which keeps 0.4 of the light at the ground; the maps' term is harder, down to a quarter, and
+    // made for a figure's shadow. Under an outdoor sun Paragon's real-time maps hold the terrain, the architecture and
+    // the trees themselves, and one map cannot tell them from the figures: read as the maps' term they put every tree
+    // under a crown or behind a hill at the quarter on top of its baked shade (black trunks and bushes). So a tree reads
+    // the maps only while they are the game's own. Not drawn under real-time maps: a figure's shadow on a tree.
+    let reads_sun_maps = material.receives_sun_shadow != 0u
+        && !(material.sun_direction.w > 0.0 && sun_shadow_replaces_baked());
     if (part == 3u) {
         // spt_billboards0.psh: the atlas's normal (x y z, * 2 - 1) in the quad's frame, by the sun (c4) times the
         // lighting scalars lerped by c4.w (trees.rs's tree_billboard_light), times the tint's w term
@@ -586,22 +589,22 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let n = normalize(nm.x * t + nm.y * b + nm.z * geometric);
         shade_normal = n;
         lit = ambient + max(dot(n, l), 0.05) * sun;
-        var sun_light = SunVisibility(color_multiplier.w, 1.0);
-        if (samples_sun_maps) {
-            sun_light = sun_visibility_biased(in.world_position, geometric, l, color_multiplier.w, maps_replace_baked);
+        var shadow = 1.0;
+        if (reads_sun_maps) {
+            shadow = sun_shadow_biased(in.world_position, geometric, l);
         }
-        kept = branch_kept(in.height, dot(geometric, l), sun_light.maps, sun_light.baked);
+        kept = branch_kept(in.height, dot(geometric, l), shadow, color_multiplier.w);
     } else {
         // spt_fronds.vsh lights per vertex (o2: max(N.L, 0) by g_vLightDiffuse) and spt_leafcards.psh per pixel, both
         // on the geometric normal. The fronds read the shadow maps; the leaf cards and leaf meshes read none
-        // (`receives_sun_shadow` 0) and take the baked term alone, which Paragon's real-time maps replace for them too.
-        var sun_light = SunVisibility(color_multiplier.w, 1.0);
-        if (samples_sun_maps) {
-            sun_light = sun_visibility_foliage(in.world_position, color_multiplier.w, maps_replace_baked);
+        // (`receives_sun_shadow` 0).
+        var sh = 1.0;
+        if (reads_sun_maps) {
+            sh = sun_shadow_foliage(in.world_position);
         }
         lit = ambient + max(dot(geometric, l), 0.0) * sun
-            + dao_foliage_translucency(geometric, view.world_position - in.world_position, l, sun, sun_light.maps);
-        kept = foliage_kept(in.height, sun_light.maps, sun_light.baked);
+            + dao_foliage_translucency(geometric, view.world_position - in.world_position, l, sun, sh);
+        kept = foliage_kept(in.height, sh, color_multiplier.w);
     }
     var dynamic_diffuse = vec3<f32>(0.0);
     let two_sided = part != 0u && part != 3u;
