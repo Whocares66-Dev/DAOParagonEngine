@@ -36,6 +36,11 @@ try {
         if ($Lint) { throw 'lint failed' }
         Write-Host 'lint: flags above are warnings (-Lint makes them fail)' -ForegroundColor Yellow
     }
+    # One port per exe function (tools/check_ports.py): a second function claiming an exe function, or a baseline left
+    # above today's count, fails. No build needed.
+    Write-Host '== one port per exe function' -ForegroundColor Cyan
+    & python tools/check_ports.py
+    if ($LASTEXITCODE -ne 0) { throw 'duplicated port' }
     Invoke-Step 'clippy' @('clippy', '--workspace', '--all-targets', '--', '-D', 'warnings')
     # Core's docs, with a link that names nothing an error: a rule moved or renamed leaves its old name in the docs that
     # point at it, which no compile sees (about 15 s warm).
