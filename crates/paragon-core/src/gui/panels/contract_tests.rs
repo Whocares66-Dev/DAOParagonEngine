@@ -143,10 +143,10 @@ fn a_container_opened_in_a_conversation_is_the_loot_panel_when_it_ends() {
     // The conversation over, the kept screen is shown: the inventory was not up, so no loot panel is closed.
     w.ask_and_take(GameMode::Explore, true);
     let waiting = t.full_screens.take_waiting();
-    assert_eq!(waiting, Some(Screen::Inventory));
+    assert_eq!(waiting, Some(ScreenAsk::Container));
     let inventory_was_up = t.up(Screen::Inventory);
     let status = w.world_map().gui_status();
-    let shown = t.handle_message_set_full_screen_gui_message(Screen::Inventory.name(), status, GameMode::Explore);
+    let shown = t.show_screen_ask(waiting.unwrap(), status, GameMode::Explore);
     assert_eq!(shown, Some(Screen::Inventory));
     assert!(!Tree::shown_alone_lets_container_go(
         Screen::Inventory,
