@@ -384,3 +384,51 @@ fn ccparty_load_0x00637d50_marks_the_listed_items_newly_acquired() {
     assert!(!marked(&world, unlisted));
     assert!(world.item(creature).is_none());
 }
+
+/// `CCCreature::Load` (0x006ABDC0): the template's read (`ReadFields` 0x006C06F0, `CreateAnimBase` at 0x006C0738) comes
+/// before the save's record (`LoadFromStruct`), so a creature saved in a shape has its animation base made for its
+/// template's row, not for the saved shape's; a save naming no template it can read leaves the base as it was.
+#[test]
+fn a_loaded_creature_has_its_templates_animation_base() {
+    /// Fixture: the template's appearance row (a humanoid).
+    const TEMPLATE_ROW: i32 = 2;
+    /// Fixture: the saved row (a Fade form's).
+    const SHAPE_ROW: i32 = 12;
+    struct Templates;
+    impl paragon_core::world::game::Data for Templates {
+        fn object_template(&self, resref: &str) -> Option<paragon_core::world::game::ObjectTemplate> {
+            (resref == "hero.utc").then(|| paragon_core::world::game::ObjectTemplate {
+                appearance: TEMPLATE_ROW,
+                ..Default::default()
+            })
+        }
+    }
+    let load = |template: &str| {
+        let mut world = World::default();
+        let id = world.add(
+            ObjectType::Creature,
+            "c",
+            "c",
+            paragon_core::scripting::value::OBJECT_INVALID,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let saved = SavedCreature {
+            template: Some(template.to_owned()),
+            appearance: paragon_formats::save::SavedAppearance {
+                kind: Some(SHAPE_ROW),
+                original: Some(TEMPLATE_ROW),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut f = paragon_core::scripting::delivery::functions(&mut world);
+        f.game.tables = &Templates;
+        apply_creature(&mut f, id, &saved);
+        (
+            world.model_state(id).unwrap().appearance,
+            world.creature(id).unwrap().first_appearance,
+        )
+    };
+    assert_eq!(load("hero"), (SHAPE_ROW, Some(TEMPLATE_ROW)));
+    assert_eq!(load("unknown"), (SHAPE_ROW, None), "no template read, no base made");
+}

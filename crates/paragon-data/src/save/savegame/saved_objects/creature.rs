@@ -264,6 +264,13 @@ fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
         game.world
             .set_object_field(id, key, paragon_core::world::state::record::Value::Int(value));
     }
+    // The template's read before the record (`CCCreature::Load` 0x006ABDC0: `LoadTemplate`, then `LoadFromStruct`) made
+    // the animation base for the template's row (`CCCreature::ReadFields` 0x006C06F0, `CreateAnimBase` at 0x006C0738).
+    if let Some(template) = c.template.as_deref().filter(|t| !t.is_empty())
+        && let Some(t) = data.object_template(&format!("{template}.utc"))
+    {
+        paragon_core::world::creature::appearance::create_anim_base(game.world, id, t.appearance);
+    }
     // The appearance's row (`CAppearance::LoadFromStruct` 0x0074A890, the type 0x3FC1) and its gore:
     // `CAppearance::SetGore` (0x00747C40) keeps the gore between 0 and 1, and not a number is 1: the FCOM against 1.0
     // is unordered, so the JP at 0x00747C4D is taken.

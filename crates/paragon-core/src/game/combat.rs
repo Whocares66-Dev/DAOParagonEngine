@@ -212,8 +212,9 @@ pub struct CreatureData {
     /// reached (one made outside a template's or a save's load: the host's stand-ins and the tests'), whose height is
     /// its row's at its gender now.
     pub appearance_height: Option<f32>,
-    /// The appearance row its animation base was built for: the row it had when `SetAppearanceType` first met it, kept
-    /// through every later change (the base is made once, and its kind byte +0x10 only by the constructors, so a hero
+    /// The appearance row its animation base was built for: its template's row where a load made the base from it
+    /// ([`crate::world::creature::appearance::create_anim_base`]), else the row it had when `SetAppearanceType` first met
+    /// it, kept through every later change (the base is made once, and its kind byte +0x10 only by the constructors, so a hero
     /// keeps the kinds of a humanoid after it becomes a bear; DAOLib dev/CHARACTERS.md "A creature's kind mask"). It is
     /// not `original_appearance`, which `bSetAsOriginal` moves.
     pub first_appearance: Option<i32>,
