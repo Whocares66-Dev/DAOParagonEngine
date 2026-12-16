@@ -7,7 +7,7 @@ use crate::gui::full_screen::Screen;
 use crate::gui::panels::openers::{ScreenAsk, take_screen_asks};
 use crate::gui::tree::{IN_GAME, Tree};
 use crate::scripting::commands::names::{
-    OPEN_FADE_MAP, OPEN_ITEM_UPGRADE_GUI, OPEN_STORE, SHOW_CHANTERS_GUI, SHOW_CRAFTING_GUI,
+    OPEN_FADE_MAP, OPEN_INVENTORY, OPEN_ITEM_UPGRADE_GUI, OPEN_STORE, SHOW_CHANTERS_GUI, SHOW_CRAFTING_GUI,
 };
 use crate::scripting::value::Value::{Int as I, Object as O};
 use crate::test_support::call;
@@ -114,6 +114,49 @@ fn a_panel_asked_in_a_conversation_shows_when_it_ends() {
     );
     assert!(!t.up(Screen::Store));
     assert_eq!(t.full_screens.take_waiting(), Some(Screen::Store));
+}
+
+/// A container opened from a conversation's line (the Aeducan shield's sarcophagus: a reply's plot action calls
+/// OpenInventory) is the loot panel once the conversation is over. The message's handler sets the container as it is
+/// asked (`HandleMessage_ShowInventoryGUIMessage` 0x0060C530) and the inventory is only kept as the GUI mode's screen
+/// (`GameModeGUI::SetScreen` 0x007183C0); the mode's enter shows it (`GameModeGUI::Enter` 0x007187D0), which closes no
+/// loot panel, so the container stays the panel's. Another screen shown alone over the panel pops it
+/// (`ShowOnlyFullScreen` 0x00611740) and lets the container go.
+#[test]
+fn a_container_opened_in_a_conversation_is_the_loot_panel_when_it_ends() {
+    use crate::gui::system::handle_message_show_container_gui_message;
+    let (mut w, _) = explore();
+    let hero = w.hero();
+    let area = w.place(hero).unwrap().area;
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", area, crate::math::Vec3::ZERO);
+    w.ask_and_take(GameMode::Dialog, true);
+    call(&mut w, hero, OPEN_INVENTORY, &[O(chest), O(hero), I(0)]);
+    let mut t = in_game();
+    assert!(
+        deliver(&mut t, &mut w).is_empty(),
+        "nothing shown under the conversation"
+    );
+    assert_eq!(w.interface().open_container, Some(chest));
+    // The conversation over, the kept screen is shown: the inventory was not up, so no loot panel is closed.
+    w.ask_and_take(GameMode::Explore, true);
+    let waiting = t.full_screens.take_waiting();
+    assert_eq!(waiting, Some(Screen::Inventory));
+    let inventory_was_up = t.up(Screen::Inventory);
+    let status = w.world_map().gui_status();
+    let shown = t.handle_message_set_full_screen_gui_message(Screen::Inventory.name(), status, GameMode::Explore);
+    assert_eq!(shown, Some(Screen::Inventory));
+    assert!(!Tree::shown_alone_lets_container_go(
+        Screen::Inventory,
+        inventory_was_up
+    ));
+    assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, false)));
+    // Another screen shown alone pops the panel that is now up: its container is let go.
+    let inventory_was_up = t.up(Screen::Inventory);
+    let shown = t.handle_message_set_full_screen_gui_message(Screen::Journal.name(), status, GameMode::Explore);
+    assert_eq!(shown, Some(Screen::Journal));
+    assert!(Tree::shown_alone_lets_container_go(Screen::Journal, inventory_was_up));
+    // The inventory shown again over itself as the panel closes the panel first.
+    assert!(Tree::shown_alone_lets_container_go(Screen::Inventory, true));
 }
 
 /// ShowCraftingGUI's skill is the crafting scene's Skill, set before anything else (0x0060B34D): of two calls the later

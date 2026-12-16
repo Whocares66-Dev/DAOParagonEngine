@@ -70,6 +70,20 @@ impl Tree {
         shown
     }
 
+    /// Whether a scene shown alone lets the open container go (`Interface::open_container`), given whether the
+    /// inventory was up before the show. `ShowOnlyFullScreen` (0x00611740) pops every screen that is up and then shows
+    /// the one asked: the inventory popped is the loot panel closed, so its container is let go. The inventory shown
+    /// where it was not up closes nothing: it is the container's own view where a script's OpenInventory asked for it
+    /// under a conversation or a cutscene. There the container's token and the scene's `isContainer` are set as the
+    /// message is handled (`HandleMessage_ShowInventoryGUIMessage` 0x0060C530), the scene is only kept as the GUI
+    /// mode's screen (`GameModeGUI::SetScreen` 0x007183C0 shows it at once in the GUI mode alone), and the mode's
+    /// enter shows it once the conversation is over (`GameModeGUI::Enter` 0x007187D0, `ShowOnlyFullScreen` of the kept
+    /// screen), with nothing between that resets them: the panel opens on the container (the Aeducan shield's
+    /// sarcophagus, whose plot script calls OpenInventory from a reply's action).
+    pub fn shown_alone_lets_container_go(shown: Screen, inventory_was_up: bool) -> bool {
+        shown != Screen::Inventory || inventory_was_up
+    }
+
     /// `DragonAgeGUISystem::HandleMessage_ShowCraftingGUIMessage` (0x0060B300): the skill becomes the crafting scene's
     /// Skill first (the scene's slot +0x54 at 0x0060B34D), whatever its state; a scene shown (+0xBC, 0x0060B34F) is
     /// left so, else `SetFullScreenGUIMessage("Crafting")` is handled (0x0060B384). The movie's own write of the Skill

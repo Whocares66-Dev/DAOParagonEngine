@@ -68,14 +68,16 @@ pub(super) fn screen_message_parts(
         | "DisplayLastFullScreenGUIMessage"
         | "CycleFullScreenGUIRightMessage"
         | "CycleFullScreenGUILeftMessage" => {
-            let shown = {
+            let (shown, inventory_was_up) = {
                 let mut t = tree.lock();
                 if t.front_end != 2 {
                     return true;
                 }
+                // What the show pops (`ShowOnlyFullScreen` 0x00611740): the inventory up is the loot panel closed.
+                let inventory_was_up = t.up(Screen::Inventory);
                 let status = world.world_map().gui_status();
                 let mode = world.game_mode_controller().mode();
-                match name {
+                let shown = match name {
                     "SetFullScreenGUIMessage" | "SetFullScreenGUI" => {
                         t.handle_message_set_full_screen_gui_message(args, status, mode)
                     }
@@ -88,10 +90,11 @@ pub(super) fn screen_message_parts(
                         Toggled::NotHandled => return false,
                         Toggled::Hidden | Toggled::Refused => None,
                     },
-                }
+                };
+                (shown, inventory_was_up)
             };
             if let Some(screen) = shown {
-                full_screen_shown(tree, world, install, cache, talks, screen);
+                full_screen_shown(tree, world, install, cache, talks, screen, inventory_was_up);
             }
         }
         // A screen over the one up (the Escape menu's Save Game and Load Game): `PushGUIScreenMessage` (0x00610D20).
