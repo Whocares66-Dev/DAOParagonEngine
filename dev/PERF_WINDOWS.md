@@ -1,6 +1,57 @@
 # Windows performance, 15 December 2026
 
-Keep Vulkan on Windows. At Ostagar Night, increasing pixel count fourfold barely changed average throughput. It did increase GPU utilization and the slowest frame times. Reusing placeable model information saves about 0.63 ms of CPU work per frame here. The largest measured 4K setting trade-off is in inventory.
+Keep Vulkan on Windows. At Ostagar Night the GPU had headroom at 1080p. Rendering four times as many pixels consumed that headroom while the CPU still set roughly the same pace. After reducing character lighting work, 1080p reached 90.4 FPS while 4K reached 82.1 FPS at 99% GPU utilization. The biggest measured 4K quality trade-off is still in inventory.
+
+## Animated character lighting
+
+Compared the same release build configuration with the placeable lookup fix in both versions. Only the lighting change was under test. The HUD change below was measured separately. VSync, CPU and GPU tracing and the temporary lighting counters were off for timing. Each Ostagar entry pools two accepted 10 s samples per version at the same save and camera. The Wilds is a single pair. One 1080p control ended at zero render size and one switched to 60 Hz partway through. Both were replaced under the same screening rule as the placeable comparison.
+
+| Scene | FPS before → after | Gain | Mean ms | p95 ms | p99 ms | GPU busy before → after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ostagar Night 1080p | 83.05 → 90.41 | 8.86% | 12.04 → 11.06 | 13.71 → 12.11 | 14.44 → 12.54 | 45–47% → 49–50% |
+| Ostagar Night 4K | 79.28 → 82.08 | 3.54% | 12.61 → 12.18 | 15.71 → 14.30 | 16.49 → 14.67 | 96–97% → 99% |
+| Korcari Wilds 1080p | 115.55 → 119.52 | 3.44% | 8.65 → 8.37 | 10.33 → 10.04 | 10.88 → 10.36 | 52% → 54% |
+
+The two accepted 1080p controls varied from 80.65 to 85.45 FPS. The modified runs reached 90.67 and 90.15. At 4K, 10 of 1,588 control frames exceeded 16.67 ms and none of 1,644 modified frames did. A separate 4K inventory check reached 52.2 FPS. The character, equipment and portraits were present in the comparison captures. The inventory remains GPU limited.
+
+A separate instrumented Ostagar run counted 158,464 changing probe samples in approximately 944 frames, with no changes to the remaining uniforms or reflection cube over the counter interval. The old path emitted a material modification for each change, causing Bevy to prepare the assets again and triggering full lighting table rebuilds. The same twelve irradiance vectors now live in the existing character storage slot with point-light indices and face data. This moves 192 bytes per material from the uniform into the slot, growing each slot from 96 to 288 bytes. The mutable values are uploaded through the existing dirty ranges, with 5 full rebuilds in 944 frames. The shader keeps the same matrix arithmetic. The prepass layout follows the main material. No new bindings, render passes or quality settings were added.
+
+## HUD marker work and order
+
+The Night save contained 1,670 objects including 850 items. The HUD now iterates the existing ordered object table directly, skips unrelated types before fetching their positions and models, and avoids evaluating creature plate visibility when the creature is neither targeted, hovered nor highlighted by Tab. The same loop still clears stale plates and handles action bars and plot icons in object ID order.
+
+A temporary release test alternated old and new marker passes on the same synthetic ECS fixture with 120 creatures, 183 placeables, 850 items and 510 waypoints plus the test host. Median times per pass across 100 pairs of 10 iterations after 10 warm-up pairs were 0.239 → 0.090 ms with Tab up and 0.253 → 0.154 ms held. Stats, arrows and plot maps matched. This is an isolated cost estimate with a test host. Do not add it to the frame gains above.
+
+## Main-thread attribution and scheduling
+
+Release CPU traces with both changes above, over 794 frames in Ostagar Night at 4K and 944 in the Wilds at 1080p. Times include profiler overhead. The schedule spans include waits for workers, so a 4.08 ms `PostUpdate` self time on the main thread does not imply 4.08 ms of serial computation.
+
+| Work per frame | Ostagar ms | Wilds ms | Thread in these samples |
+| --- | ---: | ---: | --- |
+| World loop, excluding nested spans | 0.700 | 0.494 | Main |
+| World loop, including nested spans | 1.880 | 1.478 | Main |
+| UI movie ticks | 0.280 | 0.254 | Main |
+| UI token delivery | 0.241 | 0.254 | Main |
+| Portrait movie rendering, averaged over all frames | 0.258 | 0.272 | Main |
+| Marker update | 0.230 | 0.091 | Workers |
+| Placeable AI update | 0.122 | 0.060 | Workers |
+| Figure lighting | 0.195 | 0.040 | Workers |
+
+The original Ostagar character material preparation and full lighting sync fell below the top 500 spans by self time (cutoff 0.0031 ms/frame). The incremental flush cost 0.086 ms/frame and writing the buffers cost 0.160 ms/frame. The latter includes the larger slot upload. The marker pass already runs off the main thread. It still needs ordered writes to the movie batch, and a broad read of the rules world can limit overlap with writers. Moving its remaining work into a separate snapshot and merge would add complexity for a fraction of a millisecond.
+
+`PARAGON_ORDER_CHECK=1` reported the same 214 unordered pairs in Update in the control and traced builds. No schedule edges were removed. The world loop applies commands before advancing to the next creature. `ClientPass` already schedules independent ECS systems concurrently. UI callbacks can add observers and re-enter the shared tree. Keep those calls ordered.
+
+## Where to avoid, delay or spread work
+
+- **Avoid unnecessary bakes and reads.** The first three Ostagar profile reports recorded 264 face bakes and 14.32 s of cumulative worker time. Jobs overlap. This is not the delay seen by the player. Skip optional sources with zero diffuse contribution before the bake cache lookup and file reads. The second emotion mask still drives brow versus beard selection. Animated expression and normal maps are separate.
+- **Delay selectively.** The 36 UI movie conversions used 0.87 s of aggregate worker time in the first report. They already run on a bounded background queue. The movies have a first-use wait, and conversion of inventory and the HUD finished before exploration in this capture. Deferring them until the player opens a menu risks moving work onto input. Leave required textures, clips and portraits behind the readiness check.
+- **Spread work across frames.** The existing asset queue caps completed images and clips per frame. With `PARAGON_SLICE_PROFILE=1` at Night, the median level-1 AI pass reached 28 of 184 entries and used 180 of 192 µs. A median creature step was 3 µs. Changing this budget changes how often actors run.
+- **Batch and cache.** Reuse the existing shared character slots and coalesced upload ranges, the install's template lookup and the existing texture cache. Avoid adding another cache lifetime or GPU binding.
+- **Parallelize independent calculations.** Both per-figure light selection and per-effect particle simulation already run on workers. Preserve the ordered application of results. Check thread attribution and the wait at the end of the phase before adding another dispatch.
+
+An isolated optimized comparison of the face bake loop used 512×512 diffuse, tint, age and tattoo inputs with 256×256 stubble and emotion masks. Medians from 24 alternating pairs after four warm-ups were 37.70 → 18.92 ms with all optional weights off, 38.64 → 21.26 ms for uniform age only, 38.87 → 30.66 ms for brow only and 38.56 → 38.82 ms with every layer active. All 2,048 combinations of six weight switches and five optional map presences gave identical RGBA bytes on generated 32×32 test inputs. This excludes file reads, decoding, mipmaps and GPU upload. A whole-load speedup has not been measured.
+
+The asset profiler distinguishes explicitly marked pool jobs from other work. The previous “main thread” label included unmarked Bevy workers. For example, the audio occlusion system was on a worker in 794 of 794 Night frames. Use the CPU span report for actual thread attribution.
 
 ## Cost of placeable room lookups
 
@@ -39,7 +90,7 @@ Ostagar Night used `Darrian1/Slot_28`, Wilds `Darrian1/Slot_25`, Day `Duran/Slot
 
 1. **Reuse resolved placeable model presence.** At night `world/rooms/placeables.rs::placeable_ai_updates` took 0.95 ms per frame in the CPU trace. The area had 183 placeables from 40 templates. Across 601 frames the load profiler counted 109,992 `Index::read` calls (0.348 s self, 0.58 ms/frame). Paused, the read row dropped out of the report. In the Wilds the figures were 81 placeables, 25 templates, 69,417 reads over 857 frames and 0.47 ms/frame in the system. The index counts cover all resources and can include memory reads. They match roughly one call per placeable per running frame. The times overlap. The change in `movement/ground/rooms.rs` shares one model-presence lookup per template through the install's existing `Index::kept` mechanism. Both room probes retain the current appearance, position and body bag floor adjustment. It covers runtime objects and respects overlay invalidation. Doors use their adjacent rooms directly. This avoids another object field or an independent cache lifetime. The previous 0.95 ms includes other work and is an upper bound on the potential saving in that trace.
 2. **Test the existing UI quality setting first.** `PARAGON_GUI_QUALITY=high` instead of the default High16x16 saved 2.67 ms per frame in the 4K inventory sample. Check fine text and diagonal edges before making this a user option. The paper doll keeps the inventory movie redrawing in `ui/gui/movies.rs`. Its render span alone averaged 2.54 ms per frame in the traced run. Splitting the compositor or caching animated content looks expensive to maintain. No default quality changes here.
-3. **Measure character material churn before adding bookkeeping.** Night CPU traces attributed 0.73 ms/frame to preparing character materials and 0.49 ms to `sync_character_lights`. Both fell below 0.13 ms paused. Count full syncs versus dirty updates and look for unchanged writes before adding more invalidation logic.
+3. **Character material changes.** The initial Night CPU trace attributed 0.73 ms/frame to preparing character materials and 0.49 ms to `sync_character_lights`. Both fell below 0.13 ms paused. See the lighting measurements above for the follow-up.
 
 ## Correctness checks
 
@@ -80,4 +131,4 @@ The save names refer to local test profiles. Set the three profile paths first a
 - Wait for `paragon/status` to report exploration with `loading=false`, then allow 8 s for settling. Record `paragon/memory`, camera and status outside the sample. Take the difference in `diagnostics.frame_count.value` between two `paragon/perf` requests about 10 s apart. Exclude loads and take screenshots afterwards. Check images as well as error logs, especially when comparing backends.
 - For frame distributions a temporary launcher recorded `(FrameCount, Time<Real>::delta())` in a preallocated vector in `Last` and wrote it on exit. Use frames in (start, end], nearest-rank percentiles, and frames divided by summed deltas for throughput. These are engine frame intervals. They include scheduling and backpressure and do not measure display latency. The average of instantaneous FPS is biased toward fast frames.
 - Run GPU measurements separately with `PARAGON_GPU=1`. The shared pass timer uses the device's timestamp period. The old log labeled every backend "metal" and added the span as a pass. One 4K Vulkan sample reported 9.99 ms for 4.39 ms of timed work within 5.60 ms. The corrected `sum` counts overlapping intervals once, attributing overlap to the earlier start. `span` includes gaps between first start and last end. Both cover only the instrumented geometry, authored blends and GTAO on sampled frames. Bevy's `render/*/elapsed_gpu` diagnostics can be nested. Never add them all together or add them to the custom span.
-- For CPU attribution build with `--features 'remote,trace'` and set `PARAGON_TRACE_SPANS=1` and `PARAGON_PROFILE=1`. Send `{"reset":true,"top":0}` to `paragon/perf` after warm-up, then `{"top":500,"load_profile":true}`. Divide `selfMs` by elapsed frames. Spans measure wall time including waits and can overlap across threads. `trace_spans.rs` also clones labels and locks a shared table on span exit. Use these runs to rank leads and compare changes in untraced runs.
+- For CPU attribution build with `--features 'remote,trace'` and set `PARAGON_TRACE_SPANS=1` and `PARAGON_PROFILE=1`. Send `{"reset":true,"top":0}` to `paragon/perf` after warm-up, then `{"top":500,"load_profile":true}`. Divide `selfMs` by elapsed frames. Spans measure wall time including waits and can overlap across threads. `trace_spans.rs` shares labels and locks a shared table on span exit. Each row reports `mainCount` and `mainSelfMs` for the thread that installed the layer. Divide by the sampled frame count for main-thread cost per frame. A worker can hold up the main thread while it waits. Do not interpret the thread of execution as proof of a scheduling dependency. Use these runs to rank leads and compare changes in untraced runs.
