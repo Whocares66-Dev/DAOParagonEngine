@@ -287,7 +287,7 @@ pub(crate) fn simulate_emitters(
                 &mut sim.splat_scratch,
                 &mut visibility,
             ) && let Some((splat_entity, _)) = sim.splat_mesh.as_ref()
-                && let Ok(mut current) = bounds.get_mut(*splat_entity)
+                && let Ok((mut current, _)) = bounds.get_mut(*splat_entity)
             {
                 current.set_if_neq(aabb);
             }
@@ -326,12 +326,10 @@ pub(crate) fn simulate_emitters(
             // 0x0046F470) rather than the fluctuating particle cloud midpoint, so co-located emitters
             // attached to the same bone (e.g. smoke + fire) never flip draw order as particles spawn.
             if let Some(aabb) = written
-                && let Ok(mut current) = bounds.get_mut(sim.mesh_entity)
+                && let Ok((mut current, mut origin)) = bounds.get_mut(sim.mesh_entity)
             {
-                current.set_if_neq(bevy::camera::primitives::Aabb {
-                    center: node_origin.into(),
-                    half_extents: aabb.half_extents,
-                });
+                current.set_if_neq(aabb);
+                origin.set_if_neq(crate::render::draw_order::SortOrigin::Node(node_origin));
             }
             show(&mut visibility, sim.mesh_entity, written.is_some());
         }

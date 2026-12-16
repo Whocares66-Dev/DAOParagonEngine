@@ -103,8 +103,8 @@ pub(crate) struct EmitterDraw<'w, 's> {
     meshes: ResMut<'w, Assets<Mesh>>,
     /// The quads and splats written over their meshes' buffers (#400).
     writes: ResMut<'w, VertexWrites>,
-    /// The emitters' sort centres (#380).
-    bounds: Query<'w, 's, &'static mut Aabb>,
+    /// The drawn geometry and its independent sort origin (#380).
+    bounds: Query<'w, 's, (&'static mut Aabb, &'static mut crate::render::draw_order::SortOrigin)>,
     teleports: MessageReader<'w, 's, PlaceTeleport>,
     /// The graphics detail the emitters' distances follow (`SetGraphicsDetailLevel` 0x00458EB0).
     quality: Option<Res<'w, crate::render::shadow::Quality>>,

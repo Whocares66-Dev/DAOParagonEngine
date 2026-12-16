@@ -23,17 +23,17 @@ fn encode(@builtin(position) p: vec4<f32>, @builtin(sample_index) sample: u32) -
     return authored(textureLoad(source, vec2<i32>(p.xy), i32(sample)));
 }
 
-struct RingSample {
+struct RegionSample {
     @location(0) colour: vec4<f32>,
     @location(1) linear: vec4<f32>,
 };
 
-// Save the original under the rings in the spare scene slot. Decode can then update the
+// Save the original under the effects in the spare scene slot. Decode can then update the
 // current slot inside those same rectangles without reading and writing the same texture.
 @fragment
-fn encode_rings(@builtin(position) p: vec4<f32>, @builtin(sample_index) sample: u32) -> RingSample {
+fn encode_region(@builtin(position) p: vec4<f32>, @builtin(sample_index) sample: u32) -> RegionSample {
     let linear = textureLoad(source, vec2<i32>(p.xy), i32(sample));
-    return RingSample(authored(linear), linear);
+    return RegionSample(authored(linear), linear);
 }
 
 // Leave each channel unchanged through white and through any attenuated scene

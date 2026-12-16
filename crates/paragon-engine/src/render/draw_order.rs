@@ -46,11 +46,13 @@ pub enum DrawStage {
     Characters,
 }
 
-/// Marks a world-baked mesh placed at `Transform::IDENTITY` under the level root (particle emitters, splats, weapon
-/// trails) whose transparent sort origin is its world-space ECS [`Aabb`] centre rather than its node translation
-/// (`Vec3::ZERO`) or Bevy's static `RenderMesh.aabb_center` (which stays at `Vec3::ZERO` for GPU-computed VFX).
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SortByBounds;
+/// World-baked meshes sit at the level root. Trails and splats sort by their bounds,
+/// but the particle cloud can drift away from the node used for sorting.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub enum SortOrigin {
+    BoundsCenter,
+    Node(Vec3),
+}
 
 /// Deterministic tie-breaker for co-located transparent meshes (such as overlapping smoke and additive
 /// flame emitters attached to the same bone): smaller values draw first when eye distance ties.
@@ -114,7 +116,7 @@ impl Plugin for DrawOrderPlugin {
 #[derive(Resource, Default)]
 struct StageEntities {
     rings: MainEntityHashSet,
-    ring_boxes: MainEntityHashMap<Mat4>,
+    transfer_boxes: MainEntityHashMap<Mat4>,
     characters: MainEntityHashSet,
     bounds_origins: MainEntityHashMap<Vec3>,
     sub_orders: MainEntityHashMap<u32>,
@@ -123,17 +125,19 @@ struct StageEntities {
 fn extract_stages(
     changed: Extract<Query<(Entity, &DrawStage), Changed<DrawStage>>>,
     mut removed: Extract<RemovedComponents<DrawStage>>,
-    bounds: Extract<Query<(&Aabb, &GlobalTransform)>>,
-    changed_bounds: Extract<
+    effects: Extract<
         Query<
-            (Entity, &Aabb, &GlobalTransform),
-            (
-                With<SortByBounds>,
-                Or<(Added<SortByBounds>, Changed<Aabb>, Changed<GlobalTransform>)>,
-            ),
+            (Entity, &Aabb, &GlobalTransform, &ViewVisibility),
+            Or<(With<MeshMaterial3d<DaoVfx>>, With<MeshMaterial3d<DaoVfxMesh>>)>,
         >,
     >,
-    mut removed_bounds: Extract<RemovedComponents<SortByBounds>>,
+    changed_bounds: Extract<
+        Query<
+            (Entity, &Aabb, &GlobalTransform, &SortOrigin),
+            Or<(Changed<SortOrigin>, Changed<Aabb>, Changed<GlobalTransform>)>,
+        >,
+    >,
+    mut removed_bounds: Extract<RemovedComponents<SortOrigin>>,
     changed_sub_orders: Extract<Query<(Entity, &SortSubOrder), Changed<SortSubOrder>>>,
     mut removed_sub_orders: Extract<RemovedComponents<SortSubOrder>>,
     mut stages: ResMut<StageEntities>,
@@ -156,25 +160,29 @@ fn extract_stages(
             }
         }
     }
-    // Ring meshes use the ordinary mesh transform without vertex deformation. Sample this frame's
-    // world transforms even for retained phase items, so moving a parent also moves the scissor.
-    let stages = &mut *stages;
-    stages.ring_boxes.clear();
-    for &ring in &stages.rings {
-        if let Ok((aabb, transform)) = bounds.get(ring.id()) {
+    // Both VFX vertex shaders use the ordinary mesh transform. Include retained draws
+    // and use the actual geometry bounds even when the sort origin is elsewhere.
+    stages.transfer_boxes.clear();
+    for (entity, aabb, transform, visible) in &effects {
+        if visible.get() {
             let local =
                 Mat4::from_scale_rotation_translation(aabb.half_extents.into(), Quat::IDENTITY, aabb.center.into());
-            stages.ring_boxes.insert(ring, transform.to_matrix() * local);
+            stages
+                .transfer_boxes
+                .insert(entity.into(), transform.to_matrix() * local);
         }
     }
     for entity in removed_bounds.read() {
         stages.bounds_origins.remove(&MainEntity::from(entity));
     }
-    for (entity, aabb, global) in &changed_bounds {
-        stages.bounds_origins.insert(
-            MainEntity::from(entity),
-            global.transform_point(Vec3::from(aabb.center)),
-        );
+    for (entity, aabb, global, origin) in &changed_bounds {
+        let point = match origin {
+            SortOrigin::BoundsCenter => aabb.center.into(),
+            SortOrigin::Node(position) => *position,
+        };
+        stages
+            .bounds_origins
+            .insert(entity.into(), global.transform_point(point));
     }
     for entity in removed_sub_orders.read() {
         stages.sub_orders.remove(&MainEntity::from(entity));

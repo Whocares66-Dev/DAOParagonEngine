@@ -32,7 +32,7 @@ fn spawn_hidden_mesh(
         Visibility::Hidden,
         NoFrustumCulling,
         Aabb::default(),
-        crate::render::draw_order::SortByBounds,
+        crate::render::draw_order::SortOrigin::BoundsCenter,
         ChildOf(level_root),
     );
     if let Some(mesh) = raw_mesh {

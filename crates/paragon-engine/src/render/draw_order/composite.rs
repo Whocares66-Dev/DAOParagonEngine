@@ -66,13 +66,13 @@ struct Transfer {
 
 struct Attachments {
     // Bevy's own multisampled texture only supports RENDER_ATTACHMENT. Use two sampleable
-    // MSAA slots (or ViewTarget's pair at 1x). Fullscreen transfers swap them, while rings
+    // MSAA slots (or ViewTarget's pair at 1x). Fullscreen transfers swap them, while regional transfers
     // borrow the spare slot for the original samples inside their rectangles.
     multisampled: Option<[TextureView; 2]>,
     active: AtomicUsize,
     colour: TextureView,
     encode: Transfer,
-    rings: Option<Transfer>,
+    regional: Option<Transfer>,
     decode: Transfer,
 }
 
@@ -220,7 +220,7 @@ fn prepare(
                 };
                 let targets = match label {
                     "decode" => vec![Some(format.into())],
-                    "encode_rings" => vec![Some(AUTHORED_FORMAT.into()), Some(format.into())],
+                    "encode_region" => vec![Some(AUTHORED_FORMAT.into()), Some(format.into())],
                     _ => vec![Some(AUTHORED_FORMAT.into())],
                 };
                 let id = cache.queue_render_pipeline(RenderPipelineDescriptor {
@@ -261,14 +261,14 @@ fn prepare(
         };
         let encode = transfer("encode");
         // Without MSAA the extra attachment and load cost more than a full transfer.
-        let rings = (samples > 1 && has_rings).then(|| transfer("encode_rings"));
+        let regional = (samples > 1).then(|| transfer("encode_region"));
         let decode = transfer("decode");
         plan.attachments = Some(Attachments {
             multisampled,
             active: AtomicUsize::new(0),
             colour,
             encode,
-            rings,
+            regional,
             decode,
         });
     }
@@ -300,17 +300,27 @@ fn opaque_batches(gui: bool) -> &'static [Batch] {
     }
 }
 
-// A projected box is bounded by its corners while all w are positive. For a box that
-// crosses the eye plane, use the ordinary whole-frame path instead of clipping the ring.
-fn ring_rect(clip_from_box: Mat4, viewport: URect) -> Option<URect> {
+// World-baked emitters opt out of frustum culling. If a corner is behind the eye,
+// reject boxes wholly beyond a clip plane. For ambiguous crossings keep the full transfer.
+fn transfer_rect(clip_from_box: Mat4, viewport: URect) -> Option<URect> {
     let mut lo = Vec2::INFINITY;
     let mut hi = Vec2::NEG_INFINITY;
     for x in [-1., 1.] {
         for y in [-1., 1.] {
             for z in [-1., 1.] {
                 let p = clip_from_box * Vec4::new(x, y, z, 1.);
-                if p.w <= 0. || !p.is_finite() {
+                if !p.is_finite() {
                     return None;
+                }
+                if p.w <= 0. {
+                    let x = clip_from_box.row(0);
+                    let y = clip_from_box.row(1);
+                    let w = clip_from_box.row(3);
+                    // Maximum signed distance of the local unit box from each plane.
+                    return [w, w + x, w - x, w + y, w - y]
+                        .into_iter()
+                        .any(|plane| plane.w + plane.xyz().abs().element_sum() < 0.)
+                        .then_some(URect::default());
                 }
                 let uv = p.xy() / p.w * Vec2::new(0.5, -0.5) + Vec2::splat(0.5);
                 lo = lo.min(uv);
@@ -326,19 +336,62 @@ fn ring_rect(clip_from_box: Mat4, viewport: URect) -> Option<URect> {
     })
 }
 
-impl Scene<'_> {
-    fn ring_rects(&self) -> Option<Vec<URect>> {
-        let phase = self
-            .world
-            .resource::<ViewBinnedRenderPhases<GuiOpaque3d>>()
-            .get(&self.view.retained_view_entity)?;
-        // mark_ring requests individual draws. Never omit a draw if the phase layout changes.
-        if !phase.batchable_meshes.is_empty()
-            || !phase.multidrawable_meshes.is_empty()
-            || !phase.non_mesh_items.is_empty()
-        {
-            return None;
+fn area(rect: URect) -> u32 {
+    rect.width() * rect.height()
+}
+
+// Adjacent emitters often cover the same pixels. Merge only when the enclosing
+// rectangle costs no more. Each entry is pushed and popped at most once.
+fn add_region(rects: &mut Vec<URect>, mut rect: URect) {
+    if rect.is_empty() {
+        return;
+    }
+    while let Some(&last) = rects.last() {
+        let union = rect.union(last);
+        if area(union) > area(rect) + area(last) {
+            break;
         }
+        rects.pop();
+        rect = union;
+    }
+    rects.push(rect);
+}
+
+impl Scene<'_> {
+    fn transfer_rects(&self, batch: &Batch) -> Option<Vec<URect>> {
+        let key = &self.view.retained_view_entity;
+        match batch {
+            Batch::Gui => {
+                let phase = self.world.resource::<ViewBinnedRenderPhases<GuiOpaque3d>>().get(key)?;
+                // mark_ring requests individual draws. Never omit a draw if the phase layout changes.
+                if !phase.batchable_meshes.is_empty()
+                    || !phase.multidrawable_meshes.is_empty()
+                    || !phase.non_mesh_items.is_empty()
+                {
+                    return None;
+                }
+                self.project_bounds(
+                    phase
+                        .unbatchable_meshes
+                        .values()
+                        .flat_map(|bin| bin.entities.keys().copied()),
+                )
+            }
+            Batch::Transparent { range, .. } => {
+                let phase = self
+                    .world
+                    .resource::<ViewSortedRenderPhases<Transparent3d>>()
+                    .get(key)?;
+                self.project_bounds(phase.items.get_range(range.clone())?.values().map(|item| item.entity.1))
+            }
+            _ => None,
+        }
+    }
+
+    fn project_bounds(
+        &self,
+        entities: impl Iterator<Item = bevy::render::sync_world::MainEntity>,
+    ) -> Option<Vec<URect>> {
         let texture = self.target.main_texture();
         let size = UVec2::new(texture.width(), texture.height());
         let viewport = self
@@ -351,17 +404,13 @@ impl Scene<'_> {
             .view
             .clip_from_world
             .unwrap_or_else(|| self.view.clip_from_view * self.view.world_from_view.to_matrix().inverse());
-        let boxes = &self.world.resource::<super::StageEntities>().ring_boxes;
+        let boxes = &self.world.resource::<super::StageEntities>().transfer_boxes;
         let mut rects = Vec::new();
-        let mut remaining = size.x * size.y;
-        for ring in phase.unbatchable_meshes.values().flat_map(|bin| bin.entities.keys()) {
-            let rect = ring_rect(clip * *boxes.get(ring)?, viewport)?;
-            if !rect.is_empty() {
-                remaining = remaining.checked_sub(rect.width() * rect.height())?;
-                rects.push(rect);
-            }
+        for entity in entities {
+            add_region(&mut rects, transfer_rect(clip * *boxes.get(&entity)?, viewport)?);
         }
-        Some(rects)
+        let pixels: u64 = rects.iter().map(|&r| u64::from(area(r))).sum();
+        (pixels < u64::from(size.x * size.y)).then_some(rects)
     }
 
     fn submit<'w>(
@@ -436,13 +485,14 @@ impl Scene<'_> {
             .as_ref()
             .expect("prepared authored draw");
         let cache = self.world.resource::<PipelineCache>();
-        let (encoder, rects) = if let (Batch::Gui, Some(rings)) = (batch, &buffers.rings)
-            && let Some(rects) = self.ring_rects()
+        let (encoder, rects) = if let Some(regional) = &buffers.regional
+            && let Some(rects) = self.transfer_rects(batch)
         {
-            if rects.is_empty() {
+            // Even with no visible rectangles the final pass must resolve earlier draws.
+            if rects.is_empty() && !resolve {
                 return;
             }
-            (rings, Some(rects))
+            (regional, Some(rects))
         } else {
             (&buffers.encode, None)
         };
@@ -470,7 +520,7 @@ impl Scene<'_> {
         let idx = buffers.active.load(Ordering::Relaxed);
         let next = 1 - idx;
         // Overlap is harmless: both transfers overwrite with identical samples, and all
-        // rings still blend exactly once in their original order between the transfers.
+        // effects still blend exactly once in their original order between the transfers.
         let transfer = |pass: &mut TrackedRenderPass| {
             if let Some(rects) = &rects {
                 for r in rects {
@@ -512,7 +562,7 @@ impl Scene<'_> {
                 error!("DAO {batch:?}: {err:?}");
             }
         }
-        // Only the full-frame path swaps slots. For rings, load the scene and restore
+        // Only the full-frame path swaps slots. For regions, load the scene and restore
         // just the converted regions using the linear samples saved during encode.
         let decode_attachment = if rects.is_some() {
             let mut current = scene();
@@ -621,20 +671,20 @@ fn transparent(world: &World, view: ViewQuery<MainView>, mut ctx: RenderContext)
 }
 
 #[test]
-fn ring_scissors_cover_edges_in_an_offset_viewport() {
+fn transfer_scissors_cover_edges_in_an_offset_viewport() {
     let viewport = URect::new(20, 30, 220, 130);
     let flat =
         Mat4::from_scale_rotation_translation(Vec3::new(0.25, 0.5, 0.), Quat::IDENTITY, Vec3::new(-0.75, 0.5, 0.));
-    assert_eq!(ring_rect(flat, viewport), Some(URect::new(20, 30, 71, 81)));
-    assert_eq!(ring_rect(Mat4::IDENTITY, viewport), Some(viewport));
+    assert_eq!(transfer_rect(flat, viewport), Some(URect::new(20, 30, 71, 81)));
+    assert_eq!(transfer_rect(Mat4::IDENTITY, viewport), Some(viewport));
     for offset in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y] {
         let clipped = Mat4::from_translation(offset * 3.);
-        assert!(ring_rect(clipped, viewport).unwrap().is_empty());
+        assert!(transfer_rect(clipped, viewport).unwrap().is_empty());
     }
 }
 
 #[test]
-fn ring_crossing_the_eye_plane_or_missing_projection_needs_full_transfer() {
+fn box_crossing_the_eye_plane_or_missing_projection_needs_full_transfer() {
     use bevy::camera::CameraProjection;
     let viewport = URect::new(0, 0, 3840, 2160);
     let projection = PerspectiveProjection {
@@ -643,12 +693,27 @@ fn ring_crossing_the_eye_plane_or_missing_projection_needs_full_transfer() {
         ..default()
     }
     .get_clip_from_view();
-    assert_eq!(ring_rect(projection, viewport), None);
-    assert_eq!(ring_rect(Mat4::NAN, viewport), None);
+    assert_eq!(transfer_rect(projection, viewport), None);
+    for offset in [Vec3::Z * 10., Vec3::X * 10., Vec3::NEG_Y * 10.] {
+        let outside = projection * Mat4::from_translation(offset);
+        assert!(transfer_rect(outside, viewport).unwrap().is_empty());
+    }
+    assert_eq!(transfer_rect(Mat4::NAN, viewport), None);
     let visible = projection * Mat4::from_translation(Vec3::NEG_Z * 10.);
-    let rect = ring_rect(visible, viewport).unwrap();
+    let rect = transfer_rect(visible, viewport).unwrap();
     assert!(rect.contains(UVec2::new(1920, 1080)));
     assert!(rect.width() < 500 && rect.height() < 500);
+}
+
+#[test]
+fn adjacent_clouds_merge_without_increasing_transfer_area() {
+    let mut regions = Vec::new();
+    add_region(&mut regions, URect::new(0, 0, 10, 10));
+    add_region(&mut regions, URect::new(4, 0, 12, 10));
+    add_region(&mut regions, URect::new(7, 3, 8, 7));
+    add_region(&mut regions, URect::default());
+    add_region(&mut regions, URect::new(90, 90, 100, 100));
+    assert_eq!(regions, [URect::new(0, 0, 12, 10), URect::new(90, 90, 100, 100)]);
 }
 
 #[test]

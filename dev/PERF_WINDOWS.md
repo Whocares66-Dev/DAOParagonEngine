@@ -55,6 +55,20 @@ Leave the full-frame path in place with MSAA off. For throughput, a temporary re
 
 Compared paused full-frame, cropped and full-frame screenshots in sequence. Among pixels identical in both reference captures, the 8× gameplay view matched exactly. The 8× overhead view and the 4× gameplay view differed by at most one 8-bit level. Captures preceded the fix for unnecessary one-pixel work at the edge of the viewport for fully offscreen boxes.
 
+### Transparent effect transfers
+
+Use the same MSAA transfer shader and spare HDR slot for each contiguous run of effects that blends in gamma space. Keep the emitter node for sorting and use the cloud's actual bounds to limit conversions. Some emitters skip frustum culling. In the Wilds several sparkles entirely behind the camera triggered full transfers until the projection rejected boxes wholly outside a clip plane. Keep the full transfer when the projection is uncertain. Merge neighboring rectangles only when their bounding rectangle covers no more pixels. The blend order never changes.
+
+The comparison switches only transparent effects. Both paths use the ring optimization and extract the same bounds. Repeat the paired 0.55 s method above at 4K 8× with VSync off, no profiling and the same release executable. For exploration use the initial cameras in `Darrian1/Slot_25` and `Darrian1/Slot_28` without jumping. For combat use the fixed camera above. These are measurements of the transfer change and exclude any incremental extraction cost.
+
+| Scene | Faster pairs | FPS full → regional | Mean saving per pair | p95 ms full → regional |
+| --- | ---: | ---: | ---: | ---: |
+| Wilds exploration | 20/20 | 65.23 → 75.92 | 2.16 ms | 17.29 → 15.19 |
+| Ostagar Night | 20/20 | 55.46 → 58.43 | 0.91 ms | 19.93 → 19.03 |
+| Wilds combat | 11/20 | 45.95 → 46.56 | 0.19 ms | 25.98 → 26.04 |
+
+The strongest savings are where small effects previously needed a full transfer. Separate GPU captures measured 0.28 ms for the two transparent transfers in Wilds exploration and 1.98 ms in combat. The dense fight does not establish a consistent gain. Two paused full-frame references around each regional capture differed from each other as effects continued animating. In Wilds exploration the pixels common to the two references differed by at most two 8-bit levels at 8×. Visual checks of 4× and 8× combat found no obvious clipping, but animated pixels prevent an exact comparison.
+
 ## Live HUD and combat
 
 Reproduced an unpaused fight with four party members and five hurlocks in the Korcari Wilds. Load `Darrian1/Slot_25`, wait for exploration plus six seconds, and move the test pointer to the window centre with `paragon/gui`. Send `paragon/command` with `kind=jump`, `clear=true` in this order. Let combat run two seconds, take a snapshot and camera reading, allow another half second and sample ten seconds using the method under Reproduction. Require combat mode at both ends, hostile targets and changed health. The starting positions are repeatable. Attacks, deaths, camera motion and frame cost vary between fights.

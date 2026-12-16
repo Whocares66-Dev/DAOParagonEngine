@@ -205,7 +205,7 @@ fn update_trails(
                 Visibility::default(),
                 NoFrustumCulling,
                 ribbon_aabb,
-                crate::render::draw_order::SortByBounds,
+                crate::render::draw_order::SortOrigin::BoundsCenter,
                 ChildOf(root),
             ));
             if let Some(distortion) = materials.distortion {
