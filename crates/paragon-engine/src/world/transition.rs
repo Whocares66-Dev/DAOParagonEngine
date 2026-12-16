@@ -766,6 +766,8 @@ fn area_teardown_and_level(
     if let Err(e) = world.run_system_cached(crate::conversation::cutscene::loading::let_go_line) {
         warn!("area transition: the line's cut: {e}");
     }
+    // A standalone area's identity comes from the hero's location. Resolve it before detaching the party.
+    let gone = paragon_core::world::transition::areas_to_let_go(rules::rules(world), tag);
     // The party is taken out of its area, which tells the area EVENT_TYPE_EXIT for the controlled creature
     // (0x0068B050): by the swap of another list's first step (0x006C8800 state 1, 0x006C8720), and within the list by
     // the arrival (0x006C8420 step 0xD, 0x006C73C0), whose add to the new area (slot 0xF8, CCObject::SetLocation
@@ -781,7 +783,6 @@ fn area_teardown_and_level(
     }
     // Within the list in memory nothing is written or let go (the light loading, state 5): the area left keeps its
     // objects and the rooms seen in it. A swap writes and lets go every area of the list (state 4's steps 3 to 5).
-    let gone = paragon_core::world::transition::areas_to_let_go(rules::rules(world), tag);
     if !gone.is_empty() {
         crate::save::savegame::loading::leave_areas(world, &gone);
     }

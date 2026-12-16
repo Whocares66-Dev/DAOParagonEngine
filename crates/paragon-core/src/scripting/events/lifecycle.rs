@@ -2,7 +2,6 @@ use super::{Dispatched, Scripts, dispatch};
 use crate::game::commands::script_commands;
 use crate::game::effects::suspend;
 use crate::game::party::membership;
-use crate::game::party::selection;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -50,8 +49,7 @@ pub(crate) fn end_finished_commands(world: &mut World, tables: &dyn Data) {
 /// clears `MAIN_PLOT_GENERIC_PARTY_AT_CAMP` on it, the flag its ENTER set; the party's other creatures are told of
 /// nothing. Read 2026-10-25 in the GOG exe; the flag's clearing seen in Eluvian (camp, world map, forest).
 pub fn controlled_exits_area(world: &mut World, scripts: &mut dyn Scripts, data: &dyn Data) -> Dispatched {
-    let cleared = party_leaves_area(world);
-    if !queue_controlled_exit(world) && !cleared {
+    if !party_leaves_area(world) {
         return Dispatched::default();
     }
     dispatch(world, scripts, data)
@@ -63,14 +61,14 @@ pub fn controlled_exits_area(world: &mut World, scripts: &mut dyn Scripts, data:
 /// 0x006C87CD): for one in an area (its slot 0xA0), `ForScript_ClearAllCommands(1, 0)` before the area's remove, so a
 /// transition's use, or any order under way, ends with the area left (#299: the use of the fort's stairs stood as the
 /// hero's command on the floor above). Nothing where the client has no party (`GetParty` 0x005D57C0, the JZ at
-/// 0x006C8752). Whether anything was cleared.
-fn party_leaves_area(world: &mut World) -> bool {
+/// 0x006C8752). Whether commands were cleared or an EXIT was queued.
+pub(super) fn party_leaves_area(world: &mut World) -> bool {
     if membership::get_party(world).is_none() {
         return false;
     }
-    let mut cleared = false;
+    let mut dispatch_needed = false;
     for o in membership::pool(world) {
-        cleared |= world.with_installed_tables(|f| {
+        dispatch_needed |= world.with_installed_tables(|f| {
             // `CCCreature::RemoveFromArea` (0x006B6E60, slot 0xFC, from 0x006C8720) up to the items' effects: the
             // barks, the path, the commands, the areas of effect.
             let cleared = script_commands::remove_from_area(f, o);
@@ -78,19 +76,10 @@ fn party_leaves_area(world: &mut World) -> bool {
             // (`SetEquippedItemsEffectsActive(false)`, the CALL at 0x006B6F44, after the physics controller's
             // destruction).
             suspend::set_equipped_items_effects_active(f, o, false);
-            cleared
+            // CCObject::RemoveFromArea clears the area at 0x00697079 before CCArea::RemoveObject
+            // queues EXIT. Queries relative to a departing party member must no longer search that area.
+            f.world.remove_object(o) || cleared
         });
     }
-    cleared
-}
-
-/// `controlled_exits_area`'s EXIT: the area the controlled creature is in hears it ([`World::area_hears_exit`]); false
-/// where nobody is controlled (0x0069D2E0 null) or the controlled creature is in no area (0x00697060 tests
-/// `CCObject::Area` first).
-pub(super) fn queue_controlled_exit(world: &mut World) -> bool {
-    let controlled = selection::controlled(world.party_state());
-    let Some(area) = world.place(controlled).map(|c| c.area) else {
-        return false;
-    };
-    world.area_hears_exit(controlled, area)
+    dispatch_needed
 }

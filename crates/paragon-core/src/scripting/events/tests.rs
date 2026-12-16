@@ -2,7 +2,7 @@
 // plot action's event, left here for the world's areas, the party and the plot actions; the queue's and the delivery's
 // requirements are scripting/contract_tests.
 
-use super::lifecycle::queue_controlled_exit;
+use super::lifecycle::party_leaves_area;
 use super::*;
 use crate::game::commands::{CommandData, WAIT};
 use crate::game::party::membership::{self, ACTIVE, AVAILABLE};
@@ -115,6 +115,7 @@ fn remove_object_0x0068b050_sends_no_exit_for_a_dead_controlled_creature() {
         1,
         "a living controlled creature's leaving runs the area's EXIT"
     );
+    w.put_in_area(hero, area);
     crate::test_support::set_health(&mut w, hero, 0.0);
     let dead = controlled_exits_area(&mut w, &mut scripts, &crate::game::NO_TABLES);
     assert!(dead.ran.is_empty(), "a dead one sends none");
@@ -158,6 +159,9 @@ fn the_controlled_creature_leaving_its_area_exits_the_area() {
         "the area's script is run with EXIT"
     );
     assert_eq!(world.queue_len(), 0);
+    assert_eq!(world.place(hero).unwrap().area, OBJECT_INVALID);
+    assert!(!world.objects_by_x(area).contains(&hero));
+    world.put_in_area(hero, area);
     world.script_state_mut(area).unwrap().disabled_events.insert(EXIT);
     assert!(
         controlled_exits_area(&mut world, &mut rec(), &crate::game::NO_TABLES)
@@ -353,6 +357,10 @@ fn taking_the_party_out_takes_every_pool_member_out_of_its_area() {
     world.orders_mut(hero).unwrap().current = Some(order(WAIT));
     controlled_exits_area(&mut world, &mut rec(), &crate::game::NO_TABLES);
     assert!(world.orders(hero).unwrap().current.is_none(), "the hero is in the pool");
+    for member in [hero, active, parked] {
+        assert_eq!(world.place(member).unwrap().area, OBJECT_INVALID);
+        assert!(!world.objects_by_x(area).contains(&member));
+    }
     assert!(world.orders(active).unwrap().current.is_none());
     assert!(
         world.orders(parked).unwrap().current.is_none(),
@@ -431,15 +439,17 @@ fn the_exit_is_the_controlled_creatures_not_the_heros() {
     let (mut world, area, _) = hero_in_area();
     let follower = world.add(ObjectType::Creature, "f", "f", 0, Vec3::ZERO);
     world.put_in_area(follower, area);
+    membership::set_follower_state(&mut world, follower, ACTIVE);
     selection::set_selection(&mut world, follower, false);
-    assert!(queue_controlled_exit(&mut world));
+    assert!(party_leaves_area(&mut world));
     let queued = world.next_due().expect("an EXIT");
     assert_eq!(
         (queued.event.kind, queued.event.creator, queued.event.target),
         (EXIT, follower, OBJECT_INVALID)
     );
+    world.put_in_area(follower, area);
     world.party_state_mut().selection.put(&[]);
-    assert!(!queue_controlled_exit(&mut world));
+    assert!(!party_leaves_area(&mut world));
     assert_eq!(world.queue_len(), 0);
 }
 
