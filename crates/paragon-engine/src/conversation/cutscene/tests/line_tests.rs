@@ -372,14 +372,28 @@ fn choices_after_a_line_cut_notify_the_movie_when_the_choices_arrive() {
     }
     assert_eq!(s.mode().shown_line(), Some(0));
     assert_eq!(s.mode().replies().len(), 2);
-    assert_eq!(notifications, [vec![("<20>".to_owned(), 0), ("<21>".to_owned(), 0)]]);
+    assert_eq!(
+        notifications,
+        [vec![("Line 20.".to_owned(), 0), ("Line 21.".to_owned(), 0)]]
+    );
     assert_eq!(s.app.world().resource::<Dialogue>().prompt_line(), Some(2));
 }
 
 #[cfg(feature = "gui")]
 #[test]
 fn a_continue_that_needs_a_click_still_notifies_the_movie() {
+    use paragon_formats::{talk_tables, tlk};
+
     let mut s = Stage::new(vec![line(Kind::Npc, 10, None)], None);
+    // A click-to-continue label comes from the core talk table, not the NPC's embedded text.
+    let mut tables = talk_tables::TalkTables::new();
+    tables.push(talk_tables::Entry {
+        name: "core".into(),
+        file: "core.tlk".into(),
+        female: false,
+        table: Arc::new(tlk::Table::parse(tlk::encode(&[(181_162, Some("(Continue.)"))])).unwrap()),
+    });
+    s.app.insert_resource(Talks::from_tables(tables));
     s.offer();
     let world = s.app.world();
     let view = world
@@ -387,8 +401,7 @@ fn a_continue_that_needs_a_click_still_notifies_the_movie() {
         .shown(world.resource::<Talks>(), false, false, 2.0)
         .unwrap();
     assert!(view.ready);
-    assert_eq!(view.responses.len(), 1);
-    assert!(!view.responses[0].0.is_empty());
+    assert_eq!(view.responses, [("(Continue.)".to_owned(), 0)]);
 }
 
 #[test]
