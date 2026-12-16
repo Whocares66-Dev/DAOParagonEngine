@@ -5,11 +5,9 @@ use bevy::camera::RenderTarget;
 use bevy::camera::visibility::RenderLayers;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, PipelineCache, TextureDimension, TextureFormat, TextureUsages};
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::render::view::{DebandDither, Tonemapping};
 use bevy::window::PrimaryWindow;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Upper clamp for scaling portrait and paperdoll render targets with the game's UI scale factor.
 const MAX_FIGURE_SCALE: f64 = 6.0;
@@ -67,17 +65,6 @@ impl DisplayScale<'_, '_> {
 const SETTLE: u32 = 8;
 const QUIET: u32 = 4;
 const FRAMES: u32 = 200;
-
-/// The pipelines the render world has waiting to compile, as its last frame left them.
-#[derive(Resource, Clone, Default)]
-pub(crate) struct Compiling(Arc<AtomicUsize>);
-
-impl Compiling {
-    /// The pipelines waiting to compile as the render world's last frame left them.
-    pub(crate) fn waiting(&self) -> usize {
-        self.0.load(Ordering::Relaxed)
-    }
-}
 
 /// Whether a copy dressed `frames` frames ago, the last `quiet` of them with no pipeline waiting, has been drawn
 /// ([`SETTLE`], [`QUIET`], [`FRAMES`]).
@@ -156,10 +143,6 @@ pub(crate) fn unpadded(padded: &[u8], width: u32, height: u32) -> Vec<u8> {
         .chunks(stride)
         .flat_map(|padded_row| padded_row[..row.min(padded_row.len())].iter().copied())
         .collect()
-}
-
-pub(super) fn count_compiling(cache: Res<PipelineCache>, compiling: Res<Compiling>) {
-    compiling.0.store(cache.waiting_pipelines().count(), Ordering::Relaxed);
 }
 
 #[cfg(test)]

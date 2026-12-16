@@ -121,8 +121,9 @@ struct Current {
     /// Render target edge size (pixels) of `image`.
     size: u32,
     frames: u32,
-    /// Total frames elapsed since this portrait was started, used to time out stalled renders.
+    /// Frames since the last loading progress, used to time out stalled renders.
     age: u32,
+    remaining: usize,
     /// The frames in a row no pipeline has been waiting.
     quiet: u32,
     read: bool,
@@ -534,6 +535,14 @@ pub(super) fn make(
     // compiling), then the readback.
     let studio = &mut *studio;
     if let Some(current) = studio.current.as_mut() {
+        let pending = pending_assets.as_ref().map_or(0, |p| p.remaining());
+        let waiting = compiling.waiting();
+        let remaining = pending + waiting;
+        if !current.read && remaining < current.remaining {
+            current.age = 0;
+            current.frames = 0;
+        }
+        current.remaining = remaining;
         current.age += 1;
         if current.age >= 300 {
             let c = studio.current.take().expect("checked Some above");
@@ -608,12 +617,9 @@ pub(super) fn make(
                 }
             }
             // Counted once the figure is dressed and all pending background assets have arrived.
-            let assets_ready = pending_assets
-                .as_deref()
-                .is_none_or(crate::world::level::pending::PendingAssets::is_empty);
-            if assets_ready {
+            if pending == 0 {
                 current.frames += 1;
-                current.quiet = if compiling.waiting() == 0 { current.quiet + 1 } else { 0 };
+                current.quiet = if waiting == 0 { current.quiet + 1 } else { 0 };
             } else {
                 current.quiet = 0;
             }
@@ -770,6 +776,7 @@ pub(super) fn make(
         size,
         frames: 0,
         age: 0,
+        remaining: 0,
         quiet: 0,
         read: false,
         lit: None,
@@ -927,12 +934,15 @@ mod tests {
             image: default(),
             size: PORTRAIT_SIZE,
             frames: 0,
-            age: 0,
+            // The last background asset arrives just as the old fixed timeout would discard the sitter.
+            age: 299,
+            remaining: 1,
             quiet: 0,
             read: false,
             lit: None,
         });
         world.run_system_once_with(make, None).unwrap();
+        assert_eq!(world.resource::<Studio>().current.as_ref().unwrap().age, 1);
         let _ = std::fs::remove_dir_all(dir);
         let bound = &world.get::<MeshMaterial3d<DaoCharacter>>(mesh).unwrap().0;
         assert_ne!(bound, &original);

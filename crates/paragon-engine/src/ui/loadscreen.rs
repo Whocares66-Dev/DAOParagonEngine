@@ -44,9 +44,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// (0x006C63F0, decompiled) only chooses the scene and begins the load's state machine; the screen leaves when that is
 /// done (the `!loading` test below, the engine's own condition) and the movie plays its Outro. What these two add is
 /// for this port's pipeline compiles, which run in the background after the load is done (Bevy compiles pipelines on
-/// its own threads): the most time the screen stays, in seconds (a load that never settles is shown anyway), and the
+/// its own threads): the most time without load progress, in seconds (a stalled load is shown anyway), and the
 /// frames in a row with nothing compiling before the area counts as ready to draw.
-const SHOWN_MOST: f32 = 40.0;
+const STALL_SECONDS: f32 = 40.0;
 const CALM_FRAMES: u32 = 3;
 
 /// Which scene: Loading 0x0E (the `load_town` movie, with the hint), LightLoading 0x21 (`load_light`, the word alone),
@@ -96,6 +96,8 @@ pub struct LoadScreen {
     /// drawn: the backdrop node, which would lie over them, is not shown.
     pub over_frame: bool,
     since: Option<std::time::Instant>,
+    last_progress: Option<std::time::Instant>,
+    remaining: usize,
     calm: u32,
     pending: bool,
     /// The text of the last `SetLoadHint`: the scene's attribute lives on after it (0x00652730).
@@ -107,8 +109,12 @@ pub struct LoadScreen {
 pub(crate) struct Compiling(Arc<AtomicUsize>);
 
 impl Compiling {
+    pub(crate) fn waiting(&self) -> usize {
+        self.0.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn is_compiling(&self) -> bool {
-        self.0.load(Ordering::Relaxed) > 0
+        self.waiting() > 0
     }
 }
 
@@ -332,6 +338,8 @@ fn run(
         screen.closed = false;
         screen.calm = 0;
         screen.since = Some(std::time::Instant::now());
+        screen.last_progress = screen.since;
+        screen.remaining = 0;
         // SetLoadHint resolved its row when it was called (core); a text the talk table lacks leaves the earlier one.
         let mut script_hint_set = false;
         if let Some(talks) = talks.as_deref()
@@ -376,15 +384,8 @@ fn run(
         info!("load screen: {:?} up (hint {:?})", screen.kind, screen.text);
     }
     if screen.up {
-        let assets_ready = pending_assets
-            .as_deref()
-            .is_none_or(crate::world::level::pending::PendingAssets::is_empty);
-        advance_outro(
-            &mut screen,
-            loading,
-            &compiling,
-            assets_ready && !roots.is_empty() && !meshes.is_empty(),
-        );
+        let remaining = pending_assets.as_ref().map_or(0, |p| p.remaining()) + compiling.waiting();
+        advance_outro(&mut screen, loading, remaining, !roots.is_empty() && !meshes.is_empty());
     }
     let held = screen.up && screen.kind == Kind::WorldMap && screen.world_map;
     let hold = (generation.as_deref().map_or(0, |generation| generation.0), held);
@@ -394,25 +395,41 @@ fn run(
     }
 }
 
-fn advance_outro(screen: &mut ResMut<LoadScreen>, loading: bool, compiling: &Compiling, drew_level: bool) {
+fn advance_outro(screen: &mut ResMut<LoadScreen>, loading: bool, remaining: usize, drew_level: bool) {
     let shown = screen.since.map_or(0.0, |t| t.elapsed().as_secs_f32());
     if !screen.outro {
         // The engine's own condition (the load mode over) and the draw's: a level with meshes, nothing compiling.
-        let ready = !loading && drew_level && compiling.0.load(Ordering::Relaxed) == 0;
+        let ready = !loading && drew_level && remaining == 0;
+        if remaining != screen.remaining {
+            if remaining < screen.remaining {
+                screen.last_progress = Some(std::time::Instant::now());
+            }
+            screen.remaining = remaining;
+        }
         let calm = if ready { screen.calm + 1 } else { 0 };
         if screen.calm != calm {
             screen.calm = calm;
         }
-        if screen.calm >= CALM_FRAMES || shown > SHOWN_MOST {
+        if screen.calm >= CALM_FRAMES {
             screen.outro = true;
             info!("load screen: the area is ready after {shown:.1} s");
+        } else if screen
+            .last_progress
+            .is_some_and(|t| t.elapsed().as_secs_f32() > STALL_SECONDS)
+        {
+            screen.outro = true;
+            warn!("load screen: timed out after {shown:.1} s with {remaining} assets and pipelines pending");
+        }
+        if screen.outro {
+            screen.last_progress = Some(std::time::Instant::now());
         }
     }
     // The scene's close (`GUIScene::Close` 0x00A55910): only a scene whose `b` has the outro bit waits on its movie's
     // Outro (`load_town`, accelerated in `drive_movies` so ready areas reveal smoothly in ~0.3 s); LightLoading and
     // the world map close at once.
     let waits = paragon_core::gui::scenes::gui_scene_close(screen.kind.b()).leave == SceneLeave::PlayOutro;
-    if screen.outro && (!screen.movie || !waits || screen.closed || shown > SHOWN_MOST + 5.0) {
+    let outro_stalled = screen.last_progress.is_some_and(|t| t.elapsed().as_secs_f32() > 5.0);
+    if screen.outro && (!screen.movie || !waits || screen.closed || outro_stalled) {
         screen.up = false;
         screen.outro = false;
         info!("load screen: down");
@@ -565,6 +582,13 @@ mod tests {
 
         // Queue a pending background image and leave GameMode::Loading.
         app.world_mut().resource_mut::<PendingAssets>().push_test_pending();
+        // A slow frame crossed the original 40 s limit while one of two jobs completed.
+        {
+            let mut screen = app.world_mut().resource_mut::<LoadScreen>();
+            screen.since = Some(std::time::Instant::now() - std::time::Duration::from_secs(41));
+            screen.last_progress = screen.since;
+            screen.remaining = 2;
+        }
         app.world_mut()
             .resource_mut::<GameModeController>()
             .set_mode_for_test(GameMode::Explore);

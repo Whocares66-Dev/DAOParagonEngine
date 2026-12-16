@@ -46,7 +46,11 @@ impl PendingAssets {
 
     /// True when no textures, bakes, cubes, or animation clips are still pending.
     pub(crate) fn is_empty(&self) -> bool {
-        self.pictures.is_empty() && self.clips.is_empty()
+        self.remaining() == 0
+    }
+
+    pub(crate) fn remaining(&self) -> usize {
+        self.pictures.len() + self.clips.len()
     }
 
     #[cfg(test)]
@@ -65,12 +69,13 @@ impl PendingAssets {
         images: &mut Assets<Image>,
         picture_stats: &mut PictureStats,
         clips: &mut Assets<AnimationClip>,
+        budget: Duration,
     ) {
         let started = Instant::now();
         let mut drained_images = 0usize;
         let mut i = 0;
         while i < self.pictures.len() {
-            if drained_images >= POLL_MAX_IMAGES_PER_FRAME || (drained_images > 0 && started.elapsed() >= POLL_BUDGET) {
+            if drained_images >= POLL_MAX_IMAGES_PER_FRAME || (drained_images > 0 && started.elapsed() >= budget) {
                 break;
             }
             if let Some(made) = self.pictures[i].task.try_take() {
@@ -86,7 +91,7 @@ impl PendingAssets {
         let mut j = 0;
         while j < self.clips.len() {
             if drained_clips >= POLL_MAX_CLIPS_PER_FRAME
-                || ((drained_images > 0 || drained_clips > 0) && started.elapsed() >= POLL_BUDGET)
+                || ((drained_images > 0 || drained_clips > 0) && started.elapsed() >= budget)
             {
                 break;
             }
@@ -112,6 +117,8 @@ impl PendingAssets {
 /// including while an [`crate::world::transition::ActiveLoad`] or loading screen is active.
 pub(crate) fn poll_pending_assets(
     mut pending: ResMut<PendingAssets>,
+    time: Res<Time<Real>>,
+    screen: Option<Res<crate::ui::loadscreen::LoadScreen>>,
     mut images: Option<ResMut<Assets<Image>>>,
     mut picture_stats: Option<ResMut<PictureStats>>,
     mut clips: Option<ResMut<Assets<AnimationClip>>>,
@@ -126,7 +133,14 @@ pub(crate) fn poll_pending_assets(
     ) else {
         return;
     };
-    pending.poll(images, picture_stats, clips);
+    // At 5 FPS a fixed 5 ms per frame gives loading just 25 ms per second. Allow a quarter
+    // frame behind the load screen, still bounded by the item limits and a wall-clock cap.
+    let budget = if screen.is_some_and(|s| s.loading_in_progress()) {
+        (time.delta() / 4).clamp(POLL_BUDGET, Duration::from_millis(40))
+    } else {
+        POLL_BUDGET
+    };
+    pending.poll(images, picture_stats, clips, budget);
 }
 
 #[cfg(test)]
@@ -154,7 +168,7 @@ mod tests {
 
         // Poll until the trivial pool clip finishes (usually within <1 ms).
         for _ in 0..200 {
-            pending.poll(&mut images, &mut stats, &mut clips);
+            pending.poll(&mut images, &mut stats, &mut clips, POLL_BUDGET);
             if pending.is_empty() {
                 break;
             }
@@ -175,7 +189,7 @@ mod tests {
         pending.push_clips([(stale_clip.clone(), crate::world::pool::spawn(AnimationClip::default))]);
         pending.advance_generation();
         assert!(pending.is_empty());
-        pending.poll(&mut images, &mut stats, &mut clips);
+        pending.poll(&mut images, &mut stats, &mut clips, POLL_BUDGET);
         assert!(images.get(&stale_handle).is_none());
         assert!(clips.get(&stale_clip).is_none());
     }
