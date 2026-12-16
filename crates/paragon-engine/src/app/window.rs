@@ -86,9 +86,16 @@ pub fn create_main_window(size: UVec2, vsync: bool) -> Window {
 /// window is ordered in for an app that is not the active one, behind the active app's key window. On Windows winit
 /// shows the window with SW_SHOWNOACTIVATE (`with_active(false)`, its MARKER_ACTIVATE flag). The person's own click on
 /// the window focuses it as it does any window; the remote control's input needs no focus (remote/input.rs).
+///
+/// And kept out of where the person picks an application: `Window::skip_taskbar`, on Windows the taskbar's button and
+/// on macOS the app's place in the Dock and the application switcher (our Bevy fork's bevy_winit starts an app whose
+/// startup windows all skip the taskbar with winit's `ActivationPolicy::Accessory`). Each instance was one more
+/// "paragon" in the Dock beside the player's own game, and a click on the wrong one activated an agent's (the system
+/// log of two such changes on 2026-12-16: a mouse press, `SETFRONT` on its release, the Dock's reopen event).
 pub(super) fn background_window(window: Window) -> Window {
     Window {
         focused: false,
+        skip_taskbar: true,
         ..window
     }
 }
@@ -434,14 +441,17 @@ mod tests {
     }
 
     /// A launch for automation shall make its window without the system's focus (bevy_winit then neither activates
-    /// the app nor focuses the window) and keep it a window whatever FullScreen says; a player's launch shall be as it
-    /// was, focused and full screen by its option.
+    /// the app nor focuses the window), out of the taskbar (on macOS the Dock and the application switcher), and keep
+    /// it a window whatever FullScreen says; a player's launch shall be as it was, focused, listed and full screen by
+    /// its option.
     #[test]
     fn a_background_launch_makes_an_unfocused_window_that_stays_a_window() {
         let player = create_main_window(UVec2::new(1280, 720), true);
         assert!(player.focused, "a player's window is made focused");
+        assert!(!player.skip_taskbar, "a player's game is in the Dock and the taskbar");
         let background = background_window(player.clone());
         assert!(!background.focused);
+        assert!(background.skip_taskbar, "an agent's is not there to be picked");
         assert_eq!(background.title, player.title);
         assert_eq!(background.resolution, player.resolution);
         assert_eq!(background.position, player.position);
