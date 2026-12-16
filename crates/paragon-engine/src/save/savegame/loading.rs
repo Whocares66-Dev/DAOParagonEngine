@@ -552,12 +552,7 @@ fn teardown_session(world: &mut World, operation: &str) {
     if let Some(mut barks) = world.get_resource_mut::<crate::conversation::dialogue::barks::Barks>() {
         *barks = Default::default();
     }
-    if let Some(mut cutscenes) = world.get_resource_mut::<crate::conversation::cutscene::Cutscenes>() {
-        *cutscenes = Default::default();
-    }
-    if let Some(mut followed) = world.get_resource_mut::<crate::conversation::cutscene::FollowedLine>() {
-        *followed = Default::default();
-    }
+    crate::conversation::cutscene::end_session(world);
     crate::world::transition::despawn_level(world);
 }
 
