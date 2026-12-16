@@ -1,6 +1,79 @@
 # Windows performance, 15 December 2026
 
-Keep Vulkan on Windows. At Ostagar Night the GPU had headroom at 1080p. Rendering four times as many pixels consumed that headroom while the CPU still set roughly the same pace. After reducing character lighting work, 1080p reached 90.4 FPS while 4K reached 82.1 FPS at 99% GPU utilization. The biggest measured 4K quality trade-off is still in inventory.
+Keep Vulkan on Windows. At Ostagar Night the GPU had headroom at 1080p. Rendering four times as many pixels consumed that headroom while the CPU still set roughly the same pace. After reducing character lighting work, 1080p reached 90.4 FPS while 4K reached 82.1 FPS at 99% GPU utilization. In the Wilds fight 4K performance depends strongly on MSAA. See the resolution sweep below before comparing older results.
+
+## Native MSAA and resolution scaling
+
+The launcher and the game's menu already offered 8×. The fixed 4× cap in `render/render_path.rs` affected every platform. Earlier comparisons used the same underlying DragonAge.ini with `AntialiasingLevel=8`, so both sides of those tests actually rendered at 4×. The overlay file used in benchmarks overrides VSync separately. Specify the sample count explicitly to reproduce older measurements.
+
+The game now selects the highest supported count up to the requested level for the HDR scene, authored blend target, distortion mask and depth prepass. The two automatic resolves also require resolve support. Check the enabled device features before using adapter-specific counts. The same selection runs on a committed display change. An unsupported request warns once. The saved preference survives fallback. On Windows Vulkan the RTX 3090 rendered Ostagar Night at 8× on startup and changed to 4×, off and 8× in one session. A separate offscreen test changed one camera's sample count while preserving the other camera's mask. Hardware coverage here is Windows only. The optional Vulkan validation layer reported ten existing `VUID-StandaloneSpirv-None-10684` layout errors on both the baseline and the 8× run.
+
+For the resolution sweep, repeat the Wilds fight below with a fixed camera placed after the jumps using `paragon/camera` at [1118.763916, 801.020752, 14.122486], looking along [0.078695, 0.993081, −0.087157] with a vertical FOV of 60°. Check that camera position, orientation and FOV are unchanged at the end. Use a release build with `remote` and no trace feature. Neither GPU diagnostics nor validation was enabled during timing. Each row pools two ten-second samples, with the second pass reversing the order. Report the median utilisation of the game's own graphics engine per run from the Windows GPU Engine counters. The 3090 reported this queue as `Graphics_1`. A filter that matches only `3D` misses it. NVML provides the independent card-wide reading and power. Busy percentages for distinct engines can overlap.
+
+| Resolution | MSAA | FPS | Mean ms | p95 ms | Game graphics busy | Board power |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1920×1080 | 8× | 90.39 | 11.06 | 13.40 | 65.9–68.2% | 293–300 W |
+| 2560×1440 | 8× | 90.08 | 11.10 | 13.99 | 93.7–94.2% | 349–351 W |
+| 3840×2160 | 8× | 45.81 | 21.83 | 25.84 | 99.9% | 356–358 W |
+| 3840×2160 | 4× | 63.16 | 15.83 | 19.45 | 99.9% | 353–361 W |
+| 3840×2160 | Off | 87.01 | 11.49 | 15.45 | 95.6–97.7% | 360–362 W |
+
+At 8× the first step in resolution consumed available GPU capacity with little change in throughput. At 4K the game's graphics queue saturated. Going from 8× to 4× at that resolution recovered 6.00 ms/frame. Turning MSAA off recovered another 4.34 ms/frame while keeping the existing SMAA pass. No automatic quality reduction was added. The 4K slow frames with 4× still exceeded 16.67 ms.
+
+### 4K combat GPU passes
+
+Repeated the fixed-camera fight with `PARAGON_GPU=1` at 8×, 4× and off, then in reverse order. Each cell shows the two runs in ms. For Paragon passes, discard the first partial interval and weight the next nine one-second reports by the number of sampled frames. For Bevy diagnostics, take the median of the final eight one-second readings of the rolling average. The HUD timings use temporary Bevy GPU timestamps around the kept movie buffers and the final composite in `interface_over_frame`. These sampled intervals cover part of the frame and may overlap. Use the uninstrumented runs above for FPS.
+
+| GPU work | 8× | 4× | Off |
+| --- | ---: | ---: | ---: |
+| Selection ring color conversions | 2.09 / 2.10 | 0.71 / 0.71 | 0.21 / 0.21 |
+| Transparent effect color conversions | 2.26 / 2.28 | 0.88 / 0.87 | 0.29 / 0.29 |
+| World geometry | 1.44 / 1.49 | 1.37 / 1.33 | 1.25 / 1.37 |
+| Characters and alpha masks | 0.89 / 0.89 | 0.84 / 0.87 | 0.58 / 0.52 |
+| Ambient occlusion | 1.13 / 1.10 | 1.10 / 1.10 | 1.09 / 1.08 |
+| Early depth downsampling for occlusion culling | 1.78 / 1.79 | 0.52 / 0.52 | 0.07 / 0.07 |
+| Gameplay HUD offscreen redraw | 4.06 / 3.89 | 2.59 / 3.37 | 3.96 / 2.85 |
+| HUD composite | 0.55 / 0.54 | 0.56 / 0.56 | 0.56 / 0.56 |
+
+The selection rings draw between the world and characters. The rings and transparent effects each need their own blend in the original game's color space. The four full-screen conversions in `dao_vfx_composite.wesl` process about 265 million samples per frame at 4K 8×. Together they took 4.35–4.38 ms. The ring draw itself took 0.02–0.31 ms. Reducing the area converted for rings is worth investigating if it preserves untouched HDR samples, edge coverage and draw order.
+
+Ruffle uses a separate quality setting. Two more profiled 8× runs with only `PARAGON_GUI_QUALITY=high` changed from the default High16x16 measured 2.18 and 2.32 ms for offscreen redraw. Pooled frame time fell from 22.12 to 20.33 ms (45.20 to 49.19 FPS). The dynamic fight changes which movies redraw. The lower setting can make text coarser. The default remains unchanged.
+
+## Live HUD and combat
+
+Reproduced an unpaused fight with four party members and five hurlocks in the Korcari Wilds. Load `Darrian1/Slot_25`, wait for exploration plus six seconds, and move the test pointer to the window centre with `paragon/gui`. Send `paragon/command` with `kind=jump`, `clear=true` in this order. Let combat run two seconds, take a snapshot and camera reading, allow another half second and sample ten seconds using the method under Reproduction. Require combat mode at both ends, hostile targets and changed health. The starting positions are repeatable. Attacks, deaths, camera motion and frame cost vary between fights.
+
+| Tag | Game X | Game Y |
+| --- | ---: | ---: |
+| `player` | 1119 | 804 |
+| `gen00fl_alistair` | 1120 | 803 |
+| `pre100cr_daveth` | 1119 | 802 |
+| `pre100cr_jory` | 1118 | 803 |
+
+At 1080p the first combat trace spent 2.45 ms/frame in the movie driver, including 0.58 ms in hit testing, 0.53 ms ticking movies, 0.26 ms rendering floaties, 0.24 ms delivering tokens and 0.21 ms rendering portraits. The minimap averaged 0.06 ms. Mouse position matters because hit testing is skipped outside the window. The world loop took 2.22 ms including nested work. At 4K a separate GPU capture reached 99% utilisation. The median sampled GPU span was 6.66 ms with 5.37 ms of timed passes. It excludes parts of the frame.
+
+The first trial combined inline execution of four short schedules with a single ActionScript call to poll both observer queues. Release builds had trace support compiled in, the CPU and GPU profilers off and info-level system spans filtered out. Two ten-second samples per build and scene, in opposite orders, gave the following results against `f93e933ec`.
+
+| Scene | FPS control → trial | p95 ms | p99 ms |
+| --- | ---: | ---: | ---: |
+| Ostagar Night 1080p | 91.27 → 93.37 | 12.12 → 12.13 | 12.42 → 12.62 |
+| Wilds combat 1080p | 89.00 → 88.02 | 13.46 → 13.69 | 14.60 → 15.29 |
+| Wilds combat 4K | 64.54 → 63.82 | 19.42 → 19.33 | 21.84 → 21.65 |
+
+Combat differences reversed between pairs at both resolutions. The 4K control runs alone varied from 60.02 to 69.05 FPS with the GPU at 99%. The combined trial provides no evidence of a combat gain. In separate traces the same Ostagar view took 0.228 ms/frame to pump tokens in both builds. Dropped the bridge change. The order check reported the same 214 unordered Update pairs in all four traces.
+
+### Isolating worker dispatch
+
+The retained change runs First, PreUpdate, StateTransition and Last with Bevy's single-threaded executor in the main app. Update, PostUpdate, ClientPass and the render app keep their existing executors. No system edges, deferred command barriers or update frequencies changed. This trades potential overlap of tiny systems for lower dispatch overhead. Recheck if large jobs move into these stages.
+
+After dropping the HUD experiment, a temporary release launcher without the trace feature alternated the four executors every 32 frames during the same run. Use VSync off, 1080p, 8× MSAA and the normal gameplay camera. In each complete pair of blocks take 25 intervals from each, offsets 4 through 28, to leave out switch and initialisation frames. Compare the mean frame times of adjacent blocks. One exploration run and two fights gave these results.
+
+| Scene | Faster blocks | FPS default → inline | Mean ms | p95 ms | p99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ostagar Night | 13/13 | 89.56 → 91.46 | 11.17 → 10.93 | 12.27 → 12.22 | 12.49 → 12.43 |
+| Wilds combat | 17/24 | 80.60 → 82.73 | 12.41 → 12.09 | 14.51 → 14.69 | 15.45 → 16.23 |
+
+The mean saving was 0.23 ms/frame in exploration and 0.32 ms/frame in combat. The slowest combat frames regressed in this sample. The blocks alternate over a changing scene, so only the exploration result is consistent across all pairs. These results apply to the tested CPU and do not establish a gain at 4K.
 
 ## Animated character lighting
 
