@@ -1,8 +1,8 @@
 use super::*;
 
 /// An empty movie whose own frame is `w` by `h` pixels: the header, the frame rectangle (16 bits a field), a
-/// ShowFrame and the End.
-fn empty_swf(w: u32, h: u32) -> Vec<u8> {
+/// ShowFrame per frame and the End.
+fn empty_swf(w: u32, h: u32, frames: u16) -> Vec<u8> {
     const BITS: u32 = 16;
     const TWIPS: u32 = 20;
     let mut bits: Vec<bool> = (0..5).rev().map(|i| BITS >> i & 1 == 1).collect();
@@ -15,14 +15,22 @@ fn empty_swf(w: u32, h: u32) -> Vec<u8> {
             .enumerate()
             .fold(0u8, |b, (i, &on)| b | u8::from(on) << (7 - i))
     }));
-    swf.extend_from_slice(&[0, 30, 1, 0]); // 30 frames a second, one frame
-    swf.extend_from_slice(&[0x40, 0x00, 0, 0]); // ShowFrame (1), End (0)
+    swf.extend_from_slice(&[0, 30]); // 30 frames a second
+    swf.extend_from_slice(&frames.to_le_bytes());
+    for _ in 0..frames {
+        swf.extend_from_slice(&[0x40, 0x00]); // ShowFrame
+    }
+    swf.extend_from_slice(&[0, 0]); // End
     let len = swf.len() as u32;
     swf[4..8].copy_from_slice(&len.to_le_bytes());
     swf
 }
 
 fn gui(own: (u32, u32), view: (u32, u32)) -> Gui {
+    timeline(own, view, 1)
+}
+
+fn timeline(own: (u32, u32), view: (u32, u32), frames: u16) -> Gui {
     let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
         width: view.0,
         height: view.1,
@@ -30,7 +38,7 @@ fn gui(own: (u32, u32), view: (u32, u32)) -> Gui {
     });
     Gui::new(
         Box::new(renderer),
-        &empty_swf(own.0, own.1),
+        &empty_swf(own.0, own.1, frames),
         "test",
         view,
         Box::new(|_| None),
@@ -38,6 +46,25 @@ fn gui(own: (u32, u32), view: (u32, u32)) -> Gui {
         &[],
     )
     .unwrap()
+}
+
+/// Inventory.UpdateCapacity passes occupied / maximum * _totalframes to gotoAndStop.
+/// The original player truncates fractional targets, even when the previous frame is higher.
+#[test]
+fn fractional_movie_frames_follow_scaleform() {
+    let mut movie = timeline((80, 60), (80, 60), 100);
+    movie.tick(0.0);
+    for method in ["gotoAndStop", "gotoAndPlay"] {
+        for (occupied, frame) in [(56, 80), (52, 74), (55, 78), (58, 82), (0, 1), (70, 100)] {
+            let target = f64::from(occupied) / 70.0 * 100.0;
+            movie.invoke("_root", method, &[Value::Number(target)]);
+            assert_eq!(
+                movie.get_variable("_root._currentframe"),
+                Value::Number(f64::from(frame)),
+                "{method}({target})"
+            );
+        }
+    }
 }
 
 #[test]
