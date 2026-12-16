@@ -12,13 +12,16 @@ use bevy::log::tracing_subscriber::layer::Context;
 use bevy::log::tracing_subscriber::registry::LookupSpan;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 /// Aggregated statistics for a single span label.
 #[derive(Debug, Clone, Default)]
 pub struct SpanStats {
     pub count: u64,
+    pub main_count: u64,
+    pub main_self_ns: u64,
     pub total_ns: u64,
     pub self_ns: u64,
     pub max_ns: u64,
@@ -31,6 +34,8 @@ pub struct SpanStats {
 pub struct SpanReport {
     pub name: String,
     pub count: u64,
+    pub main_count: u64,
+    pub main_self_ms: f64,
     pub total_ms: f64,
     pub self_ms: f64,
     pub mean_total_us: f64,
@@ -42,7 +47,7 @@ pub struct SpanReport {
 struct GlobalState {
     #[allow(dead_code)]
     started: Instant,
-    spans: HashMap<String, SpanStats>,
+    spans: HashMap<Arc<str>, SpanStats>,
 }
 
 impl GlobalState {
@@ -57,7 +62,7 @@ impl GlobalState {
 static STATE: LazyLock<Mutex<GlobalState>> = LazyLock::new(|| Mutex::new(GlobalState::new()));
 
 /// Label stored in each span's extensions.
-struct SpanLabel(String);
+struct SpanLabel(Arc<str>);
 
 /// Active span frame on the current thread.
 struct ActiveFrame {
@@ -91,7 +96,19 @@ impl Visit for NameVisitor {
 }
 
 /// `tracing_subscriber::Layer` that records per-span inclusive and self durations.
-pub struct SpanProfilerLayer;
+pub struct SpanProfilerLayer {
+    // The app installs this layer on the thread driving its schedule. A given system can
+    // run on different threads across frames, so attribute each entry separately.
+    main_thread: ThreadId,
+}
+
+impl SpanProfilerLayer {
+    fn new() -> Self {
+        Self {
+            main_thread: thread::current().id(),
+        }
+    }
+}
 
 impl<S> Layer<S> for SpanProfilerLayer
 where
@@ -108,7 +125,7 @@ where
             Some(detail) if !detail.is_empty() => format!("{base}:{detail}"),
             _ => base.to_owned(),
         };
-        span.extensions_mut().insert(SpanLabel(label));
+        span.extensions_mut().insert(SpanLabel(label.into()));
     }
 
     fn on_record(&self, id: &Id, values: &bevy::log::tracing::span::Record<'_>, ctx: Context<'_, S>) {
@@ -121,7 +138,8 @@ where
             && !detail.is_empty()
         {
             let base = span.metadata().name();
-            span.extensions_mut().replace(SpanLabel(format!("{base}:{detail}")));
+            span.extensions_mut()
+                .replace(SpanLabel(format!("{base}:{detail}").into()));
         }
     }
 
@@ -155,14 +173,19 @@ where
             span.extensions()
                 .get::<SpanLabel>()
                 .map(|l| l.0.clone())
-                .or_else(|| Some(span.metadata().name().to_owned()))
+                .or_else(|| Some(span.metadata().name().into()))
         });
         let Some(label) = label else {
             return;
         };
+        let on_main = thread::current().id() == self.main_thread;
         if let Ok(mut state) = STATE.lock() {
             let entry = state.spans.entry(label).or_default();
             entry.count += 1;
+            if on_main {
+                entry.main_count += 1;
+                entry.main_self_ns = entry.main_self_ns.saturating_add(self_ns);
+            }
             entry.total_ns = entry.total_ns.saturating_add(total_ns);
             entry.self_ns = entry.self_ns.saturating_add(self_ns);
             if total_ns > entry.max_ns {
@@ -180,7 +203,7 @@ pub fn layer(app: &bevy::app::App) -> Option<BoxedLayer> {
     if !crate::settings::Settings::in_world(app.world()).diagnostics.trace_spans {
         return None;
     }
-    Some(Box::new(SpanProfilerLayer))
+    Some(Box::new(SpanProfilerLayer::new()))
 }
 
 /// Snapshot of accumulated spans, optionally resetting the counters.
@@ -201,8 +224,10 @@ pub fn snapshot(reset: bool) -> (Duration, Vec<SpanReport>) {
         .map(|(name, stats)| {
             let count = stats.count.max(1) as f64;
             SpanReport {
-                name,
+                name: name.to_string(),
                 count: stats.count,
+                main_count: stats.main_count,
+                main_self_ms: stats.main_self_ns as f64 / 1_000_000.0,
                 total_ms: stats.total_ns as f64 / 1_000_000.0,
                 self_ms: stats.self_ns as f64 / 1_000_000.0,
                 mean_total_us: (stats.total_ns as f64 / 1_000.0) / count,
@@ -224,7 +249,7 @@ mod tests {
     #[test]
     fn records_nested_span_self_and_total_time() {
         let _ = snapshot(true);
-        let subscriber = Registry::default().with(SpanProfilerLayer);
+        let subscriber = Registry::default().with(SpanProfilerLayer::new());
         bevy::log::tracing::subscriber::with_default(subscriber, || {
             let outer = bevy::log::tracing::info_span!("system", name = "test::outer");
             let _g1 = outer.enter();
@@ -234,6 +259,10 @@ mod tests {
                 let _g2 = inner.enter();
                 std::thread::sleep(Duration::from_millis(10));
             }
+            let worker = outer.clone();
+            thread::spawn(move || worker.in_scope(|| thread::sleep(Duration::from_millis(2))))
+                .join()
+                .unwrap();
         });
         let (_, rows) = snapshot(true);
         let outer = rows
@@ -244,7 +273,11 @@ mod tests {
             .iter()
             .find(|r| r.name == "system:test::inner")
             .expect("inner span");
-        assert_eq!(outer.count, 1);
+        assert_eq!(outer.count, 2);
+        assert_eq!(outer.main_count, 1);
+        assert!(outer.main_self_ms < outer.self_ms);
+        assert_eq!(inner.main_count, 1);
+        assert_eq!(inner.main_self_ms, inner.self_ms);
         assert_eq!(inner.count, 1);
         assert!(outer.total_ms >= inner.total_ms);
         assert!(outer.self_ms < outer.total_ms);

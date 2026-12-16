@@ -43,6 +43,8 @@ pub(super) fn perf(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         json!({
             "name": r.name,
             "count": r.count,
+            "mainCount": r.main_count,
+            "mainSelfMs": (r.main_self_ms * 1000.0).round() / 1000.0,
             "selfMs": (r.self_ms * 1000.0).round() / 1000.0,
             "totalMs": (r.total_ms * 1000.0).round() / 1000.0,
             "meanSelfUs": (r.mean_self_us * 10.0).round() / 10.0,

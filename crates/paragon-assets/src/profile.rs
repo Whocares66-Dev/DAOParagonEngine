@@ -1,5 +1,5 @@
 //! Load-time phases: a scope guard that adds its time to a named phase, minus the time of the phases nested in it
-//! (so the table's rows add up to the wall time), switched on by `PARAGON_PROFILE` and free otherwise.
+//! on the same thread. Work on different threads can overlap. Enabled by `PARAGON_PROFILE`.
 //! Only for looking at where an area load spends its time (issue #93 and its table); nothing reads it back.
 
 use std::cell::RefCell;
@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 static ENABLED: AtomicU8 = AtomicU8::new(2);
-static TOTALS: Mutex<BTreeMap<String, (Duration, u64)>> = Mutex::new(BTreeMap::new());
+type PhaseKey = (&'static str, bool);
+static TOTALS: Mutex<BTreeMap<PhaseKey, (Duration, u64)>> = Mutex::new(BTreeMap::new());
 
 thread_local! {
     /// The time the phases nested in each open phase have taken so far.
@@ -64,12 +65,7 @@ impl Drop for Phase {
             own
         });
         if let Ok(mut totals) = TOTALS.lock() {
-            let name = if ON_POOL.with(std::cell::Cell::get) {
-                format!("{name} [pool]")
-            } else {
-                name.to_owned()
-            };
-            let entry = totals.entry(name).or_default();
+            let entry = totals.entry((name, ON_POOL.get())).or_default();
             entry.0 += whole.saturating_sub(nested);
             entry.1 += 1;
         }
@@ -83,15 +79,26 @@ pub fn take_report() -> String {
     };
     let mut rows: Vec<_> = std::mem::take(&mut *totals).into_iter().collect();
     rows.sort_by_key(|a| std::cmp::Reverse(a.1.0));
-    let sum: Duration = rows.iter().filter(|r| !r.0.ends_with(" [pool]")).map(|r| r.1.0).sum();
-    let pool: Duration = rows.iter().filter(|r| r.0.ends_with(" [pool]")).map(|r| r.1.0).sum();
+    // Bevy workers also enter phases without going through on_pool. Only the span profiler
+    // knows which thread is driving the app.
+    let sum = |marked| -> Duration {
+        rows.iter()
+            .filter(|((_, pool), _)| *pool == marked)
+            .map(|(_, (time, _))| *time)
+            .sum()
+    };
     let mut text = format!(
-        "load phases (self time; {:.2} s on the main thread, {:.2} s on the pool's threads):\n",
-        sum.as_secs_f32(),
-        pool.as_secs_f32()
+        "load phases (self time, {:.2} s outside marked pool jobs, {:.2} s in marked pool jobs)\n",
+        sum(false).as_secs_f32(),
+        sum(true).as_secs_f32()
     );
-    for (name, (time, count)) in rows {
-        text.push_str(&format!("  {:>8.3} s  x{:<6} {name}\n", time.as_secs_f32(), count));
+    for ((name, pool), (time, count)) in rows {
+        let suffix = if pool { " [pool]" } else { "" };
+        text.push_str(&format!(
+            "  {:>8.3} s  x{:<6} {name}{suffix}\n",
+            time.as_secs_f32(),
+            count
+        ));
     }
     text
 }
