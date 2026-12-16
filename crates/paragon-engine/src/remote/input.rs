@@ -14,6 +14,13 @@
 //! - `motion`: [dx, dy] of the mouse (the raw motion the camera's orbit reads), spread evenly over `frames` (default
 //!   1).
 //! - `wheel`: notches (positive away from the player: in toward the close view), as lines.
+//!
+//! A press of a button on a window without the system's focus first gives it the focus, as the system does when a
+//! player's click activates a window (bevy_winit's `Focused`: the window's `focused` set and `WindowFocused` written):
+//! an unfocused window's movies take no mouse event (`HandleEvent` 0x009503F0 answers 0 to a movie without its focus
+//! flag, paragon-gui's `MovieInput::admit`), and a player's click never reaches one, since the click itself activates
+//! the window. Without it a press sent while another application's window was in front reached the world but no movie
+//! (the party picker's Accept refused, its stage's followers still chosen).
 
 use crate::remote::{bad, float3, param, param_f64, param_str, param_u64};
 #[cfg(feature = "gui")]
@@ -25,7 +32,7 @@ use bevy::input::mouse::{MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWh
 use bevy::input::touch::TouchPhase;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
-use bevy::window::{CursorMoved, PrimaryWindow, WindowEvent};
+use bevy::window::{CursorMoved, PrimaryWindow, WindowEvent, WindowFocused};
 use serde_json::{Value, json};
 
 /// What is still to be sent: timed releases and the rest of a spread motion.
@@ -163,12 +170,13 @@ pub(super) struct InputMessages<'w> {
     buttons: MessageWriter<'w, MouseButtonInput>,
     cursor: MessageWriter<'w, CursorMoved>,
     wheel: MessageWriter<'w, MouseWheel>,
+    focus: MessageWriter<'w, WindowFocused>,
 }
 
 /// `paragon/input`: see the module's head.
 pub(super) fn input(
     In(params): In<Option<Value>>,
-    windows: Query<(Entity, Option<&Window>), With<PrimaryWindow>>,
+    mut windows: Query<(Entity, Option<&mut Window>), With<PrimaryWindow>>,
     time: Res<Time<Real>>,
     mut pending: ResMut<PendingInput>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
@@ -178,7 +186,7 @@ pub(super) fn input(
 ) -> BrpResult {
     let params = params.as_ref();
     let get = |name: &str| param(params, name);
-    let Some((window, _window)) = windows.iter().next() else {
+    let Some((window, mut window_state)) = windows.iter_mut().next() else {
         return Err(bad("no window"));
     };
     let now = time.elapsed_secs_f64();
@@ -203,7 +211,7 @@ pub(super) fn input(
         // The interface reads this pointer first; without the interface there is none to give it to.
         #[cfg(feature = "gui")]
         {
-            let scale = _window.map_or(1.0, Window::scale_factor);
+            let scale = window_state.as_deref().map_or(1.0, Window::scale_factor);
             let (x, y) = (f64::from(x * scale), f64::from(y * scale));
             if let Some(mut gui) = gui {
                 gui.point(x, y);
@@ -246,6 +254,17 @@ pub(super) fn input(
 
     if let Some(name) = param_str(params, "button") {
         let button = button(name).ok_or_else(|| bad("button: Left, Right or Middle"))?;
+        if state == ButtonState::Pressed
+            && let Some(state) = window_state.as_deref_mut()
+            && !state.focused
+        {
+            state.focused = true;
+            send(
+                &mut messages.records,
+                &mut messages.focus,
+                WindowFocused { window, focused: true },
+            );
+        }
         let hold = (action == "tap").then_some(seconds);
         if action != "release" && get("cursor").is_some() {
             pending.presses.push((button, hold));
@@ -381,9 +400,16 @@ mod tests {
             .add_message::<KeyboardInput>()
             .add_message::<MouseButtonInput>()
             .add_message::<MouseMotion>()
-            .add_message::<MouseWheel>();
+            .add_message::<MouseWheel>()
+            .add_message::<WindowFocused>();
         let world = app.world_mut();
-        world.spawn((Window::default(), PrimaryWindow));
+        world.spawn((
+            Window {
+                focused: true,
+                ..default()
+            },
+            PrimaryWindow,
+        ));
         world
             .run_system_once_with(
                 input,
@@ -409,5 +435,59 @@ mod tests {
         assert!(matches!(after.next(), Some(WindowEvent::KeyboardInput(key)) if !key.state.is_pressed()));
         assert!(matches!(after.next(), Some(WindowEvent::MouseButtonInput(button)) if button.state.is_pressed()));
         assert!(after.next().is_none());
+        assert!(
+            world.resource::<Messages<WindowFocused>>().is_empty(),
+            "a focused window is not told again"
+        );
+    }
+
+    /// A press on a window without the system's focus shall give it the focus first, as a player's click activating
+    /// the window does, so the movies take the press; a release, a key or a move alone shall not.
+    #[test]
+    fn a_press_on_an_unfocused_window_gives_it_the_focus_first() {
+        let mut app = App::new();
+        app.init_resource::<Time<Real>>()
+            .init_resource::<PendingInput>()
+            .add_message::<WindowEvent>()
+            .add_message::<CursorMoved>()
+            .add_message::<KeyboardInput>()
+            .add_message::<MouseButtonInput>()
+            .add_message::<MouseMotion>()
+            .add_message::<MouseWheel>()
+            .add_message::<WindowFocused>();
+        let world = app.world_mut();
+        let window = world
+            .spawn((
+                Window {
+                    focused: false,
+                    ..default()
+                },
+                PrimaryWindow,
+            ))
+            .id();
+        for others in [
+            json!({ "cursor": [10, 20], "key": "KeyW" }),
+            json!({ "button": "Left", "action": "release" }),
+        ] {
+            world.run_system_once_with(input, Some(others)).unwrap().unwrap();
+        }
+        assert!(world.resource::<Messages<WindowFocused>>().is_empty());
+        assert!(!world.get::<Window>(window).unwrap().focused);
+
+        world
+            .run_system_once_with(input, Some(json!({ "button": "Left" })))
+            .unwrap()
+            .unwrap();
+        assert!(world.get::<Window>(window).unwrap().focused);
+        let records: Vec<_> = world
+            .resource::<Messages<WindowEvent>>()
+            .iter_current_update_messages()
+            .collect();
+        let [.., focus, press] = records.as_slice() else {
+            panic!("the focus and the press")
+        };
+        assert!(matches!(focus, WindowEvent::WindowFocused(f) if f.focused && f.window == window));
+        assert!(matches!(press, WindowEvent::MouseButtonInput(b) if b.state.is_pressed()));
+        assert_eq!(world.resource::<Messages<WindowFocused>>().len(), 1);
     }
 }
