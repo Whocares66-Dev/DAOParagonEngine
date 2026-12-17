@@ -205,3 +205,57 @@ fn level_one_resumes_the_round_robin_after_each_frame() {
         }
     }
 }
+
+/// A loading pass has no time limit. Removing the object that would have ended this level must still allow the
+/// next level to run, including the object if its turn moved it there.
+#[test]
+fn loading_continues_on_the_lower_level_after_the_first_object_moves_there() {
+    let mut l = lists(1, 3);
+    let mut slice = AiSlice::default();
+    let mut walk = Walk::new(true);
+    let mut next = |lists: &[Vec<u32>; LEVELS]| walk.next(&mut slice, lists, &mut || 0, &|_| true, &mut |_, _| {});
+    assert_eq!(next(&l), Some(2));
+    let moved = l[1].remove(1);
+    l[0].push(moved);
+    // Removal keeps the cursor at 1, so advancing wraps to index 0. The repeated 1 must not run again.
+    assert_eq!(next(&l), Some(1));
+    assert_eq!(next(&l), Some(3));
+    assert_eq!(next(&l), Some(2));
+    assert_eq!(next(&l), None);
+}
+
+/// A later turn removes the first object. The cursor now steps over 4. It is still due when the walk reaches 3
+/// a second time. Ending on that first repetition would lose its turn.
+#[test]
+fn loading_finds_unvisited_objects_after_the_cursor_wraps_without_the_first() {
+    let mut l = lists(0, 5);
+    let mut slice = AiSlice::default();
+    let mut walk = Walk::new(true);
+    let mut next = |lists: &[Vec<u32>; LEVELS]| walk.next(&mut slice, lists, &mut || 0, &|_| true, &mut |_, _| {});
+    assert_eq!(next(&l), Some(2));
+    assert_eq!(next(&l), Some(3));
+    l[0].remove(1);
+    assert_eq!(next(&l), Some(5));
+    assert_eq!(next(&l), Some(1));
+    assert_eq!(next(&l), Some(4));
+    assert_eq!(next(&l), None);
+}
+
+/// SetAILevel can append a creature to its own list. With the first object still listed, the native cursor can
+/// encounter another object twice before wrapping to the first. New entries also get a turn on that pass.
+#[test]
+fn loading_keeps_the_live_order_until_the_first_object_returns() {
+    let mut l = lists(0, 4);
+    let mut slice = AiSlice::default();
+    let mut walk = Walk::new(true);
+    let mut next = |lists: &[Vec<u32>; LEVELS]| walk.next(&mut slice, lists, &mut || 0, &|_| true, &mut |_, _| {});
+    assert_eq!(next(&l), Some(2));
+    assert_eq!(next(&l), Some(3));
+    let moved = l[0].remove(2);
+    l[0].extend([moved, 5]);
+    assert_eq!(next(&l), Some(3));
+    assert_eq!(next(&l), Some(5));
+    assert_eq!(next(&l), Some(1));
+    assert_eq!(next(&l), None);
+    assert_eq!(slice.cursors[0], 1);
+}

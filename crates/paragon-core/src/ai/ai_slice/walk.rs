@@ -35,9 +35,9 @@ pub(super) struct Walk {
     t0: i64,
     budget: i64,
     carry: i64,
-    first: bool,
     first_obj: Option<u32>,
-    loading: bool,
+    /// Only the unlimited loading pass needs a fallback if its first object leaves the list.
+    loading_seen: Option<std::collections::HashSet<u32>>,
     done: bool,
 }
 
@@ -48,9 +48,8 @@ impl Walk {
             t0: 0,
             budget: 0,
             carry: 0,
-            first: true,
             first_obj: None,
-            loading,
+            loading_seen: loading.then(Default::default),
             done: false,
         }
     }
@@ -60,8 +59,35 @@ impl Walk {
         self.level = level;
         self.t0 = clock();
         self.budget = (LEVEL_BUDGET_US[level] - self.carry).max(0);
-        self.first = true;
         self.first_obj = None;
+        if let Some(seen) = &mut self.loading_seen {
+            seen.clear();
+        }
+    }
+
+    /// The native stop at the first object (0x0064B141) survives ordinary list changes, including an object
+    /// rejoining at the tail. During loading there is no clock limit. If an update removed the first object,
+    /// the cursor can cycle forever. In that case only, skip repeats and finish when one full turn of the
+    /// current list finds no unseen object. An erase can shift an unvisited object behind the cursor.
+    fn next_on_level(&mut self, slice: &mut AiSlice, list: &[u32], exists: &dyn Fn(u32) -> bool) -> Option<u32> {
+        let id = slice.next_object(self.level, list, exists)?; // CALL 0x0064B0FB
+        if self.first_obj == Some(id) {
+            return None;
+        }
+        let first = self.first_obj.get_or_insert(id);
+        if let Some(seen) = &mut self.loading_seen
+            && !seen.insert(id)
+            && !list.contains(first)
+        {
+            for _ in 1..list.len() {
+                let next = slice.next_object(self.level, list, exists)?;
+                if seen.insert(next) {
+                    return Some(next);
+                }
+            }
+            return None;
+        }
+        Some(id)
     }
 
     /// The next creature the pass takes, or none at the frame's end. `opened` is told of each level as it is opened
@@ -84,16 +110,10 @@ impl Walk {
         loop {
             let level = self.level;
             // 0x0064B0C0: the clock before the creature; the first, or the loading mode, runs whatever it reads.
-            if self.first || self.loading || clock() - self.t0 <= self.budget {
-                let o = slice.next_object(level, &lists[level], exists); // CALL 0x0064B0FB
-                let wrapped = o.is_some() && o == self.first_obj && !self.first;
-                if self.first {
-                    self.first_obj = o;
-                }
-                self.first = false;
-                if let Some(o) = o.filter(|_| !wrapped) {
-                    return Some(o);
-                }
+            if (self.first_obj.is_none() || self.loading_seen.is_some() || clock() - self.t0 <= self.budget)
+                && let Some(id) = self.next_on_level(slice, &lists[level], exists)
+            {
+                return Some(id);
             }
             // The level's end: the overrun is counted against its own budget, not the reduced one (0x0064B0F8).
             self.carry += (clock() - self.t0 - LEVEL_BUDGET_US[level]).max(0);
