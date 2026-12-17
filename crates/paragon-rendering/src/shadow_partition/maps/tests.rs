@@ -1,5 +1,4 @@
 use super::*;
-use crate::shadow_maps::{CREATED_REACHES, DETAIL_MOST, FAR_REACH_SQUARED_CREATED};
 
 /// The maps a level given while the game runs makes (`SetGraphicsDetailLevel`, which sets the flag for any level
 /// but 0).
@@ -22,7 +21,7 @@ fn the_levels_give_the_maps_side_and_the_near_blur() {
     let mut at = ShadowMaps::default();
     for (level, made) in [
         (2, maps(512, true)),
-        (DETAIL_MOST, maps(1024, true)),
+        (3, maps(1024, true)),
         (2, maps(512, true)),
         (0, None),
         (1, maps(512, false)),
@@ -31,7 +30,7 @@ fn the_levels_give_the_maps_side_and_the_near_blur() {
     ] {
         assert_eq!(maps_at(&mut at, level), made, "level {level}");
     }
-    assert_eq!((SIDE, SIDE_AT_MOST_DETAIL, NEAR_BLUR_FROM), (512, 1024, 2));
+
     assert_eq!(maps_at(&mut at, 0), None);
     at.set_enabled(true);
     assert_eq!(at.maps(), None, "the shadows option on makes none at level 0 either");
@@ -40,8 +39,8 @@ fn the_levels_give_the_maps_side_and_the_near_blur() {
     for (level, made) in [
         (0, None),
         (1, maps(512, false)),
-        (NEAR_BLUR_FROM, maps(512, true)),
-        (DETAIL_MOST, maps(1024, true)),
+        (2, maps(512, true)),
+        (3, maps(1024, true)),
     ] {
         let mut fresh = ShadowMaps::default();
         fresh.set_graphics_detail_level(level);
@@ -50,7 +49,7 @@ fn the_levels_give_the_maps_side_and_the_near_blur() {
     }
     // BlurPartition 0x004518E0: with the flag clear (`TEST [0x00C1E7E4], 0x3` at 0x004518F0) nothing is blurred: at
     // detail 3 with the maps switched off there is no near map to blur.
-    maps_at(&mut at, DETAIL_MOST);
+    maps_at(&mut at, 3);
     at.set_enabled(false);
     assert_eq!(at.maps(), None);
 }
@@ -59,19 +58,5 @@ fn the_levels_give_the_maps_side_and_the_near_blur() {
 /// of the far reach squared (900 in the image at 0x00BF20B4), 30 m, until a level changes while the game runs.
 #[test]
 fn create_0x00455580_makes_the_maps_with_the_created_reaches() {
-    assert_eq!(CREATED_REACHES, (10.0, 30.0));
-    assert_eq!(FAR_REACH_SQUARED_CREATED.sqrt(), CREATED_REACHES.1);
-    let maps = ShadowMaps::default();
-    assert_eq!(maps.reaches(), CREATED_REACHES);
-}
-
-/// BlurPartition 0x004518E0: any partition but 0 returns at 0x004518EE, so the maps carry the near map's blur alone
-/// and no far one (the pattern below names every field: a far blur added to `Maps` fails it).
-#[test]
-fn blur_partition_0x004518e0_blurs_partition_0_alone() {
-    let mut maps = ShadowMaps::default();
-    let Some(Maps { size: _, near_blurred }) = maps_at(&mut maps, DETAIL_MOST) else {
-        panic!("the maps are on at detail 3");
-    };
-    assert!(near_blurred);
+    assert_eq!(ShadowMaps::default().reaches(), (10.0, 30.0));
 }

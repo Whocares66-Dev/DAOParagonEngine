@@ -545,3 +545,60 @@ fn a_save_writes_the_three_lists_updated_and_the_offer_for_plotlist_only() {
     let all: Vec<&JournalEntry> = j.in_progress.iter().chain(&j.completed).chain(&j.orphans).collect();
     assert_eq!(entries, all, "each entry's own fields");
 }
+
+/// After saving and reloading a completed quest whose parts moved with it into `completed`, both the parent quest
+/// and its parts remain in `completed` in order with `updated` cleared and none returned to `in_progress`. Pins an
+/// improvement over the exe: `ReadFromSave` 0x006F7290 replays each through `CompletePlot` 0x006F5380, which only marks
+/// a part (0x006F541B), so the game's reload puts the parts back among the quests in progress.
+#[test]
+fn a_completed_quest_and_its_parts_round_trip_in_completed() {
+    let (mut w, _) = game();
+    set(&mut w, QUEST, 0, true);
+    set(&mut w, PART, 0, true);
+    set(&mut w, QUEST, 1, true);
+    let completed = w.plots().journal.completed.clone();
+    assert_eq!(done(&w), vec!["quest", "part"]);
+    assert!(listed(&w).is_empty());
+
+    read_journal(&mut w, [vec![], completed.clone(), vec![]], u32::MAX, "");
+    assert_eq!((done(&w), listed(&w)), (vec!["quest", "part"], Vec::<&str>::new()));
+    assert_eq!(w.plots().journal.completed, completed);
+
+    // Multi-level hierarchy, child-before-parent ordering, and a completed part whose parent is absent
+    // all stay in `completed` with `updated` cleared and never split back into `in_progress`.
+    let mut w = World::default();
+    // Each its own title: with the talk table an entry is found by its name (0x006EB9B0).
+    let titled = |resref, parent, title| JournalEntry {
+        title: Some(title),
+        ..full(resref, parent, false)
+    };
+    let nested = vec![
+        titled("root", "", 10),
+        JournalEntry {
+            completed: false,
+            ..titled("child", "root", 20)
+        },
+        titled("grandchild", "child", 30),
+        titled("early_part", "later_root", 40),
+        titled("later_root", "", 50),
+        titled("detached_part", "removed_parent", 60),
+    ];
+    read_journal(&mut w, [vec![], nested, vec![]], u32::MAX, "");
+    assert!(listed(&w).is_empty());
+    assert_eq!(
+        done(&w),
+        vec![
+            "root",
+            "child",
+            "grandchild",
+            "early_part",
+            "later_root",
+            "detached_part"
+        ]
+    );
+    assert!(w.plots().journal.completed.iter().all(|e| !e.updated));
+    assert!(
+        !w.plots().journal.completed[1].completed,
+        "preserves child's completed flag"
+    );
+}

@@ -332,42 +332,36 @@ mod tests {
         gfx
     }
 
+    /// A partial resource must fail conversion before it reaches the movie player.
     #[test]
-    fn short_headers_return_errors() {
-        for header in [b"GFX\x08\0\0\0\0", b"CFX\x08\0\0\0\0"] {
-            for len in 0..header.len() {
-                assert_eq!(to_swf(&header[..len], &mut |_| None).unwrap_err(), "short movie header");
-            }
-        }
-    }
-
-    #[test]
-    fn truncated_compressed_bodies_return_errors() {
-        let gfx = movie();
-        for len in 8..gfx.len() {
-            assert!(to_swf(&gfx[..len], &mut |_| None).unwrap_err().starts_with("inflate:"));
-        }
-    }
-
-    #[test]
-    fn truncated_uncompressed_body_returns_an_error_even_at_a_tag_boundary() {
+    fn truncated_movies_fail_even_when_the_payload_ends_between_tags() {
         let gfx = movie();
         let mut raw = b"GFX".to_vec();
         raw.extend_from_slice(&gfx[3..8]);
         flate2::read::ZlibDecoder::new(&gfx[8..]).read_to_end(&mut raw).unwrap();
-        to_swf(&raw, &mut |_| None).unwrap();
-        raw.truncate(raw.len() - 2); // End tag
-        assert_eq!(to_swf(&raw, &mut |_| None).unwrap_err(), "cut movie body");
-    }
-
-    #[test]
-    fn truncated_frame_rectangle_and_fields_return_errors() {
-        let header = b"GFX\x08\x15\0\0\0";
-        let mut gfx = header.to_vec();
-        gfx.extend_from_slice(&[0x78, 0]); // A rectangle needing nine bytes.
-        assert_eq!(to_swf(&gfx, &mut |_| None).unwrap_err(), "cut frame rectangle");
-        gfx.resize(header.len() + 9, 0);
-        assert_eq!(to_swf(&gfx, &mut |_| None).unwrap_err(), "cut frame rate or count");
+        for bytes in [&gfx, &raw] {
+            for len in 0..8 {
+                assert_eq!(
+                    to_swf(&bytes[..len], &mut |_| None).unwrap_err(),
+                    "short movie header",
+                    "{len}"
+                );
+            }
+        }
+        for len in 8..gfx.len() {
+            assert!(
+                to_swf(&gfx[..len], &mut |_| None).unwrap_err().starts_with("inflate:"),
+                "{len}"
+            );
+        }
+        to_swf(&raw, &mut |_| None).expect("the uncompressed movie is complete");
+        for (cut, diagnostic) in [
+            (10, "cut frame rectangle"),
+            (17, "cut frame rate or count"),
+            (raw.len() - 2, "cut movie body"), // just the End tag is missing
+        ] {
+            assert_eq!(to_swf(&raw[..cut], &mut |_| None).unwrap_err(), diagnostic, "{cut}");
+        }
     }
 
     #[test]
@@ -380,13 +374,20 @@ mod tests {
     }
 
     #[test]
-    fn external_image_becomes_a_bitmap_of_the_same_id() {
+    fn external_images_are_embedded_by_id_or_reported_missing_by_name() {
         let image = Image {
             width: 2,
             height: 1,
             rgba: vec![255, 0, 0, 255, 1, 255, 64, 128],
         };
-        let (swf, report) = to_swf(&movie(), &mut |name| (name == "a.dds").then(|| image.clone())).unwrap();
+        let gfx = movie();
+        let (missing, report) = to_swf(&gfx, &mut |_| None).unwrap();
+        assert_eq!((report.external, report.resolved), (1, 0));
+        assert_eq!(report.missing, ["a.dds"]);
+        assert_eq!(&missing[21..], &[0x40, 0, 0, 0], "only ShowFrame and End");
+
+        let (swf, report) = to_swf(&gfx, &mut |name| (name == "a.dds").then(|| image.clone())).unwrap();
+        assert!(report.missing.is_empty());
         assert_eq!((report.external, report.resolved), (1, 1));
         assert_eq!(report.dropped, vec![(1000, 1)]);
         assert_eq!(&swf[..3], b"FWS");
@@ -402,12 +403,6 @@ mod tests {
         assert_eq!(argb, [255, 255, 0, 0, 128, 1, 128, 32]);
         let end = &swf[swf.len() - 4..];
         assert_eq!(end, &[0x40, 0, 0, 0]);
-    }
-
-    #[test]
-    fn a_missing_picture_is_named() {
-        let (_, report) = to_swf(&movie(), &mut |_| None).unwrap();
-        assert_eq!(report.missing, vec!["a.dds".to_owned()]);
     }
 
     /// GFx_DefineExternalGradientImageLoader 0x00911290 requests the image file in tag 1003.

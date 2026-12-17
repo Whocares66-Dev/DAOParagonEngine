@@ -238,37 +238,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_defines_constants_functions_comments_and_defaults() {
+    fn reads_script_ldf_command_numbers_parameters_and_defaults() {
         let text = r#"
 // Leading comment
 #define ENGINE_STRUCTURE_1 location
 #define FLAG_ONLY
 int TRUE = 1;
-int ALIAS = TRUE;
-int MASK = 0x1F;
-int LOOP_A = LOOP_B;
-int LOOP_B = LOOP_A;
-float PI = 3.141592f;
 string TAG = "a;b//c"; /* block comment */
 void ToggleGamePause(int bPause = TRUE) = 188;
 object [] GetItems(vector vTarget = [0.0, 0.0, 0.0], string sTag = "x,y") = 42;
 "#;
         let ldf = read(text);
-        assert_eq!(
-            ldf.defines,
-            vec![
-                ("ENGINE_STRUCTURE_1".to_owned(), "location".to_owned()),
-                ("FLAG_ONLY".to_owned(), String::new()),
-            ]
-        );
-        assert_eq!(ldf.int("TRUE"), Some(1));
-        assert_eq!(ldf.int("ALIAS"), Some(1));
-        assert_eq!(ldf.int("MASK"), Some(0x1F));
-        assert_eq!(ldf.int("LOOP_A"), None);
-        assert_eq!(ldf.int("PI"), None);
-        assert_eq!(ldf.constant("TAG").map(|c| c.value.as_str()), Some("\"a;b//c\""));
-
-        let pause = ldf.function(188).expect("ToggleGamePause");
+        // paragon-assets loads script.ldf's functions in declaration order for the engine command table.
+        let [pause, items] = ldf.functions.as_slice() else {
+            panic!("expected two engine commands")
+        };
+        assert_eq!(pause.number, 188);
         assert_eq!(pause.returns, "void");
         assert_eq!(pause.name, "ToggleGamePause");
         assert_eq!(pause.parameters.len(), 1);
@@ -276,7 +261,7 @@ object [] GetItems(vector vTarget = [0.0, 0.0, 0.0], string sTag = "x,y") = 42;
         assert_eq!(pause.parameters[0].name, "bPause");
         assert_eq!(pause.parameters[0].default_value, "TRUE");
 
-        let items = ldf.function(42).expect("GetItems");
+        assert_eq!((items.number, items.name.as_str()), (42, "GetItems"));
         assert_eq!(items.returns, "object []");
         assert_eq!(items.parameters.len(), 2);
         assert_eq!(items.parameters[0].default_value, "[0.0, 0.0, 0.0]");

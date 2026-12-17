@@ -31,7 +31,7 @@ pub(super) fn placed(s: &gff3::Struct<'_>) -> Placed {
     let (event_listeners, enabled_events) = event_scripts(s);
     Placed {
         tag: text(s, "Tag"),
-        template_res_ref: text(s, "TemplateResRef"),
+        template_res_ref: resref(s, "TemplateResRef").unwrap_or_default(),
         at: [float("XPosition"), float("YPosition"), float("ZPosition")],
         turn: [
             float("XOrientation"),
@@ -100,7 +100,8 @@ pub(super) fn sound(s: &gff3::Struct<'_>) -> Sound {
         cone_volume: s.f32("ConeVolume"),
         priority: s.i32("Priority").unwrap_or(0),
         occludable: s.i32("Occludable").unwrap_or(0) != 0,
-        object_id: s.i32("ObjectId").unwrap_or(NO_OBJECT_ID),
+        // CCArea::ReadSoundList (0x0067DA40) and CCTriggerAudioVolume::ReadSoundList (0x0079A000) read a DWORD.
+        object_id: s.u32("ObjectId").map_or(NO_OBJECT_ID, |id| id as i32),
     }
 }
 
@@ -118,7 +119,7 @@ pub(super) fn trigger(s: &gff3::Struct<'_>) -> Trigger {
         reverb_preset: text(s, "ReverbPreset"),
         priority: s.i32("Priority"),
         sounds: s.map_list("SoundList", |entry| sound(&entry)).collect(),
-        script: text(s, "ScriptResRefID"),
+        script: s.text("ScriptResRefID").unwrap_or_default(),
         script_delay: int("ScriptDelay"),
         enter_state: int("EnterState"),
         enter_state_delay: int("EnterStateDelay"),

@@ -15,8 +15,6 @@ mod morph;
 mod scripts;
 
 pub use self::area::*;
-#[cfg(test)]
-pub(crate) use self::assets::DEFAULT_CLEARANCE;
 pub use self::assets::*;
 pub use self::character::*;
 pub use self::morph::*;

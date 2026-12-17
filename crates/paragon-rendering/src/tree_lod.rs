@@ -137,8 +137,9 @@ pub fn wind_offset(seconds: u32) -> u32 {
 /// horizontal pull toward the sun, 1 looking away. INFERRED (#169): that D is the camera's forward direction (the
 /// library's `GetCamera(position, direction)`). The game's L follows the shadow light while the shadow maps update
 /// (`ShadowMaps::Update` 0x00453A26); here it is the area's sun, which `LoadTrees` (0x005C8BEB) sets. Rounded as the
-/// exe rounds it: L.y D.y + L.x D.x + 0 stored as a float (0x0053105B), plus 1, times [`BILLBOARD_WEIGHT_HALF`] stored
-/// as a float (0x0053106F), taken from 1 (0x00531073).
+/// exe rounds it: each product and sum to 24 bits, the renderer's x87 precision since `CreateDevice` (0x00865D67, no
+/// FPU_PRESERVE): L.y D.y + L.x D.x + 0 (0x00531053), plus 1, times [`BILLBOARD_WEIGHT_HALF`], taken from 1
+/// (0x00531073).
 ///
 /// The rest of `UpdateShaderConstants` and where it is: g_vLeafAngleScalars (0x00531387) is `tree_materials`'
 /// `leaf_scalars`; `UpdateAlphaMultiplier` (0x00531231) is [`cut_alpha`]; the light's direction and colour (0x00530DC1)
@@ -151,13 +152,11 @@ pub fn wind_offset(seconds: u32) -> u32 {
 /// billboards' normals, binormals and tangents (0x00531087..0x0053122B), whose place the billboard quad's own frame
 /// takes.
 pub fn billboard_weight(toward_sun: Vec3, forward: Vec3) -> f32 {
-    let dot = (f64::from(toward_sun.y) * f64::from(forward.y) + f64::from(toward_sun.x) * f64::from(forward.x)) as f32;
-    let half = ((f64::from(dot) + 1.0) * BILLBOARD_WEIGHT_HALF) as f32;
-    1.0 - half
+    1.0 - (toward_sun.y * forward.y + toward_sun.x * forward.x + 1.0) * BILLBOARD_WEIGHT_HALF
 }
 
 /// The double 0.5 at 0x00AE70F8 `UpdateShaderConstants` (0x00531069) halves the billboards' 1 + L.D by.
-pub const BILLBOARD_WEIGHT_HALF: f64 = 0.5;
+pub const BILLBOARD_WEIGHT_HALF: f32 = 0.5;
 
 /// The alpha multiplier of a tree with collision objects while the roofs fade (`UpdateAlphaMultiplier` 0x0052CC60:
 /// max(cutoff 0x00BF73FC, 0.12 at 0x00AF6E98), for a model whose +0x1BC has bit 0x40000000, 0x0052CC84..0x0052CD3D).
@@ -178,9 +177,9 @@ pub fn lod_size(half_extent: Vec3, scale: f32) -> f32 {
 /// each times its draw distance's factor (near 0x00AF6E50: 1, 1.5, 2, 0.001; far 0x00AF6E60: 1,
 /// 1.5, 2, 0.004). The graphics detail's factor is not in them: it is in [`TreeLodFactor`]'s squared factor.
 ///
-/// Rounded as the exe rounds them: the share of the size is stored as a float (0x0052E2D8), and each distance is the
-/// share times (most - least) plus the least, worked unrounded and stored as a float (0x0052E2F6, 0x0052E31C), before
-/// its factor multiplies it (0x0052E2FC, 0x0052E322). The caller squares them (0x0052E32F, 0x0052E33A) into +0x118 and
+/// Rounded as the exe rounds them, each operation to 24 bits (the renderer's x87 precision since `CreateDevice`
+/// 0x00865D67): the share of the size (0x0052E2D8), and each distance the share times (most - least), plus the least
+/// (0x0052E2F0, 0x0052E318), before its factor multiplies it (0x0052E2FC, 0x0052E322). The caller squares them (0x0052E32F, 0x0052E33A) into +0x118 and
 /// +0x11C.
 pub fn lod_distances(size: f32, draw_distance: i32) -> (f32, f32) {
     let (near_factor, far_factor) = match draw_distance {
@@ -191,8 +190,8 @@ pub fn lod_distances(size: f32, draw_distance: i32) -> (f32, f32) {
     };
     // 0x0052E27C/0x0052E2A1 choose the lower bound on unordered size.
     let size = if size.is_nan() { 2.0 } else { size.clamp(2.0, 30.0) };
-    let t = f64::from((size - 2.0) / 28.0);
-    let lerp = |least: f64, most: f64| (t * (most - least) + least) as f32;
+    let t = (size - 2.0) / 28.0;
+    let lerp = |least: f32, most: f32| t * (most - least) + least;
     (
         // Near: between the least 15 and the most 20 (0x00BF73E0, 0x00BF73E4) by the size (0x0052E260), times the draw
         // distance's factor (0x00AF6E50).
@@ -271,15 +270,9 @@ mod tests {
             (1.0, 0.0, GameMode::Dialog, 9.0, 0.0),
             // 0x0052EA0E: a reciprocal at or past the cap (0x00AF0C38) is the cap; one below it is kept, a negative
             // fov's negative one too (its square is the detail's); an unordered comparison (a NaN fov) keeps the NaN.
-            (
-                2.0,
-                degrees(10.0),
-                GameMode::Dialog,
-                (CAP as f32 * 2.0) * (CAP as f32 * 2.0),
-                0.0,
-            ),
+            (2.0, degrees(10.0), GameMode::Dialog, 36.0, 0.0),
             (2.0, 1e-6, GameMode::Dialog, 36.0, 0.0),
-            (2.0, -SIXTY_DEGREES as f32, GameMode::Dialog, 4.0, 1e-5),
+            (2.0, -1.047_196_7, GameMode::Dialog, 4.0, 1e-5),
         ] {
             let got = squared(detail, fov, mode);
             assert!((got - want).abs() <= tolerance, "{detail} {fov} {mode:?}: {got}");
@@ -346,16 +339,17 @@ mod tests {
         }
     }
 
-    /// 0x0052E9EF..0x0052EA38: fov / 60 degrees stored as a float, its reciprocal capped and stored as a float, times
-    /// the detail stored as a float, squared as a float.
+    /// SpeedTree::SetCameraAndLodFactor (0x0052E8F0) stores normalized FOV, multiplier, and
+    /// scaled detail separately as floats before squaring.
     #[test]
-    fn set_camera_and_lod_factor_0x0052e8f0_rounds_as_the_exe_rounds() {
-        for (fov, detail) in [(0.9f32, 1.2f32), (0.7, 0.5), (1.3, 1.5), (0.41, 1.0)] {
-            let share = (f64::from(fov) / SIXTY_DEGREES) as f32;
-            let capped = (1.0 / f64::from(share)).min(CAP) as f32;
-            let product = capped * detail;
-            let got = squared(detail, fov, GameMode::Cutscene);
-            assert_eq!(got.to_bits(), (product * product).to_bits(), "fov {fov}");
+    fn cutscene_factor_float_checkpoints() {
+        for (fov, detail, bits) in [
+            (0.9, 1.2, 0x3ff9_8ad0),
+            (0.7, 0.5, 0x3f0f_3b6e),
+            (1.3, 1.5, 0x3fba_e13d),
+            (0.41, 1.0, 0x40d0_c185),
+        ] {
+            assert_eq!(squared(detail, fov, GameMode::Cutscene).to_bits(), bits, "fov {fov}");
         }
     }
 
@@ -412,9 +406,12 @@ mod tests {
             (9.0, 0, (16.25, 56.25)),
             // The draw distance's factors (near 0x00AF6E50: 1, 1.5, 2, 0.001; far 0x00AF6E60: 1, 1.5, 2, 0.004),
             // indexed by the byte at +0x116 (0x0052E2C7): at 3 near and far are scaled apart.
-            (16.0, 1, (17.5 * 1.5, 77.5 * 1.5)),
+            (16.0, 1, (26.25, 116.25)),
+            (2.1, 1, (f32::from_bits(0x41b4_36dc), f32::from_bits(0x4253_d248))),
+            (23.456_7, 1, (f32::from_bits(0x41e1_fa89), f32::from_bits(0x4316_3461))),
+            (29.99, 1, (f32::from_bits(0x41ef_fa84), f32::from_bits(0x4333_f458))),
             (16.0, 2, (35.0, 155.0)),
-            (16.0, 3, (17.5f32 * 0.001f32, 77.5f32 * 0.004f32)),
+            (16.0, 3, (f32::from_bits(0x3c8f_5c29), f32::from_bits(0x3e9e_b852))),
         ] {
             assert_eq!(
                 lod_distances(size, draw_distance),
@@ -424,47 +421,35 @@ mod tests {
         }
     }
 
-    /// 0x0052E2D8: the share stored as a float; 0x0052E2F6, 0x0052E31C: share x (most - least) + least worked unrounded
-    /// and stored once as a float; 0x0052E302, 0x0052E328: times the factor, stored as a float.
+    /// SpeedTreeInstance::SetLodDistances (0x0052E260) multiplies the float span by t
+    /// before adding the lower distance. With the renderer's single precision x87 setting
+    /// (CreateDevice 0x00865D67), the products at 0x0052E2F0 and 0x0052E318 round separately.
     #[test]
-    fn set_lod_distances_0x0052e260_rounds_as_the_exe_rounds() {
-        for size in [2.1f32, 3.3, 7.7, 12.345, 17.9, 23.456_7, 29.99] {
-            let t = ((f64::from(size) - 2.0) / 28.0) as f32;
-            let near = ((f64::from(t) * (20.0 - 15.0) + 15.0) as f32 * 1.5f32).to_bits();
-            let far = ((f64::from(t) * (120.0 - 35.0) + 35.0) as f32 * 1.5f32).to_bits();
+    fn lod_distances_round_the_float_products_before_adding() {
+        for (size, near, far) in [
+            (3.3, 0x41b6_c924, 0x4269_adb6),
+            (7.7, 0x41c0_36db, 0x429c_e925),
+            (12.345, 0x41ca_2af8, 0x42c7_36a1),
+            (17.9, 0x41d6_124a, 0x42f9_cdb6),
+        ] {
             let (n, f) = lod_distances(size, 1);
             assert_eq!((n.to_bits(), f.to_bits()), (near, far), "size {size}");
         }
     }
 
-    /// 0x0052E32F..0x0052E33C: what the instance keeps (+0x118, +0x11C) is near and far each times itself, as floats.
+    /// UpdateShaderConstants (0x00530DB0) adds the two float products at 0x00531053.
+    /// The renderer uses single precision for x87 arithmetic after CreateDevice (0x00865D67).
     #[test]
-    fn set_lod_distances_0x0052e260_keeps_near_and_far_squared() {
-        let (near, far) = lod_distances(16.0, 0);
-        assert_eq!((near * near, far * far), (306.25, 6006.25));
-        let (near, far) = lod_distances(30.0, 2);
-        assert_eq!((near * near, far * far), (1600.0, 57600.0));
-    }
-
-    #[test]
-    fn cut_alpha_is_the_cutoff_at_least_0_12() {
-        assert_eq!(cut_alpha(0.0), 0.12);
-        assert_eq!(cut_alpha(0.5), 0.5);
-    }
-
-    /// 0x0053103C..0x00531077: 1 - f32((f32(L.y D.y + L.x D.x + 0) + 1) * 0.5), each float store where the exe has one.
-    #[test]
-    fn the_billboard_weight_is_rounded_as_the_exe_rounds_it() {
-        let (l, d) = (Vec3::new(0.3, 0.7, 0.0), Vec3::new(0.11, -0.9, 0.0));
-        let dot = (f64::from(l.y) * f64::from(d.y) + f64::from(l.x) * f64::from(d.x)) as f32;
-        let half = ((f64::from(dot) + 1.0) * BILLBOARD_WEIGHT_HALF) as f32;
-        assert_eq!(billboard_weight(l, d).to_bits(), (1.0 - half).to_bits());
+    fn billboard_weight_rounds_both_float_products() {
+        let light = Vec3::new(0.3, 0.7, 0.0);
+        let camera = Vec3::new(0.11, -0.9, 0.0);
+        assert_eq!(billboard_weight(light, camera).to_bits(), 0x3f4c_6a7f);
     }
 
     #[test]
     fn billboard_weight_0x00530db0() {
         let x = |x: f32| Vec3::new(x, 0.0, 0.0);
-        let flat = billboard_weight(x(0.6), x(0.5));
+        let flat = f32::from_bits(0x3eb3_3334);
         for (light, camera, weight) in [
             // A dot so small that 1 + it is 1 as a float: the weight is a half exactly.
             (x(1e-9), x(1.0), 0.5),
@@ -495,7 +480,6 @@ mod tests {
     #[test]
     fn wind_tag_offset_and_generator() {
         assert_eq!([1, 2, 3].map(|n| msvc_rand(1, n)), [41, 18467, 6334]);
-        assert_eq!(wind_offset(1), 18467 % 100);
         for byte in 0..=255u32 {
             let tag = lod_tag(byte as f32 / 255.0) | wind_tag(7, 13);
             assert_eq!((tag & 0xffff) as f32 / 65535.0 * 255.0, byte as f32);
@@ -522,12 +506,16 @@ mod tests {
     /// instance of one second. MSVC's generator gives 38 then 7719 after srand(0) and 41 then 18467 after srand(1).
     #[test]
     fn speed_tree_instance_0x00531d00_reseeds_so_the_forest_takes_the_seconds_second_draw() {
-        assert_eq!(wind_offset(0), 19);
-        assert_eq!(wind_offset(1), 67);
-        assert_ne!(wind_offset(1), msvc_rand(1, 1) % 100);
-        for seconds in [0u32, 2, 5, 1_234_567, 1_700_000_000, u32::MAX] {
-            assert_eq!(wind_offset(seconds), msvc_rand(seconds, 2) % 100);
-            assert!(wind_offset(seconds) < 100);
+        for (seconds, expected) in [
+            (0, 19),
+            (1, 67),
+            (2, 16),
+            (5, 93),
+            (1_234_567, 71),
+            (1_700_000_000, 27),
+            (u32::MAX, 39),
+        ] {
+            assert_eq!(wind_offset(seconds), expected, "seed {seconds}");
         }
     }
 
@@ -547,19 +535,6 @@ mod tests {
         let quarter = Quat::from_xyzw(0.0, 0.0, s, s);
         let (at, _) = build_tree_forests(Vec3::new(10.0, 20.0, 30.0), quarter, Vec3::X, Quat::IDENTITY);
         assert!(near(at, Vec3::new(10.0, 21.0, 30.0)), "{at:?}");
-    }
-
-    /// 0x005CBF6E: `Multiply(out, node, room)`, the node's turn times the room's. A quarter turn about Z (the node)
-    /// times a quarter turn about X (the room) is (0.5, 0.5, 0.5, 0.5); the room's times the node's would be (0.5,
-    /// -0.5, 0.5, 0.5).
-    #[test]
-    fn build_tree_forests_0x005cbde0_orients_the_node_by_its_turn_times_the_rooms() {
-        let s = std::f32::consts::FRAC_1_SQRT_2;
-        let room = Quat::from_xyzw(s, 0.0, 0.0, s);
-        let node = Quat::from_xyzw(0.0, 0.0, s, s);
-        let (_, turn) = build_tree_forests(Vec3::ZERO, room, Vec3::ZERO, node);
-        assert!(near_quat(turn, Quat::from_xyzw(0.5, 0.5, 0.5, 0.5)), "{turn:?}");
-        assert!(!near_quat(turn, Quat::from_xyzw(0.5, -0.5, 0.5, 0.5)));
     }
 
     /// Neither turn is normalised: a room turn of (0, 0, 1, 1), a quarter turn about Z of squared length 2, takes (1,

@@ -170,7 +170,8 @@ impl ReverbGroups {
                 continue;
             }
             let remaining = (f64::from(*slot) - f64::from(dt) / f64::from(REVERB_BLEND_S)) as f32;
-            *slot = if remaining <= 0.0 { 0.0 } else { remaining };
+            // 0x005C0A10: only an ordered positive remainder blends; anything else, NaN included, ends the fade.
+            *slot = if remaining > 0.0 { remaining } else { 0.0 };
             sent.push((g, 1.0 - f64::from(*slot)));
         }
         sent

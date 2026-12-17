@@ -86,9 +86,9 @@ pub struct Candidate {
 }
 
 /// `LightList::LightBefore` (0x00461EB0): whether `a` ranks before `b`: a priority light before any other, then the
-/// lower version, then the higher score.
+/// lower version, then the strictly higher score, so a NaN score ranks neither before nor after another.
 pub fn ranks_before(a: &Candidate, b: &Candidate) -> bool {
-    order(a, b) == std::cmp::Ordering::Less
+    a.priority && !b.priority || a.priority == b.priority && (b.version, a.score) > (a.version, b.score)
 }
 
 /// The list's lights in the order a choice ranks them ([`ranks_before`]); lights that rank alike keep the list's order.
@@ -98,9 +98,8 @@ pub fn ranked(candidates: &[Candidate]) -> Vec<Candidate> {
     sorted
 }
 
-/// The rank as an order. A NaN score (degenerate data: the exe's compare ranks it before nothing and leaves it where
-/// the sort finds it, an order of the renderer's own) ranks after every score of its version, which keeps the order
-/// total.
+/// [`ranks_before`] as an order for Rust's sorts. A NaN score (degenerate data: the exe's compare ranks it before
+/// nothing and leaves it where the sort finds it) ranks after every score of its version, which keeps the order total.
 fn order(a: &Candidate, b: &Candidate) -> std::cmp::Ordering {
     let score = |c: &Candidate| if c.score.is_nan() { f32::NEG_INFINITY } else { c.score };
     b.priority
@@ -364,7 +363,7 @@ mod tests {
     }
 
     /// `LightBefore` (0x00461EB0): a priority light before any other, an unmarked one never before a marked one; then
-    /// the lower version; then the higher score; a NaN score after every score; alike lights keep the list's order.
+    /// the lower version; then the higher score; alike lights in a short list keep their order.
     #[test]
     fn the_rank_is_priority_then_version_then_score() {
         let cases = [
@@ -392,24 +391,23 @@ mod tests {
                 candidate(1, false, 0, 1.0),
                 true,
             ),
-            (
-                "a NaN score after a score",
-                candidate(0, false, 0, f32::NAN),
-                candidate(1, false, 0, -1.0),
-                false,
-            ),
-            (
-                "a score before a NaN",
-                candidate(0, false, 0, -1.0),
-                candidate(1, false, 0, f32::NAN),
-                true,
-            ),
         ];
         for (case, a, b, before) in cases {
             assert_eq!(ranks_before(&a, &b), before, "{case}");
         }
         let alike = [candidate(4, false, 0, 1.0), candidate(2, false, 0, 1.0)];
-        assert_eq!(ranked(&alike).iter().map(|c| c.light.0).collect::<Vec<_>>(), [4, 2]);
+        let mut group = LightGroup::default();
+        group.choose_scored(alike.into_iter(), 2, Pace::AtOnce, false, |_| true, 0.0);
+        assert_eq!(lights(&group), [4, 2]);
+    }
+
+    /// LightBefore 0x00461EB0 uses a strict greater-than test at equal priority and version.
+    #[test]
+    fn unordered_scores_do_not_rank_before_each_other() {
+        let numeric = candidate(0, false, 0, -1.0);
+        let unordered = candidate(1, false, 0, f32::NAN);
+        assert!(!ranks_before(&unordered, &numeric));
+        assert!(!ranks_before(&numeric, &unordered));
     }
 
     /// `LightSlot::Weight` (0x0046A470) and `SetFadeState` (0x0046A430): the weight over each fade, and a fade turned
@@ -446,19 +444,50 @@ mod tests {
     fn the_fades_run_on_and_end_past_a_quarter_second() {
         let mut group = LightGroup::default();
         let alive = |_| true;
-        group.choose(&[candidate(0, false, 0, 1.0)], 1, Pace::AtOnce, alive, 0.0);
-        group.choose(&[candidate(0, false, 0, 0.0)], 1, Pace::Fading, alive, 0.0);
-        assert_eq!(
-            group.advance_fades(alive, false, FADE_SECONDS),
-            0,
-            "at its length: not ended"
+        group.choose_scored(
+            [candidate(0, false, 0, 1.0)].into_iter(),
+            1,
+            Pace::AtOnce,
+            false,
+            alive,
+            0.0,
         );
+        group.choose_scored(
+            [candidate(0, false, 0, 0.0)].into_iter(),
+            1,
+            Pace::Fading,
+            false,
+            alive,
+            0.0,
+        );
+        assert_eq!(group.advance_fades(alive, false, 0.25), 0, "at its length: not ended");
         assert_eq!(group.advance_fades(alive, false, 0.001), 1);
         assert!(group.slots().is_empty());
-        group.choose(&[candidate(0, false, 0, 1.0)], 1, Pace::AtOnce, alive, 0.0);
-        group.choose(&[candidate(0, false, 0, 0.0)], 1, Pace::Fading, alive, 0.0);
+        group.choose_scored(
+            [candidate(0, false, 0, 1.0)].into_iter(),
+            1,
+            Pace::AtOnce,
+            false,
+            alive,
+            0.0,
+        );
+        group.choose_scored(
+            [candidate(0, false, 0, 0.0)].into_iter(),
+            1,
+            Pace::Fading,
+            false,
+            alive,
+            0.0,
+        );
         assert_eq!(group.advance_fades(alive, true, 0.0), 1, "ended at once");
-        group.choose(&[candidate(0, false, 0, 1.0)], 1, Pace::AtOnce, alive, 0.0);
+        group.choose_scored(
+            [candidate(0, false, 0, 1.0)].into_iter(),
+            1,
+            Pace::AtOnce,
+            false,
+            alive,
+            0.0,
+        );
         assert_eq!(
             group.advance_fades(|_| false, false, 0.0),
             0,
@@ -478,62 +507,94 @@ mod tests {
             candidate(1, false, 0, 3.0),
             candidate(2, false, 0, f32::NAN),
         ];
-        group.choose(&three, 3, Pace::AtOnce, alive, 0.0);
+        group.choose_scored(three.into_iter(), 3, Pace::AtOnce, false, alive, 0.0);
         assert_eq!(lights(&group), [1, 0], "the NaN takes no place");
-        group.choose(&[], 3, Pace::Fading, alive, 0.0);
+        group.choose_scored(std::iter::empty(), 3, Pace::Fading, false, alive, 0.0);
         assert!(group.slots().is_empty());
-        group.choose(&[candidate(5, false, 0, 1.0)], 1, Pace::AtOnce, alive, 0.0);
-        group.choose(&[candidate(5, false, 0, 0.0)], 1, Pace::Fading, alive, 0.0);
-        group.choose(&[candidate(5, true, 0, 1.0)], 1, Pace::Fading, alive, 0.0);
+        group.choose_scored(
+            [candidate(5, false, 0, 1.0)].into_iter(),
+            1,
+            Pace::AtOnce,
+            false,
+            alive,
+            0.0,
+        );
+        group.choose_scored(
+            [candidate(5, false, 0, 0.0)].into_iter(),
+            1,
+            Pace::Fading,
+            false,
+            alive,
+            0.0,
+        );
+        group.choose_scored(
+            [candidate(5, true, 0, 1.0)].into_iter(),
+            1,
+            Pace::Fading,
+            false,
+            alive,
+            0.0,
+        );
         assert_eq!(group.slots()[0].fade, Fade::In, "turned back, not refilled");
     }
 
+    /// ChooseFor (0x00463E40) and ChooseForMoving (0x00464560) use the ranked prefix for slots
+    /// and the second-ranked light for the low-detail sun, even at a capacity of one.
     #[test]
-    fn bounded_choice_matches_full_ranking_across_frames() {
-        let candidates: [Candidate; 64] = std::array::from_fn(|i| {
-            let score = match i % 4 {
-                0 => 0.0,
-                2 => f32::NAN,
-                _ => 10.0,
-            };
-            candidate(i as u64, false, u8::from(i >= 8), score)
-        });
+    fn ranked_lights_keep_their_slots_until_the_old_lights_fade() {
+        use Fade::{Held, In, Out};
+        let candidates: [Candidate; 64] = std::array::from_fn(|i| candidate(i as u64, false, 0, i as f32));
         let mut changed = candidates;
-        changed[1].score = 0.0;
-        changed[5].version = 1;
-        changed[6].score = 12.0;
+        changed[63].score = 0.0;
+        changed[62].version = 1;
+        changed[6].score = 70.0;
         let mut priority = changed;
         priority[29].priority = true;
         priority[29].score = 0.0;
-        let frames: &[(&[Candidate], usize, Pace, f32)] = &[
-            (&candidates, 3, Pace::AtOnce, 0.0),
-            (&changed, 3, Pace::Fading, 0.0),
-            (&changed, 3, Pace::Fading, 0.26),
-            (&changed, 1, Pace::Fading, 0.0),
-            (&priority, 1, Pace::Fading, 0.0),
-            (&priority[29..30], 0, Pace::Fading, 0.0),
-            (&priority[29..30], 1, Pace::Fading, 0.0),
-            (&[], 1, Pace::Fading, 0.0),
-        ];
-        let mut bounded = LightGroup::default();
-        let mut full = LightGroup::default();
-        for &(candidates, capacity, pace, dt) in frames {
-            let second = bounded.choose_scored(candidates.iter().copied(), capacity, pace, true, |_| true, dt);
-            let ranked = full.choose(candidates, capacity, pace, |_| true, dt);
-            assert_eq!(second, ranked.get(1).map(|c| c.light));
-            assert_eq!(bounded, full);
-        }
-    }
-
-    #[test]
-    fn public_choice_can_hold_more_than_the_managers_capacity() {
         let mut group = LightGroup::default();
-        let candidates: [Candidate; 8] = std::array::from_fn(|i| candidate(i as u64, false, 0, 1.0));
-        group.choose(&candidates, candidates.len(), Pace::AtOnce, |_| true, 0.0);
-        assert_eq!(lights(&group), [0, 1, 2, 3, 4, 5, 6, 7]);
-        group.advance_fades(|id| id.0 % 2 != 0, false, 0.0);
-        assert_eq!(lights(&group), [1, 3, 5, 7]);
-        group.choose(&[], 0, Pace::AtOnce, |_| true, 0.0);
-        assert_eq!(group, LightGroup::default());
+        let mut check = |list: &[Candidate], capacity, pace, dt, second, slots: &[(u64, Fade)]| {
+            let sun = group.choose_scored(list.iter().copied(), capacity, pace, true, |_| true, dt);
+            assert_eq!(sun.map(|id| id.0), second);
+            assert_eq!(
+                group.slots().iter().map(|s| (s.light.0, s.fade)).collect::<Vec<_>>(),
+                slots
+            );
+        };
+        check(
+            &candidates,
+            3,
+            Pace::AtOnce,
+            0.0,
+            Some(62),
+            &[(63, Held), (62, Held), (61, Held)],
+        );
+        check(
+            &changed,
+            3,
+            Pace::Fading,
+            0.0,
+            Some(61),
+            &[(61, Held), (63, Out), (62, Out)],
+        );
+        check(
+            &changed,
+            3,
+            Pace::Fading,
+            0.26,
+            Some(61),
+            &[(6, In), (61, Held), (60, In)],
+        );
+        check(
+            &changed,
+            1,
+            Pace::Fading,
+            0.0,
+            Some(61),
+            &[(6, In), (61, Out), (60, Out)],
+        );
+        check(&priority, 1, Pace::Fading, 0.0, Some(6), &[(29, Held)]);
+        check(&priority[29..30], 0, Pace::Fading, 0.0, None, &[(29, Out)]);
+        check(&priority[29..30], 1, Pace::Fading, 0.0, None, &[(29, Out)]);
+        check(&[], 1, Pace::Fading, 0.0, None, &[]);
     }
 }

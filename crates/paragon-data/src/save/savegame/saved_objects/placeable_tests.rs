@@ -77,17 +77,20 @@ fn load_from_struct_0x0074fe30_the_state_is_stored_without_a_transition() {
     assert!(!placeable.transition_playing());
 }
 
-/// SetMaxHealth (slot 0x12C) with 0x3F7C and SetCurrentHealth (slot 0x124) with 0x3F7B: the saved maximum and
-/// health.
+/// CCPlaceable::LoadFromStruct (0x0074FE30) calls SetMaxHealth (0x00750F70), then SetCurrentHealth
+/// (0x0074E8E0), preserving even a health value above the saved maximum.
 #[test]
-fn load_from_struct_0x0074fe30_the_saved_health_and_maximum_come_back() {
-    let (world, id) = placeable_loaded(SavedPlaceable {
-        health: Some(20),
-        max_health: Some(50),
-        ..Default::default()
-    });
-    assert_eq!(state_of(&world, id, "placeable.durability.health"), Some(20));
-    assert_eq!(state_of(&world, id, "placeable.durability.max_health"), Some(50));
+fn saved_health_is_restored_without_clamping_to_the_maximum() {
+    for (health, maximum, useable) in [(20, 50, None), (30, 10, Some(true))] {
+        let (world, id) = placeable_loaded(SavedPlaceable {
+            health: Some(health),
+            max_health: Some(maximum),
+            useable,
+            ..Default::default()
+        });
+        let durability = &world.placeable(id).unwrap().durability;
+        assert_eq!((durability.health, durability.max_health), (health, maximum));
+    }
 }
 
 /// SetObjectInteractive with 0x3EE6 (0x0074FEEB) comes after SetCurrentHealth: a saved health of 0 on an empty
@@ -125,16 +128,36 @@ fn load_from_struct_0x0074fe30_the_items_leave_the_interactive_flag_as_saved() {
     assert_eq!(state_of(&world, id, "interaction.interactive"), Some(0));
 }
 
-/// 0x0074FF30: the lootable object (0x40DA, +0x664) is read whatever the body-bag flag: a placeable not flagged
-/// keeps it.
+/// CCPlaceable::LoadFromStruct (0x0074FE30) reads the corpse link even without a body bag (0x0074FF30)
+/// and takes its appearance where present (0x0074FFB1), including zero. Missing fields preserve the template.
 #[test]
-fn load_from_struct_0x0074fe30_the_lootable_object_is_kept_without_the_flag() {
-    let (world, id) = placeable_loaded(SavedPlaceable {
-        body_bag: Some(false),
-        lootable_object: Some(7),
-        ..Default::default()
-    });
-    assert_eq!(state_of(&world, id, "placeable.container.lootable_object"), Some(7));
+fn lootable_object_and_appearance_override_the_template_independently() {
+    for (link, appearance, expected) in [
+        (Some(7), None, (Some(7), 4)),
+        (None, Some(3), (Some(9), 3)),
+        (None, Some(0), (Some(9), 0)),
+        (None, None, (Some(9), 4)),
+    ] {
+        let (world, id) = placeable_loaded_over(
+            |world, id| {
+                let container = &mut world.placeable_mut(id).unwrap().container;
+                container.lootable_object = Some(9);
+                container.body_bag_appearance = 4;
+            },
+            SavedPlaceable {
+                body_bag: Some(false),
+                lootable_object: link,
+                lootable_appearance: appearance,
+                ..Default::default()
+            },
+        );
+        let container = &world.placeable(id).unwrap().container;
+        assert_eq!(
+            (container.lootable_object, container.body_bag_appearance),
+            expected,
+            "{link:?}, {appearance:?}"
+        );
+    }
 }
 
 /// Rank (0x3F7D), PickLock (0x3F82) and TreasureCategory (0x3F7E) replace the template's.
@@ -158,16 +181,6 @@ fn load_from_struct_0x0074fe30_rank_lock_and_treasure_are_the_saves() {
     assert_eq!(state_of(&world, id, "placeable.container.treasure_category"), Some(6));
 }
 
-/// 0x0074FFCD: the lootable creature appearance (0x3F81, +0x668) is kept as saved.
-#[test]
-fn load_from_struct_0x0074fe30_the_lootable_appearance_is_kept() {
-    let (world, id) = placeable_loaded(SavedPlaceable {
-        lootable_appearance: Some(3),
-        ..Default::default()
-    });
-    assert_eq!(state_of(&world, id, BODY_BAG_APPEARANCE), Some(3));
-}
-
 /// SetPlotGiver (slot 0x188) with 0x4047, non-zero as 1 (0x00750005 SETNZ).
 #[test]
 fn load_from_struct_0x0074fe30_the_plot_giver_flag_comes_back() {
@@ -180,14 +193,24 @@ fn load_from_struct_0x0074fe30_the_plot_giver_flag_comes_back() {
     }
 }
 
-/// 0x0075003B: the trap-detected flag (0x3F83, +0x5EC) is the saved byte.
+/// CCPlaceable::LoadFromStruct (0x0074FE30) stores the trap flag directly at 0x0075003B.
 #[test]
-fn load_from_struct_0x0074fe30_the_trap_detected_flag_comes_back() {
-    let (world, id) = placeable_loaded(SavedPlaceable {
-        trap_detected: Some(true),
-        ..Default::default()
-    });
-    assert_eq!(world.placeable(id).unwrap().trap_detected(), 1);
+fn saved_detection_replaces_the_templates_trap_flag() {
+    for detected in [true, false] {
+        let (world, id) = placeable_loaded_over(
+            |world, id| {
+                world
+                    .placeable_mut(id)
+                    .unwrap()
+                    .load_trap_detected(i32::from(!detected));
+            },
+            SavedPlaceable {
+                trap_detected: Some(detected),
+                ..Default::default()
+            },
+        );
+        assert_eq!(world.placeable(id).unwrap().trap_detected(), i32::from(detected));
+    }
 }
 
 /// HasField at 0x00750048 and 0x0075006D: the trap's detection (0x3F84) and disarm (0x3F85) difficulties are
@@ -229,12 +252,11 @@ fn load_from_struct_0x0074fe30_the_saved_items_are_held() {
 }
 
 /// 0x0074FE50: a record loaded sets the first-entry flag (+0x6D0) to 1, so the placeable's entry into its area
-/// sends no SPAWN (the area's loader marks it, `World::mark_spawned`); with no record (0x0074FE3B, the flag 0 at
-/// 0x007500BF) the first entry sends one.
+/// sends no SPAWN. With no record (0x0074FE3B, the flag 0 at 0x007500BF) the first entry sends one.
 #[test]
 fn load_from_struct_0x0074fe30_a_loaded_placeable_sends_no_spawn_and_a_fresh_one_does() {
     let (mut world, id) = placeable_loaded(SavedPlaceable::default());
-    world.mark_spawned(id);
+    world.script_state_mut(id).unwrap().disabled_events.clear();
     let queued = world.queue_len();
     world.add_to_area(id);
     assert_eq!(world.queue_len(), queued, "loaded: no SPAWN");
@@ -243,20 +265,6 @@ fn load_from_struct_0x0074fe30_a_loaded_placeable_sends_no_spawn_and_a_fresh_one
     let queued = world.queue_len();
     world.add_to_area(fresh);
     assert_eq!(world.queue_len(), queued + 1, "no record: its SPAWN");
-}
-
-/// SetMaxHealth (slot 0x12C, 0x00750F70) leaves the current health, and SetCurrentHealth (0x0074E8E0) stores the
-/// saved one with no clamp: a saved health above the saved maximum is kept.
-#[test]
-fn load_from_struct_0x0074fe30_the_saved_health_is_not_clamped_to_the_maximum() {
-    let (world, id) = placeable_loaded(SavedPlaceable {
-        health: Some(30),
-        max_health: Some(10),
-        useable: Some(true),
-        ..Default::default()
-    });
-    assert_eq!(state_of(&world, id, "placeable.durability.health"), Some(30));
-    assert_eq!(state_of(&world, id, "placeable.durability.max_health"), Some(10));
 }
 
 /// SetCurrentHealth (slot 0x124, 0x0074E8E0) with a saved 0: a type removed when dead has its shapes take Items
@@ -290,69 +298,6 @@ fn load_from_struct_0x0074fe30_a_saved_dead_placeable_of_a_removed_type_has_no_c
     );
 }
 
-/// HasField at 0x0074FFB1: with no corpse appearance in the record (0x3F81), the one the placeable had stays.
-#[test]
-fn load_from_struct_0x0074fe30_no_saved_lootable_appearance_keeps_the_one_it_had() {
-    let (world, id) = placeable_loaded_over(
-        |world, id| {
-            if let Some(h) = world.placeable_mut(id) {
-                h.container.body_bag_appearance = 4;
-            }
-        },
-        SavedPlaceable {
-            lootable_appearance: None,
-            ..Default::default()
-        },
-    );
-    assert_eq!(state_of(&world, id, BODY_BAG_APPEARANCE), Some(4));
-}
-
-/// 0x0074FF3C: with no lootable object in the record, the corpse link the placeable had stays.
-#[test]
-fn load_from_struct_0x0074fe30_no_saved_lootable_object_keeps_the_link() {
-    let (world, id) = placeable_loaded_over(
-        |world, id| {
-            if let Some(h) = world.placeable_mut(id) {
-                h.container.lootable_object = Some(9_u32);
-            }
-        },
-        SavedPlaceable {
-            lootable_object: None,
-            ..Default::default()
-        },
-    );
-    assert_eq!(state_of(&world, id, "placeable.container.lootable_object"), Some(9));
-}
-
-/// 0x0075003B stores the byte as +0x5EC with no `ForScript_SetTrapDetected` (0x0074FBD0): a trap saved undetected
-/// is undetected after the load though the template's was detected.
-#[test]
-fn load_from_struct_0x0074fe30_a_saved_undetected_trap_is_undetected() {
-    let (world, id) = placeable_loaded_over(
-        |world, id| {
-            world.placeable_mut(id).unwrap().load_trap_detected(1);
-        },
-        SavedPlaceable {
-            trap_detected: Some(false),
-            ..Default::default()
-        },
-    );
-    assert_eq!(world.placeable(id).unwrap().trap_detected(), 0);
-}
-
-/// SetIsBodyBag (0x0074FF15) after SetObjectInteractive (0x0074FEEB): a body bag saved usable is flagged, hidden
-/// and still usable.
-#[test]
-fn load_from_struct_0x0074fe30_a_usable_body_bag_stays_usable() {
-    let (world, id) = placeable_loaded(SavedPlaceable {
-        body_bag: Some(true),
-        useable: Some(true),
-        ..Default::default()
-    });
-    assert_eq!(state_of(&world, id, placeables::IS_BODY_BAG), Some(1));
-    assert_eq!(state_of(&world, id, "interaction.interactive"), Some(1));
-}
-
 /// When a saved placeable is loaded, its interaction radius shall be the struct's where the struct has the field,
 /// and the one it had where it has none. [CCObject::LoadFromStruct 0x00698ED0: HasField 0x3F86, GetFloat]
 #[test]
@@ -379,38 +324,19 @@ fn a_placeable_loaded_not_useable_loses_its_marker() {
     /// The saved marker: an innate effect of the marker's type (2).
     const MARKER_TYPE: i32 = 2;
     let marker = paragon_formats::save::SavedEffect {
+        id: 42,
         kind: MARKER_TYPE,
         duration_type: DURATION_INNATE,
         ..saved_effect()
     };
     let (world, id) = placeable_loaded(SavedPlaceable {
         useable: Some(false),
-        effects: vec![marker],
+        effects: vec![marker, saved_effect()],
         ..Default::default()
     });
     assert!(!world.standing(id).unwrap().interaction.interactive);
-    assert!(
-        !world.effects(id).unwrap().valid().any(|e| e.kind == MARKER_TYPE),
-        "the marker is taken away"
-    );
-}
-
-/// When a saved placeable is loaded, its body bag's appearance shall be the struct's where the struct has the
-/// field, 0 included. [CCPlaceable::LoadFromStruct 0x0074FE30: HasField 0x3F81 at 0x0074FFB1, stored at 0x0074FFCD]
-#[test]
-fn a_loaded_placeables_body_bag_appearance_of_0_is_stored() {
-    let (world, id) = placeable_loaded_over(
-        |world, id| {
-            if let Some(h) = world.placeable_mut(id) {
-                h.container.body_bag_appearance = 4;
-            }
-        },
-        SavedPlaceable {
-            lootable_appearance: Some(0),
-            ..Default::default()
-        },
-    );
-    assert_eq!(state_of(&world, id, BODY_BAG_APPEARANCE), Some(0));
+    let remaining: Vec<_> = world.effects(id).unwrap().valid().map(|e| (e.id, e.kind)).collect();
+    assert_eq!(remaining, [(41, 1014)], "only the innate marker is taken away");
 }
 
 /// When a placeable's saved LootableObjectId is 0, the typed record shall hand the DWORD through as a raw struct does,

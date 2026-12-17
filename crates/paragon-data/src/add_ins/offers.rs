@@ -103,7 +103,7 @@ pub fn load_offers(
 #[cfg(test)]
 mod tests {
     use paragon_core::gui::tree::Tree;
-    use paragon_formats::addins::{AddInRecord, DEFAULT_IMAGE};
+    use paragon_formats::addins::AddInRecord;
 
     use super::*;
 
@@ -176,7 +176,8 @@ mod tests {
             [' ', ','],
             |name| name == "offer_image.png",
         );
-        assert_eq!(fallback_offers.len(), offers.len());
+        assert_eq!(fallback_offers, offers);
+        assert_eq!(load(), offers);
 
         std::fs::remove_dir_all(&root).unwrap();
 
@@ -228,7 +229,7 @@ mod tests {
             );
         }
         assert_eq!(tree.get(&format!("{list}.1.ID")).as_deref(), Some("repair"));
-        assert_eq!(tree.get(&format!("{list}.1.Image")).as_deref(), Some(DEFAULT_IMAGE));
+        assert_eq!(tree.get(&format!("{list}.1.Image")).as_deref(), Some("DefaultAddIn"));
         assert_eq!(tree.get(&format!("{list}.2.ID")), None);
         assert_eq!(tree.get(&format!("{list}.0.PRCMicroContentIDs.0")), None);
 

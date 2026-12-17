@@ -124,35 +124,33 @@ fn trees(model: &str, combat_model: &str, ambient: &str) -> AppearanceTrees {
     }
 }
 
-/// 0x006A7FA8 and 0x006A7FB9: the combat switch asks the overlay again at 3.0 (the float at 0x00AE7130), so the
-/// weight the combat flag takes away fades at that rate, not at the 0.05 another ask fades at.
+/// 0x006A7FA8 and 0x006A7FB9: the combat switch asks slot 0 again at 3.0 (the float at 0x00AE7130), which a clip yet
+/// to be played is played at; slot 1 follows at -1 whatever the 3.0 (`SetBodyOverlayWeightSlot1` 0x006A6F60), which
+/// `SetWeight` (0x00813740) takes as the weight at once, so the weight the combat flag takes away is gone at once.
 #[test]
-fn set_combat_trees_fades_the_overlay_at_its_blend_0x006a7fa8() {
-    use crate::animation::body_overlay::{OverlayAsks, Step};
-    let settled = || {
-        let mut o = OverlayAsks::default();
-        assert_eq!(
-            o.ask(0.2, 0.0, false, false),
-            Step::Make {
-                weight: 0.2,
-                blend: 0.05
-            }
-        );
-        o.clip_made(true, 0.05);
-        o.step(100.0);
-        assert!((o.weight() - 0.2).abs() < 1e-6);
-        o
-    };
-    for (switch, expected) in [(true, 0.05), (false, 0.1975)] {
-        let mut overlay = settled();
-        overlay.ask(0.0, 0.0, switch, false);
-        overlay.step(0.05);
-        assert!(
-            (overlay.weight() - expected).abs() < 1e-5,
-            "switch={switch}, got {}",
-            overlay.weight()
-        );
-    }
+fn set_combat_trees_asks_slot_0_at_its_blend_and_slot_1_at_once_0x006a7fa8() {
+    use crate::animation::body_overlay::{BLEND, COMBAT_TREES_BLEND, OverlayAsks, Step};
+    assert_eq!(
+        OverlayAsks::default().ask(0.0, 0.0, true, false),
+        Step::Make {
+            weight: 0.0,
+            blend: COMBAT_TREES_BLEND
+        }
+    );
+    let mut o = OverlayAsks::default();
+    assert_eq!(
+        o.ask(0.2, 0.0, false, false),
+        Step::Make {
+            weight: 0.2,
+            blend: BLEND
+        }
+    );
+    o.clip_made(true, BLEND);
+    assert_eq!(o.weight(), 0.2);
+    o.ask(0.0, 0.0, true, false);
+    assert_eq!(o.weight(), 0.0);
+    o.ask(0.2, 0.0, false, false);
+    assert_eq!(o.weight(), 0.2);
 }
 
 /// 0x006A8049 and 0x006A8053: an appearance with no ModelTree, or no CombatModelTree, moves no tree on or off, its

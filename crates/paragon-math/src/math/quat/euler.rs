@@ -74,17 +74,13 @@ impl Quat {
     }
 
     /// `Quaternion::Yaw` (0x004EE310), degrees: atan2(-2(xy - wz), 1 - 2(x² + z²)) (the double -2.0 at 0x00AF2660), the
-    /// bearing of the turned +Y. Unlike `GetYAxis` (0x004CBD30) the exe keeps the products, the difference and the sum
-    /// on the x87 stack and rounds each argument to a float only once (0x004EE32C, 0x004EE346); the atan2 (`_CIatan2`
-    /// 0x008E893A) is rounded to a float (0x004EE353), then multiplied by the double at 0x00AF0E50
-    /// ([`DEGREES_PER_RADIAN`]) and rounded again (0x004EE361).
+    /// bearing of the turned +Y: [`Self::y_axis`]'s [`Vec3::to_angle`]. The products, the difference and the sum stay
+    /// on the x87 stack (0x004EE32C, 0x004EE346), but the game thread's x87 rounds each to a float (see
+    /// [`Vec3::dot`]), so they are `GetYAxis`'s (0x004CBD30) floats, the first argument negated; the atan2 (`_CIatan2`
+    /// 0x008E893A) and the degrees are `ToAngle`'s (0x004EE353, 0x004EE361).
     #[inline]
     pub fn yaw(self) -> f32 {
-        let [x, y, z, w] = [self.x, self.y, self.z, self.w].map(f64::from);
-        let across = ((x * y - w * z) * -2.0) as f32;
-        let along = (1.0 - (x * x + z * z) * 2.0) as f32;
-        let radians = f64::from(across).atan2(f64::from(along)) as f32;
-        (f64::from(radians) * DEGREES_PER_RADIAN) as f32
+        self.y_axis().to_angle()
     }
 
     /// `Quaternion::Pitch` (0x004EE370), degrees: the elevation of the turned +Y (`GetYAxis` 0x004CBD30, then atan2(z,

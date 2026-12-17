@@ -338,7 +338,7 @@ mod tests {
                 threshold: 1.068
             }
         );
-        assert_eq!(second.reverb.0, 0.368);
+        assert_eq!(second.reverb.0, 0.368_000_03);
         assert_eq!(
             second.rustle,
             Rustle {

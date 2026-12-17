@@ -1,6 +1,6 @@
 use super::*;
-use crate::bindings::tests::{J, modes_with, wheel_up};
-use crate::bindings::{ActionKeys, Mapper};
+use crate::bindings::tests::{J, wheel_up};
+use crate::bindings::{RawInput, Record};
 use crate::word::Modifiers;
 
 /// `GroupedInputs::IsKeyValid` 0x00893840 over the game's mappings: a keyboard-pressed message (ToggleJournal)
@@ -17,6 +17,8 @@ fn is_key_valid_0x00893840_asks_each_mapping() {
     assert!(is_key_valid(Action::ToggleJournal, key.with(Modifiers::SHIFT)));
     assert!(is_key_valid(Action::ToggleJournal, middle));
     assert!(is_key_valid(Action::ToggleJournal, wheel));
+    assert!(is_key_valid(Action::ToggleMap, wheel));
+    assert!(!is_key_valid(Action::PerformPrimaryAction, wheel));
     assert!(!is_key_valid(Action::ToggleJournal, movement));
     assert!(is_key_valid(Action::RunCharacterForward, key));
     assert!(is_key_valid(Action::RunCharacterForward, middle));
@@ -71,11 +73,23 @@ fn the_wheel_and_the_motion_events_carry_no_modifiers() {
     assert_eq!(downs.len(), 1);
     assert_eq!(downs[0].word, InputWord::mouse(mouse::WHEEL_DOWN));
     assert_eq!(Event::wheel(0).count(), 0);
-    // The message keyed with no modifier is collected for the event the read makes, whatever is held.
-    let mapper = Mapper::build(&ActionKeys::default());
-    let modes = modes_with(&["CursorScrollUpMessage", "GUICursorScrollUpMessage"], &[]);
-    let got: Vec<_> = mapper.collect_messages(ups[0], &modes).collect();
-    assert_eq!(got, ["CursorScrollUpMessage", "GUICursorScrollUpMessage"]);
+    let mut raw = RawInput::default();
+    raw.refresh_device_states([0x2A], []);
+    let polled = raw.poll(&[Record::Wheel(120)], false, (true, true), 10_000);
+    assert_eq!(
+        polled,
+        [
+            wheel_up(),
+            Event {
+                word: InputWord(0x2000_0014),
+                trigger: Trigger::Move
+            },
+            Event {
+                word: InputWord(0x2000_0015),
+                trigger: Trigger::Move
+            },
+        ]
+    );
     let codes = |x, y| Event::motion(x, y).map(|e| (e.word, e.trigger)).collect::<Vec<_>>();
     let (x, y) = (InputWord::mouse(mouse::MOVE_X), InputWord::mouse(mouse::MOVE_Y));
     assert_eq!(codes(true, true), [(x, Trigger::Move), (y, Trigger::Move)]);

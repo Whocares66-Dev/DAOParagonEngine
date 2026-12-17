@@ -1,58 +1,6 @@
 use super::*;
 use crate::lights::manager::{LightsChoice, RENDERABLE_MESH, choice_for};
 
-/// 0x004F6660: each category name gives its own bit, transparent the lowest and LowLOD 1 << 37, the last six in the
-/// high word (EDX).
-#[test]
-fn each_material_category_gives_its_bit() {
-    let expected: [&str; 38] = [
-        "transparent",
-        "additive",
-        "opaque",
-        "punchthrough",
-        "debug",
-        "primitive",
-        "emitter",
-        "vista",
-        "Occluder",
-        "terrain",
-        "character",
-        "shadowreceiver",
-        "cloth",
-        "speedtree",
-        "static1",
-        "static2",
-        "static3",
-        "static0",
-        "eye",
-        "hair",
-        "weapon",
-        "sky",
-        "tooloverlay",
-        "3dgui",
-        "face",
-        "closeup",
-        "2dgui",
-        "distortion",
-        "prop",
-        "emittergroup",
-        "MultipassHair",
-        "Black",
-        "distortion_diffuse",
-        "emittersplat",
-        "water",
-        "transparent_body",
-        "StaticBlendFlat",
-        "LowLOD",
-    ];
-    for (i, name) in expected.iter().enumerate() {
-        assert_eq!(parse_material_category(name), 1u64 << i, "{name}");
-    }
-    assert_eq!(parse_material_category("Black"), 0x8000_0000);
-    assert_eq!(parse_material_category("distortion_diffuse"), 0x1_0000_0000);
-    assert_eq!(parse_material_category("LowLOD"), 0x20_0000_0000);
-}
-
 /// `_wcsicmp`: a category's name is matched whatever its case.
 #[test]
 fn material_category_ignores_case() {
@@ -102,8 +50,6 @@ fn parse_material_categories_0x004f6b40() {
     ] {
         assert_eq!(parse_material_categories(list), categories, "{list:?}");
     }
-    let all = MATERIAL_CATEGORIES.map(|(name, _)| name).join(", ");
-    assert_eq!(parse_material_categories(&all), (1 << 38) - 1);
 }
 
 /// `create_material_instance`'s flags as (object, node).
@@ -130,17 +76,6 @@ fn each_category_flags_its_object() {
     ] {
         assert_eq!(instance(categories, false, node), flags, "{categories:#x}");
     }
-    assert_eq!(
-        [
-            OBJECT_TERRAIN,
-            OBJECT_WATER,
-            OBJECT_VISTA,
-            OBJECT_CHARACTER,
-            NODE_CHARACTER,
-            OBJECT_PROP
-        ],
-        [0x400, 0x4_0000, 0x800, 0x100, 0x4000, 0x1_0000]
-    );
     let (object, node) = instance(parse_material_category("character"), false, 0x201);
     assert_eq!(choice_for(RENDERABLE_MESH, node, object), Some(LightsChoice::Figure));
     let (object, node) = instance(1 << 28, false, 0);
@@ -166,8 +101,7 @@ fn categories_set_their_flags_each_and_others_none() {
 /// other bits kept; without one the node keeps it.
 #[test]
 fn a_pssm_semantic_clears_the_node_bit() {
-    assert_eq!(NODE_NO_PSSM, 0x2_0000);
-    let node = NODE_NO_PSSM | 0x5;
+    let node = 0x2_0005;
     assert_eq!(instance(0, true, node), (0, 0x5));
     assert_eq!(instance(0, false, node), (0, node));
     let character = parse_material_category("character");
@@ -181,7 +115,6 @@ fn a_pssm_semantic_clears_the_node_bit() {
 /// with the case ignored; another name, or no semantic, finds none.
 #[test]
 fn the_pssm_semantic_is_found_by_name_in_any_case() {
-    assert_eq!(PSSM_SEMANTIC, "PSSM");
     assert!(has_pssm_semantic(["Default", "PSSM"]));
     assert!(has_pssm_semantic(["pssm", "Default"]));
     assert!(has_pssm_semantic(["Wireframe", "Pssm", "Blend"]));

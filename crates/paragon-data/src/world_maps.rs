@@ -293,7 +293,7 @@ mod tests {
         assert_eq!(saved.maps[0].pins[1].last_state, PinStatus(3));
         let mut back = SavedCampaign::default();
         write_saved_world_map(&saved, &mut back);
-        assert_eq!(saved_world_map(&back), saved);
+        assert_eq!(back, c);
     }
 
     /// The install, with the player's copies of the add-ins (PARAGON_ADDINS); none without them or the game.

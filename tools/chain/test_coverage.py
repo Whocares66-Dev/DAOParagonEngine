@@ -13,25 +13,21 @@ _spec.loader.exec_module(coverage)
 
 
 class LedgerState(unittest.TestCase):
-    def test_a_citation_alone_is_not_a_port(self):
-        # #497: CreateMainWindow 0x00416760 was cited while its full-screen part was never carried over.
-        self.assertEqual(coverage.state(cited=True, compared=False, decided=None, read=True), "cited")
-
-    def test_a_cited_function_compared_whole_is_ported(self):
-        self.assertEqual(coverage.state(cited=True, compared=True, decided=None, read=True), "ported")
-
-    def test_a_comparison_the_code_no_longer_cites_is_not_a_port(self):
-        self.assertEqual(coverage.state(cited=False, compared=True, decided=None, read=True), "read")
-
-    def test_a_decision_stands_over_a_bare_citation(self):
-        self.assertEqual(coverage.state(cited=True, compared=False, decided="replaced", read=False), "replaced")
-
-    def test_a_comparison_stands_over_a_decision(self):
-        self.assertEqual(coverage.state(cited=True, compared=True, decided="not-needed", read=False), "ported")
-
-    def test_uncited_functions_are_read_or_unread(self):
-        self.assertEqual(coverage.state(cited=False, compared=False, decided=None, read=True), "read")
-        self.assertEqual(coverage.state(cited=False, compared=False, decided=None, read=False), "unread")
+    def test_ledger_state_from_the_available_evidence(self):
+        # #497: CreateMainWindow 0x00416760 had a citation but its full-screen path was missing.
+        cases = [
+            # cited, compared, decision, read, state
+            (True, False, None, True, "cited"),
+            (True, True, None, True, "ported"),
+            (False, True, None, True, "read"),
+            (True, False, "replaced", False, "replaced"),
+            (True, True, "not-needed", False, "ported"),
+            (False, False, None, True, "read"),
+            (False, False, None, False, "unread"),
+        ]
+        for cited, compared, decided, read, expected in cases:
+            with self.subTest(cited=cited, compared=compared, decided=decided, read=read):
+                self.assertEqual(coverage.state(cited, compared, decided, read), expected)
 
 
 class Audits(unittest.TestCase):

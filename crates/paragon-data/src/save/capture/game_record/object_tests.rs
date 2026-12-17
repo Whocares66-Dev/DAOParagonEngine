@@ -7,7 +7,6 @@ use paragon_core::math::Vec3;
 use paragon_core::scripting::delivery::functions;
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
-use paragon_formats::save::{SavedPlaceable, SavedStore};
 
 fn add_store(world: &mut World, area: u32, position: Vec3, fields: StoreFields) -> u32 {
     let store = world.add(ObjectType::Store, "store_tst", "store_tst", area, position);
@@ -24,54 +23,27 @@ pub(super) fn saved_item(id: u32, resref: &str, stack: i32) -> SavedItem {
     }
 }
 
-/// The placeable saved, set first by `set` given the world and the placeable's id.
-fn captured_placed(set: impl Fn(&mut World, u32)) -> SavedPlaceable {
-    let (mut world, area) = party_area();
-    // `World::add` takes the tag before the resref.
-    let door = world.add(
-        ObjectType::Placeable,
-        "door",
-        "plc_x",
-        area,
-        paragon_core::math::Vec3::ZERO,
-    );
-    set(&mut world, door);
-    area_in(&captured(&world), PARTY_AREA)
-        .placeables
-        .iter()
-        .find(|p| p.tag.as_deref() == Some("door"))
-        .cloned()
-        .expect("the placeable")
-}
-
-/// `CCObject::SaveToStruct` (0x00697EE0): field 4 is the object's position (+0x120) as it stands (0x00697F24 to
-/// 0x00697F2F).
+/// CCObject::SaveToStruct (0x00697EE0) writes placement, template, and independent
+/// Immortal and Plot flags. The tag and resref differ so swapping them would be visible.
 #[test]
-fn save_to_struct_0x00697ee0_writes_the_position_as_it_stands() {
-    let saved = captured_placed(|w, door| {
-        w.place_mut(door).unwrap().position = paragon_core::math::Vec3::new(4.0, -5.0, 6.0);
-    });
-    assert_eq!(saved.position, Some([4.0, -5.0, 6.0]));
-}
+fn placed_object_records_keep_position_template_and_protection() {
+    for (immortal, plot) in [(false, false), (true, false), (false, true), (true, true)] {
+        let (mut world, area) = party_area();
+        let door = world.add(ObjectType::Placeable, "door", "plc_x", area, Vec3::ZERO);
+        world.place_mut(door).unwrap().position = Vec3::new(4.0, -5.0, 6.0);
+        let protection = &mut world.standing_mut(door).unwrap().protection;
+        protection.immortal = i32::from(immortal);
+        protection.plot = plot;
 
-/// `CCObject::SaveToStruct` (0x00697EE0): the immortal byte (+0x2C0, field 0x3F5C at 0x0069805A) and the plot byte
-/// (+0x2C4, field 0x3F7A at 0x00698085) are written each as it stands, and the resref (+0x1CC) as field 3
-/// (0x006980CF).
-#[test]
-fn save_to_struct_0x00697ee0_writes_the_immortal_and_plot_bytes_and_the_resref() {
-    let plain = captured_placed(|_, _| {});
-    assert_eq!(
-        (plain.immortal, plain.plot, plain.template.as_deref()),
-        (Some(false), Some(false), Some("plc_x"))
-    );
-    let immortal = captured_placed(|w, door| {
-        w.standing_mut(door).unwrap().protection.immortal = 1;
-    });
-    assert_eq!((immortal.immortal, immortal.plot), (Some(true), Some(false)));
-    let plot = captured_placed(|w, door| {
-        w.standing_mut(door).unwrap().protection.plot = true;
-    });
-    assert_eq!((plot.immortal, plot.plot), (Some(false), Some(true)));
+        let save = captured(&world);
+        let placed = &area_in(&save, PARTY_AREA).placeables[0];
+        assert_eq!(placed.position, Some([4.0, -5.0, 6.0]));
+        assert_eq!(
+            (placed.tag.as_deref(), placed.template.as_deref()),
+            (Some("door"), Some("plc_x"))
+        );
+        assert_eq!((placed.immortal, placed.plot), (Some(immortal), Some(plot)));
+    }
 }
 
 /// A store goes into a save of Paragon's own and comes back as the engine's load gives it (#154): its money, marks
@@ -163,96 +135,42 @@ fn a_store_round_trips() {
     );
 }
 
-/// A store of `data` in an area, captured: its record, with `slots` set as a script's `SetMaxInventorySize` would.
-fn captured_store(data: StoreFields, slots: Option<i32>) -> SavedStore {
-    let (mut world, area) = party_area();
-    let store = add_store(&mut world, area, Vec3::ZERO, data);
-    if let Some(slots) = slots {
-        world.set_max_slots(store, slots);
+/// Store::SaveToStruct (0x007EB510) writes the two percentages and both buying limits
+/// separately, followed by the ordered exclusion and inclusion lists. The repository
+/// (0x007CA810) writes its capacity, -1 until a script sets a limit.
+#[test]
+fn store_records_keep_prices_limits_and_both_buy_lists() {
+    for (money, max_buy_price, excluded, allowed, slots, capacity) in [
+        (250, -1, vec![9, 2, 5], vec![], None, -1),
+        (-1, 75, vec![1], vec![8, 3], Some(20), 20),
+        (-1, -1, vec![], vec![], None, -1),
+    ] {
+        let (mut world, area) = party_area();
+        let store = add_store(
+            &mut world,
+            area,
+            Vec3::ZERO,
+            StoreFields {
+                markup: Some(130),
+                markdown: Some(40),
+                money: Some(money),
+                max_buy_price: Some(max_buy_price),
+                will_not_buy: excluded.clone(),
+                will_only_buy: allowed.clone(),
+            },
+        );
+        if let Some(slots) = slots {
+            world.set_max_slots(store, slots);
+        }
+        let save = captured(&world);
+        let record = &area_in(&save, PARTY_AREA).stores[0];
+        assert_eq!((record.markdown, record.markup), (Some(40), Some(130)));
+        assert_eq!((record.gold, record.max_buy_price), (Some(money), Some(max_buy_price)));
+        let saved_ids = |ids: Vec<i32>| ids.into_iter().map(|id| u32::try_from(id).unwrap()).collect::<Vec<_>>();
+        assert_eq!(record.will_not_buy, saved_ids(excluded));
+        assert_eq!(record.will_only_buy, saved_ids(allowed));
+        assert_eq!(record.max_items, Some(capacity));
     }
-    area_in(&captured(&world), PARTY_AREA).stores[0].clone()
-}
-
-/// 0x007EB546 / 0x007EB566: the markdown (+0x464) is written to 16150 and the markup (+0x454) to 16151, each its
-/// own.
-#[test]
-fn store_save_to_struct_0x007eb510_writes_markdown_and_markup_apart() {
-    let s = captured_store(
-        StoreFields {
-            markup: Some(130),
-            markdown: Some(40),
-            ..Default::default()
-        },
-        None,
-    );
-    assert_eq!((s.markdown, s.markup), (Some(40), Some(130)));
-}
-
-/// 0x007EB581 / 0x007EB59C: the gold (+0x474) to 16152 and the most it pays (+0x478) to 16153, as they stand: -1
-/// too.
-#[test]
-fn store_save_to_struct_0x007eb510_writes_gold_and_max_buy_price_as_they_stand() {
-    let s = captured_store(
-        StoreFields {
-            money: Some(250),
-            max_buy_price: Some(-1),
-            ..Default::default()
-        },
-        None,
-    );
-    assert_eq!((s.gold, s.max_buy_price), (Some(250), Some(-1)));
-    let s = captured_store(
-        StoreFields {
-            money: Some(-1),
-            max_buy_price: Some(75),
-            ..Default::default()
-        },
-        None,
-    );
-    assert_eq!((s.gold, s.max_buy_price), (Some(-1), Some(75)));
-}
-
-/// 0x007EB5A1 to 0x007EB632: WillNotBuy (16154) is the list resized to its count and each row set at its index:
-/// whole, in its order; empty, empty.
-#[test]
-fn store_save_to_struct_0x007eb510_writes_will_not_buy_whole_in_order() {
-    let s = captured_store(
-        StoreFields {
-            will_not_buy: vec![9, 2, 5],
-            ..Default::default()
-        },
-        None,
-    );
-    assert_eq!(s.will_not_buy, [9, 2, 5]);
-    assert!(s.will_only_buy.is_empty());
-    let s = captured_store(StoreFields::default(), None);
-    assert!(s.will_not_buy.is_empty());
-}
-
-/// 0x007EB634 to 0x007EB6C5: WillOnlyBuy (16155), +0x490, written whole and in order, apart from WillNotBuy.
-#[test]
-fn store_save_to_struct_0x007eb510_writes_will_only_buy_apart() {
-    let s = captured_store(
-        StoreFields {
-            will_not_buy: vec![1],
-            will_only_buy: vec![8, 3],
-            ..Default::default()
-        },
-        None,
-    );
-    assert_eq!(s.will_only_buy, [8, 3]);
-    assert_eq!(s.will_not_buy, [1]);
-}
-
-/// 0x007EB6DF: the repository's own save (`ListItemLocation::SaveItemList` 0x007CA810) writes MaxItems (16226,
-/// 0x007CA840) after the stock: -1 for a store's (`Store::ReadFields` 0x007EBDD0), a script's limit where it set
-/// one.
-#[test]
-fn store_save_to_struct_0x007eb510_writes_the_repositorys_max_items() {
-    let s = captured_store(StoreFields::default(), None);
-    assert_eq!(s.max_items, Some(-1));
-    let s = captured_store(StoreFields::default(), Some(20));
-    assert_eq!(s.max_items, Some(20));
 }
 
 /// An area of effect goes into the save and comes back (#322): its fields as 0x007E4C70 writes them, captured,
@@ -284,7 +202,7 @@ fn an_area_of_effect_round_trips() {
                 shape: b'R',
                 width: 1.5,
                 length: 1.5,
-                radius: 1.5f32.hypot(1.5) / 2.0,
+                radius: 1.060_660_1,
                 creator: pad,
                 flags: 1,
                 owner: pad,
@@ -350,11 +268,14 @@ fn an_area_of_effect_round_trips() {
         (a.row, a.shape, a.width, a.length, a.creator, a.flags),
         (10, b'R', 1.5, 1.5, pad, 1)
     );
-    assert!((a.radius - 1.5f32.hypot(1.5) / 2.0).abs() < 1e-6);
+    assert!((a.radius - 1.060_660_1).abs() < 1e-6);
     assert!(!a.heartbeat_pending && a.effect == -1);
     let second = captured(&again);
     let s2 = &area_in(&second, PARTY_AREA).aoe_objects[0];
-    // The facing through a quaternion and back: the same to a rounding.
+    // The saved turn is the same up to floating point round-off.
+    for (original, reloaded) in s.orientation.unwrap().into_iter().zip(s2.orientation.unwrap()) {
+        assert!((original - reloaded).abs() < 1e-6, "{original} vs {reloaded}");
+    }
     let unturned = paragon_formats::save::SavedAoe {
         orientation: s.orientation,
         ..s2.clone()

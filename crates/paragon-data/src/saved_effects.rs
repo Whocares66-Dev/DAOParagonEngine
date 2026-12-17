@@ -146,24 +146,25 @@ mod tests {
         assert_eq!(effect(&e).aoe_object_id, None);
     }
 
-    /// The contract's property 9 (`CGameEffect::WriteToSave` 0x00A65490, `ReadFromSave` 0x00A656F0): every field a save
-    /// writes comes back as it was, the durations in milliseconds and both argument sets whole.
+    /// CGameEffect::WriteToSave (0x00A65490) and ReadFromSave (0x00A656F0)
+    /// preserve the durations and both argument sets. Invalid, started and the
+    /// visual handle belong only to the running game.
     #[test]
-    fn p9_an_effect_comes_back_from_a_save_with_every_field_it_writes() {
-        let e = full();
-        assert_eq!(effect(&saved_effect(&e)), e);
-    }
-
-    /// Property 9: the invalid word, the started byte and the visual's handle are not written; a loaded effect is
-    /// valid, not started and shows nothing until its holder's placement applies it.
-    #[test]
-    fn p9_a_save_leaves_out_the_invalid_word_the_started_byte_and_the_visual() {
-        let mut e = full();
-        e.started = true;
-        e.visual = Visual::Made;
-        let loaded = effect(&saved_effect(&e));
-        assert!(!loaded.invalid && !loaded.started);
-        assert_eq!(loaded.visual, Visual::None);
+    fn saved_effects_retain_every_persistent_field_and_clear_runtime_state() {
+        let expected = full();
+        for (invalid, started, visual) in [
+            (false, false, Visual::None),
+            (false, true, Visual::Made),
+            (true, false, Visual::None),
+        ] {
+            let effect_data = EffectData {
+                invalid,
+                started,
+                visual,
+                ..full()
+            };
+            assert_eq!(effect(&saved_effect(&effect_data)), expected);
+        }
     }
 
     /// Property 9: the priority written is `GetAnimationPriority`'s (0x00A65380, at 0x00A6555D): 999 for a

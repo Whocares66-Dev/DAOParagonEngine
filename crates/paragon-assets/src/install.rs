@@ -88,14 +88,6 @@ pub(crate) enum ReadFailure {
     ReadError(String),
 }
 
-#[cfg(test)]
-impl ReadFailure {
-    /// Returns `true` when the failure is an I/O read error on an existing file.
-    pub(crate) fn is_read_error(&self) -> bool {
-        matches!(self, Self::ReadError(_))
-    }
-}
-
 impl fmt::Display for ReadFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

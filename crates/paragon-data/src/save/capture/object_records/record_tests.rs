@@ -52,8 +52,8 @@ fn only_changed_variables_of_the_five_types_are_written() {
     let back = crate::savegame::parse(&written.bytes).expect("reads");
     let area = back.area("bhn100ar_castle_cousland").expect("the area reads back");
     assert_eq!(area.creatures[0].vars, vars);
-    assert_eq!(area.placeables[0].vars.len(), vars.len());
-    assert_eq!(area.vars.len(), vars.len());
+    assert_eq!(area.placeables[0].vars, vars);
+    assert_eq!(area.vars, vars);
 }
 
 /// The decay's total is written by every save, the default too (`CCModule::WriteToSave` 0x005FEC00).

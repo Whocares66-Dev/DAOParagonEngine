@@ -252,9 +252,6 @@ fn object_set_location(game: &mut Game<'_>, object: u32, area: u32, position: Ve
         // creature's EXIT queued to it. So `AddObject` below puts it back at the end of the list, even into the same
         // area (mode 1), and with no area given it stays in none.
         if kind == ObjectType::Creature {
-            if in_area && current != area {
-                game.world.remove_pooled_object(current, object);
-            }
             creature_remove_from_area(game, object); // slot 0xFC, 0x006B6E60
         } else {
             game.world.remove_object(object);

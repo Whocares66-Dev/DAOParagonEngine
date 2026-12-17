@@ -151,15 +151,7 @@ mod tests {
         let orders = update_playback_limits(&mut group, Vec3::ZERO);
         // Sorted in place: 2, 4, 10, 30 m. The 10 m and 30 m instances are past the limit of 2 (the 4 m one is second);
         // the 10 m is 6 m beyond it.
-        assert!(
-            orders.contains(&LimitOrder::Stop(3)) && orders.contains(&LimitOrder::Stop(2)),
-            "{orders:?}"
-        );
-        assert!(orders.contains(&LimitOrder::Start(1)), "{orders:?}");
-        assert!(
-            !orders.iter().any(|o| matches!(o, LimitOrder::Stop(0 | 1))),
-            "{orders:?}"
-        );
+        assert_eq!(orders, [LimitOrder::Stop(3), LimitOrder::Stop(2), LimitOrder::Start(1)]);
     }
 
     // The same pass leaves an instance stopped on purpose (+0xC0) alone, neither stopped past the limit nor started
@@ -302,7 +294,7 @@ mod tests {
         let mut group = [
             on_x(1.0, 2, true),
             on_x(3.0, 2, true),
-            on_x(3.0 + LIMIT_STOP_MARGIN, 2, true),
+            on_x(3.5, 2, true),
             on_x(3.6, 2, true),
         ];
         assert_eq!(
@@ -318,7 +310,7 @@ mod tests {
     #[test]
     fn past_the_limit_only_a_valid_instance_beyond_the_margin_is_stopped() {
         let nth = on_x(2.0, 1, true);
-        let edge = on_x(2.0 + LIMIT_STOP_MARGIN, 1, true);
+        let edge = on_x(2.5, 1, true);
         assert!(update_playback_limits(&mut [nth, edge], Vec3::ZERO).is_empty());
         let beyond = on_x(3.0, 1, true);
         assert_eq!(

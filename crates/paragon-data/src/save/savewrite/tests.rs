@@ -6,56 +6,44 @@ use std::path::{Path, PathBuf};
 use crate::save::test_support::{empty_save, hero_save, saved_hero};
 use paragon_formats::save::{SavedArea, SavedMusic, SavedPlaceable, SavedSound, SavedTrigger};
 
+/// CCObject::SaveToStruct (0x00697EE0) suppresses exactly matching tags and
+/// writes a pending deactivation as inactive, for creatures and placeables alike.
 #[test]
-fn a_deactivating_object_is_saved_inactive_and_an_equal_tag_empty() {
-    let mut save = empty_save();
-    save.hero = Some(saved_hero(1));
-    let mut area = SavedArea::default();
-    area.placeables.push(SavedPlaceable {
-        id: Some(2),
-        template: Some("plc_a".into()),
-        tag: Some("plc_a".into()),
-        active: Some(true),
-        ..Default::default()
-    });
-    area.placeables.push(SavedPlaceable {
-        id: Some(3),
-        template: Some("plc_b".into()),
-        tag: Some("door".into()),
-        active: Some(true),
-        ..Default::default()
-    });
-    save.areas.push(area);
-    quirks(&mut save, &|id| id == 3);
-    assert_eq!(save.hero.as_ref().unwrap().tag.as_deref(), Some("player"));
-    assert_eq!(save.hero.as_ref().unwrap().active, Some(true));
-    let p = &save.areas[0].placeables;
-    assert_eq!((p[0].tag.as_deref(), p[0].active), (Some(""), Some(true)));
-    assert_eq!((p[1].tag.as_deref(), p[1].active), (Some("door"), Some(false)));
-}
-
-/// `CCObject::SaveToStruct` (0x00697EE0) compares the tag with the resref by `std::operator==` (0x004C0DE0 at
-/// 0x00698197), which minds case: a tag differing from its template only in case is written whole, on every kind.
-#[test]
-fn save_to_struct_0x00697ee0_writes_a_tag_differing_from_the_template_in_case() {
-    let mut save = empty_save();
-    save.hero = Some(SavedCreature {
-        id: Some(1),
-        template: Some("gen00fl_alistair".into()),
-        tag: Some("GEN00FL_Alistair".into()),
-        ..Default::default()
-    });
-    let mut area = SavedArea::default();
-    area.placeables.push(SavedPlaceable {
-        id: Some(2),
-        template: Some("plc_a".into()),
-        tag: Some("PLC_A".into()),
-        ..Default::default()
-    });
-    save.areas.push(area);
-    quirks(&mut save, &|_| false);
-    assert_eq!(save.hero.as_ref().unwrap().tag.as_deref(), Some("GEN00FL_Alistair"));
-    assert_eq!(save.areas[0].placeables[0].tag.as_deref(), Some("PLC_A"));
+fn save_to_struct_compares_tags_case_sensitively_and_respects_deactivation() {
+    for (tag, template, pending, written, active) in [
+        ("player", "default_player", false, "player", true),
+        ("plc_a", "plc_a", false, "", true),
+        ("door", "plc_b", true, "door", false),
+        ("GEN00FL_Alistair", "gen00fl_alistair", false, "GEN00FL_Alistair", true),
+        ("PLC_A", "plc_a", false, "PLC_A", true),
+    ] {
+        let mut save = empty_save();
+        save.hero = Some(SavedCreature {
+            template: Some(template.into()),
+            tag: Some(tag.into()),
+            ..saved_hero(1)
+        });
+        save.areas.push(SavedArea {
+            placeables: vec![SavedPlaceable {
+                id: Some(2),
+                template: Some(template.into()),
+                tag: Some(tag.into()),
+                active: Some(true),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        quirks(&mut save, &|id| pending && matches!(id, 1 | 2));
+        let hero = save.hero.unwrap();
+        let placeable = &save.areas[0].placeables[0];
+        let expected = (Some(written), Some(active));
+        assert_eq!((hero.tag.as_deref(), hero.active), expected, "hero {tag}");
+        assert_eq!(
+            (placeable.tag.as_deref(), placeable.active),
+            expected,
+            "placeable {tag}"
+        );
+    }
 }
 
 /// A save written over core's blank holds the hero, the party's id and an area as given, and reads back.
@@ -77,45 +65,19 @@ fn a_save_over_the_blank_reads_back() {
     assert_eq!(back.area_tags().collect::<Vec<_>>(), vec!["bhn100ar_castle_cousland"]);
 }
 
-/// The cheat byte of the version struct (16007, SetCheatUsedFlag 0x00643570) is written into the original's format
-/// and read back; a save written without it reads without (a save of the original that never had a cheat used).
+/// ForScript_SetCheatUsedFlag (0x00643570) marks the VERS record. Reading and writing again preserves
+/// the flag, including the unmarked file's original bytes.
 #[test]
-fn the_cheat_flag_is_written_into_the_saved_game_and_read_back() {
-    let mut save = hero_save();
-    let blank = paragon_formats::save::blank();
-    let plain = save.write_original(&blank).expect("written");
-    assert!(!crate::savegame::parse(&plain.bytes).expect("reads").version.cheat_used);
-    save.version.cheat_used = true;
-    let cheated = save.write_original(&blank).expect("written");
-    let back = crate::savegame::parse(&cheated.bytes).expect("reads");
-    assert!(back.version.cheat_used);
-    // Written again over the file that has it, the model read from it still has it: a load then a save keeps the
-    // flag.
-    let again = back.write_original(&cheated.bytes).expect("written");
-    assert!(crate::savegame::parse(&again.bytes).expect("reads").version.cheat_used);
-}
-
-/// The player's map zoom and legend (PLYR's 16295 and 16296, which `LoadFromSavegame` 0x0069DBB0 reads at
-/// 0x0069DC81 and 0x0069DCB1) are written into the original's format and read back as the player left them.
-#[test]
-fn the_players_map_settings_are_written_into_the_saved_game_and_read_back() {
-    let mut save = hero_save();
-    save.map_zoom = Some(0.25);
-    save.map_legend = Some(true);
-    let (_, back) = over_blank(&save);
-    assert_eq!((back.map_zoom, back.map_legend), (Some(0.25), Some(true)));
-}
-
-/// A save written with no cheat used, read and written again over itself, is the same bytes: the cheat byte adds
-/// nothing vanilla would not have. Core sets the field only where the file's VERS has it (`Writer::Set` finds the
-/// label in the shape first, as `ForScript_SetCheatUsedFlag` 0x00643570 asks `HasField`), so a file without it is
-/// left without.
-#[test]
-fn a_save_without_a_cheat_used_is_rewritten_byte_for_byte() {
-    let (first, back) = over_blank(&hero_save());
-    assert!(!back.version.cheat_used);
-    let second = back.write_original(&first).expect("written");
-    assert!(first == second.bytes, "the rewrite changed the file");
+fn the_cheat_flag_survives_rewriting_a_save() {
+    for used in [false, true] {
+        let mut save = hero_save();
+        save.version.cheat_used = used;
+        let (first, back) = over_blank(&save);
+        assert_eq!(back.version.cheat_used, used);
+        let second = back.write_original(&first).expect("rewrite").bytes;
+        assert_eq!(crate::savegame::parse(&second).expect("reads").version.cheat_used, used);
+        assert!(first == second, "the rewrite changed the file with cheat_used={used}");
+    }
 }
 
 /// `save` written over core's blank: the file's bytes, and the save read back from them.
@@ -189,11 +151,10 @@ fn write_with(
     write_slot(hero_save(), None, Some("Slot_1"), name, &|_| false, meta, &target)
 }
 
-/// `SaveGame::CreateSlotFolder` 0x006460E0 names the hero folder (0x0064612D) before the slot's folder is made
-/// (0x0064616A): a write into a characters folder names none itself, and one given no name is refused with nothing
-/// made.
+/// The host assigns the hero folder before calling the slot writer
+/// (prepare_own_slot_inner performs SaveGame::CreateSlotFolder's naming step, 0x006460E0).
 #[test]
-fn create_slot_folder_0x006460e0_a_write_into_a_characters_folder_names_no_hero_folder() {
+fn a_write_into_a_characters_folder_requires_the_hosts_hero_folder() {
     let dir = scratch("unnamed");
     assert!(write_with(&dir, "Name", Meta::default(), true, None).is_err());
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
@@ -214,51 +175,46 @@ fn save_game_write_0x00646280_writes_nothing_where_the_slot_folder_cannot_be_mad
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 0x0064637C to 0x0064647A, 0x006464C0 to 0x0064650E: the save's bytes whole in `<slot>\<name cleaned>.das`, the
-/// metadata's whole in `<that>.met` beside it.
+/// SaveGame::Write (0x00646280) uses a cleaned file name, falling back to
+/// savegame.das. Failure to copy a missing portrait still leaves both files.
+/// WriteMetadata (0x00648110) keeps the original display name and the game's
+/// level, area and story in fresh metadata beside the save.
 #[test]
-fn save_game_write_0x00646280_writes_the_das_and_its_met_whole_in_the_slot() {
+fn a_slot_without_a_portrait_contains_the_save_and_its_metadata() {
     let dir = scratch("files");
-    let made = write_own(&dir, "Before: the tower!").expect("written");
-    let folder = dir.join("TestHero").join("Saves").join("Slot_1");
-    assert_eq!(made.folder, folder);
-    assert_eq!(made.das, folder.join("Beforethetower.das"));
-    assert_eq!(std::fs::read(&made.das).unwrap(), made.written.bytes);
-    let met = std::fs::read(folder.join("Beforethetower.das.met")).expect("the .met beside it");
-    let meta = crate::savegame::meta(&met).expect("the metadata reads");
-    assert_eq!(meta.name, "Before: the tower!");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// `WriteMetadata` (0x00648110) makes the metadata fresh (`CreateMetaFile` 0x00648050) and sets the level and the
-/// area from the game alone: the `.met` holds the level and area name the game gave, the save's own stats not
-/// asked.
-#[test]
-fn write_metadata_0x00648110_writes_the_games_level_and_area_into_a_fresh_file() {
-    let dir = scratch("meta");
-    let meta = Meta {
-        area: "Lothering".into(),
-        level: 7,
-        ..Default::default()
-    };
-    let made = write_with(&dir, "Camp", meta, true, Some("TestHero")).expect("written");
-    let met = std::fs::read(made.folder.join("Camp.das.met")).expect("the .met beside it");
-    let meta = crate::savegame::meta(&met).expect("the metadata reads");
-    assert_eq!((meta.level, meta.area.as_str()), (7, "Lothering"));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 0x00646386: a save with no name (an autosave's, a quicksave's) is `savegame.das`.
-#[test]
-fn save_game_write_0x00646280_names_a_save_without_a_name_savegame() {
-    let dir = scratch("nameless");
-    let made = write_own(&dir, "").expect("written");
-    assert!(
-        made.das
-            .ends_with(format!("{}.das", paragon_core::gui::panels::saves::SAVE_FILE_FALLBACK))
-    );
-    assert!(made.das.is_file());
-    let _ = std::fs::remove_dir_all(&dir);
+    let folder = dir.join("TestHero/Saves/Slot_1");
+    for (name, das, area, level, story) in [
+        ("Before: the tower!", "Beforethetower.das", "", 0, ""),
+        ("Camp", "Camp.das", "Lothering", 7, ""),
+        (
+            "StorySlot",
+            "StorySlot.das",
+            "Ostagar",
+            3,
+            "The Joining awaits at Ostagar.",
+        ),
+        ("", "savegame.das", "", 0, ""),
+    ] {
+        let meta = Meta {
+            area: area.into(),
+            level,
+            story: story.into(),
+            ..Default::default()
+        };
+        let made = write_with(&dir, name, meta, true, Some("TestHero")).expect("written");
+        assert_eq!((made.character.as_str(), made.slot.as_str()), ("TestHero", "Slot_1"));
+        assert_eq!(made.folder, folder);
+        assert_eq!(made.das, folder.join(das));
+        assert_eq!(std::fs::read(&made.das).unwrap(), made.written.bytes);
+        let met = std::fs::read(folder.join(format!("{das}.met"))).expect("the .met beside it");
+        let meta = crate::savegame::meta(&met).expect("the metadata reads");
+        assert_eq!(
+            (meta.name.as_str(), meta.area.as_str(), meta.level, meta.story.as_str()),
+            (name, area, level, story)
+        );
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2, "{das}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// 0x00646549 to 0x00646607: the hero's picture `<characters>\<hero>\<hero>.jpg` is copied into the slot as
@@ -274,45 +230,6 @@ fn save_game_write_0x00646280_copies_the_heros_picture_into_the_slot_over_an_old
     std::fs::write(hero.join("TestHero.jpg"), b"second").unwrap();
     let made = write_own(&dir, "Camp").expect("written again");
     assert_eq!(std::fs::read(made.folder.join("TestHero.jpg")).unwrap(), b"second");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 0x0064660C: the picture's copy is not looked at: a hero with no picture leaves the save written, the slot
-/// holding the `.das` and `.met` alone.
-#[test]
-fn save_game_write_0x00646280_keeps_the_save_where_the_hero_has_no_picture() {
-    let dir = scratch("nopicture");
-    let made = write_own(&dir, "Camp").expect("written");
-    assert!(made.das.is_file());
-    let mut files: Vec<String> = std::fs::read_dir(&made.folder)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    files.sort();
-    assert_eq!(files, ["Camp.das", "Camp.das.met"]);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 0x00646460 and 0x00646622: the save is marked last played only once it is written. `save_own` marks it after
-/// `write_slot` answers a slot (`remember_played` after the `?`), so a write that answers an error, with nothing on
-/// the disk, marks nothing; one that answers a slot answers the character and slot of the `.das` it wrote, which
-/// the mark names.
-#[test]
-fn save_game_write_0x00646280_answers_the_slot_it_marks_played_only_once_written() {
-    let dir = scratch("played");
-    let blocked = dir.join("Blocked");
-    std::fs::write(&blocked, b"x").unwrap();
-    assert!(write_own(&blocked, "Camp").is_err());
-    let made = write_own(&dir, "Camp").expect("written");
-    assert!(made.das.is_file());
-    assert_eq!(
-        made.das,
-        dir.join(&made.character)
-            .join("Saves")
-            .join(&made.slot)
-            .join("Camp.das")
-    );
-    assert_eq!((made.character.as_str(), made.slot.as_str()), ("TestHero", "Slot_1"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

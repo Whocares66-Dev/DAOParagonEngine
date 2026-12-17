@@ -337,15 +337,11 @@ mod tests {
     fn the_fade_step_is_cut_to_the_most_only_past_it() {
         let near = Vec3::new(0.5, 0.5, 0.5);
         let mut bounds = boxed(box_of([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]), false);
-        let mut fade = fade_at(0.5, FADING_IN);
-        bounds.update_emitters(&mut fade, 0.25, near, 10.0);
-        assert_eq!(fade, fade_at(0.5 + MOST_FADE_STEP, FADING_IN));
-        let mut fade = fade_at(0.5, FADING_IN);
-        bounds.update_emitters(&mut fade, MOST_FADE_STEP, near, 10.0);
-        assert_eq!(fade, fade_at(0.5 + MOST_FADE_STEP, FADING_IN));
-        let mut fade = fade_at(0.5, FADING_IN);
-        bounds.update_emitters(&mut fade, 0.0625, near, 10.0);
-        assert_eq!(fade, fade_at(0.5625, FADING_IN));
+        for (dt, amount) in [(0.25, 0.6), (0.1, 0.6), (0.0625, 0.5625)] {
+            let mut fade = fade_at(0.5, FADING_IN);
+            bounds.update_emitters(&mut fade, dt, near, 10.0);
+            assert_eq!(fade, fade_at(amount, FADING_IN), "{dt}");
+        }
     }
 
     /// UpdateEmitters 0x00467380, 0x00467420 before 0x00467576: the fade moves the way the frame before turned it, and
@@ -358,38 +354,22 @@ mod tests {
         assert_eq!(fade, fade_at(0.5625, FADING_OUT));
     }
 
-    /// UpdateEmitters 0x00467380, 0x00467486 to 0x00467576: a boxed emitter with bit 7 clear past its reach is turned
-    /// out and bit 7 stays clear (no `Umbra::Object::set` on that path).
+    /// UpdateEmitters 0x00467380 compares squared distances strictly (0x00467466-0x00467486).
+    /// A NaN on either side turns a sized emitter out.
     #[test]
-    fn an_emitter_past_its_reach_is_turned_out_and_keeps_bit_7() {
-        let mut bounds = boxed(box_of([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]), false);
-        let mut fade = fade_at(0.5, FADING_IN);
-        bounds.turn_fade(&mut fade, Vec3::new(50.0, 0.5, 0.5), 10.0);
-        assert_eq!(fade, fade_at(0.5, FADING_OUT));
-        assert!(!bounds.sizeless);
-    }
-
-    /// UpdateEmitters 0x00467380, `FCOMPP` at 0x0046747F and `JNZ` on C0|C3 at 0x00467486: an unordered compare (a NaN
-    /// distance or reach) turns the emitter out.
-    #[test]
-    fn a_nan_distance_or_reach_turns_the_emitter_out() {
-        let mut bounds = boxed(box_of([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]), false);
-        let mut fade = fade_at(0.5, FADING_IN);
-        bounds.turn_fade(&mut fade, Vec3::new(f32::NAN, 0.5, 0.5), 10.0);
-        assert_eq!(fade, fade_at(0.5, FADING_OUT));
-        let mut fade = fade_at(0.5, FADING_IN);
-        bounds.turn_fade(&mut fade, Vec3::new(0.5, 0.5, 0.5), f32::NAN);
-        assert_eq!(fade, fade_at(0.5, FADING_OUT));
-    }
-
-    /// UpdateEmitters 0x00467380, 0x00467466-0x00467473: the reach is squared before it is compared with the squared
-    /// distance: 2.5 m past the box (6.25 squared) is within a reach of 3 m (9).
-    #[test]
-    fn the_reach_is_squared_against_the_squared_distance() {
-        let mut bounds = boxed(box_of([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]), false);
-        let mut fade = fade_at(0.5, FADING_OUT);
-        bounds.turn_fade(&mut fade, Vec3::new(3.5, 0.5, 0.5), 3.0);
-        assert_eq!(fade, fade_at(0.5, FADING_IN));
+    fn only_an_eye_within_reach_turns_a_sized_emitter_in() {
+        for (eye_x, reach, before, after) in [
+            (50.0, 10.0, FADING_IN, FADING_OUT),
+            (f32::NAN, 10.0, FADING_IN, FADING_OUT),
+            (0.5, f32::NAN, FADING_IN, FADING_OUT),
+            (3.5, 3.0, FADING_OUT, FADING_IN),
+        ] {
+            let mut bounds = boxed(box_of([0.0; 3], [1.0; 3]), false);
+            let mut fade = fade_at(0.5, before);
+            bounds.turn_fade(&mut fade, Vec3::new(eye_x, 0.5, 0.5), reach);
+            assert_eq!(fade, fade_at(0.5, after), "eye {eye_x}, reach {reach}");
+            assert!(!bounds.sizeless);
+        }
     }
 
     /// UpdateEmitters 0x00467380, `Vector3::NotEquals` 0x004D4EF0 at 0x004674A1: corners that differ in one component
@@ -411,54 +391,51 @@ mod tests {
         }
     }
 
-    /// `FadeOut` 0x0053DCB0 then `UpdateDistanceFade` 0x0053F070 over two frames: a fade turned out from full loses
-    /// each frame's step in turn.
+    /// FadeOut 0x0053DCB0 and FadeIn 0x0053DCD0 continue in the same direction over successive steps.
     #[test]
-    fn an_emitter_past_its_reach_fades_out_by_the_frame_step() {
-        let mut fade = fade_at(1.0, 0.0);
-        fade.fade_out();
-        fade.update_distance_fade(0.0625);
-        assert_eq!(fade, fade_at(0.9375, FADING_OUT));
-        fade.update_distance_fade(0.03125);
-        assert_eq!(fade, fade_at(0.90625, FADING_OUT));
+    fn the_fade_keeps_moving_by_each_frame_step() {
+        for (amount, start, direction, first, second) in [
+            (
+                1.0,
+                DistanceFade::fade_out as fn(&mut DistanceFade),
+                FADING_OUT,
+                0.9375,
+                0.90625,
+            ),
+            (0.0, DistanceFade::fade_in, FADING_IN, 0.0625, 0.09375),
+        ] {
+            let mut fade = fade_at(amount, 0.0);
+            start(&mut fade);
+            fade.update_distance_fade(0.0625);
+            assert_eq!(fade, fade_at(first, direction));
+            fade.update_distance_fade(0.03125);
+            assert_eq!(fade, fade_at(second, direction));
+        }
     }
 
-    /// `FadeIn` 0x0053DCD0 then `UpdateDistanceFade` 0x0053F070 over two frames: a fade turned in from 0 gains each
-    /// frame's step in turn.
+    /// UpdateDistanceFade 0x0053F070 clamps an overshoot before the next reversal.
     #[test]
-    fn an_emitter_within_its_reach_fades_in_by_the_frame_step() {
-        let mut fade = fade_at(0.0, 0.0);
-        fade.fade_in();
-        fade.update_distance_fade(0.0625);
-        assert_eq!(fade, fade_at(0.0625, FADING_IN));
-        fade.update_distance_fade(0.03125);
-        assert_eq!(fade, fade_at(0.09375, FADING_IN));
-    }
-
-    /// `UpdateDistanceFade` 0x0053F070: a fade in past 1 ends at exactly 1, still, so a `FadeOut` (0x0053DCB0) after it
-    /// starts from 1.
-    #[test]
-    fn a_fade_in_past_1_ends_at_exactly_1() {
-        let mut fade = fade_at(0.984375, FADING_IN);
-        fade.update_distance_fade(0.0625);
-        assert_eq!(fade, fade_at(1.0, 0.0));
-        // Then it is let back out from 1, not from above it.
-        fade.fade_out();
-        fade.update_distance_fade(0.0625);
-        assert_eq!(fade.amount, 0.9375);
-    }
-
-    /// `UpdateDistanceFade` 0x0053F070: a fade out past 0 ends at exactly 0, still, so a `FadeIn` (0x0053DCD0) after it
-    /// starts from 0.
-    #[test]
-    fn a_fade_out_past_0_ends_at_exactly_0() {
-        let mut fade = fade_at(0.015625, FADING_OUT);
-        fade.update_distance_fade(0.0625);
-        assert_eq!((fade.amount, fade.turn), (0.0, Turn::Still));
-        // Then it is let back in from 0, not from below it.
-        fade.fade_in();
-        fade.update_distance_fade(0.0625);
-        assert_eq!(fade.amount, 0.0625);
+    fn a_fade_reverses_from_the_endpoint_after_overshooting() {
+        for (mut fade, endpoint, reverse, next) in [
+            (
+                fade_at(0.984375, FADING_IN),
+                fade_at(1.0, 0.0),
+                DistanceFade::fade_out as fn(&mut DistanceFade),
+                0.9375,
+            ),
+            (
+                fade_at(0.015625, FADING_OUT),
+                hidden_at(0.0, 0.0),
+                DistanceFade::fade_in,
+                0.0625,
+            ),
+        ] {
+            fade.update_distance_fade(0.0625);
+            assert_eq!(fade, endpoint);
+            reverse(&mut fade);
+            fade.update_distance_fade(0.0625);
+            assert_eq!(fade.amount, next);
+        }
     }
 
     /// `UpdateDistanceFade` 0x0053F070: (the fade before, the step, the fade after), each case named beside it.
@@ -516,25 +493,18 @@ mod tests {
 
     #[test]
     fn each_frame_steps_the_way_the_frame_before_turned_the_fade() {
-        // UpdateEmitters steps, then turns (0x00467420 before 0x0046748E or 0x00467576).
+        // UpdateEmitters 0x00467380 steps before it turns. Cross the threshold both ways.
         let mut fade = DistanceFade::default();
-        assert_eq!(fade, fade_at(FULL_FADE, 0.0), "a new emitter is full, still and shown");
-        // Frame 1, far: the step finds it still, then it is turned out.
-        fade.update_distance_fade(0.25);
-        fade.fade_out();
-        assert_eq!(
-            fade,
-            fade_at(FULL_FADE, FADING_OUT),
-            "not moved on the frame it is turned"
-        );
-        // Frame 2, near: the step follows frame 1's turn, then it is turned in.
-        fade.update_distance_fade(0.25);
-        fade.fade_in();
-        assert_eq!(fade, fade_at(0.75, FADING_IN));
-        // Frame 3, near: it gains, stops at full, and a fade in leaves it still.
-        fade.update_distance_fade(0.25);
-        fade.fade_in();
-        assert_eq!(fade, fade_at(FULL_FADE, 0.0));
+        let mut bounds = boxed(box_of([0.0; 3], [1.0; 3]), false);
+        assert_eq!(fade, fade_at(1.0, 0.0));
+        for (eye, expected) in [
+            (Vec3::new(20.0, 0.0, 0.0), fade_at(1.0, FADING_OUT)),
+            (Vec3::ZERO, fade_at(0.9375, FADING_IN)),
+            (Vec3::ZERO, fade_at(1.0, 0.0)),
+        ] {
+            bounds.update_emitters(&mut fade, 0.0625, eye, 10.0);
+            assert_eq!(fade, expected, "{eye:?}");
+        }
     }
 
     #[test]

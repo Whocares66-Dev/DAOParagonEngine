@@ -66,7 +66,6 @@ pub(crate) fn table_bytes(columns: &[&str], rows: &[Vec<V>]) -> Vec<u8> {
     for (c, kind) in kinds.iter().enumerate() {
         field(&mut out, FIRST_CELL + c as u32, *kind, 0, 4 * c as u32);
     }
-    assert_eq!(out.len(), data_at);
     // The data: the top struct, the columns, the rows, the strings.
     let mut data = Vec::new();
     let columns_at = 8u32;
@@ -107,7 +106,6 @@ pub(crate) fn table_bytes(columns: &[&str], rows: &[Vec<V>]) -> Vec<u8> {
             }
         }
     }
-    assert_eq!(data.len(), strings_at as usize);
     data.extend_from_slice(&strings);
     out.extend_from_slice(&data);
     out
@@ -126,8 +124,8 @@ fn sample() -> Table {
 /// hashes of ID, Worksheet, TargetType and UseType, in any case.
 #[test]
 fn a_columns_hash_is_the_crc32_of_its_lowered_utf16_name() {
-    assert_eq!(hash("ID"), ID);
-    assert_eq!(hash("id"), ID);
+    assert_eq!(hash("ID"), 0x66FB_C936);
+    assert_eq!(hash("id"), 0x66FB_C936);
     assert_eq!(hash("Worksheet"), 0xABD5_A48D);
     assert_eq!(hash("TargetType"), 0x0F64_2429);
     assert_eq!(hash("USETYPE"), 0xACEF_C4C2);
@@ -135,16 +133,23 @@ fn a_columns_hash_is_the_crc32_of_its_lowered_utf16_name() {
 }
 
 /// The table shall give its columns' hashes and field types in the file's order, and a column by its hash shall
-/// be the first of that hash.
+/// be the first of that hash (G2DA::FindColumn, 0x004ED160).
 #[test]
 fn the_columns_are_their_hashes_in_order_and_a_hash_finds_the_first() {
     let t = sample();
     assert_eq!((t.column_count(), t.row_count()), (4, 3));
     let hashes: Vec<u32> = t.columns().iter().map(|c| c.hash).collect();
-    assert_eq!(hashes, [ID, hash("Label"), hash("Scale"), hash("Flag")]);
+    // CRC-32 of the lowercase UTF-16LE names, independent of the fixture's hash generator.
+    assert_eq!(hashes, [0x66FB_C936, 0xB49C_A166, 0x0A42_FA13, 0xA5B6_D472]);
     assert_eq!(t.columns()[2].field_type, Some(gff4::Type::F32 as u16));
     assert_eq!(t.find_column(hash("label")), Some(1));
     assert_eq!(t.find_column(hash("Missing")), None);
+    let repeated = Table::parse(table_bytes(
+        &["ID", "Label", "LABEL"],
+        &[vec![V::I(1), V::S("first"), V::S("last")]],
+    ))
+    .unwrap();
+    assert_eq!(repeated.string_by_id(1, 0xB49C_A166).as_deref(), Some("first"));
 }
 
 /// A row by its id shall be the first row in the file's order whose first cell is that id.

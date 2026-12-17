@@ -14,7 +14,8 @@ FUNCTIONS = ("failures", "own_warnings", "clippy_step", "workspace_step")
 
 def gate_functions():
     """say() and the step's functions, cut from gate.sh as written."""
-    text = open(os.path.join(HERE, "gate.sh"), encoding="utf-8").read()
+    with open(os.path.join(HERE, "gate.sh"), encoding="utf-8") as f:
+        text = f.read()
     parts = [re.search(r"^say\(\) \{.*?^\}$", text, re.M | re.S).group(0)]
     for name in FUNCTIONS:
         parts.append(re.search(r"^%s\(\) \{.*?^\}$" % name, text, re.M | re.S).group(0))
@@ -45,37 +46,33 @@ class WorkspaceStep(unittest.TestCase):
         self.assertIn("does not compile", out)
         self.assertIn("crates/core/src/x.rs:1:1", out)
         self.assertIn("fail=1", out)
+        self.assertIn("\nclippy\n", out)
         self.assertNotIn("\ntest\n", out)
 
-    def test_a_warning_of_ours_fails_the_gate_and_the_tests_still_run(self):
-        out = run_step(0, "warning: unused variable: `y`\n  --> crates/core/src/x.rs:2:9\n"
-                          "warning: `paragon-core` (lib) generated 1 warning\n")
-        self.assertIn("1 warnings", out)
-        self.assertIn("unused variable", out)
-        self.assertIn("fail=1", out)
-        self.assertIn("\ntest\n", out)
-
-    def test_a_clean_workspace_passes_and_runs_the_tests(self):
-        out = run_step(0, "")
-        self.assertIn("compiles, 0 warnings", out)
-        self.assertIn("fail=0", out)
-        self.assertIn("\ntest\n", out)
-
-    def test_a_warning_in_a_builtin_mod_fails_the_gate(self):
-        # Regression for #48: built-in mods under mods/ are workspace members and must fail the gate on warnings.
-        for path in ("mods/turn_based/src/core/machine.rs:42:5", "mods/photo_cam/src/plugin.rs:10:3"):
+    def test_workspace_warnings_fail_the_gate_and_the_tests_still_run(self):
+        # #48: built-in mods under mods/ are workspace members too.
+        cases = [
+            ("crates/core/src/x.rs:2:9", "paragon-core", "y"),
+            ("mods/turn_based/src/core/machine.rs:42:5", "turn-based", "z"),
+            ("mods/photo_cam/src/plugin.rs:10:3", "turn-based", "z"),
+        ]
+        for path, package, variable in cases:
             with self.subTest(path=path):
-                out = run_step(0, f"warning: unused variable: `z`\n  --> {path}\n"
-                                  "warning: `turn-based` (lib) generated 1 warning\n")
+                out = run_step(0, f"warning: unused variable: `{variable}`\n  --> {path}\n"
+                                  f"warning: `{package}` (lib) generated 1 warning\n")
                 self.assertIn("1 warnings", out)
+                self.assertIn("unused variable", out)
                 self.assertIn(path, out)
                 self.assertIn("fail=1", out)
-                self.assertIn("\ntest\n", out)
+                self.assertIn("\nclippy\ntest\n", out)
 
-    def test_a_warning_in_an_external_dependency_is_ignored(self):
-        out = run_step(0, "warning: unused variable: `dep`\n  --> /cargo/registry/src/foo/src/lib.rs:1:1\n")
-        self.assertIn("compiles, 0 warnings", out)
-        self.assertIn("fail=0", out)
+    def test_a_clean_workspace_passes_even_with_dependency_warnings(self):
+        for warning in ("", "warning: unused variable: `dep`\n  --> /cargo/registry/src/foo/src/lib.rs:1:1\n"):
+            with self.subTest(warning=warning):
+                out = run_step(0, warning)
+                self.assertIn("compiles, 0 warnings", out)
+                self.assertIn("fail=0", out)
+                self.assertIn("\nclippy\ntest\n", out)
 
 
 if __name__ == "__main__":

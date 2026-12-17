@@ -280,7 +280,7 @@ mod tests {
     fn a_property_is_an_integer_or_a_floats_bits() {
         let p = project();
         assert_eq!(p.group_property("VO", "Disable2DAProbabilities"), Some(1));
-        assert_eq!(p.group_property("VO", "gain"), Some(0.5f32.to_bits() as i32));
+        assert_eq!(p.group_property("VO", "gain"), Some(0x3f00_0000));
         assert_eq!(p.group_property("VO", "other"), None);
         assert_eq!(p.group_property("deep", "Disable2DAProbabilities"), None);
         assert_eq!(event_property(&p.events[1].event, "UseMaxPlaybacksFix"), Some(1));
@@ -327,11 +327,23 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
-    /// A sound definition naming a template the project lacks shall take every value 0.
+    /// A missing template supplies zeroes for the engine mixer’s playback mode, gain, pitch and repeat interval.
     #[test]
-    fn a_definitions_missing_template_is_all_zero() {
+    fn missing_sound_template_supplies_zero_playback_settings() {
         let p = project();
-        assert_eq!(p.template(&p.project.definitions[0]), &NO_TEMPLATE);
-        assert_eq!(p.template(&p.project.definitions[0]).volume, 0.0);
+        let template = p.template(&p.project.definitions[0]);
+        assert_eq!((template.play_mode, template.volume, template.pitch), (0, 0.0, 0.0));
+        assert_eq!(
+            (template.spawn_min, template.spawn_max, template.max_spawned),
+            (0, 0, 0)
+        );
+        assert_eq!(
+            (
+                template.volume_randomization,
+                template.pitch_randomization,
+                template.position_randomization
+            ),
+            (0.0, 0.0, 0.0)
+        );
     }
 }

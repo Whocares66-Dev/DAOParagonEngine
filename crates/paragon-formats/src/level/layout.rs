@@ -511,7 +511,7 @@ mod tests {
         assert_eq!(l.sun_direction, [0.0, 0.6, -0.8]);
         assert_eq!(l.sun_colour, [1.0, 0.9, 0.8, 1.0]);
         assert_eq!(l.sun_colour_on_characters, None);
-        assert_eq!(l.tree_tint, NO_TINT);
+        assert_eq!(l.tree_tint, [1.0; 4]);
         assert_eq!(l.chunks, None);
     }
 

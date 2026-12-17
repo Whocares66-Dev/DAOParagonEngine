@@ -142,51 +142,44 @@ mod tests {
     use super::*;
     use crate::emitter::test_frames::Draws;
 
-    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584005-0x00584028: the time over the double 0.0666
-    /// (0x00AF8A40), truncated, with no minimum: a time under one step runs none.
+    /// Presimulation truncates the step count. Only sprites have a minimum
+    /// (Update 0x00552CF0 and ObjectNodeEmitterMesh::Update 0x00583F80).
     #[test]
-    fn object_node_emitter_mesh_update_0x00583f80_presimulates_the_whole_steps_of_its_time() {
-        assert_eq!(presimulate_steps(0.01, false), 0);
-        assert_eq!(presimulate_steps(0.0667, false), 1);
-        // 0.2 / 0.0666 is 3.003, 0.13 / 0.0666 is 1.95: truncated, not rounded.
-        assert_eq!(presimulate_steps(0.2, false), 3);
-        assert_eq!(presimulate_steps(0.13, false), 1);
-        assert_eq!(presimulate_steps(1.0, false), 15);
-        assert_eq!(presimulate_steps(2.0, false), 30);
+    fn presimulation_counts_whole_steps_with_a_minimum_for_sprites() {
+        for (time, sprite, mesh) in [
+            (0.01, 1, 0),
+            (0.0667, 1, 1),
+            (0.13, 1, 1),
+            (0.2, 3, 3),
+            (1.0, 15, 15),
+            (2.0, 30, 30),
+        ] {
+            assert_eq!(presimulate_steps(time, true), sprite, "sprite {time}");
+            assert_eq!(presimulate_steps(time, false), mesh, "mesh {time}");
+        }
     }
 
-    /// Update 0x00552CF0, 0x00552DE6-0x00552DF2 (`CMP EAX, ECX; JA`): the sprite's count is at least one, the mesh
-    /// emitter's (0x00584028) is not.
+    /// The bound shape's share accumulates by volume. Exactly one waits (0x00553212-0x00553284).
     #[test]
-    fn a_sprite_presimulation_runs_at_least_one_step() {
-        assert_eq!(presimulate_steps(0.01, true), 1);
-        assert_eq!(presimulate_steps(0.2, true), 3);
-        assert_eq!(presimulate_steps(1.0, true), 15);
-    }
-
-    /// 0x00553212-0x00553284: count x volume / total added to the carry; only above 1 its whole part is born.
-    #[test]
-    fn a_shapes_share_is_its_volume_over_the_total() {
-        // 4 x 3 / 4 = 3 > 1: 3 born, nothing carried.
-        assert_eq!(shape_share(0.0, 4, 3.0, 4.0), (0.0, 3));
-        // 0.5 + 5 x 1 / 2 = 3.0: 3 born.
-        assert_eq!(shape_share(0.5, 5, 1.0, 2.0), (0.0, 3));
-        // 0.25 + 2 x 1 / 4 = 0.75: none, carried.
-        assert_eq!(shape_share(0.25, 2, 1.0, 4.0), (0.75, 0));
-        // 0.5 + 3 x 1 / 2 = 2.0 > 1: the whole part, 2, taken from it.
-        assert_eq!(shape_share(0.5, 3, 1.0, 2.0), (0.0, 2));
-        // 0.4 + 3 x 1 / 1 = 3.4: 3 born, about 0.4 kept.
+    fn a_shapes_share_waits_until_its_carry_exceeds_one() {
+        for (carry, count, volume, total, expected) in [
+            (0.0, 4, 3.0, 4.0, (0.0, 3)),
+            (0.5, 5, 1.0, 2.0, (0.0, 3)),
+            (0.25, 2, 1.0, 4.0, (0.75, 0)),
+            (0.5, 3, 1.0, 2.0, (0.0, 2)),
+            (0.0, 4, 1.0, 4.0, (1.0, 0)),
+            (1.0, 0, 1.0, 4.0, (1.0, 0)),
+            (1.0, 4, 1.0, 4.0, (0.0, 2)),
+        ] {
+            assert_eq!(
+                shape_share(carry, count, volume, total),
+                expected,
+                "{count} at {volume}/{total}"
+            );
+        }
         let (carry, born) = shape_share(0.4, 3, 1.0, 1.0);
         assert_eq!(born, 3);
         assert!((carry - 0.4).abs() < 1e-6);
-    }
-
-    /// 0x00553253 (`FLD1; FCOMPP`, `TEST AH, 0x5; JP`): a carry of exactly 1 is not above 1 and waits.
-    #[test]
-    fn a_carry_of_exactly_one_waits() {
-        assert_eq!(shape_share(0.0, 4, 1.0, 4.0), (1.0, 0));
-        assert_eq!(shape_share(1.0, 0, 1.0, 4.0), (1.0, 0));
-        assert_eq!(shape_share(1.0, 4, 1.0, 4.0), (0.0, 2));
     }
 
     fn rates(kind: u32, per_metre: bool, birth_rate: f32, birth_rate_range: f32) -> SpawnRates {
@@ -200,10 +193,13 @@ mod tests {
 
     #[test]
     fn an_armed_burst_spawns_its_drawn_rate_truncated_and_is_disarmed() {
-        assert_eq!(
-            step(rates(1, false, 5.0, 2.0), 0.3, true, Vec3::ZERO, 0.5, &[0.75], &[]),
-            (6, 0.3, false, 1, 0)
-        );
+        // ComputeSpawnCount (0x0053EC80) returns a signed count, even when the range takes it below zero.
+        for (rate, range, draw, carry, count) in [(5.0, 2.0, 0.75, 0.3, 6), (1.0, 4.5, -1.0, 0.0, -3)] {
+            assert_eq!(
+                step(rates(1, false, rate, range), carry, true, Vec3::ZERO, 0.5, &[draw], &[]),
+                (count, carry, false, 1, 0)
+            );
+        }
     }
 
     #[test]
@@ -283,41 +279,40 @@ mod tests {
         }
     }
 
+    /// ComputeSpawnCount (0x0053EC80) leaves the carry alone with a range.
+    /// At one or more the count truncates. Below one a second draw decides, with ties spawning.
     #[test]
-    fn by_the_second_with_a_range_one_or_more_is_truncated_with_no_second_draw() {
-        // (10 + 0.5 * 4) * 0.25 = 3; (10 + 0.5 * 4) * 0.375 = 4.5.
-        for (dt, n) in [(0.25, 3), (0.375, 4)] {
+    fn a_ranged_rate_draws_a_chance_only_below_one() {
+        let moved = Vec3::new(3.0, 4.0, 0.0);
+        for (rate, range, dt, movement, carry, signed, chance, count) in [
+            (10.0, 4.0, 0.25, Vec3::ZERO, 0.0, 0.5, None, 3),
+            (10.0, 4.0, 0.375, Vec3::ZERO, 0.0, 0.5, None, 4),
+            (10.0, 4.0, 0.25, moved, 0.3, 0.5, None, 3),
+            (3.0, 1.0, 0.5, Vec3::ZERO, 0.0, -1.0, None, 1),
+            (2.0, 1.0, 0.25, Vec3::ZERO, 0.0, 0.0, Some(0.5), 1),
+            (2.0, 1.0, 0.25, Vec3::ZERO, 0.0, 0.0, Some(0.25), 1),
+            (2.0, 1.0, 0.25, Vec3::ZERO, 0.0, 0.0, Some(0.75), 0),
+            (2.0, 1.0, 0.25, moved, 0.3, 0.5, Some(0.0), 1),
+            (2.0, 1.0, 0.25, moved, 0.3, 0.0, Some(0.75), 0),
+            (2.0, 1.0, 0.25, moved, 0.3, 0.0, Some(0.25), 1),
+            (1.0, 1.0, 0.5, Vec3::ZERO, 0.0, -1.0, Some(0.0), 1),
+            (1.0, 1.0, 0.5, Vec3::ZERO, 0.0, -1.0, Some(0.5), 0),
+            (2.0, 1.0, -1.0, Vec3::ZERO, 0.5, 1.0, Some(0.25), 0),
+            (2.0, 1.0, -1.0, Vec3::ZERO, 0.5, 1.0, Some(0.0), 1),
+        ] {
             assert_eq!(
-                step(rates(0, false, 10.0, 4.0), 0.0, false, Vec3::ZERO, dt, &[0.5], &[]),
-                (n, 0.0, false, 1, 0)
+                step(
+                    rates(0, false, rate, range),
+                    carry,
+                    false,
+                    movement,
+                    dt,
+                    &[signed],
+                    chance.as_slice()
+                ),
+                (count, carry, false, 1, usize::from(chance.is_some())),
+                "rate {rate} ± {range}, dt {dt}, draws {signed}, {chance:?}"
             );
-        }
-    }
-
-    #[test]
-    fn by_the_second_with_a_range_below_one_spawns_one_when_at_or_over_the_unit_draw() {
-        // (2 + 0 * 1) * 0.25 = 0.5 against draws of 0.5, 0.25 and 0.75.
-        for (u, expected) in [(0.5, 1), (0.25, 1), (0.75, 0)] {
-            assert_eq!(
-                step(rates(0, false, 2.0, 1.0), 0.0, false, Vec3::ZERO, 0.25, &[0.0], &[u]),
-                (expected, 0.0, false, 1, 1)
-            );
-        }
-    }
-
-    #[test]
-    fn by_the_second_with_a_range_the_carry_is_untouched() {
-        for (s, u) in [(0.5, 0.0), (0.0, 0.75), (0.0, 0.25)] {
-            let (_, carry, ..) = step(
-                rates(0, false, 2.0, 1.0),
-                0.3,
-                false,
-                Vec3::new(3.0, 4.0, 0.0),
-                0.25,
-                &[s],
-                &[u],
-            );
-            assert_eq!(carry, 0.3);
         }
     }
 
@@ -353,15 +348,6 @@ mod tests {
         let (mut carry, mut armed) = (carry, armed);
         let n = compute_spawn_count(&rates, &mut carry, &mut armed, movement, dt, &mut draws);
         (n, carry, armed, draws.signed_made, draws.unit_made)
-    }
-
-    #[test]
-    fn an_armed_burst_whose_range_takes_it_below_zero_spawns_a_negative_count() {
-        // 1 - 1 * 4.5 = -3.5, truncated toward zero.
-        assert_eq!(
-            step(rates(1, false, 1.0, 4.5), 0.0, true, Vec3::ZERO, 0.5, &[-1.0], &[]),
-            (-3, 0.0, false, 1, 0)
-        );
     }
 
     #[test]
@@ -402,50 +388,6 @@ mod tests {
                 &[]
             ),
             (1, 0.0, false, 1, 0)
-        );
-    }
-
-    #[test]
-    fn by_the_second_with_a_range_exactly_one_is_a_count_and_zero_spawns_on_a_unit_draw_of_zero() {
-        // (3 - 1) * 0.5 = 1: a count, with no unit draw.
-        assert_eq!(
-            step(rates(0, false, 3.0, 1.0), 0.0, false, Vec3::ZERO, 0.5, &[-1.0], &[]),
-            (1, 0.0, false, 1, 0)
-        );
-        // (1 - 1) * 0.5 = 0: one against a unit draw of 0, none against any above.
-        assert_eq!(
-            step(rates(0, false, 1.0, 1.0), 0.0, false, Vec3::ZERO, 0.5, &[-1.0], &[0.0]),
-            (1, 0.0, false, 1, 1)
-        );
-        assert_eq!(
-            step(rates(0, false, 1.0, 1.0), 0.0, false, Vec3::ZERO, 0.5, &[-1.0], &[0.5]),
-            (0, 0.0, false, 1, 1)
-        );
-    }
-
-    #[test]
-    fn by_the_second_with_a_range_a_count_of_one_or_more_leaves_the_carry() {
-        // (10 + 0.5 * 4) * 0.25 = 3.
-        assert_eq!(
-            step(
-                rates(0, false, 10.0, 4.0),
-                0.3,
-                false,
-                Vec3::new(3.0, 4.0, 0.0),
-                0.25,
-                &[0.5],
-                &[]
-            ),
-            (3, 0.3, false, 1, 0)
-        );
-    }
-
-    #[test]
-    fn a_negative_step_with_a_range_spawns_only_on_a_unit_draw_of_zero() {
-        // The step taken as 0, x is 0 whatever the drawn rate.
-        assert_eq!(
-            step(rates(0, false, 2.0, 1.0), 0.5, false, Vec3::ZERO, -1.0, &[1.0], &[0.25]),
-            (0, 0.5, false, 1, 1)
         );
     }
 

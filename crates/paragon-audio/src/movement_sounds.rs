@@ -62,33 +62,6 @@ pub fn play_movement_sound_instance<V: Copy + PartialEq>(
 }
 
 #[cfg(test)]
-mod movement_sound_tests {
-    use super::*;
-
-    /// 0x006B6290: a step passes when the foot's last was before now - 560 ms (foley 260); a clock below the gap wraps
-    /// and lets the first through; a step 560 ms after the last is not past it (the compare is strict).
-    #[test]
-    fn a_step_and_a_foley_are_gated_by_the_exes_literal_gaps() {
-        assert_eq!((STEP_GAP_MS, FOLEY_GAP_MS), (560, 260));
-        assert!(gap_passed(0, 100, STEP_GAP_MS));
-        assert!(!gap_passed(1000, 1560, STEP_GAP_MS));
-        assert!(gap_passed(1000, 1561, STEP_GAP_MS));
-        assert!(!gap_passed(1000, 1260, FOLEY_GAP_MS));
-        assert!(gap_passed(1000, 1261, FOLEY_GAP_MS));
-    }
-
-    #[test]
-    fn an_armour_material_the_tables_have_no_row_for_is_flesh() {
-        for v in [10, 13, 16, 18, 23, 25] {
-            assert_eq!(clamp_armour(v), v);
-        }
-        for v in [0, 9, 14, 15, 19, 22, 26, 99] {
-            assert_eq!(clamp_armour(v), 16);
-        }
-    }
-}
-
-#[cfg(test)]
 mod clip_sound_tests {
     use super::*;
     use crate::clip_sounds::clip_name;

@@ -1460,11 +1460,11 @@ mod tests {
         let mut bits = BitWriter::new(&mut body);
         bits.put(0, 1); // has_add = false
         bits.put(1, 1); // has_mult = true
-        bits.put(9, 4); // nbits = 9 (fits 0..=255 signed)
-        bits.put(256, 9);
-        bits.put(256, 9);
-        bits.put(256, 9);
-        bits.put(alpha_mult as u32, 9);
+        bits.put(10, 4); // The identity multiplier 256 needs ten signed bits.
+        bits.put(256, 10);
+        bits.put(256, 10);
+        bits.put(256, 10);
+        bits.put(alpha_mult as u32, 10);
         swf_tag(TAG_PLACE_OBJECT2, &body)
     }
 
@@ -1485,182 +1485,69 @@ mod tests {
         swf_tag(TAG_PLACE_OBJECT3, &body)
     }
 
-    fn timeline_tags(movie: &[u8]) -> Vec<(u16, Option<u16>, Option<u16>, String)> {
-        let mut reader = Reader::new(movie);
-        let mut at = first_tag(&mut reader).expect("valid SWF");
-        let mut out = Vec::new();
-        while at < movie.len() {
-            let tag = read_tag(&mut reader, at);
-            assert!(reader.good);
-            if tag.code == TAG_END {
-                break;
-            }
-            match tag.code {
-                TAG_PLACE_OBJECT2 => {
-                    let p = read_placed(&mut reader, tag);
-                    assert!(reader.good);
-                    out.push((tag.code, Some(p.depth), p.character, p.name.to_owned()));
-                }
-                TAG_PLACE_OBJECT3 => {
-                    let p = read_placed3(&mut reader, tag);
-                    assert!(reader.good);
-                    out.push((tag.code, Some(p.depth), p.character, p.name.to_owned()));
-                }
-                TAG_REMOVE_OBJECT2 => {
-                    let depth = reader.u16(tag.body);
-                    out.push((tag.code, Some(depth), None, String::new()));
-                }
-                _ => out.push((tag.code, None, None, String::new())),
-            }
-            at = tag.body + tag.length;
-        }
-        out
+    fn placement(name: &str, character: u16, depth: u16, x: i32, y: i32) -> Vec<u8> {
+        place_tag(&Placement {
+            name: name.to_owned(),
+            character,
+            depth,
+            x,
+            y,
+        })
     }
 
+    /// chargen.gfx fades Black_mc out over several frames. The patch must leave
+    /// the other clips, their tweens and every frame boundary byte-for-byte intact.
     #[test]
     fn remove_timeline_instance_strips_multi_frame_tween_and_remove_tag() {
-        // Mirrors chargen.gfx: frame 1 places blackbackground_mc, a later frame places Black_mc at depth 6,
-        // fades it across several frames with PlaceObject2 updates, removes it, and keeps unrelated depths intact.
+        let background = placement("blackbackground_mc", 700, 1, 0, 0);
+        let panel = placement("panel_mc", 500, 2, 100, 50);
+        let after = placement("after_mc", 701, 6, 10, 20);
         let mut tags = vec![
-            place_tag(&Placement {
-                name: "blackbackground_mc".to_owned(),
-                character: 700,
-                depth: 1,
-                x: 0,
-                y: 0,
-            }),
+            background.clone(),
             show_frame_tag(),
-            place_tag(&Placement {
-                name: "Black_mc".to_owned(),
-                character: 699,
-                depth: 6,
-                x: 0,
-                y: 0,
-            }),
-            place_tag(&Placement {
-                name: "panel_mc".to_owned(),
-                character: 500,
-                depth: 2,
-                x: 100,
-                y: 50,
-            }),
+            placement("Black_mc", 699, 6, 0, 0),
+            panel.clone(),
             show_frame_tag(),
         ];
+        let mut kept = vec![background, show_frame_tag(), panel, show_frame_tag()];
         for step in 1..=9 {
             tags.push(place_update_alpha_tag(6, 256 - step * 25));
-            tags.push(place_update_alpha_tag(2, 256));
-            tags.push(show_frame_tag());
+            let other = place_update_alpha_tag(2, 256);
+            tags.extend([other.clone(), show_frame_tag()]);
+            kept.extend([other, show_frame_tag()]);
         }
         tags.push(remove_object2_tag(6));
-        tags.push(remove_object2_tag(2));
-        tags.push(show_frame_tag());
-        tags.push(place_tag(&Placement {
-            name: "after_mc".to_owned(),
-            character: 701,
-            depth: 6,
-            x: 10,
-            y: 20,
-        }));
-        tags.push(show_frame_tag());
+        let tail = [remove_object2_tag(2), show_frame_tag(), after, show_frame_tag()];
+        tags.extend(tail.clone());
+        kept.extend(tail);
 
-        let swf = build_swf(&tags);
-        let patched = remove_timeline_instance(&swf, "Black_mc").expect("Black_mc removed");
-        assert_eq!(
-            u32::from_le_bytes(patched[4..8].try_into().unwrap()) as usize,
-            patched.len(),
-            "SWF header file_length matches patched byte length"
-        );
-        assert!(
-            remove_timeline_instance(&patched, "Black_mc").is_none(),
-            "second pass finds nothing to remove"
-        );
-
-        let kept = timeline_tags(&patched);
-        assert!(!kept.iter().any(|(_, _, _, name)| name == "Black_mc"));
-        assert!(kept.iter().any(|(code, depth, ch, name)| *code == TAG_PLACE_OBJECT2
-            && *depth == Some(1)
-            && *ch == Some(700)
-            && name == "blackbackground_mc"));
-        assert_eq!(
-            kept.iter()
-                .filter(|(code, depth, ch, _)| *code == TAG_PLACE_OBJECT2 && *depth == Some(6) && ch.is_none())
-                .count(),
-            0,
-            "all tween updates at depth 6 removed"
-        );
-        assert_eq!(
-            kept.iter()
-                .filter(|(code, depth, ch, _)| *code == TAG_PLACE_OBJECT2 && *depth == Some(2) && ch.is_none())
-                .count(),
-            9,
-            "unrelated depth 2 updates kept"
-        );
-        assert!(
-            !kept
-                .iter()
-                .any(|(code, depth, _, _)| *code == TAG_REMOVE_OBJECT2 && *depth == Some(6)),
-            "matching RemoveObject2(6) removed"
-        );
-        assert!(
-            kept.iter()
-                .any(|(code, depth, _, _)| *code == TAG_REMOVE_OBJECT2 && *depth == Some(2)),
-            "unrelated RemoveObject2(2) kept"
-        );
-        assert!(
-            kept.iter().any(|(code, depth, ch, name)| *code == TAG_PLACE_OBJECT2
-                && *depth == Some(6)
-                && *ch == Some(701)
-                && name == "after_mc"),
-            "subsequent character at depth 6 kept after RemoveObject2 ended tracking"
-        );
+        let patched = remove_timeline_instance(&build_swf(&tags), "Black_mc").expect("Black_mc removed");
+        assert_eq!(patched, build_swf(&kept));
+        assert!(remove_timeline_instance(&patched, "Black_mc").is_none());
     }
 
     #[test]
     fn remove_timeline_instance_stops_tracking_when_depth_replaced_by_new_character() {
-        let swf = build_swf(&[
-            place_tag(&Placement {
-                name: "Black_mc".to_owned(),
-                character: 699,
-                depth: 6,
-                x: 0,
-                y: 0,
-            }),
-            show_frame_tag(),
-            place_update_alpha_tag(6, 128),
-            show_frame_tag(),
-            place_tag(&Placement {
-                name: "Other_mc".to_owned(),
-                character: 702,
-                depth: 6,
-                x: 0,
-                y: 0,
-            }),
+        let replacement = placement("Other_mc", 702, 6, 0, 0);
+        let tail = [
+            replacement,
             show_frame_tag(),
             place_update_alpha_tag(6, 200),
             show_frame_tag(),
             remove_object2_tag(6),
             show_frame_tag(),
-        ]);
-        let patched = remove_timeline_instance(&swf, "Black_mc").expect("Black_mc removed");
-        let kept = timeline_tags(&patched);
-        assert!(kept.iter().any(|(code, depth, ch, name)| *code == TAG_PLACE_OBJECT2
-            && *depth == Some(6)
-            && *ch == Some(702)
-            && name == "Other_mc"));
-        assert_eq!(
-            kept.iter()
-                .filter(|(code, depth, ch, _)| *code == TAG_PLACE_OBJECT2 && *depth == Some(6) && ch.is_none())
-                .count(),
-            1,
-            "update after replacement character is kept"
-        );
-        assert_eq!(
-            kept.iter()
-                .filter(|(code, depth, _, _)| *code == TAG_REMOVE_OBJECT2 && *depth == Some(6))
-                .count(),
-            1,
-            "RemoveObject2 belonging to replacement character is kept"
-        );
+        ];
+        let mut tags = vec![
+            placement("Black_mc", 699, 6, 0, 0),
+            show_frame_tag(),
+            place_update_alpha_tag(6, 128),
+            show_frame_tag(),
+        ];
+        tags.extend(tail.clone());
+        let mut kept = vec![show_frame_tag(), show_frame_tag()];
+        kept.extend(tail);
+        let patched = remove_timeline_instance(&build_swf(&tags), "Black_mc").expect("Black_mc removed");
+        assert_eq!(patched, build_swf(&kept));
     }
 
     #[test]
@@ -1674,9 +1561,10 @@ mod tests {
             show_frame_tag(),
         ]);
         let patched = remove_timeline_instance(&swf, "Black_mc").expect("PlaceObject3 removed");
-        let kept = timeline_tags(&patched);
-        assert_eq!(kept.len(), 3, "only the three ShowFrame tags remain");
-        assert!(kept.iter().all(|(code, _, _, _)| *code == TAG_SHOW_FRAME));
+        assert_eq!(
+            patched,
+            build_swf(&[show_frame_tag(), show_frame_tag(), show_frame_tag()])
+        );
 
         assert!(remove_timeline_instance(&swf, "Missing_mc").is_none());
         assert!(remove_timeline_instance(&swf, "").is_none());

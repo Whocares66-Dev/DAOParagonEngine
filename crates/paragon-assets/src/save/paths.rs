@@ -278,19 +278,16 @@ mod slot_folder_tests {
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
 
-    /// `SaveGame::SlotFolder` (0x00643DD0): `<characters>\<hero>\Saves\<slot>` (the format at 0x00B0684C).
+    /// SlotFolder (0x00643DD0) uses the character name verbatim. Paragon callers supply the
+    /// already numbered slot, including the prefix selected by SlotPrefix (0x00642C70).
     #[test]
-    fn slot_folder_0x00643dd0_is_under_the_heros_saves() {
-        let folder = slot_folder(Path::new("chars"), "Hero", "Slot_4");
-        assert_eq!(folder, Path::new("chars").join("Hero").join("Saves").join("Slot_4"));
-    }
-
-    /// 0x00643DD0: the hero's folder name and the slot's go in as they are (`%ls`), nothing added or changed.
-    #[test]
-    fn slot_folder_0x00643dd0_keeps_the_names_as_given() {
-        let folder = slot_folder(Path::new("chars"), "Ana Maria2", "AutoSave_1");
-        let names: Vec<String> = folder.iter().map(|c| c.to_string_lossy().into_owned()).collect();
-        assert_eq!(names, ["chars", "Ana Maria2", "Saves", "AutoSave_1"]);
+    fn slot_folders_belong_under_the_characters_saves() {
+        for (hero, slot, expected) in [
+            ("Hero", "Slot_4", "chars/Hero/Saves/Slot_4"),
+            ("Ana Maria2", "AutoSave_1", "chars/Ana Maria2/Saves/AutoSave_1"),
+        ] {
+            assert_eq!(slot_folder(Path::new("chars"), hero, slot), Path::new(expected));
+        }
     }
 
     fn lookup<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {

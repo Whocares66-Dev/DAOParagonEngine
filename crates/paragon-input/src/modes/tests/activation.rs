@@ -92,32 +92,18 @@ fn deactivate_leaves_the_other_slots_and_the_set() {
     assert!(modes.is_pushed(Group::Console));
 }
 
-/// `Pop` (0x0088F8B0) erases the group from the set (0x00826850 at 0x0088F913): it is not pushed after, and its
-/// rules no longer count in the walk.
+/// Pop (0x0088F8B0) affects only a pushed group with the requested name.
+/// Removing the same group a second time has no effect.
 #[test]
-fn pop_takes_a_pushed_group_out_of_the_set() {
-    let (mut modes, [a]) = contexts::<1>();
-    modes.push(a);
-    assert!(modes.allows_text("AMessage"));
-    modes.pop(a);
-    assert!(!modes.is_pushed(a));
-    assert!(!modes.allows_text("AMessage"));
-}
-
-/// A group not in the set is not found (0x00512A10 gives the end) and nothing is erased (0x0088F90E): the groups
-/// pushed stay on.
-#[test]
-fn pop_of_a_group_not_in_the_set_changes_nothing() {
+fn pop_removes_only_the_requested_group() {
     let (mut modes, [a, b]) = contexts::<2>();
     modes.push(a);
-    modes.pop(b);
-    assert!(modes.is_pushed(a));
-    assert!(!modes.is_pushed(b));
-    assert!(modes.allows_text("AMessage"));
-    // Popped twice: the second finds nothing.
-    modes.pop(a);
-    modes.pop(a);
-    assert!(!modes.is_pushed(a));
+    for (removed, active) in [(b, true), (a, false), (a, false)] {
+        modes.pop(removed);
+        assert_eq!(modes.is_pushed(a), active);
+        assert_eq!(modes.allows_text("AMessage"), active);
+        assert!(!modes.is_pushed(b));
+    }
 }
 
 /// `Pop` touches only the set (+0xBC), never a slot: a group the explore mode's slot holds stays on after its pop.

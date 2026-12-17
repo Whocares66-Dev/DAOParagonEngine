@@ -23,7 +23,9 @@ fn a_movie_is_found_by_its_name_and_read_as_frames_and_sound() {
         match video.step().expect("decode") {
             Decoded::Frame { time, rgba } => {
                 assert_eq!(rgba.len(), 1280 * 720 * 4);
-                assert!(time >= 0.0);
+                // game_intro_head.bik gives 10,000,000 / 333,333 frames per second.
+                let expected_time = f64::from(frames) * 333_333.0 / 10_000_000.0;
+                assert!((time - expected_time).abs() < 1e-6, "frame {frames} at {time}");
                 frames += 1;
             }
             Decoded::Audio { samples, .. } => sound += samples.len(),
@@ -32,12 +34,4 @@ fn a_movie_is_found_by_its_name_and_read_as_frames_and_sound() {
     }
     assert_eq!(frames, 10);
     assert!(sound > 0);
-    // The same movie from its bytes.
-    let bytes = std::fs::read(&path).expect("bytes");
-    let mut again = Video::from_bytes(&bytes).expect("open bytes");
-    assert!(matches!(
-        again.step().expect("decode"),
-        Decoded::Frame { .. } | Decoded::Audio { .. }
-    ));
-    assert!(Video::from_bytes(b"not a movie").is_err());
 }

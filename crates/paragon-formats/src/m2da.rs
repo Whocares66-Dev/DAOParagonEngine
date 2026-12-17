@@ -586,12 +586,19 @@ mod tests {
     /// An empty prefix shall add nothing and say so; a name shorter than the prefix shall not match it.
     #[test]
     fn an_empty_prefix_adds_nothing_and_a_shorter_name_does_not_match() {
-        let tables = [("ab.gda", table(&["ID"], &[vec![V::I(1)]]))];
-        let mut m = Merged::new("");
-        assert_eq!(m.add_matching_parts(&["ab.gda"], &mut opener(&tables)), None);
-        assert!(!starts_with_no_case("ab", "abc"));
-        assert!(starts_with_no_case("ABC.gda", "abc"));
-        assert!(!starts_with_no_case("abd.gda", "abc"));
+        // M2DA::AddMatchingParts (0x004ECC90) returns -1 only for an empty prefix.
+        let part = table(&["ID"], &[vec![V::I(1)]]);
+        for (prefix, name, expected) in [
+            ("", "ab.gda", None),
+            ("abc", "ab", Some(0)),
+            ("abc", "ABC.gda", Some(1)),
+            ("abc", "abd.gda", Some(0)),
+        ] {
+            let mut m = Merged::new(prefix);
+            let added = m.add_matching_parts(&[name], &mut |_| Some(Arc::clone(&part)));
+            assert_eq!(added, expected, "{prefix:?} in {name:?}");
+            assert_eq!(m.row_count(), expected.unwrap_or(0));
+        }
     }
 
     fn base_rows() -> Vec<Vec<V>> {

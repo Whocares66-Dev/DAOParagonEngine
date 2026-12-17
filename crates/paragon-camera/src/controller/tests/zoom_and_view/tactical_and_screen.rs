@@ -38,8 +38,8 @@ fn release_blocked_tactical_0x0076fbc0_asks_the_wide_test_with_its_ray() {
                 stage.asked()[0],
                 Asked::Sphere {
                     at: rig.orbit_place(&stage.around()),
-                    radius: WIDE_SCALE * PULL_RADIUS,
-                    mask: PULL_MASK,
+                    radius: 2.5,
+                    mask: 0x1024,
                 },
                 "row {row}"
             );
@@ -109,9 +109,6 @@ fn is_tactical_view_clear_0x0076f380_asks_at_the_far_orbit_place_and_to_the_pivo
     const YAW: f32 = 0.7;
     const PITCH: f32 = 1.1;
     const FOCUS: Vec3 = Vec3::new(4.0, 1.0, 2.0);
-    assert_eq!((PULL_RADIUS, PULL_MASK), (0.25, 0x1024));
-    assert_eq!(WIDE_SCALE * PULL_RADIUS, 2.5);
-    assert_eq!(TACTICAL_RAY_MASK, 0x20);
     for zoom in [1.0, 0.5, 0.0] {
         let mut rig = CameraRig::default();
         rig.set_zoom(zoom);
@@ -138,8 +135,8 @@ fn is_tactical_view_clear_0x0076f380_asks_at_the_far_orbit_place_and_to_the_pivo
             narrow.asked(),
             vec![Asked::Sphere {
                 at: place,
-                radius: PULL_RADIUS,
-                mask: PULL_MASK,
+                radius: 0.25,
+                mask: 0x1024,
             }],
             "zoom {zoom}"
         );
@@ -150,13 +147,13 @@ fn is_tactical_view_clear_0x0076f380_asks_at_the_far_orbit_place_and_to_the_pivo
             vec![
                 Asked::Sphere {
                     at: place,
-                    radius: WIDE_SCALE * PULL_RADIUS,
-                    mask: PULL_MASK,
+                    radius: 2.5,
+                    mask: 0x1024,
                 },
                 Asked::Ray {
                     from: place,
                     to: FOCUS + Vec3::new(0.0, 0.0, c.pivot_height(&rig)),
-                    mask: TACTICAL_RAY_MASK,
+                    mask: 0x20,
                 },
             ],
             "zoom {zoom}"
@@ -596,16 +593,11 @@ fn update_field_of_view_0x0076f120_reads_the_zoom_before_the_frames_ease() {
     let mut rig = rig_zoomed(0.0);
     rig.start_orbit(NO_OBJECT, Vec3::ZERO, CLOSE_RADIUS, FAR_RADIUS, 1.0, Some(Vec3::ZERO));
     rig.start_look_at(NO_OBJECT, [0.0; 4], Some([0.0; 4]));
-    let fov_of = |z: f32| {
-        let t = get_view_blend(z);
-        (1.0 - t) * FOV_CLOSE + t * FOV_TACTICAL
-    };
     let found = c.zoom(&rig);
     assert_eq!(found, 0.0);
     crate::update(&mut c, &mut rig, &Stage::default().frame(), 0.1);
     assert!(c.zoom(&rig) > found, "the zoom eased, {}", c.zoom(&rig));
-    assert_eq!(rig.fov, fov_of(found));
-    assert_ne!(rig.fov, fov_of(c.zoom(&rig)));
+    assert_eq!(rig.fov, 54.166_664);
 }
 
 /// `GameModeExplore::UpdateCamera` (0x0070B6C0, [`crate::update`]): the rig's update orbits the pivot

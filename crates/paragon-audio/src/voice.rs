@@ -41,17 +41,18 @@ pub const SOFT_LIMIT_KNEE: f32 = 0.85;
 const SOFT_LIMIT_CEIL: f32 = 0.999;
 
 /// Fallback orientation `CContent_FMOD::Set3DOrientation` (0x005BF660) uses when the given forward vector's length
-/// falls outside `[0.9999, 1.001]` (zero, non-unit, or non-finite).
+/// is above 1.001 or below 0.9999 (zero, non-unit, or infinite).
 pub const DEFAULT_CONE_DIRECTION: Vec3 = Vec3::new(0.0, -1.0, 0.0);
 
-/// Normalizes an emitter's forward axis as `CContent_FMOD::Set3DOrientation` (0x005BF660) does: vectors whose length
-/// lies in `[0.9999, 1.001]` are normalized; any other vector (zero, non-unit, or NaN) falls back to `(0, -1, 0)`.
+/// Normalizes an emitter's forward axis as `CContent_FMOD::Set3DOrientation` (0x005BF660) does: a vector whose length
+/// is above the double 1.001 or below the double 0.9999 falls back to `(0, -1, 0)`; any other, a NaN included (both
+/// compares false), is made unit by `Vector3::Normalized` (0x00451A30), which leaves a NaN all NaNs.
 pub fn cone_direction(forward: Vec3) -> Vec3 {
-    let len = forward.length();
-    if (0.9999..=1.001).contains(&len) {
-        forward * (1.0 / len)
-    } else {
+    let len = f64::from(forward.length());
+    if len > 1.001 || len < 0.9999 {
         DEFAULT_CONE_DIRECTION
+    } else {
+        forward.normalized()
     }
 }
 
@@ -99,8 +100,8 @@ impl Default for Cone {
 /// [`listener_offset`] returns).
 ///
 /// Follows FMOD Ex's 3D cone model:
-/// - Omnidirectional (`inside >= 360°`), non-attenuating (`outside_volume >= 1.0`), non-finite cone fields, or a
-///   listener co-located with the emitter (`|to| <= NEAREST`) answers `1.0`.
+/// - Omnidirectional (`inside >= 360°`), non-attenuating (`outside_volume >= 1.0`), non-finite cone fields or axis, or
+///   a listener co-located with the emitter (`|to| <= NEAREST`) answers `1.0`.
 /// - Otherwise computes the full angle `2 * acos(dot(normalize(-to), dir))` in degrees:
 ///   - `angle <= inside`: `1.0`
 ///   - `angle >= outside`: `outside_volume`
@@ -123,7 +124,8 @@ pub fn cone_gain(cone: &Cone, to: Vec3) -> f32 {
     // `to` is emitter - listener, so `-to / d` points from the emitter toward the listener.
     let cos_half = ((-to).dot(dir) / d).clamp(-1.0, 1.0);
     let angle_deg = 2.0 * cos_half.acos().to_degrees();
-    if angle_deg <= inside {
+    // A NaN axis (`Set3DOrientation` keeps a NaN forward as NaNs) makes no angle: unattenuated, as a NaN cone field is.
+    if angle_deg.is_nan() || angle_deg <= inside {
         1.0
     } else if angle_deg >= outside {
         out_vol
@@ -370,7 +372,10 @@ mod tests {
         assert!(!ambient_vo_full(None, 9), "no row, no limit");
         assert!(!ambient_vo_full(Some(3), 2));
         assert!(ambient_vo_full(Some(3), 3));
-        assert!(refuses_ambient_vo("a/VO/1_m", Some("VOambient"), true));
+        // IsAmbientVO 0x005C32D0 compares the three names exactly.
+        for category in ["VOambient", "VOambient_ss", "CRambient_ss"] {
+            assert!(refuses_ambient_vo("a/VO/1_m", Some(category), true));
+        }
         assert!(!refuses_ambient_vo("a/VO/1_m", Some("VOambient"), false));
         assert!(
             !refuses_ambient_vo("a/sfx/1", Some("VOambient"), true),
@@ -394,41 +399,6 @@ mod tests {
         );
     }
 
-    /// `SoundManager::Update` 0x005BD8EE..0x005BDBC1: the count starts from 0 each call and takes one for each playing
-    /// instance of the three categories, however many sounds the instance plays; another category adds nothing.
-    #[test]
-    fn update_0x005bd880_counts_each_playing_ambient_vo_instance_once() {
-        assert_eq!(
-            update_ambient_vo_count(std::iter::empty::<(&str, u64)>()),
-            0,
-            "0x005BD8EE"
-        );
-        let playing = [
-            (AMBIENT_VO[0], 1u64),
-            (AMBIENT_VO[0], 1),
-            (AMBIENT_VO[1], 2),
-            (AMBIENT_VO[2], 3),
-            ("voconversation", 4),
-            ("vfx", 5),
-            ("voambient", 6),
-        ];
-        assert_eq!(
-            update_ambient_vo_count(playing.into_iter()),
-            4,
-            "the instance of two sounds is one; the mixer's lower-cased category is the project's"
-        );
-        assert_eq!(
-            update_ambient_vo_count([("voambient_ss_x", 1u64), ("ambient", 2)].into_iter()),
-            0,
-            "0x005BDB94..0x005BDBB8: the whole name is compared"
-        );
-        assert_eq!(
-            update_ambient_vo_count([(AMBIENT_VO[2], 7u64), (AMBIENT_VO[2], 8)].into_iter()),
-            2,
-            "two instances of one category are two"
-        );
-    }
-
     /// `SetPlaybackPositionMs` 0x005B6600: the silence first, then the wave.
     #[test]
     fn a_seek_uses_up_the_lead_before_it_goes_into_the_wave() {
@@ -440,7 +410,11 @@ mod tests {
     fn a_disabled_category_is_silent_whatever_its_slider() {
         assert_eq!(options_gain(true, false, 1.0), 0.0);
         assert_eq!(options_gain(false, true, 1.0), 0.0);
-        assert_eq!(options_gain(false, false, 1.0), crate::mixer::slider_gain(1.0));
+        assert_eq!(options_gain(true, false, 10.0), 0.0);
+        assert_eq!(options_gain(true, false, 5.0), 0.0);
+        assert_eq!(options_gain(false, false, 0.01), 0.0);
+        assert_eq!(options_gain(false, false, 1.0), 0.044_668_358);
+        assert_eq!(options_gain(false, false, 5.0), 0.177_827_94);
     }
 
     #[test]
@@ -456,19 +430,25 @@ mod tests {
         assert_eq!(voice_seconds(4.0, 20.0, 2.0, 0.0), 0.0);
     }
 
-    /// `CContent_FMOD::Set3DOrientation` (0x005BF660): unit vectors in `[0.9999, 1.001]` are normalized; zero,
-    /// non-unit, or NaN vectors fall back to `(0, -1, 0)`.
+    /// `CContent_FMOD::Set3DOrientation` (0x005BF660): unit vectors in `[0.9999, 1.001]` are normalized; zero or
+    /// non-unit vectors fall back to `(0, -1, 0)`.
     #[test]
     fn cone_direction_normalizes_unit_vectors_and_falls_back_otherwise() {
         let unit = cone_direction(Vec3::new(0.0, 1.0005, 0.0));
         assert!((unit - Vec3::new(0.0, 1.0, 0.0)).length() < 1e-6);
-        assert_eq!(cone_direction(Vec3::ZERO), DEFAULT_CONE_DIRECTION);
-        assert_eq!(cone_direction(Vec3::new(0.0, 2.0, 0.0)), DEFAULT_CONE_DIRECTION);
-        assert_eq!(cone_direction(Vec3::new(f32::NAN, 0.0, 0.0)), DEFAULT_CONE_DIRECTION);
+        for input in [Vec3::ZERO, Vec3::new(0.0, 2.0, 0.0)] {
+            assert_eq!(cone_direction(input), Vec3::new(0.0, -1.0, 0.0));
+        }
     }
 
-    /// FMOD 3D cone attenuation: full gain inside `inside`, linear ramp across `inside..outside`, constant
-    /// `outside_volume` beyond `outside`, and `1.0` for omnidirectional / non-attenuating / co-located emitters.
+    // Set3DOrientation 0x005BF660 tests len > 1.001 || len < 0.9999. Both fail for NaN.
+    // Vector3::Normalized 0x00451A30 then multiplies all components by the NaN inverse length.
+    #[test]
+    fn unordered_cone_direction_propagates_nan() {
+        let axis = cone_direction(Vec3::new(f32::NAN, 0.0, 0.0));
+        assert!(axis.x.is_nan() && axis.y.is_nan() && axis.z.is_nan());
+    }
+
     #[test]
     fn cone_gain_attenuates_across_inside_transition_outside_and_omni() {
         let cone = Cone::new(60.0, 120.0, 0.2, Vec3::new(0.0, 1.0, 0.0));
@@ -583,8 +563,8 @@ mod tests {
         assert_eq!(dry_lowpass_hz(0.0, 5.0), 0.0);
         assert_eq!(dry_lowpass_hz(0.0, 60.0), far_air);
         assert_eq!(dry_lowpass_hz(1.0, 5.0), full_occ);
-        assert_eq!(dry_lowpass_hz(1.0, 60.0), full_occ.min(far_air));
-        assert_eq!(dry_lowpass_hz(0.1, 60.0), occlusion_lowpass_hz(0.1).min(far_air));
+        assert_eq!(dry_lowpass_hz(1.0, 60.0), full_occ);
+        assert_eq!(dry_lowpass_hz(0.1, 60.0), far_air);
     }
 
     #[test]
@@ -603,5 +583,51 @@ mod tests {
         assert_eq!(soft_limit(f32::NAN), 0.0);
         assert_eq!(soft_limit(f32::INFINITY), 0.0);
         assert_eq!(soft_limit(f32::NEG_INFINITY), 0.0);
+    }
+
+    /// `SoundManager::Update` 0x005BD8EE..0x005BDBC1: the count starts from 0 each call and takes one for each playing
+    /// instance of the three categories, however many sounds the instance plays; another category adds nothing. The
+    /// resolver refuses a new ambient voice once the count reaches the limit (0x005BA66C, the recount 0x005BDA86).
+    #[test]
+    fn update_0x005bd880_counts_each_playing_ambient_vo_instance_once() {
+        assert_eq!(
+            update_ambient_vo_count(std::iter::empty::<(&str, u64)>()),
+            0,
+            "0x005BD8EE"
+        );
+        let playing = [
+            (AMBIENT_VO[0], 1u64),
+            (AMBIENT_VO[0], 1),
+            (AMBIENT_VO[1], 2),
+            (AMBIENT_VO[2], 3),
+            ("voconversation", 4),
+            ("vfx", 5),
+            ("voambient", 6),
+        ];
+        assert_eq!(
+            update_ambient_vo_count(playing.into_iter()),
+            4,
+            "the instance of two sounds is one; the mixer's lower-cased category is the project's"
+        );
+        assert_eq!(
+            update_ambient_vo_count([("voambient_ss_x", 1u64), ("ambient", 2)].into_iter()),
+            0,
+            "0x005BDB94..0x005BDBB8: the whole name is compared"
+        );
+        assert_eq!(
+            update_ambient_vo_count([(AMBIENT_VO[2], 7u64), (AMBIENT_VO[2], 8)].into_iter()),
+            2,
+            "two instances of one category are two"
+        );
+        let playing = [
+            ("voambient", 1u64),
+            ("voambient", 1),
+            ("crambient_ss", 2),
+            ("voconversation", 3),
+        ];
+        let count = update_ambient_vo_count(playing.into_iter());
+        assert_eq!(count, 2);
+        assert!(!ambient_vo_full(Some(3), count));
+        assert!(ambient_vo_full(Some(2), count));
     }
 }

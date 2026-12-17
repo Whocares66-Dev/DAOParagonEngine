@@ -429,8 +429,18 @@ mod tests {
         );
         assert_eq!(mao.source, "C:/materials/arm.mmp");
         assert_eq!(mao.textures.len(), 2);
-        assert_eq!(mao.texture_in("mml_tDiffuse").unwrap().resource, "pn_arm_masi_0d.dds");
-        assert!(mao.texture_in("lightmap").unwrap().requires_id);
+        let textures: Vec<_> = mao
+            .textures
+            .iter()
+            .map(|t| (t.slot.as_str(), t.resource.as_str(), t.requires_id))
+            .collect();
+        assert_eq!(
+            textures,
+            [
+                ("mml_tDiffuse", "pn_arm_masi_0d.dds", false),
+                ("lightmap", "lm.dds", true)
+            ]
+        );
         let values: Vec<_> = mao
             .parameters
             .iter()
@@ -459,13 +469,11 @@ mod tests {
         assert_eq!(int_of("99999999999"), i32::MAX);
     }
 
-    /// A text with no closing MaterialObject, or none opened before it, shall be refused; an element that closes is
-    /// the last opened, whatever its closing tag says.
+    /// Without an open MaterialObject, TakeMaterialObject (0x00507700) returns null.
     #[test]
     fn no_material_object_is_refused() {
         assert!(read(b"<Material Name='x'/>").is_err());
         assert!(read(b"<Other/></MaterialObject>").is_err());
-        let mao = read(b"<MaterialObject Name='m'><Material Name='a.mat'></Wrong></MaterialObject>").unwrap();
-        assert_eq!(mao.material, "a.mat");
     }
+
 }

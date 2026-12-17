@@ -156,6 +156,7 @@ fn every_applied_item_stat_label_names_an_itemstats_float_column() {
         .expect("itemstatdefines' rows");
     assert!(!rows.is_empty());
     let cell = |row: i32, column: &str| install.worksheet_cell(itemstatdefines::ID, row, column).ok();
+    let mut checked = 0;
     for row in rows {
         let label = cell(row, "Label")
             .and_then(|cell| cell.text().map(str::to_owned))
@@ -166,6 +167,7 @@ fn every_applied_item_stat_label_names_an_itemstats_float_column() {
             .and_then(|cell| cell.number())
             .is_some_and(|p| p != 0.0);
         if applied {
+            checked += 1;
             assert_eq!(
                 kind,
                 Some(Some(Type::F32 as u16)),
@@ -178,6 +180,7 @@ fn every_applied_item_stat_label_names_an_itemstats_float_column() {
             );
         }
     }
+    assert!(checked > 0, "no applied item stats read");
 }
 
 /// A merged table's shape and a cell by its column's hash, as the scripts' GetM2DARows, GetM2DARowIdFromRowIndex,
@@ -194,7 +197,7 @@ fn a_merged_tables_rows_columns_and_hashed_cells() {
     assert_eq!(hash("UseChance"), 0x36032F31);
     assert_eq!(hash("ConditionBase"), 0x56BB2EC7);
     // GetM2DARowIdFromRowIndex reads the "ID" column's hash (0x006543B0).
-    assert_eq!(hash("ID"), paragon_formats::gda::ID);
+    assert_eq!(hash("ID"), 0x66FB_C936);
 
     // aip_archer (10076), a single table: its own file's 12 rows, as the game counts them (DAOLib's dev/FILES.md),
     // numbered from 1.
@@ -217,7 +220,7 @@ fn a_merged_tables_rows_columns_and_hashed_cells() {
     let abilities = index.worksheet_rows(1).expect("abilities");
     let columns = index.worksheet_columns(1).expect("abilities' columns");
     assert!(abilities.len() >= 551 && columns.len() == 51);
-    assert_eq!(columns[0], paragon_formats::gda::ID);
+    assert_eq!(columns[0], 0x66FB_C936);
     assert_eq!(
         index.worksheet_cell(1, abilities[10], "Label").expect("by name"),
         index
@@ -243,7 +246,7 @@ fn a_merged_tables_rows_columns_and_hashed_cells() {
             index.worksheet_cell_hashed(1, abilities[10], column).ok().as_ref()
         );
     }
-    assert_eq!(row.get("label"), row.hashed(hash("Label")));
+    assert_eq!(row.get("label"), row.get("Label"));
     let door = index.table_row("statecnt_door.gda", 1).expect("statecnt_door's row 1");
     for column in ["Action0", "Success0", "BlockVis", "Label"] {
         assert_eq!(

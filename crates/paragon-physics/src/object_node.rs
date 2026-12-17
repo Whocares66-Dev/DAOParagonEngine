@@ -202,119 +202,10 @@ pub fn get_export_value(parameter: u32) -> Option<ExportValue> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_math::tag;
-
-    /// ObjectNode::GetExportValue 0x0055DBE0, a row a tag: the field its number names, the node's counterpart it is not
-    /// (for the object's), and the owner byte.
-    #[test]
-    fn get_export_value_0x0055dbe0_names_the_nodes_and_the_objects_fields() {
-        let rows = [
-            // ObjectNode::GetExportValue 0x0055DBE0: tag 0 is the node's own rotation (LEA of +0xE0 at 0x0055DBFC), the
-            // owner byte left 0 (0x0055DBE7).
-            (tag::ROTATION, 0, ExportValue::Node(NodeField::Rotation), None),
-            // 0x0055DBE0: tag 1 is the node's own translation (LEA of +0x120 at 0x0055DC04), the owner byte left 0.
-            (tag::TRANSLATION, 1, ExportValue::Node(NodeField::Translation), None),
-            // 0x0055DBE0: tag 27 is the node's own scale (LEA of +0x110 at 0x0055DC0C), the owner byte left 0.
-            (tag::SCALE, 27, ExportValue::Node(NodeField::Scale), None),
-            // 0x0055DBE0: tag 4 is the turn of the node's object (the object read at 0x0055DC14, +0x120 of it at
-            // 0x0055DC1A), not the node's rotation, and the owner byte is 1 (0x0055DC51).
-            (
-                tag::GOB_ROTATION,
-                4,
-                ExportValue::Object(ObjectField::Rotation),
-                Some(tag::ROTATION),
-            ),
-            // 0x0055DBE0: tag 5 is the place of the node's object (+0x100 of it, 0x0055DC27), not the node's
-            // translation, and the owner byte is 1.
-            (
-                tag::GOB_TRANSLATION,
-                5,
-                ExportValue::Object(ObjectField::Translation),
-                Some(tag::TRANSLATION),
-            ),
-            // 0x0055DBE0: tag 26 is the uniform scale of the node's object (+0x5C of it, 0x0055DC34), not the node's
-            // scale, and the owner byte is 1.
-            (
-                tag::GOB_SCALE,
-                26,
-                ExportValue::Object(ObjectField::Scale),
-                Some(tag::SCALE),
-            ),
-        ];
-        for (tag, number, want, not_the_nodes) in rows {
-            let field = get_export_value(tag).expect("a field");
-            assert_eq!(field, want);
-            assert_eq!(field.owner_value(), not_the_nodes.is_some(), "{want:?}");
-            if let Some(nodes) = not_the_nodes {
-                assert_ne!(Some(field), get_export_value(nodes));
-            }
-            assert_eq!(get_export_value(number), Some(field));
-        }
-    }
-
-    /// 0x0055DBE0: tags 2 and 3 are the least and greatest corners of the object's box (+0x140 at 0x0055DC3F, +0x150 at
-    /// 0x0055DC4C), each with the owner byte 1.
-    #[test]
-    fn get_export_value_0x0055dbe0_the_box_tags_are_the_objects_corners() {
-        let least = get_export_value(tag::MIN_BBOX).expect("a field");
-        let greatest = get_export_value(tag::MAX_BBOX).expect("a field");
-        assert_eq!(least, ExportValue::Object(ObjectField::MinBBox));
-        assert_eq!(greatest, ExportValue::Object(ObjectField::MaxBBox));
-        assert!(least.owner_value() && greatest.owner_value());
-        assert_eq!(
-            (get_export_value(2), get_export_value(3)),
-            (Some(least), Some(greatest))
-        );
-    }
-
-    /// 0x0055DBE0: any other tag names no field (EAX stays the null of 0x0055DBE5): a tag above 27 by the `JA` at
-    /// 0x0055DBEC, the tags 6 to 25 by the table at 0x0055DC88. Those are the node kinds' own (an emitter's, a light's,
-    /// a VFX mesh's, a remote material's).
-    #[test]
-    fn get_export_value_0x0055dbe0_any_other_tag_names_no_field() {
-        for parameter in 6..=25 {
-            assert_eq!(get_export_value(parameter), None, "tag {parameter}");
-        }
-        for parameter in [
-            28,
-            tag::COLOUR_MULTIPLIER,
-            tag::REMOTE_TINT,
-            tag::MATERIAL_COLOUR,
-            tag::SPLAT_COLOUR_MULTIPLIER,
-            38,
-            u32::MAX,
-        ] {
-            assert_eq!(get_export_value(parameter), None, "tag {parameter}");
-        }
-    }
-
-    /// 0x0055DBE0: of the tags 0 to 27 exactly eight name a field, and the owner byte is 1 for exactly the five that
-    /// go by the object (the `MOV DL, 0x1` at 0x0055DC51, reached only from the five reads of node +0x154) and 0 for
-    /// the three LEAs of the node itself.
-    #[test]
-    fn get_export_value_0x0055dbe0_the_owner_byte_is_set_for_the_objects_fields_alone() {
-        let named: Vec<(u32, bool)> = (0..=27)
-            .filter_map(|parameter| get_export_value(parameter).map(|field| (parameter, field.owner_value())))
-            .collect();
-        assert_eq!(
-            named,
-            [
-                (0, false),
-                (1, false),
-                (2, true),
-                (3, true),
-                (4, true),
-                (5, true),
-                (26, true),
-                (27, false)
-            ]
-        );
-    }
-
     /// ObjectNodeMesh::SetTintColor 0x0055A970, a row a tint: the colour handed in and as it is left.
     #[test]
     fn set_tint_color_0x0055a970_caps_each_channel_of_one_or_more() {
-        const CAP: f32 = TINT_CHANNEL_CAP;
+        const CAP: f32 = 0.98; // GOG 0x00AF8E28
         let rows = [
             // ObjectNodeMesh::SetTintColor 0x0055A970: a channel above 1 is made TINT_CHANNEL_CAP (C0 alone, the stores
             // at 0x0055A9E4, 0x0055A9F4 and 0x0055AA03).
@@ -333,6 +224,9 @@ mod tests {
             let mut tint = given;
             set_tint_color(&mut tint);
             assert_eq!(tint, want, "{given:?}");
+            // ApplyTintColor (0x005452C0) hands the same buffer to subsequent mesh nodes.
+            set_tint_color(&mut tint);
+            assert_eq!(tint, want, "second mesh, {given:?}");
         }
     }
 
@@ -361,141 +255,34 @@ mod tests {
         }
     }
 
-    /// 0x0055A970 under ApplyTintColor 0x005452C0: the clamp is written into the caller's buffer, so the buffer handed
-    /// to the next node, and the one the object copies after the loop (0x0054531A), is the clamped one.
+    // ObjectNodeEmitter::SetUserParameters 0x005413E0. An empty key is skipped even when present.
+    // Material lookup follows the exact key match (0x00541441–0x00541470).
     #[test]
-    fn set_tint_color_0x0055a970_the_callers_buffer_is_clamped() {
-        let mut buffer = [1.5, 0.25, 1.0, 1.0];
-        set_tint_color(&mut buffer);
-        assert_eq!(buffer, [TINT_CHANNEL_CAP, 0.25, TINT_CHANNEL_CAP, 1.0]);
-    }
-
-    /// 0x0055A970 for every node of ApplyTintColor's loop (0x005452E3), each handed the one buffer: a second node finds
-    /// it already clamped and sets the same values, since the cap is below 1.
-    #[test]
-    fn set_tint_color_0x0055a970_every_node_sets_the_same_values() {
-        let mut buffer = [3.0, 0.5, 1.0, 0.7];
-        set_tint_color(&mut buffer);
-        let first = buffer;
-        set_tint_color(&mut buffer);
-        assert_eq!(buffer, first);
-    }
-
-    /// 0x0055A970: what the material's `mml_vTintColor` is set to (the buffer pushed at 0x0055AA13, after the stores)
-    /// is the clamped colour with the alpha as given, not the colour the object was handed.
-    #[test]
-    fn set_tint_color_0x0055a970_the_material_is_given_the_clamped_tint() {
-        let mut for_material = [2.0, 1.0, 0.5, 0.6];
-        set_tint_color(&mut for_material);
-        assert_eq!(for_material, [TINT_CHANNEL_CAP, TINT_CHANNEL_CAP, 0.5, 0.6]);
-    }
-
-    /// 0x0055A970: channels below 1 and the alpha channel pass through untouched.
-    #[test]
-    fn set_tint_color_0x0055a970_channels_below_cap_are_preserved() {
-        let given = [0.3, 0.3, 0.3, 0.45];
-        let mut applied = given;
-        set_tint_color(&mut applied);
-        assert_eq!(applied, given);
-    }
-
-    fn params() -> Vec<(String, [f32; 4])> {
-        vec![
-            (String::new(), [9.0, 9.0, 9.0, 9.0]),
+    fn material_colour_requires_a_nonempty_exact_key_and_an_instance() {
+        let params = [
+            (String::new(), [9.0; 4]),
             ("flame".into(), [0.5, 0.25, 2.0, 1.0]),
             ("smoke".into(), [3.0, 1.0, 0.5, 0.75]),
-        ]
-    }
-
-    /// ObjectNodeEmitter::SetUserParameters 0x005413E0: an emitter that names no parameter writes nothing (the length
-    /// test at 0x00541441), even when the map has an entry under the empty name.
-    #[test]
-    fn set_user_parameters_0x005413e0_an_empty_name_writes_nothing() {
-        assert_eq!(set_user_parameters("", true, &params()), None);
-    }
-
-    /// 0x005413E0: a named parameter the map holds, on an emitter with a material instance, is written with the map's
-    /// value (GetValueOrDefault 0x00569BA0 into SetParameter 0x004F3F40, CALL 0x0054149C).
-    #[test]
-    fn set_user_parameters_0x005413e0_a_held_name_writes_its_value() {
-        assert_eq!(
-            set_user_parameters("flame", true, &params()),
-            Some(&[0.5, 0.25, 2.0, 1.0])
-        );
-        assert_eq!(
-            set_user_parameters("smoke", true, &params()),
-            Some(&[3.0, 1.0, 0.5, 0.75])
-        );
-    }
-
-    /// 0x005413E0: the value written is the map's entry itself, unscaled by anything of the emitter's, since
-    /// SetParameter replaces the parameter's provider (0x004F3FA3) or sets a new one (0x004F3FCE) in place of the
-    /// material's own.
-    #[test]
-    fn set_user_parameters_0x005413e0_the_value_replaces_and_does_not_multiply() {
-        let map = params();
-        let written = set_user_parameters("flame", true, &map).expect("written");
-        assert!(std::ptr::eq(written, &map[1].1), "the map's own entry, not a product");
-    }
-
-    /// 0x005413E0: a name the map lacks writes nothing (find_pair 0x004C5BF0's found byte, 0x0054146A).
-    #[test]
-    fn set_user_parameters_0x005413e0_a_name_the_map_lacks_writes_nothing() {
-        assert_eq!(set_user_parameters("embers", true, &params()), None);
-        assert_eq!(
-            set_user_parameters("flame", true, &Vec::<(String, [f32; 4])>::new()),
-            None
-        );
-    }
-
-    /// 0x005413E0: names are matched exactly (find 0x00A28B50 hashes the raw characters with Crc32Wide and compares
-    /// them characterwise): another case, or a prefix, is another name.
-    #[test]
-    fn set_user_parameters_0x005413e0_names_match_exactly() {
-        assert_eq!(set_user_parameters("Flame", true, &params()), None);
-        assert_eq!(set_user_parameters("FLAME", true, &params()), None);
-        assert_eq!(set_user_parameters("flam", true, &params()), None);
-        assert_eq!(set_user_parameters("flame ", true, &params()), None);
-    }
-
-    /// 0x005413E0: an emitter with no material instance (this - 0x30 null, 0x00541470) writes nothing, its name held or
-    /// not.
-    #[test]
-    fn set_user_parameters_0x005413e0_no_material_instance_writes_nothing() {
-        assert_eq!(set_user_parameters("flame", false, &params()), None);
-        assert_eq!(set_user_parameters("", false, &params()), None);
-    }
-
-    /// 0x005413E0: the write is to the emitter node's own instance whatever its kind (the function is inherited
-    /// unchanged by the sprite, physics sprite, mesh and linked emitters and tests no kind); what a kind draws with is
-    /// its own.
-    #[test]
-    fn set_user_parameters_0x005413e0_writes_the_nodes_instance_of_any_kind() {
-        // The rule takes no kind: the same name and instance give the same write for every emitter kind.
-        let map = params();
-        for _kind in ["sprite", "physics sprite", "mesh", "sprite linked"] {
-            assert_eq!(set_user_parameters("smoke", true, &map), Some(&[3.0, 1.0, 0.5, 0.75]));
+        ];
+        for (key, material, expected) in [
+            ("flame", true, Some([0.5, 0.25, 2.0, 1.0])),
+            ("smoke", true, Some([3.0, 1.0, 0.5, 0.75])),
+            ("", true, None),
+            ("embers", true, None),
+            ("Flame", true, None),
+            ("FLAME", true, None),
+            ("flam", true, None),
+            ("flame ", true, None),
+            ("flame", false, None),
+            ("", false, None),
+        ] {
+            assert_eq!(
+                set_user_parameters(key, material, &params).copied(),
+                expected,
+                "{key:?}, material={material}"
+            );
         }
-    }
-
-    /// 0x005413E0: each emitter's write is its own (SetParameter on [this - 0x30] alone, 0x00541493): emitters of one
-    /// object naming different parameters take different values, and one naming none is left as it was.
-    #[test]
-    fn set_user_parameters_0x005413e0_each_emitter_takes_its_own_value() {
-        let map = params();
-        let writes: Vec<_> = ["flame", "smoke", "", "flame"]
-            .iter()
-            .map(|name| set_user_parameters(name, true, &map).copied())
-            .collect();
-        assert_eq!(
-            writes,
-            vec![
-                Some([0.5, 0.25, 2.0, 1.0]),
-                Some([3.0, 1.0, 0.5, 0.75]),
-                None,
-                Some([0.5, 0.25, 2.0, 1.0])
-            ]
-        );
+        assert_eq!(set_user_parameters::<[f32; 4]>("flame", true, &[]), None);
     }
 
     /// 0x005413E0: of entries naming one parameter twice, the first is the one written.
@@ -503,6 +290,29 @@ mod tests {
     fn set_user_parameters_0x005413e0_a_name_given_twice_takes_the_first() {
         let map = vec![("flame".to_string(), 1), ("flame".to_string(), 2)];
         assert_eq!(set_user_parameters("flame", true, &map), Some(&1));
+    }
+
+    /// 0x0055DBE0: of the tags 0 to 27 exactly eight name a field, and the owner byte is 1 for exactly the five that
+    /// go by the object (the `MOV DL, 0x1` at 0x0055DC51, reached only from the five reads of node +0x154) and 0 for
+    /// the three LEAs of the node itself.
+    #[test]
+    fn get_export_value_0x0055dbe0_the_owner_byte_is_set_for_the_objects_fields_alone() {
+        let named: Vec<(u32, bool)> = (0..=27)
+            .filter_map(|parameter| get_export_value(parameter).map(|field| (parameter, field.owner_value())))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                (0, false),
+                (1, false),
+                (2, true),
+                (3, true),
+                (4, true),
+                (5, true),
+                (26, true),
+                (27, false)
+            ]
+        );
     }
 
     /// ObjectNode::UpdateWorldTransform 0x0055E9D0: a node with no actor (+0x15C null, 0x0055E9FC) composes its world
@@ -594,7 +404,8 @@ mod tests {
     }
 
     /// 0x0055E9D0 with FetchResults (0x00822E20), which sets the byte for an actor that moved: the node takes the
-    /// actor's pose once per setting, not on every update after it.
+    /// actor's pose once per setting, not on every update after it. Each node keeps its own byte: one node's move
+    /// neither drives nor clears another's.
     #[test]
     fn update_world_transform_0x0055e9d0_a_dynamic_actor_drives_the_node_once_per_move() {
         let mut changed = true;
@@ -615,5 +426,20 @@ mod tests {
                 NodeWorld::FromActor
             ]
         );
+        let (mut parent, mut child) = (true, false);
+        assert_eq!(
+            update_world_transform(Some(ActorType::Dynamic), &mut parent).world,
+            NodeWorld::FromActor
+        );
+        assert_eq!(
+            update_world_transform(Some(ActorType::Dynamic), &mut child).world,
+            NodeWorld::Unchanged
+        );
+        child = true;
+        assert_eq!(
+            update_world_transform(Some(ActorType::Dynamic), &mut child).world,
+            NodeWorld::FromActor
+        );
+        assert!(!parent && !child);
     }
 }

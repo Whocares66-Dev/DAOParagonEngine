@@ -237,6 +237,12 @@ fn no_fade_without_a_load() {
 #[test]
 fn the_area_load_steps_keep_the_screen_the_load_chose() {
     let mut world = World::default();
+    // A journey under way with the map's scene up when the transition's kind is set (0x006C6060).
+    world
+        .interface_mut()
+        .gui_shown
+        .insert(crate::gui::full_screen::Screen::WorldMap.id());
+    world.world_map_start_travelling("", "", None);
     world.begin_loading(crate::gui::mode_effects::LoadKind::AreaTransition as i32);
     assert!(world.interface().loading_world_map_asked);
     world.begin_area_load_steps();

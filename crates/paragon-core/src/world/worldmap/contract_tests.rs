@@ -507,6 +507,9 @@ fn each_load_under_a_begun_journey_runs_the_modules_posttransition_first() {
         if begun {
             assert!(w.world_map_pre_transition());
         }
+        w.interface_mut()
+            .gui_shown
+            .insert(crate::gui::full_screen::Screen::WorldMap.id());
         w.set_load_kind(if map_screen { AREA_TRANSITION_LOAD } else { 2 });
         assert_eq!(w.loading_screen_is_world_map(), map_screen, "{case}");
         module_records_events(&mut w);

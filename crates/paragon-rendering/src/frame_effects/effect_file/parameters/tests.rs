@@ -29,16 +29,7 @@ fn each_usage_provides_its_float() {
         assert_eq!(provide_float_parameter(usage), Some(provided));
         assert_eq!(usage, number);
     }
-    assert_eq!(runtime_of("scene_focalplane"), Some(Runtime::FocalPlane));
-    assert_ne!(
-        provide_float_parameter(USAGE_FRAME_TIME),
-        provide_float_parameter(USAGE_APPLICATION_TIME)
-    );
-}
-
-/// 0x004F88C7 / 0x004F8932: every other usage provides nothing, those beside the cases too.
-#[test]
-fn any_other_usage_provides_nothing() {
+    // 0x004F88C7 and 0x004F8932 reject all other usages, including adjacent ids.
     let provided = [0xF, 0x13, 0x29, 0x2A, 0x2B];
     for usage in (-1..0x40).filter(|u| !provided.contains(u)).chain([i32::MIN, i32::MAX]) {
         assert_eq!(provide_float_parameter(usage), None, "{usage:#x}");
@@ -85,6 +76,11 @@ fn a_floats_attributes_give_its_value() {
         (&[("range", "1 3"), ("value", "3")], 3.0),
         (&[("range", "1 3"), ("value", "4")], 3.0),
         (&[("range", "1 3"), ("value", "2.5")], 2.5),
+        // 0x0045DE2E compares the width to 1e-6. A range at or below that width does not clamp.
+        (&[("range", "2 2.0000005"), ("value", "9")], 9.0),
+        (&[("range", "0 0.000001"), ("value", "9")], 9.0),
+        (&[("range", "2 2"), ("value", "-9")], -9.0),
+        (&[("range", "2 2.001"), ("value", "9")], 2.001),
         // Only a range read before the value clamps it; one written after leaves the stored value (0x0045DF5B
         // writes only the range).
         (&[("value", "9"), ("range", "0 2")], 9.0),
@@ -159,18 +155,6 @@ fn a_floats_attributes_give_its_value() {
     for &(attributes, value) in rows {
         assert_eq!(float_default(&owned(attributes)), value, "{attributes:?}");
     }
-}
-
-/// A range no wider than 1e-6 (0x00AE7714) clamps nothing (0x0045DE2E, 0x0045DE39).
-#[test]
-fn a_range_no_wider_than_the_least_clamps_nothing() {
-    let low = 2.0f32;
-    let high = low + RANGE_LEAST / 2.0;
-    let range = format!("{low} {high}");
-    let default_of = |attributes: &[(&str, &str)]| float_default(&owned(attributes));
-    assert_eq!(default_of(&[("range", &range), ("value", "9")]), 9.0);
-    assert_eq!(default_of(&[("range", "2 2"), ("value", "-9")]), -9.0);
-    assert_eq!(default_of(&[("range", "2 2.001"), ("value", "9")]), 2.001);
 }
 
 /// FBEclipseResource::SetAttribute 0x0045DF70, a row a runtime resource's attributes and the value they leave.

@@ -200,7 +200,6 @@ fn update_axes(facing: u32, eye: &Eye, position: Vec3, velocity: Vec3, angle: f3
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emitter::particle::TWO_PI;
 
     /// An eye at (1, -5, 2) looking along +y, its up +z made twice as long (so a made-unit A shows), right +x.
     fn eye() -> Eye {
@@ -227,17 +226,11 @@ mod tests {
     /// The step every test here takes, in seconds.
     const DT: f32 = 0.5;
 
-    /// The step's turn as the exe stores it for the facings: spin * dt * twoPi, rounded once.
-    fn turn_of(spin: f32, dt: f32) -> f32 {
-        (f64::from(spin) * f64::from(dt) * f64::from(TWO_PI)) as f32
-    }
-
-    /// A particle after one step: its axes, spin and angle, and the turn the step made.
+    /// A particle’s axes, spin and angle after one step.
     struct Stepped {
         axes: Axes,
         spin: f32,
         angle: f32,
-        turn: f32,
     }
 
     /// One step of [`DT`] with no spin acceleration, from the angle `angle` at the spin `spin`.
@@ -267,12 +260,7 @@ mod tests {
             &mut angle,
             &mut axes,
         );
-        Stepped {
-            axes,
-            spin,
-            angle,
-            turn: turn_of(spin, DT),
-        }
+        Stepped { axes, spin, angle }
     }
 
     /// 0x0057C7FC-0x0057C80E: the spin gains acceleration * dt; an acceleration of exactly 0 leaves it, a -0 spin's
@@ -295,10 +283,8 @@ mod tests {
         for facing in [0, 1, 2, FACING_VELOCITY, FACING_WORLD_Z_AXIS, 7] {
             let r = accelerated(facing, AT, Vec3::new(0.0, 0.0, 3.0), 0.25, 1.0, 2.0, junk());
             assert_eq!(r.spin, 2.0, "facing {facing}");
-            let want = (f64::from(0.25f32) + 2.0 * f64::from(DT) * f64::from(TWO_PI)) as f32;
-            assert_eq!(r.angle, want, "facing {facing}");
+            assert_eq!(r.angle, 6.533_185_5, "facing {facing}");
         }
-        assert_eq!(TWO_PI, std::f32::consts::TAU);
     }
 
     fn near(a: Vec3, b: Vec3) -> bool {
@@ -329,11 +315,7 @@ mod tests {
         let e = eye();
         let r = update(0, AT, Vec3::X, 0.7, 0.05, junk());
         let (axes, angle) = (r.axes, r.angle);
-        assert!(
-            (angle - (0.7 + r.turn)).abs() < 1e-5 && r.turn > 0.1,
-            "{angle} {}",
-            r.turn
-        );
+        assert!((angle - 0.857_079_6).abs() < 1e-5, "{angle}");
         assert_eq!(axes.normal, Vec3::new(-0.0, -1.0, -0.0));
         let n = Vec3::new(0.0, -1.0, 0.0);
         let want = normalized_pair(
@@ -380,7 +362,7 @@ mod tests {
         };
         for facing in [1, 2] {
             let r = update(facing, Vec3::ZERO, Vec3::X, 100.0, 0.25, start);
-            let (once, t) = (r.axes, r.turn);
+            let (once, t) = (r.axes, std::f32::consts::FRAC_PI_4);
             assert_eq!(
                 (once.a, once.b),
                 normalized_pair(
@@ -409,7 +391,7 @@ mod tests {
         let mut born = Axes::default();
         sprite_particle_init_orientation(2, &eye(), Vec3::ZERO, Vec3::X, node, 0.0, &mut born);
         let r = update(2, Vec3::ZERO, Vec3::X, 0.0, 0.125, born);
-        assert_eq!(r.angle, r.turn);
+        assert_eq!(r.angle, std::f32::consts::FRAC_PI_8);
         let turned = r.axes;
         let mut at = Axes::default();
         sprite_particle_init_orientation(2, &eye(), Vec3::ZERO, Vec3::X, node, r.angle, &mut at);
@@ -460,7 +442,7 @@ mod tests {
             normal: Vec3::Z,
         };
         let r = update(FACING_WORLD_Z_AXIS, AT, Vec3::X, 1.0, 0.1, start);
-        let (axes, t) = (r.axes, r.turn);
+        let (axes, t) = (r.axes, 0.314_159_27);
         // z x (z x y) = z x (-x) = -y.
         assert_eq!(axes.normal, Vec3::Z.cross(Vec3::Z.cross(eye().forward)));
         assert!(near(axes.normal, Vec3::new(0.0, -1.0, 0.0)), "{:?}", axes.normal);
@@ -491,7 +473,7 @@ mod tests {
             normal: Vec3::Y,
         };
         let r = update(FACING_VELOCITY, Vec3::ZERO, Vec3::new(0.0, 3.0, 0.0), 1.0, 0.1, start);
-        let (axes, t) = (r.axes, r.turn);
+        let (axes, t) = (r.axes, 0.314_159_27);
         assert_eq!(axes.normal.length(), 0.0);
         assert_eq!(axes.normal.normalized_or_x_axis(), Vec3::X);
         let q = Quat::from_to(Vec3::Y, Vec3::X);
@@ -528,7 +510,7 @@ mod tests {
             let r = accelerated(facing, AT, Vec3::X, 0.0, 1.0, 1.0, junk());
             assert_eq!(r.axes, junk());
             assert_eq!(r.spin, 1.5);
-            assert_eq!(r.angle, turn_of(1.5, DT));
+            assert_eq!(r.angle, 4.712_389);
         }
     }
 

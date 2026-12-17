@@ -64,7 +64,6 @@ pub fn get_orientation(velocity: Vec3, up_axis: Vec3, roll_axis: Vec3, angle: f3
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_math::math::{FROM_TO_OPPOSITE_DOT, NORMALIZE_MIN_LENGTH_SQUARED, TOLERANCE};
 
     const NO_ROLL_AXIS: Vec3 = Vec3::new(0.0, 0.0, 1.0);
 
@@ -112,24 +111,6 @@ mod tests {
         assert!(nan.to_array().iter().all(|c| c.is_finite()), "{nan:?}");
     }
 
-    /// 0x004EDE85-0x004EDE8E: `NormalizedOrXAxis` gives +X only at or under `NORMALIZE_MIN_LENGTH_SQUARED`; on greater
-    /// and on a NaN (unordered, the `jp` taken) the vector is scaled, so a NaN stays one.
-    #[test]
-    fn normalized_or_x_axis_scales_a_nan_and_gives_x_only_for_a_short_vector() {
-        let least = NORMALIZE_MIN_LENGTH_SQUARED.sqrt();
-        assert_eq!(
-            Vec3::new(0.0, least * 0.9, 0.0).normalized_or_x_axis(),
-            Vec3::new(1.0, 0.0, 0.0)
-        );
-        assert_eq!(Vec3::ZERO.normalized_or_x_axis(), Vec3::new(1.0, 0.0, 0.0));
-        assert!(near(
-            Vec3::new(0.0, least * 2.0, 0.0).normalized_or_x_axis(),
-            Vec3::new(0.0, 1.0, 0.0)
-        ));
-        let nan = Vec3::new(f32::NAN, 1.0, 0.0).normalized_or_x_axis();
-        assert!(nan.to_array().iter().all(|c| c.is_nan()), "{nan:?}");
-    }
-
     /// 0x005ACA3E: a velocity squaring to 0 as a float is no velocity; one squaring past 0 but 0.001 long or less is
     /// made +X by `NormalizedOrXAxis` (0x004EDE50) inside `FromTo`.
     #[test]
@@ -149,19 +130,21 @@ mod tests {
     /// along the up axis there is no turn and the result is the roll.
     #[test]
     fn the_roll_is_multiplied_on_the_right_of_the_turn() {
-        let (velocity, up, axis, angle) = (
-            Vec3::new(1.0, 0.0, 0.0),
-            Vec3::new(0.0, 0.0, 1.0),
-            Vec3::new(1.0, 0.0, 0.0),
-            0.8,
+        // A roll of 0.8 radians about X followed by a quarter-turn about Y.
+        // Reversing the order changes the sign of the Z component.
+        let q = get_orientation(Vec3::X, Vec3::Z, Vec3::X, 0.8);
+        assert!(
+            close(
+                q,
+                Quat::from_xyzw(0.275_360_35, 0.651_288_45, -0.275_360_35, 0.651_288_45)
+            ),
+            "{q:?}"
         );
-        let turn = Quat::from_to(up, velocity);
-        let roll = Quat::from_axis_angle(axis, angle);
-        let q = get_orientation(velocity, up, axis, angle);
-        assert!(close(q, turn * roll), "{q:?}");
-        assert!(!close(q, roll * turn), "not the roll on the left");
-        let alone = get_orientation(Vec3::new(0.0, 0.0, 4.0), up, axis, angle);
-        assert!(close(alone, roll), "{alone:?}");
+        let alone = get_orientation(Vec3::new(0.0, 0.0, 4.0), Vec3::Z, Vec3::X, 0.8);
+        assert!(
+            close(alone, Quat::from_xyzw(0.389_418_33, 0.0, 0.0, 0.921_061)),
+            "{alone:?}"
+        );
     }
 
     /// 0x004CBC40: the roll axis is scaled by sin(angle / 2) as it is, not made unit.
@@ -220,12 +203,11 @@ mod tests {
     /// velocity further off opposite is turned onto as usual.
     #[test]
     fn opposite_is_within_the_tolerance() {
-        assert_eq!(FROM_TO_OPPOSITE_DOT, -1.0);
         let up = Vec3::new(1.0, 0.0, 0.0);
         let half_y = Quat::from_xyzw(0.0, 1.0, 0.0, 0.0);
         let nearly = get_orientation(Vec3::new(-1.0, 1e-4, 0.0), up, NO_ROLL_AXIS, 0.0);
         assert_eq!(nearly, half_y);
-        let off = (2.0 * (TOLERANCE * 100.0)).sqrt() as f32;
+        let off = 0.014_142_135;
         let q = get_orientation(Vec3::new(-1.0, off, 0.0), up, NO_ROLL_AXIS, 0.0);
         assert_ne!(q, half_y);
         let turned = q.rotate(up);
@@ -235,10 +217,9 @@ mod tests {
         );
     }
 
-    /// 0x005ACADE-0x005ACAF5: all four components are the product's, from the inputs alone: a whole unit quaternion,
-    /// the same for the same inputs.
+    /// GetOrientation (0x005ACA20) with a unit roll axis preserves unit length even for oblique inputs.
     #[test]
-    fn the_result_depends_on_the_inputs_alone() {
+    fn an_oblique_turn_with_a_unit_roll_axis_preserves_unit_length() {
         let (velocity, up, axis, angle) = (
             Vec3::new(0.3, -0.5, 0.8),
             Vec3::new(0.1, 0.2, 0.9),
@@ -246,13 +227,6 @@ mod tests {
             1.3,
         );
         let first = get_orientation(velocity, up, axis, angle);
-        let _other = get_orientation(
-            Vec3::new(1.0, 1.0, 1.0),
-            Vec3::new(0.0, 1.0, 0.0),
-            Vec3::new(1.0, 0.0, 0.0),
-            -2.0,
-        );
-        assert_eq!(first, get_orientation(velocity, up, axis, angle));
         assert!((first.dot(first) - 1.0).abs() < 1e-5, "{first:?}");
     }
 
@@ -308,49 +282,36 @@ mod tests {
         .scale
     }
 
-    /// 0x00583674-0x00583681 (RenderPasses 0x00583994-0x005839A1): an opacity (+0x360) of 0 or below draws none.
+    /// Render (0x00583640) and RenderPasses (0x00583994) skip all particles only for opacity <= 0.
     #[test]
-    fn nothing_is_drawn_with_an_opacity_of_0_or_below() {
-        assert_eq!(object_node_emitter_mesh_shown(0.0, 3), 0);
-        assert_eq!(object_node_emitter_mesh_shown(-0.0, 3), 0);
-        assert_eq!(object_node_emitter_mesh_shown(-0.5, 3), 0);
+    fn opacity_gates_the_whole_mesh_batch() {
+        for (opacity, count, shown) in [
+            (0.0, 3, 0),
+            (-0.0, 3, 0),
+            (-0.5, 3, 0),
+            (0.25, 3, 3),
+            (1.0, 0, 0),
+            (f32::NAN, 3, 3),
+        ] {
+            assert_eq!(object_node_emitter_mesh_shown(opacity, count), shown, "{opacity}");
+        }
     }
 
-    /// 0x0058370C-0x00583912 (RenderPasses 0x00583A2C-0x00583C32): with an opacity over 0, every particle, 0 to
-    /// count - 1; none of a count of 0 (0x00583691). The gate's `TEST AH, 0x1` / `JZ` (0x0058367E, RenderPasses
-    /// 0x0058399E) leaves only with C0 clear, and an unordered compare sets it: an opacity that is not a number is not
-    /// turned away.
+    /// Render (0x00583769-0x005837B5) samples the ramp at the life fraction.
+    /// Infinite life overrides a negative age. NaN reaches the last key.
     #[test]
-    fn every_particle_is_drawn_with_an_opacity_over_0() {
-        assert_eq!(object_node_emitter_mesh_shown(0.25, 3), 3);
-        assert_eq!(object_node_emitter_mesh_shown(1.0, 0), 0);
-        assert_eq!(object_node_emitter_mesh_shown(f32::NAN, 3), 3);
-    }
-
-    /// 0x00583769-0x00583789 (RenderPasses 0x00583A89-0x00583AA9): an inverse life of exactly -1 is a share of 0,
-    /// tested before the age.
-    #[test]
-    fn an_inverse_life_of_minus_1_is_a_share_of_0() {
-        assert_eq!(scale_at(0.75, -1.0), 1.0);
-        assert_eq!(scale_at(-0.5, -1.0), 1.0);
-    }
-
-    /// 0x0058378F-0x0058379E, 0x00583944 (RenderPasses 0x00583AAF-0x00583ABE, 0x00583C64): a negative age is a share
-    /// of 1.
-    #[test]
-    fn a_negative_age_is_a_share_of_1() {
-        assert_eq!(scale_at(-0.5, 0.5), 3.0);
-    }
-
-    /// 0x005837A4-0x005837B5, 0x00583946 (RenderPasses 0x00583AC4-0x00583AD5, 0x00583C66): the share is age x inverse
-    /// life, held at 1 from 1 up; a negative inverse life (not -1) gives a negative share, read as key 0; a NaN share
-    /// is passed on, and the age map reads its last key.
-    #[test]
-    fn the_share_is_age_times_inverse_life_held_at_1() {
-        assert_eq!(scale_at(0.25, 2.0), 2.0);
-        assert_eq!(scale_at(1.0, 2.0), 3.0);
-        assert_eq!(scale_at(0.5, -0.5), 1.0);
-        assert_eq!(scale_at(f32::NAN, 0.5), 3.0);
+    fn mesh_scale_reads_the_age_map_at_the_life_fraction() {
+        for (age, inverse, scale) in [
+            (0.75, -1.0, 1.0),
+            (-0.5, -1.0, 1.0),
+            (-0.5, 0.5, 3.0),
+            (0.25, 2.0, 2.0),
+            (1.0, 2.0, 3.0),
+            (0.5, -0.5, 1.0),
+            (f32::NAN, 0.5, 3.0),
+        ] {
+            assert_eq!(scale_at(age, inverse), scale, "age {age}, inverse {inverse}");
+        }
     }
 
     /// The EvaluateAgeMap tail 0x0056098A (called at 0x00583802, RenderPasses 0x00583B22), written to the submission's
@@ -393,9 +354,9 @@ mod tests {
         let live = live_with([1.0; 4], 1.0);
         let p = mesh_particle(0.0, 1.0, 1.0);
         let tinted = object_node_emitter_mesh_render(&map, Vec3::Z, &live, &p, opacity, Some([0.5, 2.0, 4.0, tint]));
-        assert_eq!(tinted.colour, [0.5, 2.0, 4.0, tint * (a * opacity)]);
+        assert_eq!(tinted.colour, [0.5, 2.0, 4.0, 0.021]);
         let plain = object_node_emitter_mesh_render(&map, Vec3::Z, &live, &p, opacity, None);
-        assert_eq!(plain.colour, [1.0, 1.0, 1.0, a * opacity]);
+        assert_eq!(plain.colour, [1.0, 1.0, 1.0, 0.030_000_001]);
     }
 
     /// 0x005609AE-0x005609CC, 0x005838CF-0x005838E1 (RenderPasses 0x00583BEF-0x00583C01): one scale, the age map's
@@ -422,13 +383,18 @@ mod tests {
         let up = Vec3::X;
         let p = mesh_particle(0.0, 1.0, 1.0);
         let look = object_node_emitter_mesh_render(&ramp(), up, &live_with([1.0; 4], 1.0), &p, 1.0, None);
-        assert_eq!(look.turn, get_orientation(p.velocity, up, p.axes.a, p.angle));
+        // The model turns from X to Y, with another 0.5 radians of roll around Z.
+        assert_eq!(look.turn, Quat::from_xyzw(0.0, 0.0, 0.860_065_5, 0.510_183_5));
         let still = Particle {
             velocity: Vec3::ZERO,
             ..p
         };
         let look = object_node_emitter_mesh_render(&ramp(), up, &live_with([1.0; 4], 1.0), &still, 1.0, None);
-        assert_eq!(look.turn, get_orientation(Vec3::ZERO, up, p.axes.a, p.angle));
+        // At rest it turns from Z to X after the same roll.
+        assert_eq!(
+            look.turn,
+            Quat::from_xyzw(0.174_941_02, 0.685_124_5, 0.174_941_02, 0.685_124_5)
+        );
     }
 
     /// 0x005838AA (RenderPasses 0x00583BCA): the model is placed at the particle's position.

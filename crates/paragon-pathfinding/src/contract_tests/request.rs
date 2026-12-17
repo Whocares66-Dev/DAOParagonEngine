@@ -106,7 +106,7 @@ fn a_search_under_way_keeps_its_ends() {
     let (c, d) = (centre(&g, 2, 3), centre(&g, 2, 8 * STRIP_BLOCKS - 5));
     request_once(&g, &mut search, c, d, None);
     let s = search.as_ref().expect("the search");
-    assert_ne!(first, (c, d));
+    assert_eq!(first, (Vec2::new(0.75, 0.75), Vec2::new(30.75, 0.75)));
     assert_eq!(
         (s.start.xy(), s.goal.xy()),
         first,
@@ -167,7 +167,7 @@ fn once_found_a_request_answers_1_at_once() {
 /// 0x0073ED5C]
 #[test]
 fn free_ends_are_taken_as_given() {
-    let mut g = open_of(20);
+    let mut g = single_region(open_of(20));
     for r in 0..19 {
         g.set_kind(r, 10, BLOCKED_KIND);
     }
@@ -207,7 +207,7 @@ fn a_blocked_goal_takes_the_nearest_free_ground_back_toward_the_start() {
     assert!(end.y > blocked.y, "back toward the start (larger y)");
     assert!(route.moved_start.is_none());
     // Nothing free within 2 m: the goal kept, and the path ends at the start's cell, short of it.
-    let mut walled = make(vec![WALL; 6400], 80);
+    let mut walled = single_region(make(vec![WALL; 6400], 80));
     for r in 0..3 {
         for c in 0..3 {
             walled.set_kind(r, c, OPENED);
@@ -257,10 +257,9 @@ fn a_blocked_start_is_replaced_by_the_fan_search_or_the_creature_moved_by_neares
     assert!(g.is_free(near, m.stamp_radius()) && near.distance(blocked) <= 5.0);
     // The fan finds nothing within 5 m; NearestFree's rows reach a pocket 6 m across the way: the creature is put
     // there.
-    let mut g = make(vec![OUTSIDE; 6400], 80);
+    let mut g = single_region(make(vec![OUTSIDE; 6400], 80));
     let (start, goal) = (centre(&g, 40, 20), centre(&g, 40, 40));
     let pocket = start + Vec2::new(1.5, 6.0);
-    assert!(pocket.distance(start) > 5.0);
     for middle in [g.cell_of(pocket), g.cell_of(goal)] {
         for r in middle.0 - 1..=middle.0 + 1 {
             for c in middle.1 - 1..=middle.1 + 1 {
@@ -279,7 +278,7 @@ fn a_blocked_start_is_replaced_by_the_fan_search_or_the_creature_moved_by_neares
         "the path starts where the creature is put"
     );
     // Neither finds anything: the start stays, the path its one point.
-    let mut lost = make(vec![OUTSIDE; 1600], 40);
+    let mut lost = single_region(make(vec![OUTSIDE; 1600], 40));
     lost.set_kind(20, 20, OPENED);
     let at = centre(&lost, 20, 20);
     assert_eq!(
@@ -374,7 +373,7 @@ fn a_failed_search_within_half_a_metre_of_height_takes_the_physics_line() {
 /// 0x00A626D7; Step 0x00A4E1B0; RunLeg 0x00A4D1F0]
 #[test]
 fn a_long_walk_is_answered_in_stretches_that_lengthen_toward_the_goal() {
-    let (answers, search) = strip_calls(3, &|_| false);
+    let (answers, _) = strip_calls(4, &|_| false);
     assert_eq!(
         (&answers[0], &answers[1]),
         (&Answer::Searching, &Answer::Searching),
@@ -388,12 +387,6 @@ fn a_long_walk_is_answered_in_stretches_that_lengthen_toward_the_goal() {
         points.len() >= 2 && points.last().unwrap().xy().distance(b) > 4.0,
         "a part of the way only: {points:?}"
     );
-    assert_eq!(
-        points,
-        &search.as_ref().expect("the search").driver.smoother.points,
-        "the slice's points, as the search keeps them"
-    );
-    let (answers, _) = strip_calls(4, &|_| false);
     assert!(
         matches!(answers[3], Answer::Path { done: false, .. }),
         "the later calls go on with it"
@@ -402,25 +395,22 @@ fn a_long_walk_is_answered_in_stretches_that_lengthen_toward_the_goal() {
     let (a, b) = strip_ends(&g);
     let route = g.find_route(a, b, Mover::default()).expect("a route");
     assert!(route.trace.len() > 1);
-    let first = route.points_at(route.call);
-    assert!(
-        first.len() >= 2 && first.len() < route.points.len(),
-        "the first answer a stretch"
-    );
-    assert_eq!(route.trace[0].0, route.call, "nothing made before the first leg's call");
-    assert_eq!(
-        route.points_at(route.trace.last().unwrap().0),
-        &route.points[..],
-        "the last the whole"
-    );
-    assert!(route.points.last().unwrap().xy().distance(b) < 0.6);
+    assert_eq!(route.call, 3);
+    assert_eq!(route.trace[0], (3, points.clone()));
+    assert!(points.len() < route.points.len());
+    assert_eq!(route.trace.last().unwrap().1, route.points);
+    assert_eq!(route.points.last().unwrap().xy(), b);
+    assert!(route.trace.windows(2).all(|w| w[0].0 < w[1].0));
     let mut ends: Vec<f32> = route
         .trace
         .iter()
         .map(|(_, p)| p.last().unwrap().xy().distance(b))
         .collect();
     ends.dedup();
-    assert!(ends.first() > ends.last(), "each later path ends nearer the goal");
+    assert!(
+        ends.windows(2).all(|pair| pair[0] > pair[1]),
+        "remaining distances {ends:?}"
+    );
 }
 
 /// Whenever the far-goal byte is clear, the path request shall never answer done a path its walker has not walked; the

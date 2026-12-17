@@ -619,21 +619,22 @@ mod tests {
         assert_eq!(*row_slot(&slots, 1).get_or_init(|| Some(1)), None);
     }
 
+    /// A missing row and a row with an unavailable model are distinct for
+    /// projectile_model_loads (CProjectile::LoadModel, 0x007E7390).
     #[test]
     fn overlay_changes_discard_cached_projectile_misses() {
-        use super::{ProjectileModelCache, projectile_model};
+        use crate::test_support::gda_rows;
+        use paragon_core::world::game::Data;
 
         let game = std::env::temp_dir().join(format!("paragon-projectiles-{}", std::process::id()));
         let index = paragon_assets::Index::build(&game, None, None).unwrap();
-        let slot = || row_slot(&index.kept(ProjectileModelCache::default).0, 7);
-        assert_eq!(projectile_model(&index, 7), None);
-        assert_eq!(slot().get(), Some(&None));
-        index.add_virtual_file("mod", "prj_base.gda", Vec::new());
-        assert!(slot().get().is_none());
-        assert_eq!(projectile_model(&index, 7), None);
-        assert_eq!(slot().get(), Some(&None));
+        index.add_virtual_file("base", "m2da_base.gda", gda_rows("Worksheet", &[(1006, "prj_")]));
+        let loads = || super::InstallData::new(&index, None).projectile_model_loads(7);
+        assert_eq!(loads(), None);
+        index.add_virtual_file("mod", "prj_base.gda", gda_rows("ModelName", &[(7, "missing")]));
+        assert_eq!(loads(), Some(false));
         assert!(index.remove_virtual_file("mod", "prj_base.gda"));
-        assert!(slot().get().is_none());
+        assert_eq!(loads(), None);
     }
 
     fn node(parent: Option<usize>, at: [f32; 3], chunk: Option<&str>) -> paragon_assets::Node {
@@ -660,8 +661,9 @@ mod tests {
         }
     }
 
+    /// LoadModel (0x007E7390) measures edges 1–0 and 1–2 of the bounds (0x00543010).
     #[test]
-    fn model_length_and_width_computes_y_and_x_extents_once() {
+    fn model_length_and_width_include_translated_children() {
         let shaft = ([-0.02, -0.5, -0.02], [0.02, 0.4, 0.02]);
         let head = ([-0.3, -0.1, -0.05], [0.3, 0.1, 0.05]);
         let boxes = |c: &str| match c {
@@ -675,7 +677,7 @@ mod tests {
         ];
         let (length, width) = model_length_and_width(&nodes, boxes);
         assert!((length - 1.2).abs() < 1e-6, "length={length}");
-        assert!((width - (0.3 + 0.5 - (-0.02))).abs() < 1e-6, "width={width}");
+        assert!((width - 0.82).abs() < 1e-6, "width={width}");
         assert_eq!(model_length_and_width(&[], boxes), (0.0, 0.0));
     }
 }

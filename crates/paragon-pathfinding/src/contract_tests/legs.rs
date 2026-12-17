@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::path_search::corner_is_obtuse;
-use crate::pathfinder::{Coarse, NO_STEP, append_cell_path, corner_is_sharp, turns};
+use crate::pathfinder::{NO_STEP, append_cell_path, corner_is_sharp, turns};
 
 /// A leg's fine path, start first: V[4] to V[0] of the exe's goal-first vector.
 const LEG: [(i32, i32); 5] = [(0, 0), (0, 1), (1, 2), (2, 2), (2, 3)];
@@ -59,13 +59,10 @@ fn each_leg_starts_where_the_last_ones_commit_stopped() {
         "no leg after the last"
     );
     assert_eq!(found.cells.last(), Some(&(2, 23)));
-    let Coarse::Route(nodes) = g.coarse_route((2, 1), (2, 23)) else {
-        panic!("a route")
-    };
     assert_eq!(
-        nodes,
-        vec![(2, 1), (2, 7), (2, 12), (2, 17), (2, 23)],
-        "a leg between each two of them"
+        g.planned_nodes((2, 1), (2, 23)),
+        upper(0..=4),
+        "a leg between each pair of blocks"
     );
 }
 
@@ -105,12 +102,29 @@ fn an_end_off_the_grid_is_no_route() {
     );
 }
 
+/// Setup 0x00A4D8E0 returns 5 before searching any cells when the map abstraction is missing (the test grids carry a
+/// one-block abstraction, so this one's levels are cleared).
+#[test]
+fn setup_rejects_a_missing_map_abstraction() {
+    let mut g = open();
+    g.levels = Arc::new(Vec::new());
+    g.set_kind(5, 5, WALL);
+    let scene = Ground {
+        walks: false,
+        ..Ground::flat(0.0)
+    };
+    assert_eq!(
+        request_once(&g, &mut None, centre(&g, 5, 1), centre(&g, 5, 8), Some(&scene)).answer,
+        Answer::NoPath
+    );
+}
+
 /// If a leg falls short, then the pathfinder shall search the next legs with the penalties and the ring filter off
 /// until a leg reaches its end, from the walk's start when there are no route nodes. [RunLeg 0x00A4D1F0: 0x00A4D2E0,
 /// 0x00A4D3F9, 0x00A4D40C, 0x00A4D81F, 0x00A4D857]
 #[test]
 fn a_leg_after_a_failed_one_is_searched_with_the_penalties_off() {
-    let mut flat = open_of(25);
+    let mut flat = single_region(open_of(25));
     crowd_column(&mut flat, 12);
     let found = flat.search_route((2, 1), (2, 23), wide_mover(&flat)).expect("a search");
     assert!(found.complete && found.barred.is_none(), "{:?}", found.cells);
@@ -364,13 +378,12 @@ fn a_turn_is_sharp_at_60_degrees_or_more() {
         assert_eq!(corner_is_sharp(p1, p2, p3), row.sharp, "{}", row.name);
         assert_eq!(corner_is_sharp(p3, p2, p1), row.sharp, "{}: symmetric", row.name);
     }
-    for (a, c) in [
-        ((0, -4), (3, -3)),
-        ((0, -4), (0, 6)),
-        ((0, -4), (5, 0)),
-        ((2, -1), (1, -3)),
+    for (a, c, want) in [
+        ((0, -4), (3, -3), false),
+        ((0, -4), (0, 6), true),
+        ((0, -4), (5, 0), true),
+        ((2, -1), (1, -3), false),
     ] {
-        let want = corner_is_sharp(a, (0, 0), c);
         for k in [2, 3, 17] {
             assert_eq!(
                 corner_is_sharp((a.0 * k, a.1 * k), (0, 0), c),
@@ -413,7 +426,7 @@ fn a_cell_path_goes_round_walls_and_through_a_door_at_a_cost() {
         .find_path(centre(&g, 8, 1), centre(&g, 8, 8), None, &mut Randoms::default())
         .expect("round the wall");
     assert!(path.len() > 2);
-    let mut door = open();
+    let mut door = single_region(open());
     for r in 0..10 {
         door.set_kind(r, 5, WALL);
     }
@@ -439,7 +452,7 @@ fn a_cell_path_goes_round_walls_and_through_a_door_at_a_cost() {
     let route = door.find_route(a, b, Mover::default()).expect("an answer");
     assert!(route.points.is_empty());
     assert_eq!(route.barred.map(|p| door.cell_of(p)), Some((5, 5)));
-    assert_eq!(route.call, 1, "no coarse level: the 6 on the first call");
+    assert_eq!(route.call, 1, "one region: the 6 on the first call");
     assert!(door.find_path(a, b, None, &mut Randoms::default()).is_none());
     let mut round = door.clone();
     round.set_kind(5, 5, WALL);

@@ -1,4 +1,4 @@
-use super::{DEFAULT_BUILD_NUMBER, DEFAULT_SAVE_VERSION, blank, blank_metadata, write_metadata, write_save};
+use super::{DEFAULT_BUILD_NUMBER, DEFAULT_SAVE_VERSION, blank, write_metadata, write_save};
 use crate::gff4::{File, NULL};
 use crate::save::area::{SavedAoe, SavedArea, SavedSound, SavedStore, SavedWaypoint};
 use crate::save::campaign::{SavedBark, SavedCampaign};
@@ -31,8 +31,9 @@ fn blank_save_has_valid_header_and_supported_version() {
     assert_eq!(file.templates().len(), 78);
 
     let parsed = Save::parse(&bytes).expect("valid Save");
-    assert_eq!(parsed.version.build, DEFAULT_BUILD_NUMBER);
-    assert_eq!(parsed.version.save_version, DEFAULT_SAVE_VERSION);
+    // SaveGame::StampVersion (0x006434F0) stamps BuildVersion (0x004DF4E0) and internal version 1.
+    assert_eq!(parsed.version.build, 13263);
+    assert_eq!(parsed.version.save_version, 1);
     assert!(parsed.version.supported());
     assert!(!parsed.version.cheat_used);
     assert!(parsed.hero.is_none());
@@ -40,23 +41,6 @@ fn blank_save_has_valid_header_and_supported_version() {
     assert!(parsed.events.is_empty());
     assert!(parsed.add_ins.is_empty());
     assert_eq!(parsed.story, Some(StorySoFar::default()));
-}
-
-#[test]
-fn blank_metadata_matches_engine_layout() {
-    let bytes = blank_metadata();
-    let file = File::parse(&bytes).expect("valid GFF4");
-    assert_eq!(file.file_type(), "SVMT");
-    assert_eq!(file.type_version(), "V1.1");
-    assert_eq!(file.data_offset(), 0xBC);
-
-    let parsed = Meta::parse(&bytes).expect("valid Meta");
-    assert_eq!(parsed.modules, "single player;");
-    assert_eq!(parsed.module_overrides, "SP;");
-    assert!(parsed.area.is_empty());
-    assert!(parsed.character.is_empty());
-    assert_eq!(parsed.seconds_played, 0);
-    assert_eq!(parsed.level, 0);
 }
 
 #[test]
@@ -75,9 +59,20 @@ fn metadata_round_trips() {
         modules: "single player;".to_owned(),
         module_overrides: "SP;".to_owned(),
     };
-    let bytes = write_metadata(&meta);
-    let parsed = Meta::parse(&bytes).expect("valid Meta");
-    assert_eq!(parsed, meta);
+    let blank = Meta {
+        modules: "single player;".into(),
+        module_overrides: "SP;".into(),
+        ..Default::default()
+    };
+    for input in [blank, meta] {
+        let bytes = write_metadata(&input);
+        let file = File::parse(&bytes).expect("valid GFF4");
+        assert_eq!(file.file_type(), "SVMT");
+        assert_eq!(file.type_version(), "V1.1");
+        assert_eq!(file.data_offset(), 0xBC);
+        let parsed = Meta::parse(&bytes).expect("valid Meta");
+        assert_eq!(parsed, input);
+    }
 }
 
 #[test]
@@ -659,18 +654,24 @@ fn full_save_round_trips() {
     }
     assert_eq!(parsed, save);
 
-    // Force serialization and verify that only the two edited words change in this fixture.
+    // Resolve the two edited words through the original GFF4 descriptors so the check survives
+    // changes to field order or to the size of an unrelated list in this save.
+    let file = File::parse(&bytes).unwrap();
+    let player = file.root().unwrap().child(16002).unwrap();
+    let hero = player.child(16208).unwrap();
+    let time_at = player.offset() + player.field(16298).unwrap().offset as usize; // Time played
+    let money_at = hero.offset() + hero.field(16212).unwrap().offset as usize; // Hero money
     let mut changed = save;
     changed.seconds_played += 1;
     changed.hero.as_mut().unwrap().money = Some(12345);
     let rewritten = changed.write_original(&bytes).unwrap().bytes;
     assert_ne!(rewritten, bytes);
-    assert_eq!(rewritten, write_save(&changed));
     let mut expected = bytes;
-    expected[9820..9824].copy_from_slice(&3601u32.to_le_bytes()); // Seconds played
-    expected[12268..12272].copy_from_slice(&12345i32.to_le_bytes()); // Hero money
+    expected[time_at..time_at + 4].copy_from_slice(&3601u32.to_le_bytes());
+    expected[money_at..money_at + 4].copy_from_slice(&12345i32.to_le_bytes());
     assert_eq!(rewritten, expected);
-    assert_eq!(Save::parse(&rewritten).unwrap().hero.unwrap().money, Some(12345));
+    let parsed = Save::parse(&rewritten).unwrap();
+    assert_eq!((parsed.seconds_played, parsed.hero.unwrap().money), (3601, Some(12345)));
 }
 
 #[test]

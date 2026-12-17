@@ -28,11 +28,11 @@ pub fn read(text: &str, options: Options) -> Vec<Effect> {
     let mut at = 0;
     while at < text.len() {
         let Some(rel_lt) = text[at..].find('<') else {
-            give_text(&mut builder, &text[at..]);
+            give_text(&mut builder, &text[at..], false);
             break;
         };
         let lt = at + rel_lt;
-        give_text(&mut builder, &text[at..lt]);
+        give_text(&mut builder, &text[at..lt], false);
         let rest = &text[lt..];
         if let Some(next) = skip_markup(&mut builder, rest) {
             at = lt + next;
@@ -103,12 +103,21 @@ fn unescape(text: &str) -> Cow<'_, str> {
     }
 }
 
-fn give_text(builder: &mut Builder, text: &str) {
-    if builder.in_filter() {
-        // CRLF produces an empty chunk between its two separators, which the builder ignores.
-        for line in unescape(text).split_terminator(['\r', '\n']) {
-            builder.text(line);
+/// Character data in the chunks expat hands `OnCharacterData` (0x00469BA0, through `CharacterDataHandler` 0x00469CA0):
+/// a line at a time, and outside a CDATA section each entity reference a chunk of its own, its letter. A CDATA
+/// section's text is as written. CRLF produces an empty chunk between its two separators, which the builder ignores.
+fn give_text(builder: &mut Builder, text: &str, cdata: bool) {
+    for mut line in text.split_terminator(['\r', '\n']) {
+        let entity = |line: &str| {
+            let amp = line.find('&').filter(|_| !cdata)?;
+            Some((amp, amp + line[amp..].find(';')? + 1))
+        };
+        while let Some((amp, end)) = entity(line) {
+            builder.text(&line[..amp]);
+            builder.text(&unescape(&line[amp..end]));
+            line = &line[end..];
         }
+        builder.text(line);
     }
 }
 
@@ -128,7 +137,7 @@ fn skip_markup(builder: &mut Builder, rest: &str) -> Option<usize> {
         let Some(end) = rest.find("]]>") else {
             return Some(rest.len());
         };
-        give_text(builder, &rest[9..end]);
+        give_text(builder, &rest[9..end], true);
         return Some(end + 3);
     }
     if rest.starts_with("<!") {

@@ -47,7 +47,9 @@ pub struct Attachment {
 /// `PhysicsCloth::AttachToShapes` (0x008304F0): the vertices of a cloth of `vertex_count` vertices its attachment
 /// list holds, walked in the file's order. Type 1 holds the vertices inside any of the object's shapes; any other type
 /// first finds its named shape (`FindShapeByName` 0x008391A0, `find`, the shape's index), and where the object has none
-/// the walk ends there, the entries after it unread (the return at 0x008306FA); type 2 then holds the vertices inside
+/// the walk ends there, the entries after it unread (the return at 0x008306FA), as it does at a type other than 1, 2
+/// or 3, whose name `ReadClothAttachment` (0x0058F3E0) never reads and whose empty name `FindShapeByName` (0x0081EBB0)
+/// never finds; type 2 then holds the vertices inside
 /// that shape (`NxCloth::attachToShape` 0x008306FC), type 3 its one vertex (`attachVertexToShape`, 0x00830713 on).
 /// `inside(shape, vertex)` answers whether the vertex at rest lies in the shape (none: in any of the object's). Each
 /// vertex is held once, in the order held; a cloth with no attachment is held nowhere.
@@ -73,7 +75,7 @@ pub fn held(
                 Some(shape) => Some(shape),
                 None => break,
             },
-            _ => continue,
+            _ => break,
         };
         match (attachment.kind, attachment.vertex) {
             (ATTACH_VERTEX, Some(vertex)) => hold(vertex as usize),

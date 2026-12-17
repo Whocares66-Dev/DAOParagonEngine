@@ -46,40 +46,16 @@ mod tests {
     #[test]
     fn a_renderable_is_lit_by_its_kind_and_flags() {
         let cases = [
-            (
-                "a mesh",
-                RENDERABLE_MESH,
-                0,
-                0,
-                Some(LightsChoice::Level { prop: false }),
-            ),
-            (
-                "a cloth",
-                RENDERABLE_CLOTH,
-                0,
-                0,
-                Some(LightsChoice::Level { prop: false }),
-            ),
-            (
-                "kind 8",
-                RENDERABLE_KIND_8,
-                0,
-                0,
-                Some(LightsChoice::Level { prop: false }),
-            ),
-            ("another kind", 2, LIT_AS_FIGURE, OWNER_PROP, None),
-            (
-                "a figure's mesh",
-                RENDERABLE_MESH,
-                LIT_AS_FIGURE,
-                OWNER_PROP,
-                Some(LightsChoice::Figure),
-            ),
+            ("a mesh", 1, 0, 0, Some(LightsChoice::Level { prop: false })),
+            ("a cloth", 10, 0, 0, Some(LightsChoice::Level { prop: false })),
+            ("kind 8", 8, 0, 0, Some(LightsChoice::Level { prop: false })),
+            ("another kind", 2, 0x4000, 0x1_0000, None),
+            ("a figure's mesh", 1, 0x4000, 0x1_0000, Some(LightsChoice::Figure)),
             (
                 "a prop's mesh",
-                RENDERABLE_MESH,
+                1,
                 0,
-                OWNER_PROP,
+                0x1_0000,
                 Some(LightsChoice::Level { prop: true }),
             ),
         ];

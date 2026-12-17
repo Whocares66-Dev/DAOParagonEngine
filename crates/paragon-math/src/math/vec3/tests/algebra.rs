@@ -22,16 +22,12 @@ fn magnitude_is_the_root_of_the_squares_and_zero_for_zero() {
     assert!(Vec3::new(f32::NAN, 0.0, 0.0).length().is_nan());
 }
 
-/// 0x00451990 sums x's and y's squares before z's (`FADDP` at 0x004519A6, then 0x004519AA): the last bit is that
-/// order's, not z-first's.
+/// 0x00451990, after device creation without FPU_PRESERVE (0x00865610).
+/// At 2^24 the first addition loses 0.140625, then 6.890625 rounds to 6.
+/// Summing the small squares first or using a wide sum adds 8 instead.
 #[test]
 fn magnitude_sums_x_and_y_before_z() {
-    let v = Vec3::new(1.0e4, 3.0e-1, 4.0e-1);
-    let [x, y, z] = v.to_array().map(f64::from);
-    assert_eq!(
-        v.length().to_bits(),
-        (((y * y + x * x) + z * z) as f32).sqrt().to_bits()
-    );
+    assert_eq!(Vec3::new(4096.0, 0.375, 2.625).length().to_bits(), 0x4580_0001);
 }
 
 /// 0x004519D0 and 0x0045B080: the difference in single precision first, then the same sum as the magnitude's.
@@ -43,11 +39,8 @@ fn distance_is_the_magnitude_of_the_float_difference() {
     assert_eq!(a.distance(b), b.distance(a));
     assert_eq!(a.distance(a), 0.0);
     let (p, q) = (Vec3::new(1.0e8, 0.0, 0.0), Vec3::new(1.0e8 + 8.0, 3.0, 0.0));
-    assert_eq!(
-        p.distance(q),
-        (q - p).length(),
-        "the difference is rounded to floats before it is squared"
-    );
+    assert_eq!(p.distance(q).to_bits(), 0x4108_B43D);
+    assert_eq!(p.distance_squared(q), 73.0);
 }
 
 /// 0x008D8B60: the 3-D dot product, z counted. Each product is the same pair's, so the order of the vectors is
@@ -86,7 +79,7 @@ fn dot3_rounds_each_product_and_sum_to_a_float() {
     let a = Vec3::new(x, 1.0 + 2.0_f32.powi(-11), 0.0);
     assert_eq!(a.dot(Vec3::new(x, -1.0, 0.0)), 0.0);
     let (a, b) = (Vec3::new(3.0e-4, 1.0e4, 7.0e-4), Vec3::new(0.3, -1.7, 2.9));
-    assert_eq!(a.dot(b).to_bits(), (a.y * b.y + a.x * b.x + a.z * b.z).to_bits());
+    assert_eq!(a.dot(b).to_bits(), 0xC684_CFFF);
 }
 
 /// 0x00451AF0: right-handed, x cross y is z, and a vector crossed with itself is zero.
@@ -125,13 +118,12 @@ fn add_sub_scale_and_negate_work_by_component() {
 fn scale3_0x008d8b00_scales_each_component_rounded_once_to_a_float() {
     assert_eq!(Vec3::new(1.0, -2.0, 3.0) * 2.5, Vec3::new(2.5, -5.0, 7.5));
     let (v, s) = (Vec3::new(1.1, 2.2, -3.3), 0.7_f32);
-    let once = |c: f32| (f64::from(c) * f64::from(s)) as f32;
-    assert_eq!(v * s, Vec3::new(once(v.x), once(v.y), once(v.z)));
+    let expected = [0x3F45_1EB8, 0x3FC5_1EB8, 0xC013_D70A];
+    assert_eq!((v * s).to_array().map(f32::to_bits), expected);
     assert_eq!(Vec3::new(1.0, 2.0, 3.0) * 0.0, Vec3::ZERO);
     let mut in_place = v;
-    in_place *= 0.7;
-    assert_eq!(in_place, v * 0.7);
-    assert_eq!(in_place.to_array(), [1.1_f32 * 0.7, 2.2_f32 * 0.7, -3.3_f32 * 0.7]);
+    in_place *= s;
+    assert_eq!(in_place.to_array().map(f32::to_bits), expected);
 }
 
 /// 0x0053DFA0: the right-handed turn c v + (1 - c)(a.v) a + s (a x v) about the axis as given; the cosine and 1 - c
@@ -158,16 +150,10 @@ fn rotate_about_axis_is_the_right_handed_rodrigues_turn() {
         Vec3::new(0.0, 2.0, 0.0),
         "the axis is not normalised"
     );
-    let (s, c) = (f64::from(angle).sin(), f64::from(angle).cos());
-    let [vx, vy, vz] = v.to_array().map(f64::from);
-    let [ax, ay, az] = a.to_array().map(f64::from);
-    let dot = ax * vx + ay * vy + az * vz;
-    let x = [ay * vz - az * vy, az * vx - ax * vz, ax * vy - ay * vx];
-    let got = v.rotate_about_axis(a, angle).to_array();
-    for i in 0..3 {
-        let want = c * [vx, vy, vz][i] + (1.0 - c) * dot * [ax, ay, az][i] + s * x[i];
-        assert!((f64::from(got[i]) - want).abs() < 1e-6, "{got:?} {want}");
-    }
+    assert!(near(
+        v.rotate_about_axis(a, angle),
+        Vec3::new(0.459_512_7, -0.346_233_76, 0.780_365_47)
+    ));
     let v = Vec3::new(1.0, 2.0, 3.0);
     let axis = Vec3::new(1.0, 1.0, 0.0).normalized();
     let turned = v.rotate_about_axis(axis, 0.7);
@@ -180,23 +166,20 @@ fn rotate_about_axis_is_the_right_handed_rodrigues_turn() {
 #[test]
 fn rotate_about_a_zero_axis_scales_by_the_cosine() {
     let angle = 1.0_f32;
-    let t = (1.0 - f64::from(angle.cos())) as f32;
-    let scale = (1.0 - f64::from(t)) as f32;
-    let turned = Vec3::new(1.0, 2.0, 3.0).rotate_about_axis(Vec3::ZERO, angle).to_array();
-    for (got, v) in turned.iter().zip([1.0_f32, 2.0, 3.0]) {
-        assert!((got - v * scale).abs() < 1e-6, "{turned:?}");
-    }
+    let turned = Vec3::new(1.0, 2.0, 3.0).rotate_about_axis(Vec3::ZERO, angle);
+    assert!(near(turned, Vec3::new(0.540_302_3, 1.080_604_6, 1.620_906_8)));
 }
 
 /// 0x004D47E0: the vector times the float reciprocal of the scalar, which is not each component divided.
 #[test]
 fn divide_scalar_multiplies_by_the_float_reciprocal() {
-    let k = 1.0 / 3.0_f32;
     assert_eq!(
-        Vec3::new(10.0, -7.0, 0.1).divide_scalar(3.0),
-        Vec3::new(10.0 * k, -7.0 * k, 0.1 * k)
+        Vec3::new(10.0, -7.0, 0.1)
+            .divide_scalar(3.0)
+            .to_array()
+            .map(f32::to_bits),
+        [0x4055_5556, 0xC015_5556, 0x3D08_8889]
     );
-    assert_ne!(Vec3::new(10.0, 0.0, 0.0).divide_scalar(3.0).x, 10.0 / 3.0_f32);
     assert_eq!(Vec3::new(2.0, 4.0, 8.0).divide_scalar(0.5), Vec3::new(4.0, 8.0, 16.0));
 }
 
@@ -232,12 +215,12 @@ fn project_onto_a_zero_vector_is_nan() {
 #[test]
 fn vector3_lerp_weighs_each_end_by_its_share() {
     let (a, b, t) = (Vec3::new(3.0, -1.5, 0.2), Vec3::new(7.0, 2.25, -0.6), 0.3f32);
-    let s = 1.0f32 - t;
-    let want = Vec3::new(a.x * s + b.x * t, a.y * s + b.y * t, a.z * s + b.z * t);
-    assert_eq!(a.lerp(b, t), want);
+    assert_eq!(
+        a.lerp(b, t).to_array().map(f32::to_bits),
+        [0x4086_6666, 0xBEBF_FFFE, 0xBD23_D70C]
+    );
     // Not a + (b - a) * t: with a large a, at t = 1 that loses b, where the exe's form keeps it.
     let (a, b) = (Vec3::new(1e8, 1e8, 1e8), Vec3::new(1.0, 1.0, 1.0));
-    assert_eq!(a + (b - a) * 1.0, Vec3::ZERO);
     assert_eq!(a.lerp(b, 1.0), b);
 }
 

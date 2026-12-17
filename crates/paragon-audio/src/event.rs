@@ -305,16 +305,10 @@ mod tests {
     #[test]
     fn a_programmer_selected_definition_plays_the_lines_own_entry() {
         let never = || -> f32 { panic!("a chosen entry draws nothing") };
-        assert_eq!(
-            pick_entry(PROGRAMMER_SELECTED, &[100; 4], Some(2), Some(2), never),
-            Some(2)
-        );
-        assert_eq!(
-            pick_entry(PROGRAMMER_SELECTED, &[100; 4], None, Some(0), never),
-            Some(0)
-        );
-        assert_eq!(pick_entry(PROGRAMMER_SELECTED, &[100; 4], None, Some(4), never), None);
-        assert_eq!(pick_entry(PROGRAMMER_SELECTED, &[1, 3], None, None, || 0.3), Some(1));
+        assert_eq!(pick_entry(5, &[100; 4], Some(2), Some(2), never), Some(2));
+        assert_eq!(pick_entry(5, &[100; 4], None, Some(0), never), Some(0));
+        assert_eq!(pick_entry(5, &[100; 4], None, Some(4), never), None);
+        assert_eq!(pick_entry(5, &[1, 3], None, None, || 0.3), Some(1));
         assert_eq!(
             pick_entry(3, &[1, 1, 1], Some(0), Some(0), never),
             Some(1),
@@ -385,8 +379,8 @@ mod tests {
         assert!(!back("#music:stinger,-1"));
         assert!(!back("#music:stinger,x"));
         assert!(!back("#music:stinger"));
-        assert!(!back(&format!("#music:{},1", crate::music_theme::COMBAT)));
-        assert!(!back(&format!("#music:{},1", crate::music_theme::MAIN)));
+        assert!(!back("#music:combat,1"));
+        assert!(!back("#music:main,1"));
         assert!(back("#music:Main,1"), "the compare is case-sensitive");
         assert!(back("#music:COMBAT,2"));
     }
@@ -396,8 +390,8 @@ mod tests {
     #[test]
     fn a_music_delay_is_its_third_field_in_thousandths_or_the_one_before() {
         let delay = |name: &str, held: f32| parse_music_order(name, held).unwrap().delay;
-        assert_eq!(delay("#music:stinger,1,1500", 0.0), 1500.0 * 0.001_f32);
-        assert_eq!(delay("#music:stinger,0,250ms", 9.0), 250.0 * 0.001_f32);
+        assert_eq!(delay("#music:stinger,1,1500", 0.0), 1.500_000_1);
+        assert_eq!(delay("#music:stinger,0,250ms", 9.0), 0.25);
         assert_eq!(delay("#music:stinger,1", 2.0), 2.0);
         assert_eq!(delay("#music:stinger", 2.0), 2.0);
         assert_eq!(delay("#music:stinger,1,", 2.0), 0.0, "an empty field is wcstod's 0");
@@ -412,7 +406,7 @@ mod tests {
             Some(MusicOrder {
                 track: "stinger".into(),
                 return_to_main: true,
-                delay: 500.0 * crate::ducking::MS_TO_SECONDS
+                delay: 0.5
             })
         );
         assert_eq!(start_track(["#music:"].into_iter()), None);
@@ -433,7 +427,7 @@ mod tests {
         let order = start_track(["#music:first,0,250", "#music:second,1"].into_iter()).unwrap();
         assert_eq!(
             (order.track.as_str(), order.return_to_main, order.delay),
-            ("second", true, 250.0 * crate::ducking::MS_TO_SECONDS)
+            ("second", true, 0.25)
         );
         assert_eq!(start_track(["#music:first,1", "#music:"].into_iter()), None);
     }
@@ -451,7 +445,7 @@ mod tests {
             MusicOrder {
                 track: "main".into(),
                 return_to_main: false,
-                delay: 500.0 * 0.001_f32
+                delay: 0.5
             }
         );
         let order = music_order(["#music:main,1,500", "#music:stinger,1,0"].into_iter()).unwrap();

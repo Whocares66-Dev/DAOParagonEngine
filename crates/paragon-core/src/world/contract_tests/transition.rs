@@ -85,8 +85,8 @@ fn the_arrival_sets_the_light_loading_within_the_list_and_the_swap_otherwise() {
         let under_way = row.kind != LOAD_KIND_NO_ARRIVAL;
         assert_eq!(
             load_state(&w),
-            (under_way, true, 0),
-            "{}: under way or ended, the world map its screen, no error",
+            (under_way, false, 0),
+            "{}: under way or ended, no journey so its own screen (0x006C6092), no error",
             row.name
         );
         assert_eq!(
@@ -417,6 +417,11 @@ fn the_loading_modes_lod_update_runs_only_after_the_party_is_placed() {
 fn the_light_loading_ends_in_the_area_load_steps_with_the_world_map_its_screen() {
     for kind in [LoadKind::LightLoading as i32, LoadKind::AreaTransition as i32] {
         let mut w = bare_world();
+        // A journey under way with the map's scene up as the kind is set (`UseWorldMapAsScreen` 0x006C6060).
+        w.interface_mut()
+            .gui_shown
+            .insert(crate::gui::full_screen::Screen::WorldMap.id());
+        w.world_map_start_travelling("", "", None);
         loading_kind(&mut w, kind);
         assert!(load_state(&w).1, "kind {kind} shows the world map");
         assert!(to_area_load_steps(&mut w), "kind {kind}");

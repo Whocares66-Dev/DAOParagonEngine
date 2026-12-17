@@ -178,8 +178,9 @@ pub trait EffectFiles {
 mod tests {
     use super::*;
 
+    /// Create 0x00461C00 gives each unshared texture its own name, used by all references in that load.
     #[test]
-    fn loaded_renames_unshared_own_targets_and_skips_clone_when_nothing_renamed() {
+    fn each_load_uses_its_own_texture_for_copies_draws_and_dimensions() {
         let mut shared_targets = SharedTargets::default();
         let refused = Arc::new(Program {
             targets: vec![TargetSize {
@@ -191,8 +192,8 @@ mod tests {
             }],
             ..Program::default()
         });
-        let kept = loaded(Arc::clone(&refused), &mut shared_targets);
-        assert!(Arc::ptr_eq(&refused, &kept));
+        let kept = loaded(refused, &mut shared_targets);
+        assert_eq!(kept.targets[0].name.as_ref(), "Temp");
 
         let own_target = Arc::new(Program {
             targets: vec![TargetSize {
@@ -217,7 +218,8 @@ mod tests {
             ..Program::default()
         });
         let instance = loaded(Arc::clone(&own_target), &mut shared_targets);
-        assert!(!Arc::ptr_eq(&own_target, &instance));
+        let second = loaded(own_target, &mut shared_targets);
+        assert_eq!(second.targets[0].name.as_ref(), "Blur_FBE1");
         let renamed = &instance.targets[0].name;
         assert_eq!(renamed.as_ref(), "Blur_FBE0");
         assert_eq!(

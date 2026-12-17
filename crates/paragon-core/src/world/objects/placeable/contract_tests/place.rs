@@ -43,6 +43,17 @@ fn a_placeable_is_the_door_between_two_different_rooms_when_a_state_blocks() {
     );
 }
 
+/// SetLocation (0x00750B10) registers by the room pair and BlockVis alone once the state
+/// table exists. ReadFields (0x00750370) looks up a controller even for appearance zero.
+#[test]
+fn a_blocking_controller_at_appearance_zero_registers_a_door() {
+    let (mut w, p) = made_of(0);
+    words(&mut w, p).rooms.room_1 = 7;
+    words(&mut w, p).rooms.room_2 = 3;
+    let blocks = |appearance, state| (appearance == 0 && (0..12).contains(&state)).then_some(state == 10);
+    assert_eq!(door_of(w.placeable(p), w.model_state(p).unwrap(), blocks), Some((3, 7)));
+}
+
 /// When a placeable is first placed in an area, the placeable shall immediately mark its first entry and queue one
 /// SPAWN to itself if event 3 is enabled. [CCPlaceable::SetLocation 0x00750B10: 0x00750B3C, 0x00750B8D..0x00750BB1,
 /// 0x00750BBB]

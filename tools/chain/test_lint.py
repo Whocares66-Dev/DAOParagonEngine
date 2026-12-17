@@ -22,20 +22,23 @@ def flagged(body, path="crates/x/src/lib.rs"):
 
 
 class Guess(unittest.TestCase):
-    def test_a_guess_word_is_flagged(self):
-        self.assertEqual(flagged("/// The exe's value is assumed.\npub fn f() {}"), [(1, "GUESS")])
-        self.assertEqual(flagged("// A stand-in until it is read.\nfn f() {}"), [(1, "GUESS")])
-        self.assertEqual(flagged("fn f() {} // TODO"), [(1, "GUESS")])
-
-    def test_words_in_plain_use_are_not_flagged(self):
-        # CLAUDE.md's own marker, and the words every past flag of which was plain use.
-        self.assertEqual(flagged("/// Its caller not read."), [(1, "GUESS")])
-        # An inferred mark is the admission itself, whatever words it uses (dev/inferences.csv, #169).
-        self.assertEqual(flagged("/// INFERRED (#169): the test at 0x00764186 is not read."), [])
-        for line in ("/// The fade's length: inferred (#169).",
-                     "/// The fitted slice's bounds.", "    Entity::PLACEHOLDER", "/// For now the clip plays on.",
-                     "/// The header's temporary `Attribute<short>` is the exe's."):
-            self.assertEqual(flagged(line), [], line)
+    def test_guess_words_plain_usage_and_explicit_inferences(self):
+        cases = [
+            ("/// The exe's value is assumed.\npub fn f() {}", [(1, "GUESS")]),
+            ("// A stand-in until it is read.\nfn f() {}", [(1, "GUESS")]),
+            ("fn f() {} // TODO", [(1, "GUESS")]),
+            ("/// Its caller not read.", [(1, "GUESS")]),
+            # The explicit inference marker already records the uncertainty (#169).
+            ("/// INFERRED (#169): the test at 0x00764186 is not read.", []),
+            ("/// The fade's length: inferred (#169).", []),
+            ("/// The fitted slice's bounds.", []),
+            ("    Entity::PLACEHOLDER", []),
+            ("/// For now the clip plays on.", []),
+            ("/// The header's temporary `Attribute<short>` is the exe's.", []),
+        ]
+        for body, expected in cases:
+            with self.subTest(body=body):
+                self.assertEqual(flagged(body), expected)
 
     def test_numbers_are_not_judged(self):
         for literal in ("82", "0x52", "0.5", "1e-6", "65505.0 // 0x00401000"):

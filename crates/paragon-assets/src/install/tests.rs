@@ -171,6 +171,85 @@ fn mixed_case_lookups_preserve_resource_and_copy_order() {
     let _ = fs::remove_dir_all(root);
 }
 
+/// FindFiles (0x004C97C0) and DirectorySource::Scan (0x004CF690) pass the original archive name.
+/// AddSource (0x004C7EA0) passes it unchanged to ResourceSource (0x004E6C50).
+/// IndexSourceByType (0x004C7C50) inserts a later name first, using ECString::operator< (0x00414600).
+/// The lookup key itself is case-insensitive (0x004C5C80).
+#[test]
+fn archive_priority_uses_case_sensitive_source_names() {
+    let game = temp_dir("archive_case");
+    let data = game.join("packages/core/data");
+    for (archive, payload) in [("a.erf", b"one"), ("Z.ERF", b"two")] {
+        write(
+            &data.join(archive),
+            &make_erf(erf::Version::V20, 0, &[("pick.gda", payload)]),
+        );
+    }
+    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    let picked = index.read("PICK.GDA").unwrap();
+    drop(index);
+    fs::remove_dir_all(game).unwrap();
+    assert_eq!(picked, b"one");
+}
+
+/// DirectorySource::Add (0x004D01E0) checks loose names with strictSingleDot false.
+/// ErfSource::ReadDirectory (0x004D1040) accepts the literal entry names.
+#[test]
+fn only_valid_loose_names_can_shadow_an_archive() {
+    let game = temp_dir("loose_names");
+    let loose = game.join("packages/core/override");
+    let long = format!("λ{}.gda", "X".repeat(160));
+    let too_long = format!("{}.gda", "x".repeat(29));
+    let invalid = [
+        long.as_str(),
+        &too_long,
+        "noextension",
+        ".gda",
+        "notes.json",
+        "café.gda",
+        "a+b.gda",
+    ];
+    for name in invalid {
+        write(&loose.join(name), b"loose");
+    }
+    write(
+        &game.join("packages/core/data/base.erf"),
+        &make_erf(erf::Version::V20, 0, &[("a+b.gda", b"archive")]),
+    );
+    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    let found: Vec<_> = invalid.into_iter().filter(|name| index.file(name).is_some()).collect();
+    let picked = index.read("a+b.gda").unwrap();
+    drop(index);
+    fs::remove_dir_all(game).unwrap();
+    assert!(found.is_empty(), "invalid loose names: {found:?}");
+    assert_eq!(picked, b"archive");
+}
+
+/// ListNames (0x004E6A90) lists zero-length entries. FindResource (0x004C5C80) keeps
+/// searching when ResourceSource::Find returns null for one.
+#[test]
+fn empty_archive_entries_are_listed_but_skipped_on_read() {
+    let game = temp_dir("empty_erf");
+    let data = game.join("packages/core/data");
+    write(
+        &data.join("a.erf"),
+        &make_erf(erf::Version::V20, 0, &[("pick.gda", b"base")]),
+    );
+    write(
+        &data.join("z.erf"),
+        &make_erf(erf::Version::V20, 0, &[("pick.gda", b""), ("empty.gda", b"")]),
+    );
+    let index = crate::Index::build(&game, None, None).unwrap();
+    let listed = index.listed_files(".gda").unwrap();
+    let picked = index.read("pick.gda").unwrap();
+    let missing = index.read("empty.gda");
+    drop(index);
+    fs::remove_dir_all(game).unwrap();
+    assert_eq!(listed, ["empty.gda", "pick.gda"]);
+    assert_eq!(picked, b"base");
+    assert!(!missing.unwrap_err().is_read_error());
+}
+
 #[test]
 fn encrypted_erf_and_plain_copies_and_addins() {
     let root = temp_dir("addins");
@@ -260,7 +339,7 @@ fn read_error_vs_not_found() {
 
     let loose = game.join("packages/core/override/shrink.dat");
     write(&loose, b"1234567890");
-    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    let index = crate::Index::build(&game, None, None).unwrap();
 
     // Missing resource -> NotFound
     let missing = index.read("does_not_exist.gda").unwrap_err();
@@ -271,7 +350,7 @@ fn read_error_vs_not_found() {
     fs::create_dir(&loose).unwrap();
     let err = index.read("shrink.dat").unwrap_err();
     assert!(err.is_read_error());
-    assert!(err.to_string().starts_with("read error: "));
+    assert!(err.0.contains("shrink.dat"), "{err}");
 
     // Deleted file -> NotFound (vanished since index)
     fs::remove_dir(&loose).unwrap();
@@ -288,7 +367,7 @@ fn an_indexed_archive_reports_short_reads_and_can_reopen_after_failure() {
     let archive = game.join("packages/core/data/equipment.erf");
     let bytes = make_erf(erf::Version::V20, 0, &[("equipped.uti", b"payload")]);
     write(&archive, &bytes);
-    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    let index = crate::Index::build(&game, None, None).unwrap();
 
     write(&archive, b"incomplete directory");
     let error = index.read("equipped.uti").unwrap_err();

@@ -107,38 +107,34 @@ pub fn sort_by_layer<T>(list: &mut [T], layer: impl Fn(&T) -> u32) {
 mod tests {
     use super::*;
 
-    /// Ties come out reversed (0x00456900): the Fade's .arl lists da_bloom, da_hsvmatrix, da_fade and a capture of its
-    /// frame draws da_fade first (dev/FRAME_EFFECTS.md, #206).
+    /// Sort 0x00457250 uses unsigned layers. Insertion sort 0x00456900 places each equal layer
+    /// before its predecessors, as seen in the Fade's .arl (dev/FRAME_EFFECTS.md, #206).
     #[test]
-    fn the_sort_reverses_ties() {
-        let mut list = [("da_bloom", 10), ("da_hsvmatrix", 20), ("da_fade", 10)];
-        sort_by_layer(&mut list, |e| e.1);
-        assert_eq!(list.map(|e| e.0), ["da_fade", "da_bloom", "da_hsvmatrix"]);
-        let mut list = [("a", 5), ("b", 1), ("c", 5), ("d", 3), ("e", 1)];
-        sort_by_layer(&mut list, |e| e.1);
-        assert_eq!(list.map(|e| e.0), ["e", "b", "d", "c", "a"]);
-    }
-
-    /// Sort 0x00457250 hands the whole range to _Sort (0x00457284), and the insertion sort's walk-back (0x00456950)
-    /// stops only at a smaller layer: every list comes out lowest layer first; an empty or single list is left
-    /// (0x00456909).
-    #[test]
-    fn the_sort_orders_the_whole_list_by_layer() {
-        let mut list = [("a", 30), ("b", 0), ("c", 20), ("d", 10), ("e", 5), ("f", 40), ("g", 1)];
-        sort_by_layer(&mut list, |e| e.1);
-        assert_eq!(list.map(|e| e.0), ["b", "g", "e", "d", "c", "a", "f"]);
-        let mut empty: [(&str, u32); 0] = [];
-        sort_by_layer(&mut empty, |e| e.1);
-        let mut one = [("a", 7)];
-        sort_by_layer(&mut one, |e| e.1);
-        assert_eq!(one, [("a", 7)]);
-    }
-
-    /// The compare is unsigned (`ja` at 0x00456930 and 0x0045695C): a layer written negative sorts after every other.
-    #[test]
-    fn a_negative_layer_sorts_last() {
-        let mut list = [("negative", -1i32 as u32), ("high", 1000), ("low", 0)];
-        sort_by_layer(&mut list, |e| e.1);
-        assert_eq!(list.map(|e| e.0), ["low", "high", "negative"]);
+    fn layers_sort_unsigned_and_reverse_ties() {
+        let cases: &[(&[(&str, u32)], &[&str])] = &[
+            (&[], &[]),
+            (&[("a", 7)], &["a"]),
+            (
+                &[("da_bloom", 10), ("da_hsvmatrix", 20), ("da_fade", 10)],
+                &["da_fade", "da_bloom", "da_hsvmatrix"],
+            ),
+            (
+                &[("a", 5), ("b", 1), ("c", 5), ("d", 3), ("e", 1)],
+                &["e", "b", "d", "c", "a"],
+            ),
+            (
+                &[("a", 30), ("b", 0), ("c", 20), ("d", 10), ("e", 5), ("f", 40), ("g", 1)],
+                &["b", "g", "e", "d", "c", "a", "f"],
+            ),
+            (
+                &[("negative", u32::MAX), ("high", 1000), ("low", 0)],
+                &["low", "high", "negative"],
+            ),
+        ];
+        for &(input, expected) in cases {
+            let mut list = input.to_vec();
+            sort_by_layer(&mut list, |e| e.1);
+            assert_eq!(list.iter().map(|e| e.0).collect::<Vec<_>>(), expected, "{input:?}");
+        }
     }
 }

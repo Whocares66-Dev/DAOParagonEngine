@@ -123,7 +123,7 @@ fn install() -> Option<Index> {
     if !game.join("bin_ship").exists() {
         return None;
     }
-    Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).ok()
+    Some(Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index"))
 }
 
 /// What the walk found of one label, over every struct.
@@ -143,9 +143,11 @@ fn every_placeable_struct_is_written_as_it_was_read() {
     let Some(name) = std::env::var("PARAGON_TEST_SAVE").ok() else {
         return;
     };
-    let (Some(index), Some(path)) = (install(), paragon_assets::save::find_save(&name)) else {
+    let Some(index) = install() else { return };
+    let Some(name) = name.split(',').map(str::trim).find(|s| !s.is_empty()) else {
         return;
     };
+    let path = paragon_assets::save::find_save(name).unwrap_or_else(|| panic!("cannot find requested save {name}"));
     let bytes = std::fs::read(&path).expect("the save");
     let file = gff4::File::parse(&bytes).expect("a GFF4 file");
     let data = InstallData::new(&index, None);

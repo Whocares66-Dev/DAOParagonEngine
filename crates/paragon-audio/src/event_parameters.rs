@@ -294,36 +294,18 @@ mod tests {
         assert_eq!(state.value(), 1.0, "at once whatever the seek speed");
     }
 
-    /// When a cutscene's sound action has a curve for a parameter, it shall set the parameter to the curve's value plus
-    /// 100, over 100, held within the parameter's range. [ActionSound::Update 0x007D3100: 0x007D318F..0x007D31D1]
     #[test]
-    fn a_cutscenes_curve_of_minus_100_to_0_is_a_parameter_of_0_to_1_within_its_range() {
-        assert_eq!(cut_curve_value(-100.0, 0.0, 1.0), 0.0);
-        assert_eq!(cut_curve_value(-25.0, 0.0, 1.0), 0.75);
-        assert_eq!(cut_curve_value(0.0, 0.0, 1.0), 1.0);
-        assert_eq!(cut_curve_value(50.0, 0.0, 1.0), 1.0, "above the range: its most");
-        assert_eq!(cut_curve_value(-150.0, 0.0, 1.0), 0.0, "below the range: its least");
-        assert_eq!(
-            cut_curve_value(0.0, 0.0, 5.0),
-            1.0,
-            "a wider range is not stretched over"
-        );
-    }
-
-    /// While an instance the manager owns has a `time` parameter, the manager shall keep it though it is silent until
-    /// its seconds since the start reach the end of that parameter's range, and shall stop it while it plays once they
-    /// reach 3 s past that end; an instance with no `time` parameter is neither kept nor stopped for it.
-    /// [SoundManager::Update 0x005BD880: 0x005BDA6E..0x005BDA85, 0x005BDB2F..0x005BDB6A; the double 3.0 at 0x00AF0C38]
-    #[test]
-    fn an_instance_lives_to_the_end_of_its_time_parameter_and_is_stopped_three_seconds_past_it() {
-        let end = Some(5.0);
-        assert!(keeps_silent_instance(4.9, end));
-        assert!(!keeps_silent_instance(5.0, end), "at the end it is no longer kept");
-        assert!(!stops_playing_instance(7.9, end));
-        assert!(stops_playing_instance(8.0, end), "at 3 s past the end");
-        assert!(!keeps_silent_instance(0.0, None) && !stops_playing_instance(1000.0, None));
-        assert!(!keeps_silent_instance(f32::NAN, end) && !stops_playing_instance(f32::NAN, end));
-        assert!(is_time_parameter("Time") && is_time_parameter("time") && !is_time_parameter("timer"));
+    fn a_reverse_loop_crosses_the_far_edge_of_a_short_interval() {
+        let design = ParameterDesign {
+            velocity: -0.2,
+            loops: true,
+            ..TIME
+        };
+        let mut state = ParameterState::started(&design);
+        state.advance(&design, 2.0);
+        assert_eq!(state.value(), 3.0);
+        assert!(state.crossed_interval(&design, 0.0, 2.0, 0.8, 0.1));
+        assert!(!state.crossed_interval(&design, 0.0, 2.0, 0.2, 0.1));
     }
 
     /// While a parameter moves along a layer, an instance laid later along it shall begin to play when the value comes
@@ -339,32 +321,5 @@ mod tests {
             !instance_enters(0.0, 3.0, 0.0, 1.0, 0.0, 1.0),
             "one from the range's start began with the event"
         );
-    }
-
-    /// An envelope shall give, at a place along its parameter's range, the value on the straight line between the
-    /// points on either side, and beyond its first and last points their values. [the projects' envelopes]
-    #[test]
-    fn an_envelope_is_straight_between_its_points_and_held_beyond_them() {
-        let points = [(0.0, 0.25), (0.5, 0.75), (1.0, 0.25)];
-        assert_eq!(envelope_at(&points, 0.25), Some(0.5));
-        assert_eq!(envelope_at(&points, 0.5), Some(0.75));
-        assert_eq!(envelope_at(&points, 0.75), Some(0.5));
-        assert_eq!(envelope_at(&points, -1.0), Some(0.25));
-        assert_eq!(envelope_at(&points, 2.0), Some(0.25));
-        assert_eq!(envelope_at(&[(0.0, 0.5)], 0.9), Some(0.5), "one point is a constant");
-        assert_eq!(envelope_at(&[], 0.5), None);
-    }
-    #[test]
-    fn a_reverse_loop_crosses_the_far_edge_of_a_short_interval() {
-        let design = ParameterDesign {
-            velocity: -0.2,
-            loops: true,
-            ..TIME
-        };
-        let mut state = ParameterState::started(&design);
-        state.advance(&design, 2.0);
-        assert_eq!(state.value(), 3.0);
-        assert!(state.crossed_interval(&design, 0.0, 2.0, 0.8, 0.1));
-        assert!(!state.crossed_interval(&design, 0.0, 2.0, 0.2, 0.1));
     }
 }

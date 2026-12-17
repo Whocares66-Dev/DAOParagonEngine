@@ -51,9 +51,9 @@ impl WeightRequests {
     }
 
     /// `AnimWeightRequests::SetRequest` (0x007F4D10): `weight` of `kind` filed under `slot` (the list grows to hold
-    /// it) and applied with the blend `blend` (a rate in units a second, `SetLinear` 0x00815130; negative: the
-    /// animation's own). `attached` is whether there is an animation to apply to at all (`Apply` returns at once
-    /// without).
+    /// it) and applied with the blend `blend` (a rate in units a second, `SetLinear` 0x00815130; -1: at once,
+    /// `ModelAnimationTree::SetWeight` 0x00813740). `attached` is whether there is an animation to apply to at all
+    /// (`Apply` returns at once without).
     pub fn set_request(
         &mut self,
         slot: usize,
@@ -109,81 +109,29 @@ mod tests {
         assert_eq!(r.set_request(0, RequestKind::Raise, 0.4, 0.3, false), None);
     }
 
-    /// No request, or no mode-1 request, gives the weight 0 (0x007F4A5F).
+    /// Apply (0x007F4A50) takes the greatest raise, multiplies by each nonnegative
+    /// scale and clamps the product to [0, 1]. Unordered or nonpositive results give +0.
     #[test]
-    fn no_raise_gives_weight_zero() {
-        assert_eq!(WeightRequests::default().combined().to_bits(), 0.0f32.to_bits());
-        assert_eq!(
-            requests(&[(RequestKind::Scale, 0.5)]).combined().to_bits(),
-            0.0f32.to_bits()
-        );
-    }
-
-    /// The largest mode-1 weight wins; a negative or NaN one never does (0x007F4AD0).
-    #[test]
-    fn the_largest_raise_wins() {
-        assert_eq!(
-            requests(&[
-                (RequestKind::Raise, 0.4),
-                (RequestKind::Raise, 0.8),
-                (RequestKind::Raise, 0.6)
-            ])
-            .combined(),
-            0.8
-        );
-        assert_eq!(
-            requests(&[(RequestKind::Raise, 0.3), (RequestKind::Raise, f32::NAN)]).combined(),
-            0.3
-        );
-        assert_eq!(
-            requests(&[(RequestKind::Raise, -0.5)]).combined().to_bits(),
-            0.0f32.to_bits()
-        );
-    }
-
-    /// Each mode-2 weight scales the result, one not above 0 (NaN too) scaling it to 0 (0x007F4B57).
-    #[test]
-    fn each_scaler_multiplies_floored_at_zero() {
-        assert_eq!(
-            requests(&[
-                (RequestKind::Raise, 0.8),
-                (RequestKind::Scale, 0.5),
-                (RequestKind::Scale, 0.5)
-            ])
-            .combined(),
-            0.2
-        );
-        assert_eq!(
-            requests(&[(RequestKind::Raise, 0.8), (RequestKind::Scale, -3.0)])
-                .combined()
-                .to_bits(),
-            0.0f32.to_bits()
-        );
-        assert_eq!(
-            requests(&[(RequestKind::Raise, 0.8), (RequestKind::Scale, -0.0)])
-                .combined()
-                .to_bits(),
-            0.0f32.to_bits()
-        );
-        assert_eq!(
-            requests(&[(RequestKind::Raise, 0.8), (RequestKind::Scale, f32::NAN)])
-                .combined()
-                .to_bits(),
-            0.0f32.to_bits()
-        );
-    }
-
-    /// The product is clamped to 0..=1, anything not above 0 (NaN included) giving +0 (0x007F4B9D).
-    #[test]
-    fn the_product_is_clamped_to_unit() {
-        assert_eq!(
-            requests(&[(RequestKind::Raise, 0.8), (RequestKind::Scale, 9.0)]).combined(),
-            1.0
-        );
-        assert_eq!(requests(&[(RequestKind::Raise, 1.0)]).combined(), 1.0);
-        assert_eq!(requests(&[(RequestKind::Raise, 0.25)]).combined(), 0.25);
-        let nan = requests(&[(RequestKind::Raise, f32::INFINITY), (RequestKind::Scale, 0.0)]).combined();
-        assert_eq!(nan.to_bits(), 0.0f32.to_bits());
+    fn combined_weight_uses_the_largest_raise_and_all_scales() {
+        use RequestKind::{Raise, Scale};
+        let cases: &[(&[(RequestKind, f32)], f32)] = &[
+            (&[], 0.0),
+            (&[(Scale, 0.5)], 0.0),
+            (&[(Raise, 0.4), (Raise, 0.8), (Raise, 0.6)], 0.8),
+            (&[(Raise, 0.3), (Raise, f32::NAN)], 0.3),
+            (&[(Raise, -0.5)], 0.0),
+            (&[(Raise, 0.8), (Scale, 0.5), (Scale, 0.5)], 0.2),
+            (&[(Raise, 0.8), (Scale, -3.0)], 0.0),
+            (&[(Raise, 0.8), (Scale, -0.0)], 0.0),
+            (&[(Raise, 0.8), (Scale, f32::NAN)], 0.0),
+            (&[(Raise, 0.8), (Scale, 9.0)], 1.0),
+            (&[(Raise, 1.0)], 1.0),
+            (&[(Raise, 0.25)], 0.25),
+            (&[(Raise, f32::INFINITY), (Scale, 0.0)], 0.0),
+        ];
+        for &(slots, expected) in cases {
+            assert_eq!(requests(slots).combined().to_bits(), expected.to_bits(), "{slots:?}");
+        }
     }
 
     /// Until the clip is added, each apply asks to add it with the weight and blend; a failed add is tried again

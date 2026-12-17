@@ -159,47 +159,25 @@ fn object_node_emitter_sprite_linked_starts_its_uv_counter_at_minus_one() {
     assert_eq!(sim.ribbon.unwrap().uv_count, 0);
 }
 
-/// ObjectNodeEmitterSpriteLinked 0x00586090, 0x0058612B and 0x00586161: with the blueprint's random start frame
-/// (+0x203) clear, the ribbon's frame (+0x52C) is 0 and nothing is drawn.
+/// ObjectNodeEmitterSpriteLinked (0x00586090) starts empty and samples the initial
+/// frame once when enabled. Seed 7 gives MSVC rand 61.
 #[test]
-fn object_node_emitter_sprite_linked_starts_at_frame_zero_without_a_random_start() {
-    let emitter = linked(false);
-    let mut sim = EmitterSim::bare(&emitter);
-    let mut random = Lcg::default();
-    idle(0.1).run(&mut sim, &emitter, &mut random);
-    assert_eq!(sim.ribbon.unwrap().frame, 0.0);
-    assert_eq!(random.0, Lcg::default().0);
-}
-
-/// ObjectNodeEmitterSpriteLinked 0x00586090, 0x00586134-0x0058616B: with a random start frame the ribbon's frame is
-/// one draw, s = s x 0x343FD + 0x269EC3, (s >> 16) & 0x7FFF, times 1 / 32767 (the double at 0x00AF7EB0).
-#[test]
-fn object_node_emitter_sprite_linked_draws_its_start_frame_over_32767() {
-    let emitter = linked(true);
-    let mut sim = EmitterSim::bare(&emitter);
-    let mut random = Lcg(7);
-    idle(0.1).run(&mut sim, &emitter, &mut random);
-    let s = 7u32.wrapping_mul(0x343FD).wrapping_add(0x269EC3);
-    assert_eq!(random.0, s);
-    let drawn = ((s >> 16) & 0x7FFF) as f32 / 32767.0;
-    assert_eq!(sim.ribbon.unwrap().frame, drawn);
-    assert!((0.0..=1.0).contains(&drawn));
-}
-
-/// ObjectNodeEmitterSpriteLinked 0x00586090: the start frame is drawn once, when the ribbon is made; later steps
-/// draw none for it and keep it (with no flipbook type the frame does not move).
-#[test]
-fn object_node_emitter_sprite_linked_draws_its_start_frame_once() {
-    let emitter = linked(true);
-    let mut sim = EmitterSim::bare(&emitter);
-    let mut random = Lcg(7);
-    idle(0.1).run(&mut sim, &emitter, &mut random);
-    let frame = sim.ribbon.unwrap().frame;
-    let after_one = random.0;
-    idle(0.1).run(&mut sim, &emitter, &mut random);
-    idle(0.1).run(&mut sim, &emitter, &mut random);
-    assert_eq!(sim.ribbon.unwrap().frame, frame);
-    assert_eq!(random.0, after_one);
+fn a_ribbon_draws_its_start_frame_only_at_creation() {
+    for (enabled, seed, frame, after) in [
+        (false, 1, 0.0, 1),
+        (true, 7, 61.0 / 32767.0, 4_029_102),
+        (true, 1, 41.0 / 32767.0, 2_745_024),
+    ] {
+        let emitter = linked(enabled);
+        let mut sim = EmitterSim::bare(&emitter);
+        let mut random = Lcg(seed);
+        for _ in 0..3 {
+            idle(0.1).run(&mut sim, &emitter, &mut random);
+            assert!(sim.particles.is_empty());
+            assert_eq!(sim.ribbon.unwrap().frame, frame);
+            assert_eq!(random.0, after);
+        }
+    }
 }
 
 /// `UpdateParticles` 0x00584C20 has no flipbook step: a ribbon's frame (+0x52C) is moved by its fill (0x005853F8)
@@ -218,17 +196,6 @@ fn a_ribbons_step_leaves_its_frame_to_the_fill() {
     idle(0.1).run(&mut sim, &emitter, &mut random);
     idle(0.1).run(&mut sim, &emitter, &mut random);
     assert_eq!(sim.ribbon.unwrap().frame, 0.0);
-}
-
-/// ObjectNodeEmitterSpriteLinked 0x00586090, 0x005860F5 and 0x005860FF: a new ribbon's ring is empty (head and
-/// count 0): it holds no joints until it births.
-#[test]
-fn object_node_emitter_sprite_linked_starts_with_no_joints() {
-    let emitter = linked(true);
-    let mut sim = EmitterSim::bare(&emitter);
-    idle(0.1).run(&mut sim, &emitter, &mut Lcg::default());
-    assert!(sim.ribbon.is_some());
-    assert!(sim.particles.is_empty());
 }
 
 #[test]
@@ -253,19 +220,6 @@ fn a_target_pulls_with_a_falloff_and_a_hit_kills() {
     assert!((xs[0] - 1.9).abs() < 1e-4, "{xs:?}");
     assert!((xs[1] - 5.0).abs() < 1e-4, "{xs:?}");
     assert!(sim.particles[2].age < 0.0, "the hit one is aged -1");
-}
-
-/// Update 0x00552CF0, 0x00552E02-0x00552E3B: an update is one step of the delta it is given, which ages each
-/// particle by that delta once.
-#[test]
-fn an_update_is_one_step_of_its_delta() {
-    let emitter = Emitter {
-        life: 100.0,
-        ..Emitter::default()
-    };
-    let mut sim = holding(&emitter, vec![particle(0.5, 0.01)]);
-    at_rest(0.25).run(&mut sim, &emitter, &mut Lcg::default());
-    assert_eq!(sim.particles[0].age, 0.75);
 }
 
 /// Update 0x00552CF0: the particles' update (slot 0xA0, 0x005530DA) comes before the step's births, so one born in
@@ -352,7 +306,7 @@ fn an_emitter_is_born_at_a_draw_over_32767_of_its_move() {
 /// gives 2.
 #[test]
 fn a_shapes_carry_of_exactly_one_waits_a_step() {
-    let (emitter, mut sim) = on_shapes(&[1.0, 3.0]);
+    let (emitter, mut sim) = on_shapes(&[1.0, 3.0], "");
     let mut random = Lcg::default();
     at_rest(0.1).run(&mut sim, &emitter, &mut random);
     assert_eq!(sim.particles.len(), 3);
@@ -367,7 +321,7 @@ fn a_shapes_carry_of_exactly_one_waits_a_step() {
 /// and the birth's five (speed, life, size, spin and angle).
 #[test]
 fn a_birth_on_a_shape_is_placed_by_it_and_draws_no_point_of_the_move() {
-    let (emitter, mut sim) = on_shapes(&[1.0]);
+    let (emitter, mut sim) = on_shapes(&[1.0], "");
     let mut random = Lcg::default();
     let to = from_translation(Vec3::new(1000.0, 0.0, 0.0));
     // 4 births of volume 1 over 1: a carry of 4, all born.

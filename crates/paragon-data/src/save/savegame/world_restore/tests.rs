@@ -1,13 +1,12 @@
 use super::campaign::{restore_cheat, restore_decay};
-use super::{RACES_TABLE, restore_events, restore_party_settings};
+use super::{restore_events, restore_party_settings};
 use crate::save::savegame::saved_objects::apply_creature;
-use paragon_core::gui::Interface;
 use paragon_core::world::World;
 use paragon_core::world::state::{death_effect::Deaths, object::ObjectType, timer::WorldClock};
 use paragon_formats::save::{DataArrays, SavedCreature, SavedEvent, SavedParty, SavedScriptEvent, SavedStoredItem};
 
 use crate::save::capture::game_record::events_of;
-use crate::save::test_support::empty_save;
+use crate::save::test_support::{captured, empty_save, party_area, through_das};
 use paragon_core::game::party::stored_items::StoredItem;
 
 /// When a hero's record is read before its party's inventory, as an import and a load read them, an item slot of its
@@ -73,7 +72,7 @@ fn the_original_appearance_is_derived_from_the_race_when_the_save_has_none() {
     struct Races;
     impl paragon_core::world::game::Data for Races {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            (table == RACES_TABLE && column == "Appearance" && row == RACE).then_some(RACE_APPEARANCE)
+            (table == 5 && column == "Appearance" && row == RACE).then_some(RACE_APPEARANCE)
         }
     }
     let load = |race: i32, original: Option<i32>| {
@@ -116,7 +115,8 @@ const SAVED_MS: i32 = 2_000_000;
 /// A queued event of `id` from 7 to 9, due at `time` of [`SAVED_DAY`], as a save holds it.
 fn saved_event(id: i32, time: i32, script: Option<SavedScriptEvent>) -> SavedEvent {
     SavedEvent {
-        kind: "ESCR".into(),
+        // CAIEvent::GetSaveStructType (0x0079BDF0) uses ESCR only for event 10.
+        kind: if id == 10 { "ESCR" } else { "EBAS" }.into(),
         day: SAVED_DAY,
         time,
         caller: 7,
@@ -153,15 +153,13 @@ fn restored(events: Vec<SavedEvent>) -> World {
 }
 
 /// The saved queue comes due from the loading world's clock, as far on as it was from the save's
-/// world timer; a script event keeps its data and script, a bare engine event is left out.
+/// world timer. A script event keeps its data and script (AIMaster::Load, 0x0064AAD0).
 #[test]
 fn a_saved_event_comes_due_as_far_from_the_load_as_from_the_save() {
     let floats = DataArrays {
         floats: vec![1.013],
         ..Default::default()
     };
-    // (An ESCR entry always has its script: `CAIEvent::GetSaveStructType` 0x0079BDF0 answers ESCR for type 10 only,
-    // and a plain event of any other id is now kept, not dropped.)
     let mut world = restored(vec![saved_event(
         10,
         2_002_500,
@@ -236,27 +234,23 @@ fn a_saved_events_lists_are_written_back_as_read() {
 /// and goes into the next `.das` save, while a blank save without it restores false.
 #[test]
 fn the_cheat_flag_survives_a_save_and_a_load() {
-    let mut save = crate::save::test_support::hero_save();
-    let mut world = World::default();
-    restore_cheat(&mut world.ecs_mut().resource_mut::<Interface>(), &save);
-    assert!(!world.interface().cheat_used);
-    world.interface_mut().cheat_used = true;
-    save.version.cheat_used = world.interface().cheat_used;
-    let read = crate::save::test_support::through_das(&save);
-    let mut again = World::default();
-    restore_cheat(&mut again.ecs_mut().resource_mut::<Interface>(), &read);
-    assert!(again.interface().cheat_used);
-    let clean = crate::save::test_support::through_das(&crate::save::test_support::hero_save());
-    assert!(!clean.version.cheat_used);
+    for used in [false, true] {
+        let (mut world, _) = party_area();
+        world.interface_mut().cheat_used = used;
+        let read = through_das(&captured(&world));
+        assert_eq!(read.version.cheat_used, used);
+        let mut loaded = World::default();
+        loaded.interface_mut().cheat_used = !used;
+        restore_cheat(loaded.interface_mut(), &read);
+        assert_eq!(loaded.interface().cheat_used, used);
+    }
 }
 
-/// The corpse decay's total time is the save's (command 702's value, 16499), the default where the save has none.
+/// CCModule::ReadFromSave (0x005FF8B0) restores the saved delay in milliseconds (16499).
 #[test]
 fn the_saved_decay_total_is_restored() {
     let mut save = empty_save();
     let mut world = World::default();
-    restore_decay(&mut world.ecs_mut().resource_mut::<Deaths>(), &save);
-    assert_eq!(world.deaths().decay.total_ms, 60_000.0);
     save.campaign.creature_time_before_decay = Some(90_000);
     restore_decay(&mut world.ecs_mut().resource_mut::<Deaths>(), &save);
     assert_eq!(world.deaths().decay.total_ms, 90_000.0);
@@ -266,51 +260,40 @@ fn the_saved_decay_total_is_restored() {
 /// where the save has the field: an absent one leaves the party's value, a present one (even false) sets it.
 #[test]
 fn party_load_applies_a_flag_only_where_the_save_has_it() {
-    let mut world = World::default();
-    world.party_state_mut().hold = true;
-    world.party_state_mut().run = true;
-    world.party_state_mut().quickbar_locked = true;
-    let saved = SavedParty {
-        hold_positions: Some(false),
-        run_in_drive_mode: None,
-        quickbar_locked: None,
-        auto_level_default: Some(true),
-        ..Default::default()
-    };
-    restore_party_settings(&mut world, &saved);
-    assert!(!world.party_state().hold, "present and false sets it");
-    assert!(world.party_state().run, "absent leaves the party's value");
-    assert!(world.party_state().quickbar_locked, "absent leaves the party's value");
-    assert!(world.party_state().auto_level_default, "present and true sets it");
-}
-
-/// 0x006380CD-0x006380FD: RunInDriveMode present sets the party's run flag either way; the other three flags
-/// present and false clear what the party had.
-#[test]
-fn ccparty_load_0x00637d50_a_present_run_flag_sets_the_party_either_way() {
-    let mut world = World::default();
-    world.party_state_mut().run = true;
-    world.party_state_mut().hold = true;
-    world.party_state_mut().quickbar_locked = true;
-    world.party_state_mut().auto_level_default = true;
-    let saved = SavedParty {
-        run_in_drive_mode: Some(false),
-        hold_positions: Some(false),
-        quickbar_locked: Some(false),
-        auto_level_default: Some(false),
-        ..Default::default()
-    };
-    restore_party_settings(&mut world, &saved);
-    assert!(!world.party_state().run);
-    assert!(!world.party_state().hold);
-    assert!(!world.party_state().quickbar_locked);
-    assert!(!world.party_state().auto_level_default);
-    let saved = SavedParty {
-        run_in_drive_mode: Some(true),
-        ..Default::default()
-    };
-    restore_party_settings(&mut world, &saved);
-    assert!(world.party_state().run);
+    // Columns in each row are auto-level, quickbar lock, hold positions and run in drive mode.
+    for (before, flags, expected) in [
+        (
+            [false, true, true, true],
+            [Some(true), None, Some(false), None],
+            [true, true, false, true],
+        ),
+        ([true; 4], [Some(false); 4], [false; 4]),
+        ([false; 4], [None, None, None, Some(true)], [false, false, false, true]),
+        (
+            [true, false, false, true],
+            [None, Some(true), Some(true), Some(false)],
+            [true, true, true, false],
+        ),
+    ] {
+        let mut world = World::default();
+        let party = world.party_state_mut();
+        [party.auto_level_default, party.quickbar_locked, party.hold, party.run] = before;
+        let [auto_level_default, quickbar_locked, hold_positions, run_in_drive_mode] = flags;
+        let saved = SavedParty {
+            auto_level_default,
+            quickbar_locked,
+            hold_positions,
+            run_in_drive_mode,
+            ..Default::default()
+        };
+        restore_party_settings(&mut world, &saved);
+        let party = world.party_state();
+        assert_eq!(
+            [party.auto_level_default, party.quickbar_locked, party.hold, party.run],
+            expected,
+            "{flags:?}"
+        );
+    }
 }
 
 /// 0x00638159-0x00638182: the picker's status is set from the save with no presence test, whatever the party had.

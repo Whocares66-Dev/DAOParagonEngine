@@ -317,11 +317,17 @@ mod tests {
     #[test]
     fn a_32_bit_rotation_puts_its_largest_part_where_its_place_says() {
         let middle = (511 << 22) | (511 << 12) | (511 << 2);
-        let small = -0.5 * STEP_10;
-        let w = (1.0 - 3.0 * small * small).sqrt();
-        assert!(near(rotation32(middle | 3), [small, small, small, w]));
-        assert!(near(rotation32(middle), [w, small, small, small]));
-        assert!(near(rotation32(middle | 1), [small, w, small, small]));
+        // DecodeRotation32 (0x00811370), all three 10-bit codes half a step below zero.
+        let small = -0.000_691_209_f32;
+        let w = 0.999_999_3;
+        for (place, expected) in [
+            (0, [w, small, small, small]),
+            (1, [small, w, small, small]),
+            (2, [small, small, w, small]),
+            (3, [small, small, small, w]),
+        ] {
+            assert!(near(rotation32(middle | place), expected), "place {place}");
+        }
         // The step is 2 / (sqrt 2 * 1023): the greatest part, 1023, is 1 / sqrt 2.
         assert!((rotation32(1023 << 22)[1] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
     }
@@ -441,14 +447,19 @@ mod tests {
         let mut g = Gff::new(*b"ANI ");
         let t = clip_templates(&mut g, &[(KEY_TIME, U16, 0), (KEY_DATA, U64, 0)]);
         let top = g.add(t.0);
-        let packed = (1_048_575u64 << 43) | (1_048_575 << 22) | (524_287 << 2) | 3;
+        // DecodeRotation64 (0x00811660), different values in the two 21-bit and one 20-bit slots.
+        let packed = (1_572_864u64 << 43) | (524_288 << 22) | (655_360 << 2) | 3;
         let k = g.add(t.3);
         g.put(k, KEY_DATA, &packed.to_le_bytes());
-        let c = channel(&mut g, t, "head_rotation", ROTATION_64, &[k]);
+        let c = channel(&mut g, t, "head_rotation", 4, &[k]);
         g.generic_refs(top, NODE_LIST, &[c]);
         let clip = read(&g.bytes()).unwrap();
         assert!(clip.channels[0].is_rotation());
-        assert_eq!(clip.channels[0].keys[0].value, rotation64(packed));
+        let rotation = clip.channels[0].keys[0].value;
+        assert!(
+            near(rotation, [0.353_554, -0.353_553, 0.176_777_54, 0.847_790_8]),
+            "{rotation:?}"
+        );
     }
 
     /// A clip's events shall be read in the file's order with their time, id, target and text; the clip reader takes

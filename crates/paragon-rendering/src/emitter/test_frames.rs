@@ -1,7 +1,7 @@
 //! The tests' emitter frames: a node's frame or an inheritance frame from a scale, a turn and a place, whichever the
 //! call takes.
 
-use super::blueprint::{Emitter, NodeKind};
+use super::blueprint::Emitter;
 use super::orientation::Eye;
 use super::sim::{EmitterSim, Frame, Lcg, NodeFrame, ParticleScene, Pose};
 use super::spawn_count::SpawnDraws;
@@ -93,16 +93,6 @@ impl SpawnDraws for Draws {
         self.unit_made += 1;
         self.unit[self.unit_made - 1]
     }
-}
-
-/// Whether the maker builds a ribbon of this blueprint.
-pub fn is_ribbon(emitter: &Emitter) -> bool {
-    emitter.node_kind() == NodeKind::Ribbon
-}
-
-/// Whether the maker builds a mesh emitter of this blueprint.
-pub fn is_mesh_emitter(emitter: &Emitter) -> bool {
-    emitter.node_kind() == NodeKind::Mesh
 }
 
 /// The frame of a seen, opaque, emitting Object whose node is `now`, carried with `carrier`.
@@ -240,14 +230,10 @@ pub fn update(
 }
 
 pub use super::particle::Pull as MeshParticleTarget;
-pub use super::physics::{landing, on_contact, set_actor_radius};
+pub use super::physics::{landing, set_actor_radius};
 
 /// The radius of a target that reaches everywhere, and the age of a particle that hit a target that kills.
 pub const MESH_PARTICLE_EVERYWHERE: f32 = super::particle::REACHES_EVERYWHERE;
-/// The fall's acceleration the gravity multiplier scales.
-pub const MESH_PARTICLE_FALL: f32 = super::particle::FALL;
-/// Half the step's change the position takes.
-pub const MESH_PARTICLE_HALF: f32 = 0.5;
 /// The least step a particle is carried with its frame over.
 pub const MESH_PARTICLE_CARRY_STEP: f32 = 1e-6;
 pub const SPRITE_CARRY_STEP: f32 = 1e-6;

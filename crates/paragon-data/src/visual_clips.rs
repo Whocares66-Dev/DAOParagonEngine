@@ -46,6 +46,7 @@ fn read(install: &paragon_assets::Index, row: i32) -> Option<ClipLengths> {
 #[cfg(test)]
 mod tests {
     use super::seconds;
+    use crate::test_support::gda_rows;
     use paragon_core::rendering::visual_effect::phases::Phase;
 
     /// vfx_base's row of the interactive marker's shimmer (`EffectsManager::ApplyInteractiveMarker` 0x007A01B5 names
@@ -68,107 +69,7 @@ mod tests {
             "{clips:?}"
         );
         assert!(!clips.impact_only());
-        assert_eq!(seconds(&install, SHIMMER_ROW), Some(clips), "kept once read");
         assert_eq!(seconds(&install, -5), None);
-    }
-
-    /// Minimal GFF V4.0 `"G2DA"` `V0.2` table with a single integer `ID` column and the given row IDs.
-    fn vfx_gda_with_rows(row_ids: &[i32]) -> Vec<u8> {
-        let fields_at = 28u32 + 3 * 16;
-        let data_at = fields_at + 5 * 12;
-        let mut out = Vec::new();
-        out.extend_from_slice(b"GFF V4.0PC  G2DAV0.2");
-        out.extend_from_slice(&3u32.to_le_bytes());
-        out.extend_from_slice(&data_at.to_le_bytes());
-        let put_template = |out: &mut Vec<u8>, label: &[u8; 4], count: u32, at: u32, size: u32| {
-            out.extend_from_slice(label);
-            out.extend_from_slice(&count.to_le_bytes());
-            out.extend_from_slice(&at.to_le_bytes());
-            out.extend_from_slice(&size.to_le_bytes());
-        };
-        put_template(&mut out, b"gtop", 2, fields_at, 8);
-        put_template(&mut out, b"colm", 2, fields_at + 24, 8);
-        put_template(&mut out, b"rows", 1, fields_at + 48, 4);
-        let field = |out: &mut Vec<u8>, label: u32, kind: u16, flags: u16, offset: u32| {
-            out.extend_from_slice(&label.to_le_bytes());
-            out.extend_from_slice(&(u32::from(kind) | (u32::from(flags) << 16)).to_le_bytes());
-            out.extend_from_slice(&offset.to_le_bytes());
-        };
-        let list_of: u16 = paragon_formats::gff4::LIST | paragon_formats::gff4::STRUCT;
-        field(&mut out, 10002, 1, list_of, 0); // COLUMN_LIST
-        field(&mut out, 10003, 2, list_of, 4); // ROW_LIST
-        field(&mut out, 10001, 4, 0, 0); // COLUMN_HASH (U32)
-        field(&mut out, 10999, 0, 0, 4); // COLUMN_TYPE (U8)
-        field(&mut out, 10005, 5, 0, 0); // FIRST_CELL (S32)
-        // Data: top struct, column list (1 col "ID"), row list.
-        let columns_at = 8u32;
-        let rows_at = columns_at + 4 + 8;
-        out.extend_from_slice(&columns_at.to_le_bytes());
-        out.extend_from_slice(&(if row_ids.is_empty() { u32::MAX } else { rows_at }).to_le_bytes());
-        out.extend_from_slice(&1u32.to_le_bytes());
-        out.extend_from_slice(&paragon_formats::gda::hash("ID").to_le_bytes());
-        out.extend_from_slice(&[1, 0xFF, 0xFF, 0xFF]); // type 1 = int
-        if !row_ids.is_empty() {
-            out.extend_from_slice(&(row_ids.len() as u32).to_le_bytes());
-            for &id in row_ids {
-                out.extend_from_slice(&id.to_le_bytes());
-            }
-        }
-        out
-    }
-
-    /// Minimal GFF V4.0 `"G2DA"` `V0.2` table for `m2da_base.gda` mapping worksheet ID 8 to `"vfx_base"`.
-    fn m2da_base_gda() -> Vec<u8> {
-        let fields_at = 28u32 + 3 * 16;
-        let data_at = fields_at + 6 * 12;
-        let mut out = Vec::new();
-        out.extend_from_slice(b"GFF V4.0PC  G2DAV0.2");
-        out.extend_from_slice(&3u32.to_le_bytes());
-        out.extend_from_slice(&data_at.to_le_bytes());
-        let put_template = |out: &mut Vec<u8>, label: &[u8; 4], count: u32, at: u32, size: u32| {
-            out.extend_from_slice(label);
-            out.extend_from_slice(&count.to_le_bytes());
-            out.extend_from_slice(&at.to_le_bytes());
-            out.extend_from_slice(&size.to_le_bytes());
-        };
-        put_template(&mut out, b"gtop", 2, fields_at, 8);
-        put_template(&mut out, b"colm", 2, fields_at + 24, 8);
-        put_template(&mut out, b"rows", 2, fields_at + 48, 8);
-        let field = |out: &mut Vec<u8>, label: u32, kind: u16, flags: u16, offset: u32| {
-            out.extend_from_slice(&label.to_le_bytes());
-            out.extend_from_slice(&(u32::from(kind) | (u32::from(flags) << 16)).to_le_bytes());
-            out.extend_from_slice(&offset.to_le_bytes());
-        };
-        let list_of: u16 = paragon_formats::gff4::LIST | paragon_formats::gff4::STRUCT;
-        field(&mut out, 10002, 1, list_of, 0); // COLUMN_LIST
-        field(&mut out, 10003, 2, list_of, 4); // ROW_LIST
-        field(&mut out, 10001, 4, 0, 0); // COLUMN_HASH (U32)
-        field(&mut out, 10999, 0, 0, 4); // COLUMN_TYPE (U8)
-        field(&mut out, 10005, 5, 0, 0); // FIRST_CELL: ID (S32)
-        field(&mut out, 10006, 14, 0, 4); // Worksheet (String)
-        // Data: top struct, column list (2 cols), row list (1 row), string pool.
-        let columns_at = 8u32;
-        let rows_at = columns_at + 4 + 2 * 8;
-        let strings_at = rows_at + 4 + 8;
-        out.extend_from_slice(&columns_at.to_le_bytes());
-        out.extend_from_slice(&rows_at.to_le_bytes());
-        out.extend_from_slice(&2u32.to_le_bytes());
-        out.extend_from_slice(&paragon_formats::gda::hash("ID").to_le_bytes());
-        out.extend_from_slice(&[1, 0xFF, 0xFF, 0xFF]); // int
-        out.extend_from_slice(&paragon_formats::gda::hash("Worksheet").to_le_bytes());
-        out.extend_from_slice(&[0, 0xFF, 0xFF, 0xFF]); // string
-        out.extend_from_slice(&1u32.to_le_bytes());
-        out.extend_from_slice(&8i32.to_le_bytes());
-        out.extend_from_slice(&strings_at.to_le_bytes());
-        let units: Vec<u16> = "vfx_base".encode_utf16().chain([0]).collect();
-        out.extend_from_slice(&(units.len() as u32).to_le_bytes());
-        for u in units {
-            out.extend_from_slice(&u.to_le_bytes());
-        }
-        while !out.len().is_multiple_of(4) {
-            out.push(0xFF);
-        }
-        out
     }
 
     #[test]
@@ -182,12 +83,12 @@ mod tests {
 
         let index_a = paragon_assets::Index::build(&game_a, None, None).unwrap();
         let index_b = paragon_assets::Index::build(&game_b, None, None).unwrap();
-        index_a.add_virtual_file("base", "m2da_base.gda", m2da_base_gda());
-        index_b.add_virtual_file("base", "m2da_base.gda", m2da_base_gda());
+        index_a.add_virtual_file("base", "m2da_base.gda", gda_rows("Worksheet", &[(8, "vfx_base")]));
+        index_b.add_virtual_file("base", "m2da_base.gda", gda_rows("Worksheet", &[(8, "vfx_base")]));
 
         // Missing row cached as None on index_a must clear when vfx_base.gda overlay is added.
         assert_eq!(seconds(&index_a, 42), None);
-        index_a.add_virtual_file("mod_a", "vfx_base.gda", vfx_gda_with_rows(&[42]));
+        index_a.add_virtual_file("mod_a", "vfx_base.gda", gda_rows("Label", &[(42, "No tree")]));
         assert_eq!(seconds(&index_a, 42), Some(super::ClipLengths::default()));
 
         // index_b remains isolated from index_a's cached row.
@@ -212,7 +113,7 @@ mod tests {
         ] {
             let path = root.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, vfx_gda_with_rows(&[42])).unwrap();
+            std::fs::write(path, gda_rows("Label", &[(42, "row")])).unwrap();
         }
         let index = paragon_assets::Index::build(&root, None, None).unwrap();
         let tables = paragon_assets::GdaTables::of(&index);

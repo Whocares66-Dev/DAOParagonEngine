@@ -6,7 +6,9 @@
 //! The keyboard's codes are DirectInput's (`DIK_*`, dinput.h), which Bevy's `KeyCode` names by the key's place on
 //! a US layout, as DirectInput's scancodes do (the app's input/word.rs maps them).
 
-/// The modifiers held with an input (bits 20 to 22: Shift 0x100000, Ctrl 0x200000, Alt 0x400000).
+/// The modifiers held with an input: the word's byte at bits 20 to 27 (`InputWord::GetModifiers` 0x00880620 masks
+/// 0x0FF00000), of which Shift 0x100000, Ctrl 0x200000 and Alt 0x400000 are named; a bit above them stays in the byte,
+/// so such a word matches no held set (`IsKeyDownWithModifiers` 0x0087E080 compares the whole byte).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers(u8);
 
@@ -28,11 +30,11 @@ impl Modifiers {
     }
 
     const fn bits(self) -> u32 {
-        (self.0 as u32 & 1) << 20 | (self.0 as u32 & 2) << 20 | (self.0 as u32 & 4) << 20
+        (self.0 as u32) << 20
     }
 
     const fn from_bits(word: u32) -> Self {
-        Self(((word >> 20) & 7) as u8)
+        Self((word >> 20) as u8)
     }
 }
 
@@ -190,7 +192,7 @@ mod tests {
             (InputWord(0x1000_003B), 0x3B, none),
             (InputWord(0x2070_000C), 0x0C, shift | ctrl | alt),
             (InputWord(0x400F_0005), 0x05, none),
-            (InputWord(0xFFFF_1234), 0x1234, shift | ctrl | alt),
+            (InputWord(0xF07F_1234), 0x1234, shift | ctrl | alt),
             (InputWord(0x1010_003B), 0x3B, shift),
             (InputWord(0x1020_003B), 0x3B, ctrl),
             (InputWord(0x1040_003B), 0x3B, alt),
@@ -210,17 +212,27 @@ mod tests {
         }
     }
 
+    // GetModifiers returns word & 0x0FF00000. The five high bits distinguish
+    // this word from Shift + Ctrl + Alt in IsKeyDownWithModifiers (0x0087E080).
+    #[test]
+    fn get_modifiers_preserves_the_full_modifier_byte() {
+        let word = InputWord(0xFFFF_1234);
+        assert_eq!(word.code(), 0x1234);
+        assert_eq!(word.modifiers(), Modifiers(0xFF));
+    }
+
     /// `InputWord::StripModifiers` 0x008805F0 (the AND with 0xF00FFFFF at 0x008805F6): Shift 0x100000, Ctrl 0x200000
     /// and Alt 0x400000 go, in any combination; the stripped word has no modifiers. It keeps the device nibble, the
     /// trigger bits 16-19 and the code, and of a word without modifiers it is the word: stripping twice is stripping
     /// once.
     #[test]
-    fn input_word_strip_modifiers_0x008805f0_clears_shift_ctrl_alt_alone() {
+    fn input_word_strip_modifiers_0x008805f0_clears_the_whole_modifier_byte() {
         for (word, stripped) in [
             (0x1010_003B, 0x1000_003B),
             (0x1020_003B, 0x1000_003B),
             (0x1040_003B, 0x1000_003B),
             (0x1070_003B, 0x1000_003B),
+            (0x1FF0_003B, 0x1000_003B),
             (0x2072_000C, 0x2002_000C),
             (0x407F_ABCD, 0x400F_ABCD),
             (0x0000_0000, 0x0000_0000),
@@ -256,19 +268,17 @@ mod tests {
     /// (0x00881133); "Unknown Key" where the record gave no text (0x008811F0); nothing for no word (0x008810D6).
     #[test]
     fn input_word_to_display_text_0x00881090() {
-        use super::super::tables::{
-            ALT_PREFIX_TEXT, CTRL_PREFIX_TEXT, KeyRecords, SHIFT_PREFIX_TEXT, UNKNOWN_KEY_TEXT, key_named,
-        };
+        use super::super::tables::{KeyRecords, key_named};
         /// Fixture: a row's string id is the row plus this, so the text names the row it came from.
         const ROW_STRING: u32 = 900_000;
         /// Fixture: a row whose string the talk table lacks.
         const MISSING_ROW: u32 = 0x8A;
         let records = KeyRecords::build(|row| u32::try_from(row).ok().map(|row| row + ROW_STRING));
         let talk = |id: u32| match id {
-            SHIFT_PREFIX_TEXT => Some("Shift + ".to_owned()),
-            CTRL_PREFIX_TEXT => Some("Ctrl + ".to_owned()),
-            ALT_PREFIX_TEXT => Some("Alt + ".to_owned()),
-            UNKNOWN_KEY_TEXT => Some("Unknown Key".to_owned()),
+            0x5A460 => Some("Shift + ".to_owned()),
+            0x5B226 => Some("Ctrl + ".to_owned()),
+            0x5B227 => Some("Alt + ".to_owned()),
+            0x5A461 => Some("Unknown Key".to_owned()),
             id if id == ROW_STRING + MISSING_ROW => None,
             id if id >= ROW_STRING => Some(format!("row {}", id - ROW_STRING)),
             _ => None,

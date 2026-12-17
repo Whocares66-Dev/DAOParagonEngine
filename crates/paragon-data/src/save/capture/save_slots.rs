@@ -49,32 +49,22 @@ mod tests {
         dir
     }
 
-    /// `CClientOptions::SetLastPlayedGame` (0x006CB8D0) hands the value to the option's setter as it is (0x006CB8EF):
-    /// what is kept is the string given, whole.
+    /// `SaveLoadProxy::SetLastPlayedGame` (0x006CB8D0) persists the complete load name on each call,
+    /// including when a shorter one replaces a longer one.
     #[test]
-    fn set_last_played_game_0x006cb8d0_keeps_the_value_given_whole() {
-        let dir = last_played_test_dir("whole");
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("last_played");
-        let set = set_last_played_game(&file, "own:Hero Of Ferelden/Slot_4");
-        let kept = std::fs::read_to_string(&file);
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(set.is_ok());
-        assert_eq!(kept.unwrap(), "own:Hero Of Ferelden/Slot_4");
-    }
-
-    /// The setter assigns (0x006CB8EF): a later game saved or loaded takes the place of the one before it, none of the
-    /// earlier value left, a shorter one after a longer one too.
-    #[test]
-    fn set_last_played_game_0x006cb8d0_a_later_value_replaces_the_earlier() {
+    fn last_played_game_is_replaced_in_full() {
         let dir = last_played_test_dir("replace");
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("last_played");
-        set_last_played_game(&file, "own:Hero Of Ferelden/AutoSave_2").unwrap();
-        set_last_played_game(&file, "Hero/Slot_1").unwrap();
-        let kept = std::fs::read_to_string(&file);
+        for load in [
+            "own:Hero Of Ferelden/Slot_4",
+            "own:Hero Of Ferelden/AutoSave_2",
+            "Hero/Slot_1",
+        ] {
+            set_last_played_game(&file, load).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), load);
+        }
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(kept.unwrap(), "Hero/Slot_1");
     }
 
     /// The value is on disk as the call returns (`SaveToDragonAgeIni` at 0x006CB8F3): the store is made where it is not

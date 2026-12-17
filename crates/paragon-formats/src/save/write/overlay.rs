@@ -1138,6 +1138,11 @@ mod tests {
             }],
         );
         let first = linked.write_original(&blank_bytes).expect("linked written");
+        // A writer that always outputs NO_OBJECT would also appear to clear all three links.
+        let original = Save::parse(&first.bytes).unwrap();
+        assert_eq!(original.hero.unwrap().body_bag_id, Some(202));
+        assert_eq!(original.areas[0].creatures[0].body_bag_id, Some(202));
+        assert_eq!(original.areas[0].placeables[0].lootable_object, Some(201));
 
         let mut cleared = linked;
         cleared.hero.as_mut().unwrap().body_bag_id = None;

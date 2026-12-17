@@ -1,6 +1,6 @@
 use super::{aoe_of, apply_area_state};
-use crate::save::savegame::SaveTree;
-use crate::save::test_support::saved_effect;
+use crate::save::savegame::saved_objects::apply_creature;
+use crate::save::test_support::{captured, party_world, saved_effect};
 use paragon_assets::save::find_save;
 use paragon_core::game::combat::aoe::AoeData;
 use paragon_core::game::effects::DURATION_TEMPORARY;
@@ -48,7 +48,11 @@ fn save_to_struct_0x007e4c70_writes_the_objects_own_fields() {
     let s = aoe_of(o, w.aoe(id), place, w.script_state(id).unwrap()).unwrap();
     assert_eq!(s.id, Some(id));
     assert_eq!(s.position, Some([1.0, 2.0, 3.0]));
-    assert_eq!(s.orientation, Some(place.saved_rotation(o, None).to_array()));
+    // 0x00697EE0 writes the yaw about +Z. A quarter turn has sin(45°) = cos(45°).
+    let [x, y, z, w] = s.orientation.expect("area effect orientation");
+    assert_eq!((x, y), (0.0, 0.0));
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    assert!((z - half).abs() < 1e-6 && (w - half).abs() < 1e-6, "{z}, {w}");
     assert_eq!(
         (s.event_script.as_deref(), s.tag.as_deref()),
         (Some("plate"), Some("t"))
@@ -147,48 +151,57 @@ fn save_to_struct_0x007e4c70_writes_no_owner_effect_heartbeat_or_corners() {
     assert_eq!(one, other);
 }
 
-/// The party-wide properties are the hero's record alone (SavegameHeroicPartyStatList 16352): Lyna/Slot_10's
-/// property 2001 (index 1) reads 1589 from any creature in the game; read from the save and written back. Skipped
-/// without the save.
+/// CreatureProperties::Load (0x00795E30) and WriteToSave (0x00797000) use list 16352
+/// only on the hero. Lyna/Slot_10 has 1589 for property 2001 (list index 1).
 #[test]
 fn the_party_wide_properties_come_from_the_heroes_record() {
-    let Some(path) = find_save("Lyna/Slot_10") else {
-        return;
-    };
-    let save = crate::savegame::open(&path).expect("save");
-    let save_hero = save.hero.as_ref().expect("hero");
-    let saved = save_hero
-        .heroic_party_stats
-        .iter()
-        .find(|s| s.property == 1)
-        .expect("index 1 (2001) in the hero's record");
-    assert_eq!(saved.base, Some(1589.0));
-    assert!(
-        save.party
-            .as_ref()
-            .unwrap()
-            .pool
-            .iter()
-            .all(|m| m.heroic_party_stats.is_empty()),
-        "no other record holds it"
-    );
-    let mut world = World::default();
-    for s in &save_hero.heroic_party_stats {
-        let saved = paragon_core::world::properties::property::SavedProperty {
-            index: s.property,
-            base: s.base.unwrap_or(0.0),
+    let stats = if let Some(path) = find_save("Lyna/Slot_10") {
+        let save = crate::savegame::open(&path).expect("save");
+        let stats = save.hero.expect("hero").heroic_party_stats;
+        assert!(stats.iter().any(|s| s.property == 1 && s.base == Some(1589.0)));
+        assert!(save.party.unwrap().pool.iter().all(|m| m.heroic_party_stats.is_empty()));
+        stats
+    } else {
+        vec![paragon_formats::save::Stat {
+            property: 1,
+            base: Some(1589.0),
             ..Default::default()
-        };
-        paragon_core::world::properties::save::restore_party_property(&mut world, &saved);
+        }]
+    };
+    let (mut world, ids) = party_world(&[("follower", 1)]);
+    let hero = world.hero();
+    let mut record = paragon_formats::save::SavedCreature {
+        heroic_party_stats: stats,
+        has_stats: true,
+        ..Default::default()
+    };
+    apply_creature(
+        &mut paragon_core::scripting::delivery::functions(&mut world),
+        hero,
+        &record,
+    );
+    // A follower's conflicting value must not overwrite the party's.
+    record
+        .heroic_party_stats
+        .iter_mut()
+        .find(|s| s.property == 1)
+        .unwrap()
+        .base = Some(42.0);
+    apply_creature(
+        &mut paragon_core::scripting::delivery::functions(&mut world),
+        ids[0],
+        &record,
+    );
+    for id in [hero, ids[0]] {
+        assert_eq!(
+            world.property(id, 2001, paragon_core::world::properties::PropertyValue::Base),
+            1589.0
+        );
     }
     let party = paragon_core::world::properties::save::party_properties_saved(&world);
     assert!(party.iter().any(|p| p.index == 1 && p.base == 1589.0));
-    // Written back by capture for the hero only.
-    let again =
-        crate::save::capture::game_record::capture(&world, None, &SaveTree::default(), &Default::default(), &|_, _| {
-            None
-        })
-        .expect("capture");
+    let again = captured(&world);
+    assert!(!again.party.as_ref().unwrap().pool.is_empty());
     assert!(
         again
             .hero
@@ -209,98 +222,46 @@ fn the_party_wide_properties_come_from_the_heroes_record() {
     );
 }
 
-/// The saved effects `ids` with the priorities `priorities`, read back onto a new area as the load does it, the
-/// effects at load time 100.
-fn read_effect_list(ids: &[i32], priorities: &[i32]) -> (World, u32) {
-    let saved: Vec<SavedEffect> = ids
-        .iter()
-        .zip(priorities)
-        .map(|(&id, &priority)| SavedEffect {
-            id,
-            saved_priority: Some(priority),
-            ..saved_effect()
-        })
-        .collect();
-    let mut world = World::default();
-    let module = world.module();
-    let area = world.add(ObjectType::Area, "area", "area", module, paragon_core::math::Vec3::ZERO);
-    apply_area_state(&mut world, area, &[], &saved);
-    (world, area)
-}
-
-/// `EffectList::ReadFromSave` (0x00A64B10): each element of the save's list (0x40EF) is one effect on the holder's
-/// list, in the save's order (index 0 up to the count, 0x00A64B80..0x00A64BFC; `AddEffect` 0x00A64900 pushes it
-/// last).
+/// EffectList::ReadFromSave (0x00A64B10) appends in save order. AddEffect (0x00A64900) gives the latest
+/// effect with the highest positive priority the top animation. A missing or empty list leaves none.
 #[test]
-fn effect_list_read_from_save_lists_every_saved_effect_in_order() {
-    let (world, area) = read_effect_list(&[3, 1, 2], &[1, 1, 1]);
-    let ids: Vec<i32> = world
-        .effects(area)
-        .unwrap()
-        .with_invalid()
-        .iter()
-        .map(|e| e.id)
-        .collect();
-    assert_eq!(ids, [3, 1, 2]);
-}
-
-/// Each listed effect is filled by `CGameEffect::ReadFromSave` (0x00A64BDE): its id is the save's, and its fields
-/// come back as they were saved.
-#[test]
-fn effect_list_read_from_save_fills_each_effect_from_its_saved_struct() {
-    let (world, area) = read_effect_list(&[41], &[981]);
-    let e = &world.effects(area).unwrap().with_invalid()[0];
-    assert_eq!(
-        (e.id, e.kind, e.duration_type),
-        (41, 1014, paragon_core::game::effects::DURATION_TEMPORARY)
-    );
-    assert_eq!((e.creator, e.ability, e.flags), (77, 10_001, 0x30));
-    assert_eq!((e.animation, e.priority), (148, 981));
-    assert_eq!(e.script.ints(), [7, 8]);
-    assert_eq!(e.engine.ints(), [1, 2, 3]);
-}
-
-/// The loop only reads and lists (0x00A64BDE, 0x00A64BE6): an effect read back is not applied, and comes back valid
-/// (+0x48 left 0), so it can be the list's top.
-#[test]
-fn effect_list_read_from_save_lists_the_effects_valid_and_unapplied() {
-    let (world, area) = read_effect_list(&[41], &[981]);
-    let o = world.effects(area).unwrap();
-    let e = &o.with_invalid()[0];
-    assert!(!e.invalid && !e.top_skipped);
-    assert_eq!(
-        e.engine.flags(),
-        [1],
-        "its engine flags are the save's, none set by an apply"
-    );
-    assert_eq!(
-        paragon_core::game::effects::animation::top_animation_effect(o).map(|e| e.id),
-        Some(41)
-    );
-}
-
-/// The top after the read is the one `AddEffect` (0x00A64900) leaves adding each in order: the highest priority
-/// above 0, the latest of equals (`JG` at 0x00A6493A: a new effect takes the top at a priority no lower).
-#[test]
-fn effect_list_read_from_save_leaves_the_latest_highest_priority_on_top() {
-    let (world, area) = read_effect_list(&[1, 2, 3, 4], &[5, 9, 9, 3]);
-    let o = world.effects(area).unwrap();
-    assert_eq!(
-        paragon_core::game::effects::animation::top_animation_effect(o).map(|e| e.id),
-        Some(3)
-    );
-    let (world, area) = read_effect_list(&[1, 2], &[0, 0]);
-    let o = world.effects(area).unwrap();
-    assert_eq!(
-        paragon_core::game::effects::animation::top_animation_effect(o).map(|e| e.id),
-        None,
-        "no top at priority 0"
-    );
-}
-
-/// A save with no effects gives the holder none (`JZ` 0x00A64B71, `JBE` 0x00A64B88).
-#[test]
-fn effect_list_read_from_save_an_empty_list_gives_no_effects() {
-    let (world, area) = read_effect_list(&[], &[]);
-    assert!(world.effects(area).unwrap().with_invalid().is_empty());
+fn restored_area_effects_keep_their_order_and_top_animation() {
+    for (entries, top) in [
+        (vec![], None),
+        (vec![(41, 981)], Some(41)),
+        (vec![(3, 1), (1, 1), (2, 1)], Some(2)),
+        (vec![(1, 5), (2, 9), (3, 9), (4, 3)], Some(3)),
+        (vec![(1, 0), (2, 0)], None),
+    ] {
+        let saved: Vec<_> = entries
+            .iter()
+            .map(|&(id, priority)| SavedEffect {
+                id,
+                saved_priority: Some(priority),
+                ..saved_effect()
+            })
+            .collect();
+        let (mut world, area) = crate::save::test_support::bare_area();
+        apply_area_state(&mut world, area, &[], &saved);
+        let effects = world.effects(area).unwrap();
+        let restored: Vec<_> = effects.with_invalid().iter().map(|e| (e.id, e.priority)).collect();
+        assert_eq!(restored, entries);
+        assert_eq!(
+            paragon_core::game::effects::animation::top_animation_effect(effects).map(|e| e.id),
+            top,
+            "{entries:?}"
+        );
+        // ReadFromSave fills the list without applying its effects (0x00A64BDE, 0x00A64BE6).
+        for effect in effects.with_invalid() {
+            assert!(!effect.invalid && !effect.top_skipped && !effect.started);
+            assert_eq!(
+                (effect.kind, effect.duration_type, effect.animation),
+                (1014, DURATION_TEMPORARY, 148)
+            );
+            assert_eq!((effect.creator, effect.ability, effect.flags), (77, 10_001, 0x30));
+            assert_eq!(effect.script.ints(), [7, 8]);
+            assert_eq!(effect.engine.ints(), [1, 2, 3]);
+            assert_eq!(effect.engine.flags(), [1]);
+        }
+    }
 }

@@ -154,6 +154,21 @@ fn get_res_ref_answers_what_the_object_was_made_from() {
     }
 }
 
+/// GetResRef (0x006594E0) reads wsA (+0x1CC), which a save restores from TemplateResRef (`CCObject::LoadFromStruct`
+/// 0x00698ED0) apart from the pool reference's name (0x006BE980). Both were written from what `CreatePoolCreatures`
+/// (0x00687570) made the creature with, the pool's resource as given: `LoadTemplate`'s wsA (0x006A27B0,
+/// `ResRef::ToCString` 0x00A29F40 keeps the extension) and `CreaturePoolRef::Ensure(name)`; nothing else sets either
+/// for a pooled creature, so a saved pooled creature answers that name, extension and all, though its template is
+/// read by the name without it. (The cleanup's proof gave the two different names, which no save can hold.)
+#[test]
+fn get_res_ref_of_a_restored_pooled_creature_answers_its_saved_template() {
+    let (mut w, area) = world();
+    let wolf = object_from(&mut w, area, ObjectType::Creature, "wolf", "wolf");
+    w.ensure_pool_ref(wolf, "wolf.utc");
+    w.set_pool_available(wolf, false);
+    assert_eq!(ask_of(&mut w, area, GET_RES_REF, wolf), text("wolf.utc"));
+}
+
 /// When a script asks GetTag of an id, the object shall immediately answer its tag as stored (an area's, the module's
 /// and a pin's their own), and the empty string for the party, a world map and an id the table does not hold. [GETTAG
 /// 0x006596A0: slot 0x18's +0xB8 at 0x0065973B, an area's +0x180 at 0x00659752, the module's +0x24C at 0x00659766, a

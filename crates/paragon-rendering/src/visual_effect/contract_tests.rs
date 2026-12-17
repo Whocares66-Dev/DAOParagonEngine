@@ -5,7 +5,7 @@
 
 use super::ending::{EffectObjects, Ending, Endings};
 use super::phases::{ClipEnd, ClipLengths, EffectLife, PLAYED, Phase, PhaseChange, PhaseSound, Stop, TreeClips};
-use super::placement::{OwnerAttach, Place, UNTURNED, add_effect_to_scene, attach_to_owner_model, follow_owner, tint};
+use super::placement::{Place, UNTURNED, follow_owner};
 use paragon_math::math::Vec3;
 
 /// A tree with clips for the phases named, each `seconds` long.
@@ -19,42 +19,6 @@ fn tree(phases: &[Phase], seconds: f32) -> (TreeClips, ClipLengths) {
 
 use Phase::{Cast, Cessation, Done, Duration, Impact, Unstarted};
 const ALL: &[Phase] = &[Cast, Impact, Duration, Cessation];
-
-/// Property 1 (0x0079E8A0, 0x007EA550, 0x0079D9F0): an effect whose owner's model cannot take it, or a crust row with
-/// no target (one an area places: its target is in no scene), is not placed: no scene, or no join.
-#[test]
-fn an_effect_with_nowhere_to_go_is_not_placed() {
-    let shown = 1;
-    assert_eq!(
-        add_effect_to_scene(Some(shown), Some(None), None),
-        None,
-        "a crust row the area places"
-    );
-    assert_eq!(
-        add_effect_to_scene(Some(shown), None, None),
-        Some(shown),
-        "any other row the area places"
-    );
-    assert_eq!(
-        attach_to_owner_model::<u32>(Some(None), None, true, false, false),
-        None,
-        "an owner with no model"
-    );
-    assert_eq!(
-        attach_to_owner_model::<u32>(None, None, true, false, false),
-        None,
-        "an owner not found"
-    );
-    assert_eq!(
-        attach_to_owner_model(Some(Some(5)), None, false, false, false),
-        None,
-        "no effect model"
-    );
-    assert_eq!(
-        attach_to_owner_model(Some(Some(5)), None, true, false, false),
-        Some(OwnerAttach::Bound(5))
-    );
-}
 
 /// Property 2 (0x0079D9F0, 0x007EAC30, 0x0079D810): placed not held, an effect is in the first of cast, impact,
 /// duration and cessation its tree has; placed held, it is in none and silent until started, which starts it the same
@@ -187,7 +151,7 @@ fn a_stop_plays_the_cessation_or_lets_the_effect_play_out() {
 }
 
 /// Property 5 (0x007EA220, 0x007E9B80, 0x007E9910): entering a phase plays its row's sound: the impact's and the
-/// cessation's once, the duration's as an instance that follows the effect; the cast and an unstarted or clipless phase
+/// cessation's once, the duration's as an instance that follows the effect; the cast and an unstarted phase
 /// play none.
 #[test]
 fn each_phase_entered_plays_its_rows_sound() {
@@ -209,8 +173,6 @@ fn each_phase_entered_plays_its_rows_sound() {
     );
     assert!(PhaseSound::Duration.follows_the_effect());
     assert!(!PhaseSound::Impact.follows_the_effect() && !PhaseSound::Cessation.follows_the_effect());
-    let clipless = EffectLife::placed(TreeClips::default(), ClipLengths::default(), false);
-    assert_eq!((clipless.phase(), clipless.sound()), (Duration, None));
 }
 
 /// Property 6 (0x0079EC20 and its callers 0x0069A140, 0x006BAFE0, 0x006978C0, 0x0068A7E0): an object destroyed stops
@@ -238,41 +200,6 @@ fn an_objects_end_ends_its_effects() {
     assert_eq!(endings.ending(on(AREA), Some((AREA, -1)), None), Some(Ending::Destroy));
 }
 
-/// Property 7 (0x0079EE20, 0x007EA550, 0x005502D0): while the game is paused an effect of a `PauseAnimate` row runs on
-/// the real clock (its model's flag 0x2000); any other stands, its game clock giving no time.
-#[test]
-fn a_pause_animate_effect_goes_on_while_the_game_is_paused() {
-    use crate::scene_object::{ANIMATION_SPEED, PAUSE_ANIMATE, frame_delta};
-    let (paused_game, real) = (0.0, 0.05);
-    assert_eq!(frame_delta(PAUSE_ANIMATE, paused_game, real, ANIMATION_SPEED), real);
-    assert_eq!(frame_delta(0, paused_game, real, ANIMATION_SPEED), 0.0);
-}
-
-/// Property 8 (0x007EA550): of a row's models by size, an owner of size s takes the nearest (the smaller on a tie, the
-/// first below the first size, the last above the last), scaled by s over its size; the tint is the caller's, else the
-/// row's.
-#[test]
-fn an_effect_takes_the_model_nearest_its_owners_size() {
-    use crate::emitter::model_for_size;
-    let sizes = [
-        ("small".to_owned(), 1.0),
-        ("medium".to_owned(), 2.0),
-        ("large".to_owned(), 4.0),
-    ];
-    let chose = |s| model_for_size(&sizes, s);
-    assert_eq!(chose(0.5), Some(("small".to_owned(), 0.5)));
-    assert_eq!(chose(1.5), Some(("small".to_owned(), 1.5)), "a tie takes the smaller");
-    assert_eq!(chose(1.6), Some(("medium".to_owned(), 0.8)));
-    assert_eq!(chose(8.0), Some(("large".to_owned(), 2.0)));
-    assert_eq!(
-        chose(0.0),
-        Some(("small".to_owned(), 1.0)),
-        "no size: the first at the caller's scale"
-    );
-    assert_eq!(tint(None, "0xFF00FF00"), Some([0.0, 1.0, 0.0, 1.0]));
-    assert_eq!(tint(Some([1.0; 4]), "0xFF00FF00"), Some([1.0; 4]));
-}
-
 /// Property 9 (0x0079D580, 0x0079D690, 0x00543BD0): an effect that is not crust-bound stands at its owner's position
 /// and, unless its row is `FixedOrientation`, turns with its owner; a fixed one keeps the orientation it was made with.
 #[test]
@@ -292,9 +219,5 @@ fn an_effect_follows_its_owner_and_a_fixed_one_does_not_turn() {
             position: owner.position,
             orientation: UNTURNED
         }
-    );
-    assert!(
-        OwnerAttach::Crust(1).crust_bound(),
-        "a crust-bound effect moves with the owner's hooks instead"
     );
 }

@@ -3,12 +3,13 @@
 use super::super::Quat;
 use super::bits;
 use crate::math::Vec3;
-use crate::math::angle::{DEGREES_PER_RADIAN, RADIANS_PER_DEGREE, degrees_to_radians};
+use crate::math::angle::{DEGREES_PER_RADIAN, degrees_to_radians};
 
-/// `Quaternion::Roll` 0x004EE420: the identity has no roll.
+/// 0x004EE310, 0x004EE370 and 0x004EE420: identity has no turn on any axis.
 #[test]
-fn the_identity_has_no_roll() {
-    assert_eq!(Quat::IDENTITY.roll(), 0.0);
+fn identity_has_no_yaw_pitch_or_roll() {
+    let q = Quat::IDENTITY;
+    assert_eq!((q.yaw(), q.pitch(), q.roll()), (0.0, 0.0, 0.0));
 }
 
 /// 0x004EE420: a turn about +y alone is its own roll, atan2(-X.z, X.x) of the turned +x; a positive roll puts the
@@ -35,42 +36,27 @@ fn a_yaw_added_on_the_left_leaves_the_roll() {
     assert!((q.roll() - 30.0).abs() < 1e-3);
 }
 
-/// 0x004EE420 step by step: the yaw (0x004EE310) off on the left about +z by its degrees times the double at
-/// 0x00AF14C0 rounded to a float (`FromAxisAngle` 0x004CBC40, `Multiply` 0x004CB640 at 0x004EE48B), then the pitch
-/// of that (0x004EE370 at 0x004EE4D5) off about +x the same way (0x004EE501), then atan2(-X.z, X.x) of `GetXAxis`
-/// 0x004CBCE0 in double, rounded to a float, times the double at 0x00AF0E50 and rounded again.
+/// 0x004EE420 removes yaw and pitch before measuring the residual turn of +X.
 #[test]
-fn the_roll_takes_off_the_yaw_then_the_pitch_of_what_is_left_then_reads_x() {
-    let radians = |degrees: f32| (f64::from(degrees) * RADIANS_PER_DEGREE) as f32;
+fn roll_of_a_mixed_rotation() {
     let q = Quat::from_xyzw(0.3, -0.2, 0.5, 0.78).normalize();
-    let unyawed = Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), radians(-q.yaw())) * q;
-    let level = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), radians(-unyawed.pitch())) * unyawed;
-    let Quat { x, y, z, w } = level;
-    let x_axis = [
-        1.0 - (y * y + z * z) * 2.0,
-        (w * z + y * x) * 2.0,
-        (x * z - y * w) * 2.0,
-    ];
-    let atan = f64::from(-x_axis[2]).atan2(f64::from(x_axis[0])) as f32;
-    assert_eq!(q.roll(), (f64::from(atan) * DEGREES_PER_RADIAN) as f32);
-    assert!(
-        level.yaw().abs() < 1e-3 && level.pitch().abs() < 1e-3,
-        "what is left is only a roll"
-    );
+    assert_eq!(q.roll().to_bits(), 0xC220_25D3);
 }
 
-/// 0x004EE420 undoes `FromYawPitchRoll` 0x004EE200 (z, then x, then y): for a pitch inside a quarter turn the roll
-/// comes back.
+/// 0x004EE310, 0x004EE370 and 0x004EE420 undo 0x004EE200 inside the pitch limits.
 #[test]
-fn the_roll_of_yaw_pitch_roll_is_its_roll() {
+fn mixed_turns_round_trip_inside_a_quarter_turn_of_pitch() {
     for (yaw, pitch, roll) in [
         (30.0, 20.0, 10.0),
         (-150.0, -60.0, 75.0),
         (90.0, 85.0, -120.0),
+        (100.0, 85.0, -120.0),
         (10.0, 0.0, 170.0),
     ] {
         let q = Quat::from_yaw_pitch_roll(yaw, pitch, roll);
-        assert!((q.roll() - roll).abs() < 1e-2, "{yaw} {pitch} {roll}: {}", q.roll());
+        assert!((q.yaw() - yaw).abs() < 1e-2, "{q:?}");
+        assert!((q.pitch() - pitch).abs() < 1e-2, "{q:?}");
+        assert!((q.roll() - roll).abs() < 1e-2, "{q:?}");
     }
 }
 
@@ -87,32 +73,6 @@ fn the_roll_is_a_half_turn_at_most() {
     assert!((Quat::from_yaw_pitch_roll(0.0, 0.0, 270.0).roll() + 90.0).abs() < 1e-2);
 }
 
-/// 0x004EE420 works on its own copy of the quaternion ([EBP+8]): the caller's is not changed.
-#[test]
-fn the_roll_leaves_the_quaternion_as_it_was() {
-    let q = Quat::from_xyzw(0.1, 0.2, 0.3, 0.9).normalize();
-    let before = q;
-    let _ = q.roll();
-    assert_eq!(q, before);
-}
-
-/// `Quaternion::Yaw` 0x004EE310 as the exe computes it: each atan2 argument kept wide and rounded to a float once
-/// (0x004EE32C, 0x004EE346), the atan2 rounded to a float (0x004EE353), times the double at 0x00AF0E50 rounded
-/// again.
-fn exe_yaw(q: Quat) -> f32 {
-    let [x, y, z, w] = [q.x, q.y, q.z, q.w].map(f64::from);
-    let across = ((x * y - w * z) * -2.0) as f32;
-    let along = (1.0 - (x * x + z * z) * 2.0) as f32;
-    let radians = f64::from(across).atan2(f64::from(along)) as f32;
-    (f64::from(radians) * DEGREES_PER_RADIAN) as f32
-}
-
-/// 0x004EE310: the identity has no yaw.
-#[test]
-fn the_identity_has_no_yaw() {
-    assert_eq!(Quat::IDENTITY.yaw(), 0.0);
-}
-
 /// 0x004EE310: a turn about +z alone is its own yaw in degrees, counterclockwise positive.
 #[test]
 fn a_turn_about_z_alone_is_its_yaw() {
@@ -122,37 +82,20 @@ fn a_turn_about_z_alone_is_its_yaw() {
     }
 }
 
-/// 0x004EE310: atan2(-2(xy - wz), 1 - 2(x² + z²)) times [`DEGREES_PER_RADIAN`], with the exe's roundings.
+/// 0x004EE310 on the game thread after CreateDevice (0x00865D67 without
+/// FPU_PRESERVE). With e = 1 + 2^-12, (e / 64) * e loses its low bit,
+/// so the first atan2 argument is -2^-16. The same cancellation matters
+/// in ordinary mixed rotations.
 #[test]
-fn the_yaw_rounds_each_argument_once_then_the_atan2_then_the_degrees() {
-    for q in [
-        Quat::from_xyzw(0.3, -0.2, 0.5, 0.78).normalize(),
-        Quat::from_xyzw(0.1, 0.7, -0.3, 0.2).normalize(),
-        Quat::from_xyzw(-0.61, 0.13, 0.37, -0.44),
-        Quat::from_yaw_pitch_roll(33.3, -12.7, 81.9),
+fn yaw_rounds_products_before_subtraction() {
+    let e = 1.0 + 1.0 / 4096.0;
+    for (q, expected) in [
+        (Quat::from_xyzw(e / 64.0, e, 1.0 / 64.0, 1.0), 0xBA65_684B),
+        (Quat::from_xyzw(0.3, -0.2, 0.5, 0.78).normalize(), 0x428E_2B9D),
+        (Quat::from_xyzw(-0.61, 0.13, 0.37, -0.44), 0xC2C0_4DCE),
     ] {
-        assert_eq!(q.yaw(), exe_yaw(q), "{q:?}");
+        assert_eq!(q.yaw().to_bits(), expected, "{q:?}");
     }
-}
-
-/// 0x004EE310 keeps xy and wz wide until their difference times -2.0 is stored (0x004EE32C), where `GetYAxis`
-/// (0x004CBD30) has float products. With e = 1 + 2^-12 and (x, y, z, w) = (e/64, e, 1/64, 1), xy is
-/// (1 + 2^-11 + 2^-24)/64, whose last bit a float product drops: the exe's argument is -(2^-16 + 2^-29), the float
-/// reading's -2^-16. The other argument is 1 - 2^-10 - 2^-22 either way.
-#[test]
-fn the_yaw_keeps_the_products_wide_until_each_argument_is_stored() {
-    let e = 1.0_f32 + 1.0 / 4096.0;
-    let q = Quat::from_xyzw(e / 64.0, e, 1.0 / 64.0, 1.0);
-    let across = -(2.0_f32.powi(-16) + 2.0_f32.powi(-29));
-    let along = 1.0_f32 - 2.0_f32.powi(-10) - 2.0_f32.powi(-22);
-    let radians = f64::from(across).atan2(f64::from(along)) as f32;
-    assert_eq!(q.yaw(), (f64::from(radians) * DEGREES_PER_RADIAN) as f32);
-    let narrow = f64::from(-(2.0_f32.powi(-16))).atan2(f64::from(along)) as f32;
-    assert_ne!(
-        q.yaw(),
-        (f64::from(narrow) * DEGREES_PER_RADIAN) as f32,
-        "not the yaw of float products"
-    );
 }
 
 /// 0x004EE310 does not normalize: (0, 0, 1, 1) reads atan2(2, -1), not the 90 degrees of its unit form.
@@ -164,41 +107,12 @@ fn the_yaw_is_taken_of_the_quaternion_as_given() {
     assert!((raw.normalize().yaw() - 90.0).abs() < 1e-3);
 }
 
-/// 0x004EE310 reads the bearing of the turned +y: a pitch inside a quarter turn and any roll after the yaw
-/// (`FromYawPitchRoll` 0x004EE200) leave it.
-#[test]
-fn a_pitch_and_a_roll_after_the_yaw_leave_it() {
-    for (yaw, pitch, roll) in [(30.0, 20.0, 10.0), (-150.0, -60.0, 75.0), (100.0, 85.0, -120.0)] {
-        let q = Quat::from_yaw_pitch_roll(yaw, pitch, roll);
-        assert!((q.yaw() - yaw).abs() < 1e-2, "{yaw} {pitch} {roll}: {}", q.yaw());
-    }
-}
-
 /// 0x004EE310: a half turn about +z gives xy - wz = +0, times -2.0 (0x00AF2660) a -0, so atan2(-0, -1) is -180
 /// degrees.
 #[test]
 fn a_half_turn_about_z_is_minus_a_half_turn() {
     let half = (std::f64::consts::PI as f32 as f64 * DEGREES_PER_RADIAN) as f32;
     assert_eq!(Quat::from_xyzw(0.0, 0.0, 1.0, 0.0).yaw(), -half);
-}
-
-/// `Quaternion::Pitch` 0x004EE370 as the exe computes it, from the turned +y (`GetYAxis` 0x004CBD30): y*y and x*x
-/// each stored as a float (0x004EE3CF, 0x004EE3DD), their sum (0x004EE3E5) and its root (0x004EE3F2) too, atan2 of
-/// the double z and that root rounded to a float (0x004EE403), times the double at 0x00AF0E50 rounded again
-/// (0x004EE411).
-fn exe_pitch(q: Quat) -> f32 {
-    let axis = q.y_axis();
-    let yy = axis.y * axis.y;
-    let xx = axis.x * axis.x;
-    let root = f64::from(yy + xx).sqrt() as f32;
-    let radians = f64::from(axis.z).atan2(f64::from(root)) as f32;
-    (f64::from(radians) * DEGREES_PER_RADIAN) as f32
-}
-
-/// 0x004EE370: the identity's +y is (0, 1, 0), so its pitch is atan2(0, 1), none.
-#[test]
-fn the_identity_has_no_pitch() {
-    assert_eq!(Quat::IDENTITY.pitch(), 0.0);
 }
 
 /// 0x004EE370: a turn about +x alone inside a quarter turn is its own pitch in degrees, +y tilting up toward +z
@@ -239,18 +153,17 @@ fn the_pitch_is_the_elevation_of_the_y_axis_of_the_quaternion_as_given() {
     }
 }
 
-/// 0x004EE370: each square, their sum and its root are floats, the atan2 rounded to a float, then times
-/// [`DEGREES_PER_RADIAN`] rounded again.
+/// 0x004EE370 rounds the horizontal length, atan2 and degree conversion.
 #[test]
-fn the_pitch_rounds_the_squares_the_sum_the_root_the_atan2_and_the_degrees() {
-    for q in [
-        Quat::from_xyzw(0.3, -0.2, 0.5, 0.78).normalize(),
-        Quat::from_xyzw(0.1, 0.7, -0.3, 0.2).normalize(),
-        Quat::from_xyzw(-0.61, 0.13, 0.37, -0.44),
-        Quat::from_yaw_pitch_roll(33.3, -12.7, 81.9),
-        Quat::from_yaw_pitch_roll(-140.0, 47.1, -5.5),
+fn pitch_uses_the_float_horizontal_length() {
+    for (q, expected) in [
+        (Quat::from_xyzw(0.3, -0.2, 0.5, 0.78).normalize(), 0x417B_B813),
+        (Quat::from_xyzw(0.1, 0.7, -0.3, 0.2).normalize(), 0xC214_63FB),
+        (Quat::from_xyzw(-0.61, 0.13, 0.37, -0.44), 0x4296_4730),
+        (Quat::from_yaw_pitch_roll(33.3, -12.7, 81.9), 0xC14B_3333),
+        (Quat::from_yaw_pitch_roll(-140.0, 47.1, -5.5), 0x423C_6668),
     ] {
-        assert_eq!(q.pitch(), exe_pitch(q), "{q:?}");
+        assert_eq!(q.pitch().to_bits(), expected, "{q:?}");
     }
 }
 
@@ -268,53 +181,26 @@ fn the_pitch_stays_within_a_quarter_turn() {
     }
 }
 
-/// 0x004EE370 reads the elevation of the turned +y, so a yaw before it and a roll after it (`FromYawPitchRoll`
-/// 0x004EE200) leave it: the pitch inside a quarter turn comes back.
+/// 0x004CBD30: products and sums round to 24 bits, including the low
+/// bit of (1 + 2^-12)^2 and the tie when adding 2^-24 to that product.
 #[test]
-fn a_yaw_before_and_a_roll_after_leave_the_pitch() {
-    for (yaw, pitch, roll) in [(30.0, 20.0, 10.0), (-150.0, -60.0, 75.0), (100.0, 85.0, -120.0)] {
-        let q = Quat::from_yaw_pitch_roll(yaw, pitch, roll);
-        assert!((q.pitch() - pitch).abs() < 1e-2, "{yaw} {pitch} {roll}: {}", q.pitch());
+fn y_axis_rounds_each_component_in_single_precision() {
+    let e = 1.0 + 1.0 / 4096.0;
+    for (q, lane, expected) in [
+        (Quat::from_xyzw(e / 64.0, e, 1.0 / 64.0, 1.0), 0, 2.0_f32.powi(-16)),
+        (
+            Quat::from_xyzw(1.0 / 64.0, 0.0, e, 1.0),
+            1,
+            -(1.0 + 2.0_f32.powi(-10) + 2.0_f32.powi(-11)),
+        ),
+        (
+            Quat::from_xyzw(e, 1.0, 2.0_f32.powi(-24), e),
+            2,
+            2.0 + 2.0_f32.powi(-10),
+        ),
+    ] {
+        assert_eq!(q.y_axis().to_array()[lane], expected, "{q:?}");
     }
-}
-
-/// `Quaternion::GetYAxis` 0x004CBD30 as the exe computes it, in its order, every step a float's (the game thread's
-/// x87 at single precision).
-fn exe_y_axis(q: Quat) -> Vec3 {
-    let Quat { x, y, z, w } = q;
-    let zz = z * z;
-    let xx = x * x;
-    Vec3::new((x * y - w * z) * 2.0, 1.0 - (zz + xx) * 2.0, (x * w + z * y) * 2.0)
-}
-
-/// 0x004CBD30-0x004CBD4B: x*y and w*z each a float, their difference a float, doubled. With e = 1 + 2^-12,
-/// (e/64)*e = (1 + 2^-11 + 2^-24)/64 loses its last bit, so the x is 2^-16, not 2^-16 + 2^-29.
-#[test]
-fn the_y_axis_x_is_twice_xy_less_wz_in_floats() {
-    let e = 1.0_f32 + 1.0 / 4096.0;
-    let q = Quat::from_xyzw(e / 64.0, e, 1.0 / 64.0, 1.0);
-    assert_eq!(q.y_axis().x, 2.0_f32.powi(-16));
-    assert_eq!(q.y_axis().x.to_bits(), exe_y_axis(q).x.to_bits());
-}
-
-/// 0x004CBD4D-0x004CBD60: 1 - (z² + x²)*2, each step a float. With z = 1 + 2^-12, z² = 1 + 2^-11 + 2^-24 drops its
-/// last bit, so the y is -(1 + 2^-10 + 2^-11), not -(1 + 2^-10 + 2^-11 + 2^-23).
-#[test]
-fn the_y_axis_y_is_one_less_twice_x2_plus_z2_in_floats() {
-    let e = 1.0_f32 + 1.0 / 4096.0;
-    let q = Quat::from_xyzw(1.0 / 64.0, 0.0, e, 1.0);
-    assert_eq!(q.y_axis().y, -(1.0 + 2.0_f32.powi(-10) + 2.0_f32.powi(-11)));
-    assert_eq!(q.y_axis().y.to_bits(), exe_y_axis(q).y.to_bits());
-}
-
-/// 0x004CBD63-0x004CBD72: (x*w + z*y)*2, each step a float. With x = w = 1 + 2^-12 and z = 2^-24, y = 1, x*w rounds
-/// to 1 + 2^-11 and adding 2^-24 is a tie to even that keeps it, so the z is 2 + 2^-10, not 2 + 2^-10 + 2^-22.
-#[test]
-fn the_y_axis_z_is_twice_xw_plus_zy_in_floats() {
-    let e = 1.0_f32 + 1.0 / 4096.0;
-    let q = Quat::from_xyzw(e, 1.0, 2.0_f32.powi(-24), e);
-    assert_eq!(q.y_axis().z, 2.0 + 2.0_f32.powi(-10));
-    assert_eq!(q.y_axis().z.to_bits(), exe_y_axis(q).z.to_bits());
 }
 
 /// 0x004CBD30 takes the quaternion as given: (1, 0, 0, 1) gives (0, -1, 2), of length sqrt(5), and a long w alone
@@ -327,12 +213,21 @@ fn the_y_axis_does_not_normalize() {
         bits(Quat::from_xyzw(0.0, 0.0, 0.0, 5.0).y_axis()),
         bits(Vec3::new(0.0, 1.0, 0.0))
     );
-    for q in [
-        Quat::from_xyzw(0.3, -0.2, 0.5, 0.78),
-        Quat::from_xyzw(-0.61, 0.13, 0.37, -0.44),
-        Quat::from_xyzw(2.0, -1.5, 0.25, 3.0),
+    for (q, expected) in [
+        (
+            Quat::from_xyzw(0.3, -0.2, 0.5, 0.78),
+            [0xBF66_6666, 0x3EA3_D70A, 0x3E89_374C],
+        ),
+        (
+            Quat::from_xyzw(-0.61, 0.13, 0.37, -0.44),
+            [0x3E2B_020C, 0xBC93_7500, 0x3F22_0C4A],
+        ),
+        (
+            Quat::from_xyzw(2.0, -1.5, 0.25, 3.0),
+            [0xC0F0_0000, 0xC0E4_0000, 0x4134_0000],
+        ),
     ] {
-        assert_eq!(bits(q.y_axis()), bits(exe_y_axis(q)), "{q:?}");
+        assert_eq!(bits(q.y_axis()), expected, "{q:?}");
     }
 }
 

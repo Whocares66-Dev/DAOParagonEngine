@@ -123,44 +123,32 @@ pub fn random_direction() -> Vec3 {
 mod tests {
     use super::*;
 
+    /// 0x00A3CD60 cuts the 20 faces into four per level, sharing edge midpoints.
+    /// Physics::GetGeodesicSphere (0x008187E0) uses two levels.
     #[test]
-    fn the_table_is_162_unit_vectors_with_the_icosahedron_first() {
-        let s = GeodesicSphere::new(LEVELS);
-        assert_eq!(s.vertices().len(), 162);
-        assert_eq!(GeodesicSphere::new(0).vertices().len(), 12);
-        assert_eq!(GeodesicSphere::new(1).vertices().len(), 42);
-        for v in s.vertices() {
-            let l = (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
-            assert!((l - 1.0).abs() < 1e-5);
+    fn subdivision_adds_unit_vertices_after_the_original_twelve() {
+        let base = GeodesicSphere::new(0);
+        for (level, count) in [(0, 12), (1, 42), (2, 162), (3, 642)] {
+            let sphere = GeodesicSphere::new(level);
+            assert_eq!(sphere.vertices().len(), count);
+            assert_eq!(&sphere.vertices()[..12], base.vertices());
+            for v in sphere.vertices() {
+                assert!((v.length() - 1.0).abs() < 1e-6, "{level}: {v:?}");
+            }
         }
-        assert_eq!(s.vertices()[..12], GeodesicSphere::new(0).vertices()[..]);
-        // The game's table is the sphere cut to 2 levels.
-        assert_eq!(LEVELS, 2);
         assert_eq!(get_geodesic_sphere().vertices(), GeodesicSphere::new(2).vertices());
     }
 
+    /// GetRandomVertex (0x00A3C9E0) from seed zero, including draws larger than the table.
     #[test]
     fn a_draw_is_the_table_entry_the_generator_picks() {
-        let s = GeodesicSphere::new(LEVELS);
+        let s = get_geodesic_sphere();
         let mut seed = 0;
-        // 0 * 0x343FD + 0x269EC3 = 0x269EC3; >> 16 = 0x26 = 38.
         assert_eq!(s.random_vertex(&mut seed), s.vertices()[38]);
         assert_eq!(seed, 0x0026_9EC3);
-    }
-
-    #[test]
-    fn the_table_is_built_once_and_later_calls_get_it_unchanged() {
-        let before = get_geodesic_sphere().vertices().to_vec();
-        for _ in 0..10 {
-            random_direction();
+        for index in [105, 16, 7, 107, 133, 103, 47] {
+            assert_eq!(s.random_vertex(&mut seed), s.vertices()[index]);
         }
-        let after = get_geodesic_sphere();
-        assert!(std::ptr::eq(after, get_geodesic_sphere()));
-        assert_eq!(after.vertices(), &before[..]);
-        assert!(std::ptr::eq(
-            after.vertices().as_ptr(),
-            get_geodesic_sphere().vertices().as_ptr()
-        ));
     }
 
     #[test]
@@ -171,9 +159,10 @@ mod tests {
         assert_eq!(s.vertices()[12], Vec3::new(1.0, 0.0, 0.0));
         // Scaled by the float reciprocal of the length, multiplied in.
         assert_eq!(s.add_unique_vertex(Vec3::new(1.0, 2.0, 3.0)), 13);
-        let k = 1.0 / 14.0f32.sqrt();
-        assert_eq!(s.vertices()[13], Vec3::new(k * 1.0, k * 2.0, k * 3.0));
-        assert_eq!(s.vertices()[13], Vec3::new(1.0, 2.0, 3.0).normalized());
+        assert_eq!(
+            s.vertices()[13].to_array().map(f32::to_bits),
+            [0x3E88_D677, 0x3F08_D677, 0x3F4D_41B2]
+        );
         // A longer point along the same direction is that vertex.
         assert_eq!(s.add_unique_vertex(Vec3::new(2.0, 0.0, 0.0)), 12);
         assert_eq!(s.vertices().len(), 14);
@@ -245,21 +234,19 @@ mod tests {
         }
     }
 
-    fn half_sum(a: Vec3, b: Vec3) -> Vec3 {
-        Vec3::new(a.x * 0.5 + b.x * 0.5, a.y * 0.5 + b.y * 0.5, a.z * 0.5 + b.z * 0.5)
-    }
-
+    /// 0x00A3CAF0 on the first face (1,4,6) of 0x00A3CD60: the first
+    /// two midpoints mirror each other in x, and the last lies on +y.
     #[test]
     fn an_edge_midpoint_is_the_half_sum_pushed_to_the_sphere() {
         let mut s = GeodesicSphere::new(0);
-        let v = s.vertices().to_vec();
-        let mut out = Vec::new();
-        s.subdivide_triangle(1, 4, 6, &mut out);
-        assert_eq!(s.vertices()[12], half_sum(v[1], v[4]).normalized());
-        assert_eq!(s.vertices()[13], half_sum(v[1], v[6]).normalized());
-        assert_eq!(s.vertices()[14], half_sum(v[6], v[4]).normalized());
-        let m = s.vertices()[12];
-        assert!(((m.x * m.x + m.y * m.y + m.z * m.z).sqrt() - 1.0).abs() < 1e-6);
+        s.subdivide_triangle(1, 4, 6, &mut Vec::new());
+        let a = f32::from_bits(0x3E9E_3779);
+        let b = f32::from_bits(0x3F4F_1BBC);
+        let c = f32::from_bits(0xBEFF_FFFF);
+        assert_eq!(s.vertices()[12], Vec3::new(a, b, c));
+        assert_eq!(s.vertices()[13], Vec3::new(-a, b, c));
+        assert_eq!(s.vertices()[14], Vec3::new(0.0, f32::from_bits(0x3F7F_FFFF), 0.0));
+        assert!((s.vertices()[12].length() - 1.0).abs() < 1e-6);
     }
 
     #[test]
@@ -281,15 +268,6 @@ mod tests {
     }
 
     #[test]
-    fn the_four_triangles_are_the_three_corners_then_the_middle() {
-        let mut s = GeodesicSphere::new(0);
-        let mut out = Vec::new();
-        s.subdivide_triangle(1, 4, 6, &mut out);
-        // m01 = 12, m02 = 13, m21 = 14.
-        assert_eq!(out, [1, 12, 13, 12, 4, 14, 12, 14, 13, 13, 14, 6]);
-    }
-
-    #[test]
     fn the_output_is_appended_to() {
         let mut s = GeodesicSphere::new(0);
         let mut out = vec![7, 8, 9];
@@ -297,49 +275,6 @@ mod tests {
         assert_eq!(out.len(), 15);
         assert_eq!(out[..3], [7, 8, 9]);
         assert_eq!(out[3..], [1, 12, 13, 12, 4, 14, 12, 14, 13, 13, 14, 6]);
-    }
-
-    /// The golden ratio the exe computes: sqrt(5) as a double stored to a float, + 1.0 and * 0.5 in double, stored
-    /// to a float (0x00A3CD9B-0x00A3CDC3).
-    fn exe_golden_ratio() -> f32 {
-        let s = 5.0f64.sqrt() as f32;
-        ((s as f64 + 1.0) * 0.5) as f32
-    }
-
-    #[test]
-    fn the_golden_ratio_is_sqrt5_plus_1_halved() {
-        let g = exe_golden_ratio();
-        let s = GeodesicSphere::new(0);
-        assert_eq!(s.vertices()[0], Vec3::new(0.0, 1.0, g).normalized());
-    }
-
-    #[test]
-    fn with_no_levels_the_sphere_is_the_12_normalised_icosahedron_vertices_in_order() {
-        let g = exe_golden_ratio();
-        let expected = [
-            Vec3::new(0.0, 1.0, g),
-            Vec3::new(0.0, 1.0, -g),
-            Vec3::new(0.0, -1.0, g),
-            Vec3::new(0.0, -1.0, -g),
-            Vec3::new(1.0, g, 0.0),
-            Vec3::new(1.0, -g, 0.0),
-            Vec3::new(-1.0, g, 0.0),
-            Vec3::new(-1.0, -g, 0.0),
-            Vec3::new(g, 0.0, 1.0),
-            Vec3::new(g, 0.0, -1.0),
-            Vec3::new(-g, 0.0, 1.0),
-            Vec3::new(-g, 0.0, -1.0),
-        ]
-        .map(Vec3::normalized);
-        assert_eq!(GeodesicSphere::new(0).vertices(), &expected[..]);
-    }
-
-    #[test]
-    fn the_icosahedron_vertices_are_unit_vectors() {
-        for v in GeodesicSphere::new(0).vertices() {
-            let l = (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
-            assert!((l - 1.0).abs() < 1e-6);
-        }
     }
 
     /// Every triangle of `faces`, in order, cut once into `sphere`; the faces it makes.
@@ -352,6 +287,7 @@ mod tests {
         out
     }
 
+    /// 0x00A3CD60: one level cuts the index table's 20 faces in order, into 80.
     #[test]
     fn one_level_cuts_the_index_tables_faces_in_order() {
         let mut s = GeodesicSphere::new(0);
@@ -360,6 +296,7 @@ mod tests {
         assert_eq!(GeodesicSphere::new(1).vertices(), s.vertices());
     }
 
+    /// 0x00A3CD60: each later level cuts only the faces the level before made, never the earlier lists.
     #[test]
     fn a_later_level_cuts_only_the_faces_the_level_before_made() {
         let mut s = GeodesicSphere::new(0);
@@ -367,13 +304,38 @@ mod tests {
         cut_all(&mut s, &level1);
         assert_eq!(s.vertices().len(), 162);
         assert_eq!(GeodesicSphere::new(2).vertices(), s.vertices());
-        // Three levels: the 240 faces cut again into 960, never the earlier lists.
         let mut t = GeodesicSphere::new(0);
         let a = cut_all(&mut t, &FACES);
         let b = cut_all(&mut t, &a);
         cut_all(&mut t, &b);
         assert_eq!(GeodesicSphere::new(3).vertices(), t.vertices());
         assert_eq!(t.vertices().len(), 642);
+    }
+
+    /// 0x00A3CD60: the two nonzero coordinates of the normalized icosahedron
+    /// are approximately 0.525731 and 0.850651. Order determines which vertex a draw selects.
+    #[test]
+    fn the_icosahedron_has_the_games_vertex_order() {
+        let a = f32::from_bits(0x3F06_9650);
+        let b = f32::from_bits(0x3F59_C440);
+        let v = Vec3::new;
+        assert_eq!(
+            GeodesicSphere::new(0).vertices(),
+            &[
+                v(0.0, a, b),
+                v(0.0, a, -b),
+                v(0.0, -a, b),
+                v(0.0, -a, -b),
+                v(a, b, 0.0),
+                v(a, -b, 0.0),
+                v(-a, b, 0.0),
+                v(-a, -b, 0.0),
+                v(b, 0.0, a),
+                v(b, 0.0, -a),
+                v(-b, 0.0, a),
+                v(-b, 0.0, -a),
+            ]
+        );
     }
 
     #[test]

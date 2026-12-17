@@ -326,9 +326,7 @@ pub fn read(
         action_keys.set_changed();
         remap.set_changed();
     }
-    for text in dispatched.messages {
-        messages.write(KeyMessage::from_text(text));
-    }
+    messages.write_batch(dispatched.messages.into_iter().filter_map(KeyMessage::from_text));
     if let Some(mut mod_actions) = mod_actions {
         for action in dispatched.custom_actions {
             mod_actions.write(paragon_plugin::hooks::ModKeyActionFired { action });

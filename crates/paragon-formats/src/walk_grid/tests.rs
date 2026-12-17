@@ -1,4 +1,3 @@
-use super::hierarchy::{EDGE_DIRECTION_SHIFT, NO_PARENT};
 use super::*;
 use crate::gff4::LIST;
 use crate::level::test_file::{At, F32, Gff4, S8, S16, S32, STRUCT_REF, STRUCT_REFS, U8, U16, VECTOR3};
@@ -74,8 +73,8 @@ fn grid(b: &mut Gff4, k: &Shapes) -> At {
     b.i32(g, SECTOR_SIZE, 2);
     // The memory: block 0's parent byte at 0, its record at 1 and 2 and its edge at 3; block 1's parent byte at 4,
     // its record at 5 and 6 and its edges at 7 and 8; the second level's record at 9 and 10.
-    let (north, east, west) = (0u8, 1u8 << EDGE_DIRECTION_SHIFT, 3u8 << EDGE_DIRECTION_SHIFT);
-    let memory = [0, 3, 1, east, NO_PARENT, 0, 2, west, north, 0x84, 0];
+    // Neighbours (0x00A4AB80) reads the high three bits as direction. The low five are entrance zero.
+    let memory = [0, 3, 1, 0x20, 0xFF, 0, 2, 0x60, 0, 0x84, 0];
     b.list(g, MEMORY, memory.len() as u32, &memory);
     add_sectors(b, k, g, &[(1, 1), (5, 1), (9, 1)]);
     let p = b.add(k.physics);
@@ -125,9 +124,9 @@ fn a_grid_reads_its_cells() {
     assert_eq!(g.collision, b"NXS");
 }
 
-/// The coarse levels shall decode as the exe decodes them: a first-level entrance at its block's cell, its parent
-/// byte, its edges to a neighbour's entrance, an edge off the level left out; a second-level entrance at its
-/// sixteenths of its block.
+/// EntranceCell (0x00A49E30) uses cells and SuperEntranceCell (0x00A49F70) uses sixteenths.
+/// The malformed north edge is a reader safety check. Neighbours (0x00A4AB80) trusts the file, but
+/// WalkGrid::node_cell indexes directly by the block and entrance returned here.
 #[test]
 fn the_coarse_levels_decode() {
     let g = read(&layout()).expect("a grid");
@@ -177,7 +176,8 @@ fn the_load_floors_the_cell_and_keeps_a_normal() {
     });
     let file = gff4::File::parse(&bytes).expect("a GFF4");
     let grid = Grid::of(&file.root().expect("a root"));
-    assert_eq!(grid.cell_size, MIN_CELL_SIZE);
+    // AreaGridEntry::Load (0x00A48900) uses the original size for padding.
+    assert_eq!(grid.cell_size, 0.01);
     assert_eq!(grid.padding, 0.002);
     assert_eq!(grid.normal, [0.0; 3]);
     assert!(grid.levels.is_empty());
@@ -188,13 +188,30 @@ fn the_load_floors_the_cell_and_keeps_a_normal() {
 #[test]
 fn a_grid_without_its_sector_size_has_16() {
     let mut b = Gff4::new(*b"NAVI");
-    let navi = b.template(*b"NAVI", &[(COLUMNS, S32, 0), (ROWS, S32, 0)]);
+    let navi = b.template(
+        *b"NAVI",
+        &[
+            (COLUMNS, S32, 0),
+            (ROWS, S32, 0),
+            (SECTORS, 1, STRUCT_REFS),
+            (MEMORY, U8, LIST),
+        ],
+    );
+    let sector = b.template(*b"SECT", &[(SECTOR_OFFSET, U16, 0), (SECTOR_ENTRANCES, U8, 0)]);
     let g = b.add(navi);
     b.i32(g, COLUMNS, 4);
     b.i32(g, ROWS, 2);
+    // Load only reads the sector size when both lists exist.
+    let block = b.add(sector);
+    b.u16(block, SECTOR_OFFSET, 0);
+    b.u8(block, SECTOR_ENTRANCES, 1);
+    b.structs(g, SECTORS, &[block]);
+    b.list(g, MEMORY, 2, &[0, 0]);
     let bytes = b.bytes();
     let file = gff4::File::parse(&bytes).expect("a GFF4");
-    assert_eq!(Grid::of(&file.root().expect("a root")).sector_size, DEFAULT_SECTOR_SIZE);
+    let grid = Grid::of(&file.root().expect("a root"));
+    assert_eq!(grid.sector_size, 16);
+    assert_eq!(grid.levels[0].block_cells, 16);
 }
 
 /// A sector's offset less than the one before shall be taken 0x10000 further, and a sector whose records then run

@@ -127,7 +127,7 @@ fn a_wide_field_is_read_from_the_field_data_at_its_offset() {
     assert_eq!(s.vector("At"), Some([1.0, 2.0, 3.0]));
     let loc = s.loc("Loc").unwrap();
     assert_eq!((loc.strref, loc.strings), (77, vec![(4, &b"yo"[..])]));
-    assert_eq!(s.loc_strref("Loc"), Some(loc.strref));
+    assert_eq!(s.loc_strref("Loc"), Some(77));
     assert_eq!(s.loc_strref("Name"), None);
 }
 

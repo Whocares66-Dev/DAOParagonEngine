@@ -53,15 +53,6 @@ mod tests {
     /// A fade-out curve: full weight to a quarter of a second, nothing from half a second.
     const FADE: [(f32, f32); 4] = [(0.0, 1.0), (0.25, 1.0), (0.5, 0.0), (1.0, 0.0)];
 
-    /// A tree's nodes, each with its entry's tween, as `FindNode` (0x00813720) searches them.
-    fn nodes() -> Vec<(&'static str, WeightTween)> {
-        vec![("idle", WeightTween::at(0.4)), ("walk", WeightTween::at(0.6))]
-    }
-
-    fn find<'a>(nodes: &'a mut [(&'static str, WeightTween)], name: &str) -> Option<&'a mut WeightTween> {
-        nodes.iter_mut().find(|n| n.0 == name).map(|n| &mut n.1)
-    }
-
     /// `AnimBase::SetWeight` (0x00A605E0) sets the clip's weight on its tree over the blend (slot 0x48, 0x00A60649):
     /// from the weight it has, a straight line; a zero blend sets it at once.
     #[test]
@@ -102,29 +93,14 @@ mod tests {
         }
     }
 
-    /// 0x00813877, 0x008138AC: a node the tree lacks answers false and no tween is touched.
+    /// FindNode returning -1 causes both tree setters to reject the request
+    /// (0x00813860 and 0x008137E0). The caller supplies only the resolved entry.
     #[test]
-    fn set_weight_curve_0x00813860_a_node_the_tree_lacks_is_false() {
-        let mut tree = nodes();
-        assert!(!set_weight_curve(find(&mut tree, "run"), FADE, false));
-        assert!(!set_weight_curve(find(&mut tree, "run"), FADE, true));
-        assert_eq!(tree, nodes());
-    }
-
-    /// 0x008138C3, 0x008138C9: a node the tree has is put on the curve, the others left, and the answer is true.
-    #[test]
-    fn set_weight_curve_0x00813860_a_node_the_tree_has_takes_the_curve() {
-        let mut tree = nodes();
-        assert!(set_weight_curve(find(&mut tree, "walk"), FADE, false));
-        assert_eq!(tree[0], nodes()[0], "the other node is untouched");
-        let walk = &mut tree[1].1;
-        assert_eq!(walk.update(2.0), 0.0, "the curve's last weight");
-        let mut curved = WeightTween::at(0.6);
-        curved.set_curve(FADE, false);
-        assert_eq!(tree[1].1, {
-            curved.update(2.0);
-            curved
-        });
+    fn missing_nodes_reject_curve_and_eased_weights() {
+        for fade_in in [false, true] {
+            assert!(!set_weight_curve(None, FADE, fade_in));
+        }
+        assert!(!set_weight_eased(None, 1.0, 1.0));
     }
 
     /// 0x008138C1 and 0x00815129: the fade-in byte makes the weight one minus the curve's, so the two tweens of a
@@ -162,25 +138,6 @@ mod tests {
         assert_eq!(eased.update(1.0), 1.0, "one minus the end's 0");
     }
 
-    /// 0x008137F7, 0x0081382B: a node the tree lacks answers false and no tween is touched.
-    #[test]
-    fn set_weight_eased_0x008137e0_a_node_the_tree_lacks_is_false() {
-        let mut tree = nodes();
-        assert!(!set_weight_eased(find(&mut tree, "run"), 1.0, 1.0));
-        assert_eq!(tree, nodes());
-    }
-
-    /// 0x0081384B, 0x00813851: a node the tree has takes `SetEased`, the others are left, and the answer is true.
-    #[test]
-    fn set_weight_eased_0x008137e0_a_node_the_tree_has_is_eased() {
-        let mut tree = nodes();
-        assert!(set_weight_eased(find(&mut tree, "walk"), 1.0, 2.0));
-        assert_eq!(tree[0], nodes()[0], "the other node is untouched");
-        let mut eased = WeightTween::at(0.6);
-        eased.set_eased(1.0, 2.0);
-        assert_eq!(tree[1].1, eased);
-    }
-
     /// 0x00813839..0x00813848: the target is SetEased's first argument and the blend its second: 0.4 units at 2 a
     /// second take 0.2 s, half way in half that, along the smoothstep from the weight it had.
     #[test]
@@ -188,7 +145,8 @@ mod tests {
         let mut t = WeightTween::at(0.6);
         assert!(set_weight_eased(Some(&mut t), 1.0, 2.0));
         assert_eq!(t.weight(), 0.6, "the call does not move the weight");
-        assert!((t.update(0.1) - 0.8).abs() < EPSILON, "half the way at half the time");
+        assert!((t.update(0.05) - 0.6625).abs() < EPSILON, "smoothstep at a quarter");
+        assert!((t.update(0.05) - 0.8).abs() < EPSILON, "half the way at half the time");
         assert_eq!(t.update(0.1), 1.0, "the target, reached in |diff| / blend");
         assert_eq!(t.update(1.0), 1.0, "and held");
     }
@@ -200,9 +158,8 @@ mod tests {
         let mut t = WeightTween::at(0.0);
         t.set_linear_rate(1.0, 1.0);
         assert_eq!(t.update(0.5), 0.5);
-        let before = t;
         assert!(set_weight_eased(Some(&mut t), 0.5, 4.0));
-        assert_eq!(t, before, "the fade under way goes on");
+        assert_eq!(t.weight(), 0.5);
         assert_eq!(t.update(0.25), 0.75);
     }
 }

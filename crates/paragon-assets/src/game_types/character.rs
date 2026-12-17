@@ -54,13 +54,6 @@ fn tree_named(index: &Index, name: &str) -> Option<Arc<anb::Tree>> {
         .clone()
 }
 
-/// The tree a female creature takes in place of one (core's `anb::FemaleTree`, 0x006A1470): its name up to its last dot,
-/// then `"_fem.anb"`.
-fn female_tree(tree: &str) -> String {
-    let stem = tree.rfind('.').map_or(tree, |dot| &tree[..dot]);
-    format!("{stem}_fem.anb")
-}
-
 /// A row of a merged table by its ID (core's `m2da::Taken`).
 fn taken(table: &m2da::Merged, id: i64) -> Option<usize> {
     table.find_row(i32::try_from(id).ok()?)
@@ -154,7 +147,7 @@ fn anim_trees_of(
             return None;
         }
         let female = if gender == 2 {
-            tree_named(index, &female_tree(&name))
+            anb::female_tree(&name).and_then(|fem| tree_named(index, &fem))
         } else {
             None
         };
@@ -599,13 +592,6 @@ mod tests {
 
         assert!(index.remove_virtual_file("issue-525", &file));
         assert_eq!(Resolved::resolve(&index, &alistair).unwrap().body[0], "hm_arm_medd");
-    }
-
-    #[test]
-    fn female_tree_cuts_at_the_last_dot() {
-        assert_eq!(female_tree("movement.anb"), "movement_fem.anb");
-        assert_eq!(female_tree("a.b.anb"), "a.b_fem.anb");
-        assert_eq!(female_tree("plain"), "plain_fem.anb");
     }
 
     #[test]

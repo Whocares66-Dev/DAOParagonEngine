@@ -67,7 +67,8 @@ fn the_installs_conversations_read() {
         wrong.len(),
         &wrong[..wrong.len().min(10)]
     );
-    assert!(files > 0, "the install has conversations");
+    assert!(lines > 0, "no dialogue lines read");
+    assert!(named_cuts > 0, "no named cutscenes read");
 }
 
 /// Jowan's conversation in the mage origin: its lines' voice is `bhm100_jowan/VO/<strref>_m`, line 0's 36667; line 0

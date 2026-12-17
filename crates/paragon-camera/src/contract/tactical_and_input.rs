@@ -77,10 +77,12 @@ fn the_tactical_view_holds_still_about_a_hostile_target_in_its_centre_0x00770bb0
 fn the_partys_height_is_under_its_highest_member_and_not_under_its_mean_0x00770030() {
     let member = |z: f32| member_at(Vec3::new(0.0, 0.0, z), false);
     assert_eq!(party_height(&[]), None);
-    let margin = 0.25 * 20.0 * 45f32.to_radians().cos();
+    let high = [member(1.0), member(9.0), member(4.0)];
+    assert!(close(party_height(&high).unwrap(), 5.464_464, 1e-5));
+    assert_eq!(party_height(&[member(0.0), member(0.0), member(3.0)]), Some(1.0));
     assert!(close(
         party_height(&[member(0.0), member(10.0)]).unwrap(),
-        10.0 - margin,
+        6.464_464,
         1e-4
     ));
     assert!(close(party_height(&[member(0.0), member(2.0)]).unwrap(), 1.0, 1e-6));
@@ -167,17 +169,6 @@ fn a_point_is_on_the_screen_past_the_near_plane_and_inside_the_margins_0x007c4d2
     assert!(!seen(&mut b, at(960.5), [320.0, 0.0]));
 }
 
-/// `CameraRig::Update` (0x006C4C60) cuts a frame into 1 + trunc(dt / 0.015) substeps of at most 0.015 s that sum to it.
-/// Exact: the count. To a tolerance: the lengths.
-#[test]
-fn a_frame_is_cut_into_substeps_of_fifteen_milliseconds_and_the_rest_0x006c4c60() {
-    let steps: Vec<f32> = substeps(0.04).collect();
-    assert_eq!(steps.len(), 3);
-    assert!(close(steps[0], 0.015, 1e-7) && close(steps[1], 0.015, 1e-7) && close(steps[2], 0.01, 1e-6));
-    assert_eq!(substeps(0.01).count(), 1);
-    assert_eq!(substeps(0.0).count(), 1);
-}
-
 /// `ReadInput` (0x007EDC60), the keys: a turn key's rate is 0.1 at once and grows 3 a second to 1, left negative, and
 /// is nothing while a drag is latched; `InvertXAxis` turns the yaw's rate over; a pitch key adds 0.4 to the pitch's. To
 /// a tolerance (a settled rate r turns the camera by 3 x r a second through the lag).
@@ -191,7 +182,7 @@ fn the_turn_keys_ramp_the_axes_invert_and_the_pitch_keys_tilt_0x007edc60() {
     let mut b = Bench::new();
     let yaw = b.yaw();
     b.frame(left, FRAME);
-    assert!(close(b.yaw() - yaw, lagged(0.1, FRAME), 1e-6), "{}", b.yaw() - yaw);
+    assert!(close(b.yaw() - yaw, 0.001_511_667, 1e-6), "{}", b.yaw() - yaw);
     // Held past a third of a second the rate is -1: three radians a second once the lag has settled.
     b.frames(left, FRAME, 90);
     let yaw = b.yaw();
@@ -207,7 +198,7 @@ fn the_turn_keys_ramp_the_axes_invert_and_the_pitch_keys_tilt_0x007edc60() {
         },
         FRAME,
     );
-    assert!(close(b.yaw() - yaw, lagged(-0.1, FRAME), 1e-6));
+    assert!(close(b.yaw() - yaw, -0.001_511_667, 1e-6));
     let mut b = Bench::new();
     let yaw = b.yaw();
     b.frame(In { latched: true, ..left }, FRAME);

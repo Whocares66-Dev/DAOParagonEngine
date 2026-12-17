@@ -79,115 +79,68 @@ pub fn light_subset_of(held: Option<i32>, under: impl FnOnce() -> Option<usize>)
 mod tests {
     use super::*;
 
-    /// `SetModelPlace` (0x007CF450): a creature-driving actor (+0x1C0 not -1) gives its creature the cell's subset
-    /// while the cut's light occlusion is on (0x007CF524, `SetLightSubsetIndex` CALL 0x007CF532), each time, with no
-    /// cache to stop it.
+    /// SetModelPlace 0x007CF450 always writes a mapped creature's subset when occlusion is on.
+    /// The actor's own model instead requires a found cell and a change since the last write.
     #[test]
-    fn a_creature_actor_gives_its_creature_the_cells_subset_while_occlusion_is_on() {
-        let mut creature = CutActorSubset::default();
-        creature.set_model_place(true, true, Some(3));
-        assert_eq!(creature.held, Some(3));
-        creature.set_model_place(true, true, Some(5));
-        assert_eq!(creature.held, Some(5));
-        creature.held = None;
-        creature.set_model_place(true, true, Some(5));
-        assert_eq!(
-            creature.held,
-            Some(5),
-            "the same subset again is set again: the creature's branch keeps no cache"
-        );
-    }
-
-    /// 0x007CF48B: a creature-driving actor placed where no cell is found gives its creature -1, the local's start,
-    /// while occlusion is on.
-    #[test]
-    fn a_creature_actor_gives_its_creature_none_where_no_cell_is_found() {
-        let mut creature = CutActorSubset::default();
-        creature.set_model_place(true, true, None);
-        assert_eq!(creature.held, Some(NO_CELL_SUBSET));
-        let mut placed = CutActorSubset::default();
-        placed.set_model_place(true, true, Some(3));
-        placed.set_model_place(true, true, None);
-        assert_eq!(placed.held, Some(NO_CELL_SUBSET), "a held subset is replaced by -1");
-    }
-
-    /// 0x007CF493, 0x007CF529, 0x007CF575, 0x007CF5A7: with the cut's light occlusion off no actor's subset is set, the
-    /// creature's or the model's, whatever cell it stands in.
-    #[test]
-    fn no_actor_sets_a_subset_while_occlusion_is_off() {
+    fn placement_tracks_the_cell_only_when_occlusion_is_enabled() {
         for mapped in [true, false] {
             let mut actor = CutActorSubset::default();
-            actor.set_model_place(mapped, false, Some(3));
-            actor.set_model_place(mapped, false, None);
-            assert_eq!(actor.held, None, "mapped {mapped}");
-            actor.set_model_place(mapped, true, Some(3));
-            actor.set_model_place(mapped, false, Some(4));
-            assert_eq!(
-                actor.held,
-                Some(3),
-                "mapped {mapped}: off keeps what an earlier placement set"
-            );
+            for (enabled, cell, expected) in [
+                (false, Some(3), None),
+                (false, None, None),
+                (true, None, if mapped { Some(-1) } else { None }),
+                (true, Some(-1), Some(-1)),
+                (true, Some(3), Some(3)),
+                (false, Some(4), Some(3)),
+                (true, None, if mapped { Some(-1) } else { Some(3) }),
+                (true, Some(4), Some(4)),
+                (true, Some(5), Some(5)),
+            ] {
+                actor.set_model_place(mapped, enabled, cell);
+                assert_eq!(
+                    actor.held, expected,
+                    "mapped {mapped}, enabled {enabled}, cell {cell:?}"
+                );
+            }
         }
     }
 
-    /// 0x007CF4E6, 0x007CF5CA: an actor with a model of its own gives it a found cell's subset that differs from its
-    /// cache, and the cache takes it; the first placement differs from the constructor's -2 (0x007DFC60), even a cell's
-    /// -1.
+    /// 0x007CF524 and 0x007CF5CA. Clearing the mesh's value between placements reveals whether
+    /// the actor writes it again. A missing cell leaves the model's cache intact.
     #[test]
-    fn an_actors_own_model_takes_a_found_cells_subset_that_differs_from_its_cache() {
-        let mut model = CutActorSubset::default();
-        model.set_model_place(false, true, Some(3));
-        assert_eq!(model.held, Some(3));
-        model.set_model_place(false, true, Some(4));
-        assert_eq!(model.held, Some(4));
-        let mut fresh = CutActorSubset::default();
-        fresh.set_model_place(false, true, Some(NO_CELL_SUBSET));
-        assert_eq!(
-            fresh.held,
-            Some(NO_CELL_SUBSET),
-            "a found cell without a subset differs from the start's -2"
-        );
+    fn only_the_actors_own_model_skips_a_cached_subset() {
+        for (mapped, cell, missing_between, expected) in [
+            (true, 5, false, Some(5)),
+            (false, 3, false, None),
+            (false, 3, true, None),
+        ] {
+            let mut actor = CutActorSubset::default();
+            actor.set_model_place(mapped, true, Some(cell));
+            if missing_between {
+                actor.set_model_place(mapped, true, None);
+                assert_eq!(actor.held, Some(3));
+            }
+            actor.held = None;
+            actor.set_model_place(mapped, true, Some(cell));
+            assert_eq!(
+                actor.held, expected,
+                "mapped {mapped}, missing between {missing_between}"
+            );
+            actor.set_model_place(mapped, true, Some(4));
+            actor.held = None;
+            actor.set_model_place(mapped, true, Some(cell));
+            assert_eq!(actor.held, Some(cell));
+        }
     }
 
-    /// 0x007CF5AE, 0x007CF57C: a model placed again in a cell of its cached subset is not set again; the cache is the
-    /// last set one, so a third cell back to the first sets it again.
-    #[test]
-    fn an_actors_own_model_is_not_given_its_cached_subset_again() {
-        let mut model = CutActorSubset::default();
-        model.set_model_place(false, true, Some(3));
-        model.held = None;
-        model.set_model_place(false, true, Some(3));
-        assert_eq!(model.held, None, "the cached subset: not set");
-        model.set_model_place(false, true, Some(4));
-        model.held = None;
-        model.set_model_place(false, true, Some(3));
-        assert_eq!(model.held, Some(3), "the cache moved on to 4");
-    }
-
-    /// 0x007CF4DA, 0x007CF4C5: a model's actor placed where no cell is found keeps its subset and its cache.
-    #[test]
-    fn an_actors_own_model_keeps_its_subset_where_no_cell_is_found() {
-        let mut model = CutActorSubset::default();
-        model.set_model_place(false, true, None);
-        assert_eq!(model.held, None);
-        model.set_model_place(false, true, Some(3));
-        model.set_model_place(false, true, None);
-        assert_eq!(model.held, Some(3), "kept");
-        model.held = None;
-        model.set_model_place(false, true, Some(3));
-        assert_eq!(model.held, None, "the cache still holds 3");
-    }
-
-    /// A subset a cut set on the model (`SetModelPlace` 0x007CF450) is the one it is shaded by, -1 none; with none set
-    /// the grid's applies.
+    /// 0x004622C0 reads the model subset. A cut's -1 explicitly suppresses the cell lookup.
     #[test]
     fn a_subset_a_cut_set_replaces_the_one_under_the_figure() {
-        /// Fixture: the subset under the figure.
-        const UNDER: usize = 5;
-        /// Fixture: the subset a cut set.
-        const SET: usize = 2;
-        assert_eq!(light_subset_of(None, || Some(UNDER)), Some(UNDER));
-        assert_eq!(light_subset_of(Some(SET as i32), || Some(UNDER)), Some(SET));
-        assert_eq!(light_subset_of(Some(-1), || Some(UNDER)), None);
+        assert_eq!(light_subset_of(None, || Some(5)), Some(5));
+        assert_eq!(light_subset_of(Some(2), || panic!("cut supplied a subset")), Some(2));
+        assert_eq!(
+            light_subset_of(Some(-1), || panic!("cut explicitly disabled the subset")),
+            None
+        );
     }
 }

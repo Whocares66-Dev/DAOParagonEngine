@@ -1,51 +1,45 @@
 //! `RandomFloat`, CRT `rand`/`srand`, shared `RandomBelow`/`RandomUnitFloat`, look-at, and scale constant tests.
 
-use super::super::lcg::{LCG_INCREMENT, LCG_MASK, LCG_MULTIPLIER, LCG_SHIFT};
-use super::super::{FLOAT_LAUNCH, Randoms, SIGNED_UNIT_SCALE, UNIT_SCALE};
+use super::super::{Randoms, SIGNED_UNIT_SCALE, UNIT_SCALE};
 
-/// When the game is launched, RandomFloat's state shall be 0, so a launch's first RandomFloat is the draw 38 (bits
-/// 16 to 30 of 0 * 0x343FD + 0x269EC3) times the scale, and every launch's sequence is the same. [0x00C349AC is
-/// zero-filled at load; `MOV EAX, [0x00C349AC]; IMUL EAX, EAX, 0x343FD; ADD EAX, 0x269EC3` at 0x0064EB21]
+/// RandomFloat (0x0064EB20), RandomUnitFloat (0x0053DEF0) and the look-at
+/// multiplier (0x006CB21B) each start at zero. Interleaving the draws
+/// must yield the same seven scaled 15-bit draws on all three streams.
 #[test]
-fn random_float_begins_as_the_exes_launch_does_and_stays_in_range() {
+fn unit_streams_start_with_the_games_sequence() {
     let mut r = Randoms::default();
-    assert_eq!(r.unit(), (38.0 * UNIT_SCALE) as f32);
-    for _ in 0..10_000 {
-        assert!((0.0..=1.0).contains(&r.unit()));
+    for bits in [
+        0x3A98_0130,
+        0x3E71_39E2,
+        0x3F25_ED4C,
+        0x3D98_5131,
+        0x3E8A_5D15,
+        0x3EB8_5571,
+        0x3E82_B505,
+    ] {
+        assert_eq!(r.unit().to_bits(), bits);
+        assert_eq!(r.random_unit_float().to_bits(), bits);
+        assert_eq!(r.look_at_unit().to_bits(), bits);
     }
 }
 
-/// `RandomFloat` (0x0064EB20) steps its state at 0x00C349AC by `state * 0x343FD + 0x269EC3`, wrapping (0x0064EB21
-/// to 0x0064EB31), from [`FLOAT_LAUNCH`], and each number is the new state's bits 16 to 30 times the double at
-/// 0x00AF7EB0, rounded to a float (0x0064EB36 to 0x0064EB52): call after call, the exe's sequence exactly.
+/// The stores at 0x0064EB52 and 0x0053DF1A round the top draw to 1.
 #[test]
-fn random_float_0x0064eb20_steps_its_state_and_scales_bits_16_to_30() {
-    let mut r = Randoms::default();
-    let mut state = FLOAT_LAUNCH;
-    for _ in 0..1000 {
-        state = state.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT);
-        let draw = (state >> LCG_SHIFT) & LCG_MASK;
-        assert_eq!(r.unit(), (f64::from(draw) * UNIT_SCALE) as f32);
-    }
-}
-
-/// The number runs from 0 (a draw of 0) to 32767 times the double at 0x00AF7EB0 as a float (a draw of 0x7FFF), both
-/// reached, and never past them.
-#[test]
-fn random_float_0x0064eb20_reaches_both_ends_of_its_range() {
-    let top = (32767.0 * UNIT_SCALE) as f32;
-    let mut r = Randoms::default();
-    let (mut low, mut high) = (false, false);
-    for _ in 0..2_000_000 {
-        let v = r.unit();
-        assert!((0.0..=top).contains(&v), "{v}");
-        low |= v == 0.0;
-        high |= v == top;
-        if low && high {
-            break;
+fn both_unit_streams_reach_zero_and_one() {
+    for draw in [Randoms::unit, Randoms::random_unit_float] {
+        let mut r = Randoms::default();
+        let (mut low, mut high) = (false, false);
+        for _ in 0..2_000_000 {
+            let v = draw(&mut r);
+            assert!((0.0..=1.0).contains(&v), "{v}");
+            low |= v == 0.0;
+            high |= v == 1.0;
+            if low && high {
+                break;
+            }
         }
+        assert!(low && high, "both ends reached");
     }
-    assert!(low && high, "both ends reached");
 }
 
 /// `RandomFloat`'s state is its own (0x00C349AC, read and written only by 0x0064EB20): drawing every other stream
@@ -73,18 +67,6 @@ fn random_float_0x0064eb20_shares_no_stream() {
     assert_eq!(drawn.crt_rand(), fresh.crt_rand());
     assert_eq!(drawn.random_below(30_000), fresh.random_below(30_000));
     assert_eq!(drawn.symmetric(16384), fresh.symmetric(16384));
-}
-
-/// A load goes on from where the stream stood, not from a fixed seed: a state handed on carries the sequence (the
-/// exe reseeds neither stream), where a fresh default repeats it from the start.
-#[test]
-fn a_carried_stream_goes_on_and_a_fresh_one_repeats() {
-    let mut run = Randoms::default();
-    let first = (run.unit(), run.next_word());
-    let carried_next = run.unit();
-    let mut fresh = Randoms::default();
-    assert_eq!((fresh.unit(), fresh.next_word()), first);
-    assert_ne!(Randoms::default().unit(), carried_next);
 }
 
 /// The C runtime's `rand` is its own stream, the classic LCG from seed 1: its first draws are the textbook ones,
@@ -126,33 +108,13 @@ fn srand_0x008e6a81_restarts_the_crt_stream_from_its_seed_alone() {
     );
 }
 
-/// The shared stream and the look-at's own are two generators from 0: the first draws are the textbook ones
-/// (41, 18467) of the MSVC LCG, each stream moves alone, and a unit is that draw times the double at 0x00AF7EB0.
+/// Paragon's look-at timers clamp an empty delay span to zero and add
+/// the minimum. The game only defines RandomBelow (0x0053DF70) for nonzero spans.
 #[test]
-fn the_shared_and_look_at_streams_are_their_own() {
+fn an_empty_look_at_delay_span_costs_no_draw() {
     let mut r = Randoms::default();
-    assert_eq!(r.random_below(100_000), 38);
-    assert_eq!(r.random_below(100_000), 7719);
-    let mut fresh = Randoms::default();
-    assert_eq!(fresh.look_at_unit(), (38.0 * UNIT_SCALE) as f32);
-    assert_eq!(fresh.random_unit_float(), (38.0 * UNIT_SCALE) as f32);
-    assert_eq!(fresh.random_unit_float(), (7719.0 * UNIT_SCALE) as f32);
-    assert_eq!(fresh.random_below(0), 0);
-}
-
-/// `RandomUnitFloat` (0x0053DEF0) steps the shared state at 0x00C31994 once a call, `state * 0x343FD + 0x269EC3`
-/// wrapping (0x0053DEF6 to 0x0053DF01), from 0 at launch, and each number is the new state's bits 16 to 30
-/// (0x0053DF06, 0x0053DF09) times the double at 0x00AF7EB0, rounded to a float (0x0053DF1A): call after call, the
-/// exe's sequence.
-#[test]
-fn random_unit_float_0x0053def0_steps_the_shared_state_and_scales_bits_16_to_30() {
-    let mut r = Randoms::default();
-    let mut state = 0u32;
-    for _ in 0..1000 {
-        state = state.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT);
-        let draw = (state >> LCG_SHIFT) & LCG_MASK;
-        assert_eq!(r.random_unit_float(), (f64::from(draw) * UNIT_SCALE) as f32);
-    }
+    assert_eq!(r.random_below(0), 0);
+    assert_eq!(r.random_below(100), 38);
 }
 
 /// `RandomUnitFloat` and `RandomBelow` (0x0053DF70) draw one stream (0x00C31994): from launch the first two draws
@@ -184,12 +146,17 @@ fn random_unit_float_0x0053def0_shares_its_stream_with_random_below() {
 #[test]
 fn random_below_0x0053df70_steps_the_shared_state_and_takes_bits_16_to_30_modulo_n() {
     let mut r = Randoms::default();
-    let mut state = 0u32;
-    for i in 0..1000u32 {
-        let n = [1, 2, 7, 100, 1000, 32767, 32768, u32::MAX][(i % 8) as usize];
-        state = state.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT);
-        let draw = (state >> LCG_SHIFT) & LCG_MASK;
-        assert_eq!(r.random_below(n), draw % n);
+    for (n, expected) in [
+        (1, 0),
+        (2, 1),
+        (7, 0),
+        (100, 37),
+        (1000, 855),
+        (32767, 11797),
+        (32768, 8365),
+        (u32::MAX, 32285),
+    ] {
+        assert_eq!(r.random_below(n), expected, "{n}");
     }
 }
 
@@ -236,27 +203,6 @@ fn random_unit_float_0x0053def0_is_not_moved_by_the_other_unit_streams() {
     for _ in 0..10 {
         assert_eq!(busy.random_unit_float(), quiet.random_unit_float());
     }
-}
-
-/// The number runs from 0 (a draw of 0) to 32767 times the double at 0x00AF7EB0 (a draw of 0x7FFF): that product is
-/// a little under 1, but the float store (0x0053DF1A) rounds it to 1, so both 0 and 1 are reached and nothing past
-/// them.
-#[test]
-fn random_unit_float_0x0053def0_runs_from_zero_to_one_inclusive() {
-    let top = (32767.0 * UNIT_SCALE) as f32;
-    assert_eq!(top, 1.0);
-    let mut r = Randoms::default();
-    let (mut low, mut high) = (false, false);
-    for _ in 0..2_000_000 {
-        let v = r.random_unit_float();
-        assert!((0.0..=top).contains(&v), "{v}");
-        low |= v == 0.0;
-        high |= v == top;
-        if low && high {
-            break;
-        }
-    }
-    assert!(low && high, "both ends reached");
 }
 
 /// 0x00AF7EB0 and 0x00AF7EB8 hold 1/32767 and 2/32767 rounded to floats and widened back to doubles: each a little

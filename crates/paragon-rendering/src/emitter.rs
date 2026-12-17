@@ -157,6 +157,7 @@ mod tests {
             // 0x007EA8BF: between two Sizes the nearer is taken; a tie takes the smaller (JNZ 0x007EA91B only where the
             // larger is strictly nearer).
             (THREE, 1.25, Some(("a", 1.25))),
+            (THREE, 1.6, Some(("b", 0.8))),
             (THREE, 1.75, Some(("b", 0.875))),
             (THREE, 1.5, Some(("a", 1.5))),
             (THREE, 3.0, Some(("b", 1.5))),

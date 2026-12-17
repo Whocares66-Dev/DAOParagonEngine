@@ -64,31 +64,17 @@ mod tests {
         close(1.0) || close(-1.0)
     }
 
-    /// 0x008111E0 at weight 1: the key goes on the left of the pose (`Multiply` 0x004CB640 with the slerp first), key *
-    /// pose.
+    /// ComposeAdditiveRotation (0x008111E0) applies the weighted key to the left of
+    /// the pose. Rotations around X and Y distinguish this from the reverse order.
     #[test]
-    fn an_additive_key_at_full_weight_turns_the_pose_on_its_left() {
+    fn additive_weight_scales_the_turn_on_the_left() {
         let pose = Quat::from_rotation_y(0.6);
         let key = Quat::from_rotation_x(0.8);
-        let out = compose_additive_rotation(pose, key, 1.0);
-        assert!(same_turn(out, key * pose), "{out:?}");
-        assert!(!same_turn(out, pose * key), "the order matters for these two");
-    }
-
-    /// The weight is how much of the key's turn is added (`Slerp` 0x004CBC10 from the identity): half the angle at 0.5.
-    #[test]
-    fn an_additive_keys_weight_scales_its_turn() {
-        let pose = Quat::from_rotation_y(0.6);
-        let out = compose_additive_rotation(pose, Quat::from_rotation_x(0.8), 0.5);
-        assert!(same_turn(out, Quat::from_rotation_x(0.4) * pose), "{out:?}");
-    }
-
-    /// At no weight the slerp is the identity, and the pose comes back as it was.
-    #[test]
-    fn an_additive_key_at_no_weight_leaves_the_pose() {
-        let pose = Quat::from_rotation_y(0.6);
-        let out = compose_additive_rotation(pose, Quat::from_rotation_x(0.8), 0.0);
-        assert!(same_turn(out, pose), "{out:?}");
+        for (weight, expected) in [(0.0, pose), (0.5, Quat::from_rotation_x(0.4) * pose), (1.0, key * pose)] {
+            let out = compose_additive_rotation(pose, key, weight);
+            assert!(same_turn(out, expected), "{weight}: {out:?}");
+            assert!(!same_turn(out, pose * key), "the order matters for these two");
+        }
     }
 
     /// The result is the new pose (written over dest, 0x00811242-0x00811258): a second key goes on the left of the

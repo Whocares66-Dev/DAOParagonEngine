@@ -124,9 +124,9 @@ mod tests {
 
     #[test]
     fn the_script_is_the_first_tag_and_the_length_follows() {
-        // FWS 8, a frame rectangle of nbits 0 (one byte), rate, count, then End.
+        // FWS 8, a frame rectangle of nbits 0 (one byte), rate, count, ShowFrame, End.
         let mut swf = b"FWS\x08\0\0\0\0".to_vec();
-        swf.extend_from_slice(&[0, 0, 0, 0x0C, 1, 0, 0, 0]);
+        swf.extend_from_slice(&[0, 0, 0x0C, 1, 0, 0x40, 0, 0, 0]);
         let len = swf.len() as u32;
         swf[4..8].copy_from_slice(&len.to_le_bytes());
         let out = inject(&swf, &[("GUISystem.RunningInGame".into(), Init::Bool(true))]).unwrap();
@@ -135,7 +135,12 @@ mod tests {
         // DoAction (12), the long form.
         assert_eq!(u16::from_le_bytes([out[at], out[at + 1]]), (12 << 6) | 63);
         let size = u32::from_le_bytes(out[at + 2..at + 6].try_into().unwrap()) as usize;
-        assert_eq!(out[at + 6 + size - 1], 0, "the action list ends");
+        let actions = &out[at + 6..at + 6 + size];
+        assert_eq!(actions.last(), Some(&0), "the action list ends");
+        // AVM1 Push(Boolean true), SetVariable must run before the callbacks are installed.
+        let assignment = b"GUISystem.RunningInGame\0\x96\x02\0\x05\x01\x1d";
+        let setup = actions.strip_suffix(SCRIPT).expect("bridge follows the initial values");
+        assert!(setup.ends_with(assignment));
         assert_eq!(&out[at + 6 + size..], &swf[at..]);
     }
 
@@ -143,7 +148,7 @@ mod tests {
     fn the_compiled_script_names_what_the_host_calls() {
         for name in [SET, GET, INVOKE, MOUSE, OVER, TARGET, HIT, RETVAL, RETVAL2] {
             assert!(
-                SCRIPT.windows(name.len()).any(|w| w == name.as_bytes()),
+                SCRIPT.split(|&byte| byte == 0).any(|entry| entry == name.as_bytes()),
                 "{name} is not in bridge.bin: rerun tools/bridge_as.py"
             );
         }

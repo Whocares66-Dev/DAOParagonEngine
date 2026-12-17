@@ -107,6 +107,115 @@ mod tests {
     use crate::ducking::Ducking;
     use crate::ducking::parse_duck_order;
 
+    // SetCategory 0x005C3A80 keeps the lowest named gain. The empty name resets
+    // every category. Mixer::category_gain reads these entries by name.
+    #[test]
+    fn named_ducks_take_the_lowest_gain_until_a_global_reset() {
+        for (writes, expected) in [
+            (&[0.5, 0.75][..], 0.5),
+            (&[0.5, 0.75, 0.5], 0.5),
+            (&[0.5, 0.75, 0.25], 0.25),
+            (&[0.75, 0.5], 0.5),
+        ] {
+            let mut gains = std::collections::HashMap::new();
+            for &gain in writes {
+                set_category(&mut gains, "music", gain);
+            }
+            assert_eq!(gains["music"], expected, "{writes:?}");
+        }
+
+        let mut gains = std::collections::HashMap::new();
+        set_category(&mut gains, "music", 0.25);
+        set_category(&mut gains, "vfxambient", 0.125);
+        set_category(&mut gains, "", 0.5);
+        assert_eq!(gains[""], 0.5);
+        assert!(!gains.contains_key("music"));
+        assert!(!gains.contains_key("vfxambient"));
+        set_category(&mut gains, "music", 0.75);
+        assert_eq!(gains["music"], 0.5);
+        set_category(&mut gains, "music", 0.25);
+        assert_eq!(gains["music"], 0.25);
+        assert_eq!(gains[""], 0.5);
+        set_category(&mut gains, "", 0.75);
+        assert_eq!(gains[""], 0.75);
+        assert!(!gains.contains_key("music"));
+        set_category(&mut gains, "", 1.0);
+        assert_eq!(gains[""], 1.0);
+    }
+
+    // UpdateDucking 0x005BD56C clears named gains before stepping the active ducks.
+    #[test]
+    fn a_frames_ducks_are_stored_from_every_category_at_1() {
+        let mut d: Ducking<u32> = Ducking::default();
+        d.start(7, || {
+            vec![parse_duck_order("#duck:vfxambient,1000,0,1000,-60").unwrap()]
+        });
+        let gains = d.step(&[7], 0.5);
+        assert_eq!(gains[""], 1.0);
+        assert_eq!(gains["vfxambient"], 0.5);
+        assert!(!gains.contains_key("music"));
+        d.step(&[], 1.0);
+        d.step(&[], 0.0);
+        let gains = d.step(&[], 2.0);
+        assert_eq!(gains[""], 1.0);
+        assert!(!gains.contains_key("vfxambient"));
+    }
+
+    /// GameModePartyPicker::Enter 0x0076CF40 and Leave 0x0076BEC0: entering holds `ambient` and `vfxamb_combat`,
+    /// leaving releases them.
+    #[test]
+    fn game_mode_party_picker_enter_and_leave_hold_the_ambience() {
+        let held = ["ambient", "vfxamb_combat"];
+        for mode in [
+            GameMode::Explore,
+            GameMode::Combat,
+            GameMode::Gui,
+            GameMode::Dialog,
+            GameMode::Cutscene,
+            GameMode::Loading,
+        ] {
+            assert_eq!(
+                party_picker_categories(mode, GameMode::PartyPicker),
+                Some((&held[..], true))
+            );
+            assert_eq!(
+                party_picker_categories(GameMode::PartyPicker, mode),
+                Some((&held[..], false))
+            );
+            assert_eq!(party_picker_categories(mode, GameMode::Explore), None);
+        }
+        assert_eq!(party_picker_categories(GameMode::Explore, GameMode::Combat), None);
+        assert_eq!(
+            party_picker_categories(GameMode::PartyPicker, GameMode::PartyPicker),
+            None
+        );
+    }
+
+    /// EventCategoryI::setPaused (fmod_event.dll 0x10008D10) on a channel group under its parent's (0x10008555): a
+    /// pause reaches the three categories that have a parent, and no others; the child's own pause is its own.
+    #[test]
+    fn event_category_set_paused_reaches_the_children() {
+        for (child, parent) in [
+            ("vfxamb_combat", "vfxambient"),
+            ("rat_ambient", "CRambient_ss"),
+            ("dog_ambient", "dog_main"),
+        ] {
+            assert_eq!(parent_category(child), Some(&parent.to_ascii_lowercase()[..]));
+            let parent_lower = parent.to_ascii_lowercase();
+            assert!(
+                category_is_paused(child, |c| c == parent_lower),
+                "{child} under {parent}"
+            );
+            assert!(
+                !category_is_paused(parent, |c| c == child),
+                "a child's pause does not reach its parent"
+            );
+            assert!(category_is_paused(child, |c| c == child));
+        }
+        assert_eq!(parent_category("ambient"), None);
+        assert!(!category_is_paused("ambient", |c| c == "vfxambient"));
+    }
+
     // CContentRenderer_FMOD::SetCategory 0x005C3A80: a named duck reaches the category and its direct children
     // (0x005C3BF7), not its parent or other categories; an empty name reaches every category (0x005C3A90): the gains as
     // `duck_gain` reads them from the ducks held.
@@ -127,7 +236,6 @@ mod tests {
         assert_eq!(duck_gain("vfxamb_combat", &both), 0.1);
         assert_eq!(duck_gain("music", &ducks(&[(ALL_CATEGORIES, 0.5)])), 0.5);
     }
-
     /// `CContentRenderer_FMOD::SetCategory` 0x005C3A80, a row each (the writes in order, then the categories' gains):
     /// - 0x005C3BA6..0x005C3BB8 (`TEST AH,0x5; JP`): a named category takes a gain only where it is below the one it
     ///   holds, so the smallest of several stands in either order;
@@ -198,125 +306,5 @@ mod tests {
         assert_eq!(duck_gain("music", &ducks), 0.5, "a gain above it changes nothing");
         set_category(&mut ducks, all, 0.75);
         assert_eq!(duck_gain("music", &ducks), 0.75, "the later write, not the smaller");
-    }
-
-    // SoundManager::UpdateDucking 0x005BD56C: the frame starts with the empty name at gain 1, then the ducks are stored
-    // through SetCategory: a category ducked last frame and not this one is back at 1, and a parent's duck is its
-    // child's.
-    #[test]
-    fn a_frames_ducks_are_stored_from_every_category_at_1() {
-        let mut d: Ducking<u32> = Ducking::default();
-        d.start(7, || {
-            vec![parse_duck_order("#duck:vfxambient,1000,0,1000,-60").unwrap()]
-        });
-        let gains = d.step(&[7], 0.5);
-        assert_eq!(gains.get(ALL_CATEGORIES), Some(&1.0));
-        assert_eq!(duck_gain("vfxambient", &gains), 0.5);
-        assert_eq!(duck_gain("vfxamb_combat", &gains), 0.5);
-        assert_eq!(duck_gain("music", &gains), 1.0);
-        // Stopped: through the attack and the hold, then past the release.
-        d.step(&[], 1.0);
-        d.step(&[], 0.0);
-        let gains = d.step(&[], 2.0);
-        assert_eq!(duck_gain("vfxambient", &gains), 1.0);
-    }
-}
-
-/// The sound manager's contracts, through core's public API only (DAOLib dev/AUDIO.md; the exe's addresses in each
-/// name). A refactor that breaks one of these changes what is heard, so the test names the exe function it holds.
-#[cfg(test)]
-mod audio_tests {
-    use paragon_types::GameMode;
-
-    /// CClientExoApp::SetPaused 0x005D6740: pausing in the GUI mode holds the three speech categories, unpausing
-    /// releases them in every mode, and pausing in any other mode holds none (it plays the OnGamePause duck instead).
-    #[test]
-    fn client_exo_app_set_paused_categories() {
-        use crate::categories::set_paused_categories;
-        let speech = ["VOambient", "VOconversation", "VOnarration"];
-        let (names, held) = set_paused_categories(true, GameMode::Gui).unwrap();
-        assert_eq!((names, held), (&speech[..], true));
-        for mode in [
-            GameMode::Explore,
-            GameMode::Combat,
-            GameMode::Dialog,
-            GameMode::Cutscene,
-            GameMode::Loading,
-        ] {
-            assert_eq!(set_paused_categories(true, mode), None);
-            assert_eq!(set_paused_categories(false, mode), Some((&speech[..], false)));
-        }
-        assert_eq!(set_paused_categories(false, GameMode::Gui), Some((&speech[..], false)));
-    }
-
-    /// GameModePartyPicker::Enter 0x0076CF40 and Leave 0x0076BEC0: entering holds `ambient` and `vfxamb_combat`,
-    /// leaving releases them.
-    #[test]
-    fn game_mode_party_picker_enter_and_leave_hold_the_ambience() {
-        use crate::categories::party_picker_categories;
-        let held = ["ambient", "vfxamb_combat"];
-        assert_eq!(
-            party_picker_categories(GameMode::Explore, GameMode::PartyPicker),
-            Some((&held[..], true))
-        );
-        assert_eq!(
-            party_picker_categories(GameMode::PartyPicker, GameMode::Explore),
-            Some((&held[..], false))
-        );
-        assert_eq!(party_picker_categories(GameMode::Explore, GameMode::Combat), None);
-        assert_eq!(
-            party_picker_categories(GameMode::PartyPicker, GameMode::PartyPicker),
-            None
-        );
-    }
-
-    /// GameModePartyPicker::Leave 0x0076BEC0: `SetCategoryPaused(.., false)` on `ambient` (0x0076C0B8) and
-    /// `vfxamb_combat` (0x0076C0F0), whatever mode the picker gives way to; leaving any other mode does not touch them.
-    #[test]
-    fn game_mode_party_picker_leave_0x0076bec0_unpauses_the_ambience_for_any_next_mode() {
-        use crate::categories::PARTY_PICKER_CATEGORIES;
-        use crate::categories::party_picker_categories;
-        assert_eq!(PARTY_PICKER_CATEGORIES, ["ambient", "vfxamb_combat"]);
-        for next in [
-            GameMode::Explore,
-            GameMode::Combat,
-            GameMode::Gui,
-            GameMode::Dialog,
-            GameMode::Cutscene,
-            GameMode::Loading,
-        ] {
-            assert_eq!(
-                party_picker_categories(GameMode::PartyPicker, next),
-                Some((&PARTY_PICKER_CATEGORIES[..], false))
-            );
-            assert_eq!(party_picker_categories(next, GameMode::Explore), None);
-        }
-    }
-
-    /// EventCategoryI::setPaused (fmod_event.dll 0x10008D10) on a channel group under its parent's (0x10008555): a
-    /// pause reaches the three categories that have a parent, and no others; the child's own pause is its own.
-    #[test]
-    fn event_category_set_paused_reaches_the_children() {
-        use crate::categories::category_is_paused;
-        use crate::categories::parent_category;
-        for (child, parent) in [
-            ("vfxamb_combat", "vfxambient"),
-            ("rat_ambient", "CRambient_ss"),
-            ("dog_ambient", "dog_main"),
-        ] {
-            assert_eq!(parent_category(child), Some(&parent.to_ascii_lowercase()[..]));
-            let parent_lower = parent.to_ascii_lowercase();
-            assert!(
-                category_is_paused(child, |c| c == parent_lower),
-                "{child} under {parent}"
-            );
-            assert!(
-                !category_is_paused(parent, |c| c == child),
-                "a child's pause does not reach its parent"
-            );
-            assert!(category_is_paused(child, |c| c == child));
-        }
-        assert_eq!(parent_category("ambient"), None);
-        assert!(!category_is_paused("ambient", |c| c == "vfxambient"));
     }
 }

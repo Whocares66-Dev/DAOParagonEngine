@@ -142,6 +142,8 @@ mod tests {
         }
     }
 
+    /// CTlkTable::SetGender (0x004E5CF0) reverses the matching tables on
+    /// every call. The HUD and GUI text caches use Arc identity for invalidation.
     #[test]
     fn repeated_same_gender_and_switches_reorder_duplicate_ids_and_invalidate_arc() {
         let mut tables = TalkTables::new();
@@ -152,54 +154,24 @@ mod tests {
 
         let talks = Talks::from_tables(tables);
         assert_eq!(talks.string(1).as_deref(), Some("core_m"));
-        let raw = talks.strings().unwrap();
 
-        // First SetGender(false): plain tables reversed -> [sp, core, core_f, sp_f].
-        talks.set_gender(false);
-        let m1 = talks.strings().unwrap();
-        assert!(!Arc::ptr_eq(&raw, &m1));
-        assert_eq!(talks.string(1).as_deref(), Some("sp_m"));
-
-        // Repeated SetGender(false): plain tables reversed again -> [core, sp, core_f, sp_f].
-        talks.set_gender(false);
-        let m2 = talks.strings().unwrap();
-        assert!(!Arc::ptr_eq(&m1, &m2));
-        assert_eq!(talks.string(1).as_deref(), Some("core_m"));
-
-        // Switch to female: female tables reversed ahead of plain tables -> [sp_f, core_f, core, sp].
-        talks.set_gender(true);
-        let f1 = talks.strings().unwrap();
-        assert!(!Arc::ptr_eq(&m2, &f1));
-        assert_eq!(talks.string(1).as_deref(), Some("sp_f"));
-        assert_eq!(talks.string(2).as_deref(), Some("core_only"));
-
-        // Repeated SetGender(true): female tables reversed again -> [core_f, sp_f, core, sp].
-        talks.set_gender(true);
-        let f2 = talks.strings().unwrap();
-        assert!(!Arc::ptr_eq(&f1, &f2));
-        assert_eq!(talks.string(1).as_deref(), Some("core_f"));
-
-        // Back to male: plain tables were [core, sp], so reversing puts sp ahead -> [sp, core, core_f, sp_f].
-        talks.set_gender(false);
-        assert_eq!(talks.string(1).as_deref(), Some("sp_m"));
-    }
-
-    #[test]
-    fn string_and_template_lookups_share_the_gendered_tables() {
-        let Some(index) = crate::test_support::install() else {
-            return;
-        };
-        let (talks, error) = Talks::new(index);
-        assert!(error.is_none(), "{error:?}");
-        for female in [false, true, false] {
+        for (female, expected) in [
+            (false, "sp_m"),
+            (false, "core_m"),
+            (true, "sp_f"),
+            (true, "core_f"),
+            (false, "sp_m"),
+        ] {
+            let previous = talks.strings().unwrap();
             talks.set_gender(female);
-            let strings = talks.strings().unwrap();
-            assert!(!strings.tables().is_empty());
-            for id in [1, 100, 1000, u32::MAX] {
-                assert_eq!(talks.string(id), strings.lookup(id));
-            }
-            talks.set_gender(female);
-            assert!(!Arc::ptr_eq(&strings, &talks.strings().unwrap()));
+            let current = talks.strings().unwrap();
+            assert!(!Arc::ptr_eq(&previous, &current));
+            assert_eq!(talks.string(1).as_deref(), Some(expected));
+            assert_eq!(current.lookup(1).as_deref(), Some(expected));
+            assert_eq!(talks.string(2).as_deref(), Some("core_only"));
+            assert_eq!(talks.string(3), None);
+            // FindString (0x004E47F0) compares the key before testing for a free slot.
+            assert_eq!(talks.string(u32::MAX).as_deref(), Some(""));
         }
     }
 

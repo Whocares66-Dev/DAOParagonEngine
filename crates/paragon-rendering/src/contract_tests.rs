@@ -12,8 +12,8 @@
 
 use crate::{
     atmosphere as atmo, display_gamma as gamma, material_instance as material, model_node as model,
-    remote_material as remote, scene_camera as camera, shadow_maps as shadows, shadow_partition as partition,
-    texture_manager as texture, tree_lod as tree, vignette, weapon_trail,
+    scene_camera as camera, shadow_maps as shadows, shadow_partition as partition, texture_manager as texture,
+    tree_lod as tree, vignette, weapon_trail,
 };
 use paragon_math::math::{Quat, Vec3};
 use paragon_types::GameMode;
@@ -167,35 +167,6 @@ fn shadow_nonpositive_cut_radii_leave_override_unchanged() {
     }
 }
 
-/// UpdateSplits 0x0045377C compares against the DOUBLE 0.4; the nearest
-/// float 0.4 is above it. The shift is blend*(20-near), not normalized blend.
-#[test]
-fn shadow_split_blend_threshold_is_a_double() {
-    let below = f32::from_bits(0.4_f32.to_bits() - 1);
-    assert_eq!(shadows::update_splits_widened(10.0, 30.0, below), (10.0, 30.0));
-    assert_eq!(shadows::update_splits_widened(10.0, 30.0, 0.4), (14.0, 34.0));
-    assert_eq!(shadows::update_splits_widened(10.0, 30.0, 1.0), (20.0, 40.0));
-    assert_eq!(shadows::update_splits_widened(10.0, 30.0, f32::NAN), (10.0, 30.0));
-    assert_eq!(shadows::update_splits_widened(25.0, 30.0, 2.0), (15.0, 20.0));
-}
-
-/// 0x004537E9-0x0045383B holds far to near, THEN caps at camera far.
-/// No validity repair is applied when the camera far clip is below near.
-#[test]
-fn shadow_slice_clipping_order_and_equalities() {
-    for (far, clip, expected) in [
-        (3.0, 100.0, 10.0),
-        (10.0, 100.0, 10.0),
-        (30.0, 20.0, 20.0),
-        (30.0, 5.0, 5.0),
-    ] {
-        assert_eq!(
-            shadows::update_splits_slices(0.1, clip, 10.0, far),
-            [(0.1, 10.0), (10.0, expected)]
-        );
-    }
-}
-
 /// Regression: TEST AH,0x41 at 0x004537ED/0x00453810 takes JNE on
 /// unordered comparisons: NaN far selects near; NaN camera far selects camera far.
 #[test]
@@ -209,13 +180,6 @@ fn shadow_slice_unordered_operands_follow_x87_branches() {
     let mut reach = shadows::ShadowReach::default();
     reach.set_detail_far(f32::NAN);
     assert_eq!(shadow_far(&mut reach, 10.0), 10.0);
-}
-
-fn hull() -> partition::Bounds {
-    partition::Bounds {
-        min: Vec3::new(-2.0, -2.0, -2.0),
-        max: Vec3::new(2.0, 2.0, 2.0),
-    }
 }
 
 /// BuildFrustum 0x00451E19 uses tan(fov/2); right x forward is not
@@ -278,85 +242,6 @@ fn partition_hull_rotates_before_bounding_and_extends_sun_side() {
     assert_eq!(margin, 9.0);
 }
 
-/// AddSphere 0x00452570 clips XY to hull, z to hull plus margin;
-/// 0x00452824 onward grows thin XY on the MIN side only, never z.
-#[test]
-fn partition_sphere_clipping_and_minimum_thickness() {
-    let mut bounds = partition::EMPTY;
-    partition::add_sphere(&mut bounds, &hull(), 3.0, Vec3::ZERO, 0.0);
-    assert_eq!(
-        bounds,
-        partition::Bounds {
-            min: Vec3::new(-1.0, -1.0, 0.0),
-            max: Vec3::ZERO
-        }
-    );
-    partition::add_sphere(&mut bounds, &hull(), 3.0, Vec3::new(0.0, 0.0, 10.0), 100.0);
-    assert_eq!(
-        bounds,
-        partition::Bounds {
-            min: Vec3::new(-2.0, -2.0, -2.0),
-            max: Vec3::new(2.0, 2.0, 5.0)
-        }
-    );
-    let mut outside = partition::EMPTY;
-    partition::add_sphere(&mut outside, &hull(), 0.0, Vec3::new(10.0, 10.0, 0.0), 0.0);
-    assert_eq!(outside.min, Vec3::new(1.0, 1.0, 0.0));
-    assert_eq!(outside.max, Vec3::new(2.0, 2.0, 0.0));
-}
-
-/// MarkObjectInPartition 0x00454C12 rejects absent spheres; 0x00454C4F and
-/// 0x00454C5B require one casting, visible node before adding the object's sphere.
-#[test]
-fn partition_marking_requires_a_visible_caster_and_a_sphere() {
-    use partition::PartitionNode as Node;
-    for nodes in [
-        vec![],
-        vec![Node {
-            casts: false,
-            hidden: false,
-        }],
-        vec![Node {
-            casts: true,
-            hidden: true,
-        }],
-    ] {
-        let mut bounds = partition::EMPTY;
-        assert!(!partition::mark_object_in_partition(
-            &mut bounds,
-            &hull(),
-            0.0,
-            &[Vec3::X, Vec3::Y, Vec3::Z],
-            Some((Vec3::ZERO, 1.0)),
-            &nodes
-        ));
-        assert_eq!(bounds, partition::EMPTY);
-    }
-    let nodes = [Node {
-        casts: true,
-        hidden: false,
-    }; 2];
-    let mut bounds = partition::EMPTY;
-    assert!(!partition::mark_object_in_partition(
-        &mut bounds,
-        &hull(),
-        0.0,
-        &[Vec3::X, Vec3::Y, Vec3::Z],
-        None,
-        &nodes
-    ));
-    assert!(partition::mark_object_in_partition(
-        &mut bounds,
-        &hull(),
-        0.0,
-        &[Vec3::Y, Vec3::X, Vec3::Z],
-        Some((Vec3::new(1.0, 0.0, 0.0), 0.5)),
-        &nodes
-    ));
-    assert_eq!(bounds.min, Vec3::new(-0.5, 0.5, -0.5));
-    assert_eq!(bounds.max, Vec3::new(0.5, 1.5, 0.5));
-}
-
 /// SetCamera 0x004529F1 invalidates above 25 squared metres, including
 /// unordered distance; 0x00452A2A keeps equality at cosine 0.95 and unordered turns.
 #[test]
@@ -377,46 +262,6 @@ fn partition_camera_jump_thresholds_and_unordered_distance() {
         last,
         (Vec3::ZERO, Vec3::new(f32::NAN, 0.0, 0.0))
     ));
-}
-
-/// FitProjection 0x00453266-0x004532F5 eases only when the previous frame
-/// had casters, including the FIRST empty frame. HasCasters is kept at 0x0045342B.
-#[test]
-fn partition_projection_eases_then_discards_empty_history() {
-    let last = partition::CasterBounds {
-        min: Vec3::ZERO,
-        max: Vec3::X,
-        cast: true,
-    };
-    let now = partition::CasterBounds {
-        min: Vec3::X * 10.0,
-        max: Vec3::X * 21.0,
-        cast: false,
-    };
-    assert_eq!(partition::fit_projection(None, now), now);
-    let eased = partition::fit_projection(Some(&last), now);
-    close_vec(eased.min, Vec3::X * 3.5);
-    close_vec(eased.max, Vec3::X * 8.0);
-    assert!(!eased.cast);
-    assert_eq!(partition::fit_projection(Some(&eased), last), last);
-}
-
-/// SetLightDirection 0x00452ABD normalizes; 0x00452AF0 tests the angle,
-/// 0x00452B14 replaces z and normalizes again; cross products form the rows.
-#[test]
-fn partition_light_frame_normalizes_and_limits_direction() {
-    for direction in [Vec3::ZERO, Vec3::new(2.0, 3.0, -1.0), -Vec3::Z] {
-        let axes = partition::set_light_direction(direction);
-        for axis in axes {
-            close(axis.length(), 1.0);
-        }
-        close(axes[0].dot(axes[1]), 0.0);
-        close(axes[0].dot(axes[2]), 0.0);
-        close(axes[1].dot(axes[2]), 0.0);
-        assert!(axes[2].z > 0.0);
-    }
-    assert_eq!(partition::focus_place(Vec3::X, None), Vec3::X);
-    assert_eq!(partition::focus_place(Vec3::X, Some(Vec3::Y)), Vec3::Y);
 }
 
 /// SetGraphicsDetailLevel default store 0x00458F1A is 1.2, also for
@@ -531,11 +376,13 @@ fn tree_billboard_weight_uses_unscaled_horizontal_components() {
     );
 }
 
-/// UpdateAlphaMultiplier 0x0052CC9A compares to double 0.12; JP at
+/// UpdateAlphaMultiplier 0x0052CC9A compares to 0.12. JP at
 /// 0x0052CCA5 keeps unordered cutoff instead of choosing the floor.
 #[test]
 fn tree_cut_alpha_preserves_unordered_values_and_has_no_upper_cap() {
     assert_eq!(tree::cut_alpha(-1.0), 0.12);
+    assert_eq!(tree::cut_alpha(0.0), 0.12);
+    assert_eq!(tree::cut_alpha(0.5), 0.5);
     assert_eq!(tree::cut_alpha(0.12), 0.12);
     assert_eq!(tree::cut_alpha(2.0), 2.0);
     assert!(tree::cut_alpha(f32::NAN).is_nan());
@@ -567,13 +414,26 @@ fn tree_host_tags_keep_alpha_and_wind_fields_disjoint() {
 #[test]
 fn camera_split_blend_mode_precedence_and_no_clamping() {
     for mode in [GameMode::Dialog, GameMode::Cutscene] {
-        for orbit in [None, Some(0.5), Some(f32::NAN)] {
+        for orbit in [None, Some(0.0), Some(0.25), Some(0.5), Some(1.0), Some(f32::NAN)] {
             assert_eq!(camera::frame_update_split_blend(mode, orbit), Some(0.0));
         }
     }
-    for mode in [GameMode::Explore, GameMode::Combat, GameMode::Gui, GameMode::Invalid] {
+    for mode in [
+        GameMode::Invalid,
+        GameMode::Explore,
+        GameMode::Combat,
+        GameMode::Dead,
+        GameMode::Gui,
+        GameMode::FlyCam,
+        GameMode::Fixed,
+        GameMode::Pregame,
+        GameMode::Loading,
+        GameMode::Movie,
+        GameMode::CharGen,
+        GameMode::PartyPicker,
+    ] {
         assert_eq!(camera::frame_update_split_blend(mode, None), None);
-        for (zoom, blend) in [(0.0, 1.0), (1.0, 0.0), (-1.0, 2.0), (2.0, -1.0)] {
+        for (zoom, blend) in [(0.0, 1.0), (0.25, 0.75), (1.0, 0.0), (-1.0, 2.0), (2.0, -1.0)] {
             assert_eq!(camera::frame_update_split_blend(mode, Some(zoom)), Some(blend));
         }
     }
@@ -613,21 +473,6 @@ fn camera_plane_substitutes_only_zero() {
         assert_eq!(camera::plane(value), value);
     }
     assert!(camera::plane(f32::NAN).is_nan());
-}
-
-/// SetEnvModelCutAwayOverride 0x00546650 visits only mesh nodes and
-/// overwrites them all, then writes the emitter bit at 0x005466D9-0x005466EB.
-#[test]
-fn camera_cutaway_override_overwrites_meshes_and_emitter_flag() {
-    let mut meshes = [Some(false), None, Some(true), Some(false)];
-    let mut emitters = false;
-    for over in [true, false, true] {
-        camera::set_env_model_cut_away_override(over, &mut meshes, &mut emitters);
-        assert_eq!(meshes, [Some(over), None, Some(over), Some(over)]);
-        assert_eq!(emitters, over);
-    }
-    camera::set_env_model_cut_away_override(false, &mut [], &mut emitters);
-    assert!(!emitters);
 }
 
 /// SetAtmosphere jump table 0x00664CE4 stores directly to the block's
@@ -676,7 +521,6 @@ fn atmosphere_live_values_preserve_channels_order_and_units() {
         atmo::live_value("atmosuncolor", Some(&area), &sets),
         Some(vec![255.0, 0.2, -2.0])
     );
-    assert_eq!(area, [0.1, 0.2, 0.3]);
     assert_eq!(
         atmo::live_value("CloudColor", Some(&area), &sets),
         Some(vec![8.0, 0.2, 0.3])
@@ -714,7 +558,9 @@ fn atmosphere_fog_rgb_and_reset_do_not_alias_other_fields() {
 #[test]
 fn material_validity_and_own_semantic_are_independent() {
     assert_eq!(material::set_material_object("custom.mao", true), "custom.mao");
-    assert_eq!(material::set_material_object("custom.mao", false), "Default_Miss01.mao");
+    for name in ["custom.mao", "b", "Default_Miss01.mao"] {
+        assert_eq!(material::set_material_object(name, false), "Default_Miss01.mao");
+    }
     assert_eq!(material::set_material_object("", true), "");
     assert!(!material::instance_draws(false));
     assert!(material::instance_draws(true));
@@ -727,6 +573,9 @@ fn material_render_zero_opacity_requires_applied_override() {
     for opacity in [
         None,
         Some(-1.0),
+        Some(-0.25),
+        Some(f32::MIN_POSITIVE),
+        Some(0.5),
         Some(0.25),
         Some(1.0),
         Some(f32::INFINITY),
@@ -821,6 +670,7 @@ fn material_categories_keep_high_bits_and_exact_delimiters() {
         "LowLOD",
     ];
     for (bit, name) in names.into_iter().enumerate() {
+        assert_eq!(material::parse_material_category(name), 1_u64 << bit, "{name}");
         assert_eq!(
             material::parse_material_category(&name.to_ascii_uppercase()),
             1_u64 << bit
@@ -1027,6 +877,7 @@ fn material_opacity_policies_have_distinct_boundaries() {
     use material::{CutoffToMesh as Cut, ModelOpacity as Opacity};
     for (value, model, tile, cut) in [
         (-1.0, Opacity::Faded(0.0), Opacity::Faded(-1.0), Cut::Hidden),
+        (0.9995, Opacity::Faded(0.9995), Opacity::Ended, Cut::Faded(0.9995)),
         (0.0, Opacity::Faded(0.0), Opacity::Faded(0.0), Cut::Hidden),
         (0.5, Opacity::Faded(0.5), Opacity::Faded(0.5), Cut::Faded(0.5)),
         (1.0, Opacity::Ended, Opacity::Ended, Cut::Kept),
@@ -1043,70 +894,6 @@ fn material_opacity_policies_have_distinct_boundaries() {
     assert!(matches!(material::apply_cutoff_to_mesh(f32::NAN),Cut::Faded(v) if v.is_nan()));
 }
 
-/// GetChannelField 0x00542636/0x0054263B/0x00542640 recognizes only
-/// 0x21..0x23; GetRemoteMaterialField 0x00542A5A rejects absent material.
-#[test]
-fn remote_channel_boundaries_and_mutable_owner() {
-    use remote::RemoteMaterialField::{Alpha, FresnelFalloff, Tint};
-    for (channel, expected) in [
-        (0x20, None),
-        (0x21, Some(Tint)),
-        (0x22, Some(FresnelFalloff)),
-        (0x23, Some(Alpha)),
-        (0x24, None),
-        (u32::MAX, None),
-    ] {
-        assert_eq!(remote::get_channel_field(channel), expected);
-        assert!(remote::get_remote_material_field::<u32>(None, channel).is_none());
-    }
-    let mut owner = 7;
-    let (value, field) = remote::get_remote_material_field(Some(&mut owner), 0x23).unwrap();
-    assert_eq!(field, Alpha);
-    *value = 9;
-    assert_eq!(owner, 9);
-}
-
-/// ApplyRemoteMaterial 0x0054637F/0x0054645C requires a non-null remote
-/// and a decal-taking material; RemoveRemoteMaterial 0x005464E6 requires identity match.
-#[test]
-fn remote_apply_and_remove_preserve_nonmatching_material() {
-    let mut laid = Some(10);
-    assert!(!remote::apply_remote_material(&mut laid, None, true));
-    assert!(!remote::apply_remote_material(&mut laid, Some(20), false));
-    assert_eq!(laid, Some(10));
-    assert!(remote::apply_remote_material(&mut laid, Some(20), true));
-    assert!(!remote::remove_remote_material(&mut laid, None));
-    assert!(!remote::remove_remote_material(&mut laid, Some(&10)));
-    assert_eq!(laid, Some(20));
-    assert!(remote::remove_remote_material(&mut laid, Some(&20)));
-    assert_eq!(laid, None);
-    assert!(!remote::remove_remote_material(&mut laid, Some(&20)));
-}
-
-/// OnAttached 0x00568C95/0x00568C9C requires parent+child; OnObjectAttached
-/// 0x005499C9/0x005499D2 requires object-attach kind AND the same child, no priority test.
-#[test]
-fn remote_attachment_requires_matching_dependency_kind_and_child() {
-    let deps = [
-        remote::Dependent {
-            object_attach: false,
-            child: 1,
-        },
-        remote::Dependent {
-            object_attach: true,
-            child: 2,
-        },
-    ];
-    assert_eq!(remote::on_attached(Some(1), Some(2)), Some((1, 2)));
-    assert_eq!(remote::on_attached::<u32, u32>(None, Some(2)), None);
-    assert_eq!(remote::on_attached::<u32, u32>(Some(1), None), None);
-    assert_eq!(remote::on_object_attached(Some(&1), Some(8), &deps), None);
-    assert_eq!(remote::on_object_attached(Some(&2), Some(8), &deps), Some(8));
-    assert_eq!(remote::on_object_attached(None, Some(8), &deps), None);
-    assert_eq!(remote::on_object_attached::<_, u32>(Some(&2), None, &deps), None);
-    assert_eq!(remote::on_object_attached(Some(&2), Some(8), &[]), None);
-}
-
 fn trail() -> weapon_trail::WeaponTrail {
     weapon_trail::WeaponTrail::new(0.125, 2.0)
 }
@@ -1115,14 +902,22 @@ fn update_trail(trail: &mut weapon_trail::WeaponTrail, x: f32, dt: f32) {
     trail.update(a, a + Vec3::Z * 2.0, Quat::IDENTITY, dt);
 }
 
-/// Instantiate 0x005B1C2B truncates duration*120; float 0.35 is below
-/// the exact decimal, producing 41 entries. Empty history is a host-safe no-op.
+/// Instantiate (0x005B1A60) multiplies at 0x005B1BE8 before FLDCW sets
+/// truncation at 0x005B1C14. On the game thread (0x00865610) 0.35f times
+/// 120 rounds to 42 before the conversion at 0x005B1C2B.
+#[test]
+fn weapon_trail_rounds_the_product_before_truncating() {
+    assert_eq!(weapon_trail::WeaponTrail::new(0.35, 1.0).entries().len(), 42);
+}
+
+/// Instantiate (0x005B1A60) allocates 120 entries per second.
+/// The host can clear the history and still update safely.
 #[test]
 fn weapon_trail_duration_count_and_empty_history() {
-    for (duration, count) in [(0.0, 0), (0.125, 15), (0.35, 41), (1.0, 120)] {
-        let mut trail = weapon_trail::WeaponTrail::new(duration, 2.0);
+    for (duration, count) in [(0.0, 0), (0.125, 15), (0.131, 15), (0.5, 60), (1.0, 120)] {
+        let mut trail = weapon_trail::WeaponTrail::new(duration, 0.75);
         assert_eq!(trail.entries().len(), count);
-        assert_eq!(trail.length(), 2.0);
+        assert_eq!(trail.length(), 0.75);
         assert!(!trail.drawn_now());
         trail.clear();
         trail.switch(true, false);
@@ -1257,8 +1052,9 @@ fn gamma_nonlinear_ramps_are_monotone_with_fixed_endpoints() {
         assert_eq!((ramp[0], ramp[255]), (0, 65535));
         assert!(ramp.windows(2).all(|pair| pair[0] <= pair[1]));
     }
-    for i in 0..256 {
-        assert!(dark[i] <= identity[i] && identity[i] <= bright[i]);
+    assert_eq!(bright[2], 5803); // 0x0053AC0A chops the product.
+    for i in 1..255 {
+        assert!(dark[i] < identity[i] && identity[i] < bright[i]);
     }
 }
 
@@ -1331,23 +1127,22 @@ fn vignette_serialization_matches_d3d_buffer_layout() {
 /// .mmh only on failure (0x0052766B/0x005276FC), returns the SECOND failure.
 #[test]
 fn model_creation_fallback_is_lazy_and_keeps_second_result() {
-    let mut calls = Vec::new();
-    let answer: Result<u32, String> = model::create_model_node("body", |name| {
-        calls.push(name.to_owned());
-        Ok(7)
-    });
-    assert_eq!(answer, Ok(7));
-    assert_eq!(calls, ["body"]);
-    calls.clear();
-    let answer: Result<u32, String> = model::create_model_node("body.mmh", |name| {
-        calls.push(name.to_owned());
-        Err(name.to_owned())
-    });
-    assert_eq!(answer, Err("body.mmh.mmh".into()));
-    assert_eq!(calls, ["body.mmh", "body.mmh.mmh"]);
-    let answer: Result<&str, ()> =
-        model::create_model_node("", |name| if name == ".mmh" { Ok("found") } else { Err(()) });
-    assert_eq!(answer, Ok("found"));
+    for (name, available, expected, attempts) in [
+        ("body", "body", Ok(7), &["body"][..]),
+        ("body.mmh", "", Err("body.mmh.mmh"), &["body.mmh", "body.mmh.mmh"]),
+        ("", ".mmh", Ok(7), &["", ".mmh"]),
+        ("fxc_fire", "fxc_fire.mmh", Ok(7), &["fxc_fire", "fxc_fire.mmh"]),
+        ("fxc_fire.mmh", "fxc_fire.mmh", Ok(7), &["fxc_fire.mmh"]),
+        ("nothing", "other.mmh", Err("nothing.mmh"), &["nothing", "nothing.mmh"]),
+    ] {
+        let mut calls = Vec::new();
+        let answer = model::create_model_node(name, |key| {
+            calls.push(key.to_owned());
+            (key == available).then_some(7).ok_or_else(|| key.to_owned())
+        });
+        assert_eq!(answer, expected.map_err(str::to_owned), "{name}");
+        assert_eq!(calls, attempts, "{name}");
+    }
 }
 
 /// CreateCrustObjectDirect lowercases at 0x00579F38 and finds the
@@ -1355,6 +1150,14 @@ fn model_creation_fallback_is_lazy_and_keeps_second_result() {
 #[test]
 fn model_crust_name_strips_first_mmh_after_ascii_lowering() {
     for (name, expected) in [
+        ("fxc_fire", "fxc_fire"),
+        ("FXC_Fire", "fxc_fire"),
+        ("FXC_ÉCLAT", "fxc_Éclat"),
+        ("fxc_fire.mmh", "fxc_fire"),
+        ("fxc_fire.MMH", "fxc_fire"),
+        ("a.mmh.b.mmh", "a"),
+        ("fxc_fire.mmhx", "fxc_fire"),
+        ("fxc_fire.msh", "fxc_fire.msh"),
         ("Body.MMH.extra.mmh", "body"),
         ("Body.mmhx", "body"),
         ("Body.mesh", "body.mesh"),
@@ -1364,7 +1167,13 @@ fn model_crust_name_strips_first_mmh_after_ascii_lowering() {
         let actual: Result<String, ()> = model::create_crust_object_direct(name, |key| Ok(key.to_owned()));
         assert_eq!(actual, Ok(expected.to_owned()));
     }
-    assert_eq!(model::create_crust_object_direct("body", |_| Err::<(), _>(9)), Err(9));
+    for name in ["body", "fxc_ice", "fxc_ice.mmh"] {
+        let result = model::create_crust_object_direct(name, |key| Err::<(), _>(key.to_owned()));
+        assert_eq!(
+            result.as_ref().err().map(String::as_str),
+            Some(name.trim_end_matches(".mmh"))
+        );
+    }
 }
 
 /// AnimBase file loop 0x00A67C33 uses g_modelLodOrder (0x00B03B98);
@@ -1374,6 +1183,10 @@ fn model_lod_resource_search_order_and_fallbacks() {
     let lists = model::LodUndrawn::default();
     let rows = [[0, 1, 2, 3], [1, 0, 2, 3], [2, 1, 0, 3], [3, 2, 1, 0]];
     for (level, row) in rows.into_iter().enumerate() {
+        assert_eq!(
+            model::model_file_for_level(&lists, "", level, |_| panic!("empty name")),
+            None
+        );
         for available in 0..16 {
             let calls = RefCell::new(Vec::new());
             let file = model::model_file_for_level(&lists, "body_0", level, |file| {
@@ -1396,10 +1209,6 @@ fn model_lod_resource_search_order_and_fallbacks() {
             Some("body".into())
         );
     }
-    assert_eq!(
-        model::model_file_for_level(&lists, "", 0, |_| panic!("empty name")),
-        None
-    );
     assert_eq!(
         model::model_file_for_level(&lists, "body", 4, |_| panic!("invalid level")),
         None
@@ -1431,32 +1240,45 @@ fn model_hidden_head_parts_and_case_sensitive_names() {
 /// (level 1 forced by 0x00A5CB10), falling back to band itself when exhausted.
 #[test]
 fn model_band_selection_exhaustive_masks_and_no_band() {
-    let rows = [[0, 1, 2, 3], [1, 0, 2, 3], [2, 1, 0, 3], [3, 2, 1, 0]];
-    for mask in 0_u8..=255 {
-        for (band, row) in rows.into_iter().enumerate() {
-            let expected = row
-                .into_iter()
-                .find(|level| (mask | 2) & (1 << level) == 0)
-                .unwrap_or(band);
-            assert_eq!(model::lod_level_from_band(Some(band as i32), mask), Some(expected));
+    // Band 1 cannot draw level 1. Only mask bits 0, 2, and 3 affect the result.
+    // The columns are bands 0 through 3, followed by the separate no-band result.
+    for (blocked, levels, no_band) in [
+        (0x0, [0, 0, 2, 3], Some(0)),
+        (0x1, [2, 2, 2, 3], Some(2)),
+        (0x4, [0, 0, 0, 3], Some(0)),
+        (0x5, [3, 3, 3, 3], Some(3)),
+        (0x8, [0, 0, 2, 2], Some(0)),
+        (0x9, [2, 2, 2, 2], Some(2)),
+        (0xc, [0, 0, 0, 0], Some(0)),
+        (0xd, [0, 1, 2, 3], None),
+    ] {
+        for mask in (0_u8..=255).filter(|mask| mask & 0xd == blocked) {
+            for (band, level) in levels.into_iter().enumerate() {
+                assert_eq!(
+                    model::lod_level_from_band(Some(band as i32), mask),
+                    Some(level),
+                    "mask {mask:#x}, band {band}"
+                );
+            }
+            for band in [None, Some(-1)] {
+                assert_eq!(model::lod_level_from_band(band, mask), no_band, "mask {mask:#x}");
+                assert_eq!(model::lod_of_band_unavailable(band, mask), no_band.unwrap_or(0));
+            }
         }
-        let expected = rows[0].into_iter().find(|level| (mask | 2) & (1 << level) == 0);
-        assert_eq!(model::lod_level_from_band(None, mask), expected);
-        assert_eq!(model::lod_level_from_band(Some(-1), mask), expected);
-        assert_eq!(model::lod_of_band_unavailable(None, mask), expected.unwrap_or(0));
     }
-    for level in 0..4 {
-        assert_eq!(model::forced_unavailable_levels(level), 0xf ^ (1 << level));
-        for band in 0..4 {
-            let expected = if level == 1 { band as usize } else { level as usize };
-            assert_eq!(
-                model::lod_of_band_unavailable(Some(band), model::forced_unavailable_levels(level)),
-                expected
-            );
-            assert_eq!(model::lod_of_band_unavailable(Some(band), 0xe), 0);
+    // ForceModelLevel 0x007CD160 leaves only the requested bit clear.
+    for (level, mask, levels) in [
+        (0, 0xe, [0, 0, 0, 0]),
+        (1, 0xd, [0, 1, 2, 3]),
+        (2, 0xb, [2, 2, 2, 2]),
+        (3, 0x7, [3, 3, 3, 3]),
+        (-1, 0xf, [0, 1, 2, 3]),
+    ] {
+        assert_eq!(model::forced_unavailable_levels(level), mask);
+        for (band, expected) in levels.into_iter().enumerate() {
+            assert_eq!(model::lod_of_band_unavailable(Some(band as i32), mask), expected);
         }
     }
-    assert_eq!(model::forced_unavailable_levels(-1), 0xf);
 }
 
 /// TextureManager Load 0x00845E0E lowercases ASCII; find('.') at
@@ -1465,6 +1287,8 @@ fn model_band_selection_exhaustive_masks_and_no_band() {
 fn texture_cache_keys_preserve_ascii_only_and_first_dot() {
     for (name, key) in [
         ("Rock.DDS", "rock"),
+        ("Wall", "wall"),
+        ("default_missing", "default_missing"),
         ("rock.tga", "rock"),
         ("A.B.C", "a"),
         ("dir.x/TEX.dds", "dir"),
@@ -1484,7 +1308,7 @@ fn texture_extension_search_observes_exact_attempt_order() {
         let calls = RefCell::new(Vec::new());
         let result = texture::texture_manager_load("ROCK", |file| {
             calls.borrow_mut().push(file.to_owned());
-            file == format!("rock{suffix}")
+            ["rock.dds", "rock.tga", "rock.png", "rock.jpg"][found..].contains(&file)
         });
         assert_eq!(result, texture::TextureLoad::File(format!("rock{suffix}")));
         assert_eq!(

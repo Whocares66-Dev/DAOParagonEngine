@@ -374,7 +374,7 @@ mod tests {
             "GUICursorScrollDownMessage",
             "CameraZoomInMessage",
         ] {
-            world.write_message(KeyMessage::from_text(text));
+            world.write_message(KeyMessage::from_text(text).unwrap());
         }
         let mut keep = Kept::default();
         let input = read(&mut world, &mut Raw::default(), &mut keep);

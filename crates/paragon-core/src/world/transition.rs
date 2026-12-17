@@ -59,23 +59,6 @@ pub fn arrival_load_kind(same_list: bool) -> crate::gui::mode_effects::LoadKind 
     }
 }
 
-/// Set the load kind for an arrival. Both arrival kinds use the world map as their load screen and
-/// begin a loading state if one is not already active.
-pub fn begin_transition_load(
-    interface: &mut crate::gui::Interface,
-    mut marks: bevy_ecs::change_detection::Mut<'_, crate::save::marks::SaveMarks>,
-    same_list: bool,
-) {
-    let kind = arrival_load_kind(same_list) as i32;
-    interface.loading_kind = kind;
-    interface.loading_world_map_asked = crate::gui::mode_effects::LoadKind::uses_world_map_as_screen(kind);
-    if !interface.loading.active {
-        interface.loading.active = true;
-        interface.loading_error = 0;
-        marks.begin_load();
-    }
-}
-
 /// Every area list's entries, each by its area's tag with its list: the order a list's entries are read in
 /// ([`read_areas`], `CSAreaList::ReadAreas` 0x006FBFF0, from the list's own file `<list>.lst`, the `CResLST` the list
 /// is: 0x006FA260), which its load builds them in and its area step walks them in ([`World::current_list_entries`]). A

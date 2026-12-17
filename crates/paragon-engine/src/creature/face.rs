@@ -48,7 +48,7 @@ use bevy::transform::TransformSystems;
 use paragon_assets::{FaceActor, FaceSet, Index};
 use paragon_core::animation::face::{
     FaceFrame, FacePose, HandedBone, Instance, Tick, Update as PlayerUpdate, bind_levels, clock_position,
-    face_duration, face_time, head_base_subtree, line_of, step,
+    face_duration, head_base_subtree, line_of, step,
 };
 use paragon_formats::gff4;
 use std::sync::{Arc, Mutex};
@@ -600,11 +600,11 @@ fn clock(
                     play.voice_pending = false;
                     starts.write(StartVoice { slot });
                 }
-                // The pose at the tick's time, with the snapshot; a face that ran its length takes the snapshot and
-                // begins its fade (`ApplyPose`'s last argument, `tick == 2` at 0x0085119B). An animation the set has
-                // always evaluates.
-                let t = face_time(play.instance.local_time(), play.end);
-                if let Some(face) = rig.actor.evaluate(&play.set, play.anim, t) {
+                // The pose at the tick's time, the finishing tick's included (`Tick` 0x00A0BAF0 evaluates before it
+                // checks the end), with the snapshot; a face that ran its length takes the snapshot and begins its
+                // fade (`ApplyPose`'s last argument, `tick == 2` at 0x0085119B). An animation the set has always
+                // evaluates.
+                if let Some(face) = rig.actor.evaluate(&play.set, play.anim, play.instance.local_time()) {
                     bones_scratch.clear();
                     bones_scratch.extend(face.bones.iter().map(handed));
                     let frame = FaceFrame {

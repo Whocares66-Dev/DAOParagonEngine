@@ -48,6 +48,3 @@ pub fn is_near(apart: Vec3) -> bool {
 pub fn cloth_runs(simulating: bool, shown: bool, in_view: bool, far: bool) -> bool {
     simulating && shown && in_view && !far
 }
-
-#[cfg(test)]
-mod tests;

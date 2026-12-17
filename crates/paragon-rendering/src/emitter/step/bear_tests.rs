@@ -76,17 +76,14 @@ fn update_with_the_emit_bit_clear_spawns_nothing_and_keeps_the_burst_armed() {
 fn update_places_a_birth_at_the_draw_over_32767_along_the_move() {
     let emitter = burst(1.0);
     let mut sim = armed(&emitter, Vec::new());
-    let mut expected = Lcg::default();
-    expected.raw();
-    let bits = expected.raw();
     Inputs {
         from: at_x(1.0),
         to: at_x(4.0),
         ..at_rest(0.1)
     }
-    .run(&mut sim, &emitter, &mut Lcg::default());
-    let u = crate::emitter::spawn_count::random_unit_float(bits);
-    assert_eq!(sim.particles[0].position.x, 1.0 + 3.0 * u);
+    .run(&mut sim, &emitter, &mut Lcg(1));
+    // The second draw is 18467, between x = 1 and x = 4.
+    assert_eq!(sim.particles[0].position.x, 2.690_756);
 }
 
 /// `Update` 0x005534C0 (0x00553B28-0x00553BA8): a linked emitter born by the metre lays its n-th of count joints at
@@ -110,12 +107,7 @@ fn update_lays_a_linked_metre_emitters_joints_evenly() {
     }
     .run(&mut sim, &emitter, &mut Lcg::default());
     let xs: Vec<f32> = sim.particles.iter().map(|p| p.position.x).collect();
-    let reciprocal = 1.0 / 3.0_f32;
-    assert_eq!(
-        xs,
-        vec![1.0 + 2.0 * reciprocal, 1.0 + 4.0 * reciprocal, 1.0 + 6.0 * reciprocal]
-    );
-    assert_eq!(xs[2], 3.0);
+    assert_eq!(xs, [1.666_666_7, 2.333_333_5, 3.0]);
 }
 
 /// `Update` 0x005534C0 (0x005539E2-0x00553A17): each shape's share gains count * (its volume / the total).
@@ -169,7 +161,8 @@ fn update_places_a_shape_birth_on_the_shape() {
 /// step's share is that step's alone: 3 births on a lone shape give 3, nothing left over.
 #[test]
 fn bind_to_physics_shapes_starts_a_records_carry_at_zero() {
-    let (mut sim, emitter) = on_bound_shapes(3.0, vec![point_shape(0.0, 1.0)], vec![0.0]);
+    let (mut sim, emitter) = on_bound_shapes(3.0, vec![], vec![]);
+    sim.bind_shapes(vec![point_shape(0.0, 1.0)]);
     at_rest(0.1).run(&mut sim, &emitter, &mut Lcg::default());
     assert_eq!(sim.particles.len(), 3);
     assert_eq!(sim.shares, vec![0.0]);
@@ -182,8 +175,7 @@ fn bind_to_physics_shapes_starts_a_records_carry_at_zero() {
 #[test]
 fn bind_to_physics_shapes_appends_beside_the_bound_records() {
     let (mut sim, emitter) = on_bound_shapes(3.0, vec![point_shape(0.0, 1.0)], vec![0.5]);
-    sim.shapes.push(point_shape(10.0, 1.0));
-    sim.shares.push(0.0);
+    sim.bind_shapes(vec![point_shape(0.0, 1.0), point_shape(10.0, 1.0)]);
     at_rest(0.1).run(&mut sim, &emitter, &mut Lcg::default());
     let near = sim.particles.iter().filter(|p| p.position.x == 0.0).count();
     let far = sim.particles.iter().filter(|p| p.position.x == 10.0).count();
@@ -251,12 +243,8 @@ fn unbounded_bound_shape_burst_updates_all_shares_and_ribbon_uv_count() {
     sim.shares = vec![0.0, 0.0];
     at_rest(0.1).run(&mut sim, &emitter, &mut Lcg::default());
     assert_eq!(sim.particles.len(), MOST_LINKED);
-    // Compute the exact expected shares and total births for count = (-1i32) as u32.
-    let count = (-1_i32) as u32;
-    let (c0, w0) = crate::emitter::spawn_count::shape_share(0.0, count, 1.0, 4.0);
-    let (c1, w1) = crate::emitter::spawn_count::shape_share(0.0, count, 3.0, 4.0);
-    let total = u64::from(w0) + u64::from(w1);
-    let expected_uv = (-1 + (total % 7) as i64).rem_euclid(7);
-    assert_eq!(sim.shares, vec![c0, c1]);
-    assert_eq!(sim.ribbon.map(|r| r.uv_count), Some(expected_uv));
+    // 0x005534C0 converts the unsigned count to float. The 1:3 split yields
+    // 2^30 and 3 * 2^30 whole births. Starting at -1, the last index is 3 modulo 7.
+    assert_eq!(sim.shares, [0.0, 0.0]);
+    assert_eq!(sim.ribbon.map(|r| r.uv_count), Some(3));
 }

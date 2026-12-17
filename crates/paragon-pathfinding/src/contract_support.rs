@@ -104,7 +104,15 @@ pub(crate) fn grid() -> WalkGrid {
         bytes[row * 10 + 5] = 7;
     }
     bytes[2 * 10 + 2] = 7;
-    make(bytes, 10)
+    single_region(make(bytes, 10))
+}
+
+/// Setup (0x00A4D8E0) goes directly to the fine search when both ends
+/// belong to one region. A missing abstraction instead gives result 5.
+pub(crate) fn single_region(mut grid: WalkGrid) -> WalkGrid {
+    let side = grid.columns.max(grid.rows);
+    grid.levels = Arc::new(vec![coarse_level(side, 1, 1, vec![vec![entrance((0, 0), vec![])]])]);
+    grid
 }
 
 pub(crate) const OPEN_SIDE: i32 = 40;
@@ -321,8 +329,6 @@ pub(crate) fn class(class: u8) -> Mover {
     }
 }
 
-// The mover's: a controller on a path, the frame it is updated with, one update.
-
 pub(crate) fn grid_of(rows: i32, columns: i32, bytes: Vec<u8>) -> WalkGrid {
     let mut g = make(bytes, rows);
     g.rows = rows;
@@ -433,24 +439,20 @@ pub(crate) fn two_ways(upper: (i32, i32), lower: (i32, i32)) -> WalkGrid {
 pub(crate) fn blocks_under_parent(columns: i32, rows: i32, second_columns: Option<i32>, parent: u32) -> Vec<u32> {
     let mut g = open_of(16);
     let count = (columns * rows) as u32;
-    let entrance = |edges: Vec<(u32, u8)>| Entrance {
-        column: 1,
-        row: 1,
-        edges,
-        parent: 0,
-    };
-    let mut first: Vec<Vec<Entrance>> = (0..count).map(|_| vec![entrance(Vec::new())]).collect();
-    first[0][0].edges = (0..count).map(|b| (b, 0)).collect();
-    let mut levels = vec![coarse_level(4, columns, rows, first)];
+    let mut levels = vec![coarse_level(4, columns, rows, Vec::new())];
     if let Some(second_columns) = second_columns {
         levels.push(coarse_level(8, second_columns, (rows + 1) / 2, Vec::new()));
     }
     g.levels = Arc::new(levels);
-    let mask = HashMap::from([(parent, 1)]);
-    g.get_successors((0, 0), Some(&mask))
-        .into_iter()
-        .map(|(b, _)| b)
+    (0..count)
+        .filter(|&b| g.parent_block(b) == second_columns.map(|_| parent))
         .collect()
+}
+
+/// Probe the planner itself. Each destination in successors_grid is a leaf.
+pub(crate) fn direct_route(g: &WalkGrid, from: (u32, u8), to: (u32, u8), mask: Option<&HashMap<u32, u32>>) -> bool {
+    g.first_level_route(from, to, (1, 0), (1, 2), mask, Mover::default(), true)
+        .is_some()
 }
 
 pub(crate) fn route_points(g: &WalkGrid, from: (i32, i32), to: (i32, i32)) -> Option<Vec<Vec3>> {
@@ -538,32 +540,6 @@ pub(crate) fn many_edges() -> Vec<(u32, u8)> {
     vec![(1, 0), (1, 0)]
 }
 
-pub(crate) fn cell_block(
-    (rows, columns): (i32, i32),
-    (block_cells, level_columns, level_rows): (i32, i32, i32),
-    (row, column): (i32, i32),
-) -> Option<u32> {
-    let count = (level_columns * level_rows) as u32;
-    let found: Vec<u32> = (0..count)
-        .filter(|&marked| {
-            let mut g = filled(rows, columns, 0);
-            let blocks = (0..count)
-                .map(|b| {
-                    if b == marked {
-                        vec![entrance((0, 0), Vec::new())]
-                    } else {
-                        Vec::new()
-                    }
-                })
-                .collect();
-            g.levels = Arc::new(vec![coarse_level(block_cells, level_columns, level_rows, blocks)]);
-            g.region_of(row, column) == Some(0)
-        })
-        .collect();
-    assert!(found.len() <= 1, "a cell is in one block at most: {found:?}");
-    found.first().copied()
-}
-
 pub(crate) fn one_entrance_in(one: u32) -> WalkGrid {
     let mut g = first_cost_grid();
     let mut level = g.levels[0].clone();
@@ -581,8 +557,6 @@ pub(crate) fn cost_onto(g: &WalkGrid, block: u32) -> f32 {
 pub(crate) const BLOCK_GRID: (i32, i32) = (8, 12);
 
 pub(crate) const BLOCK_LEVEL: (i32, i32, i32) = (4, 3, 2);
-
-// The area's probe and line test: the creatures' discs, one segment tested, a probe's discs read.
 
 impl<'a> PathAsk<'a> {
     pub(crate) fn plain(from: Vec2, to: Vec2) -> Self {

@@ -155,7 +155,13 @@ mod tests {
         for d in [0, frames, 0, frames, 640, 480, rate, div, 0, tracks] {
             bytes.extend(d.to_le_bytes());
         }
-        bytes.resize(BINK_HEADER_LEN + tracks as usize * BINK_TRACK_LEN, 0xAA);
+        // Bink 1 stores three arrays of dwords (packet sizes, formats and IDs).
+        // Keep the file layout independent of the parser's header and track constants.
+        for field in [0x2000_u32, 44_100, 1] {
+            for _ in 0..tracks {
+                bytes.extend(field.to_le_bytes());
+            }
+        }
         for i in 0..=frames {
             let key = keys.contains(&(i + 1));
             bytes.extend((i * 1000 + u32::from(key)).to_le_bytes());
@@ -173,7 +179,9 @@ mod tests {
     #[test]
     fn the_header_reads_frames_rate_and_key_frames_past_the_tracks() {
         let bytes = bik(5, 30000, 1001, 2, &[1, 4]);
-        assert_eq!(BinkHeader::len(&bytes), Some(bytes.len()));
+        // The stream reader initially supplies just the fixed header. The index
+        // includes the final offset after the five frame offsets.
+        assert_eq!(BinkHeader::len(&bytes[..44]), Some(92));
         assert_eq!(
             BinkHeader::parse(&bytes),
             Some(BinkHeader {

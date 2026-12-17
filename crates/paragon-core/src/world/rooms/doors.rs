@@ -11,7 +11,9 @@ pub struct Door {
 /// 0x00750B10 into `CCArea::RegisterDoorBetweenRooms`, 0x0068C190): RoomIDs (+0x6A8, +0x6AC; -1 where unset) that
 /// are not both -1 and not equal (0x00750C19: one of them may be -1), and a state of the controller with BlockVis
 /// (DAOLib dev/COMBAT.md), found by the walk over all the table's states (0x00750BE5 `index < [table + 0x20]`), the
-/// lower room first. `blocks_in(appearance, state)` is that state's BlockVis, none past the table's last state.
+/// lower room first. `blocks_in(appearance, state)` is that state's BlockVis, none past the table's last state or for an
+/// appearance with no table; appearance 0 is a row like another (`CCPlaceable::ReadFields` 0x00750370 acquires the
+/// controller of the row the word names, whatever it is).
 /// Whether the door blocks is asked live ([`crate::world::objects::door::door_blocks`]).
 pub fn door_of(
     placeable: Option<&Placeable>,
@@ -20,7 +22,7 @@ pub fn door_of(
 ) -> Option<(i32, i32)> {
     let a = placeable.map_or(-1, |h| h.rooms.room_1);
     let b = placeable.map_or(-1, |h| h.rooms.room_2);
-    if (a == -1 && b == -1) || a == b || model.appearance <= 0 {
+    if (a == -1 && b == -1) || a == b {
         return None;
     }
     let mut registered = false;

@@ -37,39 +37,6 @@ fn disambiguation_rank(folder_name: &str, engine_kind: i32, slot: i32, modified:
     (ci_canonical, exact_canonical, modified, folder_name.to_owned())
 }
 
-/// Deduplicates entries that map to the same `(kind, slot)` pair so every row in the save/load UI resolves
-/// unambiguously to a single folder on disk.
-#[cfg(test)]
-fn deduplicate_entries(entries: Vec<(SaveEntry, String)>) -> Vec<SaveEntry> {
-    let mut best: HashMap<(i32, i32), (SaveEntry, String, (bool, bool, u64, String))> = HashMap::new();
-    for (entry, folder_name) in entries {
-        let engine_kind = if entry.own { entry.kind } else { entry.kind - 10 };
-        let rank = disambiguation_rank(&folder_name, engine_kind, entry.slot, entry.at);
-        let key = (entry.kind, entry.slot);
-        match best.get(&key) {
-            Some((_, prev_folder, prev_rank)) if *prev_rank >= rank => {
-                warn!(
-                    "save catalog: suppressing ambiguous folder {folder_name:?} (kind {}, slot {}); keeping {prev_folder:?}",
-                    entry.kind, entry.slot
-                );
-            }
-            Some((_, prev_folder, _)) => {
-                warn!(
-                    "save catalog: suppressing ambiguous folder {prev_folder:?} (kind {}, slot {}); preferring {folder_name:?}",
-                    entry.kind, entry.slot
-                );
-                best.insert(key, (entry, folder_name, rank));
-            }
-            None => {
-                best.insert(key, (entry, folder_name, rank));
-            }
-        }
-    }
-    let mut out: Vec<SaveEntry> = best.into_values().map(|(e, _, _)| e).collect();
-    newest_first(&mut out);
-    out
-}
-
 /// Lightweight slot record collected by directory + `stat` scanning before any `.das.met` file is read.
 struct ScannedSlot {
     kind: i32,
@@ -564,51 +531,34 @@ mod tests {
         assert_eq!(hero_class_id(&tree), 0);
     }
 
-    fn scratch(name: &str, there: bool) -> (std::path::PathBuf, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("paragon-can-open-{name}-{}", std::process::id()));
+    /// CanOpenForRead (0x006CB910) uses OPEN_EXISTING and closes its handle before returning.
+    #[test]
+    fn opening_a_save_for_read_neither_creates_nor_locks_it() {
+        let dir = std::env::temp_dir().join(format!("paragon-can-open-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("savegame.das");
-        if there {
-            std::fs::write(&file, b"x").unwrap();
-        }
-        (dir, file)
-    }
+        std::fs::write(&file, b"x").unwrap();
 
-    /// `CanOpenForRead` 0x006CB910: a file that is there opens for reading (the handle is not -1, 0x006CB931).
-    /// The handle is closed before the return (~FileAccess at 0x006CB93D): the file can be written over and deleted
-    /// after.
-    #[test]
-    fn a_file_that_is_there_can_be_opened_for_read_and_is_left_free() {
-        let (dir, file) = scratch("there", true);
-        assert!(can_open_for_read(&file));
+        // FILE_SHARE_READ (0x004C926B) excludes an existing writer on Windows.
+        #[cfg(windows)]
+        {
+            let _writer = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+            assert!(!can_open_for_read(&file));
+        }
+        for (path, readable) in [
+            (file.as_path(), true),
+            (Path::new(""), false),
+            (&dir.join("missing.das"), false),
+        ] {
+            assert_eq!(can_open_for_read(path), readable, "{path:?}");
+            assert_eq!(path.exists(), readable, "{path:?}");
+        }
         std::fs::write(&file, b"y").unwrap();
         std::fs::remove_file(&file).unwrap();
         assert!(!can_open_for_read(&file));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// OPEN_EXISTING (3): a path naming nothing fails, and nothing is made there. An empty path leaves the handle -1
-    /// (0x004C91DA): it fails.
-    #[test]
-    fn a_missing_file_or_an_empty_path_fails_and_nothing_is_created() {
-        let (dir, file) = scratch("missing", false);
-        assert!(!can_open_for_read(&file));
         assert!(!file.exists());
-        assert!(!can_open_for_read(std::path::Path::new("")));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The read shares reading only (FILE_SHARE_READ, 0x004C926B): a file held open for writing elsewhere fails.
-    #[cfg(windows)]
-    #[test]
-    fn a_file_held_for_writing_fails() {
-        let (dir, file) = scratch("held", true);
-        let writer = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
-        assert!(!can_open_for_read(&file));
-        drop(writer);
-        assert!(can_open_for_read(&file));
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -659,35 +609,10 @@ mod tests {
         assert_eq!(fresh.folder, "");
     }
 
+    /// The save list's (kind, slot) key can address only one folder. A copied save
+    /// must not displace its canonical slot, even if the copy is newer.
     #[test]
-    fn deduplicate_entries_prefers_canonical_folder_and_keeps_own_and_original_distinct() {
-        let mk = |folder: &str, kind: i32, slot: i32, own: bool, at: u64| {
-            let load = if own {
-                format!("own:Hero/{folder}")
-            } else {
-                format!("Hero/{folder}")
-            };
-            (
-                SaveEntry {
-                    name: folder.to_owned(),
-                    slot,
-                    kind,
-                    load,
-                    hero: "Hero".into(),
-                    own,
-                    at,
-                    ..Default::default()
-                },
-                folder.to_owned(),
-            )
-        };
-        let deduped = deduplicate_entries(vec![
-            mk("Slot_3 - Copy", 0, 3, true, 999),
-            mk("Slot_3", 0, 3, true, 100),
-            mk("Slot_3", 10, 3, false, 50),
-            mk("Slot_4 - Copy", 0, 4, true, 200),
-        ]);
-        let loads: Vec<&str> = deduped.iter().map(|e| e.load.as_str()).collect();
-        assert_eq!(loads, ["own:Hero/Slot_4 - Copy", "own:Hero/Slot_3", "Hero/Slot_3"]);
+    fn canonical_slot_outranks_a_newer_copy() {
+        assert!(disambiguation_rank("Slot_3", 0, 3, 100) > disambiguation_rank("Slot_3 - Copy", 0, 3, 999));
     }
 }

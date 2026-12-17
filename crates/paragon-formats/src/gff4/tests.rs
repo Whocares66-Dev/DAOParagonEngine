@@ -31,7 +31,6 @@ fn file(shapes: &[Shape], data: &[u8]) -> Vec<u8> {
             out.extend_from_slice(&offset.to_le_bytes());
         }
     }
-    assert_eq!(out.len(), data_at);
     out.extend_from_slice(data);
     out
 }
@@ -58,10 +57,7 @@ fn the_header_names_the_type_and_the_top_struct_is_the_first_template_at_the_dat
         ("TEST", "V0.1", Version::V40)
     );
     let root = f.root().unwrap();
-    assert_eq!(
-        (root.label(), root.offset(), root.template_index()),
-        ("TOP", f.data_offset(), 0)
-    );
+    assert_eq!((root.label(), root.offset(), root.template_index()), ("TOP", 56, 0));
     assert_eq!(root.u32(7), Some(42));
 }
 

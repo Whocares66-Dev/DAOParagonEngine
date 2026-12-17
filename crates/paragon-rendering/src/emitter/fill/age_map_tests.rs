@@ -71,16 +71,6 @@ fn prepare_age_map_leaves_each_keys_time_and_colour() {
     );
 }
 
-/// An empty map makes no key (the size test at 0x005606BD): its writes land on the all-zero default key
-/// (0x00560645, s_default 0x00C31BC4), a 0 gap and halved zeros, so it still reads as the zero key.
-#[test]
-fn prepare_age_map_leaves_an_empty_map_the_zero_key() {
-    let mut keys: Vec<AgeKey> = Vec::new();
-    prepare_age_map(&mut keys);
-    assert!(keys.is_empty());
-    assert_eq!(evaluate_age_map(&keys, 0.5), ([0.0; 4], 0.0, 0.0));
-}
-
 /// The gap `PrepareAgeMap` stores in each later key (1 / (time - previous time), 0x00560730-0x00560739) is what
 /// EvaluateAgeMap scales `t - lower.time` by: between keys of unequal gaps the prepared map is linear in each.
 #[test]

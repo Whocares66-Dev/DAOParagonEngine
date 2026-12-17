@@ -1,12 +1,11 @@
 //! Tests for emitter update gating, motion frames, blueprint spread conversion, life share, and fill visibility.
 
 use super::super::blueprint::{AgeKey, Emitter};
-use super::super::fill::{QuadBudget, fill_bounds, sprite_quads};
+use super::super::fill::QuadBudget;
 use super::super::orientation::{Eye, WORLD_AXES};
 use super::super::particle::{Particle, life_share};
 use super::super::test_frames::{
-    Components, UpdateInput, from_rotation_z, from_scale_rotation_translation, from_translation, is_mesh_emitter,
-    particle, update,
+    Components, UpdateInput, from_rotation_z, from_scale_rotation_translation, from_translation, particle, update,
 };
 use super::{EmitterSim, Frame, Lcg, Live, NodeFrame, update_runs};
 use paragon_math::math::{Quat, Vec3};
@@ -138,12 +137,31 @@ fn a_gated_update_neither_ages_nor_births() {
         run(&mut sim, &emitter, frame);
         (sim.particles[0].age, sim.particles.len())
     };
-    assert_eq!(aged(true, false, 1.0), (0.0, 1));
-    for opacity in [0.0, -0.5, f32::NAN] {
-        assert_eq!(aged(false, true, opacity), (0.0, 1), "opacity {opacity}");
+    for (only_seen, seen, opacity, runs) in [
+        // 0x00552D44-0x00552D46: limited to updates when seen and not seen, the update runs nothing.
+        (true, false, 1.0, false),
+        (true, true, 1.0, true),
+        (true, true, 0.25, true),
+        (false, false, 0.25, true),
+        // 0x00552D4C-0x00552D57: an opacity of 0 or less, or a NaN, runs nothing, even when seen.
+        (false, true, 0.0, false),
+        (false, true, -0.5, false),
+        (false, true, f32::NAN, false),
+        (true, true, 0.0, false),
+        (true, true, -0.5, false),
+        (true, true, f32::NAN, false),
+        (false, true, 0.01, true),
+        // 0x00552D40-0x00552D57: not limited to updates when seen, it runs whether or not it is seen.
+        (false, false, 1.0, true),
+    ] {
+        let expected = if runs { (0.5, 6) } else { (0.0, 1) };
+        assert_eq!(aged(only_seen, seen, opacity), expected, "{only_seen} {seen} {opacity}");
+        assert_eq!(
+            update_runs(only_seen, seen, opacity),
+            runs,
+            "{only_seen} {seen} {opacity}"
+        );
     }
-    assert_eq!(aged(true, true, 0.25), (0.5, 6));
-    assert_eq!(aged(false, false, 0.25), (0.5, 6));
 }
 
 /// UpdateMotionFrames 0x00542440 with no reset (from Update 0x00552D7F): the place before (+0x460) is the one the
@@ -275,24 +293,10 @@ fn read_emitter_blueprint_turns_only_the_spreads_to_radians() {
         ..Default::default()
     };
     let live = Live::of(&emitter);
-    let radians = |degrees: f32| (f64::from(degrees) * paragon_math::math::angle::RADIANS_PER_DEGREE) as f32;
-    assert_eq!(live.spawn_spread, [radians(180.0), radians(90.0)]);
-    assert_eq!(live.movement_spread, [radians(45.0), radians(-30.0)]);
-    assert_ne!(live.spawn_spread[0], std::f32::consts::PI, "not pi / 180");
+    assert_eq!(live.spawn_spread.map(f32::to_bits), [0x4049_0fd1, 0x3fc9_0fd1]);
+    assert_eq!(live.movement_spread.map(f32::to_bits), [0x3f49_0fd1, 0xbf06_0a8b]);
     assert_eq!((live.spin, live.spin_range, live.spin_acceleration), (2.0, 1.0, 3.0));
     assert_eq!(live.movement_delay, 4.0);
-}
-
-/// ReadEmitterBlueprint 0x00592C60 (0x00593902-0x00593996): a mesh particle model's name makes a mesh emitter
-/// ("ChunkyParticle_" and the name); none, a sprite emitter.
-#[test]
-fn read_emitter_blueprint_a_mesh_model_name_makes_a_mesh_emitter() {
-    let named = Emitter {
-        mesh_particle_model: "fx_rock".into(),
-        ..Default::default()
-    };
-    assert!(is_mesh_emitter(&named));
-    assert!(!is_mesh_emitter(&Emitter::default()));
 }
 
 /// GetPercentLifeElapsed 0x0053F380: an inverse life of exactly -1 gives 0 before the age is looked at
@@ -313,72 +317,36 @@ fn get_percent_life_elapsed_a_negative_age_gives_1() {
     assert_eq!(life_share(&particle(-0.0, 0.5)), 0.0, "-0 is not below 0");
 }
 
-/// GetPercentLifeElapsed 0x0053F380: an age of 0 or more gives age x inverse life while that is below 1
-/// (FMUL at 0x0053F3A0, JP at 0x0053F3AC), a negative share from a negative inverse life included.
+/// GetPercentLifeElapsed (0x0053F380) caps the product at one, with no lower clamp.
 #[test]
-fn get_percent_life_elapsed_a_share_below_1_is_age_times_inverse_life() {
-    assert_eq!(life_share(&particle(0.25, 2.0)), 0.5);
-    assert_eq!(life_share(&particle(0.0, 2.0)), 0.0);
-    assert_eq!(life_share(&particle(3.0, 0.0)), 0.0);
-    assert_eq!(life_share(&particle(2.0, -0.5)), -1.0);
-    assert_eq!(life_share(&particle(4.0, -2.0)), -8.0);
-}
-
-/// GetPercentLifeElapsed 0x0053F380: a share of 1 or more gives exactly 1 (0x0053F3AE).
-#[test]
-fn get_percent_life_elapsed_a_share_of_1_or_more_gives_1() {
-    assert_eq!(life_share(&particle(2.0, 0.5)), 1.0);
-    assert_eq!(life_share(&particle(3.0, 0.5)), 1.0);
-    assert_eq!(life_share(&particle(1.0, f32::INFINITY)), 1.0);
-}
-
-/// GetPercentLifeElapsed 0x0053F380: a share that is not a number compares unordered at 0x0053F3A9 and is
-/// returned as it is (JP at 0x0053F3AC), not held at 1.
-#[test]
-fn get_percent_life_elapsed_a_nan_share_is_returned_as_nan() {
-    assert!(life_share(&particle(0.0, f32::INFINITY)).is_nan(), "0 x infinity");
-    assert!(life_share(&particle(f32::NAN, 0.5)).is_nan(), "a NaN age");
-}
-
-/// GetPercentLifeElapsed 0x0053F380: a NaN inverse life is not the -1 sentinel (unordered, the JNP at 0x0053F391
-/// is not taken): a negative age gives 1, any other age a NaN share.
-#[test]
-fn get_percent_life_elapsed_a_nan_inverse_life_is_not_the_sentinel() {
-    assert_eq!(life_share(&particle(-0.25, f32::NAN)), 1.0);
-    assert!(life_share(&particle(0.0, f32::NAN)).is_nan());
-    assert!(life_share(&particle(0.5, f32::NAN)).is_nan());
-}
-
-/// `update_runs` through the gate (0x00552D40-0x00552D57): (only when seen, seen, opacity, runs).
-#[test]
-fn update_runs_through_the_gate() {
-    for (only_seen, seen, opacity, runs) in [
-        // 0x00552D44-0x00552D46: limited to updates when seen and not seen, the update runs nothing.
-        (true, false, 1.0, false),
-        (true, true, 1.0, true),
-        // 0x00552D4C-0x00552D57: an opacity of 0 or less, or a NaN, runs nothing, even when seen.
-        (false, true, 0.0, false),
-        (false, true, -0.5, false),
-        (false, true, f32::NAN, false),
-        (true, true, 0.0, false),
-        (true, true, -0.5, false),
-        (true, true, f32::NAN, false),
-        (false, true, 0.01, true),
-        // 0x00552D40-0x00552D57: not limited to updates when seen, it runs whether or not it is seen.
-        (false, false, 1.0, true),
+fn life_share_caps_the_product_only_at_one() {
+    for (age, inv_life, expected) in [
+        (0.25, 2.0, 0.5),
+        (0.0, 2.0, 0.0),
+        (3.0, 0.0, 0.0),
+        (2.0, -0.5, -1.0),
+        (4.0, -2.0, -8.0),
+        (2.0, 0.5, 1.0),
+        (3.0, 0.5, 1.0),
+        (1.0, f32::INFINITY, 1.0),
     ] {
-        assert_eq!(
-            update_runs(only_seen, seen, opacity),
-            runs,
-            "{only_seen} {seen} {opacity}"
-        );
+        assert_eq!(life_share(&particle(age, inv_life)), expected, "{age} x {inv_life}");
     }
 }
 
-/// Fused sprite fill produces the exact same quads and bounds as separate `sprite_quads` + `fill_bounds`, and a
-/// distance-hidden emitter still consumes its pool budget and updates its bounds while returning `None`.
+/// 0x0053F380 passes unordered products through. The negative age case above
+/// also checks that a NaN inverse life does not trigger the sentinel.
 #[test]
-fn emitter_sim_fill_matches_quads_and_bounds_for_shown_and_hidden() {
+fn life_share_propagates_unordered_products() {
+    for (age, inv_life) in [(0.0, f32::INFINITY), (f32::NAN, 0.5), (0.0, f32::NAN), (0.5, f32::NAN)] {
+        assert!(life_share(&particle(age, inv_life)).is_nan(), "{age} x {inv_life}");
+    }
+}
+
+/// 0x00550860 applies scale twice to the corners and once to bounds.
+/// Distance hiding skips drawing while preserving the shared pool and bounds updates.
+#[test]
+fn sprite_fill_charges_and_boxes_even_when_hidden() {
     let emitter = Emitter {
         life: 1.0,
         age_map_scale_x_multiplier: 1.0,
@@ -429,25 +397,38 @@ fn emitter_sim_fill_matches_quads_and_bounds_for_shown_and_hidden() {
         scale: 3.0,
     };
 
-    // Shown: matches sprite_quads + fill_bounds identically.
-    let mut fused = make_sim();
-    let mut budget = QuadBudget::default();
-    let got = fused.fill(&emitter, &frame, &mut budget).expect("shown quads");
-    let mut reference = make_sim();
-    let want_quads = sprite_quads(&reference, &emitter, frame.scale, frame.opacity, false);
-    fill_bounds(&mut reference, &emitter, frame.scale, false, 2);
-    assert_eq!(got, want_quads);
-    assert_eq!(fused.bounds, reference.bounds);
-    assert_eq!(budget.requested, [2, 0]);
-
-    // Hidden by distance fade: returns None, still charges pool budget and updates bounds.
-    let mut hidden = make_sim();
-    hidden.fade.hidden = true;
-    let mut hidden_budget = QuadBudget::default();
-    assert_eq!(hidden.fill(&emitter, &frame, &mut hidden_budget), None);
-    assert_eq!(hidden_budget.requested, [2, 0]);
-    assert_eq!(hidden_budget.used, [2, 0]);
-    assert_eq!(hidden.bounds, reference.bounds);
+    for hidden in [false, true] {
+        let mut sim = make_sim();
+        sim.fade.hidden = hidden;
+        let mut budget = QuadBudget::default();
+        let quads = sim.fill(&emitter, &frame, &mut budget);
+        assert_eq!(budget.requested, [2, 0]);
+        assert_eq!(budget.used, [2, 0]);
+        assert!(sim.bounds.boxed);
+        assert_eq!(sim.bounds.bounds.min, Vec3::new(-5.0, -6.0, -6.0));
+        assert_eq!(sim.bounds.bounds.max, Vec3::new(10.0, 7.0, 6.0));
+        if hidden {
+            assert_eq!(quads, None);
+        } else {
+            let quads = quads.expect("shown quads");
+            assert_eq!(quads.len(), 2);
+            for (q, centre) in quads.iter().zip([Vec3::X, Vec3::new(4.0, 1.0, 0.0)]) {
+                assert_eq!(q.across, Vec3::X);
+                assert_eq!(q.along, Vec3::Y);
+                assert_eq!(q.normal, Some(WORLD_AXES.normal));
+                for (corner, (x, y, u, v)) in q.corners.iter().zip([
+                    (-4.5, -18.0, 0.0, 0.0),
+                    (4.5, -18.0, 0.0, 1.0),
+                    (4.5, 18.0, 1.0, 1.0),
+                    (-4.5, 18.0, 1.0, 0.0),
+                ]) {
+                    assert_eq!(corner.at, centre + Vec3::new(x, y, 0.0));
+                    assert_eq!(corner.texcoord, [u, v, 0.0, 0.0]);
+                    assert_eq!(corner.colour, [0.5, 0.25, 1.0, 0.4]);
+                }
+            }
+        }
+    }
 }
 
 /// RandomUnitFloat 0x0053DEF0 and RandomBelow 0x0053DF70 use Random15 on the zero-initialized particle state.

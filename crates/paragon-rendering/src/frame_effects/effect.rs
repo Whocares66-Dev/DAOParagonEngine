@@ -322,43 +322,34 @@ pub(crate) mod tests {
         assert_eq!(float.get_value(), 6.0);
     }
 
-    /// The time is held at the duration (0x0045F0B7): a dt past the end does not overshoot, and the ramp ends.
+    /// FloatRamp::Advance 0x0045F080 holds elapsed at the duration. A finished or zero-length
+    /// ramp is skipped. An unordered fraction does not end an active ramp (0x0045F0DB).
     #[test]
-    fn a_ramp_holds_its_time_at_the_duration() {
-        let mut r = ramp(0.0, 2.0, 1.5);
-        assert!(!r.advance(5.0));
-        assert_eq!(r.elapsed, 2.0);
-    }
-
-    /// A ramp with no duration, or with its time already at it, is not moved (0x0045F08A to 0x0045F0A0).
-    #[test]
-    fn a_ramp_not_running_forward_does_not_move() {
-        for mut r in [ramp(0.0, 0.0, 0.0), ramp(0.0, 1.0, 1.0)] {
-            let before = r;
-            assert!(r.advance(0.5));
-            assert_eq!(r, before);
+    fn advance_stops_at_the_duration_and_skips_inactive_ramps() {
+        for (duration, elapsed, dt, running, end) in [
+            (2.0, 1.5, 5.0, false, 2.0),
+            (2.0, 1.5, 0.5, false, 2.0),
+            (0.0, 0.0, 0.5, true, 0.0),
+            (1.0, 1.0, 0.5, true, 1.0),
+            (1.0, f32::NAN, 0.0, true, f32::NAN),
+            (1.0, 0.0, f32::NAN, true, f32::NAN),
+        ] {
+            let mut r = ramp(0.0, duration, elapsed);
+            assert_eq!(r.advance(dt), running, "{duration} {elapsed} {dt}");
+            if end.is_nan() {
+                assert!(r.elapsed.is_nan());
+            } else {
+                assert_eq!(r.elapsed, end);
+            }
         }
-    }
-
-    /// An unordered ratio keeps the ramp running (0x0045F0DB's parity jump).
-    #[test]
-    fn an_unordered_ratio_keeps_the_ramp() {
-        let mut r = ramp(0.0, 1.0, f32::NAN);
-        assert!(r.advance(0.0) || r.elapsed.is_nan());
     }
 
     /// SetValue 0x0045ED90: the value at once, unclamped, a running ramp stopped; a name in another case is no float's.
     #[test]
     fn set_value_sets_at_once_and_stops_a_ramp() {
         let mut e = Effect::new(program("e", &[("Amount", 0.0)]), Vec::new());
-        e.blend_from(
-            &{
-                let mut old = Effect::new(program("e", &[("Amount", 1.0)]), Vec::new());
-                old.set_value("Amount", 1.0);
-                old
-            },
-            2.0,
-        );
+        let old = Effect::new(program("e", &[("Amount", 1.0)]), Vec::new());
+        e.blend_from(&old, 2.0);
         assert!(e.ramp("Amount").is_some());
         assert!(e.set_value("Amount", 40.0));
         assert_eq!(e.float("Amount"), Some(40.0));
@@ -373,7 +364,7 @@ pub(crate) mod tests {
     #[test]
     fn a_blend_ramps_from_the_others_value_where_they_differ() {
         let old = Effect::new(program("e", &[("A", 1.0), ("B", 5.0)]), Vec::new());
-        let mut new = Effect::new(program("e", &[("A", 3.0), ("B", 5.0 + RAMP_LEAST / 2.0)]), Vec::new());
+        let mut new = Effect::new(program("e", &[("A", 3.0), ("B", 5.000_000_5)]), Vec::new());
         new.blend_from(&old, 2.0);
         assert_eq!(new.ramp("A"), Some(ramp(1.0, 2.0, 0.0)));
         assert_eq!(new.ramp("B"), None, "within the least");

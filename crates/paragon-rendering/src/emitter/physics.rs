@@ -147,23 +147,13 @@ mod tests {
     /// times 0.01.
     #[test]
     fn on_contact_puts_the_particle_off_the_point_against_the_normal() {
-        assert_eq!(
-            on_contact(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 0.0, -1.0)),
-            Vec3::new(1.0, 2.0, 3.0 + 0.01_f32)
-        );
-        assert_eq!(
-            on_contact(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)),
-            Vec3::new(-0.01, 0.0, 0.0)
-        );
-    }
-
-    /// `OnContact` 0x00554280: a zero normal leaves the particle on the contact point.
-    #[test]
-    fn on_contact_with_no_normal_stays_on_the_point() {
-        assert_eq!(
-            on_contact(Vec3::new(4.0, 5.0, 6.0), Vec3::ZERO),
-            Vec3::new(4.0, 5.0, 6.0)
-        );
+        for (point, normal, expected) in [
+            (Vec3::new(1.0, 2.0, 3.0), -Vec3::Z, Vec3::new(1.0, 2.0, 3.01)),
+            (Vec3::ZERO, Vec3::X, Vec3::new(-0.01, 0.0, 0.0)),
+            (Vec3::new(4.0, 5.0, 6.0), Vec3::ZERO, Vec3::new(4.0, 5.0, 6.0)),
+        ] {
+            assert_eq!(on_contact(point, normal), expected, "{normal:?}");
+        }
     }
 
     /// A body's gravity is decided when it is made: `0x0081AD50` disables it for a gravity of 0 or under, a NaN falls.
@@ -183,7 +173,7 @@ mod tests {
         for (bounciness, friction) in [(0.75, 0.25), (0.0, 0.0), (2.0, 3.0), (-0.5, 1.5)] {
             let material = ParticleMaterial {
                 dynamic_friction: friction,
-                static_friction: PARTICLE_STATIC_FRICTION,
+                static_friction: 0.5,
                 restitution: bounciness,
             };
             assert_eq!(register_physics(true, bounciness, friction), Some(material));

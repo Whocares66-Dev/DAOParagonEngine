@@ -541,7 +541,7 @@ mod tests {
         let ids = manager.add_model([flickering, fill(Vec3::ZERO, [1.0; 4])]);
         manager.advance_flicker(0.0);
         let flicker = |id| manager.light(id).and_then(SceneLight::point).map(|p| p.flicker);
-        assert_ne!(flicker(ids[0]), Some(1.0));
+        assert!((flicker(ids[0]).unwrap() - 0.735_572_4).abs() < 1e-6);
         assert_eq!(flicker(ids[1]), Some(1.0));
         assert!(manager.is_flickering(ids[0]));
         assert!(!manager.is_flickering(ids[1]));

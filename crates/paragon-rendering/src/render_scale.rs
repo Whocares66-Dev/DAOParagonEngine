@@ -70,43 +70,28 @@ fn round_even(v: u32) -> u32 {
 mod tests {
     use super::*;
 
+    /// The offscreen target uses the window's aspect at each selected resolution class.
     #[test]
-    fn hd_selected_stays_native_at_1080p_and_smaller() {
-        assert_eq!(effective_render_size([1920, 1080], [1920, 1080], None), [1920, 1080]);
-        assert_eq!(effective_render_size([1280, 720], [1920, 1080], None), [1280, 720]);
-    }
-
-    #[test]
-    fn hd_selected_caps_4k_and_macbook_retina_to_hd_class_preserving_aspect() {
-        assert_eq!(effective_render_size([3840, 2160], [1920, 1080], None), [1920, 1080]);
-
-        let mac = effective_render_size([3456, 2234], [1920, 1080], None);
-        assert_eq!(mac, [1792, 1158]);
-        let win_aspect = 3456.0 / 2234.0;
-        let ren_aspect = f64::from(mac[0]) / f64::from(mac[1]);
-        assert!((win_aspect - ren_aspect).abs() < 0.005);
-        assert!(mac[0].is_multiple_of(2) && mac[1].is_multiple_of(2));
-    }
-
-    #[test]
-    fn wuxga_and_qhd_and_4k_classes_scale_appropriately() {
-        assert_eq!(effective_render_size([3456, 2234], [1920, 1200], None), [1888, 1220]);
-        assert_eq!(effective_render_size([3840, 2160], [2560, 1440], None), [2560, 1440]);
-        assert_eq!(effective_render_size([3456, 2234], [3840, 2160], None), [3456, 2234]);
-        assert_eq!(effective_render_size([3840, 2160], [3840, 2160], None), [3840, 2160]);
-    }
-
-    #[test]
-    fn explicit_scale_override_works_and_clamps() {
-        assert_eq!(
-            effective_render_size([3840, 2160], [3840, 2160], Some(0.5)),
-            [1920, 1080]
-        );
-        assert_eq!(
-            effective_render_size([3840, 2160], [1920, 1080], Some(1.0)),
-            [3840, 2160]
-        );
-        assert_eq!(effective_render_size([3840, 2160], [3840, 2160], Some(0.1)), [960, 540]);
+    fn render_size_preserves_aspect_and_respects_explicit_scale() {
+        for (window, selected, scale, expected) in [
+            ([1920, 1080], [1920, 1080], None, [1920, 1080]),
+            ([1280, 720], [1920, 1080], None, [1280, 720]),
+            ([3840, 2160], [1920, 1080], None, [1920, 1080]),
+            ([3456, 2234], [1920, 1080], None, [1792, 1158]),
+            ([3456, 2234], [1920, 1200], None, [1888, 1220]),
+            ([3840, 2160], [2560, 1440], None, [2560, 1440]),
+            ([3456, 2234], [3840, 2160], None, [3456, 2234]),
+            ([3840, 2160], [3840, 2160], None, [3840, 2160]),
+            ([3840, 2160], [3840, 2160], Some(0.5), [1920, 1080]),
+            ([3840, 2160], [1920, 1080], Some(1.0), [3840, 2160]),
+            ([3840, 2160], [3840, 2160], Some(0.1), [960, 540]),
+        ] {
+            let size = effective_render_size(window, selected, scale);
+            assert_eq!(size, expected, "{window:?}, {selected:?}, {scale:?}");
+            let aspect = |[w, h]: [u32; 2]| f64::from(w) / f64::from(h);
+            assert!((aspect(window) - aspect(size)).abs() < 0.005);
+            assert!(size.iter().all(|n| n.is_multiple_of(2)));
+        }
     }
 
     #[test]

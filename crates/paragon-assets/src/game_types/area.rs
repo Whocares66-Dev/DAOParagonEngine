@@ -12,7 +12,7 @@ mod variables;
 pub use objects::{AreaObject, InstanceFields, MapNote, ObjectReactions};
 pub use variables::AreaVars;
 
-use audio::{area_sounds, trigger};
+use audio::{sound, trigger};
 use objects::object;
 
 /// An area (`.are`), as core's area::AreaOf reads it: its level's layout, its row of
@@ -115,7 +115,7 @@ impl Area {
                 .collect(),
             stages: area.stages.into_iter().map(object).collect(),
             triggers: area.triggers.into_iter().map(trigger).collect(),
-            sounds: area_sounds(area.sounds),
+            sounds: area.sounds.into_iter().map(sound).collect(),
             tag: area.tag,
             layout: area.layout,
             script: area.script,

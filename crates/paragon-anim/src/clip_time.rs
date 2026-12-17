@@ -33,28 +33,20 @@ pub fn seek_time(seconds: f32, length: f32) -> f32 {
 mod tests {
     use super::*;
 
-    /// When a clip is sought to exactly its length, the tree shall show its last pose, not its first.
-    /// [`ModelAnimationTree::Entry::SetTime` 0x00813670: (u16)(int)(t × 65535 / length) is 0xFFFF at t = length]
+    /// Entry::SetTime (0x00813670) truncates toward zero and retains the low word.
+    /// At 1.5 lengths, 98302 whole steps leave 32766 after wrapping.
     #[test]
-    fn a_seek_to_the_clips_length_shows_its_last_pose() {
-        assert_eq!(playhead(2.0, 2.0), 0xFFFF);
+    fn seeking_reaches_the_last_pose_then_wraps_the_playhead() {
+        let step = 1.0 / 65535.0;
+        for (seconds, length, expected) in [
+            (0.0, 2.0, 0),
+            (2.0, 2.0, 0xFFFF),
+            (65536.5 * step, 1.0, 0),
+            (-1.5 * step, 1.0, 0xFFFF),
+            (1.5, 1.0, 32766),
+        ] {
+            assert_eq!(playhead(seconds, length), expected, "{seconds}s of {length}s");
+        }
         assert_eq!(seek_time(2.0, 2.0), 2.0);
-        assert_eq!(playhead(0.0, 2.0), 0);
-    }
-
-    /// When a clip is sought past its length, the tree shall wrap the play position by its low 16 bits, so a full
-    /// 65536 steps on comes back to the start and a time before 0 comes in from the end.
-    /// [`SetTime` 0x00813670: the int's low 16 bits kept]
-    #[test]
-    fn a_seek_past_the_length_wraps_by_the_positions_16_bits() {
-        let length = 1.0;
-        let one_step = (1.0 / PLAYHEAD_STEPS) as f32;
-        assert_eq!(
-            playhead(65536.0 * one_step + 0.5 * one_step, length),
-            0,
-            "65536 steps on"
-        );
-        assert_eq!(playhead(-1.5 * one_step, length), 0xFFFF, "a step before the start");
-        assert_eq!(playhead(1.5, length), (1.5 * PLAYHEAD_STEPS) as i32 as u16);
     }
 }

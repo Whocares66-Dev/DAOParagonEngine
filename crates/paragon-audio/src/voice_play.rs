@@ -140,7 +140,6 @@ pub fn voice_follows_model(voice_at_listener: bool) -> bool {
 #[cfg(test)]
 mod voice_tests {
     use super::*;
-    use crate::music_ducks::stop_sound_matches;
 
     /// `AnimBase::PlayVoice` 0x00A5DA60's stops and start, a row each (keeping the old voice, it playing, the line
     /// resolving):
@@ -169,9 +168,6 @@ mod voice_tests {
             let want = PlayVoice { stop_previous, start };
             assert_eq!(play_voice(keep, playing, resolves), want, "{keep} {playing} {resolves}");
         }
-        assert!(stop_sound_matches("bank/VO/1_m", "bank/VO/1_m"));
-        assert!(!stop_sound_matches("bank/VO/2_m", "bank/VO/1_m"));
-        assert!(!stop_sound_matches("Bank/VO/1_m", "bank/VO/1_m"));
     }
 
     /// 0x00A5DBD7..0x00A5DC20: a model with the voice-at-listener byte (+0x1A8) set has its voice's emitter at the
@@ -181,9 +177,7 @@ mod voice_tests {
     fn play_voice_0x00a5da60_places_the_emitter_at_the_listener_or_above_the_model() {
         let (model, listener) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(7.0, 8.0, 9.0));
         assert_eq!(play_voice_emitter(model, true, listener), listener);
-        let above = Vec3::new(1.0, 2.0, 3.0 + VOICE_EMITTER_HEIGHT);
-        assert_eq!(play_voice_emitter(model, false, listener), above);
-        assert_eq!(emitter_at(model), Vec3::new(1.0, 2.0, 4.8));
+        assert_eq!(play_voice_emitter(model, false, listener), Vec3::new(1.0, 2.0, 4.8));
     }
 
     // 0x00A5DCB2..0x00A5DCDA: a face played answers true without starting the voice; with faceSync it is handed the

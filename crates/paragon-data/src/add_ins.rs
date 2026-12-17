@@ -425,7 +425,6 @@ pub fn scan_module_folder_infos(
 mod tests {
     use super::*;
     use paragon_assets::AddInFolder;
-    use paragon_formats::addins::DEFAULT_IMAGE;
 
     #[test]
     fn manifest_scans_skip_wrong_types_and_keep_the_first_uid_in_directory_order() {
@@ -472,7 +471,7 @@ mod tests {
         assert_eq!((b.title.as_str(), b.publisher.as_str()), ("Bee", " P "));
         assert_eq!(
             (b.image.as_str(), b.release_date.as_str()),
-            (DEFAULT_IMAGE, "3/11/2009")
+            ("DefaultAddIn", "3/11/2009")
         );
         assert_eq!((b.kind, b.enabled, b.requires_authorization), (1, true, true));
         assert_eq!(records[0].image, "a_img");

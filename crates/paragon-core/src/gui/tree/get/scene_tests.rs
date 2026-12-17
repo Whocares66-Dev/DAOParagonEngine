@@ -310,7 +310,7 @@ fn the_options_are_read_by_the_movies_paths() {
 /// `RemappingError`; the ini's `Shift + ` form of a key reads as keymap.gda's does.
 #[test]
 fn the_controls_tab_reads_the_remap() {
-    use crate::input::bindings::{RemapMessage, Remapping};
+    use crate::input::bindings::{ActionKeys, RemapMessage, Remapping};
     use crate::input::tables::Action;
     let mut t = tree();
     t.key_descriptions
@@ -323,10 +323,13 @@ fn the_controls_tab_reads_the_remap() {
     let secondary = "InputMappings.Mappings.ToggleJournal.RemappingSecondary";
     assert_eq!(t.get(secondary).as_deref(), Some("0"));
     let mut remap = Remapping::default();
-    remap.handle(RemapMessage::Enable {
-        action: Action::ToggleJournal,
-        slot: 1,
-    });
+    remap.handle(
+        RemapMessage::Enable {
+            action: Action::ToggleJournal,
+            slot: 1,
+        },
+        &mut ActionKeys::default(),
+    );
     t.remapping = remap;
     assert_eq!(t.get(secondary).as_deref(), Some("1"));
     assert_eq!(t.get(primary).as_deref(), Some("0"));

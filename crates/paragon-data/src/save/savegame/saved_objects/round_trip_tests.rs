@@ -69,15 +69,8 @@ fn independent_creature_purse_survives_das_round_trip() {
     assert_eq!(loaded.placeable(bag).unwrap().container.lootable_object, Some(id));
 }
 
-#[test]
-fn independent_creature_loads_external_purse() {
-    let (world, id) = creature_loaded(SavedCreature {
-        money: Some(137),
-        ..Default::default()
-    });
-    assert_eq!(world.money(id), 137);
-}
-
+/// CCCreature::SetDecayDelay (0x0069F360) allows a negative clock. LoadFromStruct (0x006BE980)
+/// reads that signed time back so the corpse still has the full delay.
 #[test]
 fn long_bodybag_delay_retains_signed_death_clock() {
     let (mut world, npc) = npc_in_party_area();

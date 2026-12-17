@@ -465,14 +465,14 @@ fn normalize_file_picture_path(raw: &str) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn file_picture_path_preserves_host_separators_and_strips_query() {
-        let normalized = normalize_file_picture_path("/tmp/saves/slot_1.dds?Width=320&Height=180");
-        if cfg!(windows) {
-            assert_eq!(normalized, "\\tmp\\saves\\slot_1.dds");
-        } else {
-            assert_eq!(normalized, "/tmp/saves/slot_1.dds");
-        }
+    fn one_pixel_dds(bgra: [u8; 4]) -> Vec<u8> {
+        let mut dds = vec![0u8; 128];
+        dds[..4].copy_from_slice(b"DDS ");
+        dds[12..16].copy_from_slice(&1u32.to_le_bytes());
+        dds[16..20].copy_from_slice(&1u32.to_le_bytes());
+        dds[88..92].copy_from_slice(&32u32.to_le_bytes());
+        dds.extend(bgra);
+        dds
     }
 
     #[test]
@@ -490,12 +490,7 @@ mod tests {
                 rgba: vec![255; 320 * 320 * 4],
             },
         );
-        let mut atlases = Atlases {
-            index: Arc::new(index),
-            entries: Arc::default(),
-            decoded: new_decoded_cache(),
-            registered: Some(Arc::new(Mutex::new(reg))),
-        };
+        let mut atlases = Atlases::new(Arc::new(index)).with_registered(Arc::new(Mutex::new(reg)));
         let (img, stage) = atlases
             .picture_for_stage("portrait_player0.dds?Width=76&Height=76", Some((146, 146)))
             .expect("registered portrait");
@@ -511,119 +506,83 @@ mod tests {
     }
 
     #[test]
-    fn file_picture_loads_uncompressed_dds_from_disk() {
-        let mut dds = vec![0u8; 128 + 4];
-        dds[0..4].copy_from_slice(b"DDS ");
-        dds[12..16].copy_from_slice(&1u32.to_le_bytes()); // height
-        dds[16..20].copy_from_slice(&1u32.to_le_bytes()); // width
-        dds[88..92].copy_from_slice(&32u32.to_le_bytes()); // 32-bit BGRA
-        dds[128..132].copy_from_slice(&[0x10, 0x20, 0x30, 0xff]); // B, G, R, A
-        let file = std::env::temp_dir().join(format!("paragon_gui_atlas_test_{}.dds", std::process::id()));
-        std::fs::write(&file, &dds).expect("write temp dds");
-        let query = format!("FILE:{}?Width=2&Height=2", file.display());
-        let normalized = normalize_file_picture_path(&query[5..]);
-        let decoded = std::fs::read(&normalized).ok().and_then(|b| decode_dds(&b));
-        let _ = std::fs::remove_file(&file);
-        let image = decoded.expect("decoded save screenshot dds");
-        assert_eq!((image.width, image.height), (1, 1));
-        assert_eq!(image.rgba, vec![0x30, 0x20, 0x10, 0xff]);
+    fn file_picture_loads_save_screenshots_with_either_separator_and_scales_to_the_query() {
+        let dir = std::env::temp_dir().join(format!("paragon-screenshot-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("screen.dds");
+        std::fs::write(&file, one_pixel_dds([0x10, 0x20, 0x30, 0xff])).unwrap();
+        let mut atlases = Atlases::new(Arc::new(Index::build(&dir, None, None).unwrap()));
+        for (separator, query, side) in [
+            ("/", "", 1),
+            ("\\", "?Width=2&Height=2", 2),
+            ("/", "?Width=2&Height=2", 2),
+        ] {
+            let path = file.to_string_lossy().replace(['/', '\\'], separator);
+            let image = atlases
+                .picture(&format!("FILE:{path}{query}"))
+                .expect("save screenshot");
+            assert_eq!((image.width, image.height), (side, side));
+            assert_eq!(image.rgba, [0x30, 0x20, 0x10, 0xff].repeat((side * side) as usize));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// 0x00515A70: `ats_` first, the shared sheets next with the later listed first, then the rest as listed; a name
-    /// holding the prefix anywhere counts, and only `.xml` files.
+    /// LoadAtlasDescriptors (0x00515A70) searches anywhere in XML names for atl_shared_, atl_,
+    /// then ats_. ATS loads first, shared atlases load in reverse order and the rest in listed order.
     #[test]
-    fn the_sheets_load_in_the_engines_order() {
-        let names = [
-            "atl_map_dxt5_00_dat.xml",
-            "atl_shared_a_dat.xml",
-            "other.xml",
-            "atl_shared_b_dat.xml",
-            "x_ats_one.xml",
-            "atl_hud_dxt1_00_dat.xml",
-            "atl_map_dxt5_00.dds",
-        ]
-        .map(str::to_owned);
-        assert_eq!(
-            load_order(names.into_iter()),
-            [
-                "x_ats_one.xml",
-                "atl_shared_b_dat.xml",
-                "atl_shared_a_dat.xml",
-                "atl_map_dxt5_00_dat.xml",
-                "atl_hud_dxt1_00_dat.xml",
-            ]
-        );
-    }
-
-    fn order(names: &[&str]) -> Vec<String> {
-        load_order(names.iter().map(|n| (*n).to_owned()))
-    }
-
-    /// 0x00515A70 lists only the resources of extension `xml` (ListNames 0x004C56B0 given L"xml").
-    #[test]
-    fn only_xml_names_load() {
-        assert_eq!(order(&["atl_hud.dds", "atl_hud.xml", "ats_a.gfx"]), ["atl_hud.xml"]);
-    }
-
-    /// 0x00515B93: a name holding `atl_shared_` is inserted at index 0 of the atlases, so the last listed loads first.
-    #[test]
-    fn shared_sheets_go_to_the_front_the_last_listed_first() {
-        assert_eq!(
-            order(&["atl_a.xml", "atl_shared_1.xml", "atl_shared_2.xml", "atl_shared_3.xml"]),
-            ["atl_shared_3.xml", "atl_shared_2.xml", "atl_shared_1.xml", "atl_a.xml"]
-        );
-    }
-
-    /// 0x00515BC9: a name holding `atl_` (not shared) is pushed to the atlases' end, in the order listed.
-    #[test]
-    fn atlas_sheets_append_in_listed_order() {
-        assert_eq!(
-            order(&["atl_c.xml", "atl_a.xml", "atl_b.xml"]),
-            ["atl_c.xml", "atl_a.xml", "atl_b.xml"]
-        );
-    }
-
-    /// 0x00515BC4: a name holding `ats_` is pushed to its own list, in the order listed.
-    #[test]
-    fn ats_sheets_keep_listed_order() {
-        assert_eq!(
-            order(&["ats_z.xml", "ats_a.xml", "ats_m.xml"]),
-            ["ats_z.xml", "ats_a.xml", "ats_m.xml"]
-        );
-    }
-
-    /// 0x00515B82, 0x00515BA1, 0x00515BBA: `atl_shared_`, `atl_` and `ats_` are tried in turn and the first match alone
-    /// places the name: one holding `atl_` and `ats_` is an atlas, one holding `ats_` and `atl_shared_` a shared one.
-    #[test]
-    fn a_name_goes_only_to_the_first_list_it_matches() {
-        assert_eq!(
-            order(&["ats_first.xml", "atl_ats_x.xml", "atl_a.xml", "ats_atl_shared_y.xml"]),
-            ["ats_first.xml", "ats_atl_shared_y.xml", "atl_ats_x.xml", "atl_a.xml"]
-        );
-    }
-
-    /// 0x00515C00 loads the `ats_` list whole before the loop at 0x00515C40 loads the atlases.
-    #[test]
-    fn the_ats_list_loads_before_the_atlases() {
-        assert_eq!(
-            order(&["atl_a.xml", "atl_shared_s.xml", "ats_b.xml", "atl_c.xml", "ats_d.xml"]),
-            ["ats_b.xml", "ats_d.xml", "atl_shared_s.xml", "atl_a.xml", "atl_c.xml"]
-        );
-    }
-
-    /// Find 0x004C0FB0 searches from index 0, so a mark counts anywhere in the name.
-    #[test]
-    fn a_mark_counts_anywhere_in_the_name() {
-        assert_eq!(
-            order(&["gui_ats_x.xml", "my_atl_y.xml", "z_atl_shared_w.xml"]),
-            ["gui_ats_x.xml", "z_atl_shared_w.xml", "my_atl_y.xml"]
-        );
-    }
-
-    /// 0x00515BC2: an `.xml` holding none of the marks is skipped.
-    #[test]
-    fn an_unmarked_xml_is_not_loaded() {
-        assert!(order(&["other.xml", "at_l.xml", "atlas.xml"]).is_empty());
+    fn sheets_load_by_the_first_matching_marker() {
+        for (names, expected) in [
+            (
+                &[
+                    "atl_map_dxt5_00_dat.xml",
+                    "atl_shared_a_dat.xml",
+                    "other.xml",
+                    "atl_shared_b_dat.xml",
+                    "x_ats_one.xml",
+                    "atl_hud_dxt1_00_dat.xml",
+                    "atl_map_dxt5_00.dds",
+                ][..],
+                &[
+                    "x_ats_one.xml",
+                    "atl_shared_b_dat.xml",
+                    "atl_shared_a_dat.xml",
+                    "atl_map_dxt5_00_dat.xml",
+                    "atl_hud_dxt1_00_dat.xml",
+                ][..],
+            ),
+            (&["atl_hud.dds", "atl_hud.xml", "ats_a.gfx"], &["atl_hud.xml"]),
+            (
+                &["atl_a.xml", "atl_shared_1.xml", "atl_shared_2.xml", "atl_shared_3.xml"],
+                &["atl_shared_3.xml", "atl_shared_2.xml", "atl_shared_1.xml", "atl_a.xml"],
+            ),
+            (
+                &["atl_c.xml", "atl_a.xml", "atl_b.xml"],
+                &["atl_c.xml", "atl_a.xml", "atl_b.xml"],
+            ),
+            (
+                &["ats_z.xml", "ats_a.xml", "ats_m.xml"],
+                &["ats_z.xml", "ats_a.xml", "ats_m.xml"],
+            ),
+            (
+                &["ats_first.xml", "atl_ats_x.xml", "atl_a.xml", "ats_atl_shared_y.xml"],
+                &["ats_first.xml", "ats_atl_shared_y.xml", "atl_ats_x.xml", "atl_a.xml"],
+            ),
+            (
+                &["atl_a.xml", "atl_shared_s.xml", "ats_b.xml", "atl_c.xml", "ats_d.xml"],
+                &["ats_b.xml", "ats_d.xml", "atl_shared_s.xml", "atl_a.xml", "atl_c.xml"],
+            ),
+            (
+                &["gui_ats_x.xml", "my_atl_y.xml", "z_atl_shared_w.xml"],
+                &["gui_ats_x.xml", "z_atl_shared_w.xml", "my_atl_y.xml"],
+            ),
+            (&["other.xml", "at_l.xml", "atlas.xml"], &[]),
+        ] {
+            assert_eq!(
+                load_order(names.iter().copied().map(String::from)),
+                expected,
+                "{names:?}"
+            );
+        }
     }
 
     fn read(sheets: &[&str]) -> AtlasReader {
@@ -634,95 +593,53 @@ mod tests {
         reader
     }
 
-    /// 0x00526EF2: an `AtlasTexture` is the atlas of the pictures after it.
+    /// StartElement (0x00526E80) uses the last atlas even across sheets. The first insertion
+    /// wins on an exact name (0x00526830). Missing attributes default to empty (0x00680000).
     #[test]
-    fn an_atlas_texture_is_the_atlas_of_the_pictures_after_it() {
-        let r = read(&[r#"<Atlas>
-            <AtlasTexture Name="one.dds"/>
-            <SourceTexture Name="a" OffsetAndScale="0 0 1 1"/>
-            <AtlasTexture Name="two.dds"/>
-            <SourceTexture Name="b" OffsetAndScale="0 0 1 1"/>
-        </Atlas>"#]);
-        assert_eq!(r.entry("a").unwrap().0, "one.dds");
-        assert_eq!(r.entry("b").unwrap().0, "two.dds");
-    }
-
-    /// The atlases' list (+0x38) outlives a sheet: a picture before a sheet's first `AtlasTexture` is on the previous
-    /// sheet's last.
-    #[test]
-    fn the_atlas_carries_over_to_the_next_sheet() {
+    fn a_picture_keeps_the_atlas_current_at_its_first_definition() {
         let r = read(&[
-            r#"<AtlasTexture Name="first.dds"/><AtlasTexture Name="last.dds"/>"#,
-            r#"<SourceTexture Name="early" OffsetAndScale="0 0 1 1"/>"#,
+            r#"<Atlas>
+                <SourceTexture Name="before"/>
+                <AtlasTexture Name="one.dds"/>
+                <SourceTexture Name="Pic.dds" OffsetAndScale="0.125 0.25 0.5 0.75"/>
+                <AtlasTexture Name="two.dds"/>
+                <SourceTexture Name="b" OffsetAndScale="0 0 1 1"/>
+            </Atlas>"#,
+            r#"<Atlas>
+                <SourceTexture Name="early"/>
+                <SourceTexture Name="Pic.dds" OffsetAndScale="2 2 2 2"/>
+                <AtlasTexture/>
+                <SourceTexture OffsetAndScale="1 2 3 4"/>
+            </Atlas>"#,
         ]);
-        assert_eq!(r.entry("early").unwrap().0, "last.dds");
-    }
-
-    /// 0x00526FAE: before any `AtlasTexture` the index is -1, no atlas.
-    #[test]
-    fn a_picture_before_any_atlas_has_none() {
-        let r = read(&[r#"<SourceTexture Name="a" OffsetAndScale="0 0 1 1"/>"#]);
-        assert_eq!(r.entry("a").unwrap().0, "");
-    }
-
-    /// 0x00526FDA..0x00527034: a picture is filed by its name with the four numbers in order.
-    #[test]
-    fn a_source_texture_is_filed_with_its_four_numbers() {
-        let r = read(&[
-            r#"<AtlasTexture Name="x.dds"/><SourceTexture Name="Pic.dds" OffsetAndScale="0.125 0.25 0.5 0.75"/>"#,
-        ]);
-        assert_eq!(r.entry("Pic.dds"), Some(("x.dds", [0.125, 0.25, 0.5, 0.75])));
+        for (name, sheet, rect) in [
+            ("before", "", [0.; 4]),
+            ("Pic.dds", "one.dds", [0.125, 0.25, 0.5, 0.75]),
+            ("b", "two.dds", [0., 0., 1., 1.]),
+            ("early", "two.dds", [0.; 4]),
+            ("", "", [1., 2., 3., 4.]),
+        ] {
+            assert_eq!(r.entry(name), Some((sheet, rect)), "{name}");
+        }
         assert_eq!(r.entry("pic.dds"), None);
     }
 
-    /// 0x00526830 keeps the node already there on an equal name: the first picture stays, even across sheets.
+    /// StartElement (0x00526E80) extracts four floats into a zeroed rectangle.
+    /// A failed extraction leaves that component and all following ones zero.
     #[test]
-    fn the_first_picture_of_a_name_stays() {
-        let r = read(&[
-            r#"<AtlasTexture Name="one.dds"/><SourceTexture Name="a" OffsetAndScale="1 1 1 1"/>"#,
-            r#"<AtlasTexture Name="two.dds"/><SourceTexture Name="a" OffsetAndScale="2 2 2 2"/>"#,
-        ]);
-        assert_eq!(r.entry("a"), Some(("one.dds", [1.0; 4])));
-    }
-
-    /// FindOrDefault 0x00680000: a missing attribute is empty; no name files under "", no atlas name empties the atlas.
-    #[test]
-    fn a_missing_attribute_is_empty() {
-        let r = read(&[r#"<AtlasTexture Name="x.dds"/><AtlasTexture/><SourceTexture OffsetAndScale="1 2 3 4"/>"#]);
-        assert_eq!(r.entry(""), Some(("", [1.0, 2.0, 3.0, 4.0])));
-    }
-
-    /// 0x00526F8A: the numbers start 0 and a failed read leaves it and those after 0; no OffsetAndScale is all 0.
-    #[test]
-    fn numbers_not_read_stay_zero() {
-        let r = read(&[r#"<SourceTexture Name="none"/>
-            <SourceTexture Name="two" OffsetAndScale="  0.5   0.25 "/>
-            <SourceTexture Name="gap" OffsetAndScale="1 - 3 4"/>"#]);
-        assert_eq!(r.entry("none").unwrap().1, [0.0; 4]);
-        assert_eq!(r.entry("two").unwrap().1, [0.5, 0.25, 0.0, 0.0]);
-        assert_eq!(r.entry("gap").unwrap().1, [1.0, 0.0, 0.0, 0.0]);
-    }
-
-    /// `>> float` takes the number at the front and stops where its characters end; the read of what follows fails. A
-    /// sign, a leading or trailing point and an exponent with digits are the number's.
-    #[test]
-    fn a_read_takes_the_numeric_prefix_only() {
-        let r = read(&[r#"<SourceTexture Name="a" OffsetAndScale="0.5x 1 1 1"/>
-            <SourceTexture Name="comma" OffsetAndScale="0.5,0.25 1 1"/>
-            <SourceTexture Name="forms" OffsetAndScale="-.5 +2. 1e1 2.5e-1"/>"#]);
-        assert_eq!(r.entry("a").unwrap().1, [0.5, 0.0, 0.0, 0.0]);
-        assert_eq!(r.entry("comma").unwrap().1, [0.5, 0.0, 0.0, 0.0]);
-        assert_eq!(r.entry("forms").unwrap().1, [-0.5, 2.0, 10.0, 0.25]);
-    }
-
-    /// The library's float reader takes the `e` and, with no digit after it, gives up the whole number: that read
-    /// fails, its number stays 0 and so does every one after it.
-    #[test]
-    fn an_exponent_with_no_digit_fails_the_read() {
-        let r = read(&[r#"<SourceTexture Name="first" OffsetAndScale="1e 2 3 4"/>
-            <SourceTexture Name="second" OffsetAndScale="1 2e+ 3 4"/>"#]);
-        assert_eq!(r.entry("first").unwrap().1, [0.0; 4]);
-        assert_eq!(r.entry("second").unwrap().1, [1.0, 0.0, 0.0, 0.0]);
+    fn offset_and_scale_stop_at_the_first_failed_extraction() {
+        for (text, expected) in [
+            ("  0.5   0.25 ", [0.5, 0.25, 0., 0.]),
+            ("1 - 3 4", [1., 0., 0., 0.]),
+            ("0.5x 1 1 1", [0.5, 0., 0., 0.]),
+            ("0.5,0.25 1 1", [0.5, 0., 0., 0.]),
+            ("-.5 +2. 1e1 2.5e-1", [-0.5, 2., 10., 0.25]),
+            ("1e 2 3 4", [0.; 4]),
+            ("1 2e+ 3 4", [1., 0., 0., 0.]),
+        ] {
+            let xml = format!(r#"<SourceTexture Name="a" OffsetAndScale="{text}"/>"#);
+            assert_eq!(read(&[&xml]).entry("a").unwrap().1, expected, "{text}");
+        }
     }
 
     /// 0x004C0E10: the element names are matched exactly; others do nothing, a closing tag included.
@@ -761,12 +678,7 @@ mod tests {
         std::fs::create_dir_all(game.join("packages/core/data")).unwrap();
         std::fs::create_dir_all(&mod_override).unwrap();
 
-        let mut dds = vec![0u8; 128 + 4];
-        dds[0..4].copy_from_slice(b"DDS ");
-        dds[12..16].copy_from_slice(&1u32.to_le_bytes());
-        dds[16..20].copy_from_slice(&1u32.to_le_bytes());
-        dds[88..92].copy_from_slice(&32u32.to_le_bytes());
-        dds[128..132].copy_from_slice(&[0x11, 0x22, 0x33, 0xff]); // BGRA -> RGBA [0x33, 0x22, 0x11, 0xff]
+        let dds = one_pixel_dds([0x11, 0x22, 0x33, 0xff]);
         std::fs::write(mod_override.join("atl_mod_sheet.dds"), &dds).unwrap();
         std::fs::write(
             mod_override.join("atl_mod_sheet_dat.xml"),
@@ -832,12 +744,7 @@ mod tests {
         let game = dir.join("game");
         std::fs::create_dir_all(game.join("packages/core/data")).unwrap();
 
-        let mut dds = vec![0u8; 128 + 4];
-        dds[0..4].copy_from_slice(b"DDS ");
-        dds[12..16].copy_from_slice(&1u32.to_le_bytes());
-        dds[16..20].copy_from_slice(&1u32.to_le_bytes());
-        dds[88..92].copy_from_slice(&32u32.to_le_bytes());
-        dds[128..132].copy_from_slice(&[0x10, 0x20, 0x30, 0xff]);
+        let dds = one_pixel_dds([0x10, 0x20, 0x30, 0xff]);
         let index = Arc::new(crate::Index::build(&game, None, None).expect("empty index"));
         index.add_virtual_file("mod", "atl_shared_sheet.dds", dds);
         index.add_virtual_file(
@@ -846,11 +753,12 @@ mod tests {
             br#"<Atlas><AtlasTexture Name="atl_shared_sheet.dds"/><SourceTexture Name="Icon.dds" OffsetAndScale="0 0 1 1"/></Atlas>"#.to_vec(),
         );
 
-        let mut first = Atlases::new(index);
+        let mut first = Atlases::new(index.clone());
         let mut second = first.fresh();
         assert_eq!(first.image("Icon.dds").unwrap().rgba, vec![0x30, 0x20, 0x10, 0xff]);
-        assert!(Arc::ptr_eq(&first.decoded, &second.decoded));
-        assert_eq!(second.decoded.lock().unwrap().len(), 1);
+        // The second movie can still use the decoded sheet after its source disappears.
+        assert!(index.remove_virtual_file("mod", "atl_shared_sheet.dds"));
+        drop(first);
         assert_eq!(second.image("Icon.dds").unwrap().rgba, vec![0x30, 0x20, 0x10, 0xff]);
         let _ = std::fs::remove_dir_all(&dir);
     }

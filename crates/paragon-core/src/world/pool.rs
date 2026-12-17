@@ -199,25 +199,14 @@ impl World {
         }
     }
 
-    /// Removes `id` from any creature pool belonging to `area` (e.g. when a pooled creature leaves that area).
-    pub fn remove_pooled_object(&mut self, area: u32, id: u32) {
-        for pool in &mut self.creature_pools_mut().pools {
-            if pool.area == area {
-                pool.slots.retain(|&slot| slot != id);
-            }
-        }
-    }
-
-    /// The first creature of the area's pool of the template that exists, is still in `area`, and is available
-    /// (`CCArea::CreateObject` 0x00687830's loop over the slots, `GetCreatureById` non-null and `GetAvailable`).
+    /// The first creature of the area's pool of the template that exists and is available (`CCArea::CreateObject`
+    /// 0x00687830's loop over the slots, `GetCreatureById` non-null and `GetAvailable`), wherever it stands: a member
+    /// moved to another area keeps its slot (`CCArea::RemoveObject` 0x0068B050 leaves the pools).
     pub fn first_available_pooled(&self, area: u32, name: &str) -> Option<u32> {
-        self.pool(area, name)?.iter().copied().find(|&id| {
-            self.place(id).is_some_and(|p| p.area == area)
-                && self
-                    .creature(id)
-                    .and_then(|c| c.pool.as_ref())
-                    .is_some_and(|p| p.available)
-        })
+        self.pool(area, name)?
+            .iter()
+            .copied()
+            .find(|&id| self.get_pool_available(id))
     }
 
     /// The slots `CreatePoolCreatures` fills for an area, in the order it walks them: each pool of the area, in the
@@ -347,4 +336,18 @@ mod tests {
         assert_eq!(world.first_available_pooled(area_b, "wolf.utc"), Some(wolf));
     }
 
+    /// CCArea::RemoveObject (0x0068B050) removes ordinary object list entries (0x0067FC10).
+    /// The pool still holds the id until the area unloads.
+    #[test]
+    fn moving_a_creature_keeps_its_old_pool_slot() {
+        let (world, area_a, _, wolf) = transfer();
+        assert_eq!(world.pool(area_a, "wolf.utc"), Some([wolf].as_slice()));
+    }
+
+    /// CCArea::CreateObject (0x00687830) tests only GetCreatureById and GetAvailable for each slot.
+    #[test]
+    fn a_pool_can_lend_an_available_member_in_another_area() {
+        let (world, area_a, _, wolf) = transfer();
+        assert_eq!(world.first_available_pooled(area_a, "wolf.utc"), Some(wolf));
+    }
 }

@@ -4,13 +4,10 @@ use super::super::blueprint::{Emitter, SpawnVolume};
 use super::super::orientation::Eye;
 use super::super::particle::Particle;
 use super::super::sim::{Lcg, Live};
-use super::super::test_frames::{after_draws, from_scale};
+use super::super::test_frames::from_scale;
 use super::birth;
-use super::test_support::{TENT, TENT_INDICES, born, emitting, spawn};
-use super::volume::{
-    sample_volume, spawn_volume_box_sample, spawn_volume_cylinder_sample, spawn_volume_mesh_sample,
-    spawn_volume_sphere_sample,
-};
+use super::test_support::{TENT, TENT_INDICES, born, emitting, rewound, spawn};
+use super::volume::sample_volume;
 use paragon_math::math::{Vec2, Vec3};
 
 /// A sprite particle's birth from `random`, with the given InitialRotation and its range.
@@ -24,33 +21,16 @@ fn born_with_roll(base: f32, range: f32, random: &mut Lcg) -> Particle {
     spawn(&emitter, &Live::of(&emitter), random)
 }
 
-/// The draws a birth makes before its angle: speed, life, size and spin.
-const DRAWS_BEFORE_ANGLE: usize = 4;
-
-/// A seed whose angle draw, `rand`'s (s >> 16) & 0x7FFF, is `r`.
-fn seed_drawing(r: u32) -> u32 {
-    (0u32..)
-        .find(|&seed| {
-            let mut s = Lcg(seed);
-            for _ in 0..DRAWS_BEFORE_ANGLE {
-                s.raw();
-            }
-            s.raw() == r
-        })
-        .unwrap()
-}
-
-/// `MeshParticle::InitRoll` 0x005AC9A0: the angle is InitialRotation + (r * 2/32767 - 1) * InitialRotationRange for
+/// `SpriteParticle::InitOrientation` 0x0057C520: the angle is InitialRotation + (r * 2/32767 - 1) * InitialRotationRange for
 /// one draw r, both ends reached.
 #[test]
 fn init_roll_draws_the_angle_about_initial_rotation() {
-    let p = born_with_roll(0.5, 0.25, &mut Lcg(seed_drawing(0)));
+    let p = born_with_roll(0.5, 0.25, &mut rewound(0x0000_0000, 5));
     assert_eq!(p.angle, 0.25);
-    let p = born_with_roll(0.5, 0.25, &mut Lcg(seed_drawing(32767)));
+    let p = born_with_roll(0.5, 0.25, &mut rewound(0x7FFF_0000, 5));
     assert_eq!(p.angle, 0.75);
-    let p = born_with_roll(0.5, 0.25, &mut Lcg(seed_drawing(16384)));
-    let s = 16384.0 * (2.0 / 32767.0) - 1.0;
-    assert!((p.angle - (0.5 + s * 0.25)).abs() < 1e-6, "{}", p.angle);
+    let p = born_with_roll(0.5, 0.25, &mut rewound(0x4000_0000, 5));
+    assert_eq!(p.angle, 0.500_007_6);
     let mut random = Lcg::default();
     for _ in 0..200 {
         let a = born_with_roll(0.5, 0.25, &mut random).angle;
@@ -58,7 +38,7 @@ fn init_roll_draws_the_angle_about_initial_rotation() {
     }
 }
 
-/// `MeshParticle::InitRoll` 0x005AC9A0: a range of 0 gives InitialRotation exactly, and the draw is made all the
+/// `SpriteParticle::InitOrientation` 0x0057C520: a range of 0 gives InitialRotation exactly, and the draw is made all the
 /// same: one draw whatever the range.
 #[test]
 fn init_roll_draws_once_whatever_the_range() {
@@ -70,89 +50,37 @@ fn init_roll_draws_once_whatever_the_range() {
     assert_eq!(none.0, some.0);
 }
 
-/// `SpawnParticle` 0x005525B0 (0x005525FE-0x0055268B): life + s * range, the bare life where that is 0 or less; the
-/// inverse 1 / life whatever its sign; age 0.
+/// 0x005525B0 reads the live parameters, even when the blueprint differs.
 #[test]
-fn spawn_particle_draws_the_life_first() {
-    let emitter = Emitter::default();
+fn sprite_birth_reads_live_parameters() {
+    let mut emitter = Emitter::default();
     let mut live = Live::of(&emitter);
     live.life = 2.0;
     live.life_range = 1.0;
-    let mut reference = Lcg(7);
     let p = spawn(&emitter, &live, &mut Lcg(7));
-    assert_eq!(p.inv_life, 1.0 / (2.0 + reference.signed_unit()));
-    assert_eq!(p.age, 0.0);
-    // A range taking it to 0 or less: the bare life.
+    assert_eq!((p.inv_life, p.age), (0.99629056, 0.0));
     live.life_range = 100.0;
-    let seed = (1..1000).find(|&s| 2.0 + Lcg(s).signed_unit() * 100.0 <= 0.0).unwrap();
-    assert_eq!(spawn(&emitter, &live, &mut Lcg(seed)).inv_life, 0.5);
-    // A negative bare life keeps its sign.
+    assert_eq!(spawn(&emitter, &live, &mut Lcg(1)).inv_life, 0.5);
     live.life = -2.0;
     live.life_range = 0.0;
     assert_eq!(spawn(&emitter, &live, &mut Lcg(7)).inv_life, -0.5);
-}
-
-/// `SpawnParticle` 0x005525B0 (0x00552685-0x005526E3): the spin (spin + s * range), then the size (1 + s * scale
-/// range), both after the life.
-#[test]
-fn spawn_particle_draws_the_spin_then_the_size() {
-    let emitter = Emitter::default();
-    let mut live = Live::of(&emitter);
     live.life = 1.0;
     live.spin = 1.0;
     live.spin_range = 0.5;
     live.scale_range = 0.25;
-    let mut reference = Lcg(11);
-    reference.signed_unit();
-    let spin = 1.0 + reference.signed_unit() * 0.5;
-    let size = 1.0 + reference.signed_unit() * 0.25;
     let p = spawn(&emitter, &live, &mut Lcg(11));
-    assert_eq!(p.spin, spin);
-    assert_eq!(p.size, size);
-}
-
-/// `SpawnParticle` 0x005525B0 (0x005526EC-0x00552724): a random start frame is rand / 32767, drawn after the size;
-/// none is 0 and draws nothing.
-#[test]
-fn spawn_particle_draws_the_start_frame_after_the_size() {
-    let mut emitter = Emitter {
-        flipbook_random_start_frame: true,
-        ..Emitter::default()
-    };
-    let mut live = Live::of(&emitter);
-    live.life = 1.0;
-    let mut reference = Lcg(13);
-    for _ in 0..3 {
-        reference.signed_unit();
-    }
-    let frame = reference.unit();
-    assert_eq!(spawn(&emitter, &live, &mut Lcg(13)).frame, frame);
+    assert_eq!((p.spin, p.size), (1.3437757, 1.0725195));
+    emitter.flipbook_random_start_frame = true;
+    assert_eq!(spawn(&emitter, &live, &mut Lcg(13)).frame, 0.62099063);
     emitter.flipbook_random_start_frame = false;
     assert_eq!(spawn(&emitter, &live, &mut Lcg(13)).frame, 0.0);
-}
-
-/// `SpawnParticle` 0x005525B0: `Birth` 0x0053F980 draws the speed after the particle's own values (life, spin,
-/// size), and `InitOrientation` 0x0057C520 the initial rotation last.
-#[test]
-fn spawn_particle_draws_the_speed_then_the_rotation_last() {
-    let emitter = Emitter {
-        initial_rotation: 1.0,
-        initial_rotation_range: 0.5,
-        ..Emitter::default()
-    };
-    let mut live = Live::of(&emitter);
-    live.life = 1.0;
+    emitter.initial_rotation = 1.0;
+    emitter.initial_rotation_range = 0.5;
     live.speed = 2.0;
     live.speed_range = 1.0;
-    let mut reference = Lcg(17);
-    for _ in 0..3 {
-        reference.signed_unit();
-    }
-    let speed = 2.0 + reference.signed_unit() * 1.0;
-    let angle = 1.0 + reference.signed_unit() * 0.5;
     let p = spawn(&emitter, &live, &mut Lcg(17));
-    assert_eq!(p.velocity, Vec3::Z * speed);
-    assert_eq!(p.angle, angle);
+    assert_eq!((p.velocity.z, p.angle), (2.1167943, 1.1214484));
+    assert_eq!(p.velocity.xy(), Vec2::ZERO);
 }
 
 /// A volume with every shape's fields set, of type `kind`.
@@ -175,21 +103,16 @@ fn any_volume(kind: u8, within: bool, as_direction: bool, invert: bool) -> Spawn
 /// SampleSpawnVolume (0x00560010) calls slot 2 of the volume's class, the one its type byte made (0x00590740): 1 a
 /// sphere, 2 a cylinder, 3 a box, any other a mesh.
 #[test]
-fn the_sample_is_the_volumes_class_sampler() {
-    let keep = |n: Vec3| n;
+fn unknown_volume_types_sample_the_mesh() {
     for seed in [3u32, 0x1234_5678] {
         for within in [false, true] {
-            let run = |kind: u8| sample_volume(&any_volume(kind, within, true, false), &mut Lcg(seed));
-            let v = |kind| any_volume(kind, within, true, false);
-            assert_eq!(run(1), spawn_volume_sphere_sample(&v(1), &mut Lcg(seed), keep));
-            assert_eq!(run(2), spawn_volume_cylinder_sample(&v(2), &mut Lcg(seed), keep));
-            assert_eq!(run(3), spawn_volume_box_sample(&v(3), &mut Lcg(seed)));
-            for kind in [0u8, 4, 200, 255] {
-                assert_eq!(
-                    run(kind),
-                    spawn_volume_mesh_sample(&v(kind), &mut Lcg(seed), keep),
-                    "type {kind}"
-                );
+            let run = |kind| sample_volume(&any_volume(kind, within, true, false), &mut Lcg(seed));
+            let mesh = run(0);
+            for kind in [4, 200, 255] {
+                assert_eq!(run(kind), mesh, "type {kind}");
+            }
+            for kind in [1, 2, 3] {
+                assert_ne!(run(kind), mesh, "type {kind}");
             }
         }
     }
@@ -204,11 +127,7 @@ fn spawn_within_volume_reaches_the_samplers_within() {
     let (p, _) = sample_volume(&any_volume(2, true, false, false), &mut on);
     let mut off = Lcg(seed);
     let (q, _) = sample_volume(&any_volume(2, false, false, false), &mut off);
-    let three = after_draws(seed, 3);
-    let mut two = Lcg(seed);
-    two.raw();
-    two.raw();
-    assert_eq!((on.0, off.0), (three.0, two.0));
+    assert_eq!((on.0, off.0), (0x8808_45F6, 0x1296_46EF));
     assert!((q.xy().length() - 2.0).abs() < 1e-4, "on the side: {q:?}");
     assert!(p.xy().length() <= 2.0 + 1e-4, "within: {p:?}");
 }

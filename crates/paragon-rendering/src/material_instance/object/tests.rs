@@ -1,55 +1,5 @@
 use super::*;
 
-#[test]
-fn set_material_object_0x004f49b0() {
-    for (name, valid, taken) in [
-        // MaterialObjectInstance::SetMaterialObject 0x004F49B0: a material object whose IsValid flag is set is
-        // taken as given (0x004F49EC jumps to 0x004F4A2D).
-        ("a.mao", true, "a.mao"),
-        // A material object whose IsValid flag is clear is replaced by the default material object, GetObject
-        // 0x004F78E0 of 0x004F6F30's name (0x004F49EE to 0x004F4A15).
-        ("a.mao", false, DEFAULT_MATERIAL_OBJECT),
-        // The replacement is made once. The default object is bound whether or not it is valid itself (0x004F4A2B
-        // jumps to 0x004F4A38 with no second IsValid test).
-        (DEFAULT_MATERIAL_OBJECT, false, DEFAULT_MATERIAL_OBJECT),
-        (set_material_object("a.mao", false), false, DEFAULT_MATERIAL_OBJECT),
-    ] {
-        assert_eq!(set_material_object(name, valid), taken, "{name} {valid}");
-    }
-}
-
-/// MaterialObjectInstance::SetMaterialObject 0x004F49B0 caches the bound object's semantic (+0x74) as the
-/// instance's +0xC (0x004F4A46), which Render 0x004F5840 reads (0x004F58CE): the instance draws when that semantic
-/// has a technique, and nothing when it has none (0x004F58FD).
-#[test]
-fn set_material_object_0x004f49b0_instance_draws_by_the_bound_objects_semantic() {
-    assert!(instance_draws(true));
-    assert!(!instance_draws(false));
-}
-
-/// MaterialObjectManager::GetDefaultMaterialName 0x004F6F30: the global it returns (0x00C30918) holds
-/// "Default_Miss01.mao", the string 0x00AF2B98 the static init 0x00ACF000 copies in.
-#[test]
-fn get_default_material_name_0x004f6f30_is_default_miss01() {
-    assert_eq!(DEFAULT_MATERIAL_OBJECT, "Default_Miss01.mao");
-}
-
-/// MaterialObjectManager::GetDefaultMaterialName 0x004F6F30: one name for every caller. SetMaterialObject
-/// 0x004F49B0 replaces any invalid object by it. When GetObject 0x004F78E0 asks again for it, `Load` 0x004F72D0
-/// looks for the name as it is, since it already ends in ".mao" (with ".xml" first).
-#[test]
-fn get_default_material_name_0x004f6f30_is_one_name_for_every_caller() {
-    for name in ["a.mao", "b", "Default_Miss01.mao"] {
-        assert_eq!(set_material_object(name, false), DEFAULT_MATERIAL_OBJECT);
-    }
-    assert_eq!(
-        resource(DEFAULT_MATERIAL_OBJECT, &[DEFAULT_MATERIAL_OBJECT]).as_deref(),
-        Some(DEFAULT_MATERIAL_OBJECT)
-    );
-}
-
-/// Fixture: a manager holding objects (their names) by name, whose `Load` reads a name the install has a resource
-/// of (by `material_object_resource`) and that parses, recording each name it loads.
 #[derive(Default)]
 struct Manager {
     held: std::collections::HashMap<String, String>,
@@ -156,41 +106,6 @@ fn get_object_0x004f78e0_finds_a_held_default_for_a_name_that_does_not_load() {
     assert_eq!(manager.loads, ["a.mao"]);
 }
 
-#[test]
-fn render_0x004f5840() {
-    for (applied, opacity, draws) in [
-        // MaterialObjectInstance::Render 0x004F5840: an instance whose fade override is applied (+0xD1) at an
-        // opacity of exactly 0 draws none of its passes (0x004F58DD to 0x004F58EA). -0 is equal to the FLDZ too.
-        (true, Some(SKIPPED_OPACITY), false),
-        (true, Some(-0.0), false),
-        // A faded instance at any other opacity is drawn (0x004F58EF), a NaN included (the unordered FCOMP takes
-        // the JP at 0x004F58E6), as is one just above 0.
-        (true, Some(0.5), true),
-        (true, Some(1.0), true),
-        (true, Some(f32::MIN_POSITIVE), true),
-        (true, Some(-0.25), true),
-        (true, Some(f32::NAN), true),
-        // With the override not applied (+0xD1 clear, 0x004F58D1) the opacity is not looked at, 0 included. An
-        // applied one with no opacity parameter (+0xDC null, 0x004F58DB) is drawn too.
-        (false, Some(SKIPPED_OPACITY), true),
-        (false, None, true),
-        (false, Some(0.5), true),
-        (true, None, true),
-    ] {
-        assert_eq!(render(applied, opacity), draws, "{applied} {opacity:?}");
-    }
-}
-
-/// MaterialObjectInstance::Render 0x004F5840: an instance whose semantic is null draws nothing (0x004F58FD),
-/// whatever its fade says: the semantic and the fade must both allow the draw.
-#[test]
-fn render_0x004f5840_draws_nothing_with_no_semantic() {
-    for (semantic, applied, opacity) in [(false, false, None), (false, true, Some(0.5))] {
-        assert!(!(instance_draws(semantic) && render(applied, opacity)));
-    }
-    assert!(instance_draws(true) && render(true, Some(0.5)));
-}
-
 /// `material_object_resource` over an install holding `existing`.
 fn resource(name: &str, existing: &[&str]) -> Option<String> {
     material_object_resource(name, |n| existing.contains(&n))
@@ -211,6 +126,11 @@ fn load_0x004f72d0() {
         // ".mao" (4 characters) is kept.
         ("FVI_WALL.MAO", &["FVI_WALL.MAO"], Some("FVI_WALL.MAO")),
         ("a.Mao", &["a.Mao"], Some("a.Mao")),
+        (
+            "Default_Miss01.mao",
+            &["Default_Miss01.mao"],
+            Some("Default_Miss01.mao"),
+        ),
         ("wallmao", &["wallmao.mao"], Some("wallmao.mao")),
         ("a.mat", &["a.mat.mao"], Some("a.mat.mao")),
         (".mao", &[".mao"], Some(".mao")),

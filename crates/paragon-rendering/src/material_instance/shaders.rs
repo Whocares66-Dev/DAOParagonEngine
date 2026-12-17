@@ -250,10 +250,10 @@ mod tests {
     #[test]
     fn an_earlier_group_is_biased_by_its_distance_from_the_transparent_geometry() {
         let groups = groups();
-        assert_eq!(order_bias(&groups, Some(0)), -2.0 * GROUP_STEP);
-        assert_eq!(order_bias(&groups, Some(1)), -GROUP_STEP);
+        assert_eq!(order_bias(&groups, Some(0)), -200_000.0);
+        assert_eq!(order_bias(&groups, Some(1)), -100_000.0);
         assert_eq!(order_bias(&groups, Some(2)), 0.0);
-        assert_eq!(order_bias(&groups, Some(3)), GROUP_STEP);
+        assert_eq!(order_bias(&groups, Some(3)), 100_000.0);
         assert_eq!(order_bias(&groups, None), 0.0);
         assert_eq!(order_bias(&[], Some(0)), 0.0);
     }
@@ -269,10 +269,10 @@ mod tests {
             ("ch1.psh", 5, false, false),
             ("ch1em.psh", 5, true, false),
             ("ch2alphem.psh", 5, true, true),
-            ("ch1multnt.psh", MULTNT_VARIANT, false, false),
-            ("ch1alphmultnt.psh", MULTNT_VARIANT, false, true),
-            ("ch2emmultnt.psh", MULTNT_VARIANT, true, false),
-            ("ch1alphemmultnt.psh", MULTNT_VARIANT, true, true),
+            ("ch1multnt.psh", 10, false, false),
+            ("ch1alphmultnt.psh", 10, false, true),
+            ("ch2emmultnt.psh", 10, true, false),
+            ("ch1alphemmultnt.psh", 10, true, true),
         ] {
             assert_eq!(character_variant(name), Some(variant), "{name}");
             assert_eq!(character_emissive(name), emissive, "{name}");

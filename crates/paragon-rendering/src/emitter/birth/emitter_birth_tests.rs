@@ -3,9 +3,9 @@
 use super::super::blueprint::{Emitter, SpawnVolume};
 use super::super::sim::{Lcg, Live};
 use super::super::test_frames::{assert_close, from_translation};
-use super::test_support::{born, emitting, rewound, s_of, turned_node};
-use super::volume::sample_volume;
-use paragon_math::math::{Quat, Vec2, Vec3};
+use super::test_support::{born, emitting, rewound, turned_node};
+
+use paragon_math::math::{Vec2, Vec3};
 
 /// A birth with no volume, given the origin and the direction z, on the identity.
 fn born_along_z(e: &(Emitter, Live), random: &mut Lcg) -> (Vec3, Vec3) {
@@ -17,11 +17,6 @@ fn born_along_z(e: &(Emitter, Live), random: &mut Lcg) -> (Vec3, Vec3) {
         Vec3::ZERO,
         random,
     )
-}
-
-/// The birth's draw: rand * 2/32767 - 1 as a float.
-fn signed_of(random: &mut Lcg) -> f32 {
-    s_of(random.raw()) as f32
 }
 
 /// 0x0053F9C4-0x0053FA58: with a volume, its sample through the node's matrix, the normal turned by its rotation
@@ -37,14 +32,12 @@ fn a_volumes_sample_goes_through_the_nodes_matrix_and_its_normal_through_its_tur
         box_max: [1.0, 0.0, 0.0],
         ..Default::default()
     };
-    let e = emitting(1.0, 0.0, Some(volume.clone()));
-    for seed in [1u32, 99, 0x0BAD_F00D] {
-        let (n, expected_draws) = {
-            let mut r = Lcg(seed);
-            let (_, n) = sample_volume(&volume, &mut r);
-            r.raw();
-            (n, r.0)
-        };
+    let e = emitting(1.0, 0.0, Some(volume));
+    for (seed, turned, expected_draws) in [
+        (0x0000_0001, -Vec3::Y, 0x3D6C_1037),
+        (0x0000_0063, Vec3::X, 0x1C9F_9749),
+        (0x0BAD_F00D, Vec3::X, 0xDC4D_4263),
+    ] {
         let mut random = Lcg(seed);
         let given = Some((Vec3::new(9.0, 9.0, 9.0), Vec3::Y));
         let (p, v) = born(&e, given, turned_node(), None, Vec3::ZERO, &mut random);
@@ -52,7 +45,6 @@ fn a_volumes_sample_goes_through_the_nodes_matrix_and_its_normal_through_its_tur
             (p - Vec3::new(3.0, 2.0, 3.0)).length() < 1e-5,
             "(1, 0, 0) scaled by 2 and moved: {p:?}"
         );
-        let turned = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2).rotate(n);
         assert!(
             (v - turned).length() < 1e-5,
             "{v:?} against {turned:?}: turned, not scaled"
@@ -138,17 +130,15 @@ fn tracking_a_target_points_at_it_and_a_target_at_the_place_gives_unit_x() {
 fn the_x_spread_turns_about_the_nodes_x_by_a_draw() {
     let mut e = emitting(1.0, 0.0, None);
     e.1.spawn_spread = (Vec2::new(0.5, 0.0)).to_array();
-    for seed in [2u32, 2000, 0x2222_0000] {
-        let mut expected = Lcg(seed);
-        let a = signed_of(&mut expected) * 0.5;
-        expected.raw();
+    for (seed, want, end) in [
+        (0x0000_0002, Vec3::new(0.0, 0.4782199, 0.87824017), 0x7220_5E8C),
+        (0x0000_07D0, Vec3::new(0.0, 0.29506534, 0.95547706), 0x2214_54CA),
+        (0x2222_0000, Vec3::new(0.0, 0.23412658, 0.9722061), 0x2159_8E7A),
+    ] {
         let mut random = Lcg(seed);
         let (_, v) = born_along_z(&e, &mut random);
-        assert_eq!(random.0, expected.0, "the spread's draw and the speed's");
-        let want = Vec3::new(0.0, -a.sin(), a.cos());
-        assert!((v - want).length() < 1e-5, "{v:?} against {want:?}");
-        let exact = Vec3::Z.rotate_about_axis(Vec3::X, a);
-        assert_close!(v, exact, "by RotateAboutAxis (0x0053DFA0), the speed 1");
+        assert_eq!(random.0, end);
+        assert_close!(v, want, "by RotateAboutAxis (0x0053DFA0), the speed 1");
     }
 }
 
@@ -179,22 +169,18 @@ fn a_zero_spread_draws_nothing_and_a_nan_one_spreads() {
 fn the_y_spread_turns_after_the_x() {
     let mut e = emitting(1.0, 0.0, None);
     e.1.spawn_spread = (Vec2::new(0.4, 0.7)).to_array();
-    for seed in [4u32, 44, 0x4444_4444] {
-        let mut expected = Lcg(seed);
-        let a = signed_of(&mut expected) * 0.4;
-        let b = signed_of(&mut expected) * 0.7;
-        expected.raw();
+    for (seed, want, end) in [
+        (0x0000_0004, Vec3::new(0.06143668, 0.38827118, 0.919495), 0xEA17_0AE9),
+        (0x0000_002C, Vec3::new(0.21537428, 0.38532177, 0.89729655), 0xD15D_E6B1),
+        (0x4444_4444, Vec3::new(0.2469803, 0.18469357, 0.9512566), 0x049E_D829),
+    ] {
         let mut random = Lcg(seed);
         let (_, v) = born_along_z(&e, &mut random);
-        assert_eq!(random.0, expected.0, "three draws");
-        // About y by b of (0, -sin a, cos a).
-        let want = Vec3::new(a.cos() * b.sin(), -a.sin(), a.cos() * b.cos());
+        assert_eq!(random.0, end);
         assert!((v - want).length() < 1e-5, "{v:?} against {want:?}");
     }
     // Only the Y: about the node's y, here a turned node's (its y is +z).
     e.1.spawn_spread = (Vec2::new(0.0, 0.7)).to_array();
-    let mut expected = Lcg(9);
-    let b = signed_of(&mut expected) * 0.7;
     let (_, v) = born(
         &e,
         Some((Vec3::ZERO, Vec3::X)),
@@ -203,7 +189,7 @@ fn the_y_spread_turns_after_the_x() {
         Vec3::ZERO,
         &mut Lcg(9),
     );
-    let want = Vec3::new(b.cos(), b.sin(), 0.0);
+    let want = Vec3::new(0.76671064, -0.6419928, 0.0);
     assert!((v - want).length() < 1e-5, "{v:?} against {want:?}");
 }
 
@@ -220,7 +206,7 @@ fn the_births_signed_draw_spans_minus_one_to_one() {
     };
     assert_eq!(speed_at(0), -1.0);
     assert_eq!(speed_at(0x7FFF_0000), 1.0);
-    assert_eq!(speed_at(0x1234_0000), s_of(0x1234) as f32);
+    assert_eq!(speed_at(0x1234_0000), -0.71556747);
 }
 
 /// 0x0053FD0B, 0x0053FD23: the place written out is the first branch's; the target, the spreads, the speed and the
@@ -245,10 +231,11 @@ fn the_place_is_kept_through_the_direction_rules() {
 #[test]
 fn the_speed_is_a_draw_times_the_range_plus_the_speed() {
     let e = emitting(3.0, 0.5, None);
-    for seed in [6u32, 66, 0x6006_6006] {
-        let mut expected = Lcg(seed);
-        let s = signed_of(&mut expected);
-        let speed = (f64::from(s) * 0.5 + 3.0) as f32;
+    for (seed, speed, end) in [
+        (0x0000_0006, 2.50177, 0x003A_36B1),
+        (0x0000_0042, 2.5077517, 0x00FE_25FD),
+        (0x6006_6006, 2.8879209, 0xB1A7_16B1),
+    ] {
         let mut random = Lcg(seed);
         let (_, v) = born(
             &e,
@@ -258,9 +245,8 @@ fn the_speed_is_a_draw_times_the_range_plus_the_speed() {
             Vec3::ZERO,
             &mut random,
         );
-        assert_eq!(random.0, expected.0);
+        assert_eq!(random.0, end);
         assert_eq!(v, Vec3::new(0.0, 0.6, 0.8) * speed);
-        assert!((2.5..=3.5).contains(&speed));
     }
     let e = emitting(3.0, 0.0, None);
     let mut random = Lcg(6);

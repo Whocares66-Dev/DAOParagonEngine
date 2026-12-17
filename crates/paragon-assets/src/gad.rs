@@ -118,15 +118,41 @@ pub(crate) fn sample_rotation_keys<K>(keys: &[K], time: f32, key: impl Fn(&K) ->
 mod tests {
     use super::{Gad, fmt};
 
+    fn clip(positions: &[[f32; 4]], rotations: &[[f32; 5]]) -> Gad {
+        Gad {
+            gad: fmt::Gad {
+                translation: positions
+                    .iter()
+                    .map(|&[time, x, y, z]| fmt::PositionKey {
+                        time,
+                        position: [x, y, z],
+                    })
+                    .collect(),
+                rotation: rotations
+                    .iter()
+                    .map(|&[time, x, y, z, w]| fmt::OrientationKey {
+                        time,
+                        orientation: [x, y, z, w],
+                    })
+                    .collect(),
+                ..Default::default()
+            },
+            travel: [0.0; 3],
+            yaw_degrees: 0.0,
+        }
+    }
+
+    /// SampleVectorKeys (0x00A38DE0) and SampleRotationKeys (0x00A38D20) stop at the first
+    /// strictly later key. At 1s the second key at that time wins. SlerpImpl (0x004CBAA0)
+    /// blends straight above the dot threshold and follows the arc below it.
     #[test]
-    fn flat_and_structured_keys_sample_identical_bits() {
+    fn both_key_formats_sample_the_last_equal_key_and_interpolate_between_keys() {
         let positions = [
             [0.0, -0.0, 1.0, 2.0],
             [1.0, 4.0, 0.5, 3.0],
             [1.0, -2.0, 1.0, 0.0],
             [2.0, 1.0, 2.0, -1.0],
         ];
-        // Zero dot, then keys on either side of the straight-blend threshold.
         let rotations = [
             [0.0, 0.0, 0.0, 0.0, 1.0],
             [1.0, 0.0, 1.0, 0.0, 0.0],
@@ -135,35 +161,44 @@ mod tests {
             [3.0, 0.0, 0.0, 0.0, 1.0],
             [4.0, 0.00142, 0.0, 0.0, 0.999_999],
         ];
-        let clip = Gad {
-            gad: fmt::Gad {
-                translation: positions
-                    .map(|[time, x, y, z]| fmt::PositionKey {
-                        time,
-                        position: [x, y, z],
-                    })
-                    .into(),
-                rotation: rotations
-                    .map(|[time, x, y, z, w]| fmt::OrientationKey {
-                        time,
-                        orientation: [x, y, z, w],
-                    })
-                    .into(),
-                ..Default::default()
-            },
-            travel: [0.0; 3],
-            yaw_degrees: 0.0,
-        };
-        for time in [-1.0, 0.0, 0.5, 1.0, 1.3, 2.0, 3.3, 4.0, 5.0] {
-            let position = crate::gad_keys_position_at(&positions, time).unwrap();
-            let rotation = crate::gad_keys_orientation_at(&rotations, time).unwrap();
+        let clip = clip(&positions, &rotations);
+        let identity = [0.0, 0.0, 0.0, 1.0];
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let last = [0.00142, 0.0, 0.0, 0.999_999];
+        let end = [1.0, 2.0, -1.0];
+        for (time, position, rotation) in [
+            (-1.0, [0.0, 1.0, 2.0], identity),
+            (0.0, [0.0, 1.0, 2.0], identity),
+            (0.5, [2.0, 0.75, 2.5], [0.0, half, 0.0, half]),
+            (1.0, [-2.0, 1.0, 0.0], identity),
+            (1.3, [-1.1, 1.3, -0.3], [0.00042, 0.0, 0.0, 0.999_999_7]),
+            (2.0, end, [0.0014, 0.0, 0.0, 0.999_999_05]),
+            (3.3, end, [0.000426, 0.0, 0.0, 0.999_999_9]),
+            (4.0, end, last),
+            (5.0, end, last),
+        ] {
+            let p = clip.position_at(time).unwrap();
+            let q = clip.orientation_at(time).unwrap();
+            assert!(
+                p.iter().zip(position).all(|(a, b)| (a - b).abs() < 1e-6),
+                "{time}: {p:?}"
+            );
+            assert!(
+                q.iter().zip(rotation).all(|(a, b)| (a - b).abs() < 1e-6),
+                "{time}: {q:?}"
+            );
+            // The flat cutscene tracks must sample identically to the structured clip.
             assert_eq!(
-                position.map(f32::to_bits),
-                clip.position_at(time).unwrap().map(f32::to_bits)
+                crate::gad_keys_position_at(&positions, time).unwrap().map(f32::to_bits),
+                p.map(f32::to_bits),
+                "{time}"
             );
             assert_eq!(
-                rotation.map(f32::to_bits),
-                clip.orientation_at(time).unwrap().map(f32::to_bits)
+                crate::gad_keys_orientation_at(&rotations, time)
+                    .unwrap()
+                    .map(f32::to_bits),
+                q.map(f32::to_bits),
+                "{time}"
             );
         }
     }
@@ -231,6 +266,23 @@ mod tests {
         let gad = Gad::parse(&gad_file(None)).expect("a .gad");
         assert_eq!(gad.length(), 1.0);
         assert!(!gad.has_gob_anim());
+    }
+
+    /// Only a time strictly before the first key skips the scan in both samplers.
+    #[test]
+    fn coincident_start_keys_use_the_last_at_that_time() {
+        let positions = [[0.0, 1.0, 2.0, 3.0], [0.0, 4.0, 5.0, 6.0]];
+        let rotations = [[0.0, 0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 0.0, 0.0]];
+        let clip = clip(&positions, &rotations);
+        let expected = (Some([4.0, 5.0, 6.0]), Some([0.0, 1.0, 0.0, 0.0]));
+        assert_eq!((clip.position_at(0.0), clip.orientation_at(0.0)), expected);
+        assert_eq!(
+            (
+                crate::gad_keys_position_at(&positions, 0.0),
+                crate::gad_keys_orientation_at(&rotations, 0.0)
+            ),
+            expected
+        );
     }
 
     /// SampleVectorKeys 0x00A38DE0 and SampleRotationKeys 0x00A38D20 advance past all keys at time zero.

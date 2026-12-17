@@ -427,7 +427,13 @@ fn proof_camera_unclassified_hit_keeps_the_previous_rays_ground_kind() {
     let mut kinds = RecordKinds::default();
     let mut slot = [Hit::of(2.0, LEVEL, None, [0.0; 3])];
     kinds.reuse(&mut slot);
-    assert_eq!(seen(&slot), floor(true));
+    assert_eq!(
+        seen(&slot),
+        Picked::Ground {
+            walkable: true,
+            at: [0.0; 3]
+        }
+    );
     let at = [1.0, 2.0, 3.0];
     let mut slot = [Hit::of(1.0, BODY | NONWALKABLE, None, at)];
     kinds.reuse(&mut slot);

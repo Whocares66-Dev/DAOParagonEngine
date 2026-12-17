@@ -31,9 +31,7 @@ pub(crate) fn message_with_options(
 ) -> bool {
     {
         let mut t = tree.lock();
-        if let Some(remap) = paragon_core::input::bindings::RemapMessage::parse_with_custom(message, |name| {
-            t.key_descriptions.contains_key(name)
-        }) {
+        if let Some(remap) = paragon_core::input::bindings::RemapMessage::parse(message) {
             t.remap_messages.push(remap);
             return true;
         }
@@ -462,7 +460,7 @@ pub fn key_remap(
     use paragon_core::input::tables::Action;
     let mut t = tree.lock();
     for message in t.remap_messages.drain(..) {
-        remap.handle(message);
+        remap.handle(message, &mut keys);
     }
     let options_file = settings.as_ref().and_then(|s| s.options_file.as_deref());
     for ask in t.key_file_asks.drain(..) {

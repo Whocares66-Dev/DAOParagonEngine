@@ -138,18 +138,15 @@ mod tests {
         }
     }
 
-    /// `GetExportValue` (0x0053C890): tag 24 is the colour, 25 the radius, any other the node's own, leaving the light;
-    /// a channel drives every copy of its item's light and no other item's.
+    /// Point-light channels (0x0053C890) as used by the VFX player.
     #[test]
-    fn a_clips_channel_drives_its_items_light_colour_and_radius() {
-        let mut lights = [sim(0), sim(0), sim(1)];
-        drive_lights(&mut lights, 0, tag::LIGHT_RADIUS, [7.0, 0.0, 0.0, 0.0]);
-        drive_lights(&mut lights, 0, tag::LIGHT_COLOUR, [0.1, 0.2, 0.3, 0.4]);
-        assert!(!lights[0].get_export_value(1, [9.0; 4]), "another tag is the node's");
-        for light in &lights[..2] {
-            assert_eq!((light.radius, light.colour), (7.0, [0.1, 0.2, 0.3, 0.4]));
-        }
-        assert_eq!((lights[2].radius, lights[2].colour), (5.0, [1.0; 4]));
+    fn light_channels_accept_only_colour_and_radius() {
+        let mut light = sim(0);
+        assert!(light.get_export_value(25, [7.0, 8.0, 9.0, 10.0]));
+        assert_eq!((light.radius, light.colour), (7.0, [1.0; 4]));
+        assert!(light.get_export_value(24, [0.1, 0.2, 0.3, 0.4]));
+        assert!(!light.get_export_value(1, [9.0; 4]));
+        assert_eq!((light.radius, light.colour), (7.0, [0.1, 0.2, 0.3, 0.4]));
     }
 
     /// The node an effect's light brings into the scene: a point light of its domain, not static, version 0, its tint

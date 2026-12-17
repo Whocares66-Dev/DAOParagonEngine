@@ -398,13 +398,39 @@ fn an_areas_placeable_with_no_model_is_made_and_takes_its_state_at_once() {
 fn fixture_area(files: Vec<(&str, Vec<u8>)>, mut fields: Vec<(&'static str, F)>) -> (Arc<Index>, Area) {
     let dir = std::env::temp_dir().join(format!("paragon-area-fixtures-{}", std::process::id()));
     let install = Arc::new(Index::build(&dir, None, None).unwrap());
-    fields.extend([("Layout", F::ResRef("yard")), ("Tag", F::Str("yard"))]);
+    fields.extend([("Layout", F::Str("yard")), ("Tag", F::Str("yard"))]);
     install.add_virtual_file("fixtures", "yard.are", gff3(*b"ARE ", fields));
     for (name, bytes) in files {
         install.add_virtual_file("fixtures", name, bytes);
     }
     let area = Area::read(&install, "yard").unwrap();
     (install, area)
+}
+
+/// An area's own sound object shall be made under the id its SoundList entry carries as a DWORD, and one whose id is
+/// none or not a DWORD under a new one. [CCArea::ReadSoundList 0x0067DA40: `ReadFieldDWORD` 0x00A36FE0 with the
+/// default 0xFFFFFFFF, the id `CCSoundObject`'s constructor takes]
+#[test]
+fn an_areas_sound_objects_take_the_dword_ids_their_entries_carry() {
+    const ID: u32 = 0x0004_0009;
+    const INT_ID: i32 = 0x0005_0000;
+    let sound = |tag, id| {
+        let mut fields = vec![("Tag", F::Str(tag)), ("Sound", F::Str("amb_wind"))];
+        fields.extend(id);
+        fields
+    };
+    let list = F::List(vec![
+        sound("wind", Some(("ObjectId", F::Dword(ID)))),
+        sound("rain", Some(("ObjectId", F::Int(INT_ID)))),
+        sound("hail", None),
+    ]);
+    let (install, area) = fixture_area(Vec::new(), vec![("SoundList", list)]);
+    let world = area_world(&install, &area);
+    assert_eq!(world.by_tag("wind", 0), Some(ID));
+    for tag in ["rain", "hail"] {
+        let made = world.by_tag(tag, 0).expect("made under a new id");
+        assert!(made != ID && made != INT_ID as u32, "{tag}: {made:#x}");
+    }
 }
 
 /// When an area is made, fresh or from a save's struct, its object shall take its file's EventScripts: each

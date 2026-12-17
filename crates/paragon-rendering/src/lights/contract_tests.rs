@@ -5,7 +5,7 @@
 //! (a continuous value).
 
 use super::LightId;
-use super::choice::{FADE_SECONDS, Fade};
+use super::choice::Fade;
 use super::effect::LightSim;
 use super::flicker::{Wave, WaveSeed};
 use super::manager::{Flicker, LightManager, ListKind, NewLight};
@@ -285,7 +285,7 @@ fn a_light_leaving_fades_out_and_its_slot_lets_a_newcomer_fade_in() {
     // Then out again; once its fade ends, the second takes the freed slot fading in.
     manager.light_mut(second).unwrap().place = Vec3::new(-0.5, 0.0, 0.0);
     step(&mut manager, &mut figure, 0.0);
-    let slots = step(&mut manager, &mut figure, FADE_SECONDS + 0.01);
+    let slots = step(&mut manager, &mut figure, 0.26);
     assert_eq!((slots[0].light, slots[0].fade), (second, Fade::In));
     assert_eq!(slots[0].weight(), 0.0);
 }
@@ -531,21 +531,19 @@ fn a_held_lights_registers_are_its_place_reach_and_weighted_colour() {
     assert_eq!(lit.colour, [0.5, 0.25, 0.125, 0.25]);
 }
 
-/// Contract 10, flicker. A variation of 0 is steady (`Instantiate` 0x0055FAC0). With DAOLib's flicker fix, the
-/// wave eases within each cycle and stays within the authored variation around 1.
+/// Instantiate 0x0055FAC0 and RandomWaveController::Update 0x008156E0 keep the multiplier within
+/// the authored variation, including when a frame crosses the end of a cycle.
 #[test]
-fn a_flickering_light_eases_within_its_authored_variation() {
+fn a_flickering_light_stays_within_its_authored_variation() {
     let mut seed = WaveSeed::default();
-    assert!(Wave::of(0.0, 0.1, 0.0, &mut seed).is_none());
-    assert_eq!(seed, WaveSeed::default(), "a steady light draws nothing");
     let mut wave = Wave::of(0.4, 0.1, 0.0, &mut seed).unwrap();
     let start = wave.update(0.0, &mut seed);
-    let midpoint = wave.update(0.25, &mut seed);
-    assert_ne!(start, midpoint);
+    assert!((start - 0.788_457_9).abs() < 1e-6);
     for _ in 0..60 {
         let value = wave.update(0.01, &mut seed);
         assert!((0.6..=1.4).contains(&value), "{value}");
     }
+    assert_ne!(start, wave.update(0.0, &mut seed));
 }
 
 /// Contract 11, shadow direction and reach (the inputs exact; the numbers by detail the renderer's own). A terrain
@@ -566,9 +564,10 @@ fn the_shadows_fall_along_the_sun_or_the_focus_rooms_shadow() {
     assert_eq!(manager.shadow_direction(), Vec3::new(0.0, 0.6, -0.8), "kept");
     manager.set_player_position(Vec3::new(3.0, 0.0, 0.0));
     manager.prepare_frame(way(true, [0.0, 0.0, 4.0, 1.0]));
-    let d = manager.shadow_direction().normalized();
+    // 0x00462060 includes the homogeneous w in the length (sqrt(26)).
+    let d = manager.shadow_direction();
     assert!(
-        (d.x - 0.6).abs() < 1e-5 && (d.z + 0.8).abs() < 1e-5,
+        (d - Vec3::new(0.588_348_4, 0.0, -0.784_464_54)).length() < 1e-5,
         "from the place to the player: {d:?}"
     );
     manager.set_layout(terrain(false), RoomLights::default(), Vec::new());

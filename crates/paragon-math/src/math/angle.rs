@@ -43,77 +43,59 @@ pub fn degrees_to_radians(degrees: f32) -> f32 {
 mod tests {
     use super::*;
 
-    /// The wrapped angle is the same direction, inside the range, and one already inside is not touched; the range's
-    /// own ends stay where they are (0x004EDD70 tests `<` and `>`).
+    /// 0x004EDD70 uses strict comparisons, so an endpoint stays on its own side even
+    /// after whole turns. Each step rounds to f32, including -1e-6 + 360.
     #[test]
-    fn wrap_keeps_the_direction_and_the_range_ends() {
-        for a in [-725.0f32, -540.0, -181.0, 0.0, 90.0, 179.5, 181.0, 360.0, 1000.0] {
-            let w = wrap_degrees(a, -180.0, 180.0);
-            assert!((-180.0..=180.0).contains(&w));
-            assert!(((w - a) / 360.0 - ((w - a) / 360.0).round()).abs() < 1e-4);
+    fn wrap_preserves_in_range_bits_and_both_endpoints() {
+        for (a, expected) in [
+            (-1090.0, -10.0_f32),
+            (-725.0, -5.0),
+            (-540.0, -180.0),
+            (-190.0, 170.0),
+            (-181.0, 179.0),
+            (-180.0, -180.0),
+            (-179.99, -179.99),
+            (-0.0, -0.0),
+            (0.0, 0.0),
+            (0.1, 0.1),
+            (37.25, 37.25),
+            (90.0, 90.0),
+            (123.456_79, 123.456_79),
+            (179.5, 179.5),
+            (179.999_98, 179.999_98),
+            (180.0, 180.0),
+            (181.0, -179.0),
+            (190.0, -170.0),
+            (340.0, -20.0),
+            (360.0, 0.0),
+            (540.0, 180.0),
+            (1000.0, -80.0),
+            (1090.0, 10.0),
+        ] {
+            assert_eq!(wrap_degrees(a, -180.0, 180.0).to_bits(), expected.to_bits(), "{a}");
         }
-        assert_eq!(wrap_degrees(-180.0, -180.0, 180.0), -180.0);
-        assert_eq!(wrap_degrees(180.0, -180.0, 180.0), 180.0);
-        assert_eq!(wrap_degrees(37.25, -180.0, 180.0), 37.25);
-    }
-
-    /// 0x004EDD82 and 0x004EDDBB: an angle inside the range skips both loops and comes back to the bit.
-    #[test]
-    fn wrap_0x004edd70_leaves_an_angle_inside_the_range_to_the_bit() {
-        for a in [-179.99f32, -0.0, 0.1, 123.456_79, 179.999_98] {
-            assert_eq!(wrap_degrees(a, -HALF_TURN, HALF_TURN).to_bits(), a.to_bits());
+        for (a, expected) in [
+            (-725.0, 355.0_f32),
+            (-360.0, 0.0),
+            (-90.0, 270.0),
+            (-1e-6, 360.0),
+            (0.0, 0.0),
+            (0.000_1, 0.000_1),
+            (270.5, 270.5),
+            (359.999_97, 359.999_97),
+            (360.0, 360.0),
+            (450.0, 90.0),
+            (720.0, 360.0),
+        ] {
+            assert_eq!(wrap_degrees(a, 0.0, 360.0).to_bits(), expected.to_bits(), "{a}");
         }
-        for a in [0.0f32, 0.000_1, 270.5, 359.999_97] {
-            assert_eq!(wrap_degrees(a, 0.0, 360.0).to_bits(), a.to_bits());
-        }
-    }
-
-    /// The add loop runs only on `angle < min` (TEST AH,0x41 at 0x004EDD82) and the subtract loop only on `angle > max`
-    /// (TEST AH,0x5 at 0x004EDDB8): the range's own ends stay.
-    #[test]
-    fn wrap_0x004edd70_keeps_the_ends_of_the_range() {
-        assert_eq!(wrap_degrees(-HALF_TURN, -HALF_TURN, HALF_TURN), -HALF_TURN);
-        assert_eq!(wrap_degrees(HALF_TURN, -HALF_TURN, HALF_TURN), HALF_TURN);
-        assert_eq!(wrap_degrees(0.0, 0.0, 360.0), 0.0);
-        assert_eq!(wrap_degrees(360.0, 0.0, 360.0), 360.0);
-        // One turn past an end lands on that end, not the other.
-        assert_eq!(wrap_degrees(-540.0, -HALF_TURN, HALF_TURN), -HALF_TURN);
-        assert_eq!(wrap_degrees(540.0, -HALF_TURN, HALF_TURN), HALF_TURN);
-        assert_eq!(wrap_degrees(720.0, 0.0, 360.0), 360.0);
-        assert_eq!(wrap_degrees(-360.0, 0.0, 360.0), 0.0);
-    }
-
-    /// The loop at 0x004EDD91..0x004EDDA2 adds whole turns until the angle is no longer below `min`.
-    #[test]
-    fn wrap_0x004edd70_raises_an_angle_below_the_range_by_whole_turns() {
-        assert_eq!(wrap_degrees(-190.0, -HALF_TURN, HALF_TURN), 170.0);
-        assert_eq!(wrap_degrees(-725.0, 0.0, 360.0), 355.0);
-        assert_eq!(wrap_degrees(-1090.0, -HALF_TURN, HALF_TURN), -10.0);
-        assert_eq!(wrap_degrees(-90.0, 0.0, 360.0), 270.0);
-    }
-
-    /// The loop at 0x004EDDC2..0x004EDDD7 takes whole turns off until the angle is no longer above `max`.
-    #[test]
-    fn wrap_0x004edd70_lowers_an_angle_above_the_range_by_whole_turns() {
-        assert_eq!(wrap_degrees(190.0, -HALF_TURN, HALF_TURN), -170.0);
-        assert_eq!(wrap_degrees(450.0, 0.0, 360.0), 90.0);
-        assert_eq!(wrap_degrees(1090.0, -HALF_TURN, HALF_TURN), 10.0);
-        assert_eq!(wrap_degrees(340.0, -HALF_TURN, HALF_TURN), -20.0);
-    }
-
-    /// Each step is stored as a float (0x004EDD93, 0x004EDDC8): -0.000001 plus 360 rounds to 360 itself, which is not
-    /// above 360, so the answer is 360 and not 359.999999.
-    #[test]
-    fn wrap_0x004edd70_rounds_each_turn_to_a_float() {
-        assert_eq!(wrap_degrees(-1.0e-6, 0.0, 360.0), 360.0);
-        assert_eq!(wrap_degrees(-1.0e-6, 0.0, 360.0).to_bits(), 360.0f32.to_bits());
     }
 
     /// `Quaternion::FromYawPitchRoll` 0x004EE200: 90 degrees is 90 times the double at 0x00AF14C0 (0.01745328) radians,
     /// rounded to a float, not pi / 2.
     #[test]
     fn degrees_turn_to_radians_by_the_exes_factor() {
-        assert_eq!(degrees_to_radians(90.0), (90.0_f64 * RADIANS_PER_DEGREE) as f32);
+        assert_eq!(degrees_to_radians(90.0).to_bits(), 0x3FC9_0FD1);
         assert_ne!(degrees_to_radians(90.0), 90.0_f32.to_radians());
         assert_eq!(degrees_to_radians(0.0), 0.0);
     }

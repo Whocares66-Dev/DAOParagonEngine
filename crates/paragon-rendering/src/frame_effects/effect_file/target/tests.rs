@@ -1,34 +1,26 @@
 use super::*;
 
-/// SetClearColor 0x00868490 stores each float times 255 with the x87 rounding set to truncate (0xC00): toward
-/// zero, not to the nearest.
+/// SetClearColor 0x00868490 truncates each channel after scaling by 255, keeps the low byte
+/// and packs alpha, red, green and blue into the driver's clear colour.
 #[test]
-fn a_clear_channel_is_its_float_times_255_truncated() {
-    for (blue, byte) in [(0.5, 127), (0.705, 179), (1.0, 255), (0.999, 254), (0.0, 0)] {
-        assert_eq!(set_clear_color(0.0, 0.0, blue, 0.0), byte, "{blue}");
+fn clear_color_truncates_and_wraps_each_argb_byte() {
+    for ([r, g, b, a], packed) in [
+        ([0.0, 0.0, 0.0, 0.0], 0),
+        ([0.0, 0.0, 0.5, 0.0], 127),
+        ([0.0, 0.0, 0.705, 0.0], 179),
+        ([0.0, 0.0, 0.999, 0.0], 254),
+        ([1.0, 0.0, 0.0, 0.0], 0x00FF_0000),
+        ([0.0, 1.0, 0.0, 0.0], 0x0000_FF00),
+        ([0.0, 0.0, 1.0, 0.0], 0x0000_00FF),
+        ([0.0, 0.0, 0.0, 1.0], 0xFF00_0000),
+        ([0.5, 0.5, 0.5, 0.705], 0xB37F_7F7F),
+        ([0.0, 2.0, 0.0, 0.0], 0x0000_FE00),
+        ([0.0, 0.0, -0.1, 0.0], 0x0000_00E7),
+        ([0.0, 0.0, 0.0, 2.0], 0xFE00_0000),
+        ([2.0, 0.0, 0.0, 0.0], 0x00FE_0000),
+    ] {
+        assert_eq!(set_clear_color(r, g, b, a), packed, "{r} {g} {b} {a}");
     }
-}
-
-/// The dword at +0x104 is ARGB: the 4th argument the top byte, then the 1st, the 2nd and the 3rd (0x008684E2 to
-/// 0x0086853B).
-#[test]
-fn the_clear_color_packs_the_fourth_argument_first_then_the_first_three() {
-    assert_eq!(set_clear_color(1.0, 0.0, 0.0, 0.0), 0x00FF_0000);
-    assert_eq!(set_clear_color(0.0, 1.0, 0.0, 0.0), 0x0000_FF00);
-    assert_eq!(set_clear_color(0.0, 0.0, 1.0, 0.0), 0x0000_00FF);
-    assert_eq!(set_clear_color(0.0, 0.0, 0.0, 1.0), 0xFF00_0000);
-    assert_eq!(set_clear_color(0.5, 0.5, 0.5, 0.705), 0xB37F_7F7F);
-}
-
-/// Only each product's low byte is kept (MOVZX byte at 0x008684B8, 0x0086850D, 0x00868537; the 4th shifted out
-/// past bit 31): no clamp, a value out of 0..1 wraps and never reaches a neighbouring channel.
-#[test]
-fn a_clear_channel_out_of_range_wraps_to_its_low_byte() {
-    // 2.0 is 510, 0x1FE; -0.1 is -25, 0xE7 as a byte.
-    assert_eq!(set_clear_color(0.0, 2.0, 0.0, 0.0), 0x0000_FE00);
-    assert_eq!(set_clear_color(0.0, 0.0, -0.1, 0.0), 0x0000_00E7);
-    assert_eq!(set_clear_color(0.0, 0.0, 0.0, 2.0), 0xFE00_0000);
-    assert_eq!(set_clear_color(2.0, 0.0, 0.0, 0.0), 0x00FE_0000);
 }
 
 /// The channels read back from the packed dword are the arguments' own, in red, green, blue, alpha order, each
@@ -58,11 +50,10 @@ fn a_target_with_no_attributes_keeps_the_constructors_state() {
     let t = target(&[]);
     assert_eq!(parse_size(&t.width, 800, 600), 800);
     assert_eq!(parse_size(&t.height, 800, 600), 600);
-    assert_eq!(t.format, FORMAT_DEFAULT);
+    assert_eq!(t.format, 3);
     assert_eq!(t.flags, 0);
-    assert_eq!(t.depth_format, DEPTH_FORMAT_DEFAULT);
+    assert_eq!(t.depth_format, 0x1B);
     assert_eq!(t.clear, [0.0, 0.0, 0.0, 1.0]);
-    assert_eq!(t, RenderTarget::default());
 }
 
 /// SetAttribute 0x0045DBF0 sets the size anew for each width and height, so the last decides.
@@ -86,25 +77,25 @@ fn a_format_word_sets_its_format() {
         ("R32F", 0x22),
         ("r8g8b8", 0x2),
         ("l8", 0xC),
-        ("a8r8g8b8", FORMAT_DEFAULT),
-        ("nonsense", FORMAT_DEFAULT),
+        ("a8r8g8b8", 3),
+        ("nonsense", 3),
     ];
     for (word, format) in cases {
         assert_eq!(target(&[("format", word)]).format, format, "{word}");
     }
     // A later unknown word sets 3 again, it does not keep the earlier one.
-    assert_eq!(target(&[("format", "r32f"), ("format", "x")]).format, FORMAT_DEFAULT);
+    assert_eq!(target(&[("format", "r32f"), ("format", "x")]).format, 3);
 }
 
 /// 0x004616B6-0x004616D0: d24x8 is 0x1D, any other depth word 0x1C.
 #[test]
 fn a_depth_attribute_sets_the_depth_format() {
     let rows: [(&[(&str, &str)], u32); 5] = [
-        (&[("depth", "d24x8")], DEPTH_FORMAT_D24X8),
-        (&[("depth", "D24X8")], DEPTH_FORMAT_D24X8),
-        (&[("depth", "d24s8")], DEPTH_FORMAT),
-        (&[("depth", "backbuffer")], DEPTH_FORMAT),
-        (&[("depth", "d24x8"), ("depth", "x")], DEPTH_FORMAT),
+        (&[("depth", "d24x8")], 0x1D),
+        (&[("depth", "D24X8")], 0x1D),
+        (&[("depth", "d24s8")], 0x1C),
+        (&[("depth", "backbuffer")], 0x1C),
+        (&[("depth", "d24x8"), ("depth", "x")], 0x1C),
     ];
     for (attributes, format) in rows {
         assert_eq!(target(attributes).depth_format, format, "{attributes:?}");
@@ -116,47 +107,40 @@ fn a_depth_attribute_sets_the_depth_format() {
 fn each_attribute_sets_its_flag() {
     let rows: [(&[(&str, &str)], u32); 16] = [
         // 0x00461695: a format attribute sets flag 0x1 whatever its word.
-        (&[("format", "r32f")], TARGET_FORMAT),
-        (&[("Format", "nonsense")], TARGET_FORMAT),
-        (&[("format", "")], TARGET_FORMAT),
+        (&[("format", "r32f")], 0x1),
+        (&[("Format", "nonsense")], 0x1),
+        (&[("format", "")], 0x1),
         // 0x004616DF / 0x004616E8: backbuffer is the back buffer's depth (0x4), any other word, d24x8 too, a depth
         // of its own (0x2).
-        (&[("depth", "BACKBUFFER")], TARGET_BACKBUFFER_DEPTH),
-        (&[("depth", "d24x8")], TARGET_DEPTH),
-        (&[("depth", "")], TARGET_DEPTH),
+        (&[("depth", "BACKBUFFER")], 0x4),
+        (&[("depth", "d24x8")], 0x2),
+        (&[("depth", "")], 0x2),
         // 0x00461703-0x00461719: only the whole word backbuffer_width sets 0x20.
-        (&[("width", "BackBuffer_Width")], TARGET_BACKBUFFER_WIDTH),
+        (&[("width", "BackBuffer_Width")], 0x20),
         (&[("width", "backbuffer_width/2")], 0),
         (&[("width", "256")], 0),
         (&[("width", "backbuffer_height")], 0),
         // 0x00461734-0x0046174A: only the whole word backbuffer_height sets 0x40.
-        (&[("height", "BACKBUFFER_HEIGHT")], TARGET_BACKBUFFER_HEIGHT),
+        (&[("height", "BACKBUFFER_HEIGHT")], 0x40),
         (&[("height", "backbuffer_height*2")], 0),
         (&[("height", "backbuffer_width")], 0),
         // 0x00461765-0x00461777: shared="true" sets 0x10, any other word nothing.
-        (&[("shared", "TRUE")], TARGET_SHARED),
+        (&[("shared", "TRUE")], 0x10),
         (&[("shared", "false")], 0),
         (&[("shared", "1")], 0),
     ];
     for (attributes, flags) in rows {
         assert_eq!(target(attributes).flags, flags, "{attributes:?}");
     }
-    assert_eq!(target(&[("shared", "false")]), RenderTarget::default());
-}
-
-/// 0x004617B1: autoclear sets 0x80 even when its text reads no number, which leaves the clear as it was.
-#[test]
-fn autoclear_sets_its_flag_even_with_no_number() {
-    let t = target(&[("autoclear", "")]);
-    assert_eq!(t.flags, TARGET_AUTOCLEAR);
-    assert_eq!(t.clear, [0.0, 0.0, 0.0, 1.0]);
-    assert_eq!(target(&[("autoclear", "none")]).flags, TARGET_AUTOCLEAR);
 }
 
 /// The autoclear colour a target's attributes leave, a row each.
 #[test]
 fn autoclear_reads_the_clear() {
-    let rows: [(&[(&str, &str)], [f32; 4]); 9] = [
+    let rows: [(&[(&str, &str)], [f32; 4]); 11] = [
+        // 0x004617B1 sets the flag even when the stream contains no number.
+        (&[("autoclear", "")], [0.0, 0.0, 0.0, 1.0]),
+        (&[("autoclear", "none")], [0.0, 0.0, 0.0, 1.0]),
         // 0x004617D1-0x0046180C: up to four floats as a stream reads them, white space skipped, signs, points and
         // exponents taken.
         (&[("autoclear", "0.5 0.5 0.5 0.705")], [0.5, 0.5, 0.5, 0.705]),
@@ -174,7 +158,9 @@ fn autoclear_reads_the_clear() {
         (&[("autoclear", "1 2 3 4"), ("autoclear", "9")], [9.0, 2.0, 3.0, 4.0]),
     ];
     for (attributes, clear) in rows {
-        assert_eq!(target(attributes).clear, clear, "{attributes:?}");
+        let target = target(attributes);
+        assert_eq!(target.flags, 0x80, "{attributes:?}");
+        assert_eq!(target.clear, clear, "{attributes:?}");
     }
 }
 
@@ -182,7 +168,7 @@ fn autoclear_reads_the_clear() {
 #[test]
 fn names_and_words_are_matched_without_regard_to_case() {
     let t = target(&[("DEPTH", "BackBuffer"), ("Shared", "True"), ("AutoClear", "1 1 1 1")]);
-    assert_eq!(t.flags, TARGET_BACKBUFFER_DEPTH | TARGET_SHARED | TARGET_AUTOCLEAR);
+    assert_eq!(t.flags, 0x94);
     assert_eq!(t.clear, [1.0; 4]);
 }
 
@@ -200,16 +186,7 @@ fn flags_build_up_across_attributes() {
         ("width", "256"),
         ("autoclear", "0 0 0 0"),
     ]);
-    assert_eq!(
-        t.flags,
-        TARGET_BACKBUFFER_WIDTH
-            | TARGET_BACKBUFFER_HEIGHT
-            | TARGET_FORMAT
-            | TARGET_DEPTH
-            | TARGET_BACKBUFFER_DEPTH
-            | TARGET_SHARED
-            | TARGET_AUTOCLEAR
-    );
+    assert_eq!(t.flags, 0xF7);
     assert_eq!(t.width, "256");
 }
 
@@ -225,24 +202,10 @@ fn another_attribute_changes_nothing() {
     assert_eq!(t, RenderTarget::default());
 }
 
-/// The method is called per attribute on the one target: parsing one at a time is the file's fold.
-#[test]
-fn one_attribute_at_a_time_is_the_files_fold() {
-    let attributes = [
-        ("width", "backbuffer_width/2"),
-        ("format", "r32f"),
-        ("autoclear", "0.5"),
-    ];
-    let mut t = RenderTarget::default();
-    for (name, value) in attributes {
-        t.fb_render_target_resource_parse_attribute(name, value);
-    }
-    assert_eq!(t, target(&attributes));
-    assert_eq!(parse_size(&t.width, 800, 600), 400);
-}
-
+/// IFBGenericSurfaceResource::ParseSize 0x0045DA20.
 #[test]
 fn a_files_sizes_as_the_engine_parses_them() {
+    assert_eq!(parse_size("backbuffer_width/2", 800, 600), 400);
     assert_eq!(parse_size("BACKBUFFER_WIDTH", 1920, 1080), 1920);
     assert_eq!(parse_size("BACKBUFFER_HEIGHT/2", 1920, 1080), 540);
     assert_eq!(parse_size("BACKBUFFER_WIDTH*2", 1920, 1080), 3840);

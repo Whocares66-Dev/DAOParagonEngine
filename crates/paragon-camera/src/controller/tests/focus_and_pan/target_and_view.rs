@@ -638,19 +638,18 @@ fn eased_party_height(from: f32, heights: &[f32], dt: f32) -> f32 {
 /// it; else it steps by the gap over 0.33 s times the frame, the whole gap at most, down as well as up.
 #[test]
 fn ease_tactical_height_0x00770030_the_step_by_case() {
-    let within = 1.0 - PARTY_SNAP / 2.0;
-    assert!(within != 1.0 && (1.0 - within).abs() < PARTY_SNAP);
+    let within = 0.999_999_5;
     for (row, (from, heights, dt, want)) in [
         // No member leaves the height.
         (2.0, &[][..], FRAME, 2.0),
         // A height within the least gap is put on the goal.
         (within, &[1.0][..], FRAME, 1.0),
         // Eases by the gap over its time.
-        (0.0, &[3.0][..], FRAME, 3.0 / PARTY_EASE * FRAME),
+        (0.0, &[3.0][..], FRAME, 0.151_515_16),
         // Never past the goal.
         (0.0, &[3.0][..], 1.0, 3.0),
         // A height above the goal steps down.
-        (6.0, &[3.0][..], FRAME, 6.0 - 3.0 / PARTY_EASE * FRAME),
+        (6.0, &[3.0][..], FRAME, 5.848_485),
     ]
     .into_iter()
     .enumerate()

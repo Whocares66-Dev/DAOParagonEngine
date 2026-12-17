@@ -43,27 +43,6 @@ fn frame_delta_0x005502d0() {
     }
 }
 
-/// `GetFlags` (0x0054F850) gives the whole word, unmasked, bits Paragon does not name included, and reading it
-/// changes nothing.
-#[test]
-fn get_flags_returns_the_whole_word() {
-    let f = ObjectFlags(0x8000_4023);
-    assert_eq!(f.get_flags(), 0x8000_4023);
-    assert_eq!(f.get_flags(), 0x8000_4023);
-    assert_eq!(f, ObjectFlags(0x8000_4023));
-}
-
-/// `SetFlagBits` (0x00549640) ORs the mask into the word (0x00549648, 0x00549650): its bits go on and no bit
-/// already on goes off, whatever the mask lacks.
-#[test]
-fn set_flag_bits_ors_the_mask_into_the_word() {
-    let mut f = ObjectFlags(0x8000_0101);
-    f.set_flag_bits(0x0000_0110);
-    assert_eq!(f.get_flags(), 0x8000_0111);
-    f.set_flag_bits(0);
-    assert_eq!(f.get_flags(), 0x8000_0111);
-}
-
 fn changed(nodes_hidden: Option<bool>, sync_proxy: bool) -> FlagsChanged {
     FlagsChanged {
         nodes_hidden,
@@ -78,6 +57,9 @@ fn set_flag_bits_0x00549640() {
         // `SetFlagBits` jumps to `OnFlagsChanged` (0x00549659) with no test of a change, and gives it the word from
         // before the OR: a mask whose bits are all on already asks it, and the answer is empty.
         (all, all, changed(None, false), all),
+        // GetFlags (0x0054F850) also returns bits outside the visibility mask.
+        (0x8000_0101, 0x110, changed(None, false), 0x8000_0111),
+        (0x8000_0111, 0, changed(None, false), 0x8000_0111),
         // Setting flag 1 or 2 where it was off gives the nodes a verdict, read from the whole new word (hidden
         // unless it has 1 and lacks 2), and syncs the proxy.
         (0, SHOWN, changed(Some(false), true), SHOWN),

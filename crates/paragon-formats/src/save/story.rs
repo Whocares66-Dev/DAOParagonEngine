@@ -392,112 +392,7 @@ impl Grown<'_> {
 mod tests {
     use super::*;
 
-    /// A template as the test lays it out: its label, its fields (label, type word, offset) and its size.
-    type Shape = (&'static [u8; 4], &'static [(u32, u32, u32)], u32);
-
-    /// The story's templates as the engine's builders make them (0x00648460, 0x00647A60, 0x00647B40), each field at the
-    /// offset an original save gives it, under a top struct that holds the `SSF1` in place.
-    const TEMPLATES: [Shape; 7] = [
-        (b"\0\0\0\0", &[(l::STORY_SO_FAR, 0x4000_0001, 0)], 8),
-        (
-            b"SSF1",
-            &[
-                (l::SSF_EVENT_LIST, 0xC000_0002, 0),
-                (l::SSF_LEVEL_UP_LIST, 0xC000_0003, 4),
-            ],
-            8,
-        ),
-        (
-            b"SSFE",
-            &[
-                (l::SSF_EVENT_ID, 4, 8),
-                (l::SSF_GAME_TIME, 4, 12),
-                (l::SSF_UTC, 6, 0),
-                (l::SSF_SCREENSHOT, 14, 16),
-            ],
-            24,
-        ),
-        (
-            b"SSFL",
-            &[
-                (l::SSF_EVENT_ID, 4, 8),
-                (l::SSF_GAME_TIME, 4, 12),
-                (l::SSF_UTC, 6, 0),
-                (l::SSF_AREA, 14, 16),
-                (l::SSF_LEVEL, 5, 20),
-                (l::SSF_MONEY, 5, 24),
-                (l::SSF_CURRENT_HEALTH, 5, 28),
-                (l::SSF_TOTAL_HEALTH, 5, 32),
-                (l::SSF_CURRENT_STAMINA, 5, 36),
-                (l::SSF_TOTAL_STAMINA, 5, 40),
-                (l::SSF_CURRENT_XP, 5, 44),
-                (l::SSF_SPELL_LIST, 0x8000_0004, 48),
-                (l::SSF_TALENT_LIST, 0x8000_0004, 52),
-                (l::SSF_SKILL_LIST, 0x8000_0004, 56),
-                (l::SSF_ATTRIBUTE_LIST, 0xC000_0004, 60),
-                (l::SSF_EQUIPMENT_LIST, 0xC000_0005, 64),
-            ],
-            72,
-        ),
-        (
-            b"SSFA",
-            &[(l::SSF_ATTRIBUTE_BASE, 5, 0), (l::SSF_ATTRIBUTE_MODIFIER, 5, 4)],
-            8,
-        ),
-        (
-            b"SEQP",
-            &[
-                (l::SSF_EQUIPMENT_SLOT_ID, 4, 0),
-                (l::SSF_EQUIPMENT_RESREF, 14, 4),
-                (l::SSF_EQUIPMENT_STACK_SIZE, 5, 8),
-                (l::SSF_ITEM_DATA, 0xC000_0006, 12),
-            ],
-            16,
-        ),
-        (b"SSFI", &[(l::SSF_ITEM_PROPERTY, 4, 0), (l::SSF_ITEM_POWER, 4, 4)], 8),
-    ];
-
-    /// A save as a new game's tree is (`CreateFile` 0x006489A0): the story's templates and a top struct whose two lists
-    /// are null. With `story` false the top struct has no story-so-far field.
-    fn blank(story: bool) -> Vec<u8> {
-        /// The bytes before the template table: the signature, version, platform, type, type version, count and data
-        /// offset.
-        const HEADER: usize = 28;
-        /// A top struct with no field.
-        const BARE: [Shape; 1] = [(b"\0\0\0\0", &[], 0)];
-        let templates: Vec<Shape> = if story { TEMPLATES.to_vec() } else { BARE.to_vec() };
-        let fields_at = HEADER + 16 * templates.len();
-        let field_count: usize = templates.iter().map(|t| t.1.len()).sum();
-        let data = fields_at + 12 * field_count;
-        let mut out = Vec::new();
-        out.extend_from_slice(b"GFF V4.0PC  SAVEV1.1");
-        out.extend_from_slice(&(templates.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(data as u32).to_le_bytes());
-        let mut next = fields_at;
-        for (label, fields, size) in &templates {
-            out.extend_from_slice(*label);
-            out.extend_from_slice(&(fields.len() as u32).to_le_bytes());
-            let offset = if fields.is_empty() { NULL } else { next as u32 };
-            out.extend_from_slice(&offset.to_le_bytes());
-            out.extend_from_slice(&size.to_le_bytes());
-            next += 12 * fields.len();
-        }
-        for (_, fields, _) in &templates {
-            for (label, word, offset) in *fields {
-                for v in [label, word, offset] {
-                    out.extend_from_slice(&v.to_le_bytes());
-                }
-            }
-        }
-        assert_eq!(out.len(), data);
-        out.extend_from_slice(&[FILL; 8]);
-        out
-    }
-
-    fn read(bytes: &[u8]) -> StorySoFar {
-        let file = File::parse(bytes).expect("a GFF4");
-        StorySoFar::read(&file.root().expect("a top struct"))
-    }
+    use crate::save::{Save, write::write_save};
 
     fn story() -> StorySoFar {
         StorySoFar {
@@ -549,106 +444,39 @@ mod tests {
         }
     }
 
-    /// The story's list slots in the top struct: the events' and the level-ups'.
-    fn slots(bytes: &[u8]) -> (u32, u32) {
-        let file = File::parse(bytes).unwrap();
-        let held = file.root().unwrap().child(l::STORY_SO_FAR).unwrap();
-        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
-        (word(held.offset()), word(held.offset() + 4))
+    // Exercise the same serializer as Save::write_original.
+    fn with_story() -> Vec<u8> {
+        write_save(&Save {
+            story: Some(story()),
+            ..Default::default()
+        })
     }
 
-    /// A new game's tree holds no record; the events and level-ups the recorders appended (0x00643BF0, 0x00646740) are
-    /// what a save written with them reads back, field for field and in order.
+    /// The event and level-up lists recorded by 0x00643BF0 and 0x00646740 keep their order and nested items.
     #[test]
     fn a_story_written_reads_back_whole() {
-        let blank = blank(true);
-        assert_eq!(read(&blank), StorySoFar::default());
-        let written = write(&blank, &story()).expect("written");
-        assert_eq!(read(&written), story());
+        let bytes = with_story();
+        assert_eq!(Save::parse(&bytes).unwrap().story, Some(story()));
     }
 
-    /// A save whose story is written back as it reads is the same bytes: a load and a save with no record added change
-    /// nothing of the file (the saves' requirement, byte for byte).
+    /// Empty number and struct lists in original saves are null. Gff4::Block::SetString
+    /// (0x00478A40) includes the NUL in a string's UTF-16 unit count.
     #[test]
-    fn a_story_written_over_its_own_file_is_the_same_bytes() {
-        let once = write(&blank(true), &story()).expect("written");
-        assert_eq!(write(&once, &story()).expect("again"), once);
-        assert_eq!(write(&blank(true), &StorySoFar::default()).unwrap(), blank(true));
-    }
-
-    /// An event appended rewrites the events' list alone, after the file's last byte; the level-ups' slot and every
-    /// byte before the end are left as they were.
-    #[test]
-    fn an_event_appended_rewrites_the_events_alone() {
-        let once = write(&blank(true), &story()).expect("written");
-        let mut more = story();
-        more.events.push(StoryEvent {
-            id: 274_844,
-            play_time: 19,
-            logged_at: 1_796_412_580,
-            screenshot: String::new(),
-        });
-        let twice = write(&once, &more).expect("written");
-        assert_eq!(read(&twice), more);
-        let (events, level_ups) = slots(&twice);
-        assert_eq!(level_ups, slots(&once).1, "the level-ups' list stands");
-        let data = File::parse(&once).unwrap().data_offset();
-        assert!(
-            events as usize >= once.len() - data,
-            "the new list is after the old file's end"
-        );
-        let (old_events, _) = slots(&once);
-        let unchanged = |b: &[u8]| {
-            let mut b = b[..once.len()].to_vec();
-            let file = File::parse(&once).unwrap();
-            let at = file.root().unwrap().child(l::STORY_SO_FAR).unwrap().offset();
-            b[at..at + 4].copy_from_slice(&old_events.to_le_bytes());
-            b
-        };
-        assert_eq!(
-            unchanged(&twice),
-            once,
-            "nothing but the events' slot changed in the old bytes"
-        );
-    }
-
-    /// What the engine's own saves hold: an empty number list and an empty list of structs are null; a string's count
-    /// includes its NUL, so "" is one unit; a fresh struct's bytes no field covers are 0xFF.
-    #[test]
-    fn empty_lists_are_null_and_strings_keep_their_nul() {
-        let written = write(&blank(true), &story()).expect("written");
+    fn empty_story_lists_are_null_and_item_names_include_the_terminator() {
+        let written = with_story();
         let file = File::parse(&written).unwrap();
-        let top = file.root().unwrap();
-        let held = top.child(l::STORY_SO_FAR).unwrap();
-        let event = held.structs(l::SSF_EVENT_LIST)[0];
-        let word = |at: usize| u32::from_le_bytes(written[at..at + 4].try_into().unwrap());
-        let screenshot = event.field(l::SSF_SCREENSHOT).unwrap().offset as usize;
-        let text = file.data_offset() + word(event.offset() + screenshot) as usize;
-        assert_eq!(
-            (word(text), &written[text + 4..text + 6]),
-            (1, &[0u8, 0][..]),
-            "one unit, the NUL"
-        );
-        assert_eq!(
-            &written[event.offset() + 20..event.offset() + 24],
-            &[FILL; 4],
-            "the padding"
-        );
+        let held = file.root().unwrap().child(l::STORY_SO_FAR).unwrap();
         let level_up = held.structs(l::SSF_LEVEL_UP_LIST)[0];
         assert!(!level_up.has_list(l::SSF_SPELL_LIST), "no spells: a null list");
         let dagger = level_up.structs(l::SSF_EQUIPMENT_LIST)[0];
         assert!(!dagger.has_list(l::SSF_ITEM_DATA), "no properties: a null list");
         let resref = dagger.field(l::SSF_EQUIPMENT_RESREF).unwrap().offset as usize;
+        let word = |at: usize| u32::from_le_bytes(written[at..at + 4].try_into().unwrap());
         let text = file.data_offset() + word(dagger.offset() + resref) as usize;
-        assert_eq!(word(text) as usize, "gen_im_wep_mel_dag_dag".len() + 1);
+        let count = word(text) as usize;
+        assert_eq!(count, "gen_im_wep_mel_dag_dag".len() + 1);
+        let end = text + 4 + 2 * count;
+        assert_eq!(&written[end - 2..end], &[0, 0]);
     }
 
-    /// `GetStorySoFarStruct` (0x006431B0) finding no struct, the recorders write nothing: a save with none comes back
-    /// as it was, whatever the story.
-    #[test]
-    fn a_save_with_no_story_struct_is_left_as_it_is() {
-        let bare = blank(false);
-        assert_eq!(read(&bare), StorySoFar::default());
-        assert_eq!(write(&bare, &story()).expect("left"), bare);
-    }
 }

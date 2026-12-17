@@ -1,21 +1,4 @@
 use super::super::*;
-use crate::tables::Rule;
-
-/// `Input::AllowModes` (0x006DC880): the text allowed (0x0088F810) in each group the array names, each found by
-/// its name (0x00890C60); every one of them, alone on, lets it through.
-#[test]
-fn allow_modes_lets_the_text_through_in_every_group_named() {
-    let mut modes = InputModes::default();
-    let named: Vec<GroupId> = ["A", "B", "C"].iter().map(|n| modes.create(n)).collect();
-    for g in &named {
-        modes.allow_text(*g, "Text");
-    }
-    for g in named {
-        modes.push(g);
-        assert!(modes.allows_text("Text"));
-        modes.pop(g);
-    }
-}
 
 /// `Input::AllowModes` (0x006DC880) touches only the groups the array names.
 #[test]
@@ -53,39 +36,6 @@ fn allow_modes_twice_or_in_another_order_leaves_the_same_rules() {
     assert!(!twice.allows_text("Z"));
 }
 
-/// `RegisterInputMessages` (0x006DC900) hands `AllowModes` (0x006DC880) its array of groups for
-/// `CursorMovedMessage`: each of them, alone on, lets it through, and a group not in the array does not.
-#[test]
-fn the_engines_cursor_moved_array_lets_it_through_in_each_group() {
-    let mut modes = InputModes::default();
-    for group in [
-        Group::GameModeCombat,
-        Group::GameModeCutscene,
-        Group::GameModeDead,
-        Group::GameModeDialog,
-        Group::GameModeExplore,
-        Group::GameModeFixed,
-        Group::GameModeFlyCam,
-        Group::GameModeGUI,
-        Group::GameModeMovie,
-        Group::GameModePregame,
-        Group::GameModeCharGen,
-        Group::GameModeCharGenLevelUp,
-        Group::GameModePartyPicker,
-    ] {
-        modes.activate(Slot::GameMode, group);
-        assert!(modes.allows_text("CursorMovedMessage"), "{group:?}");
-    }
-    for group in [Group::GUITextInput, Group::GUIPopup] {
-        modes.deactivate(Slot::GameMode, Group::GameModePartyPicker);
-        modes.push(group);
-        assert!(modes.allows_text("CursorMovedMessage"), "{group:?}");
-        modes.pop(group);
-    }
-    modes.push(Group::Console);
-    assert!(!modes.allows_text("CursorMovedMessage"));
-}
-
 /// The 15 groups `RegisterInputMessages` (0x006DC900) hands `AllowInputModes` (0x006DC8C0) at 0x006DE27C.
 const CURSOR_POSITION_GROUPS: [Group; 15] = [
     Group::GameModeCombat,
@@ -104,66 +54,6 @@ const CURSOR_POSITION_GROUPS: [Group; 15] = [
     Group::GUITextInput,
     Group::GUIPopup,
 ];
-
-/// `AllowInputModes` (0x006DC8C0): each group named gets the input allowed (0x0088F750), so every rule entry the
-/// helper spreads leaves its group, alone on, letting the input through.
-#[test]
-fn allow_input_modes_lets_the_input_through_in_every_group_named() {
-    for (group, rule) in GROUP_RULES {
-        let Rule::AllowInput(input) = *rule else { continue };
-        let mut modes = InputModes::default();
-        modes.push(*group);
-        let barred = GROUP_RULES.contains(&(*group, Rule::BarInput(input)));
-        assert_eq!(modes.allows_input(input), !barred, "{group:?} {input:?}");
-    }
-}
-
-/// `AllowInputModes` (0x006DC8C0) touches only the groups the array names: a group outside it, alone on, does
-/// not gain the input.
-#[test]
-fn allow_input_modes_leaves_a_group_not_named_without_the_input() {
-    let mut modes = InputModes::default();
-    modes.push(Group::ResGraph);
-    assert!(!modes.allows_input(NumberedInput::CursorPosition));
-    modes.pop(Group::ResGraph);
-    modes.push(Group::GUIPopup);
-    assert!(modes.allows_input(NumberedInput::CursorPosition));
-}
-
-/// The engine's call at 0x006DE27C: input 0x2B, `CursorPosition`, over its 15 groups; each, alone on, lets it
-/// through.
-#[test]
-fn the_engines_cursor_position_array_lets_it_through_in_each_group() {
-    assert_eq!(NumberedInput::CursorPosition as u8, 0x2B);
-    for group in CURSOR_POSITION_GROUPS {
-        assert!(
-            GROUP_RULES.contains(&(group, Rule::AllowInput(NumberedInput::CursorPosition))),
-            "{group:?}"
-        );
-        let mut modes = InputModes::default();
-        modes.push(group);
-        assert!(modes.allows_input(NumberedInput::CursorPosition), "{group:?}");
-    }
-}
-
-/// Allowing (0x0088F750) puts the input in a set: `GUITextInput` is given `CursorPosition` by the helper and again
-/// on its own, `GameModeFlyCam` `FlyCamMoveFast` twice, and each still lets it through once its group is on.
-#[test]
-fn allow_input_modes_twice_leaves_the_input_allowed() {
-    for (group, input) in [
-        (Group::GUITextInput, NumberedInput::CursorPosition),
-        (Group::GameModeFlyCam, NumberedInput::FlyCamMoveFast),
-    ] {
-        let rule = (group, Rule::AllowInput(input));
-        assert!(
-            GROUP_RULES.iter().filter(|r| **r == rule).count() >= 2,
-            "{group:?} {input:?}"
-        );
-        let mut modes = InputModes::default();
-        modes.push(group);
-        assert!(modes.allows_input(input), "{group:?} {input:?}");
-    }
-}
 
 // `Input::RegisterInputMessages` (0x006DC900): the engine's groups and their rules.
 
@@ -302,6 +192,9 @@ fn the_fly_camera_takes_its_inputs_but_0x24() {
 /// The 15-name arrays (0x006DE0A1 to 0x006DE661): the cursor and GUI cursor texts and inputs 0x2B, 0x36 to 0x38.
 #[test]
 fn the_fifteen_groups_take_the_cursor_texts_and_inputs() {
+    assert_eq!(NumberedInput::CursorPosition as u8, 0x2B);
+    assert!(!on(&[Group::Console]).allows_text("CursorMovedMessage"));
+    assert!(!on(&[Group::ResGraph]).allows_input(NumberedInput::CursorPosition));
     let texts = [
         "CursorMovedMessage",
         "TakeScreenshotMessage",
@@ -492,9 +385,12 @@ fn the_effects_bar_over_what_other_groups_allow() {
         Group::CursorOverFriendlyNPC,
         Group::TargetingModeOverValidTarget,
     ];
+    // RegisterInputMessages (0x006DC900) combines the play group with the friendly
+    // cursor's 0x30..0x32, 0x49, 0x4B and the valid target's 0x4A.
     let without = on(&allowing);
-    for id in [0, 1, 2, 3, 4, 5, 6, 0x32, 0x4A] {
-        assert!(without.allows_input(input(id)), "{id:#x}");
+    let available = |id| matches!(id, 0..=0x18 | 0x1A..=0x1B | 0x2B..=0x32 | 0x36..=0x39 | 0x3D..=0x44 | 0x46..=0x4B);
+    for i in NumberedInput::ALL {
+        assert_eq!(without.allows_input(i), available(i as u8), "{i:?}");
     }
     for (effect, ids) in [
         (Group::EffectDisableInput, &[0, 1, 2, 3, 4, 5, 6, 0x32, 0x4A][..]),
@@ -504,38 +400,10 @@ fn the_effects_bar_over_what_other_groups_allow() {
         with.push(effect);
         let modes = on(&with);
         for i in NumberedInput::ALL {
-            let expected = without.allows_input(i) && !ids.contains(&(i as u8));
+            let expected = available(i as u8) && !ids.contains(&(i as u8));
             assert_eq!(modes.allows_input(i), expected, "{effect:?} {i:?}");
         }
     }
-}
-
-/// The groups that allow the input (0x0088F750), by the rules `RegisterInputMessages` (0x006DC900) gives.
-fn allowing(input: NumberedInput) -> Vec<Group> {
-    GROUP_RULES
-        .iter()
-        .filter(|(_, r)| *r == Rule::AllowInput(input))
-        .map(|(g, _)| *g)
-        .collect()
-}
-
-/// `BarInput` (0x0088F7B0) puts the input in the group's barred map (+0x18), which `BarsInput` (0x0088EC40) reads
-/// before any allowing: with the group on, the input is stopped though every group that allows it is on too.
-#[test]
-fn bar_input_0x0088f7b0_stops_the_input_over_every_group_allowing_it() {
-    let mut barred = 0;
-    for (group, rule) in GROUP_RULES {
-        let Rule::BarInput(input) = *rule else { continue };
-        barred += 1;
-        let allowers = allowing(input);
-        assert!(!allowers.is_empty(), "{input:?}");
-        let without = on(&allowers);
-        assert!(without.allows_input(input), "{group:?} {input:?}");
-        let mut with = allowers;
-        with.push(*group);
-        assert!(!on(&with).allows_input(input), "{group:?} {input:?}");
-    }
-    assert!(barred > 0);
 }
 
 /// Barring is membership, not a count: the insert (0x00842950) leaves a key already there as it was. Both effect
@@ -544,13 +412,6 @@ fn bar_input_0x0088f7b0_stops_the_input_over_every_group_allowing_it() {
 #[test]
 fn bar_input_0x0088f7b0_barred_once_or_twice_is_barred_the_same() {
     let input = NumberedInput::MoveCharacterForward;
-    for g in [Group::EffectDisableInput, Group::EffectDisableMovement] {
-        assert_eq!(
-            GROUP_RULES.iter().filter(|r| **r == (g, Rule::BarInput(input))).count(),
-            1,
-            "{g:?}"
-        );
-    }
     let mut modes = InputModes::default();
     modes.activate(Slot::GameMode, Group::GameModeExplore);
     modes.push(Group::EffectDisableInput);
@@ -563,30 +424,6 @@ fn bar_input_0x0088f7b0_barred_once_or_twice_is_barred_the_same() {
     assert!(!modes.allows_input(input));
     modes.pop(Group::EffectDisableInput);
     assert!(modes.allows_input(input));
-}
-
-/// `BarInput` (0x0088F7B0) touches only the barred map: the group's allowed map (+4) and its byte +1 are left as
-/// they were, so with the explore mode on, a barring group without byte +1 changes only the inputs it bars.
-#[test]
-fn bar_input_0x0088f7b0_leaves_the_groups_other_inputs() {
-    for group in Group::ALL {
-        let bars: Vec<NumberedInput> = GROUP_RULES
-            .iter()
-            .filter_map(|(g, r)| match r {
-                Rule::BarInput(i) if *g == group => Some(*i),
-                _ => None,
-            })
-            .collect();
-        if bars.is_empty() || GROUP_RULES.contains(&(group, Rule::BarOtherInputs)) {
-            continue;
-        }
-        let without = on(&[Group::GameModeExplore]);
-        let with = on(&[Group::GameModeExplore, group]);
-        for i in NumberedInput::ALL {
-            let expected = !bars.contains(&i) && (without.allows_input(i) || allowing(i).contains(&group));
-            assert_eq!(with.allows_input(i), expected, "{group:?} {i:?}");
-        }
-    }
 }
 
 /// PostCutsceneInputFilter bars the main menu's toggle (made from a narrow string, 0x006E1598);

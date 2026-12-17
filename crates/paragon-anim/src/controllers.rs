@@ -172,13 +172,6 @@ pub fn channel_value(parameter: u32, rest: [f32; 4], active: &[(Option<[f32; 4]>
 mod tests {
     use super::*;
 
-    /// The tree's weighted mean: a lone clip is itself whatever its weight; the fade moves between two.
-    #[test]
-    fn channels_blend_by_weight() {
-        let v = accumulate_weighted_float(10.0, 0.75, 0.0, 0.25);
-        assert!((v - 7.5).abs() < 1e-5);
-    }
-
     /// A rotation's channel is blended as a rotation (`Quaternion::Slerp` 0x004CBC10): halfway from no turn to a
     /// quarter turn about z is an eighth turn about z, a unit quaternion, where the plain mean of the four numbers is
     /// not one.
@@ -209,7 +202,7 @@ mod tests {
         }
     }
 
-    /// A channel is flat before its first key and after its last, and linear between two.
+    /// SampleFloatTrack (0x00811330) is flat before its first key and after its last, and linear between two.
     #[test]
     fn a_channel_is_linear_between_its_keys_and_flat_past_them() {
         let channel = Channel {
@@ -231,7 +224,8 @@ mod tests {
     #[test]
     fn accumulate_weighted_float_0x00810e30_gives_the_weighted_mean() {
         for (acc, total, v, w, mean) in [
-            (2.0, 1.0, 8.0, 2.0, (2.0 * 1.0 + 8.0 * 2.0) / 3.0),
+            (10.0, 0.75, 0.0, 0.25, 7.5),
+            (2.0, 1.0, 8.0, 2.0, 6.0),
             (-4.0, 3.0, 6.0, 2.0, 0.0),
             (2.0, 0.5, 6.0, 0.5, 4.0),
             (0.0, 1.0, 8.0, 3.0, 6.0),
@@ -244,23 +238,17 @@ mod tests {
         }
     }
 
-    /// AccumulateWeightedFloat (0x00810E30) grows the total by the weight (0x00810E52): blended in turn, the running
-    /// total added each time, values give the weighted mean of them all, in any order.
+    /// BlendTreeFloat (0x00544410) must carry the accumulated weight into the
+    /// third contribution. Both orders give a mean of four.
     #[test]
-    fn accumulate_weighted_float_0x00810e30_in_turn_gives_the_mean_of_them_all() {
-        let blend_all = |values: &[(f32, f32)]| {
-            let (mut acc, mut total) = (0.0, 0.0);
-            for &(v, w) in values {
-                acc = accumulate_weighted_float(acc, total, v, w);
-                total += w;
-            }
-            acc
-        };
-        let values = [(1.0, 1.0), (4.0, 2.0), (10.0, 0.5)];
-        let mean = (1.0 * 1.0 + 4.0 * 2.0 + 10.0 * 0.5) / 3.5;
-        assert!((blend_all(&values) - mean).abs() < MEAN_NEAR);
-        let reversed = [values[2], values[1], values[0]];
-        assert!((blend_all(&reversed) - mean).abs() < MEAN_NEAR);
+    fn a_third_clip_uses_the_combined_weight_of_the_first_two() {
+        let a = (Some(lane(1.0)), 1.0, Sampling::Normal);
+        let b = (Some(lane(4.0)), 2.0, Sampling::Normal);
+        let c = (Some(lane(10.0)), 0.5, Sampling::Normal);
+        for active in [[a, b, c], [c, b, a]] {
+            let value = channel_value(tag::BIRTH_RATE, [0.0; 4], &active);
+            assert!((value[0] - 4.0).abs() < MEAN_NEAR, "{value:?}");
+        }
     }
 
     /// AccumulateWeightedFloat (0x00810E30) blends one float: each lane of a channel is its own call, so the lanes do
@@ -301,32 +289,27 @@ mod tests {
         assert!((v[0] - 4.0).abs() < MEAN_NEAR, "{v:?}");
     }
 
-    /// The override entries above 0 make their weighted mean (0x005442B0 through 0x00810E30); one at 0 or below, or
-    /// NaN, is skipped (0x00544303-0x0054430E).
+    /// UpdateFloatController (0x00544F30) blends the override mean by its total
+    /// weight up to one. AccumulateOverrideFloat (0x005442B0) skips nonpositive
+    /// and unordered weights.
     #[test]
-    fn update_float_controller_0x00544f30_means_the_override_entries_above_0() {
-        let v = update_float_controller(0.0, [(2.0, 1.0), (8.0, 2.0)], none());
-        assert!((v - 6.0).abs() < MEAN_NEAR, "{v}");
-        let skipped = [(2.0, 1.0), (100.0, 0.0), (-50.0, -1.0), (7.0, f32::NAN), (8.0, 2.0)];
-        let v = update_float_controller(0.0, skipped, none());
-        assert!((v - 6.0).abs() < MEAN_NEAR, "{v}");
-    }
-
-    /// At an override total of 1 or more the override mean is the value, the normal blend left out (0x00544F99).
-    #[test]
-    fn update_float_controller_0x00544f30_at_override_weight_1_or_more_is_the_override_alone() {
-        assert_eq!(update_float_controller(10.0, [(4.0, 1.0)], none()), 4.0);
-        let v = update_float_controller(10.0, [(2.0, 0.75), (6.0, 0.75)], none());
-        assert!((v - 4.0).abs() < MEAN_NEAR, "{v}");
-    }
-
-    /// Below 1 the normal blend and the override mean are meant at 1 - Wo and Wo (0x00544FC4-0x00544FE3).
-    #[test]
-    fn update_float_controller_0x00544f30_below_1_blends_the_override_by_its_weight() {
-        let v = update_float_controller(10.0, [(2.0, 0.25)], none());
-        assert!((v - 8.0).abs() < MEAN_NEAR, "{v}");
-        let v = update_float_controller(10.0, [(0.0, 0.25), (4.0, 0.25)], none());
-        assert!((v - 6.0).abs() < MEAN_NEAR, "{v}");
+    fn float_overrides_replace_the_normal_blend_at_full_weight() {
+        let cases: &[(f32, &[(f32, f32)], f32)] = &[
+            (0.0, &[(2.0, 1.0), (8.0, 2.0)], 6.0),
+            (
+                0.0,
+                &[(2.0, 1.0), (100.0, 0.0), (-50.0, -1.0), (7.0, f32::NAN), (8.0, 2.0)],
+                6.0,
+            ),
+            (10.0, &[(4.0, 1.0)], 4.0),
+            (10.0, &[(2.0, 0.75), (6.0, 0.75)], 4.0),
+            (10.0, &[(2.0, 0.25)], 8.0),
+            (10.0, &[(0.0, 0.25), (4.0, 0.25)], 6.0),
+        ];
+        for &(normal, entries, expected) in cases {
+            let value = update_float_controller(normal, entries.iter().copied(), none());
+            assert!((value - expected).abs() < MEAN_NEAR, "{entries:?}: {value}");
+        }
     }
 
     /// Each additive entry above 0 adds its value times its weight (0x00544370, 0x00810E70), after the override, on
@@ -373,21 +356,15 @@ mod tests {
         }
     }
 
-    /// BlendTreeFloat (0x00544410) with no node: the output is the channel's rest, stored before the loop
-    /// (0x0054441A-0x00544422, the loop skipped at 0x0054442C).
+    /// BlendTreeFloat (0x00544410) supplies the rest for an empty tree and
+    /// for an unkeyed leaf.
     #[test]
-    fn blend_tree_float_0x00544410_with_no_clip_is_the_rest() {
+    fn a_missing_or_unkeyed_clip_uses_the_rest() {
         let rest = [7.0, 1.0, 2.0, 3.0];
-        assert_eq!(channel_value(tag::BIRTH_RATE, rest, &[]), rest);
-    }
-
-    /// 0x0054445B-0x00544470: a leaf whose track has no keys takes the rest (*this), so a lone normal clip that does
-    /// not key the channel leaves it at its rest.
-    #[test]
-    fn blend_tree_float_0x00544410_an_unkeyed_leaf_is_the_rest() {
-        let rest = [7.0, 0.0, 0.0, 0.0];
-        let active = [(None, 1.0, Sampling::Normal)];
-        assert_eq!(channel_value(tag::BIRTH_RATE, rest, &active)[0], 7.0);
+        let leaf = [(None, 1.0, Sampling::Normal)];
+        for active in [&[][..], &leaf[..]] {
+            assert_eq!(channel_value(tag::BIRTH_RATE, rest, active), rest);
+        }
     }
 
     /// 0x00544469: a keyed leaf is its track sampled at the clip's time (SampleFloatTrack 0x00811330, linear between
@@ -440,8 +417,8 @@ mod tests {
             (None, 1.0, Sampling::Normal),
             (Some(lane(9.0)), 1.0, Sampling::Normal),
         ];
-        let v = channel_value(tag::BIRTH_RATE, [6.0, 0.0, 0.0, 0.0], &active);
-        assert!((v[0] - 6.0).abs() < MEAN_NEAR, "{v:?}");
+        let v = channel_value(tag::BIRTH_RATE, lane(12.0), &active);
+        assert!((v[0] - 8.0).abs() < MEAN_NEAR, "{v:?}");
         let active = [
             (Some(lane(3.0)), 1.0, Sampling::Normal),
             (Some(lane(9.0)), 1.0, Sampling::Normal),
@@ -499,69 +476,29 @@ mod tests {
         assert!(same_turn(v, turn(0.8)), "{v:?}");
     }
 
-    /// The override entries above 0 make a running weighted mean from no turn (`BlendRotations` 0x00544510 through
-    /// 0x00811130: slerp(acc, q, w / (W + w))), the first entry replacing the no turn outright; one at 0 or below is
-    /// skipped.
+    /// BlendRotations (0x00544510) and AccumulateWeightedRotation (0x00811130)
+    /// combine positive weights. UpdateRotationController (0x00545020) applies
+    /// that rotation at the total weight, capped at one. All turns here share Z.
     #[test]
-    fn update_rotation_controller_0x00545020_means_the_override_entries_above_0() {
-        let v = update_rotation_controller(turn(2.0), [(turn(0.4), 1.0), (turn(1.0), 2.0)], no_turns());
-        assert!(same_turn(v, turn(0.8)), "{v:?}");
-        let skipped = [(turn(0.4), 1.0), (turn(2.5), 0.0), (turn(-2.0), -1.0), (turn(1.0), 2.0)];
-        let v = update_rotation_controller(turn(2.0), skipped, no_turns());
-        assert!(same_turn(v, turn(0.8)), "{v:?}");
-    }
-
-    /// At an override total of 1 or more the override mean is the rotation, the normal blend left out (0x005450AB to
-    /// 0x005450B6, the jump to 0x00545107).
-    #[test]
-    fn update_rotation_controller_0x00545020_at_override_weight_1_or_more_is_the_override_alone() {
-        let v = update_rotation_controller(turn(2.0), [(turn(0.4), 1.0)], no_turns());
-        assert!(same_turn(v, turn(0.4)), "{v:?}");
-        let v = update_rotation_controller(turn(2.0), [(turn(0.2), 0.75), (turn(0.6), 0.75)], no_turns());
-        assert!(same_turn(v, turn(0.4)), "{v:?}");
-    }
-
-    /// Below 1 the normal blend and the override mean are meant at 1 - Wo and Wo (0x005450E1 to 0x00545100, 0x00811130
-    /// with a total of 1 - Wo): slerp(Qn, Qo, Wo).
-    #[test]
-    fn update_rotation_controller_0x00545020_below_1_slerps_the_override_by_its_weight() {
-        let v = update_rotation_controller(turn(1.0), [(turn(0.2), 0.25)], no_turns());
-        assert!(same_turn(v, turn(0.8)), "{v:?}");
-        let v = update_rotation_controller(turn(1.0), [(turn(0.0), 0.25), (turn(0.4), 0.25)], no_turns());
-        assert!(same_turn(v, turn(0.6)), "{v:?}");
-    }
-
-    /// `AccumulateWeightedRotation` (0x00811130) grows the total by the new weight (0x00811139 to 0x00811157): two
-    /// override entries of one turn at 0.5 and 0.25 make a total of 0.75, by which the override replaces the normal
-    /// blend; two at 0.5 reach 1, the override alone.
-    #[test]
-    fn accumulate_weighted_rotation_0x00811130_grows_the_total_by_the_weight() {
-        let v = update_rotation_controller(turn(1.0), [(turn(0.4), 0.5), (turn(0.4), 0.25)], no_turns());
-        assert!(same_turn(v, turn(0.55)), "{v:?}");
-        let v = update_rotation_controller(turn(1.0), [(turn(0.4), 0.5), (turn(0.4), 0.5)], no_turns());
-        assert!(same_turn(v, turn(0.4)), "{v:?}");
-    }
-
-    /// `AccumulateWeightedRotation` (0x00811130) slerps the accumulated rotation to the new one by the new weight's
-    /// share of the grown total, w / (W + w) (0x0081116B to 0x008111B7, `Quaternion::Slerp` 0x004CBC10): a weight of 3
-    /// after 1 goes three quarters of the way; 0.5 after 0.25 two thirds, then that mean at 0.75 against the normal
-    /// blend.
-    #[test]
-    fn accumulate_weighted_rotation_0x00811130_moves_by_the_weights_share_of_the_total() {
-        let v = update_rotation_controller(turn(2.0), [(turn(0.0), 1.0), (turn(1.2), 3.0)], no_turns());
-        assert!(same_turn(v, turn(0.9)), "{v:?}");
-        let v = update_rotation_controller(turn(2.0), [(turn(0.0), 0.25), (turn(0.8), 0.5)], no_turns());
-        let mean = 0.8 * 2.0 / 3.0;
-        assert!(same_turn(v, turn(2.0 + (mean - 2.0) * 0.75)), "{v:?}");
-    }
-
-    /// `AccumulateWeightedRotation` (0x00811130) at a total of 0 takes the first rotation whole (w / w = 1), not a
-    /// share of it from the no turn it starts at.
-    #[test]
-    fn accumulate_weighted_rotation_0x00811130_from_no_weight_takes_the_rotation_whole() {
-        let v = update_rotation_controller(turn(1.0), [(turn(0.7), 0.3)], no_turns());
-        assert!(same_turn(v, turn(1.0 + (0.7 - 1.0) * 0.3)), "{v:?}");
-        assert!(!same_turn(v, turn(1.0 + (0.21 - 1.0) * 0.3)), "{v:?}");
+    fn rotation_overrides_are_weighted_by_their_total() {
+        let cases: &[(f32, &[(f32, f32)], f32)] = &[
+            (2.0, &[(0.4, 1.0), (1.0, 2.0)], 0.8),
+            (2.0, &[(0.4, 1.0), (2.5, 0.0), (-2.0, -1.0), (1.0, 2.0)], 0.8),
+            (2.0, &[(0.4, 1.0)], 0.4),
+            (2.0, &[(0.2, 0.75), (0.6, 0.75)], 0.4),
+            (1.0, &[(0.2, 0.25)], 0.8),
+            (1.0, &[(0.0, 0.25), (0.4, 0.25)], 0.6),
+            (1.0, &[(0.4, 0.5), (0.4, 0.25)], 0.55),
+            (1.0, &[(0.4, 0.5), (0.4, 0.5)], 0.4),
+            (2.0, &[(0.0, 1.0), (1.2, 3.0)], 0.9),
+            (2.0, &[(0.0, 0.25), (0.8, 0.5)], 0.9),
+            (1.0, &[(0.7, 0.3)], 0.91),
+        ];
+        for &(normal, entries, expected) in cases {
+            let overrides = entries.iter().map(|&(angle, weight)| (turn(angle), weight));
+            let value = update_rotation_controller(turn(normal), overrides, no_turns());
+            assert!(same_turn(value, turn(expected)), "{entries:?}: {value:?}");
+        }
     }
 
     /// A weight of 0 on a total above 0 is a share of 0 (0x008111A5): the accumulated rotation stays as it was. The

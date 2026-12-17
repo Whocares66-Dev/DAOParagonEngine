@@ -1,17 +1,4 @@
 use super::*;
-use crate::cursor::set_cursor;
-
-/// What outranks the interface's cursor in the explore mode: the middle button's pan, then an ability being aimed;
-/// and a cursor object (a party member under a portrait) sends the choice to the object's own cursor, not the
-/// movie's.
-#[test]
-fn the_pan_the_aim_and_a_portrait_outrank_the_interface_cursor() {
-    assert_eq!(early(Some(true), true, false, true), Early::Name("panning"));
-    assert_eq!(early(Some(false), false, false, false), Early::Name("panning1"));
-    assert_eq!(early(None, true, false, true), Early::Name("standard_targeting"));
-    assert_eq!(early(None, true, true, false), Early::Pick);
-    assert_eq!(early(None, false, false, false), Early::Pick);
-}
 
 /// 0x0070F640-0x0070F707: the pan's name ("panning" while the grab is under way, else "panning1") comes before
 /// everything else, and the function then returns without reaching the hover.
@@ -131,90 +118,46 @@ fn update_cursor_shape_0x0070f600_reads_its_buttons_through_the_groups() {
     assert!(!allowed(Group::TargetingModeOverGUI, NumberedInput::PrePerformAbility));
 }
 
-/// 0x0070FE30-0x0070FE39: a cursor object `GetObjectById` does not find sets no cursor and leaves the hover.
+/// UpdateCursorShape (0x0070F600) looks up a cursor object before checking the ground.
+/// A failed lookup leaves the cursor and hover alone (0x0070FE39). Ground clears the hover.
 #[test]
-fn update_cursor_shape_0x0070f600_a_missing_object_sets_nothing() {
-    assert_eq!(explore_pick(false, Some((4, false)), true, true), Picked::Nothing);
-    assert_eq!(
-        cursor_hover_step(false, false, Some(false), false, false),
-        HoverStep::Untouched
-    );
-}
-
-/// 0x0070FE3F-0x0070FFAE: an object found steps the hover and takes the object's own cursor
-/// (`GetObjectCursorName`).
-#[test]
-fn update_cursor_shape_0x0070f600_an_object_takes_its_own_cursor_and_hovers() {
-    assert_eq!(explore_pick(false, Some((9, true)), false, true), Picked::Object(9));
-    assert_eq!(
-        cursor_hover_step(false, false, Some(true), false, false),
-        HoverStep::Hover
-    );
-}
-
-/// 0x0070FFB3-0x00710008: walkable ground clears the look target and is "standard", or "standard_pressed" while the
-/// pre-move byte is armed.
-#[test]
-fn update_cursor_shape_0x0070f600_walkable_ground_is_standard() {
-    assert_eq!(explore_pick(false, None, true, false), Picked::Name(STANDARD));
-    assert_eq!(explore_pick(false, None, true, true), Picked::Name(STANDARD_PRESSED));
-    assert_eq!(cursor_hover_step(false, false, None, false, false), HoverStep::Clear);
-}
-
-/// 0x0071000D-0x007100D6: any other ground, or nothing picked, clears the look target and is "invalid_move", the
-/// pre-move byte making no difference.
-#[test]
-fn update_cursor_shape_0x0070f600_other_ground_is_invalid_move() {
-    assert_eq!(explore_pick(false, None, false, false), Picked::Name(INVALID_MOVE));
-    assert_eq!(explore_pick(false, None, false, true), Picked::Name(INVALID_MOVE));
-    assert_eq!(cursor_hover_step(false, false, None, false, false), HoverStep::Clear);
-}
-
-/// `GameMode::UpdateCursorShape` (0x00694800) is the cursor of every mode that does not override it: the dead, GUI,
-/// fly-camera, fixed, start-menu, loading, character creation and party picker modes ask for the empty name, so
-/// `GUISystem::SetCursor` (0x00523960) shows the interface's own cursor.
-#[test]
-fn update_cursor_shape_0x00694800_asks_the_base_modes_for_the_interface_cursor() {
-    use paragon_types::GameMode;
-    for mode in [
-        GameMode::Dead,
-        GameMode::Gui,
-        GameMode::FlyCam,
-        GameMode::Fixed,
-        GameMode::Pregame,
-        GameMode::Loading,
-        GameMode::CharGen,
-        GameMode::PartyPicker,
+fn object_and_ground_picks_choose_the_cursor_and_hover() {
+    assert_eq!(early(None, false, false, false), Early::Pick);
+    for (object, walkable, pressed, cursor, hover) in [
+        (Some((4, false)), true, true, Picked::Nothing, HoverStep::Untouched),
+        (Some((9, true)), false, true, Picked::Object(9), HoverStep::Hover),
+        (None, true, false, Picked::Name("standard"), HoverStep::Clear),
+        (None, true, true, Picked::Name("standard_pressed"), HoverStep::Clear),
+        (None, false, false, Picked::Name("invalid_move"), HoverStep::Clear),
+        (None, false, true, Picked::Name("invalid_move"), HoverStep::Clear),
     ] {
-        assert_eq!(update_cursor_shape(mode), ModeCursor::Interface, "{mode:?}");
-    }
-    assert_eq!(set_cursor("", STANDARD), STANDARD);
-    assert_eq!(set_cursor("", "ibeam"), "ibeam");
-}
-
-/// The modes that override slot 0x70 do not take the base's empty name: explore and combat pick by what is under
-/// the pointer (0x0070F600), a conversation, a cutscene and a movie have the idle cursor (0x0068CD50).
-#[test]
-fn update_cursor_shape_0x00694800_is_overridden_by_explore_combat_and_the_idle_modes() {
-    use paragon_types::GameMode;
-    assert_eq!(update_cursor_shape(GameMode::Explore), ModeCursor::Pick);
-    assert_eq!(update_cursor_shape(GameMode::Combat), ModeCursor::Pick);
-    for mode in [GameMode::Dialog, GameMode::Cutscene, GameMode::Movie] {
-        assert_eq!(update_cursor_shape(mode), ModeCursor::Idle, "{mode:?}");
+        assert_eq!(
+            explore_pick(false, object, walkable, pressed),
+            cursor,
+            "{object:?} {walkable} {pressed}"
+        );
+        assert_eq!(
+            cursor_hover_step(false, false, object.map(|(_, found)| found), false, false),
+            hover
+        );
     }
 }
 
-/// `GameMode::UpdateCursorShape` (0x00694800) reads nothing but the mode: its answer takes no pointer, button or dt
-/// (the float argument is popped unread, 0x00694873), so a base mode asks for the empty name on every frame alike,
-/// and the name reaching the platform is only ever the interface's own cursor of that frame.
+/// GameMode::UpdateCursorShape (0x00694800) delegates to the interface unless the mode
+/// overrides it with the explore pick (0x0070F600) or the dialog idle cursor (0x0068CD50).
 #[test]
-fn update_cursor_shape_0x00694800_asks_the_same_every_frame() {
-    use paragon_types::GameMode;
-    let first = update_cursor_shape(GameMode::Gui);
-    for _ in 0..3 {
-        assert_eq!(update_cursor_shape(GameMode::Gui), first);
-    }
-    for interface in [STANDARD, "hand", "hand2"] {
-        assert_eq!(set_cursor("", interface), interface);
+fn cursor_strategy_by_game_mode() {
+    use paragon_types::GameMode::*;
+    for (modes, cursor) in [
+        (
+            &[Dead, Gui, FlyCam, Fixed, Pregame, Loading, CharGen, PartyPicker][..],
+            ModeCursor::Interface,
+        ),
+        (&[Explore, Combat], ModeCursor::Pick),
+        (&[Dialog, Cutscene, Movie], ModeCursor::Idle),
+    ] {
+        for &mode in modes {
+            assert_eq!(update_cursor_shape(mode), cursor, "{mode:?}");
+        }
     }
 }

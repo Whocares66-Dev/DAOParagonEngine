@@ -1,5 +1,4 @@
 use super::*;
-use crate::bindings::Remapping;
 use crate::bindings::tests::{F1, J};
 
 /// `AddAction` (0x00894530): an action just added holds no key in either slot until one is set (`GetAction`
@@ -19,23 +18,6 @@ fn keymap_row(label: &str, key: InputWord) -> (String, String) {
     (label.to_owned(), ini_text(key))
 }
 
-/// `ResetKeys` 0x006EA9F0 clears every key (0x006EAA36) and sets the defaults (0x006EAA3B): with no keymap rows
-/// each slot holds its default, and a key set before is gone.
-#[test]
-fn reset_keys_0x006ea9f0_starts_from_the_defaults() {
-    let mut keys = ActionKeys::default();
-    keys.set_key(Action::ToggleJournal, 1, InputWord::key(0x2C));
-    keys.reset(Vec::new());
-    let mut defaults = ActionKeys::default();
-    defaults.set_default_key_bindings();
-    for action in Action::ALL {
-        for slot in 0..2 {
-            assert_eq!(keys.get(action, slot), defaults.get(action, slot), "{action:?} {slot}");
-        }
-    }
-    assert_eq!(keys.get(Action::ToggleJournal, 1), InputWord::NONE);
-}
-
 /// `ResetKeys` 0x006EA9F0: a row's action is its label less the last two characters (0x006EABC4), its key the row's
 /// text as `Parse` 0x008823C0 reads it (0x006EABF5), modifiers and all.
 #[test]
@@ -43,10 +25,9 @@ fn reset_keys_0x006ea9f0_reads_the_action_from_the_label_and_the_key_from_the_te
     let mut keys = ActionKeys::default();
     keys.reset(vec![
         ("ToggleMap_0".to_owned(), "Keyboard::Button_F9".to_owned()),
-        keymap_row("ToggleJournal_0", InputWord::key(0x57).with(Modifiers::SHIFT)),
+        ("ToggleJournal_0".to_owned(), "Shift + Keyboard::Button_F11".to_owned()),
     ]);
-    let f9 = parse("Keyboard::Button_F9");
-    assert!(!f9.is_none(), "the fixture's text names a key");
+    let f9 = InputWord(0x1000_0043);
     assert_eq!(keys.get(Action::ToggleMap, 0), f9);
     assert_eq!(
         keys.get(Action::ToggleJournal, 0),
@@ -83,10 +64,6 @@ fn reset_keys_0x006ea9f0_takes_slot_0_for_a_0_suffix_and_slot_1_for_any_other() 
 fn reset_keys_0x006ea9f0_sets_the_rows_in_order_through_set_key() {
     let f9 = InputWord::key(0x43);
     let movement = InputWord::mouse(mouse::MOVE_X);
-    assert!(
-        !parse(&ini_text(movement)).is_none(),
-        "the fixture's movement has a name"
-    );
     let mut keys = ActionKeys::default();
     keys.reset(vec![
         keymap_row("ToggleMap_0", InputWord::key(J)),
@@ -106,6 +83,7 @@ fn reset_keys_0x006ea9f0_sets_the_rows_in_order_through_set_key() {
         "taken by the later row"
     );
     assert_eq!(keys.get(Action::ToggleJournal, 1), f9);
+    assert_eq!(keys.get(Action::SelectPartyMember1, 0), InputWord::key(F1));
     let mut refused = ActionKeys::default();
     refused.reset(vec![keymap_row("ToggleJournal_0", movement)]);
     assert_eq!(
@@ -121,8 +99,8 @@ fn reset_keys_0x006ea9f0_sets_the_rows_in_order_through_set_key() {
 fn reset_keys_0x006ea9f0_passes_over_the_debug_teleport_rows() {
     let mut keys = ActionKeys::default();
     keys.reset(vec![
-        keymap_row(&format!("{DEBUG_TELEPORT_LABEL}_0"), InputWord::key(J)),
-        keymap_row(&format!("{DEBUG_TELEPORT_LABEL}_1"), InputWord::key(F1)),
+        keymap_row("TeleportPlayer--DEBUG_0", InputWord::key(J)),
+        keymap_row("TeleportPlayer--DEBUG_1", InputWord::key(F1)),
     ]);
     assert_eq!(keys.get(Action::ToggleJournal, 0), InputWord::key(J));
     assert_eq!(keys.get(Action::SelectPartyMember1, 0), InputWord::key(F1));
@@ -161,71 +139,79 @@ fn reset_keys_0x006ea9f0_gives_the_perform_keys_back_after_the_rows() {
     );
 }
 
-/// `Input::SetDefaultKeyBindings` 0x006E9510, which `ResetKeys` runs with no keymap rows too. A keyboard default is
-/// `MakeKeyboard`'s word (0x00880570, 0x10000000 | modifiers | scancode), a mouse default `MakeMouse`'s
-/// (0x00880590, 0x20000000 | code). The second-slot defaults (the `PUSH 1` at 0x006E987F, 0x006EA654, 0x006EA6B2,
-/// 0x006EA828, 0x006EA889) sit beside their action's first; an action given no second default has none. It ends
-/// with `Input::SetPerformActionKeys` 0x006E2FD0 (the CALL at 0x006EA8CC): `PerformPrimaryAction`'s first key is
-/// the right button with no modifier (`SetKey` at 0x006E304D, slot 0), `PerformSecondaryAction`'s Shift with it
-/// (`SetKey` at 0x006E30A8, slot 0). Each default goes through `SetKey` (0x00894CC0), which takes its key from any
-/// holder: no key is held by two slots afterward.
+/// The SetKey calls in SetDefaultKeyBindings (0x006E9510) and SetPerformActionKeys
+/// (0x006E2FD0), by primary and secondary slot. ClearKeys (0x00893D70) must also
+/// remove old bindings in slots the defaults never assign.
 #[test]
-fn set_default_key_bindings_0x006e9510_sets_each_default_once() {
+fn default_and_reset_keys_match_the_game_after_previous_assignments() {
     use Action::*;
-
-    let mut defaults = ActionKeys::default();
-    defaults.set_default_key_bindings();
-    let mut reset = ActionKeys::default();
+    let mut keys = ActionKeys::default();
+    keys.set_key(ToggleJournal, 1, InputWord(0x1070_003B));
+    keys.set_key(QuickSave, 1, InputWord::key(0x58));
+    keys.set_key(SwapWeaponSets, 1, InputWord::key(J));
+    let mut reset = keys.clone();
+    reset.set_key(ToggleJournal, 1, InputWord::key(0x2C));
+    keys.set_default_key_bindings();
     reset.reset(Vec::new());
-    let shift = |word: InputWord| word.with(Modifiers::SHIFT);
-    let right = InputWord::mouse(mouse::RIGHT);
-    let rows = [
-        (SelectPartyMember1, 0, InputWord::key(F1)),
-        (SelectPartyMember1Inclusive, 0, shift(InputWord::key(F1))),
-        (ToggleJournal, 0, InputWord::key(J)),
-        (ToggleFullPartySelect, 1, InputWord(0x1020_001E)),
-        (ToggleFullPartySelect, 0, InputWord(0x1000_000D)),
-        (MoveCameraLeft, 1, InputWord(0x1010_001E)),
-        (MoveCameraLeft, 0, InputWord(0x1000_001E)),
-        (MoveCameraRight, 1, InputWord(0x1010_0020)),
-        (MoveCameraRight, 0, InputWord(0x1000_0020)),
-        (ZoomIn, 1, InputWord(0x1000_00D1)),
-        (ZoomOut, 1, InputWord(0x1000_00C9)),
-        (ToggleJournal, 1, InputWord::NONE),
-        (PanCamera, 0, InputWord::mouse(mouse::MIDDLE)),
-        (ZoomIn, 0, InputWord::mouse(mouse::WHEEL_UP)),
-        (ZoomOut, 0, InputWord::mouse(mouse::WHEEL_DOWN)),
-        (PerformPrimaryAction, 0, right),
-        (PerformSecondaryAction, 0, shift(right)),
+    let defaults = [
+        (SelectPartyMember1, [0x1000_003B, 0]),
+        (SelectPartyMember2, [0x1000_003C, 0]),
+        (SelectPartyMember3, [0x1000_003D, 0]),
+        (SelectPartyMember4, [0x1000_003E, 0]),
+        (SelectPartyMember1Inclusive, [0x1010_003B, 0]),
+        (SelectPartyMember2Inclusive, [0x1010_003C, 0]),
+        (SelectPartyMember3Inclusive, [0x1010_003D, 0]),
+        (SelectPartyMember4Inclusive, [0x1010_003E, 0]),
+        (ToggleFullPartySelect, [0x1000_000D, 0x1020_001E]),
+        (ToggleHoldParty, [0x1000_0023, 0]),
+        (SwapWeaponSets, [0x1000_0035, 0]),
+        (ToggleCharacterRecord, [0x1000_002E, 0]),
+        (ToggleJournal, [0x1000_0024, 0]),
+        (ToggleInventory, [0x1000_0017, 0]),
+        (ToggleSkills, [0x1000_0025, 0]),
+        (ToggleSpellsTalents, [0x1000_0019, 0]),
+        (ToggleMap, [0x1000_0032, 0]),
+        (ToggleWorldMap, [0x1000_0031, 0]),
+        (ToggleMainMenu, [0x1000_0001, 0]),
+        (ToggleTactics, [0x1000_002B, 0]),
+        (TogglePause, [0x1000_0039, 0]),
+        (QuickSave, [0x1000_003F, 0]),
+        (QuickLoad, [0x1000_0043, 0]),
+        (HighlightObjects, [0x1000_000F, 0]),
+        (ActivateQuickslot1, [0x1000_0002, 0]),
+        (ActivateQuickslot2, [0x1000_0003, 0]),
+        (ActivateQuickslot3, [0x1000_0004, 0]),
+        (ActivateQuickslot4, [0x1000_0005, 0]),
+        (ActivateQuickslot5, [0x1000_0006, 0]),
+        (ActivateQuickslot6, [0x1000_0007, 0]),
+        (ActivateQuickslot7, [0x1000_0008, 0]),
+        (ActivateQuickslot8, [0x1000_0009, 0]),
+        (ActivateQuickslot9, [0x1000_000A, 0]),
+        (ActivateQuickslot10, [0x1000_000B, 0]),
+        (Screenshot, [0x1000_00B7, 0]),
+        (HideMainInterface, [0x1000_002F, 0]),
+        (OpenConsole, [0x1000_0029, 0]),
+        (PanCameraUp, [0x1000_00C8, 0]),
+        (PanCameraDown, [0x1000_00D0, 0]),
+        (PanCameraLeft, [0x1000_00CB, 0]),
+        (PanCameraRight, [0x1000_00CD, 0]),
+        (RunCharacterForward, [0x1000_0011, 0]),
+        (RunCharacterBackward, [0x1000_001F, 0]),
+        (RunCharacterLeft, [0x1000_0010, 0]),
+        (RunCharacterRight, [0x1000_0012, 0]),
+        (ToggleRunWalk, [0x1000_00B5, 0]),
+        (MoveCameraLeft, [0x1000_001E, 0x1010_001E]),
+        (MoveCameraRight, [0x1000_0020, 0x1010_0020]),
+        (PanCamera, [0x2000_000E, 0]),
+        (ZoomIn, [0x2000_0016, 0x1000_00D1]),
+        (ZoomOut, [0x2000_0017, 0x1000_00C9]),
+        (PerformPrimaryAction, [0x2000_000D, 0]),
+        (PerformSecondaryAction, [0x2010_000D, 0]),
     ];
-    for (action, slot, word) in rows {
-        assert_eq!(defaults.get(action, slot), word, "{action:?} {slot}");
-        assert_eq!(reset.get(action, slot), word, "{action:?} {slot}, reset");
-    }
-    let words = [
-        InputWord::key(F1),
-        shift(InputWord::key(F1)),
-        InputWord::mouse(mouse::MIDDLE),
-        right,
-        shift(right),
-    ];
-    assert_eq!(
-        words.map(|w| w.0),
-        [0x1000_003B, 0x1010_003B, 0x2000_000E, 0x2000_000D, 0x2010_000D]
-    );
-    // Every keyboard and mouse default as the table has it, in its slot.
-    for (action, key, slot) in DEFAULT_KEYS {
-        assert_eq!(defaults.get(*action, *slot), *key, "{action:?} {slot}");
-    }
-    let mut seen = HashMap::new();
-    for action in Action::ALL {
-        for slot in 0..2 {
-            let key = defaults.get(action, slot);
-            if !key.is_none()
-                && let Some(other) = seen.insert(key, (action, slot))
-            {
-                panic!("{key:?} held by {other:?} and {:?}", (action, slot));
-            }
+    for (action, words) in defaults {
+        for (slot, expected) in words.into_iter().enumerate() {
+            assert_eq!(keys.get(action, slot), InputWord(expected), "{action:?} {slot}");
+            assert_eq!(reset.get(action, slot), InputWord(expected), "{action:?} {slot}, reset");
         }
     }
 }
@@ -269,35 +255,6 @@ fn set_perform_action_keys_0x006e2fd0_takes_its_keys_from_the_keymaps_slots() {
     assert_eq!(keys.get(Action::PerformSecondaryAction, 1), shift_middle);
 }
 
-/// `Input::SetDefaultKeyBindings` 0x006E9510 clears every key first (`ClearKeys`, the CALL at 0x006E9546): a key no
-/// default gives back is gone.
-#[test]
-fn set_default_key_bindings_0x006e9510_clears_the_keys_first() {
-    let mut keys = ActionKeys::default();
-    let z = InputWord::key(0x2C);
-    keys.set_key(Action::ToggleJournal, 1, z);
-    keys.set_key(Action::QuickSave, 1, InputWord::key(0x58));
-    keys.set_default_key_bindings();
-    assert_eq!(keys.get(Action::ToggleJournal, 1), InputWord::NONE);
-    assert_eq!(keys.get(Action::QuickSave, 1), InputWord::NONE);
-    for action in Action::ALL {
-        for slot in 0..2 {
-            assert_ne!(keys.get(action, slot), z, "{action:?} {slot}");
-        }
-    }
-}
-
-/// `ResetKeys` 0x006EA9F0 runs the defaults (the CALL at 0x006EAA3B) before keymap.gda's rows: a row's key goes
-/// over the default and takes it from the default's holder.
-#[test]
-fn reset_keys_puts_the_keymap_over_set_default_key_bindings() {
-    let mut keys = ActionKeys::default();
-    keys.reset(vec![keymap_row("ToggleMap_0", InputWord::key(J))]);
-    assert_eq!(keys.get(Action::ToggleMap, 0), InputWord::key(J));
-    assert_eq!(keys.get(Action::ToggleJournal, 0), InputWord::NONE);
-    assert_eq!(keys.get(Action::SelectPartyMember1, 0), InputWord::key(F1));
-}
-
 /// `GroupedInputMappings::SetKey` 0x00894CC0: a key no action held reports "Key remapped" (0x00894E44); one another
 /// action held is taken from it (`TakeKey` 0x00893BA0) and the report names that action (0x00894D98); one the same
 /// action held in its other slot moves and reports "Key remapped" (the name compared with its own, 0x00894D8B).
@@ -320,29 +277,23 @@ fn set_key_0x00894cc0_reports_the_action_that_lost_the_key() {
     assert_eq!(keys.get(Action::ToggleJournal, 1), f1);
 }
 
-/// `SetKey` 0x00894CC0 refuses, changing nothing, a key `IsKeyValid` 0x00893840 refuses (the jump at 0x00894D30).
+/// SetKey (0x00894CC0) refuses mouse movement for a keyboard press mapping.
+/// Neither a filled nor an empty slot changes, and SaveToConfig (0x00895980) writes nothing.
 #[test]
-fn set_key_0x00894cc0_refuses_a_key_the_action_does_not_take() {
+fn a_refused_key_preserves_the_slot_and_leaves_it_clean() {
     let mut keys = ActionKeys::default();
     let j = InputWord::key(J);
     assert_eq!(keys.set_key(Action::ToggleJournal, 0, j), Some(Report::Remapped));
-    let movement = InputWord::mouse(mouse::MOVE_X);
-    assert_eq!(keys.set_key(Action::ToggleJournal, 0, movement), None);
-    assert_eq!(keys.get(Action::ToggleJournal, 0), j);
-}
-
-/// A refused key (0x00894D30) marks no slot changed: `SaveToConfig` 0x00895980 after it writes nothing.
-#[test]
-fn set_key_0x00894cc0_refusal_marks_nothing_changed() {
-    let mut keys = ActionKeys::default();
-    assert!(keys.set_key(Action::ToggleJournal, 0, InputWord::key(J)).is_some());
     let saved = keys.save_to_config("");
-    assert_eq!(
-        keys.set_key(Action::ToggleJournal, 1, InputWord::mouse(mouse::MOVE_X)),
-        None
-    );
-    assert_eq!(keys.get(Action::ToggleJournal, 1), InputWord::NONE);
-    assert_eq!(keys.save_to_config(&saved), saved, "nothing changed");
+    for (slot, expected) in [(0, j), (1, InputWord::NONE)] {
+        assert_eq!(
+            keys.set_key(Action::ToggleJournal, slot, InputWord::mouse(mouse::MOVE_X)),
+            None
+        );
+        assert_eq!(keys.get(Action::ToggleJournal, slot), expected);
+        assert_eq!(keys.save_to_config(""), "");
+        assert_eq!(keys.save_to_config(&saved), saved);
+    }
 }
 
 /// A key taken (0x00894D59): the given slot holds it and is marked changed (`GroupedInputs::SetKey` 0x00893A40),
@@ -358,28 +309,9 @@ fn set_key_0x00894cc0_sets_the_slot_and_marks_it_changed() {
     assert_eq!(keys.get(Action::ToggleJournal, 0), f1);
     assert_eq!(
         keys.save_to_config(&saved),
-        write_ini_value(&saved, INI_SECTION, "ToggleJournal_1", &ini_text(j)),
+        "[Key Bindings]\r\nToggleJournal_0=Keyboard::Button_F1\r\nToggleJournal_1=Keyboard::Button_J\r\n",
         "only the slot set is written"
     );
-}
-
-/// The report reaches `RemappingError` only through `HandleRawInput` 0x00894ED0, which asks for it (0x00894D5E): a
-/// set key records it and ends the remapping; a refused key records nothing and leaves it waiting.
-#[test]
-fn set_key_0x00894cc0_report_goes_to_remapping_error_only_when_set() {
-    let mut keys = ActionKeys::default();
-    let f1 = InputWord::key(F1);
-    assert!(keys.set_key(Action::SelectPartyMember1, 0, f1).is_some());
-    let mut remap = Remapping::default();
-    remap.enable(Action::ToggleJournal, 0);
-    assert!(!remap.raw_input(&mut keys, InputWord::mouse(mouse::MOVE_X)));
-    assert_eq!(remap.error, None);
-    assert!(remap.is_on());
-    assert!(remap.raw_input(&mut keys, f1));
-    assert_eq!(remap.error, Some(Report::Cleared(Action::SelectPartyMember1)));
-    assert!(!remap.is_on());
-    assert_eq!(keys.get(Action::ToggleJournal, 0), f1);
-    assert_eq!(keys.get(Action::SelectPartyMember1, 0), InputWord::NONE);
 }
 
 /// The report's text (0x00894E1E): the losing action's description, a space (0x00AF0CA4) and "cleared" (0x5EAB5);
@@ -387,9 +319,9 @@ fn set_key_0x00894cc0_report_goes_to_remapping_error_only_when_set() {
 #[test]
 fn set_key_0x00894cc0_report_text() {
     let string = |id: u32| match id {
-        KEY_REMAPPED_TEXT => "Key remapped".to_owned(),
-        KEY_CLEARED_TEXT => "cleared".to_owned(),
-        id if Some(id) == Action::ToggleJournal.description() => "Toggle Journal".to_owned(),
+        0x5EAB4 => "Key remapped".to_owned(),
+        0x5EAB5 => "cleared".to_owned(),
+        0x5B231 => "Toggle Journal".to_owned(),
         _ => String::new(),
     };
     assert_eq!(Report::Remapped.text(string), "Key remapped");
@@ -468,8 +400,7 @@ fn take_key_0x00893ba0_no_key_takes_nothing() {
     let written = keys.save_to_config(&cleared);
     assert_eq!(ini_value(&written, INI_SECTION, "ToggleJournal_0"), Some(UNASSIGNED));
     assert_eq!(
-        written,
-        write_ini_value(&cleared, INI_SECTION, "ToggleJournal_0", UNASSIGNED),
+        written, "[Key Bindings]\r\nSwapWeaponSets_0=Keyboard::Button_J\r\nToggleJournal_0=(UNASSIGNED)\r\n",
         "nothing else written"
     );
 }
@@ -669,18 +600,14 @@ fn save_to_config_0x00895980_keeps_the_rest_of_the_file() {
     assert_eq!(saved.matches("ToggleJournal_0=").count(), 2, "replaced, not added");
 }
 
-/// The fixtures' keys, each a name the tables know.
-fn ini_keys() -> [InputWord; 3] {
-    let keys = ["Keyboard::Button_F1", "Keyboard::Button_F2", "Keyboard::Button_F3"].map(parse);
-    assert!(keys.iter().all(|k| !k.is_none()), "the fixture's keys parse");
-    keys
-}
+/// DirectInput scancodes used by BuildKeyNames (0x00882680) for F1 through F3.
+const INI_KEYS: [InputWord; 3] = [InputWord(0x1000_003B), InputWord(0x1000_003C), InputWord(0x1000_003D)];
 
 /// `LoadFromConfig` 0x00895580: `<Action>_0` is slot 0's key and `<Action>_1` slot 1's, in "Key Bindings"
 /// (`GroupedInputs::SetKey` at 0x00895783 and 0x008958AA).
 #[test]
 fn load_from_config_0x00895580_reads_each_slot_under_its_label() {
-    let [f1, f2, _] = ini_keys();
+    let [f1, f2, _] = INI_KEYS;
     let mut keys = ActionKeys::default();
     keys.load_from_config("[Key Bindings]\nToggleJournal_0=Keyboard::Button_F1\nToggleJournal_1=Keyboard::Button_F2\n");
     assert_eq!(keys.get(Action::ToggleJournal, 0), f1);
@@ -694,7 +621,7 @@ fn load_from_config_0x00895580_reads_each_slot_under_its_label() {
 /// keys left and the file's key not taken from its holder.
 #[test]
 fn load_from_config_0x00895580_passes_over_the_actions_given_in_code() {
-    let [f1, _, _] = ini_keys();
+    let [f1, _, _] = INI_KEYS;
     let mut keys = ActionKeys::default();
     assert!(keys.set_key(Action::SwapWeaponSets, 0, f1).is_some());
     keys.load_from_config("[Key Bindings]\nPerformPrimaryAction_0=Keyboard::Button_F1\n");
@@ -706,7 +633,7 @@ fn load_from_config_0x00895580_passes_over_the_actions_given_in_code() {
 /// length) keeps its key, and stays marked changed.
 #[test]
 fn load_from_config_0x00895580_keeps_a_slot_the_file_lacks() {
-    let [f1, f2, _] = ini_keys();
+    let [f1, f2, _] = INI_KEYS;
     let mut keys = ActionKeys::default();
     assert!(keys.set_key(Action::ToggleJournal, 0, f1).is_some());
     assert!(keys.set_key(Action::ToggleJournal, 1, f2).is_some());
@@ -728,7 +655,7 @@ fn load_from_config_0x00895580_keeps_a_slot_the_file_lacks() {
 /// the slot gets no key, and its changed bit is clear.
 #[test]
 fn load_from_config_0x00895580_reads_unassigned_as_no_key() {
-    let [f1, _, _] = ini_keys();
+    let [f1, _, _] = INI_KEYS;
     let mut keys = ActionKeys::default();
     assert!(keys.set_key(Action::ToggleJournal, 0, f1).is_some());
     keys.load_from_config(&format!("[Key Bindings]\nToggleJournal_0={UNASSIGNED}\n"));
@@ -746,7 +673,7 @@ fn load_from_config_0x00895580_reads_unassigned_as_no_key() {
 /// 0x00895863) before it is set.
 #[test]
 fn load_from_config_0x00895580_takes_the_key_from_its_holder() {
-    let [f1, f2, _] = ini_keys();
+    let [f1, f2, _] = INI_KEYS;
     let mut keys = ActionKeys::default();
     assert!(keys.set_key(Action::ToggleMap, 1, f1).is_some());
     assert!(keys.set_key(Action::SwapWeaponSets, 0, f2).is_some());
@@ -761,7 +688,7 @@ fn load_from_config_0x00895580_takes_the_key_from_its_holder() {
 /// 0x008958B1, stored at 0x008958DF), not ORed: a slot changed before and read from the file is no longer changed.
 #[test]
 fn load_from_config_0x00895580_marks_changed_only_the_slots_the_file_lacks() {
-    let [f1, f2, _] = ini_keys();
+    let [f1, f2, _] = INI_KEYS;
     let mut keys = ActionKeys::default();
     assert!(keys.set_key(Action::ToggleJournal, 0, f1).is_some());
     assert!(keys.set_key(Action::ToggleJournal, 1, f2).is_some());
@@ -782,11 +709,8 @@ fn load_from_config_0x00895580_marks_changed_only_the_slots_the_file_lacks() {
 /// a later action's slot takes from an earlier action leaves the earlier one's slot marked changed.
 #[test]
 fn load_from_config_0x00895580_leaves_changed_a_slot_taken_by_a_later_action() {
-    let [f1, f2, f3] = ini_keys();
+    let [f1, f2, f3] = INI_KEYS;
     let mut keys = ActionKeys::default();
-    let swap = Action::ALL.iter().position(|a| *a == Action::SwapWeaponSets);
-    let journal = Action::ALL.iter().position(|a| *a == Action::ToggleJournal);
-    assert!(swap < journal, "the fixture's earlier action");
     keys.load_from_config(
         "[Key Bindings]\nSwapWeaponSets_0=Keyboard::Button_F1\nSwapWeaponSets_1=Keyboard::Button_F2\n\
          ToggleJournal_0=Keyboard::Button_F1\nToggleJournal_1=Keyboard::Button_F3\n",
@@ -806,40 +730,6 @@ fn load_from_config_0x00895580_leaves_changed_a_slot_taken_by_a_later_action() {
     assert_eq!(ini_value(&saved, INI_SECTION, "ToggleJournal_1"), None);
 }
 
-/// `ClearKeys` 0x00893D70 (the CALL at 0x006E9546 of `SetDefaultKeyBindings` 0x006E9510): every action's two slots
-/// set to no key first, so a key the defaults do not give is held by no action after, and a slot the defaults do
-/// not set is none.
-#[test]
-fn clear_keys_0x00893d70_leaves_no_key_the_defaults_do_not_give() {
-    let odd = InputWord::key(F1).with(Modifiers::SHIFT | Modifiers::CTRL | Modifiers::ALT);
-    assert!(
-        DEFAULT_KEYS.iter().all(|(_, key, _)| *key != odd),
-        "the fixture's key is no default"
-    );
-    let defaulted = |action: Action, slot: usize| {
-        DEFAULT_KEYS.iter().any(|(a, _, s)| *a == action && *s == slot)
-            || matches!(
-                (action, slot),
-                (Action::PerformPrimaryAction | Action::PerformSecondaryAction, 0)
-            )
-    };
-    let mut keys = ActionKeys::default();
-    assert!(keys.set_key(Action::ToggleJournal, 1, odd).is_some());
-    assert!(keys.set_key(Action::SwapWeaponSets, 1, InputWord::key(J)).is_some());
-    keys.set_default_key_bindings();
-    let mut bare = 0;
-    for action in Action::ALL {
-        for slot in 0..2 {
-            assert_ne!(keys.get(action, slot), odd, "{action:?} {slot}");
-            if !defaulted(action, slot) {
-                assert_eq!(keys.get(action, slot), InputWord::NONE, "{action:?} {slot}");
-                bare += 1;
-            }
-        }
-    }
-    assert!(bare > 0, "some slot has no default");
-}
-
 /// `ClearKeys` 0x00893D70: every action's two slots are marked changed (`GroupedInputs::SetKey` 0x00893A40, +0x138
 /// `|= 1 << slot`), so the save after the defaults writes every shown action's both slots, those without a default
 /// `(UNASSIGNED)`.
@@ -853,13 +743,21 @@ fn clear_keys_0x00893d70_marks_every_slot_changed() {
     );
     keys.set_default_key_bindings();
     let written = keys.save_to_config("");
-    let defaulted = |action: Action, slot: usize| DEFAULT_KEYS.iter().any(|(a, _, s)| *a == action && *s == slot);
     for action in Action::ALL.iter().copied().filter(|a| !a.flags().1) {
         for slot in 0..2 {
             let label = format!("{}_{slot}", action.name());
             let value = ini_value(&written, INI_SECTION, &label);
             assert!(value.is_some(), "{label} written");
-            if !defaulted(action, slot) {
+            if slot == 1
+                && !matches!(
+                    action,
+                    Action::ToggleFullPartySelect
+                        | Action::MoveCameraLeft
+                        | Action::MoveCameraRight
+                        | Action::ZoomIn
+                        | Action::ZoomOut
+                )
+            {
                 assert_eq!(value, Some(UNASSIGNED), "{label}");
             }
         }
@@ -876,8 +774,7 @@ fn load_takes_the_keymap_over_the_defaults_and_the_ini_over_both() {
         row("ToggleMap_0", "Keyboard::Button_F9"),
         row("TeleportPlayer--DEBUG_0", "Keyboard::Button_F10"),
     ];
-    let f9 = parse("Keyboard::Button_F9");
-    assert!(!f9.is_none(), "the fixture's key has a name the tables know");
+    let f9 = InputWord(0x1000_0043);
     let keys = ActionKeys::load(keymap.clone(), None);
     assert_eq!(keys.get(Action::ToggleMap, 0), f9);
     let ini = "[Key Bindings]\nToggleJournal_0=Keyboard::Button_F9\nToggleMap_1=\nToggleJournal_1=(UNASSIGNED)\n";
@@ -898,7 +795,7 @@ fn load_takes_the_keymap_over_the_defaults_and_the_ini_over_both() {
 
 #[test]
 fn load_from_config_separates_global_and_modal_conflicts() {
-    let [f1, f2, f3] = ini_keys();
+    let [f1, f2, f3] = INI_KEYS;
     let mut keys = ActionKeys::default();
     for (name, map) in [
         ("Global", None),

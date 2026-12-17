@@ -380,9 +380,10 @@ fn is_vector_empty_is_1_for_the_zero_vector_alone() {
     }
 }
 
-/// When a script calls GetVectorMagnitude, the script command shall immediately push the root of x*x + y*y then + z*z
-/// in double, the sum stored as a float before the root and the root rounded to a float. [GETVECTORMAGNITUDE
-/// 0x0064F120: `FADDP` at 0x0064F16C and 0x0064F170, the store at 0x0064F172, `_CIsqrt` at 0x0064F17A, 0x0064F17F]
+/// When a script calls GetVectorMagnitude, the script command shall immediately push the root of x*x + y*y then + z*z,
+/// each product, sum and the root a float's: the game thread's x87 rounds each to 24 bits (no D3DCREATE_FPU_PRESERVE,
+/// 0x00865610), so at 2^24 the 0.140625 of y*y is lost before z*z is added. [GETVECTORMAGNITUDE 0x0064F120: `FADDP` at
+/// 0x0064F16C and 0x0064F170, the store at 0x0064F172, `_CIsqrt` at 0x0064F17A, 0x0064F17F]
 #[test]
 fn get_vector_magnitude_rounds_the_sum_then_the_root() {
     for ([x, y, z], expected) in [
@@ -394,7 +395,7 @@ fn get_vector_magnitude_rounds_the_sum_then_the_root() {
         ([1.0, 1.0, 1.0], 1.7320508),
         ([0.1, 0.2, 0.3], 0.37416577),
         ([10000000.0, 1.0, 3.0], 1e+07),
-        ([12.345, -6.789, 0.001], 14.088632),
+        ([12.345, -6.789, 0.001], 14.088633),
         ([16777215.0, 16777213.0, 0.5], 23726564.0),
         ([0.001, 2500.0, -0.0007], 2.5e+03),
         ([3.3e+18, 1.1e+18, 2.2e+18], 4.115823e+18),
@@ -411,6 +412,10 @@ fn get_vector_magnitude_rounds_the_sum_then_the_root() {
         );
     }
     assert!(float_pushed(GET_VECTOR_MAGNITUDE, &vector(1.0, 2.0, f32::NAN)).is_nan());
+    assert_eq!(
+        float_pushed(GET_VECTOR_MAGNITUDE, &vector(4096.0, 0.375, 2.625)).to_bits(),
+        0x4580_0001
+    );
 }
 
 /// When a script calls GetVectorNormalize, the script command shall immediately push the zero vector where any

@@ -7,7 +7,7 @@ fn reads_escaped_attributes_and_filter_lines_with_mixed_line_endings() {
         "<target id='T&amp;0' format='&quot;rgba&quot;'/>",
         "</Resources><Implementation><Stage id='Main' event='Start'>",
         "<Filter id='Pass' material='m&apos;a'>",
-        "Texture = T&amp;0\r\nGain = 2\r<![CDATA[run semantic A&amp;B\n]]>",
+        "<![CDATA[Texture = T&0]]>\r\nGain = 2\r<![CDATA[run semantic A&B\n]]>",
         "</Filter></Stage></Implementation></Effect>",
     );
     let effects = read(xml, Options::default());
@@ -33,6 +33,55 @@ fn reads_escaped_attributes_and_filter_lines_with_mixed_line_endings() {
     );
 }
 
+/// FBEffectBuilderXML2 (0x0046A360, 0x00469CA0) passes each Expat callback straight to
+/// OnCharacterData (0x00469BA0). In CDATA, the entity spelling is part of the resource name.
+#[test]
+fn filter_cdata_preserves_entity_text() {
+    let xml = concat!(
+        "<Effect id='E'><Resources><target id='T&amp;amp;0'/></Resources>",
+        "<Implementation><Stage id='Main' event='EndFrame'><Filter id='Pass'>",
+        "<![CDATA[bind T&amp;0 at 0]]>",
+        "</Filter></Stage></Implementation></Effect>",
+    );
+    let effects = read(xml, Options::default());
+    assert_eq!(effects.len(), 1);
+    assert_eq!(
+        effects[0].stages[0].filters[0].instructions,
+        [Instruction::Bind {
+            subject: BindSubject::Resource,
+            resource: "T&amp;0".into(),
+            index: 0,
+            viewport: ViewportMode::Original,
+        }]
+    );
+}
+
+/// Outside CDATA, Expat passes "Texture = T", "&" and "0" separately. The first chunk fails
+/// FBParseAssignment (0x00460590) because no target T exists. OnCharacterData then enters state 10.
+#[test]
+fn an_entity_splitting_a_resource_name_stops_the_effect() {
+    let xml = concat!(
+        "<Effect id='E'><Resources><target id='T&amp;0'/></Resources>",
+        "<Implementation><Stage id='Main' event='EndFrame'><Filter id='Pass'>",
+        "Texture = T&amp;0",
+        "</Filter></Stage></Implementation></Effect>",
+    );
+    assert!(read(xml, Options::default()).is_empty());
+}
+
+/// FBParseAssignment (0x00460590) fails a nonnumeric write to an existing resource.
+/// OnCharacterData (0x00469BA0) then stops the file before this effect is added.
+#[test]
+fn invalid_resource_assignment_stops_the_effect() {
+    let xml = concat!(
+        "<Effect id='Bloom'><Resources><float id='Threshold' value='0.8'/></Resources>",
+        "<Implementation><Stage id='Main' event='EndFrame'><Filter id='Pass1'>",
+        "Threshold = 0.75\nThreshold = notanumber",
+        "</Filter></Stage></Implementation></Effect>",
+    );
+    assert!(read(xml, Options::default()).is_empty());
+}
+
 #[test]
 fn reads_complete_effect_with_resources_requirements_and_instructions() {
     let xml = r#"<?xml version="1.0"?>
@@ -42,7 +91,8 @@ fn reads_complete_effect_with_resources_requirements_and_instructions() {
     <Resources>
       <target id="Half" format="A16B16G16R16F" scale="0.5"/>
       <target id="Half" format="duplicate_dropped"/>
-      <backbuffer id="BB" index="3"/>
+      <backbuffer id="BB" index="1"/>
+      <backbuffer id="Extra" index="3"/>
       <float id="Threshold" value="0.8"/>
       <vector4f id="Tint"/>
       <runtime id="Time"/>
@@ -53,7 +103,6 @@ fn reads_complete_effect_with_resources_requirements_and_instructions() {
         <Filter id="Pass1" material="bloom_mat">
           # a comment line
           Threshold = 0.75
-          Threshold = notanumber
           Decal0 = Half
           uThresh = Threshold
           uTint = Tint
@@ -65,6 +114,7 @@ fn reads_complete_effect_with_resources_requirements_and_instructions() {
           copy Half Half filter point
           bind Half at 0 viewport recalculate
           bind BB viewport stored
+          bind Extra
           bind backbuffer
           bind null at 1 viewport stored
           run semantic BrightPass
@@ -85,11 +135,13 @@ fn reads_complete_effect_with_resources_requirements_and_instructions() {
     assert_eq!(e.min_lod, 2);
     assert!(e.available);
     assert!(!e.cinematics);
-    assert_eq!(e.resources.len(), 5);
+    assert_eq!(e.resources.len(), 6);
     assert_eq!(e.resources[0].id, "Half");
     assert_eq!(e.resources[0].attributes.len(), 2);
     assert_eq!(e.resources[1].kind, ResourceKind::BackBuffer);
-    assert_eq!(e.resources[1].index, 3);
+    // GetPreallocatedResource (0x00455AC0) only provides a surface for index 1.
+    // Bind the extra slot without reading its height or copying a viewport from it.
+    assert_eq!((e.resources[1].index, e.resources[2].index), (1, 3));
     assert_eq!(e.requirements.len(), 1);
     assert_eq!(e.requirements[0].effect_id, "BaseEffect");
 
@@ -160,8 +212,14 @@ fn reads_complete_effect_with_resources_requirements_and_instructions() {
             Instruction::Bind {
                 subject: BindSubject::Resource,
                 resource: "BB".into(),
-                index: 3,
+                index: 1,
                 viewport: ViewportMode::Stored,
+            },
+            Instruction::Bind {
+                subject: BindSubject::Resource,
+                resource: "Extra".into(),
+                index: 3,
+                viewport: ViewportMode::Original,
             },
             Instruction::Bind {
                 subject: BindSubject::BackBuffer,

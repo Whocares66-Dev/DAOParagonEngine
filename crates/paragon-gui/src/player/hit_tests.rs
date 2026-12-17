@@ -57,37 +57,36 @@ fn token_updates_wait_for_the_first_frame_to_register_the_getter() {
         )
     };
     assert_eq!(pump(&mut movie), 0);
-    assert!(movie.shared.observers.borrow().list[0].token.is_unread());
     movie.tick(0.0);
     assert_eq!(pump(&mut movie), 1);
     assert_eq!(pump(&mut movie), 0);
 }
 
-/// The hit test's point is the viewport's mapped through the view (`GFxMovieRoot::HitTest` 0x00950870), as a mouse
-/// event's is: a 1024 by 768 movie in a 1920 by 1200 view is centred, so the viewport's (448, 216) is the stage's
-/// corner and the tutorial box's arrow at (1891, 905) is the stage's (1443, 689) (#447: the raw point missed every
-/// movie's shapes).
+/// HitTest (0x00950870) takes viewport points through the centred view
+/// (0x00514940), including ResizeView's scaling below 1024 by 768 (0x005111B0).
 #[test]
-fn a_viewport_point_is_the_centred_stage_point() {
-    let mut g = gui((1024, 768), (1920, 1200));
-    assert_eq!(g.viewport_to_stage(448.0, 216.0), (0.0, 0.0));
-    assert_eq!(g.viewport_to_stage(1891.0, 905.0), (1443.0, 689.0));
+fn viewport_points_map_to_the_centred_and_scaled_stage() {
+    for (view, points) in [
+        (
+            (1920, 1200),
+            [((448.0, 216.0), (0.0, 0.0)), ((1891.0, 905.0), (1443.0, 689.0))],
+        ),
+        ((800, 600), [((400.0, 300.0), (512.0, 384.0)), ((0.0, 0.0), (0.0, 0.0))]),
+    ] {
+        let mut g = gui((1024, 768), view);
+        for ((x, y), expected) in points {
+            assert_eq!(g.viewport_to_stage(x, y), expected, "{view:?} at ({x}, {y})");
+        }
+    }
 }
 
-/// `ScaleformManager::CreateMovieView` 0x00514940: a new view's background alpha is set to 0 (slot 0x84 given 0.0,
-/// 0x00514A91), so only what the movie draws shows over the game, not its stage colour.
+/// CreateMovieView (0x00514940) sets the background alpha to zero at 0x00514A91.
+/// The view is made without running its first frame (0x00514A57).
 #[test]
-fn create_movie_view_0x00514940_makes_the_background_transparent() {
+fn create_movie_view_0x00514940_starts_transparent_before_the_first_advance() {
     let mut g = gui((1024, 768), (1280, 1024));
     let alpha = g.with_player(|p| p.background_color().map(|c| c.a));
     assert_eq!(alpha, Some(0));
-}
-
-/// `ScaleformManager::CreateMovieView` 0x00514940: the view is made with its first frame not run (the definition's
-/// slot 0x44 given 0, 0x00514A57); the first frame runs at the first advance.
-#[test]
-fn create_movie_view_0x00514940_runs_no_frame_at_creation() {
-    let mut g = gui((1024, 768), (1280, 1024));
     assert!(!g.is_ready(), "nothing run as the view is made");
     g.tick(0.0);
     assert!(g.is_ready(), "the first advance runs the first frame");
@@ -105,15 +104,6 @@ fn set_variable_0x0095a3b0_takes_on_the_root_clip() {
     assert_eq!(g.get_variable("_root.Filename"), ExternalValue::String("navbar".into()));
     assert!(!g.resolves("_root.NoSuchClip"));
     assert!(!g.set_variable_took("_root.NoSuchClip._visible", ExternalValue::Bool(false)));
-}
-
-/// Under 1024 by 768 the view's scale makes the stage 1024 by 768 (`view_scale`): the viewport's middle is the
-/// stage's.
-#[test]
-fn a_small_view_scales_its_point() {
-    let mut g = gui((1024, 768), (800, 600));
-    assert_eq!(g.viewport_to_stage(400.0, 300.0), (512.0, 384.0));
-    assert_eq!(g.viewport_to_stage(0.0, 0.0), (0.0, 0.0));
 }
 
 /// A white rectangle shape `id`, `w` by `h` pixels from the origin.

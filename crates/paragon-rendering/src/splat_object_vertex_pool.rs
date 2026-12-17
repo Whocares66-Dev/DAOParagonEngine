@@ -76,22 +76,27 @@ mod tests {
     fn a_slot_holds_columns_by_rows_vertices_and_six_indices_to_each_square() {
         let pool = splat_object_vertex_pool(4, 3, 2);
         assert_eq!(pool.vertices_per_slot, 12);
-        assert_eq!(pool.indices_per_slot, 2 * 3 * INDICES_PER_SQUARE);
+        assert_eq!(pool.indices_per_slot, 36);
     }
 
+    /// SplatObjectVertexPool (0x00562760) alternates the diagonal on both axes,
+    /// then resets the pattern at the next slot's first vertex.
     #[test]
-    fn the_indices_run_slot_after_slot_each_from_its_first_vertex() {
+    fn square_indices_in_row_and_slot_order() {
         let pool = splat_object_vertex_pool(3, 3, 2);
-        assert_eq!(pool.indices.len(), 2 * 24);
-        // Slot 1's first square starts from vertex 9 = 1 * 3 * 3; even, so a, c, b, b, c, d.
-        assert_eq!(square(&pool, 4), [9, 12, 10, 10, 12, 13]);
-    }
-
-    #[test]
-    fn the_squares_go_by_row_then_column() {
-        let pool = splat_object_vertex_pool(3, 3, 1);
-        let firsts: Vec<u16> = (0..4).map(|s| square(&pool, s)[0]).collect();
-        assert_eq!(firsts, [0, 1, 3, 4]);
+        assert_eq!(pool.indices.len(), 48);
+        for (i, expected) in [
+            [0, 3, 1, 1, 3, 4],
+            [1, 5, 2, 1, 4, 5],
+            [3, 7, 4, 3, 6, 7],
+            [4, 7, 5, 5, 7, 8],
+            [9, 12, 10, 10, 12, 13],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(square(&pool, i), expected, "square {i}");
+        }
     }
 
     #[test]
@@ -102,20 +107,6 @@ mod tests {
         corners.sort();
         corners.dedup();
         assert_eq!(corners, [6, 7, 10, 11]);
-    }
-
-    #[test]
-    fn an_even_square_is_cut_a_c_b_and_b_c_d() {
-        let pool = splat_object_vertex_pool(3, 3, 1);
-        assert_eq!(square(&pool, 0), [0, 3, 1, 1, 3, 4]);
-        assert_eq!(square(&pool, 3), [4, 7, 5, 5, 7, 8]);
-    }
-
-    #[test]
-    fn an_odd_square_is_cut_a_d_b_and_a_c_d() {
-        let pool = splat_object_vertex_pool(3, 3, 1);
-        assert_eq!(square(&pool, 1), [1, 5, 2, 1, 4, 5]);
-        assert_eq!(square(&pool, 2), [3, 7, 4, 3, 6, 7]);
     }
 
     #[test]

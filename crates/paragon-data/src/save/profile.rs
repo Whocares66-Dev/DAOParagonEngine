@@ -161,41 +161,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// No profile yet: one is made holding the state (0x0048A0F2 the open fails, 0x0048A4A4 CREATE_ALWAYS), folders and
-    /// all.
+    /// LoadOrCreateProfile (0x0048A030) creates missing folders and rewrites the
+    /// profile from the current state. Removed achievements must disappear too.
     #[test]
-    fn a_missing_profile_is_created() {
-        let dir = temp("create");
+    fn each_profile_write_replaces_the_whole_state() {
+        let dir = temp("replace");
         let path = dir.join("deeper").join("Profile.json");
         assert!(OwnProfile::read(&path).is_none());
-        let mut ui = Interface::default();
-        ui.achievement_names.insert("ACH_A".into());
-        ui.achievements.insert(5);
-        OwnProfile::of(&ui).write(&path).expect("created");
-        assert_eq!(OwnProfile::read(&path), Some(OwnProfile::of(&ui)));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A profile there is replaced by the state, not joined with it (0x0048A551: the root rewritten, the whole file
-    /// written at 0x0048A709): what the state no longer has is gone from the file.
-    #[test]
-    fn an_existing_profile_is_replaced_not_merged() {
-        let dir = temp("replace");
-        let path = dir.join("Profile.json");
-        let mut ui = Interface::default();
-        ui.achievement_names.insert("ACH_OLD".into());
-        ui.achievements.insert(1);
-        ui.achievement_counts.insert(1, 3);
-        OwnProfile::of(&ui).write(&path).expect("written");
-        let mut now = Interface::default();
-        now.achievement_names.insert("ACH_NEW".into());
-        now.achievements.insert(2);
-        OwnProfile::of(&now).write(&path).expect("rewritten");
-        let read = OwnProfile::read(&path).expect("read");
-        assert_eq!(read.names, ["ACH_NEW"]);
-        assert_eq!(read.ids, [2]);
-        assert!(read.counts.is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
+        for (name, id, count) in [("ACH_A", 5, None), ("ACH_OLD", 1, Some(3)), ("ACH_NEW", 2, None)] {
+            let mut ui = Interface::default();
+            ui.achievement_names.insert(name.into());
+            ui.achievements.insert(id);
+            if let Some(value) = count {
+                ui.achievement_counts.insert(id, value);
+            }
+            OwnProfile::of(&ui).write(&path).expect("written");
+            let read = OwnProfile::read(&path).expect("read");
+            assert_eq!(read.names, [name]);
+            assert_eq!(read.ids, [id]);
+            assert_eq!(read.counts, count.map(|value| (id, value)).as_slice());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A missing or unreadable file is no profile (the original's seeds the world), and never an error that stops a

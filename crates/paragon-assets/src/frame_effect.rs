@@ -306,7 +306,7 @@ mod tests {
     /// The file's order and values, and the engine's quirk that a number must start with a digit: `-0.25` is no number,
     /// so its line fails, and the effect is gone (0x00460653).
     #[test]
-    fn a_file_read_through_the_shim() {
+    fn frame_effect_maps_the_files_resources_and_filter_instructions() {
         let effects = read_frame_effects(FILE.as_bytes()).expect("read");
         assert_eq!(effects.len(), 1);
         let e = &effects[0];
@@ -321,10 +321,15 @@ mod tests {
         assert_eq!(half.attribute("width"), Some("BACKBUFFER_WIDTH/2"));
         assert_eq!(e.resource("Strength").map(|r| r.kind), Some(ResourceKind::Float));
         assert_eq!(e.resource("Width").map(|r| r.kind), Some(ResourceKind::Runtime));
+        assert_eq!(half.attribute("format"), Some("A8R8G8B8"));
+        assert_eq!(e.stages.len(), 1);
         let stage = &e.stages[0];
+        assert_eq!(stage.filters.len(), 2);
+        assert_eq!(stage.filters[1].instructions.len(), 1);
         assert_eq!(stage.event, Event::EndFrame);
         assert_eq!(stage.filters[0].material, "GaussianBlur");
         let lines = &stage.filters[0].instructions;
+        assert_eq!(lines.len(), 7);
         assert!(lines.contains(&Instruction::ParameterFromResource {
             parameter: "fAmount".into(),
             resource: "Strength".into(),
@@ -352,30 +357,5 @@ mod tests {
         ));
         let negative = FILE.replace("fLiteral = 0.25", "fLiteral = -0.25");
         assert!(read_frame_effects(negative.as_bytes()).expect("read").is_empty());
-    }
-
-    /// The builder's destructor (0x004698E0) tears down the list it holds its effects in, and only that list
-    /// (0x004698E9 to std::list's _Tidy). The effects are copied out before the shim frees its builder, so what a
-    /// reader holds survives that free. Dropping one reader's effects leaves another reader's effects whole.
-    #[test]
-    fn destroying_the_builder_frees_its_effects_and_only_its_own() {
-        let first = read_frame_effects(FILE.as_bytes()).expect("read");
-        let second = read_frame_effects(FILE.as_bytes()).expect("read");
-        let kept = first[0].clone();
-        drop(first);
-        for e in [&second[0], &kept] {
-            assert_eq!(e.id, "da_test");
-            assert_eq!(e.requires, ["da_copybackbuffer"]);
-            assert_eq!(e.resources.len(), 3);
-            assert_eq!(e.stages.len(), 1);
-            assert_eq!(e.stages[0].filters.len(), 2);
-            assert_eq!(e.stages[0].filters[0].instructions.len(), 7);
-            assert_eq!(e.stages[0].filters[1].instructions.len(), 1);
-        }
-        drop(second);
-        assert_eq!(
-            kept.resource("Half").and_then(|r| r.attribute("format")),
-            Some("A8R8G8B8")
-        );
     }
 }

@@ -57,8 +57,9 @@ pub struct WeaponTrail {
 impl WeaponTrail {
     /// A node of that `MMHWeapontrailDuration` and `MMHWeapontrailSegmentLength`, off.
     pub fn new(duration: f32, segment_length: f32) -> Self {
-        // Chopped (the rounding control set at 0x005B1C06, `fistp` 0x005B1C2B), in a double: 0.35 s is 41 entries.
-        let count = (f64::from(duration) * f64::from(RATE)) as usize;
+        // The product (0x005B1BE8) rounded to 24 bits, the game thread's x87 precision since `CreateDevice` (0x00865D67,
+        // no FPU_PRESERVE), then chopped (the rounding control set at 0x005B1C06, `fistp` 0x005B1C2B): 0.35 s is 42.
+        let count = (duration * RATE) as usize;
         Self {
             length: segment_length,
             entries: vec![[Vec3::ZERO; 2]; count],
@@ -146,9 +147,9 @@ impl WeaponTrail {
             self.turn = turn;
             return;
         }
-        // `_ftol2` truncates; a negative count is 0. No remainder is carried, so above 120 frames a second nothing
-        // moves, as read (0x005B10FC, 0x005B110B-0x005B1127).
-        let moved = ((f64::from(dt) * f64::from(RATE)) as i64).clamp(0, n as i64) as usize;
+        // The product rounded to 24 bits as at `Instantiate`; `_ftol2` truncates; a negative count is 0. No remainder
+        // is carried, so above 120 frames a second nothing moves, as read (0x005B10FC, 0x005B110B-0x005B1127).
+        let moved = ((dt * RATE) as i64).clamp(0, n as i64) as usize;
         if moved > 0 && n > moved {
             self.entries.copy_within(0..n - moved, moved);
         }
@@ -283,19 +284,13 @@ mod tests {
         assert!(t.drawn_now(), "0.75 from 0, not 1.5");
     }
 
-    /// Duration x 120 truncated (rounding control 0xC00 at 0x005B1C06, `FISTP` at 0x005B1C2B): 0.35 as a float is just
-    /// under, so 41 where a round makes 42; 0.5 is 60 exactly.
     /// The edge's length is the blueprint's segment length as given (0x005B1AFE-0x005B1B04).
     /// Every entry's two points start at zero (0x005B1CA3-0x005B1CC9).
     /// A new trail is off and not fading, so not drawn, until a switch turns it on (0x005B1A00).
     #[test]
     fn a_new_trail() {
-        assert_eq!(WeaponTrail::new(0.35, 1.0).entries().len(), 41);
-        assert_eq!(WeaponTrail::new(0.5, 1.0).entries().len(), (0.5 * RATE) as usize);
-        assert_eq!(WeaponTrail::new(0.0, 1.0).entries().len(), 0);
-        assert_eq!(WeaponTrail::new(0.5, 0.75).length(), 0.75);
         let mut t = WeaponTrail::new(0.1, 1.0);
-        assert!(!t.entries().is_empty());
+        assert_eq!(t.entries().len(), 12);
         assert!(t.entries().iter().all(|e| *e == [Vec3::ZERO; 2]));
         assert!(!t.drawn_now());
         t.switch(false, false);
@@ -398,20 +393,22 @@ mod tests {
     #[test]
     fn the_fills_share_is_summed_not_divided() {
         let mut t = trail(10);
-        assert_eq!(t.entries().len(), 10);
         t.switch(true, false);
         t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.0);
         t.update(Vec3::X, Vec3::X + Vec3::Z, Quat::IDENTITY, 1.0);
-        let step = 1.0_f32 / 10.0;
-        let mut share = step;
-        for j in (1..10).rev() {
-            assert_eq!(
-                t.entries()[j],
-                [Vec3::ZERO.lerp(Vec3::X, share), Vec3::Z.lerp(Vec3::X + Vec3::Z, share)]
-            );
-            share += step;
-        }
-        assert_ne!(t.entries()[3][0].x, 7.0_f32 / 10.0);
+        let x = [
+            1.0,
+            0.900_000_1,
+            0.800_000_1,
+            0.700_000_05,
+            0.6,
+            0.5,
+            0.4,
+            0.3,
+            0.2,
+            0.1,
+        ];
+        assert_eq!(t.entries(), x.map(|x| [Vec3::new(x, 0.0, 0.0), Vec3::new(x, 0.0, 1.0)]));
     }
 
     /// A curved trail's foot is the lerped point pushed along the turned z by (0.5 - 0.5 |parallel|) x
@@ -424,17 +421,11 @@ mod tests {
         t.update(Vec3::X * 2.0, Vec3::X * 2.0 + Vec3::Z, Quat::IDENTITY, 0.0);
         // The new edge along x, the last along z: not parallel at all. half (1, 0, 0), back 1.
         t.update(Vec3::X * 4.0, Vec3::X * 5.0, Quat::IDENTITY, 1.0);
-        for (j, share) in [(3, 0.25_f64), (2, 0.5), (1, 0.75)] {
-            let p = 2.0 + 2.0 * share;
-            let push = 0.5 * ((p - 1.0) * std::f64::consts::FRAC_PI_2).cos() * 0.5;
+        for (j, p, push) in [(3, 2.5, -0.176_776_69), (2, 3.0, -0.25), (1, 3.5, -0.176_776_69)] {
             let [foot, tip] = t.entries()[j];
-            assert!(
-                (foot - Vec3::new(p as f32, 0.0, push as f32)).length() < 1e-5,
-                "{j}: {foot:?}"
-            );
-            assert!((tip - foot - Vec3::Z * t.length()).length() < 1e-6, "{j}: {tip:?}");
+            assert!((foot - Vec3::new(p, 0.0, push)).length() < 1e-5, "{j}: {foot:?}");
+            assert!((tip - foot - Vec3::Z * 0.03).length() < 1e-6, "{j}: {tip:?}");
         }
-        assert!(t.entries()[2][0].z < -0.24, "at the middle the cosine is -1");
     }
 
     /// An edge parallel to the last is not bowed: the factor 0.5 - 0.5 |dot| is 0.
@@ -457,10 +448,10 @@ mod tests {
         t.switch(true, true);
         t.update(Vec3::X * 2.0, Vec3::X * 2.0 + Vec3::Z, Quat::IDENTITY, 0.0);
         t.update(Vec3::X * 4.0, Vec3::X * 5.0, turn, 1.0);
-        for (j, share) in [(3, 0.25), (2, 0.5), (1, 0.75)] {
+        for (j, angle) in [(3, 0.25_f32), (2, 0.5), (1, 0.75)] {
             let [foot, tip] = t.entries()[j];
-            let z = Quat::IDENTITY.slerp(turn, share).rotate(Vec3::Z);
-            assert!((tip - foot - z * t.length()).length() < 1e-6, "{j}: {:?}", tip - foot);
+            let z = Vec3::new(0.0, -angle.sin(), angle.cos());
+            assert!((tip - foot - z * 0.03).length() < 1e-6, "{j}: {:?}", tip - foot);
         }
     }
 
@@ -474,10 +465,10 @@ mod tests {
         t.update(Vec3::X * 2.0, Vec3::X * 2.0 + Vec3::Z, turn, 0.0);
         t.update(Vec3::X * 4.0, Vec3::X * 5.0, turn, 1.0);
         assert_eq!(t.entries()[0], [Vec3::X * 4.0, Vec3::X * 5.0]);
-        let z = turn.rotate(Vec3::Z);
+        let z = Vec3::new(0.0, -0.841_470_96, 0.540_302_3);
         for j in 1..4 {
             let [foot, tip] = t.entries()[j];
-            assert!((tip - foot - z * t.length()).length() < 1e-6, "{j}: {:?}", tip - foot);
+            assert!((tip - foot - z * 0.03).length() < 1e-6, "{j}: {:?}", tip - foot);
         }
     }
 

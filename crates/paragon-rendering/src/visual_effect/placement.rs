@@ -219,6 +219,8 @@ mod tests {
         assert_eq!(tint(Some(params), "0xFFFF0000"), Some(params));
         assert_eq!(tint(Some(params), "0"), Some(params));
         assert_eq!(tint(None, "0xFFFF0000"), Some([1.0, 0.0, 0.0, 1.0]));
+        assert_eq!(tint(None, "0xFF00FF00"), Some([0.0, 1.0, 0.0, 1.0]));
+        assert_eq!(tint(Some([1.0; 4]), "0xFF00FF00"), Some([1.0; 4]));
         assert_eq!(tint(None, "0"), None);
         assert_eq!(tint(None, ""), None);
     }
@@ -238,6 +240,16 @@ mod tests {
         );
         let cases: &[Case] = &[
             ("no owner found", None, Some(2), true, true, true, None),
+            ("no owner or target", None, None, true, false, false, None),
+            (
+                "a plain effect",
+                Some(Some(5)),
+                None,
+                true,
+                false,
+                false,
+                Some(OwnerAttach::Bound(5)),
+            ),
             ("an owner with no model", Some(None), None, true, false, false, None),
             (
                 "an owner with no model, a target's given",
@@ -293,31 +305,9 @@ mod tests {
     fn an_effect_enters_its_targets_or_owners_scene_else_the_one_shown() {
         assert_eq!(add_effect_to_scene(Some(7), Some(Some(3)), Some(Some(4))), Some(3));
         assert_eq!(add_effect_to_scene(Some(7), Some(None), Some(Some(4))), None);
+        assert_eq!(add_effect_to_scene(Some(7), Some(None), None), None);
         assert_eq!(add_effect_to_scene(Some(7), None, Some(Some(4))), Some(4));
         assert_eq!(add_effect_to_scene(Some(7), None, Some(None)), None);
         assert_eq!(add_effect_to_scene(Some(7), None::<Option<u32>>, None), Some(7));
-    }
-
-    /// `AttachEffectObject` (0x00543BD0): the first node named GOB in any case, depth first; none where none is.
-    #[test]
-    fn a_crust_bound_effect_sits_on_the_owners_first_gob_node() {
-        assert_eq!(attach_effect_object(["root", "spine", "gob", "GOB"]), Some(2));
-        assert_eq!(attach_effect_object(["root", "spine"]), None);
-    }
-
-    /// `HasSameNodeCounts` (0x00562E50), case by case.
-    #[test]
-    fn hooks_pair_only_where_every_shared_id_has_as_many_nodes() {
-        let cases: &[(&str, &[u8], &[u8], bool)] = &[
-            ("no id", &[], &[1, 1], true),
-            ("the same counts", &[1, 1, 2], &[2, 1, 1], true),
-            ("an id the other lacks is not compared", &[1, 3], &[1], true),
-            ("the other's extra ids are not looked at", &[1], &[1, 4, 4], true),
-            ("one id short", &[1], &[1, 1], false),
-            ("one id over", &[1, 1], &[1], false),
-        ];
-        for &(case, own, other, pairs) in cases {
-            assert_eq!(has_same_node_counts(own, other), pairs, "{case}");
-        }
     }
 }

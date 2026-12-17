@@ -386,21 +386,30 @@ fn only_the_area_steps_kind_begins_the_fade() {
     }
 }
 
-/// When a load's kind is set, the loading mode shall immediately ask the world map as the screen for 4, 5 and 7, set
-/// its own for 2, 3 and 8, and leave the choice for any other. [SetLoadKind 0x006C63F0: UseWorldMapAsScreen 0x006C6060
-/// at 0x006C647A, 0x006C64AC, 0x006C64CF]
+/// When a load's kind is set, the loading mode shall immediately make the world map the screen for 4, 5 and 7 where
+/// its scene is up and a journey under way then, set its own for 2, 3 and 8, and leave the choice for any other.
+/// [SetLoadKind 0x006C63F0: UseWorldMapAsScreen 0x006C6060 at 0x006C647A, 0x006C64AC, 0x006C64CF; its tests at
+/// 0x006C6077 and 0x006C6092]
 #[test]
 fn a_transitions_kinds_ask_the_world_map_as_the_loading_screen() {
     for KindCase { kind, world_map, .. } in KINDS {
         for before in [false, true] {
-            let mut w = world();
-            w.interface_mut().loading_world_map_asked = before;
-            w.set_load_kind(kind);
-            assert_eq!(
-                w.interface().loading_world_map_asked,
-                world_map.unwrap_or(before),
-                "kind {kind} from {before}"
-            );
+            for journey in [false, true] {
+                let mut w = world();
+                if journey {
+                    w.interface_mut()
+                        .gui_shown
+                        .insert(crate::gui::full_screen::Screen::WorldMap.id());
+                    w.world_map_start_travelling("", "", None);
+                }
+                w.interface_mut().loading_world_map_asked = before;
+                w.set_load_kind(kind);
+                assert_eq!(
+                    w.interface().loading_world_map_asked,
+                    world_map.map_or(before, |asks| asks && journey),
+                    "kind {kind} from {before}, journey {journey}"
+                );
+            }
         }
     }
 }

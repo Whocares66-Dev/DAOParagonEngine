@@ -192,7 +192,6 @@ mod tests {
         let at = |db: f32| params(Some(db), None).gain();
         assert_eq!(at(0.0), 1.0);
         assert!((at(-6.0) - 0.501_187).abs() < 1e-5);
-        assert_eq!(at(-6.0), decibels_to_gain(-6.0));
         assert_eq!(at(6.0), 1.0);
         assert_eq!(at(-60.0), 0.0);
         assert_eq!(params(None, Some(1.0)).gain(), 1.0);
@@ -222,10 +221,9 @@ mod tests {
     /// (0x00AE7110) is below it: -60 dB and quieter are silent.
     #[test]
     fn an_objects_volume_scales_its_event_by_decibels_at_or_below_0() {
-        let six = 10f64.powf(f64::from(-6.0f32 / 20.0)) as f32;
         for (db, volume) in [
             (-20.0, 0.1),
-            (-6.0, six),
+            (-6.0, 0.501_187_2),
             (0.0, 1.0),
             (6.0, 1.0),
             (f32::NAN, 1.0),
@@ -253,7 +251,7 @@ mod tests {
         assert_eq!(e.pitch, 0.75);
         assert_eq!((e.fade_in_ms, e.fade_out_ms), (10, 34));
         let e = applied(|f| f.max_distance_mult = 3.0);
-        assert_eq!((e.min_distance, e.max_distance), (6.0, 300.0));
+        assert_eq!((e.min_distance_property(2.0), e.max_distance), (6.0, 300.0));
         let e = applied(|f| (f.cone_inside, f.cone_outside) = (30.0, 60.0));
         assert_eq!((e.cone_inside, e.cone_outside), (30.0, 60.0));
     }
@@ -286,8 +284,7 @@ mod tests {
         }
         let mut e = event();
         e.apply_object_fields_to_event(&fields(), true);
-        e.custom_rolloff = true;
-        assert_eq!(e.max_distance_property(100.0), 0.5);
+        assert_eq!(e.max_distance, 50.0);
         assert_eq!(e.min_distance_property(2.0), 1.0);
     }
 
@@ -310,6 +307,24 @@ mod tests {
             };
             assert_eq!(e.min_distance_property(5.0), written, "{min}");
         }
+    }
+
+    /// 0x005B6110: between the floors the gain is 10^(dB/20), the exponent dB / 20 taken in doubles. 0x005B6149: a gain
+    /// at or below the float 0.001 (0x00AE7110) is 0, so -60 dB and quieter are silent. 0x005B615D: a gain above 1 is
+    /// 1, so a positive dB never amplifies. 0x005B614C, 0x005B6166: NaN is unordered, fails both tests and comes back.
+    #[test]
+    fn decibels_to_gain_is_ten_to_the_twentieth_of_the_decibels_between_silence_and_one() {
+        assert!((decibels_to_gain(-6.0) - 0.501_187).abs() < 1e-6);
+        assert!((decibels_to_gain(-20.0) - 0.1).abs() < 1e-7);
+        assert!((decibels_to_gain(-40.0) - 0.01).abs() < 1e-8);
+        for db in [-60.0, -61.0, -80.0, -200.0, f32::NEG_INFINITY] {
+            assert_eq!(decibels_to_gain(db), 0.0, "{db}");
+        }
+        assert!(decibels_to_gain(-59.9) > SILENT_FACTOR);
+        for db in [0.0, -0.0, 0.001, 6.0, 60.0, f32::INFINITY] {
+            assert_eq!(decibels_to_gain(db), 1.0, "{db}");
+        }
+        assert!(decibels_to_gain(f32::NAN).is_nan());
     }
 
     /// Without the custom rolloff bit (the JZ at 0x005BECEF) 3D_MAXDISTANCE is the block's maximum, whatever the
@@ -345,23 +360,5 @@ mod tests {
         e.custom_rolloff = true;
         assert_eq!(e.max_distance_property(100.0), 3.0);
         assert_eq!(e.min_distance_property(2.0), 6.0);
-    }
-
-    /// 0x005B6110: between the floors the gain is 10^(dB/20), the exponent dB / 20 taken in doubles. 0x005B6149: a gain
-    /// at or below the float 0.001 (0x00AE7110) is 0, so -60 dB and quieter are silent. 0x005B615D: a gain above 1 is
-    /// 1, so a positive dB never amplifies. 0x005B614C, 0x005B6166: NaN is unordered, fails both tests and comes back.
-    #[test]
-    fn decibels_to_gain_is_ten_to_the_twentieth_of_the_decibels_between_silence_and_one() {
-        assert!((decibels_to_gain(-6.0) - 0.501_187).abs() < 1e-6);
-        assert!((decibels_to_gain(-20.0) - 0.1).abs() < 1e-7);
-        assert!((decibels_to_gain(-40.0) - 0.01).abs() < 1e-8);
-        for db in [-60.0, -61.0, -80.0, -200.0, f32::NEG_INFINITY] {
-            assert_eq!(decibels_to_gain(db), 0.0, "{db}");
-        }
-        assert!(decibels_to_gain(-59.9) > SILENT_FACTOR);
-        for db in [0.0, -0.0, 0.001, 6.0, 60.0, f32::INFINITY] {
-            assert_eq!(decibels_to_gain(db), 1.0, "{db}");
-        }
-        assert!(decibels_to_gain(f32::NAN).is_nan());
     }
 }

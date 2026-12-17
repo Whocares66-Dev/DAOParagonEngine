@@ -12,46 +12,37 @@ files = FILES.get
 
 
 class Lane(unittest.TestCase):
-    def test_a_tool_only_line_goes_first_without_the_code_lines(self):
-        rows = [["1", "port-a", "c1"], ["2", "tool-fix", "c2"], ["3", "port-b", "c3"]]
-        self.assertEqual(train_pick.lane(rows, files), [["2", "tool-fix", "c2"]])
-
-    def test_every_tool_only_line_goes_in_one_train(self):
-        rows = [["1", "tool-a", "c2"], ["2", "port-a", "c1"], ["3", "tool-b", "c2"]]
-        self.assertEqual(train_pick.lane(rows, files), [["1", "tool-a", "c2"], ["3", "tool-b", "c2"]])
-
-    def test_an_urgent_line_goes_before_the_tool_lines(self):
-        rows = [["1", "tool-a", "c2"], ["2", "urgent-pin", "c4"]]
-        self.assertEqual(train_pick.lane(rows, files), [["2", "urgent-pin", "c4"]])
-
-    def test_an_urgent_line_goes_first_and_alone(self):
-        rows = [["1", "port-a", "c1"], ["2", "urgent-pin", "c4"]]
-        self.assertEqual(train_pick.lane(rows, files), [["2", "urgent-pin", "c4"]])
-
-    def test_the_keepers_rules_lines_go_together_and_alone(self):
-        rows = [["1", "tool-a", "c2"], ["2", "rules-lint", "c2"], ["3", "port-a", "c1"], ["4", "rules-gate", "c2"]]
-        self.assertEqual(train_pick.lane(rows, files), [["2", "rules-lint", "c2"], ["4", "rules-gate", "c2"]])
-
-    def test_code_lines_go_together(self):
-        rows = [["1", "port-a", "c1"], ["2", "port-b", "c3"]]
-        self.assertEqual(train_pick.lane(rows, files), rows)
+    def test_only_the_highest_priority_lane_runs_in_queue_order(self):
+        cases = [
+            ([("port-a", "c1"), ("tool-fix", "c2"), ("port-b", "c3")], [2]),
+            ([("tool-a", "c2"), ("port-a", "c1"), ("tool-b", "c2")], [1, 3]),
+            ([("tool-a", "c2"), ("urgent-pin", "c4")], [2]),
+            ([("port-a", "c1"), ("urgent-pin", "c4")], [2]),
+            ([("tool-a", "c2"), ("rules-lint", "c2"), ("port-a", "c1"), ("rules-gate", "c2")], [2, 4]),
+            ([("port-a", "c1"), ("port-b", "c3")], [1, 2]),
+        ]
+        for queue, selected in cases:
+            with self.subTest(queue=queue):
+                rows = [[str(i), name, commit] for i, (name, commit) in enumerate(queue, 1)]
+                expected = [rows[i - 1].copy() for i in selected]
+                self.assertEqual(train_pick.lane(rows, files), expected)
 
 
 class Blame(unittest.TestCase):
     rows = [["1", "port-a", "c1"], ["2", "port-b", "c3"]]
 
-    def test_names_the_one_batch_whose_file_the_errors_name(self):
-        log = "error[E0061]: ...\n --> crates\\paragon\\src\\ui\\hud.rs:12:5\n"
-        self.assertEqual(train_pick.blame(log, self.rows, files), [["2", "port-b", "c3"]])
-
-    def test_a_file_named_while_picking_is_not_an_error(self):
-        log = ("SKIPPED c9 (conflict: crates/core/src/world.rs )\nPASS fmt\nFAIL workspace clippy and tests\n"
-               "thread 't' panicked at crates\\paragon\\src\\ui\\hud.rs:6937:13:\n")
-        self.assertEqual(train_pick.blame(log, self.rows, files), [["2", "port-b", "c3"]])
-
-    def test_names_each_batch_that_failed_in_a_file_of_its_own(self):
-        both = "crates/core/src/world.rs:1\ncrates/paragon/src/ui/hud.rs:2\n"
-        self.assertEqual(train_pick.blame(both, self.rows, files), self.rows)
+    def test_only_files_named_in_the_failure_count(self):
+        cases = [
+            ("error[E0061]: ...\n --> crates\\paragon\\src\\ui\\hud.rs:12:5\n", [self.rows[1]]),
+            ("SKIPPED c9 (conflict: crates/core/src/world.rs )\nPASS fmt\nFAIL workspace clippy and tests\n"
+             "thread 't' panicked at crates\\paragon\\src\\ui\\hud.rs:6937:13:\n", [self.rows[1]]),
+            ("crates/core/src/world.rs:1\ncrates/paragon/src/ui/hud.rs:2\n", self.rows),
+            ("FAIL tools tests\n", []),
+        ]
+        for log, expected in cases:
+            with self.subTest(log=log):
+                rows = [row.copy() for row in self.rows]
+                self.assertEqual(train_pick.blame(log, rows, files), expected)
 
     def test_a_failing_test_is_put_on_the_batch_that_added_it_whoever_else_changed_its_file(self):
         rows = self.rows + [["3", "port-c", "c5"]]
@@ -65,8 +56,7 @@ class Blame(unittest.TestCase):
         old = "FAIL workspace clippy and tests\ntest ui::hud::tests::there_before ... FAILED\npanicked at crates\\paragon\\src\\ui\\hud.rs:9:5:\n"
         self.assertEqual(train_pick.blame(old, rows, shared, lambda c: added[c]), [])
 
-    def test_names_none_when_no_batch_is_named_or_two_changed_a_named_file(self):
-        self.assertEqual(train_pick.blame("FAIL tools tests\n", self.rows, files), [])
+    def test_a_shared_file_prevents_blame_even_if_another_file_has_one_owner(self):
         rows = self.rows + [["3", "port-c", "c5"]]  # c5 changes hud.rs too: which of the two broke it is not known
         shared = dict(FILES, c5=["crates/paragon/src/ui/hud.rs"]).get
         self.assertEqual(train_pick.blame("crates/core/src/world.rs:1\ncrates/paragon/src/ui/hud.rs:2\n", rows, shared), [])

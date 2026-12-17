@@ -146,13 +146,11 @@ impl World {
         world_map_closed(&mut Game::bare(self), kind);
     }
 
-    /// Whether the loading screen is the world map (`GameModeLoading` +0x14C is 0x10, tested at 0x006C8FBA): the load's
-    /// kind asked for it (`UseWorldMapAsScreen` 0x006C6060, called by `SetLoadKind` 0x006C63F0 for the kinds 4, 5 and
-    /// 7) and a journey was under way then (0x006C6092). The scene's being up, its other test, holds wherever this is
-    /// acted on: the journey's transition has begun only under the scene, and every close of the scene ends the
-    /// journey.
+    /// Whether the loading screen is the world map (`GameModeLoading` +0x14C is 0x10, tested at 0x006C8FBA): what
+    /// `UseWorldMapAsScreen` (0x006C6060) answered when `SetLoadKind` (0x006C63F0) chose the screen, for the kinds 4,
+    /// 5 and 7, with the map's scene up and a journey under way then (0x006C6077, 0x006C6092).
     pub fn loading_screen_is_world_map(&self) -> bool {
-        self.interface().loading_world_map_asked && self.world_map().journey.state != TravelState::Idle
+        self.interface().loading_world_map_asked
     }
 
     /// The click's own part (`BeginTravelFromAreaTransition` 0x00700CA0): the destination is the primary map's pin at

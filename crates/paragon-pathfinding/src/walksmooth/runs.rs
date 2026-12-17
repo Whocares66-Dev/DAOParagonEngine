@@ -2,11 +2,11 @@ use super::{SMOOTH_SIZE, Smoother, TOLERANCE, distance_2d, far, octile};
 use crate::grid::WalkGrid;
 use paragon_math::math::Vec3;
 
-// Smooth (0x00A4C821) and TailCollapsible (0x00A4CFA7) keep the bounds on the x87 stack. The upper comparison
-// breaks only when ordered (TEST AH, 0x41; JZ). The lower comparison also breaks on NaN (TEST AH, 0x1; JNZ).
+// Smooth (0x00A4C821) and TailCollapsible (0x00A4CFA7) keep the bounds on the x87 stack, each rounded to 24 bits (the
+// game thread's precision since `CreateDevice` 0x00865D67, no FPU_PRESERVE). The upper comparison breaks only when
+// ordered (TEST AH, 0x41; JZ). The lower comparison also breaks on NaN (TEST AH, 0x1; JNZ).
 fn breaks_octile_run(length: f32, octile: f32) -> bool {
-    let (length, octile, tolerance) = (f64::from(length), f64::from(octile), f64::from(TOLERANCE));
-    let (over, under) = (length + tolerance, length - tolerance);
+    let (over, under) = (length + TOLERANCE, length - TOLERANCE);
     octile > over || octile < under || octile.is_nan() || under.is_nan()
 }
 
@@ -90,16 +90,14 @@ impl Smoother {
             }
             self.points.truncate(new_len);
 
-            // Write backwards in the order the exe inserts. The count and step are rounded to floats
-            // (0x00A4C3D2, 0x00A4C3EC). Each point is rounded before calculating the next (0x00A4C3D6..0x00A4C42C).
-            let count = f64::from((added + 1) as f32);
+            // Write backwards in the order the exe inserts. The count and step are floats (0x00A4C3D2, 0x00A4C3EC), and
+            // each point is worked from the one inserted before it (0x00A4C3D6..0x00A4C42C), each subtraction, product
+            // and quotient rounded to 24 bits on the game thread (`CreateDevice` 0x00865D67, no FPU_PRESERVE).
+            let count = (added + 1) as f32;
             let mut previous = p1;
             for step in 1..=added {
-                let j = f64::from(step as f32);
-                let toward = |a: f32, b: f32| {
-                    let (a, b) = (f64::from(a), f64::from(b));
-                    (b - (b - a) * j / count) as f32
-                };
+                let j = step as f32;
+                let toward = |a: f32, b: f32| b - (b - a) * j / count;
                 previous = Vec3::new(
                     toward(p0.x, previous.x),
                     toward(p0.y, previous.y),

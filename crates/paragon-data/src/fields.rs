@@ -222,48 +222,30 @@ mod tests {
         out
     }
 
+    /// ReadFieldCExoLocString (0x00A37300) takes only the first inline string,
+    /// even if a later one has a lower language ID.
     #[test]
     fn template_loc_string_keeps_strref_and_first_inline_substring() {
-        // Standalone add-in template (e.g. PC_GAMER_TALE): both a strref and an inline English name.
-        let bytes = gff3_with_loc_name(431_228, &[(0, b"Tapster's Waitress")]);
-        let file = gff3::File::parse(&bytes).unwrap();
-        let val = TemplateFields(file.root()).get(Label::Name("LocName"), Width::Tlk);
-        assert_eq!(
-            val,
+        let read = |id, strings: &[(u32, &[u8])]| {
+            let bytes = gff3_with_loc_name(id, strings);
+            let file = gff3::File::parse(&bytes).unwrap();
+            TemplateFields(file.root()).get(Label::Name("LocName"), Width::Tlk)
+        };
+        let tlk = |strref, text: Option<&str>| {
             Some(Value::Tlk(TlkString {
-                strref: Some(431_228),
-                text: Some("Tapster's Waitress".to_owned()),
+                strref,
+                text: text.map(str::to_owned),
             }))
-        );
-
-        // Inline-only name (NO_STRREF + embedded string).
-        let bytes = gff3_with_loc_name(gff3::NO_STRREF, &[(0, b"Custom NPC")]);
-        let file = gff3::File::parse(&bytes).unwrap();
-        let val = TemplateFields(file.root()).get(Label::Name("LocName"), Width::Tlk);
+        };
         assert_eq!(
-            val,
-            Some(Value::Tlk(TlkString {
-                strref: None,
-                text: Some("Custom NPC".to_owned()),
-            }))
+            read(431_228, &[(1, b"Tapster's Waitress"), (0, b"Other")]),
+            tlk(Some(431_228), Some("Tapster's Waitress"))
         );
-
-        // Standard base-game template (strref only, no inline substrings).
-        let bytes = gff3_with_loc_name(1234, &[]);
-        let file = gff3::File::parse(&bytes).unwrap();
-        let val = TemplateFields(file.root()).get(Label::Name("LocName"), Width::Tlk);
         assert_eq!(
-            val,
-            Some(Value::Tlk(TlkString {
-                strref: Some(1234),
-                text: None,
-            }))
+            read(gff3::NO_STRREF, &[(0, b"Custom NPC")]),
+            tlk(None, Some("Custom NPC"))
         );
-
-        // Empty LocString (NO_STRREF and no inline substrings) is omitted.
-        let bytes = gff3_with_loc_name(gff3::NO_STRREF, &[]);
-        let file = gff3::File::parse(&bytes).unwrap();
-        let val = TemplateFields(file.root()).get(Label::Name("LocName"), Width::Tlk);
-        assert_eq!(val, None);
+        assert_eq!(read(1234, &[]), tlk(Some(1234), None));
+        assert_eq!(read(gff3::NO_STRREF, &[]), None);
     }
 }

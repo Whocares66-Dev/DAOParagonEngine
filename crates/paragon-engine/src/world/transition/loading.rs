@@ -10,7 +10,6 @@ use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::game_modes::game_mode_loading::GameModeLoading;
 use paragon_core::gui::mode_effects::{LoadFailure, LoadKind};
 use paragon_core::gui::{GameMode, Interface};
-use paragon_core::save::marks::SaveMarks;
 use paragon_core::world::area_list::ModuleLists;
 use paragon_core::world::resources::AreaListIndex;
 use std::path::PathBuf;
@@ -214,13 +213,8 @@ pub(super) fn accept_arrival(world: &mut World, tag: &str, same_list: Option<boo
         let Some(same_list) = same_list else {
             return false;
         };
-        rules.ecs_mut().resource_scope(|world, marks: Mut<SaveMarks>| {
-            paragon_core::world::transition::begin_transition_load(
-                &mut world.resource_mut::<Interface>(),
-                marks,
-                same_list,
-            );
-        });
+        // `ReadArrivalPoint` (0x006C7080) sets the kind through the loading mode's slot +0x38 (`SetLoadKind`).
+        rules.set_load_kind(paragon_core::world::transition::arrival_load_kind(same_list) as i32);
         true
     })
 }

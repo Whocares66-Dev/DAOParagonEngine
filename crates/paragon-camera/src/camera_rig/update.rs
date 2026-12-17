@@ -213,20 +213,6 @@ impl CameraRig {
         orbit.pitch = pitch;
     }
 
-    /// `UpdatePullIn` (0x006C3710), the close view's: with an orbit record, a capsule of 0.25 m swept from the orbit's
-    /// centre to the place the behaviours wrote, under 0x1024 (`World::SweepCapsuleNearest` 0x006490B0); a hit goes to
-    /// [`Self::apply_pull_in_hit`].
-    #[cfg(test)]
-    pub(super) fn update_pull_in(&mut self, dt: f32, around: &Around) {
-        let (Some(scene), Some(orbit)) = (around.scene, self.orbit()) else {
-            return;
-        };
-        let centre = centre_of(orbit, around);
-        if let Some(hit) = scene.camera_sweep(centre, point(self.blended), PULL_RADIUS, PULL_MASK) {
-            self.apply_pull_in_hit(hit, centre, dt, scene);
-        }
-    }
-
     /// `ApplyPullInHit` (0x006C32C0): want = min(the hit's distance from the place, the centre's less 0.25). If taking
     /// it would move the camera from where it is against the way it looks (the orientation's y axis), nothing changes.
     /// A want above the pull is approached at 15 m/s, and taken at once where the ray from the new place to the centre

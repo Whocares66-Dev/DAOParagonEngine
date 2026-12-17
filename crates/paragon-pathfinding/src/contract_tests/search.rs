@@ -158,7 +158,7 @@ fn a_follower_given_during_the_setup_is_forgotten() {
 /// PushOpenNode 0x00A552E0; RunLeg 0x00A4D1F0]
 #[test]
 fn a_walled_off_goal_ends_the_search_short_of_it() {
-    let mut g = open_of(20);
+    let mut g = single_region(open_of(20));
     for r in 8..=12 {
         for c in 13..=17 {
             if r == 8 || r == 12 || c == 13 || c == 17 {
@@ -187,7 +187,7 @@ fn a_walled_off_goal_ends_the_search_short_of_it() {
 /// MapSearchEnvironment::IsDoorCell 0x00A45570; RunLeg 0x00A4D1F0; RequestPath 0x0073EA80]
 #[test]
 fn a_shut_door_on_a_leg_bars_the_walk_at_its_cell_and_the_next_call_starts_again() {
-    let mut g = open();
+    let mut g = single_region(open());
     for r in 0..10 {
         g.set_kind(r, 5, DOOR);
     }
@@ -252,7 +252,7 @@ fn after_a_door_the_search_sets_up_the_first_level_again_and_starts_the_legs_ove
 /// RunLeg 0x00A4D1F0]
 #[test]
 fn a_finished_path_runs_from_the_exact_start_to_the_exact_goal() {
-    let mut g = open_of(20);
+    let mut g = single_region(open_of(20));
     for r in 3..20 {
         g.set_kind(r, 10, WALL);
     }

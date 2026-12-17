@@ -1,6 +1,6 @@
 //! Tests for the particle pools' quad budget (`ParticleVertexPool`).
 
-use super::{MOST_QUADS_A_DRAW, POOL_QUADS, QuadBudget};
+use super::QuadBudget;
 
 /// The budget (`ParticleVertexPool` 0x00562500, 0x00562560, 0x00562570): over the pool, the next frame's share
 /// falls, at least a quad each; a refusal past its end.
@@ -13,9 +13,11 @@ fn the_quad_budget_thins_a_frame_late() {
     }
     assert_eq!(budget.allocate(1, 256), None, "past the 5000 quads");
     budget.next_frame();
-    assert_eq!(budget.percentage[1], 5000 * 100 / (256 * 20));
-    assert_eq!(budget.allocate(1, 256), Some(256 * 97 / 100));
+    assert_eq!(budget.percentage[1], 97);
+    assert_eq!(budget.allocate(1, 256), Some(248));
     assert_eq!(budget.allocate(1, 1), Some(1));
+    assert_eq!(budget.allocate(1, 100), Some(97));
+    assert_eq!(budget.allocate(1, 200), Some(194));
     budget.next_frame();
     assert_eq!(budget.percentage[1], 100);
 }
@@ -29,7 +31,6 @@ fn unlock_over_the_pool_shares_its_size_over_the_asks_rounded_down() {
         budget.allocate(0, 256);
     }
     budget.next_frame();
-    assert_eq!(budget.percentage[0], POOL_QUADS[0] * 100 / (65 * 256));
     assert_eq!(budget.percentage[0], 98);
 }
 
@@ -40,7 +41,7 @@ fn unlock_at_or_under_the_pool_gives_the_whole_share() {
     for _ in 0..19 {
         budget.allocate(1, 256);
     }
-    budget.allocate(1, POOL_QUADS[1] - 19 * 256);
+    budget.allocate(1, 136);
     budget.next_frame();
     assert_eq!(budget.percentage[1], 100, "exactly the pool");
     for _ in 0..20 {
@@ -64,14 +65,14 @@ fn unlock_counts_the_frames_refused_asks_and_reset_begins_them_again() {
     assert_eq!(budget.allocate(1, 256), None);
     assert_eq!(budget.allocate(1, 256), None);
     // Over the most a draw: refused before it is counted.
-    assert_eq!(budget.allocate(1, MOST_QUADS_A_DRAW + 1), None);
+    assert_eq!(budget.allocate(1, 257), None);
     assert_eq!(
         budget.percentage[1], 100,
         "this frame's grants keep the last frame's share"
     );
     budget.next_frame();
-    assert_eq!(budget.percentage[1], POOL_QUADS[1] * 100 / (21 * 256));
-    assert_eq!(budget.allocate(1, 100), Some(100 * budget.percentage[1] / 100));
+    assert_eq!(budget.percentage[1], 93);
+    assert_eq!(budget.allocate(1, 100), Some(93));
     budget.next_frame();
     assert_eq!(budget.percentage[1], 100, "the last frame's asks were begun again");
 }
@@ -81,10 +82,10 @@ fn unlock_counts_the_frames_refused_asks_and_reset_begins_them_again() {
 #[test]
 fn allocate_refuses_an_ask_over_the_most_a_draw_uncounted() {
     let mut budget = QuadBudget::default();
-    assert_eq!(budget.allocate(0, MOST_QUADS_A_DRAW + 1), None);
+    assert_eq!(budget.allocate(0, 257), None);
     assert_eq!((budget.requested[0], budget.used[0]), (0, 0));
-    assert_eq!(budget.allocate(0, MOST_QUADS_A_DRAW), Some(MOST_QUADS_A_DRAW));
-    assert_eq!(budget.requested[0], MOST_QUADS_A_DRAW);
+    assert_eq!(budget.allocate(0, 256), Some(256));
+    assert_eq!(budget.requested[0], 256);
 }
 
 /// `Allocate` adds every ask within the most a draw to the frame's asks (+0x34, 0x005625B3), the ones it then
@@ -95,7 +96,7 @@ fn allocate_counts_every_ask_granted_or_refused() {
     budget.percentage[0] = 50;
     assert_eq!(budget.allocate(0, 10), Some(5));
     assert_eq!(budget.requested[0], 10, "the ask, not the grant");
-    budget.used[0] = POOL_QUADS[0];
+    budget.used[0] = 16_383;
     assert_eq!(budget.allocate(0, 7), None);
     assert_eq!(budget.requested[0], 17);
 }
@@ -119,11 +120,11 @@ fn allocate_grants_the_share_rounded_down_and_at_least_one() {
 #[test]
 fn allocate_refuses_past_the_pools_end_and_grants_up_to_it() {
     let mut budget = QuadBudget::default();
-    budget.used[1] = POOL_QUADS[1] - 10;
+    budget.used[1] = 5000 - 10;
     assert_eq!(budget.allocate(1, 11), None);
-    assert_eq!(budget.used[1], POOL_QUADS[1] - 10, "used is left");
+    assert_eq!(budget.used[1], 5000 - 10, "used is left");
     assert_eq!(budget.allocate(1, 10), Some(10));
-    assert_eq!(budget.used[1], POOL_QUADS[1]);
+    assert_eq!(budget.used[1], 5000);
     assert_eq!(
         budget.allocate(1, 1),
         None,
@@ -146,12 +147,12 @@ fn allocate_adds_the_grant_to_the_used_quads() {
 #[test]
 fn each_pool_allocates_from_its_own_counts() {
     let mut budget = QuadBudget::default();
-    budget.used[1] = POOL_QUADS[1];
+    budget.used[1] = 5000;
     budget.percentage[0] = 50;
     assert_eq!(budget.allocate(1, 4), None);
     assert_eq!(budget.allocate(0, 4), Some(2));
     assert_eq!(budget.requested, [4, 4]);
-    assert_eq!(budget.used, [2, POOL_QUADS[1]]);
+    assert_eq!(budget.used, [2, 5000]);
 }
 
 /// Each pool's share comes from its own size and asks.
@@ -164,7 +165,7 @@ fn unlock_shares_each_pool_by_its_own_asks() {
     }
     budget.next_frame();
     assert_eq!(budget.percentage[0], 100, "21 * 256 is within 0x3FFF");
-    assert_eq!(budget.percentage[1], POOL_QUADS[1] * 100 / (21 * 256));
+    assert_eq!(budget.percentage[1], 93);
 }
 
 /// `Reset` 0x00562560 zeroes the used quads (+0x44, 0x00562562): a pool spent to its end grants from its start
@@ -176,9 +177,9 @@ fn reset_lets_a_spent_pool_grant_its_whole_size_again() {
     for _ in 0..19 {
         assert_eq!(budget.allocate(1, 256), Some(256));
     }
-    let rest = POOL_QUADS[1] - 19 * 256;
+    let rest = 136;
     assert_eq!(budget.allocate(1, rest), Some(rest));
-    assert_eq!(budget.used[1], POOL_QUADS[1], "the pool is spent");
+    assert_eq!(budget.used[1], 5000, "the pool is spent");
     budget.next_frame();
     assert_eq!(budget.percentage[1], 100);
     for _ in 0..19 {
@@ -204,18 +205,4 @@ fn reset_makes_the_next_share_from_the_next_frames_asks_alone() {
     }
     budget.next_frame();
     assert_eq!(budget.percentage[1], 100);
-}
-
-/// `Reset` leaves the share (+0x38): the grants after it take the share `Unlock` set.
-#[test]
-fn reset_keeps_the_share_unlock_set() {
-    let mut budget = QuadBudget::default();
-    for _ in 0..20 {
-        budget.allocate(1, 256);
-    }
-    budget.next_frame();
-    let share = POOL_QUADS[1] * 100 / (20 * 256);
-    assert_eq!(budget.percentage[1], share);
-    assert_eq!(budget.allocate(1, 100), Some(100 * share / 100));
-    assert_eq!(budget.allocate(1, 200), Some(200 * share / 100));
 }

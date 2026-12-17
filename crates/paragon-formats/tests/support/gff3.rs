@@ -2,6 +2,7 @@
 pub enum F {
     Byte(u8),
     Int(i32),
+    Dword(u32),
     Float(f32),
     Str(&'static str),
     ResRef(&'static str),
@@ -13,16 +14,16 @@ pub enum F {
 pub fn gff3(file_type: [u8; 4], top: Vec<(&'static str, F)>) -> Vec<u8> {
     #[derive(Default)]
     struct B {
-        structs: Vec<(u32, u32)>,
+        structs: Vec<(u32, u32, u32)>,
         fields: Vec<[u32; 3]>,
         labels: Vec<&'static str>,
         data: Vec<u8>,
         indices: Vec<u8>,
         lists: Vec<u8>,
     }
-    fn add(b: &mut B, fields: Vec<(&'static str, F)>) -> u32 {
+    fn add(b: &mut B, kind: u32, fields: Vec<(&'static str, F)>) -> u32 {
         let at = b.structs.len();
-        b.structs.push((0, 0));
+        b.structs.push((0, 0, 0));
         let mut own = Vec::new();
         for (label, f) in fields {
             let l = b.labels.iter().position(|x| *x == label).unwrap_or_else(|| {
@@ -31,6 +32,7 @@ pub fn gff3(file_type: [u8; 4], top: Vec<(&'static str, F)>) -> Vec<u8> {
             }) as u32;
             let (kind, word) = match f {
                 F::Byte(v) => (0, u32::from(v)),
+                F::Dword(v) => (4, v),
                 F::Int(v) => (5, v as u32),
                 F::Float(v) => (8, v.to_bits()),
                 F::Str(v) => {
@@ -39,7 +41,7 @@ pub fn gff3(file_type: [u8; 4], top: Vec<(&'static str, F)>) -> Vec<u8> {
                     b.data.extend(v.bytes());
                     (10, at)
                 }
-                F::Struct(fields) => (14, add(b, fields)),
+                F::Struct(fields) => (14, add(b, 0, fields)),
                 F::ResRef(v) => {
                     let at = b.data.len() as u32;
                     b.data.push(v.len() as u8);
@@ -47,7 +49,16 @@ pub fn gff3(file_type: [u8; 4], top: Vec<(&'static str, F)>) -> Vec<u8> {
                     (11, at)
                 }
                 F::List(entries) => {
-                    let items: Vec<u32> = entries.into_iter().map(|e| add(b, e)).collect();
+                    // CCArea checks each entry's struct type before loading it (e.g. ReadSoundList 0x0067DA40).
+                    let entry_type = match label {
+                        "TriggerList" => 1,
+                        "CreatureList" => 4,
+                        "WaypointList" => 5,
+                        "SoundList" => 6,
+                        "PlaceableList" => 9,
+                        _ => 0,
+                    };
+                    let items: Vec<u32> = entries.into_iter().map(|e| add(b, entry_type, e)).collect();
                     let at = b.lists.len() as u32;
                     b.lists.extend((items.len() as u32).to_le_bytes());
                     items.iter().for_each(|i| b.lists.extend(i.to_le_bytes()));
@@ -64,15 +75,15 @@ pub fn gff3(file_type: [u8; 4], top: Vec<(&'static str, F)>) -> Vec<u8> {
             own.iter().for_each(|i| b.indices.extend(i.to_le_bytes()));
             at
         };
-        b.structs[at] = (word, own.len() as u32);
+        b.structs[at] = (kind, word, own.len() as u32);
         at as u32
     }
     let mut b = B::default();
-    add(&mut b, top);
+    add(&mut b, u32::MAX, top);
     let structs: Vec<u8> = b
         .structs
         .iter()
-        .flat_map(|(w, n)| [0, *w, *n])
+        .flat_map(|(kind, w, n)| [*kind, *w, *n])
         .flat_map(u32::to_le_bytes)
         .collect();
     let fields: Vec<u8> = b.fields.iter().flatten().flat_map(|w| w.to_le_bytes()).collect();

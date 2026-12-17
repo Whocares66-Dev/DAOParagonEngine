@@ -95,29 +95,26 @@ impl Vec3 {
     }
 
     /// `Vector3::Magnitude` (0x00451990): the square root (`_CIsqrt`, the call at 0x004519B4) of x*x + y*y summed first
-    /// (`FADDP` at 0x004519A6), then z*z (0x004519AA), stored as a float before the root and after it. No test of the
-    /// length: a zero vector is 0.
+    /// (`FADDP` at 0x004519A6), then z*z (0x004519AA): [`Self::dot`]'s sum of the vector with itself, each product and
+    /// sum a float's. No test of the length: a zero vector is 0.
     #[inline]
     pub fn length(self) -> f32 {
-        let [x, y, z] = self.to_array().map(f64::from);
-        let squared = (y * y + x * x + z * z) as f32;
-        f64::from(squared).sqrt() as f32
+        self.dot(self).sqrt()
     }
 
     /// `Math::Vector4f::DistanceSquared` (0x0045B080): the difference taken in single precision (`SUBPS` at
-    /// 0x0045B095), then its squares summed as [`Self::length`] sums them (0x0045B0B3, 0x0045B0B7) and stored as a
-    /// float.
+    /// 0x0045B095), then its squares summed as [`Self::length`] sums them (0x0045B0B3, 0x0045B0B7).
     #[inline]
     pub fn distance_squared(self, o: Self) -> f32 {
-        let [x, y, z] = (self - o).to_array().map(f64::from);
-        (y * y + x * x + z * z) as f32
+        let d = self - o;
+        d.dot(d)
     }
 
     /// `Math::Vector4f::Distance` (0x004519D0): the square root (the call at 0x00451A11) of
     /// [`Self::distance_squared`]'s sum (`SUBPS` at 0x004519E5).
     #[inline]
     pub fn distance(self, o: Self) -> f32 {
-        f64::from(self.distance_squared(o)).sqrt() as f32
+        self.distance_squared(o).sqrt()
     }
 
     /// `Vector3::Normalized` (0x00451A30): the unit vector, (1, 0, 0) for one whose squared length is 1e-6 (the float

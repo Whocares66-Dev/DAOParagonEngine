@@ -23,7 +23,11 @@ impl Builder {
 
     /// Adds a struct and gives its index; the first is the top struct.
     fn add(&mut self) -> usize {
-        self.structs.push((0, Vec::new()));
+        self.add_typed(0)
+    }
+
+    fn add_typed(&mut self, kind: u32) -> usize {
+        self.structs.push((kind, Vec::new()));
         self.structs.len() - 1
     }
 
@@ -158,22 +162,23 @@ fn area() -> Vec<u8> {
     b.text(top, "Tag", "circle_tower");
     b.resref(top, "ScriptResRefID", "bhm000ar_generic_area");
     b.int(top, "North", 2);
-    b.resref(top, "Layout", "lak303d");
+    b.text(top, "Layout", "lak303d"); // CCArea 0x0067F290 reads a CExoString.
     b.text(top, "MusicPreset", "music\\Mage Origin");
     let id = b.variable("AREA_ID", 1, |b, v| b.int(v, "Value", 54));
     let camp = b.variable("AREA_PARTY_CAMP", 2, |b, v| b.float(v, "Value", 0.5));
     b.list(top, "VarTable", &[id, camp]);
 
-    let creature = b.add();
+    let creature = b.add_typed(4); // 0x00683820
     b.text(creature, "Tag", "irving");
     b.resref(creature, "TemplateResRef", "bhm_irving");
     b.float(creature, "XPosition", 1.0);
     b.float(creature, "YPosition", 2.0);
     b.float(creature, "ZPosition", 3.0);
+    b.int(creature, "Importance", 0);
     b.int(creature, "Active", 0);
     b.int(creature, "TeamId", 4);
     b.byte(creature, "IsSelectable", 1);
-    b.byte(creature, "WeaponsDrawn", 0);
+    b.byte(creature, "WeaponsDrawn", 0); // CCCreature::ReadFields 0x006C06F0
     b.dword(creature, "GroupId", 7);
     b.resref(creature, "EventScript", "");
     b.resref(creature, "Conversation", "irving_main");
@@ -190,15 +195,16 @@ fn area() -> Vec<u8> {
     b.child(creature, "EventScripts", scripts);
     b.list(top, "CreatureList", &[creature]);
 
-    let door = b.add();
+    let door = b.add_typed(9); // 0x00683380
     b.resref(door, "TemplateResRef", "bhm700ip_seconddoor");
     b.int(door, "RoomID1", 1325);
     b.list(top, "PlaceableList", &[door]);
 
-    let music = b.add();
+    let music = b.add_typed(1); // 0x00687AC0
     b.int(music, "Type", 5);
     b.int(music, "EnterState", 3);
     b.int(music, "EnterStateDelay", 2000);
+    b.int(music, "ExitStateDelay", 0); // Required by CCTriggerAudioMusicVolume::ReadFields (0x00799AD0).
     let corners: Vec<usize> = [[0.0f32, 0.0], [4.0, 0.0], [4.0, 4.0]]
         .iter()
         .map(|[x, y]| {
@@ -209,27 +215,27 @@ fn area() -> Vec<u8> {
         })
         .collect();
     b.list(music, "Geometry", &corners);
-    let region = b.add();
+    let region = b.add_typed(1); // 0x00687AC0
     b.int(region, "Type", 4);
     b.text(region, "ReverbPreset", "cave");
-    let rumble = b.add();
+    let rumble = b.add_typed(6); // 0x0079A000
     b.text(rumble, "Sound", "amb_ext_rumble1_lp");
     b.float(rumble, "Volume", -6.0);
     b.float(rumble, "ConeInside", 45.0);
     b.list(region, "SoundList", &[rumble]);
     b.list(top, "TriggerList", &[music, region]);
 
-    let waypoint = b.add();
+    let waypoint = b.add_typed(5); // 0x0067DE40
     b.text(waypoint, "Tag", "wp_note");
     b.byte(waypoint, "HasMapNote", 1);
     b.loc(waypoint, "MapNote", 1234);
     b.int(waypoint, "MapNoteType", 3);
     b.list(top, "WaypointList", &[waypoint]);
 
-    let wind = b.add();
+    let wind = b.add_typed(6); // 0x0067DA40
     b.text(wind, "Sound", "amb_wind");
-    b.int(wind, "ObjectId", 9);
-    b.int(wind, "Occludable", 1);
+    b.dword(wind, "ObjectId", 9);
+    b.int(wind, "Occludable", 1); // CCSoundObject::ReadFields 0x007C21C0
     b.list(top, "SoundList", &[wind]);
     b.bytes()
 }
@@ -285,7 +291,7 @@ fn a_creature_reads_its_own_fields() {
 fn a_placeable_reads_its_rooms() {
     let a = read(&area()).expect("an area");
     let p = &a.placeables[0];
-    assert_eq!(p.rooms, [1325, NO_ROOM]);
+    assert_eq!(p.rooms, [1325, -1]);
     assert_eq!(p.placed.active, None);
     assert_eq!(p.initial_state, None);
 }
@@ -307,7 +313,7 @@ fn triggers_read_by_their_type() {
     assert_eq!(rumble.volume, -6.0);
     assert_eq!(rumble.cone_inside, Some(45.0));
     assert_eq!(rumble.cone_outside, None);
-    assert_eq!(rumble.object_id, NO_OBJECT_ID);
+    assert_eq!(rumble.object_id, -1);
 }
 
 /// A waypoint's map note and an area's sound shall read as written, a flag it lacks false.
@@ -318,7 +324,60 @@ fn waypoints_and_sounds_read() {
     let note = w.map_note.unwrap();
     assert_eq!((note.text, note.kind, note.enabled), (1234, 3, false));
     let s = &a.sounds[0];
-    assert_eq!((s.sound.as_str(), s.object_id, s.occludable), ("amb_wind", 9, true));
+    assert_eq!((s.sound.as_str(), s.occludable), ("amb_wind", true));
+}
+
+/// CCArea reads Layout as a CExoString with an empty fallback (0x0067F290, 0x00A371F0).
+#[test]
+fn a_resref_is_not_an_area_layout() {
+    let mut b = Builder::new(*b"ARE ");
+    let top = b.add();
+    b.resref(top, "Layout", "lak303d");
+    assert!(read(&b.bytes()).unwrap().layout.is_empty());
+}
+
+/// CCCreature::ReadFields (0x006C06F0) keeps the template value when ReadFieldBYTE (0x00A36E90) fails.
+#[test]
+fn an_int_does_not_override_the_creatures_weapons_drawn_flag() {
+    let mut b = Builder::new(*b"ARE ");
+    let top = b.add();
+    let creatures = [0, 1].map(|drawn| {
+        let creature = b.add_typed(4);
+        b.int(creature, "Importance", 0);
+        b.int(creature, "WeaponsDrawn", drawn);
+        creature
+    });
+    b.list(top, "CreatureList", &creatures);
+    let a = read(&b.bytes()).unwrap();
+    assert_eq!(
+        (a.creatures[0].weapons_drawn, a.creatures[1].weapons_drawn),
+        (None, None)
+    );
+}
+
+/// CCArea::ReadSoundList (0x0067DA40) uses ReadFieldDWORD (0x00A36FE0), defaulting to 0xFFFFFFFF.
+#[test]
+fn sound_object_ids_require_a_dword() {
+    let mut b = Builder::new(*b"ARE ");
+    let top = b.add();
+    let unsigned = b.add_typed(6);
+    b.dword(unsigned, "ObjectId", 9);
+    let signed = b.add_typed(6);
+    b.int(signed, "ObjectId", 9);
+    b.list(top, "SoundList", &[unsigned, signed]);
+    let a = read(&b.bytes()).unwrap();
+    assert_eq!((a.sounds[0].object_id, a.sounds[1].object_id), (9, -1));
+}
+
+/// CCSoundObject::ReadFields (0x007C21C0) defaults Occludable to 0 when ReadFieldINT (0x00A37050) fails.
+#[test]
+fn a_byte_does_not_make_a_sound_occludable() {
+    let mut b = Builder::new(*b"ARE ");
+    let top = b.add();
+    let wind = b.add_typed(6);
+    b.byte(wind, "Occludable", 1);
+    b.list(top, "SoundList", &[wind]);
+    assert!(!read(&b.bytes()).unwrap().sounds[0].occludable);
 }
 
 /// A GFF3 of another type, and bytes cut short, shall be refused.

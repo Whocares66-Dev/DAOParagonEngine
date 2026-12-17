@@ -1,6 +1,3 @@
-use crate::categories::ALL_CATEGORIES;
-use crate::event_properties::decibels_to_gain;
-
 use super::*;
 
 #[test]
@@ -17,8 +14,8 @@ fn an_order_reads_as_the_engine_parses_it() {
     // 0x005B9AB8: the field after the release is a dB, given as a gain by `DecibelsToGain`; junk after the number
     // is ignored.
     let gain = |order: &str| parse_duck_order(order).unwrap().gain;
-    assert_eq!(gain("#duck:music,1,1,1,-12 x"), decibels_to_gain(-12.0));
-    assert_eq!(gain("#duck:music,1,1,1,"), decibels_to_gain(0.0));
+    assert_eq!(gain("#duck:music,1,1,1,-12 x"), 0.251_188_64);
+    assert_eq!(gain("#duck:music,1,1,1,"), 1.0);
 }
 
 /// `ParseEventParameters` 0x005B9750: a negative release (0x005B9B26), hold (0x005B9B30) or attack (0x005B9B3A)
@@ -42,7 +39,7 @@ fn an_order_with_a_negative_time_is_dropped() {
 fn a_duck_category_is_the_rest_before_the_first_comma_without_spaces() {
     assert_eq!(parse_duck_order("#duck: mu sic ,1,1,1,-6").unwrap().category, "music");
     assert_eq!(parse_duck_order("#duck:\tmusic,1,1,1,-6").unwrap().category, "\tmusic");
-    assert_eq!(parse_duck_order("#duck:,1,1,1,-6").unwrap().category, ALL_CATEGORIES);
+    assert_eq!(parse_duck_order("#duck:,1,1,1,-6").unwrap().category, "");
     assert_eq!(parse_duck_order("x#duck:music,1,1,1,-6").unwrap().category, ":music");
 }
 
@@ -51,9 +48,9 @@ fn a_duck_category_is_the_rest_before_the_first_comma_without_spaces() {
 #[test]
 fn a_duck_time_is_the_number_its_field_starts_with_in_thousandths() {
     let o = parse_duck_order("#duck:music,  500ms,x,1e3 ,-6").unwrap();
-    assert_eq!(o.attack, 500.0 * MS_TO_SECONDS);
+    assert_eq!(o.attack, 0.5);
     assert_eq!(o.hold, 0.0);
-    assert_eq!(o.release, 1000.0 * MS_TO_SECONDS);
+    assert_eq!(o.release, 1.0);
 }
 
 /// 0x005B9994: a missing comma keeps the rest, which is read again: the last number present fills the fields after
@@ -61,15 +58,15 @@ fn a_duck_time_is_the_number_its_field_starts_with_in_thousandths() {
 #[test]
 fn a_missing_duck_field_reads_the_last_number_again() {
     let o = parse_duck_order("#duck:music,500,250").unwrap();
-    assert_eq!(o.attack, 500.0 * MS_TO_SECONDS);
-    assert_eq!(o.hold, 250.0 * MS_TO_SECONDS);
-    assert_eq!(o.release, 250.0 * MS_TO_SECONDS);
-    assert_eq!(o.gain, decibels_to_gain(250.0));
+    assert_eq!(o.attack, 0.5);
+    assert_eq!(o.hold, 0.25);
+    assert_eq!(o.release, 0.25);
+    assert_eq!(o.gain, 1.0);
     // No comma at all: the category is the whole rest and every field reads it, which starts with no number.
     let bare = parse_duck_order("#duck:music").unwrap();
     assert_eq!(bare.category, "music");
     assert_eq!((bare.attack, bare.hold, bare.release), (0.0, 0.0, 0.0));
-    assert_eq!(bare.gain, decibels_to_gain(0.0));
+    assert_eq!(bare.gain, 1.0);
     // A negative number repeated into the later fields drops the order (0x005B9B26).
     assert!(parse_duck_order("#duck:music,-5").is_none());
 }
@@ -95,25 +92,21 @@ pub(super) fn released(attack: f32, hold: f32, release: f32, gain: f32) -> DuckE
 }
 
 // 0x005B6327..0x005B634D: t += dt, gain = 1 - t·(1 - G)/A.
+/// SoundDuck::Update (0x005B6270) completes the attack strictly after its duration.
 #[test]
-fn the_attack_lowers_the_gain_from_1_by_its_timer() {
+fn attack_reaches_the_target_before_it_enters_hold() {
     let mut e = envelope(1.0, 0.5, 2.0, 0.5);
-    assert_eq!(e.step(0.25, true), Some(0.875));
-    assert_eq!(e.step(0.25, true), Some(0.75));
-    assert_eq!((e.stage, e.t), (DuckStage::Attack, 0.5));
+    for (dt, gain, elapsed, stage) in [
+        (0.25, 0.875, 0.25, DuckStage::Attack),
+        (0.25, 0.75, 0.5, DuckStage::Attack),
+        (0.5, 0.5, 1.0, DuckStage::Attack),
+        (0.25, 0.5, 0.0, DuckStage::Hold),
+    ] {
+        assert_eq!(e.step(dt, true), Some(gain));
+        assert_eq!((e.stage, e.t), (stage, elapsed));
+    }
 }
 
-// 0x005B635F..0x005B6366: the attack ends only when the timer is strictly past it.
-#[test]
-fn the_attack_ends_only_strictly_past_its_length() {
-    let mut e = envelope(1.0, 0.5, 2.0, 0.5);
-    assert_eq!(e.step(1.0, true), Some(0.5));
-    assert_eq!((e.stage, e.t), (DuckStage::Attack, 1.0));
-    e.step(0.25, true);
-    assert_eq!(e.stage, DuckStage::Hold);
-}
-
-// 0x005B6368..0x005B6380: into the hold at exactly G, the timer zeroed, nothing carried over, no further stage.
 #[test]
 fn the_attack_ends_into_the_hold_at_the_gain_from_0() {
     let mut e = envelope(1.0, 0.0, 2.0, 0.5);
@@ -124,29 +117,21 @@ fn the_attack_ends_into_the_hold_at_the_gain_from_0() {
 }
 
 // 0x005B62EE..0x005B62F2: with the stopped flag clear the hold does nothing.
+/// 0x005B6270 starts counting the hold only after OnStop and releases at equality.
 #[test]
-fn the_hold_waits_while_the_event_plays() {
+fn hold_counts_only_stopped_time() {
     let mut e = envelope(1.0, 0.5, 2.0, 0.5);
     e.step(2.0, true);
     for _ in 0..4 {
         assert_eq!(e.step(10.0, true), Some(0.5));
+        assert_eq!((e.stage, e.t), (DuckStage::Hold, 0.0));
     }
-    assert_eq!((e.stage, e.t), (DuckStage::Hold, 0.0));
+    for (stage, elapsed) in [(DuckStage::Hold, 0.25), (DuckStage::Release, 0.0)] {
+        assert_eq!(e.step(0.25, false), Some(0.5));
+        assert_eq!((e.stage, e.t), (stage, elapsed));
+    }
 }
 
-// 0x005B62F8..0x005B6322: stopped, the hold counts; at t >= H (equality too) the release begins from 0, gain still
-// G.
-#[test]
-fn the_hold_counts_once_stopped_and_releases_at_its_length() {
-    let mut e = envelope(1.0, 0.5, 2.0, 0.5);
-    e.step(2.0, true);
-    assert_eq!(e.step(0.25, false), Some(0.5));
-    assert_eq!((e.stage, e.t), (DuckStage::Hold, 0.25));
-    assert_eq!(e.step(0.25, false), Some(0.5));
-    assert_eq!((e.stage, e.t), (DuckStage::Release, 0.0));
-}
-
-// 0x005B6327 reads no stopped flag: a stop in the attack lets it end, then the hold counts from 0.
 #[test]
 fn a_stop_in_the_attack_does_not_cut_it_short() {
     let mut e = envelope(1.0, 0.5, 2.0, 0.5);

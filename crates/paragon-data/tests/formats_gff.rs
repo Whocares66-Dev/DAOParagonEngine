@@ -150,9 +150,8 @@ fn the_installs_gff4_files_read() {
             tally.files += 1;
             match gff4::File::parse(&bytes) {
                 Ok(file) => {
-                    if let Some(root) = file.root() {
-                        walk_gff4(&root, DEPTH, &mut tally);
-                    }
+                    let root = file.root().unwrap_or_else(|| panic!("{name}: no root struct"));
+                    walk_gff4(&root, DEPTH, &mut tally);
                 }
                 Err(e) => wrong.push(format!("{name}: {e}")),
             }
@@ -160,6 +159,8 @@ fn the_installs_gff4_files_read() {
     }
     println!("GFF4 files read by extension: {counts:?}");
     tally.print();
+    assert!(tally.structs > tally.files, "no nested structs read");
+    assert!(tally.values > tally.missing, "no fields resolved");
     assert!(
         wrong.is_empty(),
         "{} of {} files are refused, the first: {:#?}",
@@ -194,6 +195,8 @@ fn the_installs_gff3_files_read() {
     }
     println!("GFF3 files read by extension: {counts:?}");
     tally.print();
+    assert!(tally.structs > tally.files, "no nested structs read");
+    assert!(tally.values > tally.missing, "no fields resolved");
     assert!(
         wrong.is_empty(),
         "{} of {} files are refused, the first: {:#?}",

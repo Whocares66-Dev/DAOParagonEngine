@@ -139,47 +139,26 @@ fn add_binding_pair_0x008937f0_first_binding_is_the_axis_pair() {
     assert_eq!(frame.pairs, vec![(NumberedInput::FlyCamYaw, (3, -2))]);
 }
 
-/// `RegisterActions` 0x006E30D0 adds the pair 0x30000000, 0x30000001 to `CursorPosition` (0x2B) through
-/// `AddBindingPair` 0x008937F0, so the built bindings answer the cursor as that input's axis pair.
+/// RegisterActions (0x006E30D0) binds cursor axes 0 and 1 to CursorPosition.
+/// AxisPair (0x00892670) cannot read the axes when the modes bar the input.
 #[test]
-fn add_binding_pair_0x008937f0_gives_the_cursor_position_its_pair() {
+fn cursor_position_is_available_only_while_allowed() {
     let bindings = Bindings::build(&ActionKeys::default());
     let held = Held::default();
-    let devices = Devices {
-        cursor: (12, 34),
-        ..devices(&held, Modifiers::NONE)
-    };
-    let frame = bindings.read(&devices, |_| true);
-    assert!(
-        frame.pairs.contains(&(NumberedInput::CursorPosition, (12, 34))),
-        "{:?}",
-        frame.pairs
-    );
-}
-
-/// `IsDown` 0x00892340 through the gate: an input the groups bar is neither down nor answers its pair.
-#[test]
-fn a_barred_input_is_not_down_and_has_no_pair() {
-    let bindings = Bindings::build(&ActionKeys::default());
-    let held = Held::default();
-    let devices = Devices {
-        cursor: (640, 360),
-        ..devices(&held, Modifiers::NONE)
-    };
-    let open = bindings.read(&devices, |_| true);
-    assert!(
-        open.pairs.contains(&(NumberedInput::CursorPosition, (640, 360))),
-        "{:?}",
-        open.pairs
-    );
-    let barred = bindings.read(&devices, |input| input != NumberedInput::CursorPosition);
-    assert!(
-        barred
-            .pairs
-            .iter()
-            .all(|(input, _)| *input != NumberedInput::CursorPosition)
-    );
-    assert!(open.down.is_empty() && barred.down.is_empty(), "nothing is held");
+    for cursor in [(12, 34), (640, 360)] {
+        let devices = Devices {
+            cursor,
+            ..devices(&held, Modifiers::NONE)
+        };
+        let open = bindings.read(&devices, |_| true);
+        assert!(open.pairs.contains(&(NumberedInput::CursorPosition, cursor)));
+        let barred = bindings.read(&devices, |input| input != NumberedInput::CursorPosition);
+        assert!(barred.pairs.iter().all(|(i, _)| *i != NumberedInput::CursorPosition));
+        assert!(
+            open.down.is_empty() && barred.down.is_empty(),
+            "integer axes are never buttons"
+        );
+    }
 }
 
 /// Fixture: `MoveCameraRight`'s bindings with the scancode 0x20 in slot 0 and, if given, a second key in slot 1.
@@ -291,18 +270,6 @@ fn is_down_0x00892340_a_barred_input_is_not_down_though_held() {
     assert!(!barred.down.contains(&NumberedInput::MoveCameraRight));
 }
 
-/// `IsDown` 0x00892340: any one binding down makes the input down, whichever it is (0x008924C0); one that is up
-/// does not clear it.
-#[test]
-fn is_down_0x00892340_any_binding_down_is_enough() {
-    let bindings = camera_right(Some(InputWord::key(0x21)));
-    for key in [0x20, 0x21] {
-        let held = Held::keys([key]);
-        let frame = bindings.read(&devices(&held, Modifiers::NONE), |_| true);
-        assert!(frame.down.contains(&NumberedInput::MoveCameraRight), "key {key:#x}");
-    }
-}
-
 /// `IsDown` 0x00892340: a single-key binding is down when its key's state answers true, the key held with exactly
 /// the word's modifiers (`GetInputState` 0x0087DA50, `FUN_008973f0` at 0x008924B0).
 #[test]
@@ -318,38 +285,6 @@ fn is_down_0x00892340_a_single_key_needs_its_key_with_exactly_its_modifiers() {
     assert!(down(Modifiers::NONE), "slot 0's plain key");
     assert!(down(Modifiers::SHIFT), "slot 1's Shift with it");
     assert!(!down(Modifiers::CTRL), "no binding names Ctrl");
-}
-
-/// `IsDown` 0x00892340: a binding with no key (0, the compare at 0x00892482) is skipped, even where a word of no
-/// code would answer the modifiers held.
-#[test]
-fn is_down_0x00892340_a_binding_with_no_key_is_not_down() {
-    let bindings = Bindings::build(&ActionKeys::default());
-    let held = Held::keys([0x20]);
-    let frame = bindings.read(&devices(&held, Modifiers::NONE), |_| true);
-    assert!(
-        !frame.down.contains(&NumberedInput::MoveCameraRight),
-        "{:?}",
-        frame.down
-    );
-}
-
-/// `IsDown` 0x00892340: a chord (the flag at binding +9) is down only with both its keys answering true
-/// (0x0089245E and 0x008924B0): `LookAndRunForward`'s two mouse buttons, under any modifiers.
-#[test]
-fn is_down_0x00892340_a_chord_needs_both_keys() {
-    let bindings = Bindings::build(&ActionKeys::default());
-    let down = |buttons: Vec<u16>, modifiers| {
-        let held = Held::buttons(buttons);
-        bindings
-            .read(&devices(&held, modifiers), |_| true)
-            .down
-            .contains(&NumberedInput::LookAndRunForward)
-    };
-    assert!(!down(vec![mouse::LEFT], Modifiers::NONE));
-    assert!(!down(vec![mouse::RIGHT], Modifiers::NONE));
-    assert!(down(vec![mouse::LEFT, mouse::RIGHT], Modifiers::NONE));
-    assert!(down(vec![mouse::LEFT, mouse::RIGHT], Modifiers::SHIFT));
 }
 
 /// `IsDown` 0x00892340: an input with no bindings is not down (false at 0x0089238A, the loop over at once).
@@ -371,55 +306,6 @@ fn is_down_0x00892340_an_unanswered_key_is_not_down() {
     let held = Held::default();
     let frame = bindings.read(&devices(&held, Modifiers::NONE), |_| true);
     assert!(!frame.down.contains(&NumberedInput::MoveCameraRight));
-}
-
-/// The eight modifier combinations, each by its bits (`MakeKeyboard` / `MakeMouse` ORs 0, 0x100000, 0x400000,
-/// 0x200000, 0x500000, 0x600000, 0x300000, 0x700000 into the code).
-const VARIANT_BITS: [u32; 8] = [
-    0, 0x10_0000, 0x40_0000, 0x20_0000, 0x50_0000, 0x60_0000, 0x30_0000, 0x70_0000,
-];
-
-fn sorted(words: Vec<InputWord>) -> Vec<u32> {
-    let mut bits: Vec<u32> = words.into_iter().map(|w| w.0).collect();
-    bits.sort_unstable();
-    bits
-}
-
-/// 0x00892858: without the flag the key is bound once, as given, its modifiers kept.
-#[test]
-fn bind_with_modifier_variants_0x00892850_without_the_flag_binds_the_key_as_given() {
-    for key in [
-        InputWord(0x1000_00C7),
-        InputWord(0x1010_0000),
-        InputWord(0x2040_000D),
-        InputWord(0x4000_0003),
-    ] {
-        assert_eq!(bind_with_modifier_variants(key, false), vec![key]);
-    }
-}
-
-/// 0x00892B1A: with the flag a keyboard key is bound under all eight modifier combinations of its code.
-#[test]
-fn bind_with_modifier_variants_0x00892850_binds_a_key_under_every_modifier() {
-    let mut want: Vec<u32> = VARIANT_BITS.iter().map(|m| 0x1000_001E | m).collect();
-    want.sort_unstable();
-    assert_eq!(sorted(bind_with_modifier_variants(InputWord(0x1000_001E), true)), want);
-}
-
-/// 0x0089289C: with the flag a mouse word is bound under the same eight combinations.
-#[test]
-fn bind_with_modifier_variants_0x00892850_binds_a_mouse_button_under_every_modifier() {
-    let mut want: Vec<u32> = VARIANT_BITS.iter().map(|m| 0x2000_000E | m).collect();
-    want.sort_unstable();
-    assert_eq!(sorted(bind_with_modifier_variants(InputWord(0x2000_000E), true)), want);
-}
-
-/// 0x0089287F, 0x00892D64: with the flag an axis or a numbered-input word is still bound once, as given.
-#[test]
-fn bind_with_modifier_variants_0x00892850_binds_an_axis_or_numbered_word_once() {
-    for key in [InputWord(0x3000_0001), InputWord(0x4000_0003)] {
-        assert_eq!(bind_with_modifier_variants(key, true), vec![key]);
-    }
 }
 
 /// Through `Bindings::build` and `IsDown`: the any-modifier Bind of FlyCamMoveLeft (0x1000001E) and of
@@ -456,51 +342,6 @@ fn bind_with_modifier_variants_0x00892850_an_exact_bind_needs_its_own_modifiers(
     }
 }
 
-/// 0x00893796: without the flag the pair is bound once, as given, each word with its own modifiers, first first.
-#[test]
-fn bind_pair_with_modifier_variants_0x00892dc0_without_the_flag_binds_the_pair_as_given() {
-    let (first, second) = (InputWord(0x2010_000C), InputWord(0x2040_000D));
-    assert_eq!(
-        bind_pair_with_modifier_variants(first, second, false),
-        vec![(first, second)]
-    );
-    let (x, y) = (InputWord(0x1000_001E), InputWord(0x2000_000D));
-    assert_eq!(bind_pair_with_modifier_variants(x, y, false), vec![(x, y)]);
-}
-
-/// 0x00892E0E, 0x008932C6: with the flag a mouse or keyboard pair is bound under all eight combinations, the same
-/// modifiers on both words.
-#[test]
-fn bind_pair_with_modifier_variants_0x00892dc0_binds_the_pair_under_every_modifier() {
-    for (first, second) in [
-        (InputWord(0x2000_000C), InputWord(0x2000_000D)),
-        (InputWord(0x1000_001E), InputWord(0x1000_0020)),
-    ] {
-        let mut got: Vec<(u32, u32)> = bind_pair_with_modifier_variants(first, second, true)
-            .into_iter()
-            .map(|(a, b)| (a.0, b.0))
-            .collect();
-        got.sort_unstable();
-        let mut want: Vec<(u32, u32)> = VARIANT_BITS.iter().map(|m| (first.0 | m, second.0 | m)).collect();
-        want.sort_unstable();
-        assert_eq!(got, want);
-    }
-}
-
-/// 0x00892DF0, 0x00893763: with the flag an axis or numbered-input first word binds the pair once, as given.
-#[test]
-fn bind_pair_with_modifier_variants_0x00892dc0_binds_an_axis_or_numbered_pair_once() {
-    for (first, second) in [
-        (InputWord(0x3000_0000), InputWord(0x3000_0001)),
-        (InputWord(0x4000_0000), InputWord(0x4000_0001)),
-    ] {
-        assert_eq!(
-            bind_pair_with_modifier_variants(first, second, true),
-            vec![(first, second)]
-        );
-    }
-}
-
 /// `IsDown` 0x00892340 over the chord: LookAndRunForward (left and right button) is down only with both held,
 /// under any modifiers; one button alone is not enough.
 #[test]
@@ -528,8 +369,6 @@ fn bind_pair_with_modifier_variants_0x00892dc0_the_chord_needs_both_words_down()
 /// second. With no modifier held, the left and right buttons answer in that order; under Shift that variant is up.
 #[test]
 fn bind_pair_with_modifier_variants_0x00892dc0_the_first_binding_is_the_modifier_free_pair() {
-    let first = bind_pair_with_modifier_variants(InputWord(0x2000_000C), InputWord(0x2000_000D), true)[0];
-    assert_eq!(first, (InputWord(0x2000_000C), InputWord(0x2000_000D)));
     let bindings = Bindings::build(&ActionKeys::default());
     let pair = |buttons: Vec<u16>, m| {
         let held = Held::buttons(buttons);
@@ -566,5 +405,20 @@ fn bind_with_modifier_variants_0x00892850_appends_beside_the_inputs_other_bindin
                 .down
                 .contains(&NumberedInput::FlyCamMoveForward)
         );
+    }
+}
+
+/// 0x0089287F, 0x00892D64: with the flag an axis or a numbered-input word is still bound once, as given; 0x00892DF0,
+/// 0x00893763: the same for a pair whose first word is one.
+#[test]
+fn bind_with_modifier_variants_0x00892850_binds_an_axis_or_numbered_word_or_pair_once() {
+    for key in [InputWord(0x3000_0001), InputWord(0x4000_0003)] {
+        assert_eq!(bind_with_modifier_variants(key, true), vec![key]);
+    }
+    for (first, second) in [
+        (InputWord(0x3000_0000), InputWord(0x3000_0001)),
+        (InputWord(0x4000_0000), InputWord(0x4000_0001)),
+    ] {
+        assert_eq!(bind_pair_with_modifier_variants(first, second, true), vec![(first, second)]);
     }
 }

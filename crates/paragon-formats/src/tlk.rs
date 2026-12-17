@@ -250,45 +250,32 @@ fn encode_raw(slots: &[(u32, Option<&str>)]) -> Vec<u8> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
 
     #[test]
     fn proof_tlk_lookup_uses_the_slot_list_without_a_version_gate() {
         // CTlkTable::LoadFile (0x004E5810) stores the image. TlkFile::FindString
         // (0x004E47F0) probes field 0x4a39 without checking the TLK-specific version.
-        let mut bytes = tlk_bytes(3, &[(73, Some("Found"))]);
+        let mut bytes = encode_with_slots(3, &[(73, Some("Found"))]);
         bytes[16..20].copy_from_slice(b"V0.3");
         let text = Table::parse(bytes).ok().and_then(|table| table.find_string(73));
         assert_eq!(text.as_deref(), Some("Found"));
     }
 
-    /// A talk table as the game lays one out: the header, the templates `TLK ` (its list held in place) and `STRN`
-    /// (an id and a text by offset), the data at 96: the top struct, the list of `slots.len()` slots each put where
-    /// the game's search would put it, then the texts. A text of none is a null offset.
-    pub(crate) fn tlk_bytes(slot_count: usize, strings: &[(u32, Option<&str>)]) -> Vec<u8> {
-        encode_with_slots(slot_count, strings)
-    }
-
-    /// A talk table of these slots in this order.
-    pub(crate) fn raw_tlk(slots: &[(u32, Option<&str>)]) -> Vec<u8> {
-        encode_raw(slots)
-    }
-
-    /// The hash shall be the exe's: the slot the search starts at for an id.
+    /// Fixed 32-bit results from TlkFile::FindString (0x004E47F0), before reducing modulo the slot count.
     #[test]
     fn the_hash_is_the_exes_integer_mix() {
-        let reference = |id: u32| {
-            let a = (id << 15).wrapping_add(!id);
-            let c = (a >> 12) ^ a;
-            let a = c.wrapping_mul(5);
-            let c = ((a >> 4) ^ a).wrapping_mul(0x809);
-            (c >> 16) ^ c
-        };
-        for id in [0, 1, 238_912, 0x7FFF_FFFF, EMPTY] {
-            assert_eq!(hash(id), reference(id));
+        for (id, expected) in [
+            (0, 0xCAA3_CAA3),
+            (1, 0x12D6_0BF6),
+            (2, 0x25AC_1FE5),
+            (238_912, 0xD797_5683),
+            (0x7FFF_FFFF, 0x7827_B96A),
+            (0xFFFF_FFFF, 0xBD55_FC18),
+        ] {
+            assert_eq!(hash(id), expected, "{id}");
         }
-        assert_ne!(hash(1), hash(2));
     }
 
     /// An id shall be found from its hash's slot on, past slots of other ids, and its text answered; an id the table
@@ -297,7 +284,7 @@ pub(crate) mod tests {
     fn an_id_is_found_from_its_hashs_slot_and_an_absent_id_is_not() {
         let mut strings: Vec<(u32, Option<&str>)> = (0..12).map(|i| (1000 + i, Some("text"))).collect();
         strings[3].1 = Some("three");
-        let t = Table::parse(tlk_bytes(16, &strings)).unwrap();
+        let t = Table::parse(encode_with_slots(16, &strings)).unwrap();
         assert_eq!(t.len(), 16);
         assert_eq!(t.find_string(1003).as_deref(), Some("three"));
         for (id, _) in &strings {
@@ -306,49 +293,44 @@ pub(crate) mod tests {
         assert_eq!(t.find_string(5), None);
     }
 
-    /// An id whose text is a null offset shall be found with the empty text, not passed over.
-    #[test]
-    fn an_id_with_a_null_text_is_found_empty() {
-        let t = Table::parse(tlk_bytes(4, &[(7, None), (8, Some("eight"))])).unwrap();
-        assert_eq!(t.find_string(7).as_deref(), Some(""));
-        assert_eq!(t.find_string(8).as_deref(), Some("eight"));
-    }
-
-    /// The search shall stop at the first free slot it meets: an id placed beyond a free slot from its hash's slot
-    /// is not found, and of two slots of one id the first the search meets answers.
+    /// TlkFile::FindString (0x004E47F0) checks equality before the free-slot sentinel. The probe for
+    /// 42 starts at slot zero (0x7796CCB4 modulo four). Lay out these slots without using the encoder's hash.
     #[test]
     fn the_search_stops_at_a_free_slot_and_takes_the_first_slot_of_an_id() {
-        let id = 42;
-        let start = hash(id) as usize % 4;
-        let mut slots: Vec<(u32, Option<&str>)> = vec![(EMPTY, None); 4];
-        slots[(start + 1) % 4] = (id, Some("beyond"));
-        let t = Table::parse(raw_tlk(&slots)).unwrap();
-        assert_eq!(t.find_string(id), None);
-        slots[start] = (id, Some("first"));
-        let t = Table::parse(raw_tlk(&slots)).unwrap();
-        assert_eq!(t.find_string(id).as_deref(), Some("first"));
+        let free = (u32::MAX, None);
+        let duplicate = (42, Some("beyond"));
+        for (slots, expected) in [
+            ([free, duplicate, free, free], None),
+            ([(42, Some("first")), duplicate, free, free], Some("first")),
+        ] {
+            let t = Table::parse(encode_raw(&slots)).unwrap();
+            assert_eq!(t.find_string(42).as_deref(), expected);
+        }
     }
 
-    /// A table with no free slot shall be searched whole, once round.
+    /// A null text answers empty. Even 0xFFFFFFFF finds a free slot. A full table stops after one circuit.
     #[test]
-    fn a_full_table_is_searched_once_round() {
-        let t = Table::parse(tlk_bytes(3, &[(1, Some("a")), (2, Some("b")), (3, Some("c"))])).unwrap();
-        assert_eq!(t.find_string(2).as_deref(), Some("b"));
-        assert_eq!(t.find_string(4), None);
-    }
-
-    /// An id of 0xFFFFFFFF shall be found in the first free slot the search meets, empty, as the exe finds it.
-    #[test]
-    fn the_free_slots_id_finds_a_free_slot() {
-        let t = Table::parse(tlk_bytes(4, &[(1, Some("a"))])).unwrap();
-        assert_eq!(t.find_string(EMPTY).as_deref(), Some(""));
-        assert_eq!(t.ids().filter(|&i| i == EMPTY).count(), 3);
+    fn lookup_distinguishes_empty_text_and_free_slots_from_absent_ids() {
+        let null_text = [(7, None), (8, Some("eight"))];
+        let full = [(1, Some("a")), (2, Some("b")), (3, Some("c"))];
+        let sparse = [(1, Some("a"))];
+        for (count, strings, free, lookups) in [
+            (4, &null_text[..], 2, [(7, Some("")), (8, Some("eight"))]),
+            (3, &full[..], 0, [(2, Some("b")), (4, None)]),
+            (4, &sparse[..], 3, [(u32::MAX, Some("")), (1, Some("a"))]),
+        ] {
+            let t = Table::parse(encode_with_slots(count, strings)).unwrap();
+            assert_eq!(t.ids().filter(|&i| i == u32::MAX).count(), free);
+            for (id, expected) in lookups {
+                assert_eq!(t.find_string(id).as_deref(), expected, "{id}");
+            }
+        }
     }
 
     /// A table of no strings, its list null, shall find nothing.
     #[test]
     fn a_table_of_no_strings_finds_nothing() {
-        let mut bytes = tlk_bytes(1, &[]);
+        let mut bytes = encode_with_slots(1, &[]);
         bytes[96..100].copy_from_slice(&NULL.to_le_bytes());
         let t = Table::parse(bytes).unwrap();
         assert!(t.is_empty());
@@ -359,7 +341,7 @@ pub(crate) mod tests {
     /// 0.5 and bytes cut short, and find nothing, with no panic, for a text whose offset runs past the bytes.
     #[test]
     fn another_type_version_05_or_a_cut_file_is_refused_and_a_text_past_the_end_is_nothing() {
-        let good = tlk_bytes(2, &[(9, Some("nine"))]);
+        let good = encode_with_slots(2, &[(9, Some("nine"))]);
         let mut other = good.clone();
         other[12..16].copy_from_slice(b"G2DA");
         assert_eq!(Table::parse(other).unwrap().find_string(9).as_deref(), Some("nine"));

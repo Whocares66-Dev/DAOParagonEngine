@@ -588,8 +588,6 @@ mod tests {
 
         let elems = w.structs(root, 1, 2);
         assert_eq!(elems.len(), 2);
-        assert_eq!(elems[0].at % 16, 0);
-        assert_eq!(elems[1].at, elems[0].at + 16);
         w.vector4(elems[0], 1, [1.0, 0.0, 0.0, 0.0]);
         w.vector4(elems[1], 1, [0.0, 1.0, 0.0, 0.0]);
 
@@ -603,6 +601,9 @@ mod tests {
         let r = file.root().unwrap();
         let list = r.structs(1);
         assert_eq!(list.len(), 2);
+        // The consumer steps through the saved list by template size (0x004D5470).
+        assert_eq!(list[0].offset() % 16, 0);
+        assert_eq!(list[1].offset(), list[0].offset() + 16);
         assert_eq!(list[0].vector4(1), Some([1.0, 0.0, 0.0, 0.0]));
         assert_eq!(list[1].vector4(1), Some([0.0, 1.0, 0.0, 0.0]));
         assert!(r.is_unset(2));
@@ -611,7 +612,8 @@ mod tests {
         assert!(r.is_unset(5));
     }
 
-    /// Template fields in the saved file shall be sorted stably by label while keeping their alignment-ordered offsets.
+    /// TemplateView::FindFieldById (0x004D5230) binary-searches labels. The saved order must
+    /// differ here from both insertion order and the alignment order of the values.
     #[test]
     fn fields_sorted_by_label_with_alignment_offsets() {
         let mut w = Writer::new("T", "V1");
@@ -619,8 +621,8 @@ mod tests {
             "R",
             &[
                 FieldSpec::scalar(30, Type::U8),
-                FieldSpec::scalar(10, Type::U64),
-                FieldSpec::scalar(20, Type::U16),
+                FieldSpec::scalar(20, Type::U64),
+                FieldSpec::scalar(10, Type::U16),
             ],
         );
         w.u8(root, 30, 3);
@@ -629,6 +631,6 @@ mod tests {
         let tmpl = &file.templates()[0];
         assert_eq!(tmpl.size, 16); // 8 (u64) + 2 (u16) + 1 (u8) = 11 -> rounded to 16
         let labels: Vec<(u32, u32)> = tmpl.fields.iter().map(|f| (f.label, f.offset)).collect();
-        assert_eq!(labels, vec![(10, 0), (20, 8), (30, 10)]);
+        assert_eq!(labels, vec![(10, 8), (20, 0), (30, 10)]);
     }
 }

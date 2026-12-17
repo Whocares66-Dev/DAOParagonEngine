@@ -386,16 +386,25 @@ fn a_travelling_world_map_survives_the_gui_modes_leave_for_an_area_change() {
 }
 
 /// `UseWorldMapAsScreen` 0x006C6060 makes the world map the load's screen (`SetScreen(0x10)` at 0x006C60B3) only
-/// with a travel state that is not 0, and only for a kind that calls it. A state of 0 leaves the load its own
-/// screen.
+/// with its scene up and a travel state that is not 0 when the kind is set, and only for a kind that calls it. A state
+/// of 0 leaves the load its own screen.
 #[test]
 fn use_world_map_as_screen_makes_the_map_the_loads_screen_only_with_a_travel() {
     let mut w = crate::world::World::default();
+    w.interface_mut()
+        .gui_shown
+        .insert(crate::gui::full_screen::Screen::WorldMap.id());
     w.set_load_kind(7);
     assert!(!w.loading_screen_is_world_map(), "no travel: the load's own screen");
     w.world_map_complete_random_encounter();
+    assert!(
+        !w.loading_screen_is_world_map(),
+        "a journey after the kind changes nothing"
+    );
+    w.set_load_kind(7);
     assert!(w.loading_screen_is_world_map());
     w.world_map_start_travelling("ran270ar", "start", None);
+    w.set_load_kind(7);
     assert!(w.loading_screen_is_world_map(), "any state but 0");
 }
 

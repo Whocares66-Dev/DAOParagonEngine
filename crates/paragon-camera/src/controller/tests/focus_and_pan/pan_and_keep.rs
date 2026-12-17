@@ -143,7 +143,7 @@ fn player_pan_0x007703f0_a_still_mouse_leaves_the_drag() {
 #[test]
 fn player_pan_0x007703f0_the_arrows_pan_each_axis_at_the_pan_speed() {
     let held = Vec3::new(2.0, 1.0, 0.0);
-    let step = PAN_SPEED * QUARTER;
+    let step = 5.0;
     for (name, way, want) in [
         ("right", [1.0, 0.0], Vec3::new(step, 0.0, 0.0)),
         ("up", [0.0, 1.0], Vec3::new(0.0, step, 0.0)),
@@ -172,14 +172,7 @@ fn player_pan_0x007703f0_the_arrows_leave_a_grab_and_move_its_pan() {
     let stage = pan_stage(false, None);
     c.player_pan(&rig_seeing(), &stage.frame(), &creature(), &keys(1.0, 0.0), QUARTER);
     assert_eq!((c.drag_anchor, c.drag), (Some(ANCHOR), drag));
-    assert_eq!(c.pan, Vec3::new(1.0 + PAN_SPEED * QUARTER, 0.0, 0.0));
-}
-
-/// The drag's offset for an anchor and a cursor: the ground under the first less the ground under the second.
-fn ground_between(anchor: [i32; 2], cursor: [i32; 2]) -> Vec3 {
-    let held = ground(anchor, 0.0).expect("the fixture's ground is everywhere");
-    let under = ground(cursor, 0.0).expect("the fixture's ground is everywhere");
-    Vec3::new(held.x - under.x, held.y - under.y, 0.0)
+    assert_eq!(c.pan, Vec3::new(6.0, 0.0, 0.0));
 }
 
 /// `PlayerPan` (0x007703F0): a drag's first frame anchors at the cursor less the pan input, which is the
@@ -194,7 +187,7 @@ fn player_pan_0x007703f0_anchors_a_new_grab_past_the_cursor_by_the_movement() {
     // The mouse moved by (4, -2): the pan input is the movement negated.
     c.player_pan(&rig_seeing(), &stage.frame(), &creature(), &dragged(-4.0, 2.0), FRAME);
     assert_eq!(c.drag_anchor, Some([104, 98]));
-    assert_eq!(c.drag, ground_between([104, 98], cursor));
+    assert_eq!(c.drag, Vec3::new(0.039_999_96, 0.020_000_04, 0.0));
     assert_eq!(c.pan, held);
 }
 
@@ -207,7 +200,7 @@ fn player_pan_0x007703f0_drags_from_the_anchor_and_keeps_the_drag_beside_the_pan
     let mut c = panning(held, Vec3::new(1.0, 1.0, 0.0), Some(anchor));
     let stage = pan_stage(false, Some(cursor));
     c.player_pan(&rig_seeing(), &stage.frame(), &creature(), &dragged(-1.0, -1.0), FRAME);
-    assert_eq!(c.drag, ground_between(anchor, cursor));
+    assert_eq!(c.drag, Vec3::new(-0.079_999_98, -0.080_000_01, 0.0));
     assert_eq!((c.pan, c.drag_anchor), (held, Some(anchor)));
 }
 
@@ -415,18 +408,6 @@ fn is_pan_dragging_0x0076ef60_an_anchored_grab_is_dragging() {
     }
 }
 
-/// `IsTacticalView` (0x0076EF10) answers the view flag (+0x90), set as well as clear.
-#[test]
-fn is_tactical_view_answers_the_view_flag() {
-    for tactical in [true, false] {
-        let c = CameraController {
-            tactical,
-            ..CameraController::default()
-        };
-        assert_eq!(c.is_tactical_view(), tactical);
-    }
-}
-
 // `SyncZoomToScene` (0x0076FD70, over the base's 0x007EE980).
 
 /// `SyncZoomToScene` (0x007EE980) puts the rig's zoom on the normalised setting and leaves the setting.
@@ -482,47 +463,37 @@ fn ease_focus_back_to_target_0x0076f470_the_length_by_the_3d_distance() {
         ("no distance", Vec3::ZERO, 0.6),
         ("12 m", Vec3::new(12.0, 0.0, 0.0), 0.48),
         ("24 m", Vec3::new(24.0, 0.0, 0.0), 0.36),
-        (
-            "3 m across and 4 m up",
-            Vec3::new(3.0, 0.0, 4.0),
-            FOCUS_EASE_SECONDS * (1.0 - 5.0 / BACK_FAR),
-        ),
+        ("3 m across and 4 m up", Vec3::new(3.0, 0.0, 4.0), 0.55),
     ] {
         let seconds = eased_back(focus).focus_ease.seconds;
         assert!(close(seconds, want, 1e-6), "{name}: {seconds}");
     }
-    for d in [30.0, 45.0, 59.0, BACK_FAR] {
+    for d in [30.0, 45.0, 59.0, 60.0] {
         let seconds = eased_back(Vec3::new(d, 0.0, 0.0)).focus_ease.seconds;
-        assert_eq!(seconds, FOCUS_EASE_MIN_SECONDS, "d {d}");
+        assert_eq!(seconds, 0.3, "d {d}");
     }
 }
 
-/// `EaseFocusBackToTarget` (0x0076F470): past 60 m there is no ease; exactly 60 m eases.
+/// 0x0076F470 clears both offsets even past the 60 m cutoff and preserves the anchor.
 #[test]
-fn ease_focus_back_to_target_0x0076f470_past_60_m_no_ease() {
-    assert!(!eased_back(Vec3::new(0.0, 0.0, 60.5)).focus_ease.active);
-    assert!(eased_back(Vec3::new(0.0, BACK_FAR, 0.0)).focus_ease.active);
-}
-
-/// `EaseFocusBackToTarget` (0x0076F470): the ease starts from the focus with nothing elapsed and its value on
-/// the focus; past the cut the ease is not written at all.
-#[test]
-fn ease_focus_back_to_target_0x0076f470_eases_from_the_focus() {
-    let focus = Vec3::new(2.0, -3.0, 1.0);
-    let ease = eased_back(focus).focus_ease;
-    assert!(ease.active);
-    assert_eq!((ease.from, ease.elapsed, ease.current), (focus, 0.0, focus));
-    assert_eq!(eased_back(Vec3::new(0.0, 0.0, 61.0)).focus_ease, VectorEase::default());
-}
-
-/// `EaseFocusBackToTarget` (0x0076F470): both offsets are cleared whether it eases or cuts, and a drag's
-/// anchor stays.
-#[test]
-fn ease_focus_back_to_target_0x0076f470_clears_the_pan_either_way() {
-    for focus in [Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 61.0)] {
+fn focus_return_cuts_only_past_sixty_metres() {
+    for (focus, active) in [
+        (Vec3::new(2.0, -3.0, 1.0), true),
+        (Vec3::new(10.0, 0.0, 0.0), true),
+        (Vec3::new(0.0, 60.0, 0.0), true),
+        (Vec3::new(0.0, 0.0, 60.5), false),
+        (Vec3::new(0.0, 0.0, 61.0), false),
+    ] {
         let c = eased_back(focus);
-        assert_eq!((c.pan, c.drag), (Vec3::ZERO, Vec3::ZERO), "focus {focus:?}");
-        assert_eq!(c.drag_anchor, Some(ANCHOR), "focus {focus:?}");
+        assert_eq!((c.pan, c.drag), (Vec3::ZERO, Vec3::ZERO), "{focus:?}");
+        assert_eq!(c.drag_anchor, Some(ANCHOR));
+        let ease = c.focus_ease;
+        assert_eq!(ease.active, active, "{focus:?}");
+        if active {
+            assert_eq!((ease.from, ease.elapsed, ease.current), (focus, 0.0, focus));
+        } else {
+            assert_eq!(ease, VectorEase::default());
+        }
     }
 }
 

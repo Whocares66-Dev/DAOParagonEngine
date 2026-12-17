@@ -673,22 +673,10 @@ impl RenderTarget for MovieTarget {
 mod tests {
     use super::*;
 
+    /// The end-of-frame gate in frame.rs can hide the world alone or suppress
+    /// movies too. The render world must still submit off-screen texture updates.
     #[test]
-    fn set_blank_updates_flag_without_dropping_recorded_layers() {
-        let layers = Layers::default();
-        {
-            let mut inner = layers.0.lock().unwrap();
-            inner.on = true;
-            inner.blank = false;
-        }
-        layers.set_blank(true);
-        assert!(layers.0.lock().unwrap().blank);
-        layers.set_blank(false);
-        assert!(!layers.0.lock().unwrap().blank);
-    }
-
-    #[test]
-    fn blank_frame_clears_recorded_layers_and_returns_staging_counts() {
+    fn blanking_the_world_or_the_whole_frame_preserves_required_buffers() {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let Ok(adapter) = futures::executor::block_on(instance.request_adapter(&Default::default())) else {
             return;
@@ -699,6 +687,24 @@ mod tests {
         let blend = layers.blend(&device);
         let tex = own_texture(&device, (16, 16));
         let kept = blend.kept(&device, &tex);
+
+        for blank in [true, false] {
+            layers.record(
+                0,
+                1,
+                None,
+                [device.create_command_encoder(&Default::default()).finish()],
+            );
+            layers.set_blank(blank);
+            layers.extract();
+            let over = layers.take().expect("recorded movie survives set_blank");
+            assert_eq!(over.blank, blank);
+            assert!(!over.hide_movies);
+            assert!(matches!(over.buffers.as_slice(), [(0, Layer::Replay(_))]));
+            assert_eq!(layers.take_done(1), 0);
+            layers.finish_frame();
+            assert_eq!(layers.take_done(1), 1);
+        }
 
         // Place 0: Replay with command buffer (player 1) -> dropped, must increment done[1].
         let buf1 = device.create_command_encoder(&Default::default()).finish();
@@ -711,17 +717,6 @@ mod tests {
         layers.show(2, 3, &kept);
 
         layers.blank_frame();
-        {
-            let inner = layers.0.lock().unwrap();
-            assert!(inner.blank);
-            assert!(inner.hide_movies);
-            assert!(inner.recorded[0].is_none());
-            assert!(matches!(
-                inner.recorded[1],
-                Some((2, Layer::Kept { buffer: Some(_), .. }))
-            ));
-            assert!(inner.recorded[2].is_none());
-        }
         assert_eq!(layers.take_done(1), 1);
         assert_eq!(layers.take_done(2), 0);
         assert_eq!(layers.take_done(3), 0);

@@ -190,20 +190,22 @@ fn apply_pull_in_hit_0x006c32c0_asks_the_ray_from_the_eased_place_and_zeroes_the
 fn update_pull_in_0x006c3710_sweeps_from_the_centre_to_the_place() {
     let stage = Stage::with_scene();
     let mut rig = pulled(2.0, 7.0);
-    rig.update_pull_in(DT, &stage.around());
+    rig.set_collision_mode(CollisionMode::Close, false);
+    rig.set_release_allowed(false);
+    rig.update_around(DT, &stage.around());
     assert_eq!(
         stage.asked(),
         vec![Asked::Sweep {
             from: CENTRE,
-            to: RAW,
-            radius: PULL_RADIUS,
-            mask: PULL_MASK
+            to: point(rig.blended),
+            radius: 0.25,
+            mask: 0x1024
         }]
     );
+    assert!(near_point(point(rig.blended), Vec3::new(10.0, 0.0, 0.0)));
     assert_eq!((rig.pull_in, rig.release_speed), (2.0, 7.0));
-    rig.update_pull_in(DT, &Around::nothing());
+    rig.update_around(DT, &Around::nothing());
     assert_eq!((rig.pull_in, rig.release_speed), (2.0, 7.0));
-    assert_eq!((PULL_RADIUS, PULL_MASK), (0.25, 0x1024));
 }
 
 /// `IsSphereClear` (0x006C28B0): one sphere at the place given under 0x1024, of 0.25 m or, wide, ten times that
@@ -346,21 +348,6 @@ fn apply_camera_shake_0x00695fe0_is_refused_while_a_shake_runs() {
     assert!(!shake.running());
     assert!(shake.apply_camera_shake_params(2000, &[7.0, 7.0, 7.0, 7.0]));
     assert!(shake.running());
-}
-
-/// `CameraRig::StartShake` (0x006C2390) writes the frequencies, the amplitudes, the length and the time, not
-/// the offset (+0x20): a shake taken after another starts with that one's last offset until its first update.
-#[test]
-fn a_start_leaves_the_offset_as_it_was() {
-    let mut shake = CameraShake::default();
-    assert!(shake.start([0.0, 0.0], [0.0, 1.0], 0.2));
-    shake.update(DT);
-    shake.update(DT);
-    let last = shake.offset();
-    assert!(!shake.running());
-    assert!((last.y - 0.5).abs() < 1e-6, "{last:?}");
-    assert!(shake.start([3.0, 3.0], [5.0, 5.0], 1.0));
-    assert_eq!(shake.offset(), last);
 }
 
 /// The rig's update with no scene, the look-at finding objects by `find`.

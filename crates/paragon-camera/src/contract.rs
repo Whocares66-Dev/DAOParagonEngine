@@ -6,8 +6,7 @@
 //! [`Bench`] is that boundary: a creature on open ground, the controller and the rig, and one explore frame
 //! ([`update`]).
 
-use super::fixture::{CLIENT, GROUND_SCALE, SENSITIVITY, TALL, close, ground, member_at, options, target_at};
-use super::look_latch::LookLatch;
+use super::fixture::{CLIENT, GROUND_SCALE, TALL, close, ground, member_at, options, target_at};
 use super::*;
 
 /// Fixture: the scene camera's near plane.
@@ -249,16 +248,6 @@ fn wheel(notches: i32) -> In {
         wheel: notches,
         ..In::default()
     }
-}
-
-/// The orbit's lag over a frame of `dt` (one substep of 0.015 s and the rest): the turn a rate gives.
-fn lagged(rate: f32, dt: f32) -> f32 {
-    let (mut speed, mut turned) = (0.0, 0.0);
-    for h in [0.015, dt - 0.015] {
-        speed += (60.0 * rate - 20.0 * speed) * h;
-        turned += speed * h;
-    }
-    turned
 }
 
 mod core_properties;

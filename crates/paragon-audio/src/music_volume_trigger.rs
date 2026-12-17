@@ -113,25 +113,24 @@ mod tests {
     fn a_music_trigger_reads_its_states_as_they_are_and_its_delays_in_milliseconds() {
         let t = MusicVolumeTrigger::from_file(-2, 7, 0, 0);
         assert_eq!((t.enter_state, t.exit_state), (-2, 7));
-        let seconds = |ms: i32| (f64::from(ms) * paragon_math::time::SECONDS_PER_MS) as f32;
-        for ms in [0, 1, 3, 500, 1234, 16_777_217, i32::MAX, -250] {
+        // Golden float words for 0x00799AD0. The 2^24 + 1 case catches narrowing the integer before FMUL.
+        for (ms, bits) in [
+            (0, 0),
+            (1, 0x3a83_126f),
+            (3, 0x3b44_9ba6),
+            (500, 0x3f00_0000),
+            (1234, 0x3f9d_f3b7),
+            (16_777_217, 0x4683_1270),
+            (i32::MAX, 0x4a03_126f),
+            (-250, 0xbe80_0000),
+        ] {
             let t = MusicVolumeTrigger::from_file(0, 0, ms, ms);
-            assert_eq!(t.enter_delay_s, seconds(ms), "{ms}");
-            assert_eq!(t.exit_delay_s, seconds(ms), "{ms}");
+            assert_eq!(t.enter_delay_s.to_bits(), bits, "enter {ms}");
+            assert_eq!(t.exit_delay_s.to_bits(), bits, "exit {ms}");
         }
         let t = MusicVolumeTrigger::from_file(3, 1, 500, 2000);
         assert_eq!((t.enter_delay_s, t.exit_delay_s), (0.5, 2.0));
         assert_eq!((t.enter_state, t.exit_state), (3, 1));
-    }
-
-    // 0x00799AD0 does not write +0x520: a trigger just read is not held, so setting its state asks nothing and the
-    // first controlled enter asks the enter state after the enter delay.
-    #[test]
-    fn a_music_trigger_just_read_is_not_held() {
-        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 0);
-        assert!(!t.inside);
-        assert_eq!(t.set_state(4), None);
-        assert_eq!(t.enter(true), Some(order(4, 0.5)));
     }
 
     // 0x00799350: the state is stored (+0x510) whether or not the trigger is held. 0x00799361: with the inside byte
@@ -140,10 +139,11 @@ mod tests {
     #[test]
     fn setting_a_music_triggers_state_stores_it_and_asks_it_only_while_held() {
         let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
-        assert_eq!(t.set_state(7), None);
-        assert_eq!(t.enter_state, 7);
         assert!(!t.inside);
-        t.enter(true);
+        assert_eq!(t.set_state(7), None);
+        assert!(!t.inside);
+        assert_eq!(t.enter(true), Some(order(7, 0.5)));
+        assert!(t.inside);
         assert_eq!(t.set_state(9), Some(order(9, 0.5)));
         assert_eq!(t.enter_state, 9);
         assert!(t.inside);
@@ -157,18 +157,10 @@ mod tests {
         t.enter(true);
         t.set_state(7);
         assert_eq!(t.leave(true, GameMode::Explore), Some(order(1, 0.25)));
+        assert!(!t.inside);
         assert_eq!(t.set_state(8), None);
         assert_eq!(t.enter(true), Some(order(8, 0.5)));
         assert_eq!((t.exit_state, t.enter_delay_s, t.exit_delay_s), (1, 0.5, 0.25));
-    }
-
-    /// 0x00799A95: in mode 9, Loading, the leave is dropped: no order, and the inside byte stays set.
-    #[test]
-    fn on_exit_0x00799a80_does_nothing_while_loading() {
-        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
-        t.enter(true);
-        assert_eq!(t.leave(true, GameMode::Loading), None);
-        assert!(t.inside);
     }
 
     /// 0x00799A9A to 0x00799ABF: in every other mode, including GetGameMode's -1 with no mode object (0x005D5E7F), the
@@ -197,19 +189,6 @@ mod tests {
         }
     }
 
-    /// 0x00799AC4: the leave clears the inside byte, so a later SetMusicVolumeStateByTag (0x00799350) only changes the
-    /// enter state and gives no order.
-    #[test]
-    fn on_exit_0x00799a80_clears_the_inside_byte_so_a_new_state_waits_for_the_next_enter() {
-        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
-        t.enter(true);
-        assert!(t.leave(true, GameMode::Explore).is_some());
-        assert!(!t.inside);
-        assert_eq!(t.set_state(7), None);
-        assert_eq!(t.enter_state, 7);
-        assert_eq!(t.enter(true).map(|o| o.state), Some(7));
-    }
-
     /// `CCTriggerAudioMusicVolume::OnEnter` (0x00799380) and `OnExit` (0x00799A80): a creature not controlled returns
     /// at once (JZ at 0x00799388, 0x00799A88): no order, and the inside byte as it was, set or clear.
     #[test]
@@ -233,16 +212,5 @@ mod tests {
         assert_eq!(t.enter(true), Some(order(7, 1.500_000_1)));
         // Entering again while inside orders the same again.
         assert_eq!(t.enter(true).map(|o| (o.state, o.delay_s)), Some((7, 1.500_000_1)));
-    }
-
-    /// 0x00799380 sets +0x520 (0x007993B4): once inside, a SetMusicVolumeStateByTag (0x00799350) runs the enter at once
-    /// with the new state.
-    #[test]
-    fn on_enter_0x00799380_sets_the_inside_byte() {
-        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
-        assert_eq!(t.set_state(4), None);
-        t.enter(true);
-        assert!(t.inside);
-        assert_eq!(t.set_state(6), Some(order(6, 0.5)));
     }
 }

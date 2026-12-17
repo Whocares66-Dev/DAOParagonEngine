@@ -297,11 +297,13 @@ mod tests {
         assert_eq!(cache.get(&"first"), None);
         assert_eq!(cache.get(&"second"), Some(&2));
 
-        // Large non-MAX budgets also never overflow `limit * 3 / 4`.
-        assert_eq!(super::three_quarters(usize::MAX), (usize::MAX / 4) * 3 + 2);
-        assert_eq!(super::three_quarters(usize::MAX - 1), (usize::MAX / 4) * 3 + 1);
-        assert_eq!(super::three_quarters(10), 7);
-        assert_eq!(super::three_quarters(0), 0);
+        // A finite budget near usize::MAX must still evict without overflowing.
+        let mut huge = LruCache::with_budget(usize::MAX - 1, usize::MAX - 1);
+        huge.insert("first", 1, usize::MAX - 2);
+        huge.insert("second", 2, 2);
+        assert_eq!(huge.get(&"first"), None);
+        assert_eq!(huge.get(&"second"), Some(&2));
+        assert_eq!(huge.bytes(), 2);
     }
 
     #[test]

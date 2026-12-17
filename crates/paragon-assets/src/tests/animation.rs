@@ -1,185 +1,100 @@
-mod sample_rotation_keys_tests {
-    //! `AnimClip::SampleRotationKeys` (0x00A38D20), as a cut's travel samples its orientation keys
-    //! ([`crate::gad_keys_orientation_at`]): keys of (time, x, y, z, w).
-    use crate::gad_keys_orientation_at;
+use crate::{gad_keys_orientation_at, gad_keys_position_at, get_clearance};
 
-    const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+/// A turn of `degrees` about y as (x, y, z, w).
+fn about_y(degrees: f32) -> [f32; 4] {
+    let half = degrees.to_radians() / 2.0;
+    [0.0, half.sin(), 0.0, half.cos()]
+}
 
-    /// A turn of `degrees` about y as (x, y, z, w).
-    fn about_y(degrees: f32) -> [f32; 4] {
-        let half = degrees.to_radians() / 2.0;
-        [0.0, half.sin(), 0.0, half.cos()]
-    }
-
-    /// The orientation sampled at `time` into the clip from keys of (time, quaternion).
-    fn sample(keys: &[(f32, [f32; 4])], time: f32) -> [f32; 4] {
-        let keys: Vec<[f32; 5]> = keys.iter().map(|&(t, [x, y, z, w])| [t, x, y, z, w]).collect();
-        gad_keys_orientation_at(&keys, time).expect("orientation keys sample")
-    }
-
-    fn assert_near(got: [f32; 4], want: [f32; 4], what: &str) {
-        for (g, w) in got.iter().zip(want) {
-            assert!((g - w).abs() < 1e-5, "{what}: {got:?} is not {want:?}");
-        }
-    }
-
-    /// 0x00A38D36: a first key later than the time answers the first key's value, unblended.
-    #[test]
-    fn a_time_before_the_first_key_answers_the_first_key() {
-        let keys = [(2.0, about_y(30.0)), (4.0, about_y(90.0))];
-        assert_near(sample(&keys, 1.0), about_y(30.0), "before the first");
-        assert_near(sample(&keys, -5.0), about_y(30.0), "well before the first");
-    }
-
-    /// 0x00A38D3C: one key answers itself before, on and after its time.
-    #[test]
-    fn a_single_key_answers_itself_at_any_time() {
-        let keys = [(1.0, about_y(45.0))];
-        for time in [0.0, 1.0, 3.0] {
-            assert_near(sample(&keys, time), about_y(45.0), &format!("time {time}"));
-        }
-    }
-
-    /// 0x00A38D55 to 0x00A38D7C: no key after the time leaves the walk on the last key, whose value is answered.
-    #[test]
-    fn a_time_at_or_after_the_last_key_answers_the_last_key() {
-        let keys = [(0.0, IDENTITY), (1.0, about_y(45.0)), (2.0, about_y(90.0))];
-        assert_near(sample(&keys, 2.0), about_y(90.0), "on the last");
-        assert_near(sample(&keys, 7.0), about_y(90.0), "after the last");
-    }
-
-    /// `InterpolateRotationKeys` (0x00A38BF0): the slerp from the earlier key at (time - t0) / (t1 - t0).
-    #[test]
-    fn a_time_between_keys_slerps_by_the_fraction_of_the_span() {
-        let keys = [(2.0, IDENTITY), (6.0, about_y(90.0))];
-        assert_near(sample(&keys, 3.0), about_y(22.5), "a quarter of the way");
-        assert_near(sample(&keys, 4.0), about_y(45.0), "half the way");
-    }
-
-    /// 0x00A38D5B: the later key is the first strictly after the time, so a time on a key answers that key.
-    #[test]
-    fn a_time_on_a_key_answers_that_key() {
-        let keys = [(0.0, IDENTITY), (1.0, about_y(90.0)), (2.0, about_y(180.0))];
-        assert_near(sample(&keys, 0.0), IDENTITY, "on the first");
-        assert_near(sample(&keys, 1.0), about_y(90.0), "on an inner key");
-    }
-
-    /// 0x00A38C1A to 0x00A38C39: a dot below 0 negates the later key, so the blend takes the short way round.
-    #[test]
-    fn a_later_key_on_the_far_side_is_negated_for_the_short_way() {
-        let [x, y, z, w] = about_y(90.0);
-        let keys = [(0.0, IDENTITY), (1.0, [-x, -y, -z, -w])];
-        assert_near(sample(&keys, 0.5), about_y(45.0), "the short way to the same turn");
-    }
-
-    /// 0x00A38C2A: the JP takes a dot of exactly 0 as not below 0, so the later key is blended as written.
-    #[test]
-    fn a_dot_of_exactly_zero_is_not_negated() {
-        let keys = [(0.0, IDENTITY), (1.0, [0.0, 1.0, 0.0, 0.0])];
-        assert_near(sample(&keys, 0.5), about_y(90.0), "half of the half turn as written");
+fn assert_near<const N: usize>(got: [f32; N], want: [f32; N], time: f32) {
+    for (g, w) in got.iter().zip(want) {
+        assert!((g - w).abs() < 1e-5, "time {time}: {got:?} is not {want:?}");
     }
 }
 
-#[cfg(test)]
-mod sample_vector_keys_tests {
-    //! `AnimClip::SampleVectorKeys` (0x00A38DE0), as a cut's travel samples its position keys
-    //! ([`crate::gad_keys_position_at`]): keys of (time, x, y, z).
-    use crate::gad_keys_position_at;
-
-    /// The position sampled at `time` into the clip from keys of (time, position).
-    fn sample(keys: &[(f32, [f32; 3])], time: f32) -> [f32; 3] {
-        let keys: Vec<[f32; 4]> = keys.iter().map(|&(t, [x, y, z])| [t, x, y, z]).collect();
-        gad_keys_position_at(&keys, time).expect("position keys sample")
-    }
-
-    fn assert_near(got: [f32; 3], want: [f32; 3], what: &str) {
-        for (g, w) in got.iter().zip(want) {
-            assert!((g - w).abs() < 1e-5, "{what}: {got:?} is not {want:?}");
-        }
-    }
-
-    /// 0x00A38DFA: a first key later than the time answers the first key's value, unblended.
-    #[test]
-    fn a_time_before_the_first_key_answers_the_first_key() {
-        let keys = [(2.0, [1.0, 2.0, 3.0]), (4.0, [5.0, 6.0, 7.0])];
-        assert_near(sample(&keys, 1.0), [1.0, 2.0, 3.0], "before the first");
-        assert_near(sample(&keys, -5.0), [1.0, 2.0, 3.0], "well before the first");
-    }
-
-    /// 0x00A38DFF: one key answers itself before, on and after its time.
-    #[test]
-    fn a_single_key_answers_itself_at_any_time() {
-        let keys = [(1.0, [4.0, -2.0, 0.5])];
-        for time in [0.0, 1.0, 3.0] {
-            assert_near(sample(&keys, time), [4.0, -2.0, 0.5], &format!("time {time}"));
-        }
-    }
-
-    /// 0x00A38E18 to 0x00A38E3E: no key after the time leaves the walk on the last key, whose value is answered.
-    #[test]
-    fn a_time_at_or_after_the_last_key_answers_the_last_key() {
-        let keys = [(0.0, [0.0, 0.0, 0.0]), (1.0, [1.0, 0.0, 0.0]), (2.0, [3.0, 4.0, 5.0])];
-        assert_near(sample(&keys, 2.0), [3.0, 4.0, 5.0], "on the last");
-        assert_near(sample(&keys, 7.0), [3.0, 4.0, 5.0], "after the last");
-    }
-
-    /// `InterpolateVectorKeys` (0x00A38C60): ((t1 - time) v0 + (time - t0) v1) / (t1 - t0), each axis on its own.
-    #[test]
-    fn a_time_between_keys_blends_in_a_straight_line() {
-        let keys = [(2.0, [0.0, 10.0, -4.0]), (6.0, [8.0, 2.0, 4.0])];
-        assert_near(sample(&keys, 3.0), [2.0, 8.0, -2.0], "a quarter of the way");
-        assert_near(sample(&keys, 4.0), [4.0, 6.0, 0.0], "half the way");
-    }
-
-    /// 0x00A38E1E: the later key is the first strictly after the time, so a time on a key answers that key.
-    #[test]
-    fn a_time_on_a_key_answers_that_key() {
-        let keys = [(0.0, [1.0, 1.0, 1.0]), (1.0, [2.0, 3.0, 4.0]), (2.0, [9.0, 9.0, 9.0])];
-        assert_near(sample(&keys, 0.0), [1.0, 1.0, 1.0], "on the first");
-        assert_near(sample(&keys, 1.0), [2.0, 3.0, 4.0], "on an inner key");
-    }
-
-    /// 0x00A38C60 has no dot test (unlike `InterpolateRotationKeys` 0x00A38BF0): opposite keys blend through the
-    /// origin.
-    #[test]
-    fn opposite_keys_blend_through_the_origin_unflipped() {
-        let keys = [(0.0, [1.0, 2.0, 3.0]), (1.0, [-1.0, -2.0, -3.0])];
-        assert_near(sample(&keys, 0.5), [0.0, 0.0, 0.0], "halfway");
-        assert_near(sample(&keys, 0.75), [-0.5, -1.0, -1.5], "three quarters");
+/// AnimClip::SampleRotationKeys (0x00A38D20) clamps at both ends. Between keys,
+/// InterpolateRotationKeys (0x00A38BF0) takes the short arc, negating only for a negative dot.
+#[test]
+fn rotation_samples_clamp_or_slerp_along_the_short_arc() {
+    let key = |time, degrees| {
+        let [x, y, z, w] = about_y(degrees);
+        [time, x, y, z, w]
+    };
+    let before = [key(2., 30.), key(4., 90.)];
+    let single = [key(1., 45.)];
+    let after = [key(0., 0.), key(1., 45.), key(2., 90.)];
+    let span = [key(2., 0.), key(6., 90.)];
+    let on_key = [key(0., 0.), key(1., 90.), key(2., 180.)];
+    let [x, y, z, w] = about_y(90.);
+    let far = [key(0., 0.), [1., -x, -y, -z, -w]];
+    let perpendicular = [key(0., 0.), [1., 0., 1., 0., 0.]];
+    for (keys, time, degrees) in [
+        (&before[..], 1., 30.),
+        (&before, -5., 30.),
+        (&single, 0., 45.),
+        (&single, 1., 45.),
+        (&single, 3., 45.),
+        (&after, 2., 90.),
+        (&after, 7., 90.),
+        (&span, 3., 22.5),
+        (&span, 4., 45.),
+        (&on_key, 0., 0.),
+        (&on_key, 1., 90.),
+        (&far, 0.5, 45.),
+        (&perpendicular, 0.5, 90.),
+    ] {
+        assert_near(
+            gad_keys_orientation_at(keys, time).expect("rotation"),
+            about_y(degrees),
+            time,
+        );
     }
 }
 
-#[cfg(test)]
-mod grid_clearance_tests {
-    use crate::game_types::DEFAULT_CLEARANCE;
-    use crate::get_clearance;
-
-    /// `Grid::GetClearance` (0x00A46830): with columns and rows both above 0 the stored +0x34 is answered as written,
-    /// 0.0 and values above 1.0 included (0x00A4685E).
-    #[test]
-    fn a_grid_with_columns_and_rows_answers_its_stored_clearance() {
-        assert_eq!(get_clearance(4, 4, 0.5), 0.5);
-        assert_eq!(get_clearance(1, 1, 0.0), 0.0);
-        assert_eq!(get_clearance(4, 2, 2.5), 2.5);
+/// AnimClip::SampleVectorKeys (0x00A38DE0) clamps at both ends. InterpolateVectorKeys
+/// (0x00A38C60) blends linearly even when the endpoints are opposite.
+#[test]
+fn position_samples_clamp_or_interpolate_each_axis() {
+    let before = [[2., 1., 2., 3.], [4., 5., 6., 7.]];
+    let single = [[1., 4., -2., 0.5]];
+    let after = [[0., 0., 0., 0.], [1., 1., 0., 0.], [2., 3., 4., 5.]];
+    let span = [[2., 0., 10., -4.], [6., 8., 2., 4.]];
+    let on_key = [[0., 1., 1., 1.], [1., 2., 3., 4.], [2., 9., 9., 9.]];
+    let opposite = [[0., 1., 2., 3.], [1., -1., -2., -3.]];
+    for (keys, time, expected) in [
+        (&before[..], 1., [1., 2., 3.]),
+        (&before, -5., [1., 2., 3.]),
+        (&single, 0., [4., -2., 0.5]),
+        (&single, 1., [4., -2., 0.5]),
+        (&single, 3., [4., -2., 0.5]),
+        (&after, 2., [3., 4., 5.]),
+        (&after, 7., [3., 4., 5.]),
+        (&span, 3., [2., 8., -2.]),
+        (&span, 4., [4., 6., 0.]),
+        (&on_key, 0., [1., 1., 1.]),
+        (&on_key, 1., [2., 3., 4.]),
+        (&opposite, 0.5, [0., 0., 0.]),
+        (&opposite, 0.75, [-0.5, -1., -1.5]),
+    ] {
+        assert_near(gad_keys_position_at(keys, time).expect("position"), expected, time);
     }
+}
 
-    /// `Grid::GetClearance` (0x00A46830): columns of 0 or fewer (the signed `JLE` at 0x00A46856) answer the 1.0 of the
-    /// `FLD1`, whatever is stored.
-    #[test]
-    fn a_grid_without_positive_columns_answers_one() {
-        assert_eq!(get_clearance(0, 4, 0.5), DEFAULT_CLEARANCE);
-        assert_eq!(get_clearance(-1, 4, 0.5), DEFAULT_CLEARANCE);
-        assert_eq!(get_clearance(i32::MIN, 4, 2.5), DEFAULT_CLEARANCE);
-        assert_eq!(DEFAULT_CLEARANCE, 1.0);
-    }
-
-    /// `Grid::GetClearance` (0x00A46830): rows of 0 or fewer (the signed `JLE` at 0x00A4685C) answer the 1.0 of the
-    /// `FLD1`, whatever is stored.
-    #[test]
-    fn a_grid_without_positive_rows_answers_one() {
-        assert_eq!(get_clearance(4, 0, 0.5), DEFAULT_CLEARANCE);
-        assert_eq!(get_clearance(4, -1, 0.0), DEFAULT_CLEARANCE);
-        assert_eq!(get_clearance(0, 0, 2.5), DEFAULT_CLEARANCE);
+/// Pathfinding::World::GetClearance (0x00A46830) returns 1 unless both signed dimensions are positive.
+#[test]
+fn only_a_grid_with_cells_uses_its_stored_clearance() {
+    for (columns, rows, stored, expected) in [
+        (4, 4, 0.5, 0.5),
+        (1, 1, 0.0, 0.0),
+        (4, 2, 2.5, 2.5),
+        (0, 4, 0.5, 1.0),
+        (-1, 4, 0.5, 1.0),
+        (i32::MIN, 4, 2.5, 1.0),
+        (4, 0, 0.5, 1.0),
+        (4, -1, 0.0, 1.0),
+        (0, 0, 2.5, 1.0),
+    ] {
+        assert_eq!(get_clearance(columns, rows, stored), expected, "{columns} by {rows}");
     }
 }
 

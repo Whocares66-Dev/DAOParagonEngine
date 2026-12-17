@@ -328,6 +328,20 @@ impl Driver {
 }
 
 impl WalkGrid {
+    /// Run the actual setup slices, stopping before the first leg consumes the plan.
+    #[cfg(test)]
+    pub(crate) fn planned_nodes(&self, start: (i32, i32), goal: (i32, i32)) -> Vec<(u32, u8)> {
+        let m = Mover::default();
+        let mut driver = Driver::new(start, goal, None, m, true);
+        for _ in 0..2 {
+            assert_eq!(driver.step(self, m, None, false), Slice::Searching);
+            if driver.active {
+                return driver.nodes;
+            }
+        }
+        panic!("no first-level plan after two setup calls")
+    }
+
     /// RequestPath's search (0x00A4E1B0 and 0x00A4D1F0) between two cells, its driver's calls run to the end: the
     /// coarse plan, then the legs and the smoothing passes one a call, as [`Driver::step`] says (lib-agent-2's pf3
     /// section 2).

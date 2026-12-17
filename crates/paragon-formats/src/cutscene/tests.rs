@@ -417,7 +417,7 @@ fn a_curve_gives_its_base_vertices_and_transitions() {
                 }
             ],
             transitions: vec![Transition {
-                kind: LINEAR,
+                kind: 1,
                 control1: Vertex {
                     time: 0.25,
                     value: 10.0
@@ -466,7 +466,12 @@ fn an_actor_gives_its_fields_and_one_of_no_id_is_left_out() {
             a.final_position,
             a.final_orientation
         ),
-        ([4.0, 5.0, 6.0], IDENTITY, [7.0, 8.0, 9.0], [0.0, 0.0, 0.6, 0.8])
+        (
+            [4.0, 5.0, 6.0],
+            [0.0, 0.0, 0.0, 1.0],
+            [7.0, 8.0, 9.0],
+            [0.0, 0.0, 0.6, 0.8]
+        )
     );
 }
 
@@ -477,17 +482,7 @@ fn actions_give_their_types_fields_and_an_unknown_type_is_left_out() {
     let c = read(&full());
     let actions = &c.actors[0].actions;
     let numbers: Vec<u8> = actions.iter().map(|a| a.kind.number()).collect();
-    assert_eq!(
-        numbers,
-        [
-            PLAY_ANIMATION,
-            LINK_TO_ACTOR,
-            FRAME_BUFFER_EFFECT,
-            SET_FOG,
-            HEADTRACKING,
-            SNAP_TO_WALKMESH
-        ]
-    );
+    assert_eq!(numbers, [4, 27, 19, 46, 28, 38]);
     assert_eq!(
         actions[1].kind,
         Kind::LinkToActor(LinkToActor {
@@ -572,7 +567,7 @@ fn an_animation_keeps_whole_keys_and_no_link_under_its_travel() {
         [
             OrientationKey {
                 time: 0.0,
-                orientation: IDENTITY
+                orientation: [0.0, 0.0, 0.0, 1.0]
             },
             OrientationKey {
                 time: 1.0,
@@ -617,7 +612,7 @@ fn a_field_the_file_lacks_is_the_constructors_default() {
 
     assert_eq!(
         (c.area.as_str(), c.run_time, c.fps, c.shadow_radius),
-        ("", 0.0, DEFAULT_FPS, DEFAULT_SHADOW_RADIUS)
+        ("", 0.0, 30, 30.0)
     );
     assert_eq!(
         (
@@ -629,7 +624,10 @@ fn a_field_the_file_lacks_is_the_constructors_default() {
         ),
         (true, true, true, false, false)
     );
-    assert_eq!((c.lod_origin_position, c.lod_origin_orientation), ([0.0; 3], IDENTITY));
+    assert_eq!(
+        (c.lod_origin_position, c.lod_origin_orientation),
+        ([0.0; 3], [0.0, 0.0, 0.0, 1.0])
+    );
     assert!(c.lod_curves.is_empty() && c.henchman_actions.is_empty() && c.resources.is_empty());
     let a = &c.actors[0];
     assert_eq!(
@@ -649,13 +647,16 @@ fn a_field_the_file_lacks_is_the_constructors_default() {
     );
     assert_eq!(
         (a.pose_speed, a.scale, a.pose_humanoid, a.inventory),
-        (1.0, 1.0, true, EVERY_SLOT)
+        (1.0, 1.0, true, 0xFF)
     );
-    assert_eq!((a.origin_orientation, a.final_orientation), (IDENTITY, IDENTITY));
+    assert_eq!(
+        (a.origin_orientation, a.final_orientation),
+        ([0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0])
+    );
     let action = &a.actions[0];
     assert_eq!(
         (action.start, action.stop, action.category, action.curves.len()),
-        (0.0, 0.0, NO_CATEGORY, 0)
+        (0.0, 0.0, 0xFF, 0)
     );
     assert_eq!(
         action.kind,
@@ -714,7 +715,7 @@ fn a_lines_own_cut_reads_as_a_files() {
     let bytes = b.bytes();
     let file = gff4::File::parse(&bytes).expect("a GFF4");
     let c = Cutscene::of_line(&file, 0).expect("line 0's cut");
-    assert_eq!((c.run_time, c.fps, c.shadow_radius), (3.5, 0, DEFAULT_SHADOW_RADIUS));
+    assert_eq!((c.run_time, c.fps, c.shadow_radius), (3.5, 0, 30.0));
     assert!(Cutscene::of_line(&file, 1).is_none() && Cutscene::of_line(&file, 2).is_none());
 }
 

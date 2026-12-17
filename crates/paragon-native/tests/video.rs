@@ -1,79 +1,86 @@
-//! Decoder failures that need no game install.
+//! Movie playback opens files by path and logs errors before skipping unreadable movies.
 
-use paragon_native::Video;
-use std::path::Path;
+use paragon_native::{Decoded, Video};
+use std::fs;
 
 #[test]
-fn invalid_movie_bytes_report_decoder_errors() {
+fn invalid_movies_report_decoder_errors() {
+    let path = std::env::temp_dir().join(format!("paragon-invalid-{}.bik", std::process::id()));
     for bytes in [b"".as_slice(), b"not a movie".as_slice()] {
-        let Err(error) = Video::from_bytes(bytes) else {
-            panic!("invalid bytes opened as a movie");
+        fs::write(&path, bytes).unwrap();
+        let Err(error) = Video::open(&path) else {
+            panic!("invalid file opened as a movie");
         };
         assert!(!error.is_empty());
     }
+    fs::remove_file(path).unwrap();
 }
 
 #[test]
-fn movie_paths_reject_embedded_nuls() {
-    assert!(Video::open(Path::new("invalid\0movie.bik")).is_err());
-}
+fn bink_decodes_valid_frames_before_reporting_a_terminal_error() {
+    // Both native builds enable only Bink. In BIKk a constant plane is a fill bit
+    // followed by an eight-bit sample, padded to a word (FFmpeg 7.1.2, bink_decode_plane).
+    let mut movie = b"BIKk".to_vec();
+    for word in [
+        104u32 - 8,
+        3,
+        16,
+        3, // file length minus 8, frame count, largest frame, frame count
+        2,
+        2,
+        30,
+        1, // 2x2 at 30 fps
+        0,
+        0,
+        0, // no alpha, no audio, revision k extra field
+        64 | 1,
+        80,
+        96,
+        104, // frame offsets (low bit marks the keyframe), then end
+        8,
+        (235 << 1) | 1,
+        (128 << 1) | 1,
+        (128 << 1) | 1, // white Y, neutral Cr and Cb
+        8,
+        (81 << 1) | 1,
+        (240 << 1) | 1,
+        (90 << 1) | 1, // red, in Y Cr Cb order
+        8,
+        0, // incomplete plane header
+    ] {
+        movie.extend_from_slice(&word.to_le_bytes());
+    }
 
-#[test]
-fn packed_rgb_frame_is_rejected_without_crashing() {
-    // Minimal valid 2x2 24-bit BMP (BGR24 packed format, no chroma planes).
-    // System FFmpeg on macOS can demux/decode BMP; native/video.cpp must reject unsupported
-    // non-planar formats cleanly instead of dereferencing null chroma planes.
-    let mut bmp = vec![0u8; 54 + 16];
-    let bmp_len = bmp.len() as u32;
-    bmp[0..2].copy_from_slice(b"BM");
-    bmp[2..6].copy_from_slice(&bmp_len.to_le_bytes());
-    bmp[10..14].copy_from_slice(&54u32.to_le_bytes());
-    bmp[14..18].copy_from_slice(&40u32.to_le_bytes()); // BITMAPINFOHEADER
-    bmp[18..22].copy_from_slice(&2i32.to_le_bytes()); // width = 2
-    bmp[22..26].copy_from_slice(&2i32.to_le_bytes()); // height = 2
-    bmp[26..28].copy_from_slice(&1u16.to_le_bytes()); // planes = 1
-    bmp[28..30].copy_from_slice(&24u16.to_le_bytes()); // bpp = 24
-    bmp[34..38].copy_from_slice(&16u32.to_le_bytes()); // image size
-    let outcome = Video::from_bytes(&bmp).and_then(|mut video| video.step());
-    assert!(outcome.is_err(), "packed BGR24 BMP must be rejected cleanly");
-}
+    let path = std::env::temp_dir().join(format!("paragon-corrupt-{}.bik", std::process::id()));
+    fs::write(&path, movie).unwrap();
+    let mut video = Video::open(&path).expect("the first frame is valid");
+    // Truncating the name at the NUL would successfully open this same movie.
+    let mut invalid = path.clone().into_os_string();
+    invalid.push("\0suffix");
+    assert!(Video::open(invalid.as_ref()).is_err());
 
-#[test]
-fn valid_yuv420p_decodes_and_corrupt_trailing_frame_reports_error_not_eof() {
-    // Minimal YUV4MPEG2 stream: 1 valid 2x2 YUV420P frame followed by a corrupt frame header
-    // (causes av_read_frame to return AVERROR_INVALIDDATA rather than AVERROR_EOF).
-    let mut y4m = b"YUV4MPEG2 W2 H2 F30:1 C420\nFRAME\n".to_vec();
-    y4m.extend_from_slice(&[235, 235, 235, 235, 128, 128]); // 2x2 white Y + neutral U/V
-    y4m.extend_from_slice(b"CORRUPT_HEADER\n");
-
-    // System FFmpeg on macOS/Linux includes yuv4mpegpipe; Windows vcpkg builds Bink-only.
-    let Ok(mut video) = Video::from_bytes(&y4m) else {
-        return;
-    };
-    let mut saw_frame = false;
-    loop {
-        match video.step() {
-            Ok(paragon_native::Decoded::Frame { rgba, .. }) => {
-                assert_eq!(rgba.len(), 2 * 2 * 4);
-                assert!(
-                    rgba.as_chunks::<4>()
-                        .0
-                        .iter()
-                        .all(|px| px[0] > 240 && px[1] > 240 && px[2] > 240 && px[3] == 255)
-                );
-                saw_frame = true;
-            }
-            Ok(paragon_native::Decoded::Audio { .. }) => {}
-            Ok(paragon_native::Decoded::End) => {
-                panic!("corrupt trailing frame must report a read error, not clean EOF");
-            }
-            Err(err) => {
-                assert!(!err.is_empty());
-                break;
-            }
+    let info = video.info();
+    assert_eq!((info.width, info.height, info.fps), (2, 2, 30.0));
+    // BinkVideo::DrawFrame (0x004D6C50) binds Y, Cr, Cb to binkNoAlpha.psh.
+    // The second frame distinguishes the two chroma planes.
+    for (expected_time, rgb) in [(0.0, [255u8; 3]), (1.0 / 30.0, [255, 0, 0])] {
+        let Decoded::Frame { time, rgba } = video.step().expect("valid Bink packet") else {
+            panic!("expected a video frame");
+        };
+        assert!((time - expected_time).abs() < 1e-6);
+        assert_eq!(rgba.len(), 2 * 2 * 4);
+        for pixel in rgba.as_chunks::<4>().0 {
+            assert!(
+                pixel.iter().zip(rgb).all(|(c, expected)| c.abs_diff(expected) <= 2),
+                "{pixel:?}"
+            );
+            assert_eq!(pixel[3], 255);
         }
     }
-    assert!(saw_frame, "first valid YUV420P frame must decode");
-    // Subsequent step must continue reporting the terminal error, never clean EOF.
-    assert!(video.step().is_err());
+    for _ in 0..2 {
+        let err = video.step().expect_err("corrupt frame must never yield clean EOF");
+        assert!(!err.is_empty());
+    }
+    drop(video);
+    fs::remove_file(path).unwrap();
 }

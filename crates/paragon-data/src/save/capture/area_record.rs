@@ -254,10 +254,8 @@ mod tests {
         let saved = area_of(&world, area, &fixtures, &|_, _| None).unwrap();
         let t = &saved.triggers[0];
         assert_eq!(t.trigger_type, Some(REVERB_REGION));
-        assert_eq!(
-            t.kind,
-            paragon_core::world::area::trigger_save_label(Some(REVERB_REGION))
-        );
+        // CCTriggerAudioReverb::RegisterSaveStruct (0x0079BBF0) registers 0x52415254, TRAR.
+        assert_eq!(t.kind, "TRAR");
         assert_eq!(t.geometry, geometry);
     }
 

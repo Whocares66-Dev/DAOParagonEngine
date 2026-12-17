@@ -346,7 +346,7 @@ mod tests {
                 ("LOG_ACTIVE".to_owned(), Variable::Int(7)),
                 ("PARTY_TRIGGER_PLOT".to_owned(), Variable::String("words".into())),
                 ("RUNSCRIPT_VAR".to_owned(), Variable::String(String::new())),
-                ("PARTY_STORE_SLOT_1".to_owned(), Variable::Object(OBJECT_INVALID)),
+                ("PARTY_STORE_SLOT_1".to_owned(), Variable::Object(u32::MAX)),
                 ("HELD".to_owned(), Variable::Object(0x42)),
                 (
                     "PARTY_BANTER_DIALOG_FILE".to_owned(),

@@ -41,7 +41,12 @@ fn the_load_steps_raise_their_events_in_the_steps_order_once_each() {
     const POST_TRANSITION: i32 = 103;
     let (mut w, _, _, area) = at_the_load_steps();
     with_script(&mut w, area, "rec");
+    // The journey under way, the map's scene up, as the transition's kind is set (`UseWorldMapAsScreen` 0x006C6060).
+    w.interface_mut()
+        .gui_shown
+        .insert(crate::gui::full_screen::Screen::WorldMap.id());
     w.world_map_start_travelling("no_such_area", "start", None);
+    w.set_load_kind(7);
     w.world_map_pre_transition();
     w.take_raised_now();
     area_load_steps(&mut w, false);

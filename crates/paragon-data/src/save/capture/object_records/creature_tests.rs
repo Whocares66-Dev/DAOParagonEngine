@@ -1,7 +1,7 @@
 use super::creature_of;
 use super::item_tests::plain_item;
 use crate::save::savegame;
-use crate::save::test_support::{party_area, party_world};
+use crate::save::test_support::party_area;
 use paragon_core::game::party::membership;
 use paragon_core::game::party::selection;
 use paragon_core::math::Vec3;
@@ -131,8 +131,7 @@ fn appearance_save_to_struct_0x00748e90_writes_each_field() {
         (
             "a head-morph name of exactly \"Head_Morph\" is not written (0x00748FF2 to 0x00748FF9), so the field is the empty one the save was made with",
             |w, c| {
-                w.creature_mut(c).unwrap().morph_name =
-                    paragon_core::animation::character::UNSAVED_MORPH_NAME.to_owned();
+                w.creature_mut(c).unwrap().morph_name = "Head_Morph".to_owned();
             },
             |s| s.morph_name.as_deref().unwrap_or("").is_empty(),
         ),
@@ -151,10 +150,9 @@ fn written(set: impl FnOnce(&mut World, u32)) -> SavedCreature {
     creature_of(&world, c, false, &|_, _| None).expect("creature")
 }
 
-/// 0x006B249F: with no struct nothing is written; Paragon's like is a creature that is not there, which gets no
-/// record.
+/// Party capture uses creature_of in filter_map to skip missing members (CCParty::WriteToSave 0x006343A0).
 #[test]
-fn save_to_struct_0x006b2470_writes_nothing_for_no_creature() {
+fn a_missing_party_member_produces_no_creature_record() {
     let world = World::default();
     assert!(creature_of(&world, 0x7FFF_0000, false, &|_, _| None).is_none());
 }
@@ -301,28 +299,27 @@ fn save_to_struct_0x006b2470_writes_each_field_as_it_stands() {
     }
 }
 
-/// 0x006B25AE: a creature outside the party pool writes follower state 0, whatever a pool member writes.
+/// `CCCreature::SaveToStruct` (0x006B2470) writes state zero outside the pool (0x006B25AE)
+/// and saves the creature's own backpack only for that state (0x006B29F6).
 #[test]
-fn save_to_struct_0x006b2470_writes_follower_state_0_outside_the_pool() {
-    assert_eq!(written(|_, _| {}).follower_state, Some(0));
-    let (world, ids) = party_world(&[("sten", 2)]);
-    let member = creature_of(&world, ids[0], false, &|_, _| None).expect("sten");
-    assert_eq!(member.follower_state, Some(2));
-}
-
-/// 0x006B29F6: the backpack is written for a creature whose follower state is 0; a pool member's is the party's.
-#[test]
-fn save_to_struct_0x006b2470_writes_the_backpack_only_outside_the_pool() {
-    let saved = written(|w, c| {
-        let i = plain_item(w);
-        w.holdings_mut(c).unwrap().inventory = vec![i];
-    });
-    assert_eq!(saved.backpack.as_deref().unwrap_or_default().len(), 1);
-    let (mut world, ids) = party_world(&[("sten", 1)]);
-    let i = plain_item(&mut world);
-    world.holdings_mut(ids[0]).unwrap().inventory = vec![i];
-    let member = creature_of(&world, ids[0], false, &|_, _| None).expect("sten");
-    assert!(member.backpack.as_deref().unwrap_or_default().is_empty());
+fn only_creatures_outside_the_pool_save_their_own_backpack() {
+    for state in [0, 1, 2] {
+        let (mut world, area) = party_area();
+        let id = world.add(ObjectType::Creature, "sten", "sten", area, Vec3::ZERO);
+        if state != 0 {
+            membership::set_follower_state(&mut world, id, state);
+        }
+        let item = plain_item(&mut world);
+        world.holdings_mut(id).unwrap().inventory = vec![item];
+        let saved = creature_of(&world, id, false, &|_, _| None).expect("sten");
+        assert_eq!(saved.follower_state, Some(state));
+        let items: Vec<_> = saved.backpack.unwrap_or_default().iter().map(|i| i.id).collect();
+        if state == 0 {
+            assert_eq!(items, [Some(item)]);
+        } else {
+            assert!(items.is_empty(), "follower state {state}");
+        }
+    }
 }
 
 #[test]

@@ -584,6 +584,8 @@ mod tests {
         words.extend([1, x, y, z, 0]); // Vector3 list elements include positive-zero padding.
         words.extend([1, 42]);
         let expected: Vec<_> = words.into_iter().flat_map(u32::to_le_bytes).collect();
-        assert_eq!(&b.bytes[n.at..], expected);
+        let bytes = b.finish();
+        let file = gff4::File::parse(&bytes).expect("readable GFF4");
+        assert_eq!(&bytes[file.data_offset()..], expected);
     }
 }

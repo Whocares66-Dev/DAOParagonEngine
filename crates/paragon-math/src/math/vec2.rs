@@ -152,19 +152,18 @@ impl MulAssign<f32> for Vec2 {
 mod tests {
     use super::*;
 
-    /// Each operation is the exe's three-component one with z 0: the same bits.
+    /// Ground operations drop z (0x004EADF0), including the dot (0x008D8B60).
     #[test]
-    fn each_operation_is_vector3s_with_z_zero() {
-        let (a, b) = (Vec2::new(3.0e-1, 1.0e4), Vec2::new(-7.5, 2.25));
-        let (a3, b3) = (a.extend(0.0), b.extend(0.0));
-        assert_eq!(a.dot(b).to_bits(), a3.dot(b3).to_bits());
-        assert_eq!(a.length().to_bits(), a3.length().to_bits());
-        assert_eq!(a.distance(b).to_bits(), a3.distance(b3).to_bits());
-        assert_eq!(a.distance_squared(b).to_bits(), a3.distance_squared(b3).to_bits());
-        assert_eq!((a + b).extend(0.0), a3 + b3);
-        assert_eq!((a - b).extend(0.0), a3 - b3);
-        assert_eq!((a * 3.0).extend(0.0), a3 * 3.0);
-        assert_eq!((-a).extend(0.0), -a3);
+    fn ground_operations_use_both_coordinates() {
+        let (a, b) = (Vec2::new(0.3, 1.0e4), Vec2::new(-7.5, 2.25));
+        assert_eq!(a.dot(b), 22_497.75);
+        assert_eq!(a.length(), 10_000.0);
+        assert_eq!(a.distance(b).to_bits(), 0x461C_3703);
+        assert_eq!(a.distance_squared(b).to_bits(), 0x4CBE_A62F);
+        assert_eq!((a + b).extend(0.0), Vec3::new(-7.2, 10_002.25, 0.0));
+        assert_eq!(a - b, Vec2::new(7.8, 9997.75));
+        assert_eq!(a * 3.0, Vec2::new(0.900_000_04, 30_000.0));
+        assert_eq!(-a, Vec2::new(-0.3, -10_000.0));
     }
 
     /// 0x00451A30 and 0x00451AF0 on the ground: no direction is (1, 0), and the cross is over 0 counterclockwise.

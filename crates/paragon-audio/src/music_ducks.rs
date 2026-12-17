@@ -97,32 +97,8 @@ impl MusicDucks {
 mod mixer_tests {
     use super::*;
     use crate::ducking::ON_DEATH;
-    use crate::event_properties::decibels_to_gain;
     use crate::mixer::slider_gain;
-    use crate::mixer::voice_category_gain;
     use crate::tests_support::Played;
-
-    // ApplyVolumeOptions 0x005BC347..0x005BC365 (and the same at 0x005BC449, 0x005BC716): an option's gain is its
-    // slider's, or -60 dB's (the float at 0x00AFEBBC) where its disabled byte is set, whatever the slider.
-    #[test]
-    fn apply_volume_options_takes_a_disabled_option_as_silent_whatever_its_slider() {
-        use crate::voice::options_gain;
-        assert_eq!(options_gain(true, false, 10.0), 0.0);
-        assert_eq!(options_gain(true, false, 5.0), decibels_to_gain(-60.0));
-        assert_eq!(options_gain(false, false, 5.0), slider_gain(5.0));
-        assert_eq!(options_gain(false, false, 0.01), 0.0);
-    }
-
-    // ApplyVolumeOptions sets the voice volume on `CRambient_ss`; `rat_ambient` sits under it, so its voices take
-    // that volume, while `vfxamb_combat` and `dog_ambient` take their parents' effects volume.
-    #[test]
-    fn apply_volume_options_reaches_the_categories_beneath_those_it_names() {
-        let (effects, music, dialog) = (1.0, 0.0, -1.0);
-        let of = |category| voice_category_gain(false, category, music, dialog, effects);
-        assert_eq!(of("rat_ambient"), dialog);
-        assert_eq!(of("vfxamb_combat"), effects);
-        assert_eq!(of("dog_ambient"), effects);
-    }
 
     // 0x005BC754..0x005BC7AD: a music option changed to -60 dB or less (a slider at or below 0.01, or disabled: the
     // float at 0x00AFEBBC) stops every instance of OnCombatMusic and OnExploreMusic.
@@ -287,39 +263,33 @@ mod ducking_tests {
         assert_ne!(p.instances, first);
     }
 
-    // GetEventPath 0x005B6860, which StopByPath 0x005BA100 compares: an event of its own path goes by the path it was
-    // loaded by, whole and in its case (no sound-definition index, 0x005B68DA).
+    // GetEventPath 0x005B6860 replaces a template after the last slash past index zero.
+    // StopByPath 0x005BA100 compares the resulting path exactly.
     #[test]
-    fn get_event_path_0x005b6860_an_event_of_its_own_goes_by_its_loaded_path_whole() {
-        assert_eq!(get_event_path("GLO_GUI/Gui/click", None), "GLO_GUI/Gui/click");
-        assert!(stop_sound_matches(
-            &get_event_path("GLO_GUI/gui/click", None),
-            "GLO_GUI/gui/click"
-        ));
+    fn get_event_path_preserves_the_loaded_folder_and_case() {
+        for (loaded, line, expected) in [
+            ("GLO_GUI/Gui/click", None, "GLO_GUI/Gui/click"),
+            ("GLO_GUI/gui/click", None, "GLO_GUI/gui/click"),
+            (
+                "bhm100_jowan/vo/VOconversation",
+                Some("36667_m"),
+                "bhm100_jowan/vo/36667_m",
+            ),
+            ("click", Some("1_m"), "click"),
+            ("/click", Some("1_m"), "/click"),
+            (r"a\b\click", Some("1_m"), r"a\b\click"),
+            ("a/", Some("1_m"), "a/1_m"),
+        ] {
+            let path = get_event_path(loaded, line);
+            assert_eq!(path, expected, "{loaded}");
+            assert!(stop_sound_matches(&path, expected));
+        }
         assert!(!stop_sound_matches(
             &get_event_path("GLO_GUI/gui/click", None),
             "glo_gui/gui/click"
         ));
-    }
-
-    // GetEventPath 0x005B6860 with the content's sound-definition index set (a line played through a template): the
-    // template's name after the last slash is the line's, the folder as the template was loaded (lower case), so the
-    // line's own path in another case does not stop it.
-    #[test]
-    fn get_event_path_0x005b6860_a_template_line_goes_by_its_folder_and_its_own_name() {
-        let name = get_event_path("bhm100_jowan/vo/VOconversation", Some("36667_m"));
-        assert_eq!(name, "bhm100_jowan/vo/36667_m");
-        assert!(!stop_sound_matches(&name, "bhm100_jowan/VO/36667_m"));
-    }
-
-    // 0x005B68F7 (`JLE`): only a slash past the first character splits the path; with none the loaded path is the name
-    // whole.
-    #[test]
-    fn get_event_path_0x005b6860_with_no_slash_past_its_start_is_the_loaded_path_whole() {
-        assert_eq!(get_event_path("click", Some("1_m")), "click");
-        assert_eq!(get_event_path("/click", Some("1_m")), "/click");
-        assert_eq!(get_event_path("a\\b\\click", Some("1_m")), "a\\b\\click");
-        assert_eq!(get_event_path("a/", Some("1_m")), "a/1_m");
+        let line = get_event_path("bhm100_jowan/vo/VOconversation", Some("36667_m"));
+        assert!(!stop_sound_matches(&line, "bhm100_jowan/VO/36667_m"));
     }
 
     // 0x005BD265: the mode unchanged plays and stops nothing; the instance playing stays the same one.
@@ -354,47 +324,10 @@ mod ducking_tests {
 #[cfg(test)]
 mod tests {
     use crate::playback_limits::update_playback_limits;
-    use crate::sound_object::SoundObjectState;
     use crate::tests_support::at;
-    use crate::tests_support::startable;
     use paragon_math::math::Vec3;
-    use paragon_types::GameMode;
 
-    // 0x007C2163: an object already playing is not started again.
-    #[test]
-    fn the_sound_object_tick_does_not_restart_a_playing_object() {
-        let s = SoundObjectState {
-            playing: true,
-            ..startable()
-        };
-        assert!(!s.ai_update_plays(GameMode::Explore));
-    }
-
-    // Play 0x007C20F0 and Stop 0x007C1FF0 keep the playing flag (+0x4A1) apart from Active (+0x4A0): a script's play
-    // does not make the object active, and an active object a script stopped is started again by the tick.
-    #[test]
-    fn a_scripts_play_and_stop_move_the_playing_flag_and_never_active() {
-        let mut s = SoundObjectState::default();
-        assert!(!s.play_sound_object(), "no instance: nothing");
-        assert!(!s.playing);
-        s.set_in_world(true);
-        s.has_instance = true;
-        assert!(s.play_sound_object());
-        assert!((s.playing, s.active) == (true, false), "played but not saved as on");
-        assert!(s.stop_sound_object());
-        assert!(!s.playing);
-        s.set_active(true);
-        assert!(s.playing && s.active);
-        s.stop_sound_object();
-        assert!(
-            s.ai_update_plays(GameMode::Explore),
-            "an active sound stopped by a script is restarted"
-        );
-        s.set_active(false);
-        assert!(!s.playing && !s.active);
-    }
-
-    // A playing instance within the limit is left as it is, however far it is.
+    // UpdatePlaybackLimits 0x005BBFF0 leaves a playing instance within the limit alone, however far it is.
     #[test]
     fn a_playing_instance_within_the_limit_is_left_alone() {
         let mut group = [

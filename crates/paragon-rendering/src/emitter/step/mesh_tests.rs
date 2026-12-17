@@ -150,8 +150,7 @@ fn object_node_emitter_mesh_update_births_at_a_draw_of_the_move() {
 /// count * volume / total and births only above 1 (`FLD1; FCOMPP` at 0x00584545), so a share of exactly 1 waits.
 #[test]
 fn object_node_emitter_mesh_update_shares_births_by_volume_and_waits_at_one() {
-    let (emitter, mut sim) = on_shapes(&[1.0, 3.0]);
-    let emitter = mesh(emitter);
+    let (emitter, mut sim) = on_shapes(&[1.0, 3.0], "chunk.mmh");
     let mut random = Lcg::default();
     at_rest(0.1).run(&mut sim, &emitter, &mut random);
     assert_eq!(sim.particles.len(), 3);
@@ -226,11 +225,9 @@ fn object_node_emitter_mesh_update_births_at_a_draw_though_linked_by_the_metre()
     });
     let mut sim = EmitterSim::bare(&emitter);
     let to = from_translation(Vec3::new(1.0, 0.0, 0.0));
-    Inputs { to, ..at_rest(0.1) }.run(&mut sim, &emitter, &mut Lcg::default());
+    Inputs { to, ..at_rest(0.1) }.run(&mut sim, &emitter, &mut Lcg(1));
     // The spawn count's signed draw, then the place's.
-    let mut expected = Lcg::default();
-    expected.signed_unit();
-    let u = expected.unit();
+    let u = 18467.0 / 32767.0;
     assert_eq!(sim.particles.len(), 1);
     assert_eq!(sim.particles[0].position.x, u);
 }
@@ -239,8 +236,7 @@ fn object_node_emitter_mesh_update_births_at_a_draw_though_linked_by_the_metre()
 /// placed by the shape's sampler (here a point sphere, so its centre), not along the emitter's move.
 #[test]
 fn object_node_emitter_mesh_update_places_a_bound_birth_by_its_shape() {
-    let (emitter, mut sim) = on_shapes(&[1.0]);
-    let emitter = mesh(emitter);
+    let (emitter, mut sim) = on_shapes(&[1.0], "chunk.mmh");
     let to = from_translation(Vec3::new(1000.0, 0.0, 0.0));
     // 4 births of volume 1 over 1: a share of 4, all born.
     Inputs { to, ..at_rest(0.1) }.run(&mut sim, &emitter, &mut Lcg::default());
@@ -252,8 +248,7 @@ fn object_node_emitter_mesh_update_places_a_bound_birth_by_its_shape() {
 /// walk of the shape records (`TEST ESI, ESI; JBE 0x005846BD`), so no share is added to and each stays as it was.
 #[test]
 fn object_node_emitter_mesh_update_leaves_the_shares_at_a_count_of_zero() {
-    let (emitter, mut sim) = on_shapes(&[1.0, 3.0]);
-    let emitter = mesh(emitter);
+    let (emitter, mut sim) = on_shapes(&[1.0, 3.0], "chunk.mmh");
     sim.live.birth_rate = 0.0;
     sim.shares = vec![0.5, 0.25];
     at_rest(0.1).run(&mut sim, &emitter, &mut Lcg::default());
@@ -266,8 +261,7 @@ fn object_node_emitter_mesh_update_leaves_the_shares_at_a_count_of_zero() {
 /// so an emitter bound to no shape is born on its move, the first at the draw of 38 over 32767.
 #[test]
 fn object_node_emitter_mesh_update_births_on_its_move_bound_to_no_shape() {
-    let (emitter, mut sim) = on_shapes(&[]);
-    let emitter = mesh(emitter);
+    let (emitter, mut sim) = on_shapes(&[], "chunk.mmh");
     let to = from_translation(Vec3::new(1000.0, 0.0, 0.0));
     Inputs { to, ..at_rest(0.1) }.run(&mut sim, &emitter, &mut Lcg::default());
     assert_eq!(sim.particles.len(), 4);

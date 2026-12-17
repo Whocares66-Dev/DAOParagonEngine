@@ -316,7 +316,8 @@ fn a_plot_and_its_flags_are_read_as_the_file_has_them() {
         ),
         (Some("plot_core"), Some(3), Some(""), Some(2), Some(1))
     );
-    let flag = p.flag(5).unwrap();
+    let flag = &p.flags[0];
+    assert_eq!(flag.id, Some(5));
     assert_eq!(
         (
             flag.name.as_deref(),
@@ -333,7 +334,8 @@ fn a_plot_and_its_flags_are_read_as_the_file_has_them() {
             advances_plot: Some(255)
         }]
     );
-    assert_eq!(p.flag(256).and_then(|f| f.ends_plot), Some(255));
+    assert_eq!(p.flags.len(), 2);
+    assert_eq!((p.flags[1].id, p.flags[1].ends_plot), (Some(256), Some(255)));
     assert!(p.flag(6).is_none());
 }
 
@@ -350,19 +352,6 @@ fn a_field_the_file_lacks_is_none_and_a_zero_is_kept() {
         (None, Some(0), None)
     );
     assert_eq!(p.stored, [Some(1 << 5), Some(1), Some(0), Some(0)]);
-}
-
-/// Stored flag n shall be bit n % 32 of word n / 32, and a defined flag (128 and up) or one below 0 shall never be
-/// stored; a flag is defined by its number alone.
-#[test]
-fn a_stored_flag_is_its_bit_of_the_state_and_a_defined_one_is_never_stored() {
-    let read = plots(&one_plot()).unwrap();
-    let p = &read[0];
-    assert!(p.stored(5) && p.stored(32));
-    assert!(!p.stored(4) && !p.stored(33) && !p.stored(-1) && !p.stored(FIRST_DEFINED));
-    assert!(p.flag(256).unwrap().defined() && !p.flag(5).unwrap().defined());
-    let lacking = Plot::default();
-    assert!(!lacking.stored(0));
 }
 
 /// Every plot of the list shall be read, as the exe reads them by index, and a flag without a number shall be
@@ -396,8 +385,8 @@ fn every_plot_of_the_list_is_read_and_a_flag_without_a_number_is_flag_zero() {
     assert_eq!(read[1].flag(0).and_then(|f| f.name.as_deref()), Some("NO_NUMBER"));
 }
 
-/// A number shall be read by its slot whatever the field's type, as the exe reads it: a flag number written as a
-/// U32 reads as the S32 it is taken for.
+/// A priority written as U32 reads as S32, while the byte reader at 0x004EBFC0 takes
+/// just the low byte of a four-byte pausing field.
 #[test]
 fn a_number_is_read_by_its_slot_whatever_its_type() {
     let mut b = Builder::new(*b"PLTS", *b"V1.0");

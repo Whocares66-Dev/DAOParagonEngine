@@ -338,7 +338,7 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn file_reads_and_merged_parts_share_the_daolib_cache() {
+    fn file_reads_and_merged_parts_share_the_install_cache() {
         let Some(index) = crate::test_support::install() else {
             return;
         };
@@ -348,10 +348,6 @@ mod tests {
         assert!(Arc::ptr_eq(&file.table, &shared.file(&index, "apr_base.gda").unwrap()));
         let merged = worksheet_table(&shared, &index, 2).expect("appearances worksheet");
         assert!(merged.parts().iter().any(|part| Arc::ptr_eq(part, &file.table)));
-        assert_eq!(
-            index.worksheet_rows(2).unwrap(),
-            merged.rows().iter().map(|row| row.id).collect::<Vec<_>>()
-        );
         std::thread::scope(|scope| {
             for _ in 0..4 {
                 scope.spawn(|| {

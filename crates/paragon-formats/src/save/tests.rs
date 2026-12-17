@@ -242,7 +242,6 @@ fn gff(file_type: [u8; 4], top: &Node) -> Vec<u8> {
             out.extend_from_slice(&offset.to_le_bytes());
         }
     }
-    assert_eq!(out.len(), data_at);
     out.extend_from_slice(&w.data);
     out
 }
@@ -283,7 +282,8 @@ fn item(fields: Vec<(u32, V)>) -> item::SavedItem {
 #[test]
 fn a_save_is_a_gff4_of_type_save_and_anything_else_is_refused() {
     let good = gff(*b"SAVE", &n(*b"SAVE", vec![]));
-    assert!(Save::parse(&good).is_ok());
+    // GetStorySoFarStruct (0x006431B0) finds no record in a save without the story field.
+    assert_eq!(Save::parse(&good).unwrap().story, Some(StorySoFar::default()));
     assert!(Save::parse(&good[..20]).is_err());
     assert!(Save::parse(&gff(*b"SVMT", &n(*b"SVMT", vec![]))).is_err());
     let mut no_template = good[..28].to_vec();
@@ -616,35 +616,31 @@ fn a_waypoints_map_note_needs_its_flag_and_falls_back_to_its_string() {
     assert_eq!(a.waypoints[2].map_note.as_ref().and_then(|m| m.text), Some(42));
 }
 
-/// A sound object shall take its sound tag, else its object tag, its own position floats, and w = 1 where its
-/// orientation's w is absent; an area of effect with no flags shall load with its ability's id.
+/// CCSoundObject::LoadFromSaveStruct (0x007C2BE0) reads the sound's own coordinates and activity.
 #[test]
-fn a_sound_objects_tag_falls_back_and_an_aoes_flags_take_the_ability() {
-    let a = area(vec![
-        (
-            l::AREA_SOUNDS,
-            V::Structs(vec![n(
-                *b"SND1",
-                vec![
-                    (l::SOUND_TAG, V::Str("")),
-                    (l::OBJECT_TAG, V::Str("snd_wind")),
-                    (l::SOUND_X, V::F32(3.0)),
-                    (l::SOUND_ACTIVE, V::S32(1)),
-                ],
-            )]),
-        ),
-        (
-            l::AREA_AOES,
-            V::Structs(vec![n(*b"AOE1", vec![(l::AOE_ABILITY, V::S32(17))])]),
-        ),
-    ]);
-    let sound = &a.sound_objects[0];
-    assert_eq!(
-        (sound.tag.as_str(), sound.position, sound.orientation),
-        ("snd_wind", [3.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0])
+fn sound_position_and_activity_come_from_the_sound_fields() {
+    let sound = n(
+        *b"SND1",
+        vec![
+            (l::POSITION, V::Vec3([7.0, 8.0, 9.0])),
+            (l::SOUND_X, V::F32(3.0)),
+            (l::SOUND_OW, V::F32(0.8)),
+            (l::SOUND_ACTIVE, V::S32(1)),
+        ],
     );
+    let a = area(vec![(l::AREA_SOUNDS, V::Structs(vec![sound]))]);
+    let sound = &a.sound_objects[0];
+    assert_eq!(sound.position, [3.0, 0.0, 0.0]);
+    assert_eq!(sound.orientation, [0.0, 0.0, 0.0, 0.8]);
     assert!(sound.active);
     assert_eq!(sound.id, NO_OBJECT);
+}
+
+/// CCAreaOfEffectObject::ReadFields (0x007E5060) uses the loaded ability ID as the default flags.
+#[test]
+fn absent_area_of_effect_flags_take_the_ability() {
+    let aoe = n(*b"AOE1", vec![(l::AOE_ABILITY, V::S32(17))]);
+    let a = area(vec![(l::AREA_AOES, V::Structs(vec![aoe]))]);
     assert_eq!(
         (a.aoe_objects[0].flags, a.aoe_objects[0].flags_loaded()),
         (None, Some(17))
@@ -775,17 +771,17 @@ fn add_ins_are_structs_or_an_older_list_of_strings() {
             ],
         )]),
     )]);
+    // Keep the ten raw ADIN fields for write_add_ins. LoadAddInNames (0x00647280) falls back
+    // to the UID for display only after it selects one locale.
     assert_eq!(s.add_ins[0].uid, "DAO_PRC_X");
-    assert_eq!(s.add_ins[0].names.len(), meta::ADD_IN_LANGUAGES);
+    assert_eq!(s.add_ins[0].names.len(), 10);
     assert_eq!(
         (s.add_ins[0].names[0].as_str(), s.add_ins[0].names[1].as_str()),
         ("", "French")
     );
     let older = save(vec![(l::ADD_INS_LIST, V::Strs(vec!["DAO_PRC_Y"]))]);
-    assert_eq!(
-        older.add_ins[0].names,
-        vec!["DAO_PRC_Y".to_owned(); meta::ADD_IN_LANGUAGES]
-    );
+    assert_eq!(older.add_ins[0].uid, "DAO_PRC_Y");
+    assert_eq!(older.add_ins[0].names, vec!["DAO_PRC_Y".to_owned(); 10]);
 }
 
 /// The player's map legend shall be read only with its zoom, and the time played shall be 0 where unset; the

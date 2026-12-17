@@ -336,6 +336,26 @@ fn the_journeys_steps() {
     }
 }
 
+/// SetLoadKind (0x006C63F0) calls UseWorldMapAsScreen (0x006C6060) at selection time.
+/// Starting travel later cannot change the screen already selected for that load.
+#[test]
+fn starting_travel_does_not_change_an_existing_load_screen() {
+    let (mut w, _) = campaign();
+    w.set_load_kind(7);
+    assert!(!w.loading_screen_is_world_map());
+    assert!(w.world_map_travel("camp", REDCLIFFE));
+    w.world_map_start_travelling("", "", None);
+    assert!(w.world_map_pre_transition());
+    w.take_raised_now();
+    // AreaLoadSteps (0x006C8EF0) gates POSTTRANSITION on the chosen screen.
+    w.world_map_post_transition();
+    assert!(
+        w.take_raised_now().is_empty(),
+        "a later journey cannot trigger POSTTRANSITION for this load"
+    );
+    assert!(!w.loading_screen_is_world_map());
+}
+
 /// A world whose area load has come to its step 7 (`GameModeLoading::AreaLoadSteps` 0x006C8EF0, +0x74 at 7): the
 /// loading mode entered, its routine the area's load steps, the world map the load's screen.
 fn at_step_7() -> World {

@@ -1055,19 +1055,6 @@ mod tests {
 
     #[test]
     fn paragon_tab_fits_gameplay_debug_left_and_graphics_right_without_overlap() {
-        let mut slots = Vec::new();
-        for (col_idx, x) in [(0, PARAGON_LEFT_X), (1, PARAGON_RIGHT_X)] {
-            let mut y = PARAGON_TOP;
-            while y <= PARAGON_TAB[col_idx].last_row {
-                slots.push(Slot { x, y, column: col_idx });
-                y += ROW_PITCH;
-            }
-        }
-        let left_count = slots.iter().filter(|s| s.column == 0).count();
-        let right_count = slots.iter().filter(|s| s.column == 1).count();
-        assert_eq!(left_count, 14);
-        assert_eq!(right_count, 14);
-
         let gameplay = Section {
             title: "Gameplay".to_owned(),
             tab: Tab::Paragon,
@@ -1112,40 +1099,27 @@ mod tests {
             buttons: Vec::new(),
         };
 
-        assert_eq!(rows_of(&gameplay), 3);
-        assert_eq!(rows_of(&debug), 3);
-        assert_eq!(rows_of(&graphics), 7);
-
-        let mut remaining = slots;
-        let sections = [&gameplay, &debug, &graphics];
-        let mut placed_cols = Vec::new();
-        let mut placed_tops = Vec::new();
-        for section in sections {
-            let rows = rows_of(section);
-            let first = first_run(&remaining, rows, section.column).expect("section fits");
-            placed_cols.push(remaining[first].column);
-            placed_tops.push(remaining[first].y);
-            // Verify bottom of controls does not exceed the column's last_row budget.
-            let bottom_y = if section.choices.is_empty() {
-                remaining[first].y + (HEADING_ROWS + section.toggles.len()) as i32 * ROW_PITCH
-            } else {
-                remaining[first].y
-                    + (HEADING_ROWS + section.toggles.len()) as i32 * ROW_PITCH
-                    + section.choices.len() as i32 * SLIDER_PITCH
-            };
-            assert!(
-                bottom_y <= PARAGON_TAB[remaining[first].column].last_row,
-                "section {} bottom {} exceeds last_row {}",
-                section.title,
-                bottom_y,
-                PARAGON_TAB[remaining[first].column].last_row
-            );
-            remaining.drain(first..first + rows);
+        // The two columns in optionsmenu.gfx have room for fourteen rows at the
+        // Game tab's 35px pitch. The second left section starts below the first.
+        let mut slots = Vec::new();
+        for (column, x) in [(0, -2), (1, 23)] {
+            for row in 0..14 {
+                slots.push(Slot {
+                    x,
+                    y: -97 + row * 35,
+                    column,
+                });
+            }
         }
-        assert_eq!(placed_cols, vec![0, 0, 1]);
-        assert_eq!(placed_tops[0], PARAGON_TOP);
-        assert_eq!(placed_tops[1], PARAGON_TOP + 3 * ROW_PITCH);
-        assert_eq!(placed_tops[2], PARAGON_TOP);
+        for (section, expected_rows, expected_top) in
+            [(gameplay, 3, (0, -97)), (debug, 3, (0, 8)), (graphics, 7, (1, -97))]
+        {
+            let rows = rows_of(&section);
+            assert_eq!(rows, expected_rows, "{}", section.title);
+            let first = first_run(&slots, rows, section.column).expect("section fits");
+            assert_eq!((slots[first].column, slots[first].y), expected_top, "{}", section.title);
+            slots.drain(first..first + rows);
+        }
     }
 
     #[test]
@@ -1208,7 +1182,13 @@ mod tests {
             }],
         )
         .expect("patch Key Bindings");
-        assert!(with_keys.len() > patched.len());
+        // Each new binding must be a callable ActionScript statement in the menu.
+        for action in ["TurnBasedToggle", "TurnBasedDelay", "TurnBasedEndTurn"] {
+            assert!(
+                patch::insert_after(&with_keys, &Call::new("AddKeyBinding", action), &[]).is_some(),
+                "{action}"
+            );
+        }
     }
 
     #[test]
@@ -1247,19 +1227,13 @@ mod tests {
 
         // Free slots start at the top of both columns matching Game/Video top alignment.
         let slots = free_slots(&prepared, Tab::Paragon).expect("free slots on Paragon tab");
-        assert_eq!(
-            slots.first().copied(),
-            Some(Slot {
-                x: PARAGON_LEFT_X,
-                y: PARAGON_TOP,
-                column: 0,
-            })
-        );
-        assert!(slots.contains(&Slot {
-            x: PARAGON_RIGHT_X,
-            y: PARAGON_TOP,
-            column: 1,
-        }));
+        for (column, x) in [(0, -2), (1, 23)] {
+            let available: Vec<_> = slots.iter().filter(|s| s.column == column).collect();
+            assert_eq!(available.len(), 14);
+            for (row, slot) in available.iter().enumerate() {
+                assert_eq!((slot.x, slot.y), (x, -97 + 35 * row as i32));
+            }
+        }
 
         // Place Gameplay -> Controlled character tactics in the left column of Tab::Paragon.
         let gameplay = Section {
@@ -1279,22 +1253,21 @@ mod tests {
         assert_eq!(shown, vec![true]);
 
         let toggle = patch::find_instance(&patched, "OptControlledCharacterTactics_mc").expect("toggle placed");
-        assert_eq!(toggle.x, PARAGON_LEFT_X);
-        assert_eq!(toggle.y, PARAGON_TOP + HEADING_ROWS as i32 * ROW_PITCH);
-        let heading = patch::find_instance(
-            &patched,
-            &heading_instance(
-                Slot {
-                    x: PARAGON_LEFT_X,
-                    y: PARAGON_TOP,
-                    column: 0,
-                },
-                Tab::Paragon,
-            ),
-        )
-        .expect("Gameplay heading placed");
-        assert_eq!(heading.x, PARAGON_LEFT_X - PARAGON_TAB[0].bar_left + TEXT_RIGHT);
-        assert_eq!(heading.y, PARAGON_TOP + BAR_DOWN + TEXT_DOWN);
+        // The Online frame's left column starts at (87, 222), so the checkbox
+        // and heading text land at stage points (85, 195) and (94, 144).
+        assert_eq!((toggle.x, toggle.y), (-2, -27));
+        let text = patch::exported_character(&swf, "txt_Game").expect("native heading text");
+        let heading = patch::instances_of(&patched, toggle.sprite)
+            .into_iter()
+            .find(|p| p.character == text)
+            .expect("Gameplay heading in the same column");
+        assert_eq!((heading.x, heading.y), (7, -78));
+        // The movie calls the initializer by the placed instance's name.
+        let init = MemberSet {
+            reg: 2,
+            member: format!("{}_init", heading.name),
+        };
+        assert!(patch::insert_before(&patched, &init, &[]).is_some());
     }
 
     #[cfg(feature = "ruffle")]
@@ -1460,12 +1433,12 @@ mod tests {
         );
         assert_eq!(
             gui.get_variable("OptionTabsGroup_mc._x"),
-            ExternalValue::Number(f64::from(ALIGNED_TAB_STRIP_X)),
+            ExternalValue::Number(30.0),
             "OptionTabsGroup_mc must align flush with the Options panel left border"
         );
         match gui.get_variable("OptionTabsGroup_mc._xscale") {
             ExternalValue::Number(scale) => assert!(
-                (scale - f64::from(ALIGNED_TAB_STRIP_XSCALE)).abs() < 0.05,
+                (scale - 100.5274).abs() < 0.05,
                 "OptionTabsGroup_mc._xscale must align the right border: got {scale}"
             ),
             other => panic!("expected numeric OptionTabsGroup_mc._xscale, got {other:?}"),

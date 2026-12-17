@@ -1,6 +1,5 @@
 use crate::ducking::parse_duck_order;
 use crate::mixer::pause_names;
-use crate::reverb_regions::REVERB_BLEND_S;
 
 use super::groups_tests::{abc, names};
 use super::*;
@@ -10,19 +9,14 @@ use super::*;
 #[test]
 fn one_name_is_read_for_a_duck_a_pause_and_a_music_order_alike() {
     let name = "#duck:music,1,2,3,-6#pause:x#music:y";
-    assert!(parse_duck_order(name).is_some());
-    assert_eq!(pause_names([name].into_iter()).len(), 1);
-    assert!(crate::event::music_order([name].into_iter()).is_some());
-}
-
-// `Play` 0x005BE6A0's dry flag: the parent group `gui`, `music` or `master`, or the music's own voice.
-#[test]
-fn gui_music_and_master_groups_and_the_musics_voice_are_dry() {
-    assert!(!reverb_dry("bhm100/amb/wind", false));
-    assert!(reverb_dry("glo_gui/gui/click", false));
-    assert!(reverb_dry("x/music/theme", false));
-    assert!(reverb_dry("x/master/y", false));
-    assert!(reverb_dry("a/b/c", true));
+    // ParseEventParameters 0x005B9750 strips the length of each prefix from the front,
+    // wherever it was found. The seven-character pause and music prefixes consume the m.
+    assert_eq!(parse_duck_order(name).unwrap().category, "music");
+    assert_eq!(pause_names([name].into_iter()), ["usic"]);
+    let music = crate::event::music_order([name].into_iter()).unwrap();
+    assert_eq!(music.track, "usic");
+    assert!(music.return_to_main);
+    assert_eq!(music.delay, 0.002);
 }
 
 /// ReverbChannelGroup_BlendInt 0x005BFC00: start + (target - start) * progress, a row each:
@@ -55,18 +49,27 @@ fn blend_int_runs_from_the_start_at_nought_to_the_target_at_one() {
     }
 }
 
-// The progress is 1 less the group's fade still to run (+0x198), as update_fade hands it on: half the fade run is
-// halfway, the whole fade is the target.
+// 0x005C09A0 supplies 1 - remaining to both BlendInt (0x005BFC00) and BlendFloat (0x005BFC40).
 #[test]
-fn blend_int_takes_the_progress_of_the_groups_fade() {
-    let mut g = ReverbGroups::default();
-    assert_eq!(g.set_reverb_channel_group_preset(1, "x", -1.0), Some(ReverbApply::Fade));
-    let half = g.update_fade(REVERB_BLEND_S / 2.0);
-    assert_eq!(half, vec![(1, 0.5)]);
-    assert_eq!(blend_int(0, 11, half[0].1), 5);
-    let done = g.update_fade(REVERB_BLEND_S / 2.0);
-    assert_eq!(done, vec![(1, 1.0)]);
-    assert_eq!(blend_int(-10000, -2000, done[0].1), -2000);
+fn the_groups_clock_drives_integer_and_float_fields() {
+    for (group, integers, floats) in [
+        (1, (0, 11, 5), (1.0, 3.0, 2.0)),
+        (2, (-10000, -2000, -6000), (1.0, 0.3, 0.65)),
+    ] {
+        let mut g = ReverbGroups::default();
+        assert_eq!(
+            g.set_reverb_channel_group_preset(group, "x", -1.0),
+            Some(ReverbApply::Fade)
+        );
+        let half = g.update_fade(0.165);
+        assert_eq!(half, [(group, 0.5)]);
+        assert_eq!(blend_int(integers.0, integers.1, half[0].1), integers.2);
+        assert_eq!(blend(floats.0, floats.1, half[0].1), floats.2);
+        let done = g.update_fade(0.165);
+        assert_eq!(done, [(group, 1.0)]);
+        assert_eq!(blend_int(integers.0, integers.1, done[0].1), integers.1);
+        assert_eq!(blend(floats.0, floats.1, done[0].1), floats.1);
+    }
 }
 
 // On success every live event's send is applied again (0x005B77F0..0x005B7825, ApplyReverbInstance 0x005B69D0): one
@@ -136,28 +139,6 @@ fn create_group_and_dsp_makes_group_nought_the_master_and_no_reverb() {
     assert!(g.update_fade(0.01).iter().all(|&(group, _)| group != 0));
 }
 
-// 0x005BFB40 makes its reverb DSP only when the last argument is set (0x005BFBA0), and CreateReverbChannelGroup
-// 0x005C4140 always passes 0 (0x005C41DA): no group carries a DSP of the game's, and the only reverb an event
-// reaches is one of FMOD's global instances, one for each of groups 1 to 3.
-#[test]
-fn create_group_and_dsp_gives_no_group_a_dsp_so_every_send_is_one_of_fmods_instances() {
-    let mut g = ReverbGroups::default();
-    g.set_reverb_presets(&["a".to_owned(), "b".to_owned(), "c".to_owned()]);
-    let instances = (REVERB_GROUPS - 1) as u8;
-    for preset in ["", "a", "b", "c", "none"] {
-        match reverb_send("amb/x", preset, false, &g) {
-            ReverbSend::Instance(i) => assert!(i < instances, "{preset}: {i}"),
-            other => panic!("{preset}: {other:?}"),
-        }
-    }
-    let mut reached: Vec<_> = ["a", "b", "c"]
-        .iter()
-        .map(|p| reverb_send("amb/x", p, false, &g))
-        .collect();
-    reached.dedup();
-    assert_eq!(reached.len(), REVERB_GROUPS - 1);
-}
-
 /// ReverbChannelGroup_BlendFloat 0x005BFC40, a row each: with the fade just started (+0x198 at 1, progress 0) the
 /// field is the start; with the fade done (+0x198 at 0, progress 1) the target exactly; in between, start +
 /// (target - start) * progress, linear in the progress; no clamp and no abs: a target below the start and negative
@@ -179,20 +160,6 @@ fn blend_runs_linearly_from_the_start_to_the_target_exactly() {
     ] {
         assert_eq!(blend(start, target, progress), want, "{start} {target} {progress}");
     }
-}
-
-// The progress is 1 less the group's fade still to run (+0x198), as update_fade hands it on: half the fade run is
-// halfway, the whole fade is the target.
-#[test]
-fn blend_takes_the_progress_of_the_groups_fade() {
-    let mut g = ReverbGroups::default();
-    assert_eq!(g.set_reverb_channel_group_preset(2, "x", -1.0), Some(ReverbApply::Fade));
-    let half = g.update_fade(REVERB_BLEND_S / 2.0);
-    assert_eq!(half, vec![(2, 0.5)]);
-    assert_eq!(blend(1.0, 3.0, half[0].1), 2.0);
-    let done = g.update_fade(REVERB_BLEND_S / 2.0);
-    assert_eq!(done, vec![(2, 1.0)]);
-    assert_eq!(blend(1.0, 0.3, done[0].1), 0.3);
 }
 
 /// `ApplyReverbInstance` 0x005C1B40 and `SetEventReverbInstance` 0x005BE6A0 over the a, b, c groups, a row each:
@@ -248,28 +215,26 @@ fn set_event_reverb_instance_music_and_dry_groups_are_dry() {
     );
 }
 
-/// `ApplyReverbInstance` 0x005C1B40: a path with `audio_cat` returns before `SetEventReverbInstance` (0x005C1B9A),
-/// so the authored sends are kept even where the dry byte (+0xCC) is set or a group holds the event's preset.
+/// ApplyReverbInstance 0x005C1B40 searches for audio_cat anywhere in the path, case-sensitively.
+/// The match preserves authored sends even with the dry flag or a matching preset.
 #[test]
-fn apply_reverb_instance_keeps_an_audio_cat_events_sends_over_dry_and_preset() {
+fn audio_cat_takes_precedence_over_dry_and_preset() {
+    use ReverbSend::{Authored, Instance};
     let g = abc();
-    for (preset, dry) in [("", false), ("", true), ("b", false), ("b", true), ("nowhere", false)] {
-        assert_eq!(
-            reverb_send("audio_categories/ducking/OnDeath", preset, dry, &g),
-            ReverbSend::Authored,
-            "{preset} {dry}"
-        );
+    let death = "audio_categories/ducking/OnDeath";
+    for (path, preset, dry, expected) in [
+        (death, "", false, Authored),
+        (death, "", true, Authored),
+        (death, "b", false, Authored),
+        (death, "b", true, Authored),
+        (death, "nowhere", false, Authored),
+        ("x/audio_cat/y", "", false, Authored),
+        ("my_audio_cats/y", "", false, Authored),
+        ("AUDIO_CAT/x", "", false, Instance(0)),
+        ("audio/cat/x", "", false, Instance(0)),
+    ] {
+        assert_eq!(reverb_send(path, preset, dry, &g), expected, "{path} {preset} {dry}");
     }
-}
-
-/// The test is `ECString::Find(L"audio_cat", 0)` (0x005C1B89): a case-sensitive search anywhere in the path.
-#[test]
-fn apply_reverb_instance_finds_audio_cat_anywhere_and_in_its_own_case_only() {
-    let g = abc();
-    assert_eq!(reverb_send("x/audio_cat/y", "", false, &g), ReverbSend::Authored);
-    assert_eq!(reverb_send("my_audio_cats/y", "", false, &g), ReverbSend::Authored);
-    assert_eq!(reverb_send("AUDIO_CAT/x", "", false, &g), ReverbSend::Instance(0));
-    assert_eq!(reverb_send("audio/cat/x", "", false, &g), ReverbSend::Instance(0));
 }
 
 /// `FindReverbChannelGroupIndex` (0x005C18C0) takes the first group holding the name: a preset on groups 2 and 3

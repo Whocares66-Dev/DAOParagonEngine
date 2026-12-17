@@ -188,7 +188,7 @@ pub(crate) const CHUNK_COUNTS: [u32; 10] = [
 ];
 
 /// The templates of a mesh file's parts: (declarator, bounds, chunk).
-pub(crate) fn chunk_templates(g: &mut Gff, extra: &[(u32, u16, u16)]) -> (u16, u16, u16) {
+pub(crate) fn chunk_templates(g: &mut Gff, label: [u8; 4], extra: &[(u32, u16, u16)]) -> (u16, u16, u16) {
     let declarator = g.template(
         *b"decl",
         &[
@@ -213,7 +213,7 @@ pub(crate) fn chunk_templates(g: &mut Gff, extra: &[(u32, u16, u16)]) -> (u16, u
     fields.push((CHUNK_BOUNDS, bounds, STRUCT_REF));
     fields.push((CHUNK_DECLARATORS, declarator, STRUCT_REFS));
     fields.extend_from_slice(extra);
-    let chunk = g.template(*b"chnk", &fields);
+    let chunk = g.template(label, &fields);
     (declarator, bounds, chunk)
 }
 
@@ -258,7 +258,7 @@ fn one_chunk_mesh(vertex_bytes: &[u8], index_bytes: &[u8], vertex_count: u32) ->
             (MESH_INDICES, U8, LIST),
         ],
     );
-    let templates = chunk_templates(&mut g, &[]);
+    let templates = chunk_templates(&mut g, *b"chnk", &[]);
     let root = g.add(top);
     g.string(root, NAME, "a_mesh");
     let position = declarator(&mut g, templates.0, Format::Float3 as u32, Usage::Position as u32, 0, 0);

@@ -45,21 +45,18 @@ fn reads_program_and_classifies_nodes() {
     assert_eq!(shadows.classes[1].mode, RenderMode::Pass);
     assert_eq!(shadows.classes[1].pass, 1);
 
-    // Opaque group: two `include class` lines merged into one Class directive.
+    // ParseMaterialCategory (0x004F6660) gives opaque bit 2 and character bit 10.
     let opaque = &program.groups[1];
     assert_eq!(opaque.exclusions.len(), 2);
     assert_eq!(opaque.classes[0].includes.len(), 1);
-    assert_eq!(
-        opaque.classes[0].includes[0].categories,
-        category_mask("opaque").unwrap() | category_mask("character").unwrap()
-    );
+    assert_eq!(opaque.classes[0].includes[0].categories, 0x404);
     assert_eq!(opaque.classes[0].operations_at(OperationWhen::Before).len(), 2);
     assert_eq!(opaque.classes[0].operations_at(OperationWhen::After).len(), 1);
     assert_eq!(opaque.classes[0].operations_at(OperationWhen::PerObject).len(), 1);
 
     // Node in shadow partition 0 and opaque: kept as copy in shadows/part0, then claimed by opaque/0.
     let node = Node {
-        categories: category_mask("opaque").unwrap(),
+        categories: 4,
         partitions: 1,
         ..Node::default()
     };
@@ -70,8 +67,8 @@ fn reads_program_and_classifies_nodes() {
 
     // Hidden node is excluded from opaque, so it falls through to rest.
     let hidden = Node {
-        categories: category_mask("opaque").unwrap(),
-        attributes: attribute::HIDDEN,
+        categories: 4,
+        attributes: 0x400, // ParseNodeFlagName (0x00472670)
         ..Node::default()
     };
     assert_eq!(
@@ -101,6 +98,12 @@ fn refuses_malformed_programs_and_falls_back() {
         read_str(
             "<SubmissionInstruction><SubmissionGroup>include class bogus</SubmissionGroup></SubmissionInstruction>"
         ),
+        None
+    );
+
+    // ParseTrigger (0x00473360) rejects the unknown-event sentinel.
+    assert_eq!(
+        read_str("<SubmissionInstruction><SubmissionGroup>trigger unknown</SubmissionGroup></SubmissionInstruction>"),
         None
     );
 
@@ -151,11 +154,10 @@ fn trigger_events_and_categories_match_engine_tables() {
     assert_eq!(trigger_event("STATICGEOM_START"), 5);
     assert_eq!(trigger_event("staticgeomend"), 6);
     assert_eq!(trigger_event("userdefined"), 10);
-    assert_eq!(trigger_event("unknown"), -1);
 
     assert_eq!(category_mask("transparent"), Some(1));
     assert_eq!(category_mask("LOWLOD"), Some(1u64 << 37));
     assert_eq!(category_mask("missing"), None);
-    assert_eq!(attribute_bit("invisiblecaster"), Some(attribute::INVISIBLE_CASTER));
+    assert_eq!(attribute_bit("invisiblecaster"), Some(0x10000));
     assert_eq!(attribute_bit("missing"), None);
 }

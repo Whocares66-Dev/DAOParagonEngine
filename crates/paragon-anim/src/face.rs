@@ -8,7 +8,7 @@ mod pose;
 
 pub use bind::{BIND_ROOTS, bind_levels, bone_takes, head_base_subtree};
 pub use clock::{
-    FADE, FADE_PER_SECOND, Instance, Step, Tick, clock_position, face_duration, face_time, fade_weight, line_of, step,
+    FADE, FADE_PER_SECOND, Instance, Step, Tick, clock_position, face_duration, fade_weight, line_of, step,
 };
 pub use pose::{CONSTRUCTED_LEVEL, EMOTIONS, FaceFrame, FacePose, HandedBone, PoseEntry, REST_TURN, Update};
 

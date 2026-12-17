@@ -1,8 +1,7 @@
 //! `FromAngle`, `ToAngle`, and `Elevation` tests for [`Vec3`].
 
 use super::super::Vec3;
-use super::quarter_degrees;
-use crate::math::angle::{DEGREES_PER_RADIAN, RADIANS_PER_DEGREE};
+use super::QUARTER_DEGREES;
 
 /// 0x004EAE30: x is the sine of the negated bearing, y its cosine: 0 is +y, 90 is -x, 180 is -y, 270 is +x. z is
 /// always exactly 0 (0x004EAE76).
@@ -25,15 +24,17 @@ fn from_angle_is_minus_sine_and_cosine_of_the_bearing() {
 /// the sine and cosine are taken; each is then rounded to a float.
 #[test]
 fn from_angle_rounds_the_exes_radians_to_a_float_first() {
-    for degrees in [0.0f32, 1.0, 90.0, 137.5, -63.25, 300.0] {
-        let radians = (f64::from(-degrees) * RADIANS_PER_DEGREE) as f32;
+    for (degrees, x, y) in [
+        (0.0, 0x8000_0000, 0x3F80_0000),
+        (1.0, 0xBC8E_F852, 0x3F7F_F605),
+        (90.0, 0xBF80_0000, 0x359A_2217),
+        (137.5, 0xBF2C_F392, 0xBF3C_BE1F),
+        (-63.25, 0x3F64_9A3E, 0x3EE6_7368),
+        (300.0, 0x3F5D_B3F8, 0x3EFF_FF8E),
+    ] {
         let v = Vec3::from_angle(degrees);
-        assert_eq!(v.x, f64::from(radians).sin() as f32);
-        assert_eq!(v.y, f64::from(radians).cos() as f32);
+        assert_eq!((v.x.to_bits(), v.y.to_bits()), (x, y), "{degrees}");
     }
-    // Not pi / 180: a quarter turn's cosine is the exe factor's shortfall, not the exact 0's rounding.
-    let exact = (f64::from(-90.0f32) * std::f64::consts::PI / 180.0) as f32;
-    assert_ne!(Vec3::from_angle(90.0).y, f64::from(exact).cos() as f32);
 }
 
 /// 0x004EAE30 makes a unit vector on the ground, and 0x004EE570 of it gives the bearing back.
@@ -54,8 +55,7 @@ fn to_angle_is_the_bearing_atan2_of_minus_x_over_y() {
     assert_eq!(Vec3::Y.to_angle(), 0.0);
     assert!((Vec3::new(-1.0, 0.0, 0.0).to_angle() - 90.0).abs() < 1e-3);
     assert!((Vec3::X.to_angle() + 90.0).abs() < 1e-3);
-    let half_turn = (f64::from(std::f32::consts::PI) * DEGREES_PER_RADIAN) as f32;
-    assert!(half_turn > 180.0);
+    let half_turn = f32::from_bits(0x4334_000A);
     assert_eq!(Vec3::new(0.0, -1.0, 0.0).to_angle(), -half_turn);
     assert_eq!(Vec3::new(-0.0, -1.0, 0.0).to_angle(), half_turn);
     assert!((Vec3::new(-1.0, 1.0, 0.0).to_angle() - 45.0).abs() < 1e-4);
@@ -86,12 +86,13 @@ fn to_angle_ignores_z_and_length() {
 /// 0x004EE580/0x004EE58E: the radians rounded to a float, times the double at 0x00AF0E50, rounded again.
 #[test]
 fn to_angle_rounds_the_radians_then_scales_by_the_exes_factor() {
-    for (x, y) in [(-1.0f32, 0.0f32), (0.3, 0.7), (-2.0, -5.0), (4.0, 1.0)] {
-        let radians = f64::from(-x).atan2(f64::from(y)) as f32;
-        assert_eq!(
-            Vec3::new(x, y, 0.0).to_angle(),
-            (f64::from(radians) * DEGREES_PER_RADIAN) as f32
-        );
+    for (x, y, expected) in [
+        (-1.0, 0.0, 0x42B4_000A),
+        (0.3, 0.7, 0xC1B9_96C1),
+        (-2.0, -5.0, 0x431E_32DF),
+        (4.0, 1.0, 0xC297_ED7A),
+    ] {
+        assert_eq!(Vec3::new(x, y, 0.0).to_angle().to_bits(), expected, "{x},{y}");
     }
 }
 
@@ -100,15 +101,8 @@ fn to_angle_rounds_the_radians_then_scales_by_the_exes_factor() {
 /// exactly 45.
 #[test]
 fn elevation_is_the_float_atan2_times_the_exe_constant() {
-    let eighth = (f64::from(std::f64::consts::FRAC_PI_4 as f32) * DEGREES_PER_RADIAN) as f32;
-    assert_eq!(Vec3::new(1.0, 0.0, 1.0).elevation(), eighth);
-    assert_ne!(Vec3::new(1.0, 0.0, 1.0).elevation(), 45.0);
-    let h = (1.0_f32 * 1.0 + 1.0 * 1.0).sqrt();
-    let radians = 1.0_f64.atan2(f64::from(h)) as f32;
-    assert_eq!(
-        Vec3::new(1.0, 1.0, 1.0).elevation(),
-        (f64::from(radians) * DEGREES_PER_RADIAN) as f32
-    );
+    assert_eq!(Vec3::new(1.0, 0.0, 1.0).elevation().to_bits(), 0x4234_000A);
+    assert_eq!(Vec3::new(1.0, 1.0, 1.0).elevation().to_bits(), 0x420D_0EC4);
 }
 
 /// Vector3::Elevation 0x004EE5A0: signed by z, above positive, below negative alike, on the ground 0; straight up
@@ -121,9 +115,9 @@ fn elevation_is_signed_by_z() {
     assert_eq!(Vec3::new(3.0, 4.0, 0.0).elevation(), 0.0);
     assert_eq!(Vec3::X.elevation(), 0.0);
     assert_eq!(Vec3::ZERO.elevation(), 0.0);
-    assert_eq!(Vec3::Z.elevation(), quarter_degrees());
-    assert_eq!(Vec3::new(0.0, 0.0, 5.0).elevation(), quarter_degrees());
-    assert_eq!(Vec3::new(0.0, 0.0, -5.0).elevation(), -quarter_degrees());
+    assert_eq!(Vec3::Z.elevation(), QUARTER_DEGREES);
+    assert_eq!(Vec3::new(0.0, 0.0, 5.0).elevation(), QUARTER_DEGREES);
+    assert_eq!(Vec3::new(0.0, 0.0, -5.0).elevation(), -QUARTER_DEGREES);
 }
 
 /// Vector3::Elevation 0x004EE5A0: the direction alone counts: a longer vector, or the same ground length at another

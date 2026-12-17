@@ -339,15 +339,18 @@ impl World {
         if load_kind.begins_fade() {
             return true;
         }
-        let uses_world_map = LoadKind::uses_world_map_as_screen(kind);
-        self.interface_mut().loading_world_map_asked = uses_world_map;
-        // `UseWorldMapAsScreen` (0x006C6060): with the world map's scene shown and a journey under way, the GUI mode's
-        // leave pops nothing (+0x95 cleared, 0x006C60A8).
+        // `UseWorldMapAsScreen` (0x006C6060), answered once here: with the world map's scene shown and a journey under
+        // way the map is the load's screen and the GUI mode's leave pops nothing (+0x95 cleared, 0x006C60A8); a journey
+        // begun later does not change the screen chosen.
         let map_shown = self
             .interface()
             .gui_shown
             .contains(&crate::gui::full_screen::Screen::WorldMap.id());
-        if crate::gui::system::keeps_world_map_up(uses_world_map, map_shown, self.world_map().travel_state().number()) {
+        let travel_state = self.world_map().travel_state().number();
+        let shows_map =
+            crate::gui::system::keeps_world_map_up(LoadKind::uses_world_map_as_screen(kind), map_shown, travel_state);
+        self.interface_mut().loading_world_map_asked = shows_map;
+        if shows_map {
             self.mode_states_mut().gui.pop_full_screens_on_leave = false;
         }
         self.game_mode_loading_state_begin();

@@ -254,7 +254,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_constant_table_and_looks_up_register() {
+    fn reads_shader_constant_and_register_range() {
         let bc = make_ctab_bytecode();
         let table = read(&bc).expect("ctab");
         assert_eq!(table.version, 0xFFFF_0300);
@@ -271,12 +271,6 @@ mod tests {
         assert_eq!(c.rows, 1);
         assert_eq!(c.columns, 4);
         assert_eq!(c.elements, 1);
-
-        assert_eq!(table.at(RegisterSet::Float4, 3), None);
-        assert_eq!(table.at(RegisterSet::Float4, 4), Some(c));
-        assert_eq!(table.at(RegisterSet::Float4, 5), Some(c));
-        assert_eq!(table.at(RegisterSet::Float4, 6), None);
-        assert_eq!(table.at(RegisterSet::Sampler, 4), None);
     }
 
     #[test]

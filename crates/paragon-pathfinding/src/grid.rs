@@ -163,13 +163,6 @@ impl WalkGrid {
             .map(usize::from)
     }
 
-    /// Whether two grids hold the same cells (kinds, counters, the crowding ring): for tests that a stamp lifted is
-    /// back.
-    #[cfg(test)]
-    pub fn same_bytes(&self, other: &Self) -> bool {
-        self.bytes == other.bytes
-    }
-
     /// `Pathfinding::Grid::CellKind` (0x00A49070): a cell's kind, its byte's low four bits (`AND AL, 0xf` at
     /// 0x00A4909F), row-major with the columns the stride (`IMUL` at 0x00A49097). [`OFF_GRID`], 9, for a cell off the
     /// grid (a row or column below 0 or at the count or past it, 0x00A4907F-0x00A49095) and on a grid that holds no
@@ -372,10 +365,3 @@ fn cell_index(v: f32, base: f32, padding: f32, cell: f32) -> i32 {
 
 /// The 0.5 added before the truncation: the double at 0x00AE70F8 (`FADD` at 0x00A49420).
 const CELL_ROUNDING: f64 = 0.5;
-
-#[cfg(test)]
-impl WalkGrid {
-    pub(crate) fn test_grid(bytes: Vec<u8>, side: i32) -> Self {
-        crate::contract_support::make(bytes, side)
-    }
-}

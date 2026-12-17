@@ -13,13 +13,6 @@ fn tagged(kind: u32, key: i32, tag: u32) -> Behaviour {
     }
 }
 
-fn rig_of(records: &[Behaviour]) -> CameraRig {
-    CameraRig {
-        behaviours: records.to_vec(),
-        ..CameraRig::default()
-    }
-}
-
 fn tag_of(found: Option<&Behaviour>) -> Option<u32> {
     found.map(|b| match b.data {
         Data::LookAt(look) => look.object,
@@ -27,50 +20,30 @@ fn tag_of(found: Option<&Behaviour>) -> Option<u32> {
     })
 }
 
-/// 0x006C2AE2 and 0x006C2B0E: the first argument is the kind (+0), the second the key (+4); the record matching
-/// both is answered, wherever it stands in the list.
+/// FindBehaviour 0x006C2A90 walks forward, requiring both the kind and the signed key.
 #[test]
-fn find_behaviour_0x006c2a90_answers_the_record_of_that_kind_and_key() {
-    let rig = rig_of(&[
+fn find_behaviour_answers_the_first_match_of_both_kind_and_key() {
+    let mut rig = CameraRig::default();
+    assert_eq!(rig.find_behaviour(POSITION_BLEND, POSITION_KEY), None);
+    rig.behaviours = vec![
         tagged(POSITION_BLEND, POSITION_KEY, 1),
         tagged(LOOK_AT, LOOK_AT_KEY, 2),
         tagged(SCALAR_BLEND, FOV_KEY, 3),
-    ]);
-    assert_eq!(tag_of(rig.find_behaviour(POSITION_BLEND, POSITION_KEY)), Some(1));
-    assert_eq!(tag_of(rig.find_behaviour(LOOK_AT, LOOK_AT_KEY)), Some(2));
-    assert_eq!(tag_of(rig.find_behaviour(SCALAR_BLEND, FOV_KEY)), Some(3));
+        tagged(LOOK_AT, 5, 4),
+        tagged(SCALAR_BLEND, FOV_KEY, 5),
+    ];
+    for (kind, key, want) in [
+        (POSITION_BLEND, POSITION_KEY, Some(1)),
+        (LOOK_AT, LOOK_AT_KEY, Some(2)),
+        (SCALAR_BLEND, FOV_KEY, Some(3)),
+        (FOV_KEY as u32, SCALAR_BLEND as i32, Some(4)),
+        (SCALAR_BLEND, LOOK_AT_KEY, None),
+        (LOOK_AT, FOV_KEY, None),
+        (ROTATION_BLEND, POSITION_KEY, None),
+    ] {
+        assert_eq!(tag_of(rig.find_behaviour(kind, key)), want, "{kind}, {key}");
+    }
 }
-
-/// 0x006C2AE5 and 0x006C2B10: a record of the kind under another key, or of the key with another kind, is passed
-/// over; the kind and the key are not taken for each other.
-#[test]
-fn find_behaviour_0x006c2a90_needs_both_the_kind_and_the_key() {
-    let rig = rig_of(&[tagged(SCALAR_BLEND, FOV_KEY, 1), tagged(LOOK_AT, 5, 2)]);
-    assert_eq!(rig.find_behaviour(SCALAR_BLEND, LOOK_AT_KEY), None);
-    assert_eq!(rig.find_behaviour(LOOK_AT, FOV_KEY), None);
-    // The kind 5 and key 3 swapped: kind 3 under key 5 is the second record, not the first.
-    assert_eq!(tag_of(rig.find_behaviour(FOV_KEY as u32, SCALAR_BLEND as i32)), Some(2));
-}
-
-/// 0x006C2AA0..0x006C2B15: the walk is from index 0, so of two matching records the first in the list is answered.
-#[test]
-fn find_behaviour_0x006c2a90_answers_the_first_match() {
-    let rig = rig_of(&[
-        tagged(ORBIT, POSITION_KEY, 1),
-        tagged(SCALAR_BLEND, FOV_KEY, 2),
-        tagged(SCALAR_BLEND, FOV_KEY, 3),
-    ]);
-    assert_eq!(tag_of(rig.find_behaviour(SCALAR_BLEND, FOV_KEY)), Some(2));
-}
-
-/// 0x006C2AA8 and 0x006C2ABB to 0x006C2B4A: an empty list, or a walk past the last record, answers none.
-#[test]
-fn find_behaviour_0x006c2a90_with_no_match_answers_none() {
-    assert_eq!(CameraRig::default().find_behaviour(POSITION_BLEND, POSITION_KEY), None);
-    let rig = rig_of(&[tagged(POSITION_BLEND, POSITION_KEY, 1)]);
-    assert_eq!(rig.find_behaviour(ROTATION_BLEND, POSITION_KEY), None);
-}
-
 /// `SetPosition` (0x006C45F0) run on through the blend: no seconds set the place at once, a move to where it
 /// already is blends nothing, and a move with seconds blends linearly (ease 0) to land exactly on its target.
 #[test]
@@ -96,37 +69,22 @@ fn a_position_with_no_seconds_is_set_at_once_and_one_with_seconds_blends() {
     assert!(!rig.is_position_blending());
 }
 
-/// 0x006C45F9..0x006C4622 to 0x006C4782: with 0 seconds the final place is the given one at once, all four lanes,
-/// and no record is made.
+/// SetPosition 0x006C45F0 tests the duration and a 1e-6 distance in xyz only.
 #[test]
-fn set_position_0x006c45f0_with_0_seconds_sets_the_place_at_once() {
-    let mut rig = CameraRig::default();
-    rig.set_position([4.0, -5.0, 6.0, 7.0], 0.0, 1);
-    assert_eq!(rig.place, [4.0, -5.0, 6.0, 7.0]);
-    assert!(rig.behaviours().is_empty());
+fn set_position_snaps_zero_duration_and_short_moves_in_all_four_lanes() {
+    for (to, seconds, ease, blending) in [
+        ([4.0, -5.0, 6.0, 7.0], 0.0, 1, false),
+        ([5e-7, 5e-7, 5e-7, 0.0], 2.0, 0, false),
+        ([0.0, 0.0, 0.0, 9.0], 2.0, 0, false),
+        ([0.0, 2e-6, 0.0, 0.0], 2.0, 0, true),
+    ] {
+        let mut rig = CameraRig::default();
+        rig.set_position(to, seconds, ease);
+        assert_eq!(rig.place, if blending { [0.0; 4] } else { to });
+        assert_eq!(rig.is_position_blending(), blending);
+        assert_eq!(rig.behaviours().is_empty(), !blending);
+    }
 }
-
-/// 0x006C4628..0x006C4664: a move shorter than 1e-6 (the float at 0x00B107FC), measured over x, y and z only, is
-/// set at once whatever the seconds; one of 2e-6 blends; a move in the fourth lane alone is of no length and is set
-/// at once.
-#[test]
-fn set_position_0x006c45f0_a_move_under_1e_6_is_set_at_once() {
-    let mut rig = CameraRig::default();
-    rig.set_position([5e-7, 5e-7, 5e-7, 0.0], 2.0, 0);
-    assert_eq!(rig.place, [5e-7, 5e-7, 5e-7, 0.0]);
-    assert!(!rig.is_position_blending());
-
-    let mut rig = CameraRig::default();
-    rig.set_position([0.0, 0.0, 0.0, 9.0], 2.0, 0);
-    assert_eq!(rig.place, [0.0, 0.0, 0.0, 9.0]);
-    assert!(!rig.is_position_blending());
-
-    let mut rig = CameraRig::default();
-    rig.set_position([0.0, 2e-6, 0.0, 0.0], 2.0, 0);
-    assert_eq!(rig.place, [0.0; 4]);
-    assert!(rig.is_position_blending());
-}
-
 /// 0x006C4781: the at-once return leaves the list alone, so a position blend under way stays (with its target), and
 /// the next update carries the place on from the new one towards it.
 #[test]
@@ -201,24 +159,15 @@ fn set_position_0x006c45f0_nan_seconds_or_length_blends() {
 /// 0x006C4B30..0x006C4B3E: with 0 seconds the field of view (+0xA0) is set at once and the scalar blend removed.
 #[test]
 fn set_fov_0x006c4b20_no_seconds_sets_at_once_and_drops_the_blend() {
-    let mut rig = CameraRig::default();
-    rig.set_fov(60.0, 0.0, 0);
-    rig.set_fov(20.0, 4.0, 1);
-    assert!(fov_record(&rig).is_some());
-    rig.set_fov(45.0, 0.0, 2);
-    assert_eq!(rig.fov, 45.0);
-    assert_eq!(fov_record(&rig), None);
-}
-
-/// 0x006C4B23..0x006C4B2E: -0 compares equal to 0 (C3 alone, odd parity, no jump), so it is at once too.
-#[test]
-fn set_fov_0x006c4b20_negative_zero_seconds_is_at_once() {
-    let mut rig = CameraRig::default();
-    rig.set_fov(60.0, 0.0, 0);
-    rig.set_fov(20.0, 4.0, 1);
-    rig.set_fov(35.0, -0.0, 0);
-    assert_eq!(rig.fov, 35.0);
-    assert_eq!(fov_record(&rig), None);
+    for (fov, seconds, ease) in [(45.0, 0.0, 2), (35.0, -0.0, 0)] {
+        let mut rig = CameraRig::default();
+        rig.set_fov(60.0, 0.0, 0);
+        rig.set_fov(20.0, 4.0, 1);
+        assert!(fov_record(&rig).is_some());
+        rig.set_fov(fov, seconds, ease);
+        assert_eq!(rig.fov, fov);
+        assert_eq!(fov_record(&rig), None);
+    }
 }
 
 /// 0x006C4B3E: `RemoveBehaviour(5, 3)` takes only the field of view's blend; other records stay as they were.

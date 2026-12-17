@@ -27,82 +27,41 @@ pub fn trigger_emitter_burst<'a>(
 mod tests {
     use super::*;
 
-    /// The positions `trigger_emitter_burst` (0x00549800) arms of the emitters given as (emit type, name).
-    fn burst(emitters: &[(u32, &str)], name: &str) -> Vec<usize> {
-        trigger_emitter_burst(emitters.iter().copied(), name).collect()
-    }
-
+    /// TriggerEmitterBurst (0x00549800) arms every type 1 match in order.
+    /// An empty event name includes unnamed emitters and skips other types.
     #[test]
-    fn trigger_emitter_burst_0x00549800_empty_name_arms_every_burst_emitter() {
-        let emitters = [
-            (BURST_EMIT_TYPE, "spark"),
-            (BURST_EMIT_TYPE, ""),
-            (BURST_EMIT_TYPE, "Smoke"),
-        ];
-        assert_eq!(burst(&emitters, ""), [0, 1, 2]);
-    }
-
-    #[test]
-    fn trigger_emitter_burst_0x00549800_never_arms_another_emit_type() {
-        let emitters = [(0, "spark"), (BURST_EMIT_TYPE, "spark"), (2, "spark"), (3, "glow")];
-        assert_eq!(burst(&emitters, ""), [1]);
-        assert_eq!(burst(&emitters, "spark"), [1]);
-        assert!(burst(&emitters, "glow").is_empty());
-    }
-
-    #[test]
-    fn trigger_emitter_burst_0x00549800_name_arms_its_own_ignoring_case() {
-        let emitters = [(BURST_EMIT_TYPE, "Spark"), (BURST_EMIT_TYPE, "smoke")];
-        assert_eq!(burst(&emitters, "spark"), [0]);
-        assert_eq!(burst(&emitters, "SPARK"), [0]);
-        assert_eq!(burst(&emitters, "SmOkE"), [1]);
-    }
-
-    #[test]
-    fn trigger_emitter_burst_0x00549800_arms_every_match() {
+    fn a_burst_event_matches_whole_names_without_case() {
         let emitters = [
             (0, "spark"),
-            (BURST_EMIT_TYPE, "spark"),
-            (BURST_EMIT_TYPE, "smoke"),
-            (BURST_EMIT_TYPE, "SPARK"),
+            (1, "Spark"),
+            (1, "smoke"),
+            (1, "SPARK"),
+            (1, ""),
+            (2, "spark"),
+            (3, "glow"),
+            (0, "mist"),
         ];
-        assert_eq!(burst(&emitters, "Spark"), [1, 3]);
-    }
-
-    #[test]
-    fn trigger_emitter_burst_0x00549800_unknown_name_arms_nothing() {
-        let emitters = [(BURST_EMIT_TYPE, "spark"), (0, "smoke")];
-        assert!(burst(&emitters, "flare").is_empty());
-        assert!(burst(&emitters, "smoke").is_empty());
-    }
-
-    #[test]
-    fn trigger_emitter_burst_0x00549800_no_prefix_or_near_match() {
-        let emitters = [(BURST_EMIT_TYPE, "spark")];
-        assert!(burst(&emitters, "spar").is_empty());
-        assert!(burst(&emitters, "sparks").is_empty());
-        assert!(burst(&emitters, "spork").is_empty());
-        assert!(burst(&emitters, "spark ").is_empty());
-    }
-
-    #[test]
-    fn trigger_emitter_burst_0x00549800_only_sets_the_armed_byte() {
-        let emitters = [(BURST_EMIT_TYPE, "spark"), (BURST_EMIT_TYPE, "smoke"), (0, "glow")];
-        let mut armed = [false, true, true];
-        for at in trigger_emitter_burst(emitters.iter().copied(), "spark") {
-            armed[at] = true;
+        let cases: &[(&str, &[usize])] = &[
+            ("", &[1, 2, 3, 4]),
+            ("spark", &[1, 3]),
+            ("SPARK", &[1, 3]),
+            ("Spark", &[1, 3]),
+            ("SmOkE", &[2]),
+            ("glow", &[]),
+            ("mist", &[]),
+            ("flare", &[]),
+            ("spar", &[]),
+            ("sparks", &[]),
+            ("spork", &[]),
+            ("spark ", &[]),
+        ];
+        for &(name, expected) in cases {
+            assert_eq!(
+                trigger_emitter_burst(emitters, name).collect::<Vec<_>>(),
+                expected,
+                "{name:?}"
+            );
+            assert_eq!(trigger_emitter_burst([], name).next(), None, "{name:?}");
         }
-        assert_eq!(armed, [true, true, true]);
-        let mut armed = [true, false, false];
-        for at in trigger_emitter_burst(emitters.iter().copied(), "spark") {
-            armed[at] = true;
-        }
-        assert_eq!(armed, [true, false, false]);
-    }
-
-    #[test]
-    fn trigger_emitter_burst_0x00549800_no_emitters_arms_nothing() {
-        assert!(burst(&[], "").is_empty());
-        assert!(burst(&[], "spark").is_empty());
     }
 }

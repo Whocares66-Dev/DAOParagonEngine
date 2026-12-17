@@ -5,8 +5,8 @@ use super::super::orientation::Eye;
 use super::super::particle::Particle;
 use super::super::sim::Lcg;
 use super::super::test_frames::{
-    MESH_PARTICLE_CARRY_STEP, MESH_PARTICLE_EVERYWHERE, MESH_PARTICLE_FALL, MESH_PARTICLE_HALF, MeshParticleTarget,
-    SPRITE_CARRY_STEP, from_rotation_translation, sprite_particle_update,
+    MESH_PARTICLE_CARRY_STEP, MESH_PARTICLE_EVERYWHERE, MeshParticleTarget, SPRITE_CARRY_STEP,
+    from_rotation_translation, sprite_particle_update,
 };
 use super::test_support::{Inputs, at_rest, holding, idle, mesh_particle};
 use paragon_math::math::{Quat, Vec3};
@@ -199,9 +199,7 @@ fn sprite_particle_update_0x0057bf30_falls_in_z_by_the_age_and_not_the_velocity(
         ..Default::default()
     }
     .run();
-    let fall = (1.0 - 0.25) * MESH_PARTICLE_HALF * MESH_PARTICLE_FALL * 2.0;
-    assert_eq!(p, Vec3::new(0.0, 0.0, fall));
-    assert!((fall + 7.35).abs() < 1e-5);
+    assert_eq!(p, Vec3::new(0.0, 0.0, -7.350_000_4));
     assert_eq!(v, Vec3::ZERO);
     assert_eq!(age, 1.0);
 }
@@ -254,59 +252,28 @@ fn sprite_particle_update_0x0057bf30_pulls_along_the_line_or_on_the_target_the_v
     assert!(p.distance(Vec3::new(0.0, 0.0, 1.5)) < 1e-6, "{p:?}");
 }
 
-/// 0x0057C1C1-0x0057C1FA: radius -1 pulls by attraction x dt at any distance.
+/// SpriteParticle::Update (0x0057BF30) applies distance falloff inside the radius.
+/// Radius -1 reaches everywhere, and a negative attraction pushes away.
 #[test]
-fn sprite_particle_update_0x0057bf30_radius_minus_one_pulls_everywhere() {
-    let (p, _, _) = Advance {
-        target: Some(pull_target(
-            Vec3::new(1000.0, 0.0, 0.0),
-            2.0,
-            MESH_PARTICLE_EVERYWHERE,
-            false,
-        )),
-        dt: 0.5,
-        ..Default::default()
-    }
-    .run();
-    assert!(p.distance(Vec3::X) < 1e-6, "{p:?}");
-}
-
-/// 0x0057C232-0x0057C2D6: another radius pulls only inside it, by dt (1 - distance / radius) attraction; at it,
-/// beyond it, at radius 0 or a NaN radius, none.
-#[test]
-fn sprite_particle_update_0x0057bf30_pulls_inside_the_radius_with_a_falloff() {
-    let at = |x: f32, radius: f32| {
-        Advance {
-            target: Some(pull_target(Vec3::new(x, 0.0, 0.0), 2.0, radius, false)),
+fn sprite_target_pull_by_radius_and_attraction() {
+    for (x, radius, attraction, expected) in [
+        (1000.0, -1.0, 2.0, 1.0),
+        (3.0, -1.0, -2.0, -1.0),
+        (2.0, 4.0, 2.0, 0.5),
+        (4.0, 4.0, 2.0, 0.0),
+        (5.0, 4.0, 2.0, 0.0),
+        (2.0, 0.0, 2.0, 0.0),
+        (2.0, f32::NAN, 2.0, 0.0),
+    ] {
+        let (p, v, _) = Advance {
+            target: Some(pull_target(Vec3::new(x, 0.0, 0.0), attraction, radius, false)),
             dt: 0.5,
             ..Default::default()
         }
-        .run()
-        .0
-    };
-    // 0.5 x (1 - 2/4) x 2 = 0.5.
-    assert!(at(2.0, 4.0).distance(Vec3::new(0.5, 0.0, 0.0)) < 1e-6);
-    assert_eq!(at(4.0, 4.0), Vec3::ZERO, "at the radius");
-    assert_eq!(at(5.0, 4.0), Vec3::ZERO, "beyond it");
-    assert_eq!(at(2.0, 0.0), Vec3::ZERO, "radius 0");
-    assert_eq!(at(2.0, f32::NAN), Vec3::ZERO, "a NaN radius");
-}
-
-/// 0x0057C1D1: a negative attraction pushes the particle away from the target.
-#[test]
-fn sprite_particle_update_0x0057bf30_a_negative_attraction_repels() {
-    let (p, _, _) = Advance {
-        target: Some(pull_target(
-            Vec3::new(3.0, 0.0, 0.0),
-            -2.0,
-            MESH_PARTICLE_EVERYWHERE,
-            false,
-        )),
-        dt: 0.5,
-        ..Default::default()
+        .run();
+        assert_eq!(p, Vec3::new(expected, 0.0, 0.0), "distance {x}, radius {radius}");
+        assert_eq!(v, Vec3::ZERO);
     }
-    .run();
-    assert!(p.distance(Vec3::new(-1.0, 0.0, 0.0)) < 1e-6, "{p:?}");
 }
 
 /// 0x0057C2CB-0x0057C2D6: the pull moves the position alone; the velocity is the motion's.
@@ -442,17 +409,33 @@ fn a_mesh_particle_spreads_only_with_a_spread_in_x_or_y() {
     };
     let run = |emitter: &Emitter| {
         let mut sim = holding(emitter, vec![mesh_particle(Vec3::ZERO, Vec3::Z, 0.0)]);
-        let mut random = Lcg::default();
+        let mut random = Lcg(1);
         Inputs { eye, ..at_rest(0.1) }.run(&mut sim, emitter, &mut random);
         (sim.particles[0].velocity, random.0)
     };
-    let (v, seed) = run(&emitter);
-    assert_eq!(seed, Lcg::default().0, "no draw");
-    assert_eq!(v, Vec3::Z);
+    // Starting at seed 1, the first three CRT samples are 41, 18467, 6334.
+    for (x, y, end) in [
+        (0.0, 0.0, 1),
+        (30.0, 0.0, 0xC823_F683),
+        (0.0, 45.0, 0xC823_F683),
+        (30.0, 45.0, 0x18BE_873A),
+        (f32::NAN, 0.0, 0xC823_F683),
+        (0.0, f32::NAN, 0xC823_F683),
+    ] {
+        emitter.movement_spread_x = x;
+        emitter.movement_spread_y = y;
+        let (v, seed) = run(&emitter);
+        assert_eq!(seed, end, "{x}, {y}");
+        if x.is_nan() || y.is_nan() {
+            assert!(v.to_array().into_iter().all(f32::is_nan));
+        } else {
+            assert_eq!(v == Vec3::Z, end == 1);
+        }
+    }
     emitter.movement_spread_x = 30.0;
-    let (v, seed) = run(&emitter);
-    assert_ne!(seed, Lcg::default().0, "the spread draws");
-    assert_ne!(v, Vec3::Z);
+    emitter.movement_spread_y = 0.0;
+    emitter.inv_movement_spread_update_delay = 0.0;
+    assert_eq!(run(&emitter), (Vec3::Z, 0x0029_E2C0));
 }
 
 /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80 ages the particle before MeshParticle::Update, whose fall

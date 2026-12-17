@@ -2,9 +2,10 @@ use super::Variable;
 use crate::gff3::{self, NO_STRREF};
 use crate::template::VarEntry;
 
-/// A String's or a ResRef's text; "" where the struct has neither.
+/// A String's text, as `CResGFF::ReadFieldCExoString` (0x00A371F0) reads one: "" where the struct has none, or has the
+/// label as another type (a ResRef among them).
 pub(super) fn text(s: &gff3::Struct<'_>, label: &str) -> String {
-    s.text(label).unwrap_or_default()
+    s.string(label).map_or_else(String::new, |b| String::from_utf8_lossy(b).into_owned())
 }
 
 /// CResGFF::ReadFieldBYTE (0x00A36E90). Keep absence until the object's current value is known.

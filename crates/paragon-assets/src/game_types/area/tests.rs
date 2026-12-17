@@ -85,45 +85,72 @@ fn objects_read_their_kinds_parts() {
     assert_eq!((area.triggers[1].kind, area.triggers[1].music.enter_state), (5, 4));
 }
 
-/// An area's sound keeps its ObjectId (-1 or none is 0) and marks the optional fields it has; a trigger's sounds
-/// have no id and no tag.
+/// ReadSoundList (0x0067DA40) defaults a missing ObjectId to 0xffffffff. Paragon reserves 0
+/// for sounds that need an ID assigned. ReadFields (0x007C21C0) reads each cone field independently.
 #[test]
-fn sounds_keep_their_ids_and_present_fields() {
-    let sound = |id: Option<i32>| {
-        let mut s = vec![
-            ("Tag", F::Str("wind")),
-            ("Sound", F::Str("amb")),
-            ("ConeInside", F::Float(45.0)),
-        ];
-        if let Some(id) = id {
-            s.push(("ObjectId", F::Int(id)));
-        }
-        s
-    };
+fn area_sounds_without_ids_keep_their_present_fields() {
     let bytes = gff3(
         *b"ARE ",
-        vec![
-            ("SoundList", F::List(vec![sound(Some(9)), sound(Some(-1)), sound(None)])),
-            (
-                "TriggerList",
-                F::List(vec![vec![
-                    ("Type", F::Int(4)),
-                    ("SoundList", F::List(vec![sound(Some(9))])),
-                ]]),
-            ),
-        ],
+        vec![(
+            "SoundList",
+            F::List(vec![
+                vec![
+                    ("Tag", F::Str("wind")),
+                    ("Sound", F::Str("amb")),
+                    ("ConeInside", F::Float(45.0)),
+                    ("ObjectId", F::Dword(u32::MAX)),
+                ],
+                vec![("Sound", F::Str("rain"))],
+            ]),
+        )],
     );
     let area = Area::parse(&bytes).expect("an area");
     let ids: Vec<u32> = area.sounds.iter().map(|s| s.id).collect();
-    assert_eq!(ids, [9, 0, 0]);
+    assert_eq!(ids, [0, 0]);
     let s = &area.sounds[0];
     assert_eq!(
         (s.event.as_str(), s.tag.as_str(), s.present, s.cone_inside),
         ("amb", "wind", 0b10, 45.0)
     );
     assert!(s.active);
-    let t = &area.triggers[0].sounds[0];
-    assert_eq!((t.id, t.tag.as_str()), (0, ""));
+    assert_eq!(area.sounds[1].present, 0);
+}
+
+/// Both area and trigger SoundList entries of struct type 6 supply ObjectId as a DWORD
+/// (0x0067DA40, 0x0079A000, ReadFieldDWORD 0x00A36FE0). The trigger passes it to the
+/// pannable sound constructor (0x007C2B20). LoadFromAreaStruct (0x007C2880) registers
+/// the tag read by CCObject::ReadFields (0x0069AAD0) for both kinds of sound.
+#[test]
+fn area_and_trigger_sounds_keep_their_dword_ids() {
+    let sounds = |id| {
+        (
+            "SoundList",
+            F::List(vec![vec![
+                ("Sound", F::Str("amb")),
+                ("Tag", F::Str("wind")),
+                ("ObjectId", F::Dword(id)),
+            ]]),
+        )
+    };
+    let bytes = gff3(
+        *b"ARE ",
+        vec![
+            sounds(9),
+            (
+                "TriggerList",
+                F::List(vec![vec![
+                    ("Type", F::Int(4)),
+                    ("TemplateResRef", F::ResRef("trg_sounds")),
+                    sounds(10),
+                ]]),
+            ),
+        ],
+    );
+    let area = Area::parse(&bytes).expect("an area");
+    let trigger = &area.triggers[0].sounds[0];
+    assert_eq!((area.sounds[0].id, trigger.id, trigger.tag.as_str()), (9, 10, "wind"));
+    // CCTrigger::Load (0x0079A1D0) reads the template as a ResRef.
+    assert_eq!(area.triggers[0].object.template, "trg_sounds");
 }
 
 /// A GFF3 of another type, and bytes that are no GFF3, are refused.
@@ -144,7 +171,7 @@ fn an_areas_event_scripts_are_its_listeners_and_switched_off_events() {
     let bytes = gff3(
         *b"ARE ",
         vec![
-            ("Layout", F::ResRef("tower")),
+            ("Layout", F::Str("tower")),
             (
                 "EventScripts",
                 F::Struct(vec![

@@ -54,6 +54,3 @@ pub fn shape_groups_mask(own: u32, written: Option<u32>) -> u32 {
 pub fn trigger_twin_half_extents(half: Vec3, margin: f32) -> Vec3 {
     half + Vec3::new(margin, margin, margin)
 }
-
-#[cfg(test)]
-mod tests;

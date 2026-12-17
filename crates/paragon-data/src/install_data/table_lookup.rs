@@ -77,7 +77,6 @@ impl ScriptTable<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tables::Tables;
     use paragon_core::world::game::Data;
 
     #[test]
@@ -167,28 +166,39 @@ mod tests {
         assert!(!found, "script_table resolved an ENV:-only file");
     }
 
+    /// GetM2DARowIdFromRowIndex (0x006543B0) asks the selected table for its ID
+    /// column. M2DA::MergePart (0x004ECA10) sorts and deduplicates worksheet IDs,
+    /// while a standalone GDA keeps its file order. Names are trimmed and folded
+    /// by GdaStore::FindTableByName (0x004E0590).
     #[test]
     fn script_row_indexes_follow_their_source_order() {
-        let Some(install) = crate::test_support::install() else {
-            return;
-        };
-        let worksheet = 202;
-        let merged = install.worksheet_rows(worksheet).unwrap();
-        let standalone = install.table_rows("statecnt_areatransition.gda").unwrap();
+        use crate::test_support::gda_rows;
+        let game = std::env::temp_dir().join(format!("paragon-script-tables-{}", std::process::id()));
+        let install = Index::build(&game, None, None).unwrap();
+        install.add_virtual_file(
+            "base",
+            "m2da_base.gda",
+            gda_rows("Worksheet", &[(202, "Toolset_DlgIcons")]),
+        );
+        for name in ["toolset_dlgicons.gda", "statecnt_areatransition.gda"] {
+            install.add_virtual_file("base", name, gda_rows("Name", &[(8, "a"), (3, "b"), (8, "c")]));
+        }
+        let data = InstallData::new(&install, None);
         for (table, name, expected) in [
-            (worksheet, "ignored", &merged),
-            (-1, " \tToolset_DlgIcons ", &merged),
-            (-1, "StateCnt_AreaTransition", &standalone),
+            (202, "ignored", &[3, 8][..]),
+            (-1, " \tToolset_DlgIcons ", &[3, 8]),
+            (-1, "StateCnt_AreaTransition", &[8, 3, 8]),
+            (-1, " statecnt_areatransition\t", &[8, 3, 8]),
         ] {
-            let data = InstallData::new(&install, None);
             let count = i32::try_from(expected.len()).unwrap();
-            assert_eq!(data.m2da_rows(table, name), Some(count));
+            assert_eq!(data.m2da_rows(table, name), Some(count), "{name}");
             assert_eq!(data.m2da_row_id(table, -1, name), None);
             for (index, &id) in (0..count).zip(expected) {
-                assert_eq!(data.m2da_row_id(table, index, name), Some(id));
+                assert_eq!(data.m2da_row_id(table, index, name), Some(id), "{name} row {index}");
             }
             assert_eq!(data.m2da_row_id(table, count, name), None);
         }
+        assert_eq!(data.m2da_rows(-1, "StateCnt_AreaTransition.GDA"), None);
     }
 
     /// GdaStore::FindTableByName 0x004E0590 uses only the folded UTF-16 CRC as the key.
