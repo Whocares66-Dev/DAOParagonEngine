@@ -24,6 +24,7 @@ use std::collections::HashSet;
 /// stops of pictures spawned this frame, which wait a frame for their entity.
 #[derive(SystemParam)]
 pub(crate) struct PictureEvents<'w, 's> {
+    new_level: Query<'w, 's, (), Added<LevelRoot>>,
     placed: Query<'w, 's, &'static Draws, Added<Draws>>,
     rebuilt: Query<'w, 's, (Entity, &'static Draws), Changed<crate::creature::figure::HasFigure>>,
     rewielded: Query<'w, 's, Entity, Changed<crate::world::level::creature_spawn::Weapons>>,
@@ -386,8 +387,11 @@ pub(crate) fn plan_effects(
     playing: Query<(Entity, &VisualEffect)>,
     mut seen: super::PictureEvents,
 ) -> Option<EffectPlan> {
-    // Pending picture actions belong to the old rules IDs, even if no level is currently drawn.
-    if seen.replaced.is_changed() {
+    // A new level has no pictures, even when loading the same area with the
+    // same object IDs. Old stops and playback phases belonged to its predecessor.
+    let new_level = !seen.new_level.is_empty();
+    if seen.replaced.is_changed() || new_level {
+        *seen.shown_area = None;
         seen.carried.clear();
         seen.resume_duration.clear();
     }
@@ -453,7 +457,12 @@ pub(crate) fn plan_effects(
     equipped.models.clear();
     equipped.changed.clear();
     if needs_drawings || has_markers {
-        placed_ids.extend(placed());
+        if new_level {
+            // A drawing that survived the swap also lost its attached pictures.
+            placed_ids.extend(objects.iter().filter_map(|(_, drawing)| drawing.id_in(&holders.ids)));
+        } else {
+            placed_ids.extend(placed());
+        }
         for id in rebuilt_ids() {
             if !placed_ids.contains(&id) {
                 placed_ids.push(id);

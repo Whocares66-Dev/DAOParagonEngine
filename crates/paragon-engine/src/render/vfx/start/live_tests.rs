@@ -87,7 +87,7 @@ fn fitted_instant(redraw: bool) {
     let install = app.world().resource::<Install>().0.clone();
     let id = with_install_data(rules::rules_mut(app.world_mut()), &install, |f| {
         let id = spawn_mod_visual_effect(&mut f.game, hero, ROW, None, None, TAG);
-        paragon_core::frame::update_out_of_turn(f.game.world, hero);
+        paragon_core::frame::update_out_of_turn(&mut f.game, hero);
         paragon_core::frame::update_creatures(&mut f.game, 16.0, false, &paragon_core::frame::OpenHost, &mut |_, _| {});
         id
     });
@@ -115,6 +115,39 @@ fn fitted_instant(redraw: bool) {
         assert_eq!((visual.life.phase(), visual.time), (Phase::Duration, 0.3125));
     }
     remove(&mut app, hero, entity);
+}
+
+/// A creature's drawing can outlive the level. Its effect root is under that
+/// drawing, but its sprite meshes live under the outgoing level.
+#[test]
+fn repeated_level_swaps_rebuild_only_one_picture_per_held_effect() {
+    use crate::render::vfx::playing::PartOf;
+    let Some((mut app, hero, owner)) = scene() else { return };
+    let game = &mut paragon_core::game::Game::bare(rules::rules_mut(app.world_mut()));
+    let area = game.world.area(hero).unwrap();
+    let attached = spawn_mod_visual_effect(game, hero, ROW, Some(0.0), None, TAG);
+    let located = spawn_mod_visual_effect(game, hero, ROW, Some(0.0), Some(Vec3::X.core()), TAG);
+    for _ in 0..4 {
+        app.update();
+        let world = app.world_mut();
+        let mut pictures = world.query::<&VisualEffect>();
+        assert_eq!(pictures.iter(world).count(), 2);
+        assert!(
+            pictures
+                .iter(world)
+                .any(|fx| fx.key == Some((hero, attached)) && fx.owner == owner)
+        );
+        assert!(
+            pictures
+                .iter(world)
+                .any(|fx| fx.key == Some((area, located)) && fx.anchor.is_some())
+        );
+        crate::world::transition::despawn_level(world);
+        assert!(world.get_entity(owner).is_ok());
+        assert_eq!(pictures.iter(world).count(), 0);
+        assert_eq!(world.query::<&PartOf>().iter(world).count(), 0);
+        world.spawn((LevelRoot, Transform::IDENTITY));
+    }
 }
 
 #[test]
