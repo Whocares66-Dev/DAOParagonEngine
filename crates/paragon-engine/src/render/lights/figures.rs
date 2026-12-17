@@ -130,6 +130,7 @@ pub(super) struct VisibleFigures {
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct RoomLookup<'w, 's> {
+    parents: Query<'w, 's, &'static ChildOf>,
     module: Option<Res<'w, paragon_core::world::ActiveModule>>,
     table: Option<Res<'w, Objects>>,
     ids: Query<'w, 's, &'static ObjectId>,
@@ -310,17 +311,23 @@ pub(super) fn light_figures(
         }
         let part = &group[0];
         let object_entity = part.owner;
-        let (Ok((_, transform, object, held_subset, held_room)), Ok(global)) =
-            (figures.get(part.figure), nodes.get(object_entity))
-        else {
+        let (Ok(figure), Ok(global)) = (figures.get(part.figure), nodes.get(object_entity)) else {
             continue;
         };
+        let transform = figure.1;
         let &(room, subset) = &*locations.entry(part.figure).or_insert_with(|| {
-            let at = transform.translation;
-            let room = ground.as_ref().and_then(|g| {
-                if let Some(held) = held_room {
-                    return Some(held.0);
-                }
+            // ActionLinkToActor attaches a separate figure to a bone. Its local transform is now a
+            // socket offset and its cutscene room still describes the independent actor. As with
+            // equipped weapons, use the carrier's room and subset, keeping the model's own bounds.
+            let (_, carrier, object, held_subset, held_room) = lookup
+                .parents
+                .iter_ancestors(part.figure)
+                .filter_map(|parent| figures.get(parent).ok())
+                .last()
+                .unwrap_or(figure);
+            let at = carrier.translation;
+            let room = held_room.map(|held| held.0).or_else(|| {
+                let g = ground.as_ref()?;
                 match (
                     crate::scripting::objects::named_in(&lookup.ids, object),
                     has_script.then_some(table).flatten(),
@@ -769,5 +776,62 @@ fn fill_figure(
                 lights.update_irradiance(handle.id(), irradiance);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn linked_figure_follows_the_carriers_lighting_but_keeps_its_own_bounds() {
+        let mut app = App::new();
+        app.add_plugins(TransformPlugin)
+            .insert_resource(LevelLights::of_fills(vec![], 3));
+        let world = app.world_mut();
+        let level = world.spawn((LevelRoot, Transform::default())).id();
+        let actor = world
+            .spawn((
+                Player,
+                Transform::from_xyz(-188., 11., -16.),
+                HeldRoom(0),
+                HeldSubset(7),
+                ChildOf(level),
+            ))
+            .id();
+        let hand = world.spawn((Transform::from_xyz(0., 0., 1.), ChildOf(actor))).id();
+        let staff = world
+            .spawn((
+                DrawnAs(1),
+                Transform::default(),
+                HeldRoom(-3),
+                HeldSubset(-1),
+                ChildOf(hand),
+            ))
+            .id();
+        let mesh = world
+            .spawn((
+                PathMaterials::new(Vanilla::Character(default()), None),
+                ViewVisibility::VISIBLE,
+                Transform::default(),
+                ChildOf(staff),
+            ))
+            .id();
+
+        app.update();
+        let lit = app.world_mut().run_system_once(light_figures).unwrap();
+        assert_eq!(lit.bodies.len(), 1);
+        let body = &lit.bodies[0];
+        assert_eq!(body.object, mesh);
+        assert_eq!(body.body.centre.glam(), Vec3::new(-188., 11., -15.));
+        assert_eq!((body.body.room, body.subset), (Some(0), Some(7)));
+
+        app.world_mut().entity_mut(staff).insert(ChildOf(level));
+        app.update();
+        let lit = app.world_mut().run_system_once(light_figures).unwrap();
+        assert_eq!(lit.bodies.len(), 1);
+        let body = &lit.bodies[0];
+        assert_eq!((body.body.room, body.subset), (Some(-3), None));
     }
 }
