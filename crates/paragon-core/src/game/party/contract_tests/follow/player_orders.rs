@@ -358,8 +358,22 @@ fn a_queued_moves_override_clears_the_queue() {
     );
     w.orders_mut(hero).unwrap().commands.clear();
     w.add_command(hero, wait(true));
+    // MoveToLocation queues directly (0x006AE063). Static moves survive the same clear as static waits.
+    for is_static in [true, false] {
+        w.add_command(
+            hero,
+            CommandData {
+                kind: MOVE_TO_LOCATION,
+                is_static,
+                ..CommandData::default()
+            },
+        );
+    }
     w.remove_part::<LastMoveOrder>(hero);
     group_move(&mut commands(&mut w).game, Vec3::new(5.0, 30.0, 0.0), true);
-    let kinds: Vec<i32> = queued(&w, hero).iter().map(|c| c.kind).collect();
-    assert_eq!(kinds, vec![WAIT, MOVE_TO_LOCATION]);
+    let moves: Vec<_> = queued(&w, hero).iter().map(|c| (c.kind, c.is_static)).collect();
+    assert_eq!(
+        moves,
+        [(WAIT, true), (MOVE_TO_LOCATION, true), (MOVE_TO_LOCATION, false)]
+    );
 }

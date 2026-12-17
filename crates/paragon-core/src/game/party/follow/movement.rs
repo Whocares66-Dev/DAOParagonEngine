@@ -11,8 +11,8 @@ pub const MOVE_DELAY: usize = 2;
 
 /// Gives a creature a move to `spot`, as the follow (0x0069EF30) and a click (0x006ADF70) do: a
 /// move under way retargeted in place (no COMMAND_COMPLETE), else a new one queued after a hard clear
-/// (commands.gda row 20), its start put off `delay_ms`; before it the click's drops the queue's moves and
-/// the follow's the command numbered 20 ([`FOLLOW_REMOVED_COMMAND`]). `run` its flag 1, `player` its flag 6.
+/// (commands.gda row 20), its start put off `delay_ms`. Only the follow first removes the command
+/// numbered 20 ([`FOLLOW_REMOVED_COMMAND`]). `run` its flag 1, `player` its flag 6.
 pub fn issue_move(game: &mut Game<'_>, o: u32, spot: Location, run: bool, player: bool, delay_ms: i32) {
     // The move's float 0: the click's own distance (0, `MoveGroupTo`'s FLDZ at 0x00638A73 and 0x00638CBD), the follow's
     // 1e-6.
@@ -54,11 +54,7 @@ pub fn issue_move(game: &mut Game<'_>, o: u32, spot: Location, run: bool, player
         c.set_flag(FLAG_REGOAL, true);
         return;
     }
-    if player {
-        // The click's, as it stood: the queue's moves dropped (`MoveToLocation` 0x006ADF70 itself goes straight to
-        // `QueueMoveToLocation`, 0x006AE063; its port's to rule).
-        obj.commands.retain(|c| c.kind != MOVE_TO_LOCATION);
-    } else {
+    if !player {
         // The follow's `ForScript_RemoveCommand(0x14)` first (0x007610A4-0x007610A8).
         let tables = game.tables;
         game.world.for_script_remove_command(tables, o, FOLLOW_REMOVED_COMMAND);
