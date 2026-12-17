@@ -35,14 +35,9 @@
 //! evidence, and what the read answers where the cell is absent. The line's doc is the requirement sentence and its
 //! evidence. A column whose name is a Rust keyword takes a trailing underscore: bitm_base's `Type` is `type_`.
 //!
-//! ```ignore
-//! table! { bitm_base = 6 {
-//!     /// Where the row or the column is absent, `inv_slot_width` shall answer -1: `CItem::GetInventorySize` 0x00A66570
-//!     /// stores -1 before its read (0x00A66579).
-//!     inv_slot_width: Int "InvSlotWidth" 0xABC4B477, absent -1;
-//!     armour_penetration: Float "ArmourPenetration" 0x16731BCD, absent 0.0, not shipped;
-//! } }
-//! ```
+//! See [the base item table](bitm_base) for the declaration that generates
+//! [`bitm_base::inv_slot_width`]. It returns -1 for a missing cell, matching
+//! `CItem::GetInventorySize` (0x00A66570).
 //!
 //! A line expands to:
 //! - the getter, `pub fn inv_slot_width(tables: &dyn Data, row: i32) -> i32` (`-> Option<i32>` for `absent by reader`),
