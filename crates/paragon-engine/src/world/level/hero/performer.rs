@@ -1,6 +1,5 @@
 use crate::creature::clipset::ClipSet;
 use crate::scripting::performer::{Performer, Stance};
-use crate::world::level::creature_spawn::ClipTree;
 use crate::world::level::redraw::{paused_body, restore_stance};
 use bevy::prelude::*;
 use paragon_assets::Index;
@@ -14,14 +13,13 @@ pub(super) fn attach(
     performer: Performer,
     kept_performer: Option<Mut<Performer>>,
     base: TreeSet,
-    ctree: ClipTree,
     pause: AnimationNodeIndex,
 ) -> (bool, Option<Stance>) {
     let transitions = ClipSet::of_install(install);
     // A figure drawn again keeps what the creature is doing; only its figure's clips are new.
     if let Some(mut kept) = kept_performer {
         let shape_changed = kept.refigure(performer, |set, row| {
-            crate::scripting::performer::clips::tree_file(install, ctree, set, row)
+            crate::scripting::performer::clips::tree_file(install, set, row)
         });
         let stance = restore_stance(&mut kept);
         let pause = stance.map_or(pause, |to| to.pause);
@@ -78,19 +76,7 @@ fn hero_and_npc_redress_keep_combat_cycles_speeds_and_looping_pause() {
         let mut state = SystemState::<(Commands, Query<(&mut Performer, &mut Walker)>)>::new(&mut world);
         let (mut commands, mut query) = state.get_mut(&mut world).unwrap();
         let (old, mut walker) = query.get_mut(hero).unwrap();
-        let (_, stance) = attach(
-            &install,
-            &mut commands,
-            hero,
-            figure(),
-            Some(old),
-            default(),
-            ClipTree {
-                appearance: 0,
-                gender: 0,
-            },
-            node(1),
-        );
+        let (_, stance) = attach(&install, &mut commands, hero, figure(), Some(old), default(), node(1));
         walker.refigure(default(), stance);
         state.apply(&mut world);
         keep_through_redress(&mut world, npc, retained(), default());

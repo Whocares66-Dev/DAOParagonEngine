@@ -85,9 +85,9 @@ impl Data for InstallData<'_> {
     }
 
     /// The length of the clip an animation row plays in a creature's own tree (the exe's 0x00A5F7A0): its apr_base
-    /// tree's clip for the row, as the creature plays it, read from the clip file.
+    /// tree's clip for the requested row. Only playback looks up the row's Replacement.
     fn animation_length(&self, appearance: i32, gender: i32, row: i32) -> Option<f32> {
-        let file = self.install.anim_clip(appearance, gender, row)?;
+        let file = self.install.anim_clip_exact(appearance, gender, row)?;
         crate::animation_clips::read_clip(self.install, &file)
             .ok()
             .map(|clip| clip.length)

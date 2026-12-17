@@ -110,7 +110,7 @@ impl Drawing<'_, '_, '_, '_> {
             gender: built.gender,
         };
         let file_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
-            crate::scripting::performer::clips::tree_file(install, ctree, set, id)
+            crate::scripting::performer::clips::tree_file(install, set, id)
         };
         let tree_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
             crate::scripting::performer::clips::tree_clip(install, set, id)
@@ -131,12 +131,9 @@ impl Drawing<'_, '_, '_, '_> {
         let combat_run = combat_of(70).as_deref().and_then(&mut make);
         // #34: the run cycle, its trees' runf (anim_base row 70), for the moves that run.
         let run = clip_of(70).as_deref().and_then(&mut make);
-        // The walk cycle, for the moves its commands ask: its trees' walkf (anim_base row 56),
-        // else the humanoid one; kept apart from the animations by row.
-        let walk = clip_of(56)
+        let walk = crate::creature::trees::walk_file(install, &moves.movement_tree)
             .as_deref()
-            .and_then(&mut make)
-            .or_else(|| make("mov.walkf.ani"));
+            .and_then(&mut make);
         // S5: the swings of its attack commands (scripting/attack.rs), anim_combat's Attack v1 and Miss
         // v1; the rows the engine picks by the results (0x0069F530) are not read yet.
         // S5: the conjures and casts of its abilities (scripting/abilities.rs).

@@ -289,6 +289,23 @@ fn a_melee_use_out_of_striking_reach_fails_before_its_cast_start() {
     );
 }
 
+/// The bear's Rage marks an impact at 1.25 s. A creature whose current trees lack that clip
+/// cannot get its impact from a second lookup on the bear's appearance.
+#[test]
+fn cast_impacts_come_only_from_the_current_trees() {
+    let Some(install) = install() else { return };
+    let world = World::default();
+    let bear = crate::world::level::ClipTree {
+        appearance: 9,
+        gender: 1,
+    };
+    let rage = 2023;
+    let original = own_cast_timing(&install, None, &world, 1, rage, Some(bear), None).unwrap();
+    assert!((original.events[0].unwrap() - 1.25).abs() < 0.1);
+    let empty = paragon_core::animation::trees::TreeSet::default();
+    assert!(own_cast_timing(&install, None, &world, 1, rage, Some(bear), Some(&empty)).is_none());
+}
+
 /// #304: a hurlock with mace and shield (apr_base 16, WS.anb) has its talents' cast rows in its weapon set's tree,
 /// as vanilla's casts show (Eluvian, Arl Eamon's estate): Shield Bash (CastAnim 147, `sw_tal_sbash` 1.567 s) began
 /// at 4.17 s, struck at 5.15 s and ended at 5.44 s; Assault (2001, `sw_tal_aslt` 3.433 s) began at 4.14 s, struck

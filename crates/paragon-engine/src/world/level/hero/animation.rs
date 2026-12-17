@@ -5,7 +5,7 @@ use crate::scripting::performer::{Performer, Stance};
 use crate::world::level::creature_spawn::{ClipRest, ClipTree, Creature, EyeBind};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_assets::{Clip, Index};
+use paragon_assets::Index;
 use paragon_core::animation::clip_set::Sampling;
 use paragon_core::animation::trees::TreeSet;
 use paragon_data::tables::Tables;
@@ -84,11 +84,19 @@ pub(super) fn animate_hero(
     walker: Entity,
     mut built: Creature,
     state: &mut Walker,
-    walk_file: &str,
-    walk: paragon_assets::Result<Arc<Clip>>,
+    walk_override: Option<&str>,
     kept_performer: Option<Mut<Performer>>,
     appearance_override: Option<i32>,
 ) -> (bool, Option<Stance>) {
+    // The appearance's movement trees and speeds (apr_base, `MovementAnimController::LoadAppearance` 0x00A6B2B0):
+    // the template's, else PARAGON_APPEARANCE's, else 1, the humanoids'.
+    let appearance: i32 = built.appearance.or(appearance_override).unwrap_or(1);
+    let moves = paragon_core::ai::movement::load_appearance(
+        &crate::scripting::install_data::InstallData::new(install, None),
+        appearance,
+        built.gender,
+        &crate::creature::trees::has_resource(install),
+    );
     // The walk cycle and the pause (animation 1 from the creature's trees), each a clip on the
     // skeleton's rest translations as posed (the face's the head's), for their deltas.
     let pause_file = built.appearance.and_then(|a| install.anim_clip(a, built.gender, 1));
@@ -108,17 +116,22 @@ pub(super) fn animate_hero(
         files: Vec::new(),
     };
     let mut animated = false;
-    match walk {
-        Ok(clip) => {
-            state.walk = Some(maker.node(walk_file, &clip));
-            animated = true;
-            debug!(
-                "walk cycle {walk_file}: {} s, {} channels",
-                clip.length,
-                clip.channels.len()
-            );
+    let walk_file = walk_override
+        .map(str::to_owned)
+        .or_else(|| crate::creature::trees::walk_file(install, &moves.movement_tree));
+    if let Some(walk_file) = &walk_file {
+        match paragon_data::animation_clips::read_clip(install, walk_file) {
+            Ok(clip) => {
+                state.walk = Some(maker.node(walk_file, &clip));
+                animated = true;
+                debug!(
+                    "walk cycle {walk_file}: {} s, {} channels",
+                    clip.length,
+                    clip.channels.len()
+                );
+            }
+            Err(e) => warn!("{walk_file}: {e}"),
         }
-        Err(e) => warn!("{walk_file}: {e}"),
     }
     if let (Some(clip), Some(f)) = (&pause, &pause_file) {
         state.pause = Some(maker.node(f, clip));
@@ -135,12 +148,8 @@ pub(super) fn animate_hero(
     // and its death (scripting/death.rs), in the trees of its animation set (animate_creature's).
     let mut own_clips: HashMap<i32, (AnimationNodeIndex, f32)> = HashMap::default();
     let mut other_clips: Vec<(i32, u64, (AnimationNodeIndex, f32))> = Vec::new();
-    let ctree = ClipTree {
-        appearance: built.appearance.unwrap_or(1),
-        gender: built.gender,
-    };
     let file_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
-        crate::scripting::performer::clips::tree_file(install, ctree, set, id)
+        crate::scripting::performer::clips::tree_file(install, set, id)
     };
     let tree_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
         crate::scripting::performer::clips::tree_clip(install, set, id)
@@ -226,15 +235,6 @@ pub(super) fn animate_hero(
         .map(|(node, _)| node);
     let mut lean_node = |row| maker.read(&row_file(row)?).map(|(node, _)| node);
     state.run_lean = lean_node(66).zip(lean_node(65));
-    // The appearance's movement trees and speeds (apr_base, `MovementAnimController::LoadAppearance` 0x00A6B2B0):
-    // the template's, else PARAGON_APPEARANCE's, else 1, the humanoids'.
-    let appearance: i32 = built.appearance.or(appearance_override).unwrap_or(1);
-    let moves = paragon_core::ai::movement::load_appearance(
-        &crate::scripting::install_data::InstallData::new(install, None),
-        appearance,
-        built.gender,
-        &crate::creature::trees::has_resource(install),
-    );
     // The combat movement tree's strafe leaves (the tree as `LoadAppearance` names it, by node name) and its strafe
     // speeds.
     state.strafe = {
@@ -332,7 +332,7 @@ pub(super) fn animate_hero(
         });
         let [base, ..] = built.arrangements;
         (shape_changed, kept_stance) =
-            super::performer::attach(install, commands, walker, performer, kept_performer, base, ctree, pause);
+            super::performer::attach(install, commands, walker, performer, kept_performer, base, pause);
         if let Some(look) = built
             .appearance
             .and_then(|a| crate::creature::lookat::make(install, a, built.gender, &built.look_bones, 0x4A31_77C5))
@@ -354,7 +354,7 @@ pub(super) fn animate_hero(
         } else {
             install.anim_clip(appearance, built.gender, 1)
         },
-        install.anim_clip(appearance, built.gender, 56),
+        walk_file,
         if built.appearance.is_some() {
             run_file
         } else {

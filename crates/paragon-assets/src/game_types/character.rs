@@ -13,8 +13,6 @@ const ANIMATIONS: i32 = 0;
 const APPEARANCES: i32 = 2;
 const ITEMS: i32 = 6;
 
-/// The most bytes a clip's file name had through the shim's buffer, its NUL included.
-const CLIP_CAPACITY: usize = 256;
 const TREE_SLOTS: usize = 7;
 
 /// The animation trees read of one install, kept on it ([`Index::kept`]): each by its file's name in lower case, none
@@ -155,9 +153,8 @@ fn anim_trees_of(
     })
 }
 
-/// A clip's file as the shim handed it out: none for a node without one, or one too long for its buffer.
 fn clip_file(node: &anb::Node) -> Option<String> {
-    (!node.file.is_empty() && node.file.len() < CLIP_CAPACITY).then(|| node.file.clone())
+    (!node.file.is_empty()).then(|| node.file.clone())
 }
 
 impl Index {

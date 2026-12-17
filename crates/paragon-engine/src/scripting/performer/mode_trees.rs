@@ -175,11 +175,11 @@ pub(in crate::scripting) fn apply_mode_trees(
                 }
             };
             // The clips follow the body's list.
-            match (install, tree) {
-                (Some(install), Some(tree)) => performer
+            match install {
+                Some(install) => performer
                     .clips
-                    .follow(body.trees(), |set, row| tree_file(install, *tree, set, row)),
-                _ => performer.clips.follow(body.trees(), |_, _| None),
+                    .follow(body.trees(), |set, row| tree_file(install, set, row)),
+                None => performer.clips.follow(body.trees(), |_, _| None),
             }
             if let Some(row) = replay {
                 trees.rows.write(RowPlay {

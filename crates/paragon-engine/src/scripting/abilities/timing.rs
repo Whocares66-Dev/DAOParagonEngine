@@ -1,7 +1,7 @@
 //! Resolve cast events and animation lengths from the creature’s clips and trees.
 
 use crate::scripting::install_data::InstallData;
-use crate::scripting::performer::clips::tree_clip;
+use crate::scripting::performer::clips::{tree_clip, tree_file};
 use crate::scripting::performer::effects::ability_impacts_of;
 use paragon_core::game::cast::cast_command_seconds;
 use paragon_core::game::cast::use_ability::OwnCast;
@@ -15,37 +15,11 @@ pub fn cast_events(install: &paragon_assets::Index, file: &str) -> [Option<f32>;
     let first = |id: u32| events.iter().find(|e| e.id == id).map(|e| e.time as f32);
     [first(7), first(9), first(10)]
 }
-/// The clip of a cast row in a creature's animation set's trees, in the order the list has them; none where core's
-/// lookup falls back to the pause (not a cast). The weapon set's tree is in the creature's animation set (0x006C1812 ->
-/// 0x006B78D0, DAOLib dev/ANIMATION.md "Drawing"; `HasAnimation` 0x00694E70 asks each of its trees), and the talents'
-/// cast rows are there (#304).
-fn own_cast_clip(
-    install: &paragon_assets::Index,
-    tree: crate::world::level::ClipTree,
-    trees: &paragon_core::animation::trees::TreeSet,
-    row: i32,
-) -> Option<String> {
-    trees
-        .ask("", |name| install.anim_clip_in_tree(&format!("{name}.anb"), row))
-        .or_else(|| {
-            let file = install.anim_clip(tree.appearance, tree.gender, row)?;
-            (install.anim_clip(tree.appearance, tree.gender, 1).as_deref() != Some(file.as_str())).then_some(file)
-        })
-}
 
-/// How long the use command of a cast row a creature has no loaded clip for lasts, and the cast clip's events, from
-/// the files. The cast is sub-action 37 with flag 3 (0x007A767F), whose duration is `L - L * 20 / 100` in integer
-/// milliseconds (0x007A44AE..0x007A44C7, 0x00694FE0), L being `AnimationStepLength` (0x006957A0): the cast clip plus
-/// its TransitionTo chain up to the first looping clip (DAOLib dev/ANIMATION.md, "Sub-action 8, the use"; dev/PARTY.md
-/// "Activating with an animation queues a Wait" has the other length, the single clip). Each clip is the creature's
-/// own (`InstallData::animation_length`, 0x00A5F7A0). None where the tree has no clip of its own for the row (core's
-/// lookup then falls back to the pause, which is not a cast).
-/// The clip is looked up in the animation set's trees in the list's order (`AnimBase::GetNodeById` 0x00A5E390 walks the
-/// tree names from index 0 and takes the first node found; the weapon set's tree is in the list, `own_cast_clip`), then
-/// in apr_base's (#304). With the clip's ability
-/// impacts (event 7), each raised in its turn (`CCCreature::OnAnimationEvent` 0x006C0BF0's case 7 ->
-/// `RaiseAbilityImpact` 0x006AF430): Assault's `sw_tal_aslt` has four, at 0.60, 1.23, 1.80 and 2.43 s, vanilla's
-/// four ABILITY_CAST_IMPACTs at those times with nHit 1 to 4 (Eluvian, #304).
+/// Sub-action 37 (0x007A4390) measures the requested row with AnimationStepLength (0x006957A0)
+/// before asking Play (0x0069B3D0) to show it. Only playback may use a Replacement. Read the
+/// events from that played clip in the same ordered trees, including the weapon set (#304).
+/// Each event 7 raises one impact (0x006C0BF0 to 0x006AF430). Assault has four per cast.
 pub(super) fn own_cast_timing(
     install: &paragon_assets::Index,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
@@ -57,7 +31,7 @@ pub(super) fn own_cast_timing(
 ) -> Option<OwnCast> {
     let tree = tree.or_else(|| crate::scripting::approach::clip_tree_of(world, object))?;
     let trees = &*trees_or_appearance(install, trees, tree);
-    let file = own_cast_clip(install, tree, trees, row)?;
+    let file = tree_file(install, trees, row)?;
     let command = cast_command_seconds_of(install, talks, world, object, row, Some(tree), Some(trees));
     Some(OwnCast {
         command,

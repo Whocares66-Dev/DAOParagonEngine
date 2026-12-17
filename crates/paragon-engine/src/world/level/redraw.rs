@@ -296,7 +296,6 @@ pub(super) fn keep_through_redress(world: &mut World, entity: Entity, old: Perfo
     let Ok(mut e) = world.get_entity_mut(entity) else {
         return;
     };
-    let tree = e.get::<ClipTree>().copied();
     let Some(mut performer) = e.get_mut::<Performer>() else {
         return;
     };
@@ -305,8 +304,7 @@ pub(super) fn keep_through_redress(world: &mut World, entity: Entity, old: Perfo
     let shape_changed = performer.refigure(new, |set, row| {
         install
             .as_ref()
-            .zip(tree.as_ref())
-            .and_then(|(i, t)| crate::scripting::performer::clips::tree_file(&i.0, *t, set, row))
+            .and_then(|i| crate::scripting::performer::clips::tree_file(&i.0, set, row))
     });
     let stance = restore_stance(&mut performer);
     let pause = performer.pause;

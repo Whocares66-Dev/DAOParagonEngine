@@ -132,14 +132,7 @@ pub(crate) fn clip_events(install: &paragon_assets::Index, file: &str) -> Option
     paragon_assets::clip_events(&bytes).ok()
 }
 
-/// The file a row's clip is read from, and whether it is the effect creator's override tree's: the creator's tree is
-/// searched first (the tree is loaded with `ApplyAnimationTree` kind 1, which moves it to position 0 of the creature's
-/// tree list: `AnimBase::MoveTreeToPosition` 0x00A60810 called at 0x006B5CB4; the humanoid's own trees have no clip for
-/// the monster's grab rows, which the override tree holds), then the creature's own trees in the list's order
-/// (`HasAnimation` 0x00694E70 and `AnimBase::GetNodeById` 0x00A5E390 take the first tree from index 0 that has the row,
-/// as `own_cast_clip`'s). `AnimBase::ClipEventsEntry::GetEventTimeMs` (0x00A38780) of the clip `file`: the first event
-/// of this id in whole milliseconds, none where the clip has none or no events file
-/// (`paragon_core::animation::event_time_ms`).
+/// Read the clip's event file and pass its events to [`paragon_core::animation::event_time_ms`].
 pub(crate) fn clip_event_ms(install: &paragon_assets::Index, file: &str, id: u32) -> Option<i32> {
     let events = clip_events(install, file)?;
     paragon_core::animation::event_time_ms(events.iter().map(|e| (e.id, e.time)), id)
@@ -162,30 +155,38 @@ pub(crate) fn row_root_clip(
 
 pub(crate) fn row_file(
     install: &paragon_assets::Index,
-    tree: crate::world::level::ClipTree,
+    _tree: crate::world::level::ClipTree,
     performer: &Performer,
     row: i32,
 ) -> Option<(String, Tree)> {
-    let borrowed = performer
-        .borrowed
-        .as_deref()
-        .and_then(|name| install.anim_clip_in_tree(name, row));
-    if let Some(file) = borrowed {
-        return Some((file, Tree::Lent));
-    }
-    tree_file(install, tree, performer.clips.trees(), row).map(|file| (file, Tree::Own))
+    played_file(install, performer.clips.trees(), performer.borrowed.as_deref(), row)
 }
 
-/// The file a row's clip is read from in a list of trees: the first tree of the list that has the row (the animation
-/// set's search, 0x00A5E390 over each tree from index 0), else core's lookup, which takes the row's `Replacement` where
-/// the creature's trees lack the row (`CCObject::Play` 0x0069B3D0).
+/// Search the active trees both for the requested row and for its single Replacement. A tree lent by an effect
+/// comes first (ApplyAnimationTree kind 1, MoveTreeToPosition at 0x006B5CB4) in each search.
+fn played_file(
+    install: &paragon_assets::Index,
+    trees: &paragon_core::animation::trees::TreeSet,
+    borrowed: Option<&str>,
+    row: i32,
+) -> Option<(String, Tree)> {
+    paragon_core::animation::rows::play_lookup(&InstallData::new(install, None), row, true, |id| {
+        if id == 0 {
+            return None;
+        }
+        borrowed
+            .and_then(|name| install.anim_clip_in_tree(name, id))
+            .map(|file| (file, Tree::Lent))
+            .or_else(|| tree_clip(install, trees, id).map(|file| (file, Tree::Own)))
+    })
+}
+
 pub(crate) fn tree_file(
     install: &paragon_assets::Index,
-    tree: crate::world::level::ClipTree,
     trees: &paragon_core::animation::trees::TreeSet,
     row: i32,
 ) -> Option<String> {
-    tree_clip(install, trees, row).or_else(|| install.anim_clip(tree.appearance, tree.gender, row))
+    played_file(install, trees, None, row).map(|(file, _)| file)
 }
 
 /// The file of a row's clip in the first tree of the list that has the row, with no Replacement (`HasAnimation`
@@ -292,4 +293,17 @@ fn event_tracks_preserve_suffix_order_and_round_the_millisecond_product() {
     assert_eq!(clip_event_ms(&install, "rise.ani", 7), Some(1000));
     assert_eq!(cast_events(&install, "rise.ani"), [Some(1.0), None, None]);
     assert_eq!(clip_events(&install, "rise").unwrap()[1].time, times[1]);
+}
+
+#[test]
+fn replacement_uses_the_current_trees_including_lent_nodes() {
+    let install = super::tests_support::pose_install();
+    let mut trees = paragon_core::animation::trees::TreeSet::default();
+    assert_eq!(tree_file(&install, &trees, 149), None);
+    trees.add("pose");
+    assert_eq!(tree_clip(&install, &trees, 149), None);
+    assert_eq!(tree_file(&install, &trees, 149).as_deref(), Some("rise.ani"));
+    assert!(
+        matches!(played_file(&install, &trees, Some("pose.anb"), 149), Some((file, Tree::Lent)) if file == "rise.ani")
+    );
 }

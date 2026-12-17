@@ -116,7 +116,7 @@ pub(in crate::scripting) fn stance(
             // The body's list moved (the rows' own, the base's +0x64), and the clips followed.
             rows.trees_mut().set_combat_trees(fighting, &appearance, &frame.modes);
             performer.clips.follow(rows.trees(), |set, row| {
-                crate::scripting::performer::clips::tree_file(i, *tree, set, row)
+                crate::scripting::performer::clips::tree_file(i, set, row)
             });
         }
         performer.clips.set_combat_flag(fighting);

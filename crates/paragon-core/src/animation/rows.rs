@@ -113,14 +113,18 @@ pub fn get_animation_id(data: &dyn Data, row: i32, anim_id: impl FnOnce(&str) ->
 /// (0x004137B0) on `CCObject`, `CCPlaceable`, `CCItem`, `CCArea`, `CCTrigger` and `CProjectile`, so it reads "as a
 /// creature" (DAOLib dev/ANIMATION.md).
 pub fn play_target(data: &dyn Data, row: i32, is_creature: bool, has: impl Fn(i32) -> bool) -> Option<i32> {
-    if has(row) {
-        return Some(row);
+    play_lookup(data, row, is_creature, |r| has(r).then_some(r))
+}
+
+/// Resolve the node as well as its row, so callers can keep the matching file from the active tree list.
+pub fn play_lookup<T>(data: &dyn Data, row: i32, is_creature: bool, lookup: impl Fn(i32) -> Option<T>) -> Option<T> {
+    if let Some(node) = lookup(row) {
+        return Some(node);
     }
     if !is_creature {
         return None;
     }
-    let replacement = get_anim_replacement(data, row & 0xffff);
-    has(replacement).then_some(replacement)
+    lookup(get_anim_replacement(data, row & 0xffff))
 }
 
 #[cfg(test)]
