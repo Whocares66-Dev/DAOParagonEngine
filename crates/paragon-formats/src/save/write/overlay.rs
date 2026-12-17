@@ -78,10 +78,10 @@ impl IdAlloc {
 
     fn new(save: &Save, base: &Save) -> Self {
         let mut last_id = save.last_object_id().max(base.last_object_id());
-        for map in &save.campaign.world_map_maps {
+        for map in &save.campaign.world_map.maps {
             Self::bump_opt(&mut last_id, map.id);
-            for &id in &map.pin_ids {
-                Self::bump_opt(&mut last_id, id);
+            for pin in &map.pins {
+                Self::bump_opt(&mut last_id, pin.id);
             }
         }
         if let Some(h) = &save.hero {
@@ -442,23 +442,34 @@ fn overlay_quests(list: &[SavedQuest], base: &[SavedQuest]) -> Vec<SavedQuest> {
 }
 
 fn overlay_campaign(c: &SavedCampaign, base: &SavedCampaign) -> SavedCampaign {
-    let mut world_map_pin_names = c.world_map_pin_names.clone();
-    for (m, t, name) in &base.world_map_pin_names {
-        if name.strref == NO_STRREF
-            && c.world_map_pins.iter().any(|(pm, pt, _)| pm == m && pt == t)
-            && !world_map_pin_names.iter().any(|(nm, nt, _)| nm == m && nt == t)
-        {
-            world_map_pin_names.push((m.clone(), t.clone(), name.clone()));
-        }
-    }
-    SavedCampaign {
+    let mut campaign = SavedCampaign {
         journal_active: overlay_quests(&c.journal_active, &base.journal_active),
         journal_completed: overlay_quests(&c.journal_completed, &base.journal_completed),
         journal_bare: overlay_quests(&c.journal_bare, &base.journal_bare),
-        world_map_pin_names,
         journal_story_text: overlay_no_strref(base.journal_story_text, c.journal_story_text),
         ..c.clone()
+    };
+    // An unchanged literal may be absent from a partial overlay. Match its
+    // original row, never a different pin that happens to share its tag.
+    for map in &mut campaign.world_map.maps {
+        let Some(old) = base.world_map.maps.iter().find(|m| m.tag == map.tag) else {
+            continue;
+        };
+        for (index, pin) in map.pins.iter_mut().enumerate() {
+            if pin.name.is_some() {
+                continue;
+            }
+            let prior = old
+                .pins
+                .get(index)
+                .filter(|p| p.tag == pin.tag && p.id == pin.id)
+                .or_else(|| old.pins.iter().find(|p| p.tag == pin.tag && p.id == pin.id));
+            if let Some(name) = prior.and_then(|p| p.name.as_ref()).filter(|n| n.strref == NO_STRREF) {
+                pin.name = Some(name.clone());
+            }
+        }
     }
+    campaign
 }
 
 fn overlay_party(p: &SavedParty, base: Option<&SavedParty>, alloc: &mut IdAlloc) -> SavedParty {

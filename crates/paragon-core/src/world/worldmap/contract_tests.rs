@@ -14,7 +14,7 @@ use crate::world::state::object::ObjectType;
 use crate::world::worldmap::PinStatus;
 use crate::world::worldmap::journey::TravelState;
 use crate::world::worldmap::test_support::{
-    CAMP, CAMP_TO_REDCLIFFE, LOTHERING, REDCLIFFE, add_area, campaign, campaign_map, command, map,
+    CAMP, CAMP_TO_REDCLIFFE, LOTHERING, PinNames, REDCLIFFE, add_area, campaign, campaign_map, command, map,
     module_records_events, module_starts_travelling, party_in, pin, trail, travel_on,
 };
 
@@ -379,7 +379,7 @@ fn a_journey_started_after_a_load_routes_to_the_saved_destination() {
     assert!(w.world_map_travel("camp", REDCLIFFE));
     let saved = w.world_map_for_save();
     let (mut loaded, _) = campaign();
-    loaded.read_world_map_from_save(&saved);
+    loaded.read_world_map_from_save(&saved, &PinNames);
     loaded.world_map_start_travelling("", "", None);
     assert_eq!(route(&loaded).1, CAMP_TO_REDCLIFFE);
 }
@@ -610,13 +610,13 @@ fn a_save_keeps_the_world_map_but_the_journey() {
             lothering.recently_activated,
             lothering.activated_once
         ),
-        (PinStatus::ACTIVE, PinStatus::NOT_ACTIVE, true, Some(true))
+        (PinStatus::ACTIVE.0, Some(PinStatus::NOT_ACTIVE.0), true, Some(true))
     );
-    assert_eq!(wow.pins[REDCLIFFE].name.as_ref().unwrap().strref, Some(4242));
+    assert_eq!(wow.pins[REDCLIFFE].name.as_ref().unwrap().strref, 4242);
 
     let (mut loaded, _) = campaign();
     loaded.add_world_maps(vec![map("wm_denerim", vec![pin("den_market", "den200ar_market")])]);
-    loaded.read_world_map_from_save(&saved);
+    loaded.read_world_map_from_save(&saved, &PinNames);
     assert_eq!(loaded.world_map_for_save(), saved);
     assert_eq!(
         loaded.world_map().travel_state(),
@@ -639,17 +639,17 @@ fn a_saves_load_matches_by_tag_and_replaces_the_routes() {
     wow.after.clear();
     wow.player_area = "lot100ar_lothering".into();
     wow.pins.retain(|p| p.tag != "wml_wow_lothering");
-    wow.pins[0].status = PinStatus(5);
-    wow.pins[1].status = PinStatus(6);
+    wow.pins[0].status = 5;
+    wow.pins[1].status = 6;
     wow.pins.reverse();
-    save.maps.push(crate::world::worldmap::saved::SavedMap {
+    save.maps.push(paragon_formats::save::SavedMap {
         tag: "wm_not_in_the_files".into(),
         ..Default::default()
     });
     let (mut loaded, c) = campaign();
     assert!(loaded.world_map_travel("camp", REDCLIFFE));
     loaded.world_map_start_travelling("ran270ar", "start", None);
-    loaded.read_world_map_from_save(&save);
+    loaded.read_world_map_from_save(&save, &PinNames);
     assert_eq!(
         route(&loaded),
         (Vec::new(), Vec::new()),
@@ -663,7 +663,7 @@ fn a_saves_load_matches_by_tag_and_replaces_the_routes() {
     // The current area is the hero's (none of the pins'), so the setters' refresh keeps the saved area's pin.
     assert_eq!(player(&loaded, c.map), Some(lothering));
     save.maps[0].player_area = "no_pin_of_this_area".into();
-    loaded.read_world_map_from_save(&save);
+    loaded.read_world_map_from_save(&save, &PinNames);
     assert_eq!(
         player(&loaded, c.map),
         loaded.by_tag("wml_wow_lothering", 0),

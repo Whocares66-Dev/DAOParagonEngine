@@ -15,11 +15,11 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
 use crate::world::worldmap::journey::TravelState;
 use crate::world::worldmap::maps::{MapDef, map_image_name, merge_loaded_maps};
-use crate::world::worldmap::saved::SavedWorldMap;
 use crate::world::worldmap::test_support::{
-    CAMP, CAMP_TO_REDCLIFFE, LOTHERING, REDCLIFFE, campaign, command, map, party_in, pin, trail, travel_on,
+    CAMP, CAMP_TO_REDCLIFFE, LOTHERING, PinNames, REDCLIFFE, campaign, command, map, party_in, pin, trail, travel_on,
 };
 use crate::world::worldmap::{PinStatus, WorldMap};
+use paragon_formats::save::SavedWorldMap;
 
 /// The maps' tags after a merge.
 fn tags(maps: &[MapDef]) -> Vec<&str> {
@@ -250,7 +250,7 @@ fn an_encounter_on_a_short_route_may_take_every_point() {
         last_clicked_pin: 9,
         ..Default::default()
     };
-    w.read_world_map_from_save(&saved);
+    w.read_world_map_from_save(&saved, &PinNames);
     w.world_map_start_travelling("", "", None);
     assert!(
         w.world_map().primary().unwrap().1.route_after_encounter().is_empty(),
@@ -624,7 +624,7 @@ fn swapped_world_map_and_pin_ids_survive_a_save_and_load() {
     let expected = save.clone();
     save.maps[0].pins.reverse();
     save.maps.reverse();
-    w.read_world_map_from_save(&save);
+    w.read_world_map_from_save(&save, &PinNames);
 
     for (tag, id) in [("one", two), ("two", one), ("a", b), ("b", a), ("c", c)] {
         assert_eq!(w.tagged(tag), [id]);
@@ -649,7 +649,7 @@ fn occupied_and_unset_world_map_ids_get_free_ids_in_their_pools() {
     save.maps[0].pins[CAMP].id = Some(high);
     save.maps[0].pins[LOTHERING].id = Some(high);
     save.maps[0].pins[REDCLIFFE].id = None;
-    w.read_world_map_from_save(&save);
+    w.read_world_map_from_save(&save, &PinNames);
     let (id, map) = w.world_map().primary().unwrap();
     assert_eq!(id, next);
     assert_eq!(map.pins(), [high, high + 1, next + 1]);
@@ -674,26 +674,41 @@ fn a_pins_load_takes_what_the_save_has() {
     saved_pin.name = None;
     saved_pin.activated_once = None;
     saved_pin.recently_activated = false;
-    saved_pin.last_state = PinStatus(6);
+    saved_pin.last_state = Some(6);
     let (mut loaded, c) = campaign();
     loaded.world_map_mut().set_pin_name(c.pins[LOTHERING], 77);
-    loaded.read_world_map_from_save(&save);
+    loaded.read_world_map_from_save(&save, &PinNames);
     let p = loaded.world_map().pin(c.pins[LOTHERING]).expect("pin");
     assert_eq!(p.name(), 77, "no saved name keeps the pin's");
     assert!(!p.activated_once(), "no saved byte keeps the pin's");
     assert!(!p.recently_activated());
     assert_eq!((p.status(), p.last_state()), (PinStatus::ACTIVE, PinStatus(6)));
+    // A schema without LastState or ActivatedPreviously keeps the installed values.
+    let mut older = loaded.world_map_for_save();
+    let old_pin = &mut older.maps[0].pins[LOTHERING];
+    old_pin.last_state = None;
+    old_pin.activated_once = None;
+    loaded
+        .world_map_mut()
+        .set_pin_status(c.pins[LOTHERING], PinStatus::NOT_ACTIVE, false);
+    loaded
+        .world_map_mut()
+        .set_pin_status(c.pins[LOTHERING], PinStatus::ACTIVE, false);
+    loaded.read_world_map_from_save(&older, &PinNames);
+    let p = loaded.world_map().pin(c.pins[LOTHERING]).unwrap();
+    assert_eq!(p.last_state(), PinStatus::NOT_ACTIVE);
+    assert!(p.activated_once());
     // Of two pins of a saved tag the last takes the save (`FindPinByTag` 0x007C6110).
     let mut w = World::default();
     w.add_world_maps(vec![map("twin", vec![pin("p", "a"), pin("p", "b")])]);
     let saved = SavedWorldMap {
-        maps: vec![crate::world::worldmap::saved::SavedMap {
+        maps: vec![paragon_formats::save::SavedMap {
             tag: "twin".into(),
-            pins: vec![crate::world::worldmap::saved::SavedPin {
+            pins: vec![paragon_formats::save::SavedPin {
                 id: None,
                 tag: "p".into(),
-                status: PinStatus(4),
-                last_state: PinStatus(4),
+                status: 4,
+                last_state: Some(4),
                 recently_activated: false,
                 activated_once: None,
                 name: None,
@@ -702,7 +717,7 @@ fn a_pins_load_takes_what_the_save_has() {
         }],
         ..Default::default()
     };
-    w.read_world_map_from_save(&saved);
+    w.read_world_map_from_save(&saved, &PinNames);
     let twin = w.by_tag("twin", 0).expect("map");
     let statuses: Vec<_> = w.world_map().pins_of(twin).map(|(_, p)| p.status().0).collect();
     assert_eq!(statuses, [2, 4]);
@@ -711,32 +726,32 @@ fn a_pins_load_takes_what_the_save_has() {
         primary: "TWIN".into(),
         ..Default::default()
     };
-    w.read_world_map_from_save(&saved);
+    w.read_world_map_from_save(&saved, &PinNames);
     assert!(w.world_map().primary().is_none());
     // A saved empty area names a pin of an empty area (`SetPlayerLocationByArea` 0x007C5D60 is called whatever the
     // string, 0x007C8114); a saved pin whose tag the map lacks is passed by.
     let mut w = World::default();
     w.add_world_maps(vec![map("m", vec![pin("named", "somewhere"), pin("blank", "")])]);
     let saved = SavedWorldMap {
-        maps: vec![crate::world::worldmap::saved::SavedMap {
+        maps: vec![paragon_formats::save::SavedMap {
             tag: "m".into(),
-            pins: vec![crate::world::worldmap::saved::SavedPin {
+            pins: vec![paragon_formats::save::SavedPin {
                 id: None,
                 tag: "not_on_the_map".into(),
-                status: PinStatus(6),
-                last_state: PinStatus(6),
+                status: 6,
+                last_state: Some(6),
                 recently_activated: true,
                 activated_once: Some(true),
-                name: Some(crate::world::state::object::TlkString {
-                    strref: Some(9),
-                    text: None,
+                name: Some(paragon_formats::plot::LocalisedString {
+                    strref: 9,
+                    text: String::new(),
                 }),
             }],
             ..Default::default()
         }],
         ..Default::default()
     };
-    w.read_world_map_from_save(&saved);
+    w.read_world_map_from_save(&saved, &PinNames);
     let m = w.by_tag("m", 0).expect("map");
     assert_eq!(
         w.world_map().map(m).unwrap().player(),
@@ -753,7 +768,7 @@ fn a_pins_load_takes_what_the_save_has() {
     let mut save = w.world_map_for_save();
     save.maps[0].pins[LOTHERING].recently_activated = true;
     save.maps[0].pins[LOTHERING].activated_once = Some(false);
-    w.read_world_map_from_save(&save);
+    w.read_world_map_from_save(&save, &PinNames);
     w.world_map_mut()
         .set_pin_status(c.pins[LOTHERING], PinStatus::ACTIVE, true);
     let p = w.world_map().pin(c.pins[LOTHERING]).unwrap();

@@ -17,15 +17,24 @@ use paragon_formats::save::{Save, SavedArea};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// Match only unique keys on both sides. A repeated id after restore must not
-/// disappear behind the first match. Stats use the property number, not list order.
-fn by_key(values: &[serde_json::Value]) -> Option<BTreeMap<String, &serde_json::Value>> {
+/// Select one key shared by both lists. A save may give maps and pins tags
+/// but no IDs until registration. Compare the new IDs as fields in that case.
+fn shared_key(a: &[serde_json::Value], b: &[serde_json::Value]) -> Option<&'static str> {
+    ["id", "property", "tag", "guid", "resref", "name"]
+        .into_iter()
+        .find(|&field| {
+            a.iter().chain(b).all(|v| {
+                v.get(field)
+                    .is_some_and(|k| k.is_string() || (k.is_number() && (field != "id" || k.as_u64() != Some(0))))
+            })
+        })
+}
+
+/// Repeated IDs must remain visible even when some other field is unique.
+fn by_key<'a>(values: &'a [serde_json::Value], field: &str) -> Option<BTreeMap<String, &'a serde_json::Value>> {
     let mut keyed = BTreeMap::new();
     for value in values {
-        let object = value.as_object()?;
-        let key = ["id", "property", "name", "tag", "guid", "resref"]
-            .into_iter()
-            .find_map(|field| object.get(field).filter(|v| !v.is_null() && v.as_u64() != Some(0)))?;
+        let key = &value[field];
         if keyed.insert(key.to_string(), value).is_some() {
             return None;
         }
@@ -56,6 +65,21 @@ fn reordered_stats_match_by_property_and_duplicate_objects_are_visible() {
     assert!(changes.contains_key(".items[] length 1 -> 2"));
 }
 
+#[test]
+fn newly_assigned_map_ids_do_not_hide_pin_changes() {
+    use serde_json::json;
+    let mut changes = BTreeMap::new();
+    model_diff(
+        &json!([{"tag":"m","id":null,"pins":[{"id":null,"tag":"p","status":1}]}]),
+        &json!([{"tag":"m","id":17,"pins":[{"id":18,"tag":"p","status":2}]}]),
+        ".maps",
+        &mut changes,
+    );
+    assert_eq!(changes[".maps[].id"].0, 1);
+    assert_eq!(changes[".maps[].pins[].id"].0, 1);
+    assert_eq!(changes[".maps[].pins[].status"].0, 1);
+}
+
 /// The fields at which two models differ, by path with the list indexes taken out, counted. A list of objects with an
 /// id (or a tag, a name, a resref) is matched by it: a reordering is not a difference.
 pub fn model_diff(
@@ -75,7 +99,9 @@ pub fn model_diff(
             }
         }
         (Value::Array(x), Value::Array(y)) => {
-            if let (Some(before), Some(mut after)) = (by_key(x), by_key(y)) {
+            if let Some(field) = shared_key(x, y)
+                && let (Some(before), Some(mut after)) = (by_key(x, field), by_key(y, field))
+            {
                 for (key, v) in before {
                     match after.remove(&key) {
                         Some(w) => model_diff(v, w, &format!("{path}[]"), out),
@@ -424,7 +450,7 @@ fn a_das_over_blank_reloads_with_every_captured_list() {
 const KNOWN: &[&str] = &[
     // A map whose player pin names an area no pin of the game's data has is saved with none (the pin is looked up by
     // its area in the data, `World::read_world_map_from_save`).
-    ".campaign.world_map_maps[].player",
+    ".campaign.world_map.maps[].player_area",
     // A write adds the current module to the hero's list (GetModuleListWithCurrent 0x0062A3B0), as every save of the
     // engine does: a file that lacks it gains it.
     ".hero.module_names",

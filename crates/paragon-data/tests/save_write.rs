@@ -4,7 +4,7 @@
 
 use paragon_assets::save::find_save;
 use paragon_data::savegame;
-use paragon_formats::save::{Meta, Save};
+use paragon_formats::save::{Meta, Save, SavedMap, SavedPin, SavedWorldMap};
 
 fn the_save() -> Option<std::path::PathBuf> {
     let names = std::env::var("PARAGON_TEST_SAVE").ok()?;
@@ -485,25 +485,14 @@ fn a_pins_activated_flag_round_trips() {
     };
     let original = std::fs::read(&path).expect("read");
     let mut save = savegame::parse(&original).expect("save");
-    let before = save.campaign.world_map_activated.clone();
-    let Some((map, tag, _)) = save.campaign.world_map_pins.first().cloned() else {
+    let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    assert_eq!(same.campaign.world_map, save.campaign.world_map);
+    let Some(pin) = save.campaign.world_map.maps.iter_mut().flat_map(|m| &mut m.pins).next() else {
         return;
     };
-    // Unchanged it reads back the same.
-    let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
-    assert_eq!(same.campaign.world_map_activated, before);
-    let mut flipped = before;
-    match flipped.iter().position(|(m, t)| *m == map && *t == tag) {
-        Some(at) => _ = flipped.remove(at),
-        None => flipped.push((map, tag)),
-    }
-    save.campaign.world_map_activated = flipped.clone();
+    pin.activated_once = Some(!pin.activated_once.unwrap_or(false));
     let again = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
-    let mut got = again.campaign.world_map_activated;
-    let mut want = flipped;
-    got.sort();
-    want.sort();
-    assert_eq!(got, want);
+    assert_eq!(again.campaign.world_map, save.campaign.world_map);
 }
 
 /// Each map's player pin and route (16785, 16796, 16797) are read, and written back as changed: the first map given a route
@@ -515,24 +504,22 @@ fn a_maps_route_round_trips() {
     };
     let original = std::fs::read(&path).expect("read");
     let mut save = savegame::parse(&original).expect("save");
-    let before = save.campaign.world_map_maps.clone();
+    let before = save.campaign.world_map.maps.clone();
     let Some(first) = before.first() else {
         return;
     };
     let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
-    assert_eq!(same.campaign.world_map_maps, before);
-    let changed = paragon_formats::save::SavedWorldMapMap {
-        id: first.id,
-        pin_ids: first.pin_ids.clone(),
-        tag: first.tag.clone(),
-        player: "lot100ar_lothering".into(),
+    assert_eq!(same.campaign.world_map.maps, before);
+    let changed = SavedMap {
+        player_area: "lot100ar_lothering".into(),
         before: vec![(1.0, 2.0), (3.5, 4.0)],
         after: vec![(5.0, 6.0)],
+        ..first.clone()
     };
-    save.campaign.world_map_maps[0] = changed.clone();
+    save.campaign.world_map.maps[0] = changed.clone();
     let again = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
-    assert_eq!(again.campaign.world_map_maps[0], changed);
-    assert_eq!(again.campaign.world_map_maps[1..], before[1..]);
+    assert_eq!(again.campaign.world_map.maps[0], changed);
+    assert_eq!(again.campaign.world_map.maps[1..], before[1..]);
 }
 
 /// The world map's secondary map (16782, #295) reads from the save, is written back as it was, and a changed one comes back
@@ -546,13 +533,13 @@ fn the_world_maps_secondary_map_round_trips() {
     let mut save = savegame::parse(&original).expect("save");
     eprintln!(
         "world map: primary {:?}, secondary {:?}",
-        save.campaign.world_map, save.campaign.world_map_secondary
+        save.campaign.world_map.primary, save.campaign.world_map.secondary
     );
     let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
-    assert_eq!(same.campaign.world_map_secondary, save.campaign.world_map_secondary);
-    save.campaign.world_map_secondary = "wm_test".into();
+    assert_eq!(same.campaign.world_map.secondary, save.campaign.world_map.secondary);
+    save.campaign.world_map.secondary = "wm_test".into();
     let again = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
-    assert_eq!(again.campaign.world_map_secondary, "wm_test");
+    assert_eq!(again.campaign.world_map.secondary, "wm_test");
 }
 
 /// A world map pin's activated-once flag (16792) round-trips through `.das` over blank.
@@ -560,13 +547,21 @@ fn the_world_maps_secondary_map_round_trips() {
 fn a_pins_activated_flag_round_trips_in_das() {
     let mut save = Save::from_parts(
         paragon_formats::save::SavedCampaign {
-            world_map: "wm_wow".into(),
-            world_map_maps: vec![paragon_formats::save::SavedWorldMapMap {
-                tag: "wm_wow".into(),
+            world_map: SavedWorldMap {
+                primary: "wm_wow".into(),
+                maps: vec![SavedMap {
+                    tag: "wm_wow".into(),
+                    pins: vec![SavedPin {
+                        tag: "wml_wow_camp".into(),
+                        status: 2,
+                        last_state: Some(0),
+                        activated_once: Some(true),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
                 ..Default::default()
-            }],
-            world_map_pins: vec![("wm_wow".into(), "wml_wow_camp".into(), 2)],
-            world_map_activated: vec![("wm_wow".into(), "wml_wow_camp".into())],
+            },
             ..Default::default()
         },
         Default::default(),
@@ -578,16 +573,11 @@ fn a_pins_activated_flag_round_trips_in_das() {
     let blank = paragon_formats::save::blank();
     let written = save.write_original(&blank).expect("written");
     let back = savegame::parse(&written.bytes).expect("reads");
-    assert_eq!(back.campaign.world_map_maps[0].id, None);
-    assert_eq!(back.campaign.world_map_maps[0].pin_ids, [None]);
-    assert_eq!(
-        back.campaign.world_map_activated,
-        vec![("wm_wow".into(), "wml_wow_camp".into())]
-    );
-    save.campaign.world_map_activated = Vec::new();
+    assert_eq!(back.campaign.world_map, save.campaign.world_map);
+    save.campaign.world_map.maps[0].pins[0].activated_once = Some(false);
     let cleared = save.write_original(&blank).expect("written");
     let back = savegame::parse(&cleared.bytes).expect("reads");
-    assert_eq!(back.campaign.world_map_activated, Vec::<(String, String)>::new());
+    assert_eq!(back.campaign.world_map, save.campaign.world_map);
 }
 
 /// With no original, the metadata is written over core's blank one and every field the load list shows is set.
@@ -1175,10 +1165,10 @@ fn world_map_write_to_save_0x00700fe0_writes_the_last_pin_clicked() {
     hero.id = Some(4);
     hero.template = Some("default_player".into());
     hero.tag = Some("player".into());
-    save.campaign.world_map_last_pin = 7;
+    save.campaign.world_map.last_clicked_pin = 7;
     let written = save.write_original(&blank).expect("written");
     let back = savegame::parse(&written.bytes).expect("reads");
-    assert_eq!(back.campaign.world_map_last_pin, 7);
+    assert_eq!(back.campaign.world_map.last_clicked_pin, 7);
 }
 
 /// `PlotManager::WriteToSave` (0x0075CE00): the file's plot list is the model's, every plot in its order with zero words and

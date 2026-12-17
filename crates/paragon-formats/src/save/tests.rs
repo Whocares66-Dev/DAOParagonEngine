@@ -952,12 +952,20 @@ fn the_campaign_gives_its_entry_journal_and_world_map() {
         (c.journal_marked.as_str(), c.journal_conversations.clone()),
         ("plot_a", vec![vec![[0, 9, 1]]])
     );
-    assert_eq!(c.world_map, "wm_fereldan");
-    let map = |tag: &str| ("wm_fereldan".to_owned(), tag.to_owned());
-    let pin_state = |tag: &str, state| ("wm_fereldan".to_owned(), tag.to_owned(), state);
-    assert_eq!(c.world_map_pins, [pin_state("lothering", 2), pin_state("redcliffe", 1)]);
-    assert_eq!(c.world_map_flashing, [map("lothering")]);
-    assert!(c.world_map_activated.is_empty());
+    assert_eq!(c.world_map.primary, "wm_fereldan");
+    let map = &c.world_map.maps[0];
+    assert_eq!(map.tag, "wm_fereldan");
+    let pins: Vec<_> = map
+        .pins
+        .iter()
+        .map(|p| (p.tag.as_str(), p.status, p.recently_activated))
+        .collect();
+    assert_eq!(pins, [("lothering", 2, true), ("redcliffe", 1, false)]);
+    assert!(
+        map.pins
+            .iter()
+            .all(|p| p.activated_once.is_none() && p.last_state.is_none())
+    );
 }
 
 /// A save's metadata shall be a GFF4 of type SVMT whose one struct gives the load screen's fields, empty or 0 where
@@ -1079,4 +1087,55 @@ fn gme1_aoe_object_id_and_trtp_checks_read_from_save() {
             .collect::<Vec<_>>(),
         [(None, None), (Some(0), Some(0)), (Some(35), Some(42))]
     );
+}
+
+#[test]
+fn same_tag_pins_keep_their_own_history_when_rewritten() {
+    let pin = |id, last, flash, name| {
+        n(
+            *b"MAPL",
+            vec![
+                (l::OBJECT_ID, V::U32(id)),
+                (l::WM_PIN_TAG, V::Str("camp")),
+                (l::WM_PIN_STATE, V::S8(2)),
+                (l::WM_PIN_LAST, V::S8(last)),
+                (l::WM_PIN_RECENT, V::S8(flash)),
+                (l::WM_PIN_PREVIOUS, V::S8(flash)),
+                (l::WM_PIN_NAME, V::Tlk(name, None)),
+            ],
+        )
+    };
+    let pins = vec![pin(101, 1, 1, 42), pin(102, 3, 0, 43)];
+    let map = n(
+        *b"MAPO",
+        vec![(l::WM_TAG, V::Str("map")), (l::WM_PINS, V::Structs(pins))],
+    );
+    let world = n(*b"WRLD", vec![(l::WM_MAPS, V::Structs(vec![map]))]);
+    let original = save(vec![(
+        l::CAMPAIGN,
+        V::Child(n(*b"MODU", vec![(l::WORLDMAP, V::Child(world))])),
+    )]);
+    let bytes = original.write_original(&blank()).unwrap().bytes;
+    let file = crate::gff4::File::parse(&bytes).unwrap();
+    let world = file
+        .root()
+        .unwrap()
+        .child(l::CAMPAIGN)
+        .unwrap()
+        .child(l::WORLDMAP)
+        .unwrap();
+    let rows: Vec<_> = world.structs(l::WM_MAPS)[0]
+        .structs(l::WM_PINS)
+        .iter()
+        .map(|p| {
+            (
+                p.int(l::OBJECT_ID).unwrap(),
+                p.int(l::WM_PIN_LAST).unwrap(),
+                p.int(l::WM_PIN_RECENT).unwrap(),
+                p.int(l::WM_PIN_PREVIOUS).unwrap(),
+                p.tlk(l::WM_PIN_NAME).unwrap().strref,
+            )
+        })
+        .collect();
+    assert_eq!(rows, [(101, 1, 1, 1, 42), (102, 3, 0, 0, 43)]);
 }

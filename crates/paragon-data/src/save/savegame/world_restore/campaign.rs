@@ -35,9 +35,10 @@ pub(super) fn prepare_module(world: &mut World, save: &Save, clocks: (f64, Optio
         save.campaign.id == id
             || save
                 .campaign
-                .world_map_maps
+                .world_map
+                .maps
                 .iter()
-                .any(|m| m.id == Some(id) || m.pin_ids.contains(&Some(id)))
+                .any(|m| m.id == Some(id) || m.pins.iter().any(|p| p.id == Some(id)))
     };
     if claimed(world.party()) || claimed(world.hero()) {
         // Either placeholder can occupy the other's destination.
@@ -133,17 +134,7 @@ pub(super) fn read_module_state(world: &mut World, data: &dyn paragon_core::worl
     }
     // The world map's struct (`WorldMap::ReadFromSave` 0x00701250, called by `CCModule::ReadFromSave` 0x005FF8B0 at
     // 0x005FFB01), then `ApplyLoadedMaps`' setting of the maps again.
-    let mut map = crate::world_maps::saved_world_map(&save.campaign);
-    // MapLocation::LoadFromSave (0x007F7090) tests LocString::GetText (0x004D1EB0)
-    // before replacing the resource name. Preserve the id for future language changes.
-    for pin in map.maps.iter_mut().flat_map(|m| &mut m.pins) {
-        if let Some(name) = &pin.name
-            && name.get_text(|id| data.string(id as i32)).is_empty()
-        {
-            pin.name = None;
-        }
-    }
-    world.read_world_map_from_save(&map);
+    world.read_world_map_from_save(&save.campaign.world_map, data);
     restore_decay(&mut world.ecs_mut().resource_mut::<Deaths>(), save);
     // The plot actions' load (`ArmyControl::ReadFromSave` 0x006FDCF0) over the action list the control was made with
     // (`LoadArmyInfosFromGda` 0x006FDA30), so a saved action the list lacks is passed by and SetPlotActionSet builds

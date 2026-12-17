@@ -23,55 +23,9 @@ use crate::world::state::object::{ObjectType, TlkString};
 use crate::world::worldmap::PinStatus;
 use std::collections::HashMap;
 
-/// The world map as a save holds it.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SavedWorldMap {
-    /// The primary and secondary maps' tags, empty for none (16781, 16782).
-    pub primary: String,
-    pub secondary: String,
-    /// `GUIStatus` (16790).
-    pub gui_status: i32,
-    /// `LastClickedPinIndex` (16791).
-    pub last_clicked_pin: u32,
-    /// Each map in the record's order (16783).
-    pub maps: Vec<SavedMap>,
-}
-
-/// A map as a save holds it (`MAPO`).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SavedMap {
-    /// ObjectID (23), read before registration at 0x007C7DD0.
-    pub id: Option<u32>,
-    /// 16784.
-    pub tag: String,
-    /// The player pin's area (16785), empty where the map has no player pin (the field is not written then, and its
-    /// read's default is empty).
-    pub player_area: String,
-    /// The route's points before the random encounter and after it (16796, 16797).
-    pub before: Vec<(f32, f32)>,
-    pub after: Vec<(f32, f32)>,
-    /// Each pin in the map's order (16786).
-    pub pins: Vec<SavedPin>,
-}
-
-/// A pin as a save holds it (`MAPL`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SavedPin {
-    /// ObjectID (23), read before registration at 0x007F7090.
-    pub id: Option<u32>,
-    /// 16787.
-    pub tag: String,
-    /// `State` (16788).
-    pub status: PinStatus,
-    /// `LastState` (16793).
-    pub last_state: PinStatus,
-    /// `RecentlyActivated` (16789): on where the saved byte is 1.
-    pub recently_activated: bool,
-    /// The "active once" byte (16792); none where the save lacks the field, which keeps the pin's own.
-    pub activated_once: Option<bool>,
-    /// The pin's LocString (16798), omitted on load if its resolved text is empty.
-    pub name: Option<TlkString>,
-}
+use crate::world::game::Data;
+use paragon_formats::plot::LocalisedString;
+use paragon_formats::save::{NO_STRREF, SavedMap, SavedPin, SavedWorldMap};
 
 impl World {
     /// The world map as a save keeps it.
@@ -96,11 +50,15 @@ impl World {
                         .map(|(pin, p)| SavedPin {
                             id: Some(pin),
                             tag: p.def.tag.clone(),
-                            status: p.status,
-                            last_state: p.last_state,
+                            status: p.status.0,
+                            last_state: Some(p.last_state.0),
                             recently_activated: p.recently_activated,
                             activated_once: Some(p.activated_once),
-                            name: Some(p.name.clone()),
+                            name: (p.name.strref.is_some() || p.name.text.as_ref().is_some_and(|s| !s.is_empty()))
+                                .then(|| LocalisedString {
+                                    strref: p.name.strref.map_or(NO_STRREF, |id| id as u32),
+                                    text: p.name.text.clone().unwrap_or_default(),
+                                }),
                         })
                         .collect(),
                 })
@@ -109,10 +67,10 @@ impl World {
     }
 
     /// Loads the world map from a save, in the order the head of this file gives.
-    pub fn read_world_map_from_save(&mut self, saved: &SavedWorldMap) {
+    pub fn read_world_map_from_save(&mut self, saved: &SavedWorldMap, data: &dyn Data) {
         let mut ids = HashMap::new();
         for map in &saved.maps {
-            self.read_map_from_save(map, &mut ids);
+            self.read_map_from_save(map, &mut ids, data);
         }
         self.register_map_objects(&ids);
         let wm = self.world_map_mut();
@@ -175,7 +133,7 @@ impl World {
     }
 
     /// One map's load (`MapObject::LoadFromSave` 0x007C7DD0): its pins, its route, its player pin by area.
-    fn read_map_from_save(&mut self, saved: &SavedMap, ids: &mut HashMap<u32, Option<u32>>) {
+    fn read_map_from_save(&mut self, saved: &SavedMap, ids: &mut HashMap<u32, Option<u32>>, data: &dyn Data) {
         let wm = self.world_map_mut();
         let Some(id) = wm.map_tagged(&saved.tag) else { return };
         ids.insert(id, saved.id);
@@ -187,10 +145,18 @@ impl World {
                 // `MapLocation::LoadFromSave` 0x007F7090: the name where its text is not empty, `LastState`, `State`
                 // (through its setter, not the status rule), the flash, the once byte where the save has it.
                 if let Some(name) = &pin.name {
-                    p.name.clone_from(name);
+                    let name = TlkString {
+                        strref: (name.strref != NO_STRREF).then_some(name.strref as i32),
+                        text: (!name.text.is_empty()).then(|| name.text.clone()),
+                    };
+                    if !name.get_text(|id| data.string(id as i32)).is_empty() {
+                        p.name = name;
+                    }
                 }
-                p.last_state = pin.last_state;
-                p.status = pin.status;
+                if let Some(last) = pin.last_state {
+                    p.last_state = PinStatus(last);
+                }
+                p.status = PinStatus(pin.status);
                 p.recently_activated = pin.recently_activated;
                 if let Some(once) = pin.activated_once {
                     p.activated_once = once;

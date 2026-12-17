@@ -232,3 +232,11 @@ pub(crate) fn module_starts_travelling(w: &mut World, area: &str, waypoint: &str
         ],
     );
 }
+
+/// Each id in the fixture's talk table resolves to a nonempty name.
+pub(super) struct PinNames;
+impl crate::world::game::Data for PinNames {
+    fn string(&self, id: i32) -> Option<String> {
+        Some(id.to_string())
+    }
+}

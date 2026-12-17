@@ -43,7 +43,7 @@ pub(super) fn campaign_of(
     // The journal's three lists (`Journal::WriteToSave` 0x006ED770).
     let [journal_active, journal_completed, journal_bare] =
         journal.write_to_save().map(|list| list.iter().map(quest_of).collect());
-    let mut campaign = SavedCampaign {
+    SavedCampaign {
         id: world.module(),
         resource,
         creature_time_before_decay: Some(decay_total(world)),
@@ -90,11 +90,9 @@ pub(super) fn campaign_of(
         journal_conversations: journal.conversations.clone(),
         // The barks are the dialogue's (`capture_any` fills them).
         ambient_dialogs: Vec::new(),
-        ..SavedCampaign::default()
-    };
-    // The world map's struct (`WorldMap::WriteToSave` 0x00700FE0, called by `CCModule::WriteToSave` 0x005FEC00).
-    crate::world_maps::write_saved_world_map(&world.world_map_for_save(), &mut campaign);
-    campaign
+        // WorldMap::WriteToSave (0x00700FE0) from CCModule::WriteToSave (0x005FEC00).
+        world_map: world.world_map_for_save(),
+    }
 }
 
 pub(super) fn party_of(world: &World, hero: u32, live: Live<'_>) -> SavedParty {
