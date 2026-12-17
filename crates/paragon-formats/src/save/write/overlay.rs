@@ -45,84 +45,16 @@ struct IdAlloc {
 }
 
 impl IdAlloc {
-    fn bump(last_id: &mut u32, id: u32) {
-        if id != 0 && id != NO_OBJECT && OBJECT_IDS.contains(&id) {
-            *last_id = (*last_id).max(id);
-        }
-    }
-
-    fn bump_opt(last_id: &mut u32, id: Option<u32>) {
-        if let Some(id) = id {
-            Self::bump(last_id, id);
-        }
-    }
-
-    fn scan_items(last_id: &mut u32, items: &[SavedItem]) {
-        for i in items {
-            Self::bump_opt(last_id, i.id);
-        }
-    }
-
-    fn scan_creature(last_id: &mut u32, c: &SavedCreature) {
-        Self::bump_opt(last_id, c.id);
-        if let Some(eq) = &c.equipment {
-            Self::scan_items(last_id, eq);
-        }
-        if let Some(bp) = &c.backpack {
-            Self::scan_items(last_id, bp);
-        }
-        if let Some(pi) = &c.plot_items {
-            Self::scan_items(last_id, pi);
-        }
-    }
-
     fn new(save: &Save, base: &Save) -> Self {
         let mut last_id = save.last_object_id().max(base.last_object_id());
-        for map in &save.campaign.world_map.maps {
-            Self::bump_opt(&mut last_id, map.id);
-            for pin in &map.pins {
-                Self::bump_opt(&mut last_id, pin.id);
-            }
-        }
-        if let Some(h) = &save.hero {
-            Self::scan_creature(&mut last_id, h);
-        }
-        if let Some(party) = &save.party {
-            for c in &party.pool {
-                Self::scan_creature(&mut last_id, c);
-            }
-            if let Some(bp) = &party.backpack {
-                Self::scan_items(&mut last_id, bp);
-            }
-            if let Some(pi) = &party.plot_items {
-                Self::scan_items(&mut last_id, pi);
-            }
-        }
-        for a in &save.areas {
-            Self::bump(&mut last_id, a.id);
-            for c in &a.creatures {
-                Self::scan_creature(&mut last_id, c);
-            }
-            for p in &a.placeables {
-                Self::bump_opt(&mut last_id, p.id);
-                Self::scan_items(&mut last_id, &p.items);
-            }
-            for t in &a.triggers {
-                Self::bump_opt(&mut last_id, t.id);
-            }
-            for w in &a.waypoints {
-                Self::bump_opt(&mut last_id, w.id);
-            }
-            for s in &a.stores {
-                Self::bump_opt(&mut last_id, s.id);
-                Self::scan_items(&mut last_id, &s.items);
-            }
-            for s in &a.sound_objects {
-                Self::bump(&mut last_id, s.id);
-            }
-            for e in &a.aoe_objects {
-                Self::bump_opt(&mut last_id, e.id);
-            }
+        // The overlay can retain objects from either input, including whole
+        // unloaded areas. A missing pool cursor does not make their IDs free.
+        for source in [save, base] {
+            visit_object_ids(source, |id| {
+                if OBJECT_IDS.contains(&id) {
+                    last_id = last_id.max(id);
+                }
+            });
         }
         Self { last_id, allocated: 0 }
     }
@@ -794,65 +726,70 @@ fn overlay_area(s: &SavedArea, base: Option<&SavedArea>, alloc: &mut IdAlloc) ->
     }
 }
 
-fn visit_id(seen: &mut HashSet<u32>, dups: &mut Vec<u32>, id: Option<u32>) {
-    if let Some(id) = id
-        && id != 0
-        && id != NO_OBJECT
-        && !seen.insert(id)
-        && !dups.contains(&id)
-    {
-        dups.push(id);
+/// Walk object definitions only. Leaders, owners, new-item lists and other
+/// references do not claim IDs. Allocation and duplicate detection must agree.
+fn visit_object_ids(save: &Save, mut visit: impl FnMut(u32)) {
+    fn items(list: &[SavedItem], visit: &mut impl FnMut(u32)) {
+        list.iter().filter_map(|i| i.id).for_each(visit);
     }
-}
-
-fn visit_item_ids(seen: &mut HashSet<u32>, dups: &mut Vec<u32>, items: &[SavedItem]) {
-    for i in items {
-        visit_id(seen, dups, i.id);
+    fn creature(c: &SavedCreature, visit: &mut impl FnMut(u32)) {
+        if let Some(id) = c.id {
+            visit(id);
+        }
+        for list in [&c.equipment, &c.backpack, &c.plot_items].into_iter().flatten() {
+            items(list, visit);
+        }
     }
-}
-
-fn visit_creature_ids(seen: &mut HashSet<u32>, dups: &mut Vec<u32>, c: &SavedCreature) {
-    visit_id(seen, dups, c.id);
-    if let Some(eq) = &c.equipment {
-        visit_item_ids(seen, dups, eq);
+    visit(save.campaign.id);
+    for map in &save.campaign.world_map.maps {
+        if let Some(id) = map.id {
+            visit(id);
+        }
+        map.pins.iter().filter_map(|p| p.id).for_each(&mut visit);
     }
-    if let Some(bp) = &c.backpack {
-        visit_item_ids(seen, dups, bp);
+    if let Some(hero) = &save.hero {
+        creature(hero, &mut visit);
     }
-    if let Some(pi) = &c.plot_items {
-        visit_item_ids(seen, dups, pi);
+    if let Some(party) = &save.party {
+        visit(party.id);
+        for c in &party.pool {
+            creature(c, &mut visit);
+        }
+        for list in [&party.backpack, &party.plot_items].into_iter().flatten() {
+            items(list, &mut visit);
+        }
+    }
+    for a in &save.areas {
+        visit(a.id);
+        for c in &a.creatures {
+            creature(c, &mut visit);
+        }
+        for (id, held) in a
+            .placeables
+            .iter()
+            .map(|p| (p.id, &p.items))
+            .chain(a.stores.iter().map(|s| (s.id, &s.items)))
+        {
+            if let Some(id) = id {
+                visit(id);
+            }
+            items(held, &mut visit);
+        }
+        a.triggers.iter().filter_map(|t| t.id).for_each(&mut visit);
+        a.waypoints.iter().filter_map(|w| w.id).for_each(&mut visit);
+        a.sound_objects.iter().map(|s| s.id).for_each(&mut visit);
+        a.aoe_objects.iter().filter_map(|e| e.id).for_each(&mut visit);
     }
 }
 
 fn collect_duplicate_ids(save: &Save) -> Vec<u32> {
     let mut seen = HashSet::new();
     let mut dups = Vec::new();
-    if let Some(h) = &save.hero {
-        visit_creature_ids(&mut seen, &mut dups, h);
-    }
-    if let Some(p) = &save.party {
-        for c in &p.pool {
-            visit_creature_ids(&mut seen, &mut dups, c);
+    visit_object_ids(save, |id| {
+        if id != 0 && id != NO_OBJECT && !seen.insert(id) && !dups.contains(&id) {
+            dups.push(id);
         }
-        if let Some(bp) = &p.backpack {
-            visit_item_ids(&mut seen, &mut dups, bp);
-        }
-        if let Some(pi) = &p.plot_items {
-            visit_item_ids(&mut seen, &mut dups, pi);
-        }
-    }
-    for a in &save.areas {
-        for c in &a.creatures {
-            visit_creature_ids(&mut seen, &mut dups, c);
-        }
-        for p in &a.placeables {
-            visit_id(&mut seen, &mut dups, p.id);
-            visit_item_ids(&mut seen, &mut dups, &p.items);
-        }
-        for s in &a.stores {
-            visit_item_ids(&mut seen, &mut dups, &s.items);
-        }
-    }
+    });
     dups
 }
 
@@ -1075,6 +1012,94 @@ mod tests {
 
     fn make_save(hero: SavedCreature, areas: Vec<SavedArea>) -> Save {
         Save::from_parts(SavedCampaign::default(), hero, SavedParty::default(), areas, 0, 0)
+    }
+
+    #[test]
+    fn fresh_items_cannot_take_the_module_or_party_id() {
+        for (module, party) in [(2, 3), (3, 2)] {
+            let mut save = make_save(
+                SavedCreature {
+                    id: Some(1),
+                    ..Default::default()
+                },
+                vec![],
+            );
+            save.campaign.id = module;
+            let group = save.party.as_mut().unwrap();
+            group.id = party;
+            group.backpack = Some(vec![SavedItem {
+                id: Some(0),
+                template: Some("new".into()),
+                ..Default::default()
+            }]);
+            let out = save.write_original(&blank()).unwrap();
+            let parsed = Save::parse(&out.bytes).unwrap();
+            assert_eq!(parsed.party.unwrap().backpack.unwrap()[0].id, Some(4));
+            assert!(out.duplicate_ids.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_new_item_skips_ids_in_an_unloaded_area_retained_from_the_base() {
+        let old = make_save(
+            SavedCreature {
+                id: Some(1),
+                ..Default::default()
+            },
+            vec![SavedArea {
+                tag: "away".into(),
+                id: 2,
+                ..Default::default()
+            }],
+        );
+        let bytes = old.write_original(&blank()).unwrap().bytes;
+        let mut partial = Save::parse(&bytes).unwrap();
+        partial.areas.clear();
+        partial.party.as_mut().unwrap().backpack = Some(vec![SavedItem {
+            id: Some(0),
+            template: Some("new".into()),
+            ..Default::default()
+        }]);
+        let out = partial.write_original(&bytes).unwrap();
+        assert!(out.duplicate_ids.is_empty());
+        let saved = Save::parse(&out.bytes).unwrap();
+        assert_eq!(saved.areas[0].id, 2);
+        assert_eq!(saved.party.unwrap().backpack.unwrap()[0].id, Some(3));
+        assert_eq!(saved.id_pools, [(OBJECT_GROUP, 3)]);
+    }
+
+    #[test]
+    fn report_collisions_with_map_pins_and_area_objects_but_not_references() {
+        let mut save = make_save(
+            SavedCreature {
+                id: Some(41),
+                ..Default::default()
+            },
+            vec![SavedArea {
+                id: 10,
+                tag: "area".into(),
+                triggers: vec![SavedTrigger {
+                    id: Some(10),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        );
+        let party = save.party.as_mut().unwrap();
+        party.id = 9;
+        party.leader = Some(41);
+        party.new_items.push(9);
+        assert_eq!(save.write_original(&blank()).unwrap().duplicate_ids, [10]);
+        save.campaign.world_map.maps.push(crate::save::SavedMap {
+            pins: vec![crate::save::SavedPin {
+                id: Some(41),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let mut ids = save.write_original(&blank()).unwrap().duplicate_ids;
+        ids.sort();
+        assert_eq!(ids, [10, 41]);
     }
 
     #[test]
