@@ -61,10 +61,7 @@ pub enum ClipEventKind {
     AttackImpact,
     /// 2: the moment a swing's target may evade a miss.
     AttackImpactReaction,
-    /// 3 to 6: a weapon moves between its hand and its back as it is drawn or sheathed (`OnEquipAnimationEvent`
-    /// 0x006AAC00). Not handed out here: the body's pass over a draw or a sheathing under way raises them at the
-    /// marks' times to `world/creature/drawn_weapons.rs` `equip_animation_event`; they join the hand-out with the
-    /// weapons' own half of the reshape.
+    /// 3 to 6: EquipR, EquipL, UnequipR and UnequipL (OnEquipAnimationEvent 0x006AAC00).
     WeaponMoves(u32),
     /// 7: the current animation's ability impact (RaiseAbilityImpact 0x006AF430).
     AbilityImpact,
@@ -312,6 +309,12 @@ fn creature_hears(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &Cli
 fn creature_reader(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &ClipEvent) -> bool {
     let (creature, text) = (event.owner, &*event.text);
     match event.kind {
+        ClipEventKind::WeaponMoves(id) => {
+            // HandleEquipAnimationEvent (0x006A64B0) takes the mark even from a fading clip or an empty hand.
+            if let Some(owner) = game.world.creature_mut(creature) {
+                crate::world::creature::drawn_weapons::equip_animation_event(owner, id as i32);
+            }
+        }
         ClipEventKind::AbilityImpact => {
             // ExecuteEffect (51) sweeps its own looping poses, including skipped cycles.
             // A use's one-shot clip raises every impact in the client pass (0x006C0C75).
@@ -445,6 +448,32 @@ mod tests {
         let c = s.creature(Vec3::ZERO);
         s.show(c);
         c
+    }
+
+    /// A sword and shield draw moves the shield first. Both hands respond even without a weapon or command.
+    #[test]
+    fn weapon_marks_move_only_the_named_hand_in_clip_order() {
+        let mut s = Stage::new();
+        let owner = shown_creature(&mut s);
+        let hands = |s: &Stage| {
+            let combat = &s.w.creature(owner).unwrap().combat;
+            (combat.main_hand_drawn(), combat.off_hand_drawn())
+        };
+        for (mark, expected) in [
+            (4, (false, true)),
+            (3, (true, true)),
+            (5, (false, true)),
+            (6, (false, false)),
+        ] {
+            s.raise(owner, mark, "");
+            s.frame(FRAME_MS);
+            assert_eq!(hands(&s), expected, "event {mark}");
+        }
+        for mark in [3, 4, 5] {
+            s.raise(owner, mark, "");
+        }
+        s.frame(FRAME_MS);
+        assert_eq!(hands(&s), (false, true));
     }
 
     /// Heal's area cast (10104, row 247) reaches event 7 before the event drain,

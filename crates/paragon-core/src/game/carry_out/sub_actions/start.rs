@@ -1,6 +1,6 @@
 //! Command start dispatch (`CSCommandHandler::Initialize` 0x00747480).
 
-use super::{DrawOn, Entry, SubAction};
+use super::{Entry, SubAction};
 use crate::game::carry_out::step::approach_ranged::move_to_object_start;
 use crate::game::carry_out::step::interact::interact_start;
 use crate::game::carry_out::step::move_to_location::move_to_location_start;
@@ -115,7 +115,7 @@ fn switch_weapon_sets_start(world: &World, object: u32, command: &CommandData) -
     let drawn = world.creature(object).is_some_and(|o| o.combat.weapons_drawn());
     let switch = Entry::new(SubAction::SwitchWeaponSet { set }, true);
     if drawn {
-        vec![switch, Entry::draw_or_sheathe(DrawOn::Draw)]
+        vec![switch, Entry::draw()]
     } else {
         vec![switch]
     }
@@ -125,7 +125,10 @@ fn switch_weapon_sets_start(world: &World, object: u32, command: &CommandData) -
 /// int 1 milliseconds (36, byte 0, `PUSH 0` at 0x00742A5C), then the draw or sheathe on its data (48, byte 1, `PUSH
 /// 0x1` at 0x00742A99).
 fn sheathing_steps(command: &CommandData) -> Vec<Entry> {
-    vec![Entry::wait(command.int(1)), Entry::draw_or_sheathe(DrawOn::Command)]
+    vec![
+        Entry::wait(command.int(1)),
+        Entry::draw_or_sheathe(command.to_saved().data),
+    ]
 }
 
 /// What a draw or sheathe (`CSSubActionHandler::DrawOrSheathe` 0x007A26E0) adds behind it once it has chosen its `step`

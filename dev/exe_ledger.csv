@@ -6964,7 +6964,7 @@ Game,0x006a6080,14579,CCCreature::RaiseAttackImpact,ported,crates/paragon-core/s
 Game,0x006a6230,14580,CCCreature::OnAnimEventAttackImpact,ported,crates/paragon-core/src/game/combat/attack/swing.rs,yes,
 Game,0x006a62f0,14581,CCCreature::OnAnimEventDeathblowDamage,ported,crates/paragon-core/src/game/effects/engine_adds.rs,yes,
 Game,0x006a6400,14582,CCCreature::FindAbilityItem,ported,crates/paragon-core/src/game/combat/ability/item_use.rs,yes,
-Game,0x006a64b0,14583,CCCreature::HandleEquipAnimationEvent,ported,crates/paragon-core/src/world/creature/drawn_weapons.rs,,
+Game,0x006a64b0,14583,CCCreature::HandleEquipAnimationEvent,ported,crates/paragon-core/src/animation/clip_events.rs,,
 Game,0x006a6640,14584,CCCreature::RefreshWieldedWeapons,ported,crates/paragon-core/src/world/creature/drawn_weapons.rs,yes,
 Game,0x006a6690,14585,CCCreature::ApplyGhostVfxToItem,ported,crates/paragon-core/src/game/effects/hand_items.rs,yes,
 Game,0x006a6740,14586,CCCreature::ConsumeAmmunition,ported,crates/paragon-core/src/game/items/equipment/ammunition.rs,yes,
@@ -7531,7 +7531,7 @@ Game,0x00742770,17669,Commands::JumpToLocationStart,ported,crates/paragon-core/s
 Game,0x00742810,17670,Commands::SpeakStringStart,not-needed,,yes,SpeakString has no script constructor and no engine call queues it; only a saved queue could hold one.
 Game,0x007428b0,17671,Commands::SpeakStrrefStart,not-needed,,yes,SpeakStrref has no script constructor and no engine call queues it; only a saved queue could hold one.
 Game,0x00742950,17672,Commands::WaitStart,ported,crates/paragon-core/src/game/carry_out/sub_actions/start.rs,,
-Game,0x007429f0,17673,Commands::SheathingStart,ported,crates/paragon-core/src/game/carry_out/sub_actions.rs,yes,
+Game,0x007429f0,17673,Commands::SheathingStart,ported,crates/paragon-core/src/game/carry_out/step/sheathing.rs,yes,
 Game,0x00742ad0,17674,Commands::PlaySoundStart,not-needed,,yes,PlaySound has no script constructor and no engine call queues it; only a saved queue could hold one.
 Game,0x00742b70,17675,Commands::ExecuteEffectStart,ported,crates/paragon-core/src/game/commands.rs,,
 Game,0x00742c30,17676,Commands::FlyStart,ported,crates/paragon-core/src/game/carry_out/fly.rs,yes,
@@ -14469,7 +14469,7 @@ Rendering,0x00549800,7928,GraphicsStructures::Object::TriggerEmitterBurst,ported
 Rendering,0x00549970,7929,GraphicsStructures::Object::OnObjectAttached,ported,crates/paragon-rendering/src/remote_material.rs,yes,
 Rendering,0x00549b80,7935,GraphicsStructures::Object::GetBounds,replaced,crates/paragon-core/src/world/objects/placeables/model.rs,yes,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 Rendering,0x00549d80,7936,GraphicsStructures::Object::GetAnimationNodeClipName,replaced,,yes,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
-Rendering,0x00549e30,7937,GraphicsStructures::Object::UpdateAnimationControllers,cited,crates/paragon-core/src/game/performing/layers.rs,,
+Rendering,0x00549e30,7937,GraphicsStructures::Object::UpdateAnimationControllers,cited,crates/paragon-engine/src/creature/pose_gate.rs,,
 Rendering,0x0054a1a0,7938,GraphicsStructures::Object::DetachFromNode,replaced,,yes,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 Rendering,0x0054a280,7939,GraphicsStructures::Object::RemoveDependency,replaced,,yes,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 Rendering,0x0054a2b0,7940,GraphicsStructures::Object::RemoveDependent,replaced,,yes,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"

@@ -197,7 +197,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     {
         return arrived(cx, host, &mut step.walk);
     }
-    host.set_weapon_state(cx.game.world, object, step.mode, cx.now);
+    host.set_weapon_state(cx.game.world, object, step.mode);
     step.walk.searching = Some(Searching::new(Search::First, place, (most, least)));
     let walked = step_search(cx, host, &mut step.walk, Walking::ToGoal);
     answer(cx, walked)

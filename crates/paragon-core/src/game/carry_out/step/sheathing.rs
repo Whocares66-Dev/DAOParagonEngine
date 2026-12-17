@@ -9,23 +9,20 @@
 //! later runs answer done once that time is out, the pause played.
 
 use crate::game::carry_out::step::{CommandHost, StepCx, announce};
-use crate::game::carry_out::sub_actions::{Answer, DrawOn};
-use crate::game::commands::CommandData;
+use crate::game::carry_out::sub_actions::Answer;
+use crate::game::data_arrays::DataArrays;
 
 /// Sub-action 48's int 0 that draws (0 sheathes, any other toggles: [`crate::game::performing::sheathing_drawn`]), as
 /// `Commands::SwitchWeaponSetsStart` sets it (`PUSH 0x1` at 0x00743631).
 pub(crate) const DRAW: i32 = 1;
 
-/// One run of the draw or sheathe, with the step's time spent and its length: the first (`begun` clear) hands the data
-/// `on` names to the body (`CommandHost::sheathing`), whose clip's time is the step's length; a later one is done once
-/// that time is out (at once for a draw a load put back begun), the pause played as the body's carrier played it at
-/// the command's end before the list. A dead creature's draw waits, as the body's carrier did nothing for the dead
-/// before the list.
+/// The first run hands the step's request to the body. Only the clip timer runs afterward,
+/// including when a save resumes a timed draw. A dead creature's draw waits.
 pub(super) fn draw_or_sheathe<N>(
     cx: &mut StepCx<'_, '_>,
     host: &mut dyn CommandHost<N>,
     begun: &mut bool,
-    on: DrawOn,
+    request: &DataArrays,
     spent_ms: i32,
     length_ms: &mut i32,
 ) -> Answer {
@@ -35,18 +32,8 @@ pub(super) fn draw_or_sheathe<N>(
     }
     if !*begun {
         *begun = true;
-        let data = match on {
-            DrawOn::Command => cx.game.world.orders(object).and_then(|o| o.current.clone()),
-            DrawOn::Draw => Some(CommandData {
-                ints: vec![DRAW],
-                ..CommandData::default()
-            }),
-        };
-        let Some(data) = data else {
-            return Answer::GoingOn;
-        };
         // The handler's `RET` at 0x007A298A: done at once, its clip not played.
-        let Some(seconds) = host.sheathing(cx.game.world, object, &data, now) else {
+        let Some(seconds) = host.sheathing(cx.game.world, object, request) else {
             return Answer::Done;
         };
         *length_ms = (seconds * crate::ai::ai_slice::MS_PER_SECOND).round() as i32;

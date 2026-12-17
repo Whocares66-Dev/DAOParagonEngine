@@ -23,6 +23,11 @@ impl ClipEvents {
         self.raised.len()
     }
 
+    /// Events still awaiting the next client pass, in the order raised.
+    pub fn pending(&self) -> &[ClipEvent] {
+        &self.raised
+    }
+
     /// One owner's events taken off the list, in the order raised (`TakeEventsFor` 0x0080F380).
     pub(crate) fn take_for(&mut self, owner: u32) -> Vec<ClipEvent> {
         if !self.raised.iter().any(|e| e.owner == owner) {

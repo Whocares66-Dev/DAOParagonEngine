@@ -447,6 +447,8 @@ fn the_stance_runs_before_the_cast_clip_and_holds_it() {
         (draw.kind, draw.elapsed_ms, draw.length_ms),
         (SUBACTION_DRAW_OR_SHEATHE, 250, 500)
     );
+    assert_eq!(draw.data.ints(), [1]);
+    assert!(draw.data.flags().is_empty());
     assert_eq!(
         (play.kind, play.elapsed_ms, play.length_ms),
         (SUBACTION_ANIMATION, 0, 0)

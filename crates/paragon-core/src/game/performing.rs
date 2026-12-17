@@ -18,7 +18,7 @@ pub use clips::{
     TWITCHES, blend_length, disables_look_at, own_clip, row_transition, start_rows,
 };
 pub use layers::{
-    OVERLAYS, fade_out_finished_animation, is_animation_active, layer_weight, layer_weight_fading,
+    OVERLAY_BLEND, OVERLAYS, WEAPON_BLEND, fade_out_finished_animation, fade_overlay, is_animation_active,
     play_overlay_animation, script_command_play_overlay_animation,
 };
 pub use lod::{
@@ -32,7 +32,7 @@ pub use reactions::{
 };
 pub use stance::{
     DRAWS, QUICK_DRAW_ANIMATION, StanceStep, UNEQUIP_ROW, UPPER, as_asked_trees, combat_trees_asked_by,
-    draw_or_sheathe_step, events_due, finished_animation_ends_stance, overlay_path_trees, overlay_row, play_stance,
+    draw_or_sheathe_step, finished_animation_ends_stance, overlay_path_trees, overlay_row, play_stance,
     sheathing_drawn, stance_already, stance_skipped, stance_step, weapon_state_wanted,
 };
 pub use trees::{

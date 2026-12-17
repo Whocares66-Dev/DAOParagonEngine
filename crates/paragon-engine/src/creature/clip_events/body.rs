@@ -8,6 +8,7 @@ use crate::scripting::performer::Performer;
 use crate::scripting::{ObjectDrawings, ScriptTrace};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use paragon_core::animation::clip_end::{BlendStart, blend_start};
 use paragon_core::animation::clip_events::ClipEvent;
 
 use super::dispatch::Asked;
@@ -127,8 +128,8 @@ impl BodyWrites<'_, '_, '_> {
         }
     }
 
-    /// The clip is found by its file among the creature's clips; the set ends its main clip there if that is the one
-    /// (`ClipSet::end_at_blend_start`, core's `clip_end::blend_start` of a normal clip: its Done).
+    /// A tracked overlay fades while the main animation keeps playing. A normal clip hands on
+    /// at this mark only if it still owns the main slot.
     fn blend_start(&mut self, object: u32, clip: &str) {
         let Some(entity) = self.of.drawings.entity(object) else {
             return;
@@ -139,14 +140,23 @@ impl BodyWrites<'_, '_, '_> {
         let Some(&(node, _)) = performer.clips.file_clip(clip) else {
             return;
         };
-        if paragon_core::animation::clip_end::blend_start(performer.kinds.of(node))
-            == paragon_core::animation::clip_end::BlendStart::Done
-            && let Ok(mut set) = self.of.sets.get_mut(entity)
-            && let Some(rows) = self.of.rows.of(entity)
-            && set.main() == Some(node)
-            && rows.current() != crate::creature::clipset::MOVEMENT_ANIMATION
-        {
-            set.end_at_blend_start(node, rows);
+        let Ok(mut set) = self.of.sets.get_mut(entity) else {
+            return;
+        };
+        match blend_start(performer.kinds.of(node)) {
+            BlendStart::Fade => {
+                if set.overlays().iter().any(|&(n, _)| n == node) {
+                    set.fade_overlay(node);
+                }
+            }
+            BlendStart::Done => {
+                if set.main() == Some(node)
+                    && let Some(rows) = self.of.rows.of(entity)
+                    && rows.current() != crate::creature::clipset::MOVEMENT_ANIMATION
+                {
+                    set.end_at_blend_start(node, rows);
+                }
+            }
         }
     }
 

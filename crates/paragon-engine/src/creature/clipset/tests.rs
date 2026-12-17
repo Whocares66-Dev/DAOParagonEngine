@@ -910,17 +910,69 @@ fn an_override_overlay_is_its_weight_of_the_whole() {
     player.start(normal).repeat();
     for (base, weight) in [(1.0, 0.5), (1.0, 0.0), (0.4, 0.25)] {
         set.tweens.get_mut(&a).unwrap().set_immediate(base);
-        set.set_override(o, weight);
-        set.set_override(normal, weight);
         advance_weights(&mut set, &mut player, &kinds, 0.0);
+        apply_override(&mut player, &kinds, o, weight);
+        apply_override(&mut player, &kinds, normal, weight);
         let wo = player.animation(o).unwrap().weight();
         assert!((override_share(wo) - weight).abs() < 1e-3, "{base} {weight}: {wo}");
         assert_eq!(player.animation(normal).unwrap().weight(), weight);
-        set.overrides.clear();
     }
-    set.set_override(o, 1.0);
     advance_weights(&mut set, &mut player, &kinds, 0.0);
+    apply_override(&mut player, &kinds, o, 1.0);
     assert!(override_share(player.animation(o).unwrap().weight()) > 0.999);
+}
+
+#[test]
+fn weapon_blend_start_fades_the_live_tween_and_keeps_marks_until_done() {
+    use paragon_core::animation::clip_end::BLEND_START_WEIGHT;
+    use paragon_core::game::performing::WEAPON_BLEND;
+
+    let (main, overlay) = nodes();
+    let mut kinds = ClipKinds::default();
+    kinds.insert(overlay, Sampling::Override);
+    let (mut set, mut player) = body();
+    set.play(&mut player, ROW_A, main, Duration::ZERO).repeat();
+    set.play_beside(&mut player, overlay, Duration::from_secs_f32(1.0 / WEAPON_BLEND));
+    advance_weights(&mut set, &mut player, &kinds, 0.2);
+    assert!((set.tweens[&overlay].weight() - 0.6).abs() < 1e-6);
+
+    set.fade_overlay(overlay);
+    advance_weights(&mut set, &mut player, &kinds, 0.1);
+    assert!((override_share(player.animation(overlay).unwrap().weight()) - 0.3).abs() < 1e-6);
+    for _ in 0..2 {
+        advance_weights(&mut set, &mut player, &kinds, 0.2);
+        assert_eq!(set.tweens[&overlay], WeightTween::at(BLEND_START_WEIGHT));
+        assert!(crate::creature::anim::sampling::marks_raised(
+            player.animation(overlay).unwrap().weight()
+        ));
+        assert!(!set.is_releasing(overlay));
+        assert!(set.take_released().is_empty());
+    }
+
+    set.finish_overlay(&mut player, overlay);
+    assert_eq!(set.tweens[&overlay], WeightTween::at(0.0));
+    assert!(player.animation(overlay).is_none());
+    assert_eq!(set.take_released(), [overlay]);
+    assert_eq!((set.main(), set.row()), (Some(main), ROW_A));
+    assert_eq!(player.animation(main).unwrap().weight(), 1.0);
+}
+
+#[test]
+fn finishing_an_overlay_during_a_fade_clears_it_before_replay() {
+    let (_, node) = nodes();
+    let (mut set, mut player) = body();
+    set.play_beside(&mut player, node, Duration::ZERO);
+    set.advance(&mut player, 0.0);
+    set.fade_overlay(node);
+    set.advance(&mut player, 0.1);
+    set.finish_overlay(&mut player, node);
+    assert_eq!(set.tweens[&node], WeightTween::at(0.0));
+    assert_eq!(set.take_released(), [node]);
+
+    set.play_beside(&mut player, node, BLEND_TWO_AND_A_HALF);
+    set.advance(&mut player, 0.1);
+    assert_eq!(set.tweens[&node].weight(), 0.25);
+    assert!(set.take_released().is_empty());
 }
 
 /// A main clip flagged override (a row whose clip is an overlay's, played through the set) is played at its tween's

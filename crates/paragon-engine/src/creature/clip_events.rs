@@ -6,9 +6,9 @@
 //!    so Bevy's player writes a [`ClipEventCrossed`] when a playhead crosses it: in `PostUpdate`, after the frame's
 //!    update, as the exe's animation task runs after its own.
 //! 2. In the next frame's [`ClipEventSet`](crate::frame::ClipEventSet), before any creature moves or steps its
-//!    commands, [`hand_out`] raises each crossed mark of a creature of the script world on core's list and runs core's
+//!    commands, [`hand_out`] takes the marks collected on core's list in `First` and runs core's
 //!    hand-out, answering what it asks of the body (`EventBody`): a node of the model hidden or shown, a head part's
-//!    node, a target's available reaction clip, and the movement animation's events passed on to the
+//!    node, a caster's current clip, and the movement animation's events passed on to the
 //!    walk's readers (movement/walk/start_stop.rs).
 //! 3. A creature drawn already decapitated has its head parts hidden as its figure is built
 //!    (`hide_heads_of_the_decapitated`).
@@ -68,13 +68,20 @@ impl Plugin for ClipEventsPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<ClipEventCrossed>()
             .add_message::<MovementAnimEvent>()
+            .add_systems(First, dispatch::collect_marks)
             // `CCObject::DispatchAnimationEvents` (0x0069A600) is the client pass's (the head of each creature's client
             // update, before its `UpdateMovement`), which `GameModeController::Update` (0x00641F90) runs before
             // `World_Update`: the events the animation raised since the last hand-out (last frame's PostUpdate here)
             // are handed out before the movement controller and the world's pass.
             .add_systems(
                 crate::scripting::world_pass::ClientPass,
-                (hand_out, head::hide_heads_of_the_decapitated).in_set(crate::frame::ClipEventSet),
+                (
+                    (hand_out, crate::scripting::performer::combat_moves::finish_overlays)
+                        .chain()
+                        .run_if(dispatch::dispatching),
+                    head::hide_heads_of_the_decapitated,
+                )
+                    .in_set(crate::frame::ClipEventSet),
             );
     }
 }

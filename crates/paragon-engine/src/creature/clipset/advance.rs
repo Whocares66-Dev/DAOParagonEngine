@@ -138,8 +138,7 @@ pub struct Advancing<'w, 's> {
     ids: Query<'w, 's, &'static ObjectId>,
 }
 
-/// A set's frame after its Done: the Done rule (0x00696C50: the main clip finished, its next played at 3.0), the fades
-/// advanced, and the overrides cleared, as they are asked for every frame.
+/// After Done, play the next main clip at blend 3.0 (0x00696C50) and advance the fades.
 fn advance_set(
     entity: Entity,
     set: &mut Mut<'_, ClipSet>,
@@ -156,7 +155,4 @@ fn advance_set(
         set.play_next(&mut body_rows, player, random);
     }
     advance_weights_mut(set, player, kinds, dt);
-    if !set.overrides.is_empty() {
-        set.overrides.clear();
-    }
 }

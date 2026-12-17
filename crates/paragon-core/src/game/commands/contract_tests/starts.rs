@@ -101,7 +101,7 @@ fn sheathing_drawing() -> (Stage, u32) {
     let (mut s, c) = alone();
     s.w.add_command(c, sheathing(1, 0));
     s.frame(FRAME_MS);
-    assert_eq!(s.bodies[&c].sheathed.len(), 1, "fixture: the draw has begun");
+    assert_eq!(s.bodies[&c].drew.len(), 1, "fixture: the draw has begun");
     (s, c)
 }
 
@@ -184,13 +184,14 @@ fn a_sheathings_draw_begins_in_the_step_its_delay_runs_out() {
         s.frame(FRAME_MS);
         assert_eq!(s.current(c), SHEATHING, "{case}");
         for step in 1..=at {
-            assert!(s.bodies[&c].sheathed.is_empty(), "{case}: not by step {}", step - 1);
+            assert!(s.bodies[&c].drew.is_empty(), "{case}: not by step {}", step - 1);
             s.frame(step_ms);
         }
-        let asked: Vec<Vec<i32>> = s.bodies[&c].sheathed.iter().map(|(ints, _)| ints.clone()).collect();
-        assert_eq!(asked, [vec![1, delay]], "{case}: begun on the command's data");
+        let draws = &s.bodies[&c].drew;
+        assert_eq!(draws.len(), 1, "{case}: begun");
+        assert_eq!(draws[0].0.ints(), [1, delay], "{case}: begun on the command's data");
         s.frame(step_ms);
-        assert_eq!(s.bodies[&c].sheathed.len(), 1, "{case}: once");
+        assert_eq!(s.bodies[&c].drew.len(), 1, "{case}: once");
     }
 }
 
@@ -211,13 +212,9 @@ fn a_sheathings_int_0_draws_sheathes_or_turns_the_weapons_over() {
         let (mut s, c) = alone();
         s.w.add_command(c, sheathing(int0, 0));
         s.frame(FRAME_MS);
-        let handed = CommandData {
-            kind: SHEATHING,
-            ints: s.bodies[&c].sheathed[0].0.clone(),
-            ..CommandData::default()
-        };
-        assert_eq!(handed.ints, [int0, 0], "{case}");
-        assert_eq!(sheathing_drawn(&handed, was), drawn, "{case}");
+        let handed = &s.bodies[&c].drew[0].0;
+        assert_eq!(handed.ints(), [int0, 0], "{case}");
+        assert_eq!(sheathing_drawn(handed, was), drawn, "{case}");
     }
 }
 
@@ -230,12 +227,9 @@ fn a_sheathing_cleared_in_its_wait_leaves_the_next_sheathing_its_own_steps() {
     s.clear(c, true);
     s.w.add_command(c, sheathing(0, 0));
     s.frame(FRAME_MS);
-    let asked: Vec<Vec<i32>> = s.bodies[&c].sheathed.iter().map(|(ints, _)| ints.clone()).collect();
-    assert_eq!(
-        asked,
-        [vec![0, 0]],
-        "the cleared one never drew; the second drew at once"
-    );
+    let draws = &s.bodies[&c].drew;
+    assert_eq!(draws.len(), 1, "the cleared one never drew");
+    assert_eq!(draws[0].0.ints(), [0, 0], "the second drew at once");
     s.clear(c, false);
     assert_eq!(s.current(c), SHEATHING, "the second is drawing, not waiting");
 }
@@ -331,7 +325,7 @@ fn a_sheathed_owners_switch_makes_the_set_active_in_the_step_that_starts_it() {
             "{case}"
         );
         assert_eq!(s.current(c), SWITCH_WEAPON_SETS, "{case}: still under way in that step");
-        assert!(s.bodies[&c].sheathed.is_empty(), "{case}: sheathed, nothing is drawn");
+        assert!(s.bodies[&c].drew.is_empty(), "{case}: sheathed, nothing is drawn");
         s.frame(FRAME_MS);
         assert_eq!(s.completes(c), [(SWITCH_WEAPON_SETS, SUCCESSFUL)], "{case}");
     }
@@ -383,9 +377,9 @@ fn a_drawn_owners_switch_draws_the_new_set_after_switching() {
         if let Some(set) = active_then {
             assert_eq!(*active, Some(set), "{case}: asked after the switch");
         }
-        assert_eq!(draw.ints, [1], "{case}");
+        assert_eq!(draw.ints(), [1], "{case}");
         assert!(
-            draw.flags.is_empty() && draw.strings.is_empty() && draw.floats.is_empty(),
+            draw.flags().is_empty() && draw.strings().is_empty() && draw.floats().is_empty(),
             "{case}"
         );
         assert!(sheathing_drawn(draw, false), "{case}: a draw");
@@ -396,7 +390,7 @@ fn a_drawn_owners_switch_draws_the_new_set_after_switching() {
         s.frame(600.0);
         s.frame(FRAME_MS);
         assert_eq!(s.completes(c), [(SWITCH_WEAPON_SETS, SUCCESSFUL)], "{case}");
-        assert_eq!(s.bodies[&c].sheathed.len(), 1, "{case}: drawn once");
+        assert_eq!(s.bodies[&c].drew.len(), 1, "{case}: drawn once");
     }
 }
 
@@ -438,7 +432,7 @@ fn an_owner_that_is_no_creature_switches_and_talks_to_nobody() {
         events(&mut w);
         let mut body = Bare::default();
         step_with_tables(&mut w, &mut body, p, 0.0, None);
-        assert!(body.sheathed.is_empty(), "{case}: no draw");
+        assert!(body.drew.is_empty(), "{case}: no draw");
         assert!(
             w.creature(p).is_none_or(|c| c.gear.active_weapon_set == 0),
             "{case}: no set"

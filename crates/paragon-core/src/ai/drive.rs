@@ -186,7 +186,7 @@ pub(crate) fn drive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, l
         live.set_flag(FLAG_STARTED, 1);
         let mode = live.ints().get(MOVEMENT_MODE).copied().unwrap_or(0);
         creature_stamps::lift_obstacle(game.world, object); // 0x007A8DD8
-        host.set_weapon_state(game.world, object, mode, cx.now);
+        host.set_weapon_state(game.world, object, mode);
         modal::cancel_auto_modals(game, object);
         follow::replan(game.world);
     }

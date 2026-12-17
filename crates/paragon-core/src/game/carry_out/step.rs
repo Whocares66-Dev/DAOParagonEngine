@@ -43,6 +43,7 @@ use crate::game::combat::attack::line_of_sight::SightRay;
 use crate::game::commands::CommandData;
 use crate::game::commands::DEATHBLOW;
 use crate::game::commands::USE_ABILITY;
+use crate::game::data_arrays::DataArrays;
 use crate::game::swing::carry_out::AttackHost;
 use crate::math::Vec3;
 use crate::world::World;
@@ -184,7 +185,7 @@ pub trait CommandHost<N> {
     /// walk's first run calls it with its int 2, `mode` ([`crate::game::performing::weapon_state_wanted`]: 0 nothing,
     /// 2 sheathes, any other draws): weapons not as asked are drawn or sheathed over the legs' clip, as asked only the
     /// combat trees follow.
-    fn set_weapon_state(&mut self, world: &mut World, object: u32, mode: i32, now: f32);
+    fn set_weapon_state(&mut self, world: &mut World, object: u32, mode: i32);
     /// A clip left as a command's end leaves it (`Commands::PlayAnimationEnd` 0x00746E80 stops none): a loop goes on, a
     /// one-shot runs to its end and hands on to what follows `row` in the animation table (`CCObject::
     /// OnAnimEventAnimationDone` 0x00696C50); `row` none: the row the creature shows.
@@ -197,10 +198,9 @@ pub trait CommandHost<N> {
     fn deathblow_figures(&self, world: &World, target: u32) -> deathblow::DeathblowFigures;
     /// The next draw of the body's own generator, for a pick the engine makes with `rand()` among a deathblow's rows.
     fn random(&mut self, world: &mut World) -> u32;
-    /// The draw or sheathe (sub-action 48, `CSSubActionHandler::DrawOrSheathe` 0x007A26E0) on `command`'s data (a
-    /// Sheathing command's, or a weapon switch's draw: [`sheathing`]): the seconds of the clip it plays, none where it
-    /// is done at once (the weapons as asked already, or no clip for the change).
-    fn sheathing(&mut self, world: &mut World, object: u32, command: &CommandData, now: f32) -> Option<f32>;
+    /// Sub-action 48 (`CSSubActionHandler::DrawOrSheathe` 0x007A26E0) reads its own request.
+    /// Returns the clip's duration in seconds or none when the step finishes immediately.
+    fn sheathing(&mut self, world: &mut World, object: u32, request: &DataArrays) -> Option<f32>;
     /// The ended commands' shared end (`Commands::EndShared` 0x00746900) on the body.
     fn end_commands(&mut self, world: &mut World, object: u32);
     /// An attack's questions of the body and the scene ([`AttackHost`]) answered within `run`, with the creatures'
@@ -397,8 +397,8 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
     let dead = cx.game.world.creature_dead(cx.object);
     let spent_ms = entry.spent_ms;
     match &mut entry.action {
-        SubAction::DrawOrSheathe { begun, on } => {
-            sheathing::draw_or_sheathe(cx, host, begun, *on, spent_ms, &mut entry.length_ms)
+        SubAction::DrawOrSheathe { begun } => {
+            sheathing::draw_or_sheathe(cx, host, begun, &entry.record.data, spent_ms, &mut entry.length_ms)
         }
         SubAction::Unsupported { .. } => Answer::Failed(crate::game::combat::attack::FAILED),
         SubAction::Strike(_) | SubAction::AimWait => attack::run(cx, host, entry),

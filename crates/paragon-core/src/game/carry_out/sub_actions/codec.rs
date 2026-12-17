@@ -1,7 +1,7 @@
 //! Save/load serialization of sub-actions (`SubAction::Write` 0x00743C70, `CurrentActionQueue::Read` 0x00747100).
 
 use super::{
-    DrawOn, Entry, SUBACTION_APPLY_TREE, SUBACTION_DRAW_OR_SHEATHE, SUBACTION_DRIVE, SUBACTION_FLY, SUBACTION_INTERACT,
+    Entry, SUBACTION_APPLY_TREE, SUBACTION_DRAW_OR_SHEATHE, SUBACTION_DRIVE, SUBACTION_FLY, SUBACTION_INTERACT,
     SUBACTION_JUMP_TO_LOCATION, SUBACTION_JUMP_TO_OBJECT, SUBACTION_SWITCH_WEAPON_SET, SUBACTION_TALK,
     SUBACTION_USE_OBJECT, SubAction,
 };
@@ -33,12 +33,6 @@ impl SubAction {
     fn encode_payload(&self, data: &mut DataArrays) {
         match self {
             Self::Wait { ms } => data.set_int(0, *ms),
-            Self::DrawOrSheathe { begun, on } => {
-                data.set_flag(0, i32::from(*begun));
-                if *on == DrawOn::Draw {
-                    data.set_int(0, crate::game::carry_out::step::sheathing::DRAW);
-                }
-            }
             Self::MoveToLocation(step) => step.encode_location(data),
             Self::ApproachRanged(step) => step.encode_ranged(data),
             Self::ApproachMelee(step) => step.encode_melee(data),
@@ -123,7 +117,8 @@ impl SubAction {
                     i32::from(step.step == UseStep::Conjure && matches!(cast.phase, CastPhase::Conjure)),
                 );
             }
-            Self::ApplyTree(TreeOrder::WeaponTrees { .. })
+            Self::DrawOrSheathe { .. }
+            | Self::ApplyTree(TreeOrder::WeaponTrees { .. })
             | Self::AimWait
             | Self::Fly
             | Self::JumpToObject
@@ -159,10 +154,6 @@ impl SubAction {
             SUBACTION_TURN_OBJECT => Self::AttackTurn {
                 order: order(None, 0.0),
                 turning: flag,
-            },
-            SUBACTION_DRAW_OR_SHEATHE => Self::DrawOrSheathe {
-                begun: flag,
-                on: DrawOn::Draw,
             },
             // The removal the swing's draw put at the back (0x007A26E0); no other sub-action 5 is on an attack's list.
             SUBACTION_APPLY_TREE if flag => Self::RemoveTemporaryTrees,
@@ -203,12 +194,8 @@ impl SubAction {
             SUBACTION_AIM_WAIT => Self::AimWait,
             SUBACTION_WAIT => Self::Wait { ms: int(0) },
             SUBACTION_DRAW_OR_SHEATHE => Self::DrawOrSheathe {
-                begun: flag,
-                on: if command.kind == crate::game::commands::SWITCH_WEAPON_SETS {
-                    DrawOn::Draw
-                } else {
-                    DrawOn::Command
-                },
+                // Native 48 is untimed. Paragon saves the host's ongoing draw here with a duration.
+                begun: record.length_ms > 0,
             },
             SUBACTION_APPROACH_POINT => {
                 let mut step = MoveToLocation::read(record);
@@ -333,6 +320,16 @@ impl Entry {
     /// `SubAction::Read` (0x00744FC0). Keep the full record and decode its handler with
     /// [`SubAction::decode_payload`]. A missing handler fails at dispatch (0x007A7300).
     fn read(command: &CommandData, mut record: Subaction) -> Self {
+        // Earlier Paragon saves kept only a setup flag on 39's draw. Recover the original
+        // request while it is still waiting. A timed draw must not start again.
+        if record.kind == SUBACTION_DRAW_OR_SHEATHE
+            && command.kind == crate::game::commands::SHEATHING
+            && record.length_ms == 0
+            && record.data.ints().is_empty()
+            && record.data.flags() == [0]
+        {
+            record.data = command.to_saved().data;
+        }
         // Earlier Paragon saves kept only the partner on step 53.
         if record.kind == SUBACTION_INTERACT && record.data.ints().is_empty() {
             record.data = command.to_saved().data;
@@ -373,5 +370,107 @@ impl Subaction {
             self.data.set_flag(0, 0);
         }
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::carry_out::tests::{Bare, step_with_tables};
+    use crate::game::combat::{combat_data::DrawnHand, combat_state::weapon_command};
+    use crate::math::Vec3;
+    use crate::test_support::{creature, set_health, world};
+    use crate::world::World;
+
+    fn living_owner() -> (World, u32) {
+        let (mut world, area) = world();
+        let owner = creature(&mut world, area, 0, Vec3::ZERO);
+        set_health(&mut world, owner, 10.0);
+        (world, owner)
+    }
+
+    /// LeaveCombat (0x006ABBF0) asks for a delayed sheathe with no skip flag.
+    #[test]
+    fn a_sheathe_saved_halfway_through_its_delay_runs_once_after_the_remaining_wait() {
+        let (mut world, owner) = living_owner();
+        world
+            .creature_mut(owner)
+            .unwrap()
+            .combat
+            .set_weapons_drawn(true, DrawnHand::Both);
+        assert!(world.add_command(owner, weapon_command(false, || 0)));
+        let mut body = Bare::default();
+        step_with_tables(&mut world, &mut body, owner, 0.0, None);
+        step_with_tables(&mut world, &mut body, owner, 0.5, None);
+        assert!(body.drew.is_empty());
+        let (queued, current, steps) = world.saved_commands(owner, &|_, _| None);
+        let steps = steps.unwrap();
+        assert_eq!((steps[0].elapsed_ms, steps[0].length_ms), (500, 1000));
+        assert_eq!(steps[1].kind, SUBACTION_DRAW_OR_SHEATHE);
+        assert_eq!(steps[1].data.ints(), [0, 1000]);
+        assert!(steps[1].data.flags().is_empty());
+
+        world.load_commands(owner, current.as_ref(), &queued, Some(steps));
+        let mut body = Bare::default();
+        step_with_tables(&mut world, &mut body, owner, 0.0, None);
+        step_with_tables(&mut world, &mut body, owner, 0.4, None);
+        assert!(body.drew.is_empty());
+        step_with_tables(&mut world, &mut body, owner, 0.5, None);
+        assert_eq!(body.drew.len(), 1);
+        assert_eq!(body.drew[0].0.ints(), [0, 1000]);
+        assert!(body.drew[0].0.flags().is_empty());
+        step_with_tables(&mut world, &mut body, owner, 1.6, None);
+        assert!(world.finished(owner));
+        assert_eq!(body.drew.len(), 1);
+    }
+
+    #[test]
+    fn a_switch_resumes_the_draw_request_instead_of_using_the_set_number() {
+        let (mut world, owner) = living_owner();
+        let switch = CommandData {
+            kind: crate::game::commands::SWITCH_WEAPON_SETS,
+            ints: vec![0],
+            ..CommandData::default()
+        };
+        let mut draw = Subaction {
+            kind: SUBACTION_DRAW_OR_SHEATHE,
+            flag: true,
+            ..Subaction::default()
+        };
+        draw.data.set_int(0, 1);
+        assert!(world.restore_commands(owner, Some(switch), vec![], Some(vec![draw])));
+        let mut body = Bare::default();
+        step_with_tables(&mut world, &mut body, owner, 0.0, None);
+        assert_eq!(body.drew.len(), 1);
+        assert_eq!(body.drew[0].0.ints(), [1]);
+        assert!(body.drew[0].0.flags().is_empty());
+    }
+
+    #[test]
+    fn legacy_draws_recover_a_waiting_request_but_never_replay_a_timed_draw() {
+        let (mut world, owner) = living_owner();
+        let command = weapon_command(false, || 0);
+        let mut draw = Subaction {
+            kind: SUBACTION_DRAW_OR_SHEATHE,
+            flag: true,
+            ..Subaction::default()
+        };
+        draw.data.set_flag(0, 0);
+        assert!(world.restore_commands(owner, Some(command.clone()), vec![], Some(vec![draw.clone()])));
+        let mut body = Bare::default();
+        step_with_tables(&mut world, &mut body, owner, 0.0, None);
+        assert_eq!(body.drew.len(), 1);
+        assert_eq!(body.drew[0].0.ints(), command.ints.as_slice());
+
+        draw.data.set_flag(0, 1);
+        draw.length_ms = 1000;
+        draw.elapsed_ms = 750;
+        assert!(world.restore_commands(owner, Some(command), vec![], Some(vec![draw])));
+        let mut body = Bare::default();
+        step_with_tables(&mut world, &mut body, owner, 0.0, None);
+        assert!(!world.finished(owner));
+        step_with_tables(&mut world, &mut body, owner, 0.25, None);
+        assert!(world.finished(owner));
+        assert!(body.drew.is_empty());
     }
 }

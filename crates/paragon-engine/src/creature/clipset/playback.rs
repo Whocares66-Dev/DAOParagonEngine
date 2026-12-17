@@ -232,6 +232,40 @@ impl ClipSet {
         active
     }
 
+    pub(crate) fn overlays(&self) -> &[(AnimationNodeIndex, i32)] {
+        &self.overlays
+    }
+
+    pub(crate) fn play_overlay(
+        &mut self,
+        player: &mut AnimationPlayer,
+        node: AnimationNodeIndex,
+        row: i32,
+        blend: f32,
+    ) {
+        self.play_beside(player, node, Duration::from_secs_f32(1.0 / blend))
+            .set_repeat(RepeatAnimation::Never)
+            .set_speed(1.0);
+        self.overlays.retain(|&(n, _)| n != node);
+        self.overlays.push((node, row));
+    }
+
+    /// Done of a clip played beside the main one. Clear its weight immediately and stop its attached sounds.
+    pub fn finish_overlay(&mut self, player: &mut AnimationPlayer, node: AnimationNodeIndex) {
+        self.overlays.retain(|&(n, _)| n != node);
+        if self.main == Some(node) {
+            return;
+        }
+        if let Some(tween) = self.tweens.get_mut(&node) {
+            paragon_core::game::performing::fade_out_finished_animation(tween);
+        }
+        self.releasing.retain(|&n| n != node);
+        if player.animation(node).is_some() {
+            player.stop(node);
+            self.release_attachments(node);
+        }
+    }
+
     /// The main clip at `node` reached its BlendStart mark (`CCObject::OnAnimEventBlendStart` 0x00696BD0 on a normal
     /// clip, which is that clip's Done): its Done is raised now, while it still plays, so the next row blends in over
     /// it. A mark of any other clip does nothing here: a clip played over the body fades by its own layer's weight

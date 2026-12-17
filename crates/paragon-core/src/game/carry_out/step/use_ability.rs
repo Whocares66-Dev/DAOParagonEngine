@@ -12,7 +12,7 @@ use crate::game::carry_out::step::approach_ranged::ApproachRanged;
 use crate::game::carry_out::step::move_to_location::MoveToLocation;
 use crate::game::carry_out::step::use_object::ApproachMelee;
 use crate::game::carry_out::step::{CommandHost, StepCx};
-use crate::game::carry_out::sub_actions::{Answer, DrawOn, Entry, SubAction};
+use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::cast::use_ability::{CastPhase, Casting, UseAbility, UseStep};
 use crate::game::commands::{CommandData, SUBACTION_ANIMATION};
 
@@ -142,10 +142,7 @@ fn continue_cast(cx: &mut StepCx<'_, '_>, entry: &mut Entry) {
     // A direct impact can leave only the draw running. It has no cast clip.
     if stance || (cast.row.cast_anim == 0 && matches!(cast.phase, CastPhase::Cast { .. })) {
         let drawn = cast.stance == Some(true);
-        let draw = SubAction::DrawOrSheathe {
-            begun: true,
-            on: if drawn { DrawOn::Draw } else { DrawOn::Command },
-        };
+        let draw = SubAction::DrawOrSheathe { begun: true };
         let play = std::mem::replace(&mut entry.action, draw);
         if stance && let Some(o) = cx.game.world.orders_mut(cx.object) {
             o.sub_actions.push(Entry::new(play, true));

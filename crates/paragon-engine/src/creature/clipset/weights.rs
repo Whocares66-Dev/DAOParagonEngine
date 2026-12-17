@@ -105,6 +105,15 @@ impl ClipSet {
         self.shares.clear();
     }
 
+    /// BlendStart fades an overlay from its current share. Its marks still fire until Done stops it.
+    pub fn fade_overlay(&mut self, node: AnimationNodeIndex) {
+        if self.main != Some(node)
+            && let Some(tween) = self.tweens.get_mut(&node)
+        {
+            paragon_core::game::performing::fade_overlay(tween);
+        }
+    }
+
     /// Lets a clip played beside the main one go over `blend`, as a play lets the clip before it go: its weight fades
     /// from what it has to 0 and it is stopped when out (`expire`). Not the main clip (a play replaces that).
     pub fn let_go(&mut self, player: &AnimationPlayer, node: AnimationNodeIndex, blend: Duration) {
@@ -117,14 +126,6 @@ impl ClipSet {
     /// out).
     pub fn is_releasing(&self, node: AnimationNodeIndex) -> bool {
         self.releasing.contains(&node)
-    }
-
-    /// An override row's clip's weight for this frame (set every frame; a row of State 1 or 2, played over the main
-    /// clip), played as its clip's own list takes it ([`layer_weight`]): a clip flagged override
-    /// (`mh_o.arms`, `mh_o.rct_odmg_v1`, the equip overlays) replaces the normal pose by its weight, the override alone
-    /// at 1 or more (the sampler 0x00549E30); a clip with neither flag is a ratio of the normal tree's (0x008149D0).
-    pub fn set_override(&mut self, node: AnimationNodeIndex, weight: f32) {
-        self.overrides.push((node, weight));
     }
 
     /// UpdateStrafeWeights (0x00A6B9B0) updates only the chosen direction's leaves. When
@@ -225,15 +226,17 @@ where
             set_weight_if_changed(&mut player, s.node, share_weight(s.leaf, s.share, tree_weight));
         }
     }
-    apply_overrides(&set, &mut player, kinds);
 }
 
-/// The override rows' clips' weights, each as its clip's list plays it: an override clip's against the normal layer
-/// ([`crate::creature::anim::Layers`], which the normal clips come to as a whole whatever they total).
-fn apply_overrides<P: DerefMut<Target = AnimationPlayer>>(set: &ClipSet, player: &mut P, kinds: &ClipKinds) {
-    for &(node, weight) in &set.overrides {
-        set_weight_if_changed(player, node, kinds.layer_weight(node, weight));
-    }
+/// Apply the controller's overlay after the base and movement weights. An override clip replaces
+/// its share of the pose (0x00549E30), while a normal clip keeps its relative weight (0x008149D0).
+pub(crate) fn apply_override(
+    mut player: impl DerefMut<Target = AnimationPlayer>,
+    kinds: &ClipKinds,
+    node: AnimationNodeIndex,
+    weight: f32,
+) {
+    set_weight_if_changed(&mut player, node, kinds.layer_weight(node, weight));
 }
 
 /// The clips whose weight has gone to nothing are stopped (they leave the player); their tweens stay, at 0. A clip

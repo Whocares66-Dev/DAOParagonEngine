@@ -27,7 +27,6 @@ use performer::{
     places::places_to_world, places::teleport_drawings, play_rows::animation_requests, play_rows::freeze_statues,
     play_rows::give_kept_rows, play_rows::idle_twitch, play_rows::play_rows, play_rows::saved_animations,
     play_rows::show_played, play_rows::start_rows, play_rows::statues, stepping::trace_clips, weapons::hang_weapons,
-    weapons::move_weapons,
 };
 
 /// [`show_active`] with the reading of the rules it is piped from (`active_wanted`): a piped system is named by a set,
@@ -204,13 +203,6 @@ impl Plugin for ScriptPlugin {
                     test_move
                         .after(crate::frame::WorldPassSet)
                         .before(crate::frame::ModeUpdateSet),
-                    // The pause's speed is drawn as the pause becomes the main clip (0x0069B478), the animation's.
-                    // A draw's or a sheathing's clip events are handed out at the head of the client pass
-                    // (`CCObject::DispatchAnimationEvents` 0x0069A600 to `OnEquipAnimationEvent` 0x006AAC00), before
-                    // any creature's update of the frame.
-                    move_weapons
-                        .in_set(crate::frame::WorldPassSet)
-                        .before(world_pass::world_frame),
                     // The requests the pass queued are run in its frame (`CCObject::UpdateMovement` 0x00697C90).
                     animation_requests
                         .after(crate::frame::WorldPassSet)
@@ -267,7 +259,11 @@ impl Plugin for ScriptPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    body_overlay::step_weight.before(crate::creature::clipset::advance),
+                    // Apply the body overlay after the clip set's weights and before Bevy samples the pose.
+                    body_overlay::step_weight
+                        .after(crate::creature::clipset::advance)
+                        .before(bevy::animation::advance_animations)
+                        .in_set(bevy::app::AnimationSystems),
                     active_wanted.pipe(show_active).in_set(ShowActiveSet),
                 ),
             );

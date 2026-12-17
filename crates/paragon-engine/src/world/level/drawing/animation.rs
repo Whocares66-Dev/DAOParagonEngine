@@ -135,19 +135,15 @@ impl Drawing<'_, '_, '_, '_> {
                 chosen.push(made);
                 Some(slot)
             });
-        // Its draw and its sheathing (anim_combat 100, 101, and 177, 178 while fighting) in the tree of
-        // its weapon set, with the events that move its weapons (scripting/performer.rs's `move_weapons`).
-        // The moving draw and sheathe use the upper body's equip and unequip rows in the overlay tree.
-        let mut draw_events = HashMap::with_capacity(DRAWS.len() + UPPER.len());
+        // Draw and sheathe, including upper-body equip and unequip (108, 109) on the move.
         for row in DRAWS.into_iter().chain(UPPER) {
-            let Some(file) = tree_in(base, row) else {
-                continue;
-            };
-            if let Some(made) = make(&file) {
-                draw_events.insert(row, crate::scripting::performer::weapons::weapon_events(install, &file));
-                chosen_files.push((file, chosen.len()));
+            if let Some(file) = tree_in(base, row)
+                && let Some(made) = make(&file)
+            {
+                let slot = chosen.len();
+                chosen_files.push((file, slot));
                 chosen.push(made);
-                fixed_rows.push((row, chosen.len() - 1));
+                fixed_rows.push((row, slot));
             }
         }
         let walk_at = walk.map(|w| {
@@ -273,7 +269,6 @@ impl Drawing<'_, '_, '_, '_> {
         performer.appearance_row = built.appearance.unwrap_or(0);
         performer.layers = Some(layers);
         performer.kinds = kinds;
-        performer.events = draw_events;
         performer.set_weapon_set(built.record);
         for (row, stamp, at) in action_clips {
             performer.clips.insert_for(stamp, row, (nodes[at], lengths[at]));

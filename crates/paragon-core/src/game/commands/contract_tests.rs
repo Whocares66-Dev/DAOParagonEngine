@@ -977,7 +977,7 @@ impl Stage {
         self.give(o, &draw);
         self.frame(FRAME_MS);
         assert_eq!(self.current(o), SHEATHING);
-        assert_eq!(self.bodies[&o].sheathed.len(), 1, "the draw has begun");
+        assert_eq!(self.bodies[&o].drew.len(), 1, "the draw has begun");
     }
 }
 

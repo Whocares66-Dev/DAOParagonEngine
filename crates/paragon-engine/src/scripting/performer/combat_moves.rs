@@ -6,11 +6,10 @@ use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
 use crate::scripting::performer::stops::hard_stop;
 use crate::scripting::performer::weapons::set_weapon_state;
-use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::play::AdditivePlay;
 use paragon_core::game::combat::CreatureData;
-use paragon_core::world::state::object_table::{ObjectId, Objects};
+use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::timer::WorldClock;
 
 /// Part of `CCObject::PlayOverlayAnimation` (0x00696B50): the draw or sheathe row's clip put on the body's upper layer
@@ -18,40 +17,58 @@ use paragon_core::world::state::timer::WorldClock;
 /// only where the weapons are not as asked, the creature has the clip, an override or additive one, and the clip has
 /// no weight (`GetWeightById` at 0x00696B99, whoever played it). Whether the clip was played.
 pub(in crate::scripting) fn play_overlay_for_weapons(
-    performer: &mut Performer,
+    performer: &Performer,
     player: &mut AnimationPlayer,
+    set: &mut ClipSet,
     was: bool,
     drawn: bool,
-    now: f32,
 ) -> bool {
     let row = paragon_core::game::performing::overlay_row(drawn);
-    if was != drawn
-        && let Some((node, seconds)) = performer.clips.get(&row).copied()
-        && let weighted = player.animation(node).is_some_and(|a| a.weight() != 0.0)
-        && paragon_core::game::performing::play_overlay_animation(performer.kinds.of(node), false, weighted)
-    {
-        player.play(node).set_weight(0.0);
-        performer.upper = Some((node, now, seconds));
-        performer.drawing = Some((now, row, 0));
-        return true;
+    was != drawn
+        && play_overlay(
+            performer,
+            player,
+            set,
+            row,
+            false,
+            paragon_core::game::performing::WEAPON_BLEND,
+        )
+}
+
+/// A node can be fading out while the other hand or a hit reaction starts.
+fn play_overlay(
+    performer: &Performer,
+    player: &mut AnimationPlayer,
+    set: &mut ClipSet,
+    row: i32,
+    force: bool,
+    blend: f32,
+) -> bool {
+    let Some(&(node, _)) = performer.clips.get(&row) else {
+        return false;
+    };
+    let weighted = player.animation(node).is_some_and(|a| a.weight() != 0.0);
+    if !paragon_core::game::performing::play_overlay_animation(performer.kinds.of(node), force, weighted) {
+        return false;
     }
-    false
+    set.play_overlay(player, node, row, blend);
+    true
 }
 
 /// [`set_weapon_state`] of the object `object` drawn by `stance`, from a system holding the world (the drive's first run,
 /// the command step's walks).
-pub(crate) fn drive_weapon_state(world: &mut World, stance: Entity, object: u32, mode: i32, now: f32) {
+pub(crate) fn drive_weapon_state(world: &mut World, stance: Entity, object: u32, mode: i32) {
     let Some(holder) = world.get_resource::<Objects>().and_then(|table| table.entity(object)) else {
         return;
     };
     let Ok([holder, mut drawing]) = world.get_entity_mut([holder, stance]) else {
         return;
     };
-    if let (Some(creature), Ok((mut performer, mut player))) = (
+    if let (Some(creature), Ok((mut performer, mut player, mut set))) = (
         holder.get::<CreatureData>(),
-        drawing.get_components_mut::<(&mut Performer, &mut AnimationPlayer)>(),
+        drawing.get_components_mut::<(&mut Performer, &mut AnimationPlayer, &mut ClipSet)>(),
     ) {
-        set_weapon_state(creature, &mut performer, &mut player, mode, now);
+        set_weapon_state(creature, &mut performer, &mut player, &mut set, mode);
     }
 }
 
@@ -63,158 +80,87 @@ pub(crate) fn drive_weapon_state(world: &mut World, stance: Entity, object: u32,
 pub(in crate::scripting) fn additive_animations(
     clock: Option<Res<WorldClock>>,
     install: Option<Res<crate::world::level::Install>>,
-    table: Option<Res<Objects>>,
     mut told: Option<MessageReader<AdditivePlay>>,
-    bodies: AdditiveBodies,
-    mut asked: Local<Vec<AdditivePlay>>,
+    drawings: crate::scripting::ObjectDrawings,
+    rows: crate::creature::clipset::Rows,
+    mut creatures: Query<(&Performer, &mut AnimationPlayer, &mut ClipSet)>,
 ) {
-    let (Some(clock), Some(table), Some(told)) = (clock, table, told.as_mut()) else {
+    let (Some(clock), Some(told)) = (clock, told.as_mut()) else {
         return;
     };
-    let now = clock.now as f32;
-    let data = InstallData::of(install.as_ref().map(|i| i.0.as_ref()));
-    asked.clear();
-    if data.is_some() {
-        asked.extend(told.read().copied());
-    } else {
-        told.clear();
+    if told.is_empty() {
+        return;
     }
-    let AdditiveBodies {
-        mut creatures,
-        objects,
-        combat,
-        rows,
-    } = bodies;
-    for (entity, draws, mut performer, mut player, mut set) in &mut creatures {
-        let Ok(&ObjectId(object)) = objects.get(draws.0) else {
+    let Some(data) = InstallData::of(install.as_ref().map(|i| i.0.as_ref())) else {
+        told.clear();
+        return;
+    };
+    for &AdditivePlay {
+        creature: object,
+        row,
+        force,
+        ..
+    } in told.read()
+    {
+        let Some(entity) = drawings.live(object) else { continue };
+        let Some(playing) = rows.of(entity) else { continue };
+        // PLAYOVERLAYANIMATION (0x00659300) declines while the playing animation's State is 1.
+        if !paragon_core::game::performing::script_command_play_overlay_animation(&data, playing.current()) {
+            continue;
+        }
+        let Ok((performer, mut player, mut set)) = creatures.get_mut(entity) else {
             continue;
         };
-        // Read the recorded playing row only when an overlay is actually requested.
-        let mut playing = None;
-        for &AdditivePlay { row, force, .. } in asked.iter().filter(|a| a.creature == object) {
-            let Some(data) = data.as_ref() else { continue };
-            // PLAYOVERLAYANIMATION (0x00659300) declines while the playing animation's State is 1 (0x00659387).
-            let playing = *playing.get_or_insert_with(|| {
-                rows.of(entity)
-                    .map(paragon_core::animation::playing::PlayingRows::current)
-            });
-            if !playing.is_some_and(|playing| {
-                paragon_core::game::performing::script_command_play_overlay_animation(data, playing)
-            }) {
-                continue;
-            }
-            if let Some(&(node, length)) = performer.clips.get(&row) {
-                // CCObject::PlayOverlayAnimation (0x00696B50): an override or additive clip, and, unforced, one whose
-                // weight is 0 (a clip not playing has none).
-                let weighted = player.animation(node).is_some_and(|a| a.weight() != 0.0);
-                if !paragon_core::game::performing::play_overlay_animation(performer.kinds.of(node), force, weighted) {
-                    continue;
-                }
-                if let Some((old, ..)) = performer.flinch.take() {
-                    player.stop(old);
-                }
-                player.play(node).set_weight(0.0);
-                performer.flinch = Some((node, now, length));
-                info!("{now:.2} s: object {object} plays additive row {row} ({length:.2} s)");
-            } else {
-                debug!("{now:.2} s: object {object} has no clip for additive row {row}");
-            }
+        if play_overlay(
+            performer,
+            &mut player,
+            &mut set,
+            row,
+            force,
+            paragon_core::game::performing::OVERLAY_BLEND,
+        ) {
+            info!("{:.2} s: object {object} plays additive row {row}", clock.now);
         }
-        for slot in [0, 1] {
-            let layer = if slot == 0 { performer.flinch } else { performer.upper };
-            let Some((node, began, length)) = layer else {
+    }
+}
+
+type PlayingBody = (
+    Without<crate::conversation::cutscene::Acting>,
+    Without<crate::creature::pose_gate::DormantAnimation>,
+);
+
+/// Done (0x00696C50) is dispatched with the previous frame's marks, before a new command
+/// can draw again. Finishing a sheathe after the draw would turn its combat trees back off.
+pub(crate) fn finish_overlays(
+    combat: Query<&CreatureData>,
+    mut creatures: Query<(&Draws, &mut Performer, &mut AnimationPlayer, &mut ClipSet), PlayingBody>,
+) {
+    for (draws, mut performer, mut player, mut set) in &mut creatures {
+        for i in (0..set.overlays().len()).rev() {
+            let (node, row) = set.overlays()[i];
+            let finished = player
+                .animation(node)
+                .map(bevy::animation::ActiveAnimation::is_finished);
+            if set.main() != Some(node) && finished == Some(false) {
                 continue;
-            };
-            let t = now - began;
-            if t >= length {
-                // The layer's clip is done: an override row is State 1 or 2, whose Done is
-                // `CCObject::FadeOutFinishedAnimation` (0x00694E90): its weight 0 at once, then the clip stopped on the
-                // base (`AnimBase::StopAnimationById` 0x00A5D2E0, slot +0x60 at 0x00694ECB, whose `StopAnimation`
-                // 0x00A606B0 lets the clip's sounds go at 0x00A6072A).
-                if let Some(active) = player.animation_mut(node) {
-                    let mut tween = paragon_core::animation::clip_set::WeightTween::at(active.weight());
-                    paragon_core::game::performing::fade_out_finished_animation(&mut tween);
-                    active.set_weight(tween.weight());
-                }
-                player.stop(node);
-                set.release_attachments(node);
-                if slot == 0 {
-                    performer.flinch = None;
-                } else {
-                    performer.upper = None;
-                    // The override row's end is `CCCreature::FadeOutFinishedAnimation` (0x006AA8F0): the unequip row
-                    // 109 alone, out of combat with the weapons not drawn, takes the combat trees away
-                    // (SetCombatTrees(0)); the draw's 108 ending leaves them on.
-                    let unequip = performer
-                        .clips
-                        .get(&paragon_core::game::performing::UNEQUIP_ROW)
-                        .map(|c| c.0)
-                        == Some(node);
-                    if unequip
-                        && let Some(combat) = table.entity(object).and_then(|e| combat.get(e).ok())
-                        && paragon_core::game::performing::finished_animation_ends_stance(
-                            paragon_core::game::performing::UNEQUIP_ROW,
-                            combat.combat.state(),
-                            combat.combat.weapons_drawn(),
-                        )
-                    {
-                        performer.stance_wanted = false;
-                    }
-                }
-            } else {
-                // The weight rises over the blend it was played at, and holds to the clip's end: an override row is
-                // State 1 or 2, whose Done is `FadeOutFinishedAnimation` (0x00694E90): weight 0 at once (blend -1.0,
-                // `SetImmediate`) and the clip stopped, so there is no fall (the clip stopping above).
-                // The equip overlay's BlendStart (event 11 of its `.evt`) fades it out
-                // (`CCObject::OnAnimEventBlendStart` 0x00696BD0: weight 1e-6 at a 3.0 blend, for an override or
-                // additive clip); a normal clip's is its Done, which hands on only the current clip, so a layer goes
-                // on. The flinch's layer gets no BlendStart here (the app loads no `.evt` for its row: left, in the
-                // rule's doc).
-                let fades = paragon_core::animation::clip_end::blend_start(performer.kinds.of(node))
-                    == paragon_core::animation::clip_end::BlendStart::Fade;
-                let blend_start = (slot != 0 && fades)
-                    .then(|| performer.drawing.map(|d| d.1))
-                    .flatten()
-                    .and_then(|row| performer.events.get(&row))
-                    .and_then(|events| {
-                        events
-                            .iter()
-                            .find(|e| e.1 == paragon_core::animation::clip_end::EVENT_BLEND_START)
-                            .map(|e| e.0)
-                    });
-                let weight = paragon_core::game::performing::layer_weight_fading(t, slot != 0, blend_start);
-                if performer.kinds.of(node) == paragon_core::animation::clip_set::Sampling::Additive {
-                    // An additive clip (the mabari's `dmg_v1`) goes on at its weight, not in the base's ratio.
-                    if let Some(active) = player.animation_mut(node) {
-                        active.set_weight(weight.max(f32::MIN_POSITIVE));
-                    }
-                } else {
-                    // An override clip (`mh_o.rct_odmg_v1`, the equip overlays) at its share of the pose; one with
-                    // neither flag in the normal tree's ratio (0x008149D0).
-                    set.set_override(node, weight);
-                }
+            }
+            set.finish_overlay(&mut player, node);
+            if finished != Some(true) {
+                continue;
+            }
+            // CCCreature::FadeOutFinishedAnimation (0x006AA8F0) checks only the completed unequip.
+            if row == paragon_core::game::performing::UNEQUIP_ROW
+                && let Ok(c) = combat.get(draws.0)
+                && paragon_core::game::performing::finished_animation_ends_stance(
+                    row,
+                    c.combat.state(),
+                    c.combat.weapons_drawn(),
+                )
+            {
+                performer.stance_wanted = false;
             }
         }
     }
-    // What was asked of a creature without clips for it is let go.
-}
-
-#[derive(SystemParam)]
-pub(in crate::scripting) struct AdditiveBodies<'w, 's> {
-    creatures: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static Draws,
-            &'static mut Performer,
-            &'static mut AnimationPlayer,
-            &'static mut ClipSet,
-        ),
-    >,
-    objects: Query<'w, 's, &'static ObjectId>,
-    combat: Query<'w, 's, &'static CreatureData>,
-    rows: crate::creature::clipset::Rows<'w, 's>,
 }
 
 /// What `Conversation::BindLookAt` (0x007F2460) does to a creature a cut binds besides the look-at: `HardStop` (the
@@ -267,7 +213,13 @@ mod figure_tests {
             .insert(node, paragon_core::animation::clip_set::Sampling::Override);
         let mut player = AnimationPlayer::default();
         player.play(node).set_weight(0.5);
-        assert!(!play_overlay_for_weapons(&mut performer, &mut player, false, true, 0.5));
+        assert!(!play_overlay_for_weapons(
+            &performer,
+            &mut player,
+            &mut ClipSet::new(),
+            false,
+            true
+        ));
     }
 
     /// `CCCreature::FadeOutFinishedAnimation` 0x006AA8F0 ends with `CCObject::FadeOutFinishedAnimation` (0x00694E90,
@@ -279,7 +231,7 @@ mod figure_tests {
         for (row, combat, trees_off) in [(108, 0, false), (UNEQUIP_ROW, 1, false), (UNEQUIP_ROW, 0, true)] {
             let mut app = App::new();
             crate::scripting::rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-            app.add_systems(Update, additive_animations);
+            app.add_systems(Update, finish_overlays);
             let (entity, id) = creature(&mut app);
             set(&mut app, id, "combat_state", combat);
             hands(&mut app, id, false);
@@ -287,16 +239,21 @@ mod figure_tests {
             {
                 let mut performer = app.world_mut().get_mut::<Performer>(entity).unwrap();
                 performer.clips.insert(row, (node, 1.0));
-                performer.upper = Some((node, 0.0, 1.0));
                 performer.stance_wanted = true;
             }
-            app.world_mut().get_mut::<AnimationPlayer>(entity).unwrap().play(node);
-            // Past the clip's end.
-            app.world_mut().resource_mut::<WorldClock>().now = 2.0;
+            let mut drawing = app.world_mut().entity_mut(entity);
+            let (mut player, mut set) = drawing
+                .get_components_mut::<(&mut AnimationPlayer, &mut ClipSet)>()
+                .unwrap();
+            set.play_overlay(&mut player, node, row, paragon_core::game::performing::WEAPON_BLEND);
+            player
+                .animation_mut(node)
+                .unwrap()
+                .set_repeat(bevy::animation::RepeatAnimation::Count(0));
             app.update();
             let performer = app.world().get::<Performer>(entity).unwrap();
             assert!(
-                performer.upper.is_none(),
+                app.world().get::<ClipSet>(entity).unwrap().overlays().is_empty(),
                 "row {row}, combat {combat}: the layer is let go"
             );
             assert!(
@@ -343,5 +300,62 @@ mod figure_tests {
         app.world_mut().entity_mut(entity).remove::<Acting>().insert(Acting);
         app.update();
         assert_eq!(stops(&mut app), 0, "acting again is no bind");
+    }
+
+    /// Done of 109 is handed out in the client pass (0x006AA8F0), before a new walk can
+    /// request 108 in the world pass (0x007A4F90). The new draw has yet to move either hand.
+    #[test]
+    fn a_draw_order_on_the_frame_sheathing_finishes_keeps_combat_trees_on() {
+        use crate::creature::clip_events::{ClipEventCrossed, ClipEventsPlugin};
+        use crate::frame::WorldPassSet;
+        use crate::scripting::world_pass::ClientPass;
+        use paragon_core::world::objects::scene::{set_visibility_immediate, set_visible};
+
+        let mut app = App::new();
+        crate::scripting::rules::rules_into(app.world_mut(), default());
+        let (entity, id) = creature(&mut app);
+        crate::scripting::rules::with_tables(app.world_mut(), |game| {
+            set_visibility_immediate(game.world, id, true);
+            set_visible(game, id, true, 0.0, 0.0);
+        });
+        hands(&mut app, id, false);
+        let draw = AnimationNodeIndex::new(2);
+        let sheathe = AnimationNodeIndex::new(3);
+        {
+            let mut drawing = app.world_mut().entity_mut(entity);
+            let (mut performer, mut player, mut clips) = drawing
+                .get_components_mut::<(&mut Performer, &mut AnimationPlayer, &mut ClipSet)>()
+                .unwrap();
+            performer.stance_wanted = true;
+            for (row, file, node) in [(108, "draw.ani", draw), (109, "sheathe.ani", sheathe)] {
+                performer.clips.insert(row, (node, 1.0));
+                performer.clips.insert_file(file, (node, 1.0));
+                performer
+                    .kinds
+                    .insert(node, paragon_core::animation::clip_set::Sampling::Override);
+            }
+            clips.play_overlay(&mut player, sheathe, 109, paragon_core::game::performing::WEAPON_BLEND);
+            player
+                .animation_mut(sheathe)
+                .unwrap()
+                .set_repeat(bevy::animation::RepeatAnimation::Count(0));
+        }
+        app.add_plugins(ClipEventsPlugin)
+            .add_systems(PreUpdate, |world: &mut World| world.run_schedule(ClientPass))
+            .add_systems(
+                Update,
+                (move |world: &mut World| drive_weapon_state(world, entity, id, 1)).in_set(WorldPassSet),
+            )
+            .add_systems(Update, additive_animations.after(WorldPassSet));
+        app.world_mut().write_message(ClipEventCrossed {
+            entity,
+            id: 13,
+            clip: "sheathe.ani".into(),
+            text: "".into(),
+        });
+        app.update();
+
+        assert_eq!(app.world().get::<ClipSet>(entity).unwrap().overlays(), &[(draw, 108)]);
+        assert!(app.world().get::<Performer>(entity).unwrap().stance_wanted);
     }
 }

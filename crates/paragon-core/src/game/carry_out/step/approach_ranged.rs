@@ -183,7 +183,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ste
 /// path). A walk that sets off (not the in-range return at 0x007AA47B) first sets the weapon state of its int 2
 /// (`SetWeaponState(creature, mode, 1)`, CALL at 0x007AA493, before `CheckModalAbilities` at 0x007AA4AB and the goal).
 fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachRanged) -> Answer {
-    let (object, now) = (cx.object, cx.now);
+    let object = cx.object;
     step.walk.begun = true;
     let Some(position) = cx.approach_position(step.target, step.allow_dead, step.away) else {
         return Answer::Failed(TARGET_DESTROYED);
@@ -201,7 +201,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     {
         return arrived(cx, host, &mut step.walk);
     }
-    host.set_weapon_state(cx.game.world, object, step.mode, now);
+    host.set_weapon_state(cx.game.world, object, step.mode);
     step.seen = Some(there);
     step.walk.searching = Some(Searching::new(Search::First, position, step.range));
     let walked = step_search(cx, host, &mut step.walk, walking);

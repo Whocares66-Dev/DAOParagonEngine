@@ -60,7 +60,7 @@ pub struct Performer {
     pub exploring: Option<Stance>,
     pub fighting: Option<Stance>,
     /// The stance the engine's last call of 0x006A7F30 asked for (its combat trees, the movement controller's +0xF9 and
-    /// Game_CbtSpeed on, or the exploring ones): set where the engine calls it (`stance`, `sheathing`, `move_weapons`),
+    /// Game_CbtSpeed on, or the exploring ones): set where the engine calls it (`stance`, `sheathing`, `finish_overlays`),
     /// applied by `stance` to the clip cache's combat trees (`ClipCache::set_combat_trees`, `in_combat()`).
     pub(super) stance_wanted: bool,
     /// Whether `stance_wanted` has been given its first value (the creature's load, 0x006BDC70 calling 0x006A7F30 with
@@ -68,25 +68,14 @@ pub struct Performer {
     pub(super) stance_known: bool,
     /// The state of its small generator (`random`).
     rng: u32,
-    /// Its draw and sheathing clips' events that move its weapons (3 EquipR, 4 EquipL, 5 UnequipR,
-    /// 6 UnequipL), by animation row, each its time in seconds and id (`weapon_events`).
-    pub events: HashMap<i32, Vec<(f32, i32)>>,
-    /// The clip of its draw or sheathing under way: when it began, its row, and how many of the row's
-    /// events have fired (`move_weapons`).
-    pub(super) drawing: Option<(f32, i32, usize)>,
     /// Whether it fights with two weapons (each hand's swing has its own rows).
     pub dual_wield: bool,
-    /// The override layer playing over what it does (a hit's flinch, anim_base 103): its node, when it
-    /// began and its length (`additive_animations`).
-    flinch: Option<(AnimationNodeIndex, f32, f32)>,
     /// The graph's layers (creature/anim.rs `Layers`), where it has them, and which of its clips are additive or
     /// override by their own flags (core's `Sampling`, 0x008149D0): an additive clip is played with its weight on the
     /// additive layer, an override clip at its share of the pose on the override layer, and any other as a ratio of the
     /// normal tree's.
     pub layers: Option<crate::creature::anim::Layers>,
     pub kinds: crate::creature::anim::ClipKinds,
-    /// The upper body's equip or unequip (anim_combat 108, 109) while the legs move: the same kind of layer.
-    pub(super) upper: Option<(AnimationNodeIndex, f32, f32)>,
     /// How it wields as its model was built (table 102's WeaponWield: 1 one weapon, 2 two, 3 two-handed): the wield
     /// taken for a creature whose weapons the script world does not hold (spawned from a template, not equipped there).
     pub wield: i32,
@@ -159,13 +148,9 @@ impl Performer {
             stance_wanted: false,
             stance_known: false,
             rng: 0x9E37_79B9,
-            events: HashMap::default(),
             dual_wield: false,
-            flinch: None,
             layers: None,
             kinds: Default::default(),
-            upper: None,
-            drawing: None,
             wield: 1,
             pose: None,
             trees_built: true,
@@ -173,7 +158,7 @@ impl Performer {
     }
 
     /// A figure drawn again (the hero's shape changed, `level::redraw_hero`): the new figure's clips, cycles, stances
-    /// and their events taken, everything the creature is doing kept (its commands' state, its pose, its draw), which
+    /// taken, keeping command state and pose, which
     /// names animations by row. The clips playing on the old graph (the flinch, the upper body's, a stop handing back
     /// to the pause) are dropped with it. The new figure's appearance row is the controller's as
     /// `MovementController::SetAppearanceType` (0x00A63D10, from `CCCreature::BuildModel` 0x006BDC70) keeps it: answers
@@ -204,13 +189,10 @@ impl Performer {
         self.run = figure.run;
         self.exploring = figure.exploring;
         self.fighting = figure.fighting;
-        self.events = figure.events;
         self.dual_wield = figure.dual_wield;
         self.wield = figure.wield;
         self.layers = figure.layers;
         self.kinds = figure.kinds;
-        self.flinch = None;
-        self.upper = None;
         // A borrowed tree stays lent but its cached node numbers belonged to the previous graph.
         self.borrowed_clips.clear();
         // BuildModel replays the effect after the new graph takes over.

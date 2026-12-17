@@ -1,5 +1,7 @@
 //! Update a creature’s combat or exploration animation stance.
 
+use crate::creature::anim::sampling::marks_raised;
+use crate::creature::clipset::ClipSet;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::objects::Draws;
 use crate::scripting::performer::{Performer, combat_moves::play_overlay_for_weapons};
@@ -10,7 +12,6 @@ use paragon_core::game::combat::combat_state::{self, PendingCombatBody};
 use paragon_core::game::performing::is_animation_active;
 use paragon_core::world::game::Data;
 use paragon_core::world::state::object::Object;
-use paragon_core::world::state::timer::WorldClock;
 
 /// A creature in combat (its combat state set) stands and moves as its combat trees have it: their
 /// pause its idle, their run its move at the appearance's Game_CbtSpeed (the engine's combat
@@ -19,7 +20,6 @@ use paragon_core::world::state::timer::WorldClock;
 /// and pause are walk.rs's (its Walker's), swapped the same way.
 pub(in crate::scripting) fn stance(
     mut commands: Commands,
-    clock: Option<Res<WorldClock>>,
     pass: Option<Res<crate::scripting::world_pass::PassCreature>>,
     install: Option<Res<crate::world::level::Install>>,
     mut frame: super::StanceFrame,
@@ -28,10 +28,10 @@ pub(in crate::scripting) fn stance(
     // Worksheet 1 is the merged abi_base table (core's animation::trees::mode_trees).
     const ABILITIES_WORKSHEET: i32 = 1;
 
-    let (Some(clock), Some(entity)) = (clock, pass.and_then(|p| p.entity)) else {
+    let Some(entity) = pass.and_then(|p| p.entity) else {
         return;
     };
-    let Ok((draws, mut performer, mut player, mut walker, clip_tree)) = frame.bodies.get_mut(entity) else {
+    let Ok((draws, mut performer, mut player, mut set, mut walker, clip_tree)) = frame.bodies.get_mut(entity) else {
         return;
     };
     let (Ok((obj, creature, pending)), Some(mut rows)) = (frame.objects.get_mut(draws.0), frame.rows.of_mut(entity))
@@ -39,7 +39,6 @@ pub(in crate::scripting) fn stance(
         return;
     };
     let object = obj.id;
-    let now = clock.now as f32;
     let asked = if let Some(mut pending) = pending {
         commands.entity(draws.0).try_remove::<PendingCombatBody>();
         std::mem::take(&mut pending.0)
@@ -66,12 +65,15 @@ pub(in crate::scripting) fn stance(
                     // `CCObject::IsAnimationActive` (0x00694E20): the row's clip has weight, as the playing animation
                     // (`GetPlayingAnimation` 0x006956B8, the recorded +0x13C) or the overlay under way.
                     let playing = Some(rows.current());
-                    if !unless
-                        .iter()
-                        .any(|&r| is_animation_active(playing, performer.drawing, r, now))
-                    {
+                    if !unless.iter().any(|&r| {
+                        let overlay = performer.clips.get(&r).and_then(|&(node, _)| {
+                            let weight = player.animation(node)?.weight();
+                            marks_raised(weight).then_some((r, weight))
+                        });
+                        is_animation_active(playing, overlay, r)
+                    }) {
                         let draw = row == combat_state::OVERLAY_DRAW;
-                        play_overlay_for_weapons(&mut performer, &mut player, o.combat.weapons_drawn(), draw, now);
+                        play_overlay_for_weapons(&performer, &mut player, &mut set, o.combat.weapons_drawn(), draw);
                     }
                 }
                 combat_state::BodyChange::Trees(on) => performer.stance_wanted = on,
@@ -162,6 +164,7 @@ pub(in crate::scripting) struct StanceFrame<'w, 's> {
             &'static Draws,
             &'static mut Performer,
             &'static mut AnimationPlayer,
+            &'static mut ClipSet,
             &'static mut crate::world::level::Walker,
             Option<&'static crate::world::level::ClipTree>,
         ),

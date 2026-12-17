@@ -62,19 +62,20 @@ impl CarrierHost for Host<'_, '_> {
 
     fn overlay_stance(&mut self, world: &mut World, object: u32, drawn: bool) {
         let body = &mut *self.body;
-        if let (Some(performer), Some(player), Some(creature)) = (
+        if let (Some(performer), Some(player), Some(set), Some(creature)) = (
             body.performer.as_deref_mut(),
             body.player.as_deref_mut(),
+            body.transitions.as_deref_mut(),
             world.creature(object),
         ) {
             let mode = if drawn { 1 } else { 2 };
-            crate::scripting::performer::weapons::set_weapon_state(creature, performer, player, mode, self.now);
+            crate::scripting::performer::weapons::set_weapon_state(creature, performer, player, set, mode);
         }
     }
 
     fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool) -> Option<f32> {
         let data = crate::scripting::install_data::InstallData::new(self.install, self.talks);
-        self.body.full_stance(world, &data, object, drawn, self.now)
+        self.body.full_stance(world, &data, object, drawn)
     }
 
     fn stop_left(&self, world: &World, object: u32) -> f32 {

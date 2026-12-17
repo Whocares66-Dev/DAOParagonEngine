@@ -11,6 +11,7 @@ use paragon_core::game::Game;
 use paragon_core::game::carrier::CarrierHost;
 use paragon_core::game::cast::use_ability::UseHost;
 use paragon_core::game::combat::attack::line_of_sight::SightRay;
+use paragon_core::game::data_arrays::DataArrays;
 use paragon_core::game::swing::carry_out::AttackHost;
 use paragon_core::math::Vec3 as CoreVec3;
 
@@ -35,8 +36,6 @@ impl CarrierAnimation {
         performer.walk = source.walk;
         performer.run = source.run;
         performer.stance_wanted = source.stance_wanted;
-        performer.upper = source.upper;
-        performer.drawing = source.drawing;
         performer.dual_wield = source.dual_wield;
         let rows = world.get::<PlayingRows>(holder)?.clone();
         Some(Self {
@@ -51,39 +50,24 @@ impl CarrierAnimation {
 
     fn apply(self, world: &mut RulesWorld, drawing: Entity, holder: Entity) {
         let world = world.ecs_mut();
-        let mut overlay_changed = false;
-        if let Some(mut performer) = world.get_mut::<Performer>(drawing) {
-            overlay_changed = performer.upper != self.performer.upper;
-            if overlay_changed {
-                performer.upper = self.performer.upper;
-            }
-            if performer.drawing != self.performer.drawing {
-                performer.drawing = self.performer.drawing;
-            }
-            if performer.stance_wanted != self.performer.stance_wanted {
-                performer.stance_wanted = self.performer.stance_wanted;
-            }
+        if let Some(mut performer) = world.get_mut::<Performer>(drawing)
+            && performer.stance_wanted != self.performer.stance_wanted
+        {
+            performer.stance_wanted = self.performer.stance_wanted;
         }
+        let overlay_changed = world
+            .get::<ClipSet>(drawing)
+            .is_some_and(|set| set.overlays() != self.transitions.overlays());
         let played = self.began_plays != self.rows.plays();
         if played && let Some(mut rows) = world.get_mut::<PlayingRows>(holder) {
             *rows = self.rows;
         }
-        // A repeated overlay can reset the player's weight without changing the overlay record.
-        let overlay_weight_changed = self.performer.upper.is_some_and(|(node, ..)| {
-            let weight = |animation: &bevy::animation::ActiveAnimation| animation.weight().to_bits();
-            let before = world
-                .get::<AnimationPlayer>(drawing)
-                .and_then(|player| player.animation(node))
-                .map(weight);
-            let after = self.player.animation(node).map(weight);
-            before != after
-        });
-        if (played || overlay_changed || overlay_weight_changed)
+        if (played || overlay_changed)
             && let Some(mut player) = world.get_mut::<AnimationPlayer>(drawing)
         {
             *player = self.player;
         }
-        if (played || self.next_changed)
+        if (played || self.next_changed || overlay_changed)
             && let Some(mut transitions) = world.get_mut::<ClipSet>(drawing)
         {
             *transitions = self.transitions;
@@ -92,21 +76,15 @@ impl CarrierAnimation {
 }
 
 impl CommandBody<'_> {
-    pub(super) fn sheathe(
-        &self,
-        world: &mut RulesWorld,
-        object: u32,
-        command: &paragon_core::game::commands::CommandData,
-        now: f32,
-    ) -> Option<f32> {
+    pub(super) fn sheathe(&self, world: &mut RulesWorld, object: u32, request: &DataArrays) -> Option<f32> {
         let mut animation = CarrierAnimation::read(world, self.entity, self.holder)?;
         let seconds = crate::scripting::performer::weapons::sheathing(
             world,
             &crate::scripting::install_data::InstallData::new(self.install, self.talks),
             &mut animation.performer,
             object,
-            command,
-            now,
+            request,
+            &animation.player,
         );
         animation.apply(world, self.entity, self.holder);
         seconds

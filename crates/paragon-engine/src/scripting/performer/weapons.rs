@@ -1,33 +1,18 @@
 //! The performer's weapons: drawn and sheathed, the stance played, moved between hand and back.
 
+use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
 use crate::scripting::performer::Performer;
 use crate::scripting::performer::combat_moves::play_overlay_for_weapons;
 use bevy::prelude::*;
 use paragon_core::game::combat::CreatureData;
-use paragon_core::game::commands::CommandData;
+use paragon_core::game::data_arrays::DataArrays;
 use paragon_core::world::game::Data;
-use paragon_core::world::state::object_table::ObjectId;
-use paragon_core::world::state::timer::WorldClock;
-
-/// A clip's events that move the weapons: 3 EquipR, 4 EquipL, 5 UnequipR, 6 UnequipL, each its time
-/// in seconds and id, by time; and its BlendStart (11), which fades an override layer out (`additive_animations`).
-pub fn weapon_events(install: &paragon_assets::Index, file: &str) -> Vec<(f32, i32)> {
-    let _phase = paragon_assets::profile::phase("weapon_events");
-    let mut events: Vec<(f32, i32)> = crate::scripting::performer::clips::clip_events(install, file)
-        .unwrap_or_default()
-        .iter()
-        .filter(|e| (3..=6).contains(&e.id) || e.id == paragon_core::animation::clip_end::EVENT_BLEND_START as u32)
-        .map(|e| (e.time as f32, e.id as i32))
-        .collect();
-    events.sort_by(|a, b| a.0.total_cmp(&b.0));
-    events
-}
 
 /// A Sheathing command's sub-action 48 (int 0 of 0 sheathes, 1 draws, any other toggles), its wait out
 /// (`paragon_core`'s step, `Commands::SheathingStart` 0x007429F0), as the engine runs it: done at once if the weapons
 /// are already as asked; else the draw or sheathing clip of its weapon style plays, the row 100 or 101 and, while
-/// the combat state is set, 177 or 178, its weapons moving at the clip's events (`move_weapons`) and
+/// the combat state is set, 177 or 178, its weapons moving at the clip's events (marks 3 through 6) and
 /// the step's length the clip's (sub-action 48's, on the command's list). A creature with no such clip changes at once,
 /// and plays its unarmed row 110 or 111 where it has one (`paragon_core::game::performing::draw_or_sheathe_step`).
 pub(in crate::scripting) fn sheathing(
@@ -35,21 +20,18 @@ pub(in crate::scripting) fn sheathing(
     data: &dyn Data,
     performer: &mut Performer,
     object: u32,
-    command: &CommandData,
-    now: f32,
+    request: &DataArrays,
+    player: &AnimationPlayer,
 ) -> Option<f32> {
     let (was, combat_state) = world.creature(object).map_or(
         (false, paragon_core::game::combat::combat_data::CombatState::Out),
         |o| (o.combat.weapons_drawn(), o.combat.state()),
     );
-    // 0x007A273A: flag 0 of its data and the combat state 1 end it at once.
-    let flag0 = command.flags.first().copied().unwrap_or(false);
-    let skipped = paragon_core::game::performing::stance_skipped(flag0, combat_state); // `IsInCombat`, CALL 0x007A2733
-    if skipped {
+    if paragon_core::game::performing::stance_skipped(request, combat_state) {
         return None; // RET 0x007A298A
     }
-    let drawn = paragon_core::game::performing::sheathing_drawn(command, was);
-    play_stance(world, data, performer, object, drawn, now)
+    let drawn = paragon_core::game::performing::sheathing_drawn(request, was);
+    play_stance(world, data, performer, object, drawn, player)
 }
 
 /// Sub-action 48's change of stance (0x007A26E0): the drawn state set, and the draw or sheathing clip of its weapon
@@ -60,19 +42,21 @@ pub(in crate::scripting) fn play_stance(
     performer: &mut Performer,
     object: u32,
     drawn: bool,
-    now: f32,
+    player: &AnimationPlayer,
 ) -> Option<f32> {
     use paragon_core::game::performing::StanceStep;
-    let overlay = performer.upper.and(performer.drawing.map(|d| d.1));
+    let wanted = paragon_core::game::performing::overlay_row(drawn);
+    let overlay = performer
+        .clips
+        .get(&wanted)
+        .and_then(|&(node, _)| player.animation(node))
+        .filter(|a| crate::creature::anim::sampling::marks_raised(a.weight()))
+        .map(|_| wanted);
     let step = paragon_core::game::performing::play_stance(world, data, object, drawn, overlay, |row| {
         performer.clips.contains_key(&row)
     })?;
     let row = match step {
-        StanceStep::Clip(row) => {
-            performer.drawing = Some((now, row, 0));
-            row
-        }
-        StanceStep::Hands { unarmed: Some(row) } => row,
+        StanceStep::Clip(row) | StanceStep::Hands { unarmed: Some(row) } => row,
         StanceStep::Hands { unarmed: None } => {
             // 0x007A296D: without a clip there is no play to switch the trees.
             performer.stance_wanted = drawn;
@@ -97,8 +81,8 @@ pub(crate) fn set_weapon_state(
     creature: &CreatureData,
     performer: &mut Performer,
     player: &mut AnimationPlayer,
+    set: &mut ClipSet,
     mode: i32,
-    now: f32,
 ) {
     // 0x007A4FBD: a mode of 0 returns; 0x007A4FC8: 2 sheathes.
     let Some(wanted) = paragon_core::game::performing::weapon_state_wanted(mode) else {
@@ -114,7 +98,7 @@ pub(crate) fn set_weapon_state(
             .clips
             .contains_key(&paragon_core::game::performing::overlay_row(wanted));
         if has_clip {
-            play_overlay_for_weapons(performer, player, drawn, wanted, now);
+            play_overlay_for_weapons(performer, player, set, drawn, wanted);
         }
         if let Some(on) = paragon_core::game::performing::overlay_path_trees(has_clip, in_combat, wanted) {
             performer.stance_wanted = on;
@@ -128,62 +112,10 @@ pub(crate) fn set_weapon_state(
     }
 }
 
-/// The events of a draw or sheathing clip under way, raised as the clip reaches them
-/// (`CCCreature::OnEquipAnimationEvent` 0x006AAC00 -> `HandleEquipAnimationEvent` 0x006A64B0): each sets its own hand's
-/// drawn byte (`paragon_core::world::creature::drawn_weapons::equip_animation_event`; the left hand's EquipL comes
-/// before the right's EquipR in a sword and shield's draw, the right's UnequipR first in its sheathe), and
-/// `hang_weapons` hangs the models by the bytes.
-///
-/// The events update the object's hand bytes before a finished overlay decides whether to end its stance.
-pub(in crate::scripting) fn move_weapons(
-    clock: Option<Res<WorldClock>>,
-    mut creatures: Query<(&Draws, &mut Performer)>,
-    ids: Query<&ObjectId>,
-    mut objects: Query<&mut CreatureData>,
-) {
-    let Some(clock) = clock else {
-        return;
-    };
-    let now = clock.now as f32;
-    for (draws, mut performer) in &mut creatures {
-        let Some((began, row, fired)) = performer.drawing else {
-            continue;
-        };
-        if ids.get(draws.0).is_err() {
-            continue;
-        }
-        let length = performer.clips.get(&row).map_or(0.0, |c| c.1);
-        let seen = now - began;
-        let events = performer.events.get(&row).map_or(&[][..], Vec::as_slice);
-        let due = paragon_core::game::performing::events_due(events, fired, seen);
-        let playing = seen < length;
-        if due.is_empty() && playing {
-            continue;
-        }
-        let has_equip = due.iter().any(|&(_, id)| (3..=6).contains(&id));
-        if has_equip && let Ok(mut creature) = objects.get_mut(draws.0) {
-            for &(_, id) in due {
-                paragon_core::world::creature::drawn_weapons::equip_animation_event(&mut creature, id);
-            }
-        }
-        let fired = fired + due.len();
-        performer.drawing = playing.then_some((began, row, fired));
-        if performer.drawing.is_none() {
-            let (state, unsheathed) = objects.get(draws.0).map_or(
-                (paragon_core::game::combat::combat_data::CombatState::Out, false),
-                |c| (c.combat.state(), c.combat.weapons_drawn()),
-            );
-            if paragon_core::game::performing::finished_animation_ends_stance(row, state, unsheathed) {
-                performer.stance_wanted = false;
-            }
-        }
-    }
-}
-
 /// A creature's weapon models hung by its hands' drawn bytes (`CCCombatData` +0x08 and +0x09): each model on its drawn
 /// node when its hand's byte is set, else on its sheathed one (`HandleEquipAnimationEvent`'s `AttachWeaponPart`
 /// 0x006A1350, which every change of a byte but the no-clip sheathing's goes with). The bytes change at the events of a
-/// draw or sheathing clip (`move_weapons`), at an equip (`refresh_wielded_weapons`) and at the creature's load, so a
+/// draw or sheathing clip (marks 3 through 6), at an equip (`refresh_wielded_weapons`) and at the creature's load, so a
 /// figure built or redrawn is hung by them too. A cut that acts the creature hangs them itself (cutscene.rs
 /// `drive_weapons`) and by the bytes when it lets go.
 pub(in crate::scripting) fn hang_weapons(
@@ -222,15 +154,23 @@ pub(in crate::scripting) fn hang_weapons(
 
 #[cfg(test)]
 mod figure_tests {
+    use crate::creature::clip_events::{ClipEventCrossed, ClipEventsPlugin, add_events};
+    use crate::creature::clipset::{ClipSet, ClipSetPlugin};
     use crate::creature::figure::fixture::{Drawn, change_shape, dangling, draw};
     use crate::scripting::commands::stance;
-    use crate::scripting::performer::combat_moves::additive_animations;
+    use crate::scripting::performer::combat_moves::{additive_animations, drive_weapon_state};
     use crate::scripting::performer::mode_trees::apply_mode_trees;
     use crate::scripting::performer::tests_support::{creature, hands, set};
+    use crate::scripting::world_pass::ClientPass;
     use crate::world::level::Weapons;
+    use bevy::animation::AnimationPlugin;
     use bevy::platform::collections::HashMap;
+    use bevy::time::TimeUpdateStrategy;
     use paragon_core::animation::play::RowPlay;
     use paragon_core::game::combat::combat_data::DrawnHand;
+    use paragon_core::world::objects::scene::{set_visibility_immediate, set_visible};
+    use paragon_core::world::state::timer::WorldClock;
+    use std::time::Duration;
 
     use super::*;
 
@@ -246,8 +186,15 @@ mod figure_tests {
     ) -> (App, Entity, u32) {
         let mut app = App::new();
         paragon_core::world::World::install(app.world_mut());
-        app.add_message::<RowPlay>().add_systems(Update, systems);
+        app.add_message::<RowPlay>()
+            .add_plugins(ClipEventsPlugin)
+            .add_systems(PreUpdate, |world: &mut World| world.run_schedule(ClientPass))
+            .add_systems(Update, systems);
         let (entity, id) = creature(&mut app);
+        crate::scripting::rules::with_tables(app.world_mut(), |game| {
+            set_visibility_immediate(game.world, id, true);
+            set_visible(game, id, true, 0.0, 0.0);
+        });
         if turn {
             app.insert_resource(crate::scripting::world_pass::PassCreature {
                 id,
@@ -258,22 +205,13 @@ mod figure_tests {
         (app, entity, id)
     }
 
-    /// `SetWeaponState(1, overlay 1)` on the creature, as `ApproachRanged` asks it: a draw on the move.
-    fn draw_on_the_move(app: &mut App, entity: Entity, id: u32) {
-        let world = app.world_mut();
-        let object = world
-            .resource::<paragon_core::world::state::object_table::Objects>()
-            .entity(id)
-            .unwrap();
-        let mut performer = std::mem::replace(
-            &mut *world.get_mut::<Performer>(entity).unwrap(),
-            Performer::new(AnimationNodeIndex::new(1), HashMap::default()),
-        );
-        let mut player = std::mem::take(&mut *world.get_mut::<AnimationPlayer>(entity).unwrap());
-        let creature = world.get::<CreatureData>(object).unwrap();
-        set_weapon_state(creature, &mut performer, &mut player, 1, 0.0);
-        *world.get_mut::<Performer>(entity).unwrap() = performer;
-        *world.get_mut::<AnimationPlayer>(entity).unwrap() = player;
+    fn cross(app: &mut App, entity: Entity, id: u32) {
+        app.world_mut().write_message(ClipEventCrossed {
+            entity,
+            id,
+            clip: "draw.ani".into(),
+            text: "".into(),
+        });
     }
 
     /// DrawOrSheathe (0x007A26E0) uses PlayAnimation (0x007A4390). Its Play resets root motion at
@@ -304,13 +242,21 @@ mod figure_tests {
                     .unwrap()
                     .root_motion
                     .play(None, CoreVec3::Y, CoreVec3::Y, 1.0);
-                let draw = CommandData {
-                    ints: vec![1],
-                    ..default()
-                };
-                assert_eq!(sheathing(game.world, game.tables, &mut body, id, &draw, 0.0), Some(0.8));
+                let mut draw = DataArrays::default();
+                draw.set_int(0, 1);
+                assert_eq!(
+                    sheathing(
+                        game.world,
+                        game.tables,
+                        &mut body,
+                        id,
+                        &draw,
+                        &AnimationPlayer::default()
+                    ),
+                    Some(0.8)
+                );
                 assert_eq!(game.world.creature(id).unwrap().root_motion.origin(), CoreVec3::ZERO);
-                assert_eq!(body.drawing.is_some(), row == 100);
+                assert_eq!(game.world.creature(id).unwrap().combat.main_hand_drawn(), row == 110);
             });
             app.update();
             let w = rules::rules(app.world());
@@ -442,71 +388,164 @@ mod figure_tests {
                 .unwrap()
                 .walk_speed
         };
-        draw_on_the_move(&mut app, entity, id);
+        drive_weapon_state(app.world_mut(), entity, id, 1);
         app.update();
         assert_eq!(speed(&app), 4.66, "the draw switches to the combat set");
         // EquipR and EquipL raise the hands' bytes 0.2 s in, and `UpdateWeaponTrees` (0x006A56B0) moves the trees (the
         // host's `apply_mode_trees`); the frames after, and the clip's end, take nothing back: it writes no combat
         // flag.
-        {
-            let mut creature = creature_data(&mut app, id);
-            for event in [3, 4] {
-                paragon_core::world::creature::drawn_weapons::equip_animation_event(&mut creature, event);
-            }
-        }
+        cross(&mut app, entity, 3);
+        cross(&mut app, entity, 4);
         for _ in 0..5 {
             app.update();
         }
         assert_eq!(speed(&app), 4.66, "the combat set holds with the weapons drawn");
     }
 
-    /// #444: a draw on the move (`SetWeaponState` 0x007A4F90 with its overlay set, a staff's row 108, whose EquipR is
-    /// at 0.2 s and BlendStart at 0.23) sets the main hand's drawn byte at that event and nothing takes it back through
-    /// the clip's end and after: the byte is written by `UpdateWeaponTrees` (0x006A56B0, at the events 3 to 6,
-    /// `RefreshWieldedWeapons` and `BuildModel`) and by `DrawOrSheathe`'s clipless change (0x007A28E8) alone (the three
-    /// callers of `SetWeaponsDrawn` 0x007C33D0), and a draw on the move is neither's again.
+    /// The staff overlay's real marks with a one-second clip. The client pass receives
+    /// each Bevy crossing on the next frame, before the stance and the weapon holders.
+    fn staff_draw(combat: i32, marks: &[(f64, u32)]) -> (App, Entity, u32, AnimationNodeIndex) {
+        let (mut app, entity, id) = creature_app(
+            (stance, hang_weapons, apply_mode_trees, additive_animations).chain(),
+            true,
+        );
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin, ClipSetPlugin))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)))
+            .add_message::<paragon_core::animation::play::AdditivePlay>();
+        set(&mut app, id, "combat_state", combat);
+        hands(&mut app, id, false);
+        app.update();
+
+        let mut graph = AnimationGraph::new();
+        let node = staff_clip(&mut app, entity, &mut graph, 108, "mh_c.stf_o_ent.ani", marks);
+        staff_clip(
+            &mut app,
+            entity,
+            &mut graph,
+            109,
+            "mh_c.stf_o_ext.ani",
+            &[(0.43, 5), (0.47, 11)],
+        );
+        let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+        app.world_mut().entity_mut(entity).insert(AnimationGraphHandle(graph));
+        app.world_mut().get_mut::<Performer>(entity).unwrap().walk = Some((AnimationNodeIndex::new(3), 1.0));
+        drive_weapon_state(app.world_mut(), entity, id, 1);
+        assert_eq!(app.world().get::<ClipSet>(entity).unwrap().overlays(), &[(node, 108)]);
+        (app, entity, id, node)
+    }
+
+    fn staff_clip(
+        app: &mut App,
+        entity: Entity,
+        graph: &mut AnimationGraph,
+        row: i32,
+        file: &str,
+        marks: &[(f64, u32)],
+    ) -> AnimationNodeIndex {
+        let mut clip = AnimationClip::default();
+        clip.set_duration(1.0);
+        let events: Vec<_> = marks
+            .iter()
+            .map(|&(time, id)| paragon_assets::ClipEvent {
+                time,
+                id,
+                target: 1,
+                text: String::new(),
+            })
+            .collect();
+        add_events(file, &events, &mut clip, |_| false);
+        let clip = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
+        let node = graph.add_clip(clip, 1.0, graph.root);
+        let mut performer = app.world_mut().get_mut::<Performer>(entity).unwrap();
+        performer.clips.insert(row, (node, 1.0));
+        performer.clips.insert_file(file, (node, 1.0));
+        performer
+            .kinds
+            .insert(node, paragon_core::animation::clip_set::Sampling::Override);
+        node
+    }
+
+    const STAFF_MARKS: &[(f64, u32)] = &[(0.2, 3), (0.23, 11)];
+
+    fn step(app: &mut App) {
+        app.world_mut().resource_mut::<WorldClock>().now += 0.1;
+        app.update();
+    }
+
+    #[test]
+    fn overlapping_draw_and_sheathe_both_finish_and_allow_another_draw() {
+        let (mut app, entity, id, draw) = staff_draw(0, STAFF_MARKS);
+        for _ in 0..4 {
+            step(&mut app);
+        }
+        assert!(creature_data_ref(&app, id).combat.weapons_drawn());
+        drive_weapon_state(app.world_mut(), entity, id, 2);
+        let overlays = app.world().get::<ClipSet>(entity).unwrap().overlays();
+        assert!(matches!(overlays, [(_, 108), (_, 109)]));
+        let sheathe = overlays[1].0;
+        for _ in 0..12 {
+            step(&mut app);
+        }
+        assert!(!creature_data_ref(&app, id).combat.weapons_drawn());
+        assert!(app.world().get::<ClipSet>(entity).unwrap().overlays().is_empty());
+        let player = app.world().get::<AnimationPlayer>(entity).unwrap();
+        assert!(player.animation(draw).is_none() && player.animation(sheathe).is_none());
+        drive_weapon_state(app.world_mut(), entity, id, 1);
+        for _ in 0..4 {
+            step(&mut app);
+        }
+        assert!(creature_data_ref(&app, id).combat.weapons_drawn());
+    }
+
+    #[test]
+    fn stopping_a_draw_before_equip_keeps_the_weapon_sheathed() {
+        let (mut app, entity, id, node) = staff_draw(0, STAFF_MARKS);
+        step(&mut app);
+        app.world_mut().get_mut::<AnimationPlayer>(entity).unwrap().stop(node);
+        for _ in 0..4 {
+            step(&mut app);
+        }
+        assert!(!creature_data_ref(&app, id).combat.main_hand_drawn());
+    }
+
+    #[test]
+    fn a_paused_draw_waits_for_the_playhead_to_cross_equip() {
+        let (mut app, entity, id, _) = staff_draw(0, STAFF_MARKS);
+        step(&mut app);
+        app.world_mut().get_mut::<AnimationPlayer>(entity).unwrap().pause_all();
+        // More world time passes than the entire clip lasts.
+        for _ in 0..12 {
+            step(&mut app);
+            assert!(!creature_data_ref(&app, id).combat.main_hand_drawn());
+        }
+        app.world_mut().get_mut::<AnimationPlayer>(entity).unwrap().resume_all();
+        for _ in 0..3 {
+            step(&mut app);
+        }
+        assert!(creature_data_ref(&app, id).combat.main_hand_drawn());
+    }
+
+    /// #444: mh_c.stf_o_ent.evt draws at EquipR. Neither BlendStart nor the end takes it back.
     #[test]
     fn a_draw_on_the_move_keeps_the_main_hand_drawn_through_the_clips_end() {
         for combat in [0, 1] {
-            let (mut app, entity, id) = creature_app(
-                (
-                    stance,
-                    move_weapons,
-                    hang_weapons,
-                    apply_mode_trees,
-                    additive_animations,
-                )
-                    .chain(),
-                true,
-            );
-            set(&mut app, id, "combat_state", combat);
-            {
-                let mut performer = app.world_mut().get_mut::<Performer>(entity).unwrap();
-                performer.clips.insert(108, (AnimationNodeIndex::new(2), 1.0));
-                // mh_c.stf_o_ent.evt: EquipR at 0.2 s and BlendStart (11) at 0.23 s.
-                performer.events.insert(108, vec![(0.2, 3), (0.23, 11)]);
-                // The equip overlay is an override clip: PlayOverlayAnimation (0x00696B50) plays no other.
-                performer.kinds.insert(
-                    AnimationNodeIndex::new(2),
-                    paragon_core::animation::clip_set::Sampling::Override,
-                );
-                performer.walk = Some((AnimationNodeIndex::new(3), 1.0));
-            }
-            hands(&mut app, id, false);
-            app.update();
-            let main_hand = |app: &App| creature_data_ref(app, id).combat.main_hand_drawn();
-            draw_on_the_move(&mut app, entity, id);
-            // Frames of a tenth of a second to well past the clip's end.
+            let (mut app, entity, id, node) = staff_draw(combat, STAFF_MARKS);
             for frame in 1..=20 {
-                app.world_mut().resource_mut::<WorldClock>().now = f64::from(frame) * 0.1;
-                app.update();
-                if frame >= 3 {
-                    assert!(
-                        main_hand(&app),
-                        "combat {combat}: the byte is set from EquipR on, lost at frame {frame}"
-                    );
-                }
+                step(&mut app);
+                // The 0.2 s mark is swept in [0.2, 0.3), then heard in the next client pass.
+                assert_eq!(
+                    creature_data_ref(&app, id).combat.main_hand_drawn(),
+                    frame >= 4,
+                    "combat {combat}, frame {frame}"
+                );
             }
+            assert!(
+                app.world()
+                    .get::<AnimationPlayer>(entity)
+                    .unwrap()
+                    .animation(node)
+                    .is_none()
+            );
         }
     }
 
@@ -514,18 +553,13 @@ mod figure_tests {
     /// come after find the new figure's list, or none.
     #[test]
     fn a_draw_under_way_goes_on_through_a_shape_change() {
-        let (mut app, entity, _) = creature_app((move_weapons, hang_weapons).chain(), false);
+        let (mut app, entity, _) = hanging();
         let drawn = draw(app.world_mut(), entity, true);
-        {
-            let mut performer = app.world_mut().get_mut::<Performer>(entity).unwrap();
-            performer.clips.insert(101, (AnimationNodeIndex::new(2), 1.0));
-            performer.events.insert(101, vec![(0.0, 3), (0.5, 5)]);
-            performer.drawing = Some((0.0, 101, 0));
-        }
+        cross(&mut app, entity, 3);
         app.update();
         assert_eq!(holder_parent(&app, &drawn), drawn.bones[0]);
         let drawn = change_shape(app.world_mut(), entity, true);
-        app.world_mut().resource_mut::<WorldClock>().advance(1.0);
+        cross(&mut app, entity, 5);
         app.update();
         assert_eq!(
             holder_parent(&app, &drawn),
@@ -544,16 +578,10 @@ mod figure_tests {
     /// in (`WeaponsDrawn` 0x007C34C0 for the WS record).
     #[test]
     fn a_sword_and_shield_draw_hangs_the_shield_first_and_counts_after_the_sword() {
-        let (mut app, entity, id) = creature_app((move_weapons, hang_weapons).chain(), false);
+        let (mut app, entity, id) = hanging();
         let drawn = draw(app.world_mut(), entity, true);
         let shield = add_shield(&mut app, &drawn);
         set(&mut app, id, "weapon_record", 1);
-        {
-            let mut performer = app.world_mut().get_mut::<Performer>(entity).unwrap();
-            performer.clips.insert(100, (AnimationNodeIndex::new(2), 1.133));
-            performer.events.insert(100, vec![(0.30, 4), (0.63, 3)]);
-            performer.drawing = Some((0.0, 100, 0));
-        }
         let parents = |app: &App| {
             (
                 app.world().get::<ChildOf>(drawn.holders[0]).unwrap().parent(),
@@ -561,11 +589,11 @@ mod figure_tests {
             )
         };
         let counted = |app: &App| creature_data_ref(app, id).combat.weapons_drawn();
-        app.world_mut().resource_mut::<WorldClock>().advance(0.4);
+        cross(&mut app, entity, 4);
         app.update();
         assert_eq!(parents(&app), (drawn.bones[1], drawn.bones[0]), "the shield first");
         assert!(!counted(&app));
-        app.world_mut().resource_mut::<WorldClock>().advance(0.7);
+        cross(&mut app, entity, 3);
         app.update();
         assert_eq!(parents(&app), (drawn.bones[0], drawn.bones[0]));
         assert!(counted(&app));
@@ -687,15 +715,9 @@ mod figure_tests {
     /// Finishing a draw clip or passing a non-equip event (BlendStart, 11) must not spuriously mark `CreatureData`
     /// changed.
     #[test]
-    fn move_weapons_does_not_dirty_creature_data_without_equip_events() {
-        let (mut app, entity, id) = creature_app(move_weapons, false);
-        {
-            let mut performer = app.world_mut().get_mut::<Performer>(entity).unwrap();
-            performer.clips.insert(108, (AnimationNodeIndex::new(2), 1.0));
-            performer.events.insert(108, vec![(0.23, 11)]);
-            performer.drawing = Some((0.0, 108, 0));
-        }
-        app.update();
+    fn a_draw_without_equip_events_does_not_dirty_creature_data() {
+        let (mut app, entity, id, node) = staff_draw(0, &[(0.23, 11)]);
+        step(&mut app);
         let object_entity = app
             .world()
             .resource::<paragon_core::world::state::object_table::Objects>()
@@ -708,8 +730,9 @@ mod figure_tests {
             .unwrap()
             .last_changed();
         // Cross BlendStart (11) without any equip event 3..=6.
-        app.world_mut().resource_mut::<WorldClock>().now = 0.5;
-        app.update();
+        for _ in 0..4 {
+            step(&mut app);
+        }
         assert_eq!(
             app.world()
                 .entity(object_entity)
@@ -719,8 +742,9 @@ mod figure_tests {
             tick_before
         );
         // Finish the clip with no remaining events.
-        app.world_mut().resource_mut::<WorldClock>().now = 1.5;
-        app.update();
+        for _ in 0..10 {
+            step(&mut app);
+        }
         assert_eq!(
             app.world()
                 .entity(object_entity)
@@ -729,6 +753,12 @@ mod figure_tests {
                 .last_changed(),
             tick_before
         );
-        assert!(app.world().get::<Performer>(entity).unwrap().drawing.is_none());
+        assert!(
+            app.world()
+                .get::<AnimationPlayer>(entity)
+                .unwrap()
+                .animation(node)
+                .is_none()
+        );
     }
 }

@@ -63,7 +63,6 @@ impl Caster<'_> {
         data: &dyn paragon_core::world::game::Data,
         object: u32,
         drawn: bool,
-        now: f32,
     ) -> Option<f32> {
         let combat = &world.creature(object)?.combat;
         if combat.weapons_drawn() == drawn {
@@ -79,7 +78,7 @@ impl Caster<'_> {
             return None;
         }
         if let Some(performer) = self.performer.as_deref_mut() {
-            return play_stance(world, data, performer, object, drawn, now);
+            return play_stance(world, data, performer, object, drawn, self.player.as_deref()?);
         }
         if let Some(o) = world.creature_mut(object) {
             o.combat

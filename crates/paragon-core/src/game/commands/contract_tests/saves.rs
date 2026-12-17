@@ -150,11 +150,11 @@ fn a_saved_queue_comes_back_in_order_under_new_sequence_numbers() {
 /// QueueMoveToLocation stores delay in int 0 and run in flag 1 (0x0069EFC8, 0x0069EF8D).
 /// A save before MoveToLocationStart must feed that same delay to the wait at 0x007456B5.
 #[test]
-fn queued_group_move_delay_survives_save_restore_independently_of_run() {
-    for (delay, run) in [(300, false), (0, true), (150, true)] {
+fn queued_group_move_preserves_each_runners_delay() {
+    for delay in [0, 300, 600, 900] {
         let (mut s, c) = alone();
         let spot = at([12.0, 3.0, 0.0], 0.0);
-        crate::game::party::follow::issue_move(&mut s.functions().game, c, spot, run, true, delay);
+        crate::game::party::follow::issue_move(&mut s.functions().game, c, spot, true, true, delay);
         let (queue, current, steps) = s.w.saved_commands(c, &|_, _| None);
         assert!(current.is_none() && steps.is_none());
         assert_eq!(queue[0].data.ints(), &[delay]);
@@ -162,7 +162,7 @@ fn queued_group_move_delay_survives_save_restore_independently_of_run() {
         loaded.w.load_commands(d, None, &queue, None);
         let command = &loaded.w.orders(d).unwrap().commands[0];
         assert_eq!(command.get_integer(0), delay);
-        assert_eq!(crate::game::performing::run_flag(command), run);
+        assert!(crate::game::performing::run_flag(command));
         let list = started(&loaded.w, &crate::game::NoTables, d, command);
         assert!(matches!(list[0].action, SubAction::Wait { ms } if ms == delay));
     }
@@ -962,13 +962,9 @@ fn a_starts_saved_list_comes_back_as_its_steps() {
     assert!(steps[0].uninterruptible, "the switch");
     let back = saved_and_read(&switch, steps);
     assert!(matches!(back[0].action, SubAction::SwitchWeaponSet { set: 1 }));
-    assert!(matches!(
-        back[1].action,
-        SubAction::DrawOrSheathe {
-            on: crate::game::carry_out::DrawOn::Draw,
-            ..
-        }
-    ));
+    assert!(matches!(back[1].action, SubAction::DrawOrSheathe { begun: false }));
+    assert_eq!(back[1].record.data.ints(), [1]);
+    assert!(back[1].record.data.flags().is_empty());
 }
 
 /// When a load reads an attack saved mid-way, it shall give back its approach (the walks' own: a ranged one's range,

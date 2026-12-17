@@ -58,7 +58,7 @@ impl Runs for Attacker<'_, '_> {
                 *spent_ms,
                 length_ms,
             ),
-            SubAction::DrawOrSheathe { begun, .. } if !*begun => {
+            SubAction::DrawOrSheathe { begun } if !*begun => {
                 *begun = true;
                 host.asked.push("draw");
                 match host.stance {

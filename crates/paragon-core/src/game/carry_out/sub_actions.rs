@@ -37,6 +37,7 @@ use crate::game::commands::{
     SUBACTION_ANIMATION, SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT,
     SUBACTION_EXECUTE_EFFECT, SUBACTION_WAIT, Subaction,
 };
+use crate::game::data_arrays::DataArrays;
 use crate::game::swing::AttackOrder;
 use crate::game::swing::carry_out::Strike;
 use crate::world::World;
@@ -51,9 +52,9 @@ pub enum SubAction {
     /// `ms` its int 0.
     Wait { ms: i32 },
     /// Sub-action 48, `CSSubActionHandler::DrawOrSheathe` 0x007A26E0: the body draws or sheathes
-    /// (`CommandHost::sheathing`) at its first run (`begun` then set), on the data `on` names, and the step is done
-    /// when its clip's time is out.
-    DrawOrSheathe { begun: bool, on: DrawOn },
+    /// (`CommandHost::sheathing`) on the request copied into the step. While the host times its clip here,
+    /// `begun` comes from that duration on load. Flag 0 belongs to the request.
+    DrawOrSheathe { begun: bool },
     /// Sub-action 14, `CSSubActionHandler::MoveToLocation` 0x007A99B0: a walk to a place.
     MoveToLocation(MoveToLocation),
     /// Sub-action 15, `CSSubActionHandler::ApproachRanged` 0x007AA200: a walk to within a range of an object, following
@@ -114,14 +115,6 @@ pub enum SubAction {
     Resume { kind: u32 },
     /// Saved record without a handler. Retain it in sequence and fail when the dispatcher reaches it.
     Unsupported { kind: u32 },
-}
-
-/// The data a draw or sheathe runs on: its command's own (a Sheathing's, `Commands::SheathingStart` 0x007429F0), or
-/// fresh data asking a draw (a weapon switch's, int 0 of 1 at 0x00743631).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DrawOn {
-    Command,
-    Draw,
 }
 
 /// Sub-action 48's type, the draw or sheathe (`PUSH 0x30` at 0x00742A9E).
@@ -220,8 +213,17 @@ impl Entry {
         Self::giving_way(SubAction::Wait { ms })
     }
 
-    pub(crate) fn draw_or_sheathe(on: DrawOn) -> Self {
-        Self::new(SubAction::DrawOrSheathe { begun: false, on }, true)
+    pub(crate) fn draw_or_sheathe(data: DataArrays) -> Self {
+        let mut entry = Self::new(SubAction::DrawOrSheathe { begun: false }, true);
+        entry.record.data = data;
+        entry
+    }
+
+    /// A switch or attack requests a draw on fresh data (int 0 of 1 at 0x00743631).
+    pub(crate) fn draw() -> Self {
+        let mut data = DataArrays::default();
+        data.set_int(0, super::step::sheathing::DRAW);
+        Self::draw_or_sheathe(data)
     }
 
     /// What is left of a timed step, milliseconds (`SubAction::RemainingMs` 0x007A1AE0: 0 for a length not above 0).

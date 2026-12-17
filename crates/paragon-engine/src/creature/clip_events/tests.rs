@@ -57,6 +57,7 @@ fn cross(app: &mut App, entity: Entity, id: u32, text: &str) {
         clip: Arc::from("clip"),
         text: text.into(),
     });
+    app.world_mut().run_schedule(First);
     app.world_mut().run_schedule(crate::scripting::world_pass::ClientPass);
 }
 
@@ -459,4 +460,137 @@ fn check_miss_reaction(has_evade: bool) {
     assert_eq!(pending.len(), 1);
     assert_eq!((pending[0].kind, pending[0].int(0)), order);
     assert_eq!(*w.random(), expected);
+}
+
+#[test]
+fn a_weapon_mark_reaches_its_hand_even_outside_a_sheathing_command() {
+    let (mut app, entity, _) = creature_with_a_hood();
+    let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
+    for (mark, expected) in [
+        (4, (false, true)),
+        (3, (true, true)),
+        (5, (false, true)),
+        (6, (false, false)),
+    ] {
+        cross(&mut app, entity, mark, "");
+        let c = &rules::rules(app.world()).creature(id).unwrap().combat;
+        assert_eq!((c.main_hand_drawn(), c.off_hand_drawn()), expected, "mark {mark}");
+    }
+}
+
+/// The party picker lifts pause (0x0072B5B0) but runs no client pass (0x00641FA8).
+/// AnimationManager keeps events until the next client dispatch (0x0064A4A1).
+#[test]
+fn a_draw_crossing_the_party_picker_switch_delivers_each_hand_once_on_return() {
+    use crate::frame::{
+        Animation, Frame, FrameOrderPlugin, FrameStepSet, WorldPassSet, frame_step, step_animation_clock,
+    };
+    use crate::scripting::world_pass::ClientPass;
+    use bevy::animation::AnimationPlugin;
+    use bevy::time::TimeUpdateStrategy;
+    use paragon_core::frame::{FrameRun, HostPart, OpenHost};
+    use paragon_core::game_modes::game_mode_controller::NoHost;
+    use paragon_core::gui::GameMode;
+    use paragon_core::world::state::timer::WorldClock;
+    use std::time::{Duration, Instant};
+
+    fn client(world: &mut World) {
+        let time = world.resource::<Time>();
+        let (elapsed, dt) = (time.elapsed_secs_f64(), time.delta_secs());
+        let mut run = FrameRun::begin(rules::rules_mut(world), &mut NoHost, elapsed, dt, dt);
+        let mut game = paragon_core::game::Game::bare(rules::rules_mut(world));
+        let mut done = default();
+        while let Some(part) = run.next(&mut game, &OpenHost, &mut done) {
+            match part {
+                HostPart::Switched => continue,
+                HostPart::Client => game.world.ecs_mut().run_schedule(ClientPass),
+                _ => break,
+            }
+        }
+    }
+
+    fn animate(frame: Res<Time<Frame>>, clock: Res<WorldClock>, mut animation: ResMut<Time<Animation>>) {
+        step_animation_clock(&mut animation, frame.delta_secs(), 1.0, clock.animation_pause.paused());
+    }
+
+    let (mut app, entity, _) = creature_with_a_hood();
+    let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
+    let start = Instant::now();
+    let dt = Duration::from_millis(100);
+    app.add_plugins((
+        MinimalPlugins,
+        AssetPlugin::default(),
+        AnimationPlugin,
+        FrameOrderPlugin,
+        crate::creature::clipset::ClipSetPlugin,
+    ))
+    .insert_resource(Time::new_with(Frame::made_at(start)))
+    .insert_resource(TimeUpdateStrategy::ManualDuration(dt))
+    .add_systems(Update, client.in_set(WorldPassSet))
+    .add_systems(Update, animate.after(frame_step).in_set(FrameStepSet));
+
+    let mut clip = AnimationClip::default();
+    clip.set_duration(1.2);
+    let marks = [(0.30, 4), (0.63, 3)].map(|(time, id)| paragon_assets::ClipEvent {
+        time,
+        id,
+        target: 1,
+        text: String::new(),
+    });
+    add_events("mh_c.sw_o_ent.ani", &marks, &mut clip, |_| false);
+    let clip = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
+    let (graph, node) = AnimationGraph::from_clip(clip);
+    let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+    let mut player = AnimationPlayer::default();
+    player.play(node);
+    app.world_mut()
+        .entity_mut(entity)
+        .insert((player, AnimationGraphHandle(graph)));
+
+    let step = |app: &mut App, tick| {
+        app.world_mut().resource_mut::<Time<Frame>>().context_mut().next = Some(start + dt * tick);
+        app.update();
+    };
+    let state = |app: &App| {
+        let c = rules::rules(app.world()).creature(id).unwrap();
+        (
+            c.combat.main_hand_drawn(),
+            c.combat.off_hand_drawn(),
+            c.tree_orders.len(),
+        )
+    };
+    let playhead = |app: &App| {
+        app.world()
+            .get::<AnimationPlayer>(entity)
+            .unwrap()
+            .animation(node)
+            .unwrap()
+            .seek_time()
+    };
+    // EquipL crossed in the last Explore PostUpdate. EquipR crosses with the picker open.
+    for tick in 1..=4 {
+        step(&mut app, tick);
+    }
+    assert!((0.30..0.63).contains(&playhead(&app)));
+    let world = rules::rules_mut(app.world_mut());
+    world.set_game_mode(GameMode::PartyPicker, false);
+    paragon_core::gui::panels::party::kept_pause_lifted(world);
+    for tick in 5..=10 {
+        step(&mut app, tick);
+        assert_eq!(
+            rules::rules(app.world()).game_mode_controller().mode(),
+            GameMode::PartyPicker
+        );
+        assert_eq!(state(&app), (false, false, 0));
+    }
+    assert!(playhead(&app) > 0.63);
+    rules::rules_mut(app.world_mut()).finish_party_picker();
+    for tick in 11..=12 {
+        step(&mut app, tick);
+        assert_eq!(
+            rules::rules(app.world()).game_mode_controller().mode(),
+            GameMode::Explore
+        );
+        assert_eq!(state(&app), (true, true, 2));
+    }
 }

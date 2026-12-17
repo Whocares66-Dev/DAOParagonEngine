@@ -209,7 +209,7 @@ fn answer<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut Appr
 /// (0x007AA726), and the move update run (0x007AA7BA), whose search's first call switches off the auto-cancel modes
 /// (`CheckModalAbilities(1, 0, 0)` at 0x007AA786) and answers as a walk's ([`step_search`]).
 fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee) -> Answer {
-    let (object, now) = (cx.object, cx.now);
+    let object = cx.object;
     step.walk.begun = true;
     let Some(there) = cx.approach_position(step.target, false, 0.0) else {
         return Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED);
@@ -243,7 +243,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         }
         spot
     };
-    host.set_weapon_state(cx.game.world, object, step.mode, now);
+    host.set_weapon_state(cx.game.world, object, step.mode);
     cx.start_approach_timer(step.timeout);
     step.seen = if creature { spot.xy() } else { there.xy() };
     step.renew_ms = approach::USE_SPOT_RENEW_MS;

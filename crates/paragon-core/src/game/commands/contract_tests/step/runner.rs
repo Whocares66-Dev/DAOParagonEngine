@@ -1,6 +1,6 @@
 use super::*;
 use crate::game::carry_out::SubActionList;
-use crate::game::carry_out::sub_actions::{Answer, DrawOn, Entry, Runs, SubAction, run_current_command};
+use crate::game::carry_out::sub_actions::{Answer, Entry, Runs, SubAction, run_current_command};
 use crate::game::cast::use_ability::Casting;
 use crate::game::commands::{JUMP_TO_OBJECT, USE_OBJECT};
 
@@ -75,13 +75,7 @@ fn wait_step(ms: i32, length_ms: i32) -> Entry {
 
 /// A draw or sheathe as a Sheathing's start adds it.
 fn draw_step() -> Entry {
-    Entry::new(
-        SubAction::DrawOrSheathe {
-            begun: false,
-            on: DrawOn::Command,
-        },
-        true,
-    )
+    Entry::draw()
 }
 
 /// A wait of 500 ms, taken, with `spent_ms` of it spent.
@@ -399,7 +393,7 @@ fn a_wait_of_zero_costs_no_step_of_what_follows_it() {
     let draw = s.cmd(c, COMMAND_UNSHEATHE_WEAPONS, &[]).remove(0);
     s.give(c, &draw);
     s.frame(FRAME_MS);
-    assert_eq!(s.bodies[&c].sheathed.len(), 1, "the draw begins in the starting step");
+    assert_eq!(s.bodies[&c].drew.len(), 1, "the draw begins in the starting step");
 }
 
 /// When a wait of T ms starts, the wait shall count none of its starting step and answer 1 in the step at which the
@@ -457,7 +451,7 @@ fn what_follows_a_wait_runs_in_the_step_the_wait_runs_out() {
         for step in 1..=begins {
             s.frame(step_ms);
             assert_eq!(
-                s.bodies[&c].sheathed.len(),
+                s.bodies[&c].drew.len(),
                 usize::from(step == begins),
                 "{case}: step {step}"
             );
@@ -475,11 +469,7 @@ fn a_step_of_no_time_calls_no_sub_action() {
     s.give(c, &draw);
     s.frame(0.0);
     assert_eq!(s.current(c), SHEATHING, "started in the step of 0 ms");
-    assert!(s.bodies[&c].sheathed.is_empty(), "no sub-action called in it");
+    assert!(s.bodies[&c].drew.is_empty(), "no sub-action called in it");
     s.frame(FRAME_MS);
-    assert_eq!(
-        s.bodies[&c].sheathed.len(),
-        1,
-        "the wait and the draw run at the next step"
-    );
+    assert_eq!(s.bodies[&c].drew.len(), 1, "the wait and the draw run at the next step");
 }

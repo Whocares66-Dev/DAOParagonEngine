@@ -159,19 +159,15 @@ pub(super) fn animate_hero(
     } else {
         Vec::new()
     };
-    // Its draw and its sheathing from the tree of its weapon style, with their events; and the upper body's equip
-    // and unequip (108, 109) of its weapon set's overlay tree, for a draw on the move.
-    let mut draw_events = HashMap::default();
+    // Draw and sheathe, including upper-body equip and unequip (108, 109) on the move.
     for row in paragon_core::game::performing::DRAWS
         .into_iter()
         .chain(paragon_core::game::performing::UPPER)
     {
-        let Some(file) = tree_in(base, row) else {
-            continue;
-        };
-        if let Some(made) = maker.read(&file) {
+        if let Some(file) = tree_in(base, row)
+            && let Some(made) = maker.read(&file)
+        {
             own_clips.insert(row, made);
-            draw_events.insert(row, crate::scripting::performer::weapons::weapon_events(install, &file));
         }
     }
     // The movement tree's transition clips (the run's stops and starts, the standing turns).
@@ -274,7 +270,6 @@ pub(super) fn animate_hero(
         for (row, stamp, clip) in action_clips {
             performer.clips.insert_for(stamp, row, clip);
         }
-        performer.events = draw_events;
         performer.set_weapon_set(built.record);
         // Each cycle at its rate: the speed it moves at over the speed it was authored at
         // (animmove: `rate = x / Anim_*Speed`; the game's human row walks at 1.0, runs at 6.0 / 3.62).

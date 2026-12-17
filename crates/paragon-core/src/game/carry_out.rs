@@ -35,7 +35,7 @@ pub use step::turn::{Toward, Turning};
 pub(crate) use step::use_ability::use_approach;
 pub use step::use_object::ApproachMelee;
 pub use step::{CommandHost, StepCx, step_commands, step_object_commands};
-pub use sub_actions::{Answer, DrawOn, Entry, SubAction, SubActionList, queue_temporary_trees_removal};
+pub use sub_actions::{Answer, Entry, SubAction, SubActionList, queue_temporary_trees_removal};
 pub use talk::TalkApproach;
 #[cfg(test)]
 pub(crate) use talk::{EVENT_TYPE_DIALOGUE, TALK_REACH};

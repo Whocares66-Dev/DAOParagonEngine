@@ -14,7 +14,7 @@ use paragon_core::ai::movement::movement_controller::MovementController;
 use paragon_core::ai::pathfinding::grid::WalkGrid;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::carry_out::{self, Carrying, CommandHost};
-use paragon_core::game::commands::CommandData;
+use paragon_core::game::data_arrays::DataArrays;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::World as RulesWorld;
 
@@ -196,8 +196,8 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         }
     }
 
-    fn set_weapon_state(&mut self, world: &mut RulesWorld, object: u32, mode: i32, now: f32) {
-        crate::scripting::performer::combat_moves::drive_weapon_state(world.ecs_mut(), self.entity, object, mode, now);
+    fn set_weapon_state(&mut self, world: &mut RulesWorld, object: u32, mode: i32) {
+        crate::scripting::performer::combat_moves::drive_weapon_state(world.ecs_mut(), self.entity, object, mode);
     }
 
     fn let_clip_run_out(&mut self, world: &mut RulesWorld, row: Option<i32>) {
@@ -292,8 +292,8 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
             .map_or(0, |mut performer| performer.random())
     }
 
-    fn sheathing(&mut self, world: &mut RulesWorld, object: u32, command: &CommandData, now: f32) -> Option<f32> {
-        self.sheathe(world, object, command, now)
+    fn sheathing(&mut self, world: &mut RulesWorld, object: u32, request: &DataArrays) -> Option<f32> {
+        self.sheathe(world, object, request)
     }
 
     fn end_commands(&mut self, world: &mut RulesWorld, object: u32) {
