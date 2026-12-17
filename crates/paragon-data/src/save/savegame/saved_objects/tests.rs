@@ -764,51 +764,86 @@ fn the_quick_bars_come_back_by_bar_and_number() {
     assert!(!world.interface().quickbars.contains_key(&other));
 }
 
-/// #303: a dual-wielding hero restored from a save takes Dual-Weapon Finesse's attack and defense +5 back from its
-/// restored weapons, as the equipment loader's on-equip does in the game (`restore_passives`). Over the player's
-/// `PARAGON_LOAD_TEST=<character>/<slot>` with `PARAGON_ADDINS` (Lyna/Slot_10: the game's own reading after the
-/// load, attack 90.5 and defense 89, in `PARAGON_LOAD_TEST_EXPECT="90.5,89"`).
+/// #303. LoadFromStruct restores the saved modifiers before OnItemEquipped
+/// (0x006C16E0) reapplies the passive for the active pair of weapons.
 #[test]
-#[ignore = "reads the install and the player's save"]
 fn a_saved_dual_wielder_has_its_conditional_passives() {
-    let name = std::env::var("PARAGON_LOAD_TEST").expect("set PARAGON_LOAD_TEST to character/slot");
-    let expected = std::env::var("PARAGON_LOAD_TEST_EXPECT").expect("set PARAGON_LOAD_TEST_EXPECT to attack,defense");
-    let (expected_attack, expected_defense) = expected.split_once(',').expect("attack,defense");
-    let path = paragon_assets::save::find_save(&name).expect("no such save");
-    let save = crate::savegame::open(&path).expect("save");
-    let game = paragon_assets::game_install();
-    // The add-ins' plain copies (PARAGON_ADDINS) and the player's AddIns.xml, as main.rs builds the index: the
-    // hero's weapons are an add-in's.
-    let copies = std::env::var_os("PARAGON_ADDINS").map(std::path::PathBuf::from);
-    let documents = paragon_assets::documents_folder().map(|d| d.join("BioWare").join("Dragon Age"));
-    let cache = std::env::temp_dir().join("paragon-index");
-    let install =
-        paragon_assets::Index::build_with_copies(&game, documents.as_deref(), Some(&cache), copies.as_deref())
-            .expect("index");
-    let mut world = World::default();
-    let hero_rec = save.hero.as_ref().expect("hero");
-    let hero = world.add_as(
-        hero_rec.id,
-        ObjectType::Creature,
-        "player",
-        hero_rec.template.as_deref().unwrap_or(""),
-        OBJECT_INVALID,
-        paragon_core::math::Vec3::from_array(hero_rec.position.unwrap_or([0.0; 3])),
-    );
-    crate::save::test_support::with_install_data(&mut world, &install, |f| {
-        apply_creature(f, hero, hero_rec);
-    });
-    let (attack, defense) = (
-        world.property(hero, 9, paragon_core::world::properties::PropertyValue::Total),
-        world.property(hero, 10, paragon_core::world::properties::PropertyValue::Total),
-    );
-    assert_eq!(
-        (attack, defense),
-        (
-            expected_attack.trim().parse::<f32>().expect("attack"),
-            expected_defense.trim().parse::<f32>().expect("defense")
-        )
-    );
+    use crate::save::test_support::{hero_save, through_das};
+    use paragon_core::game::items::{ItemTemplate, SLOT_MAIN, SLOT_OFFHAND};
+    use paragon_core::tables::{abi_base, bitm_base, passive_abilities};
+    use paragon_core::world::properties::PropertyValue;
+    use paragon_formats::save::Stat;
+
+    const FINESSE: i32 = 11;
+    const ATTACK: i32 = 9;
+    const DEFENSE: i32 = 10;
+
+    struct Tables;
+    impl paragon_core::world::game::Data for Tables {
+        fn item_template(&self, name: &str) -> Option<ItemTemplate> {
+            (name == "sword").then(|| ItemTemplate {
+                base_item: 1,
+                stack: 1,
+                ability: -1,
+                ..Default::default()
+            })
+        }
+
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (abi_base::ID, "AbilityType" | "Passive_ID", FINESSE) => Some(1),
+                (bitm_base::ID, "Type", 1) => Some(2),
+                (passive_abilities::ID, "Conditional", 1) => Some(8),
+                (passive_abilities::ID, "Prop1", 1) => Some(ATTACK),
+                (passive_abilities::ID, "Prop2", 1) => Some(DEFENSE),
+                _ => None,
+            }
+        }
+
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            matches!(
+                (table, column, row),
+                (passive_abilities::ID, "Modifier1" | "Modifier2", 1)
+            )
+            .then_some(5.0)
+        }
+    }
+
+    let sword = |slot: i32, set: i32| SavedItem {
+        template: Some("sword".into()),
+        position: Some([slot as f32, set as f32, 0.0]),
+        stack: Some(1),
+        ..Default::default()
+    };
+    for (offhand_set, bonus) in [(1, 0.0), (0, 5.0)] {
+        let mut save = hero_save();
+        let hero = save.hero.as_mut().unwrap();
+        hero.has_stats = true;
+        hero.talents.push(FINESSE);
+        hero.equipment_set = Some(0);
+        hero.equipment = Some(vec![sword(SLOT_MAIN, 0), sword(SLOT_OFFHAND, offhand_set)]);
+        let modifiers = [(ATTACK, 6.5), (DEFENSE, 4.0)];
+        for (property, value) in modifiers {
+            hero.stats.push(Stat {
+                property,
+                modifier: Some(value),
+                ..Default::default()
+            });
+        }
+        let record = through_das(&save).hero.unwrap();
+        let mut world = World::default();
+        let id = world.hero();
+        let mut f = functions(&mut world);
+        f.game.tables = &Tables;
+        apply_creature(&mut f, id, &record);
+        for (property, value) in modifiers {
+            assert_eq!(
+                world.property(id, property, PropertyValue::Modifier),
+                value + bonus,
+                "property {property}, off-hand set {offhand_set}"
+            );
+        }
+    }
 }
 
 /// Legacy Paragon saves wrote `0` instead of `NO_OBJECT` (`0xFFFF_FFFF`) into unlinked `BODYBAG_ID` (16600),
