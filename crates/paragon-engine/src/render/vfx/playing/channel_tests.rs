@@ -449,6 +449,7 @@ fn cutscene_vfx_drive_animates_emitter_mirrors_crust_visibility_and_cleans_up_on
             Visibility::Visible,
             InheritedVisibility::VISIBLE,
             CutsceneVfxDrive {
+                bursts: vec![],
                 clips: vec![CutsceneClipSample {
                     file: "fxa_test.impa.ani".to_owned(),
                     time: 0.25,

@@ -383,3 +383,13 @@ fn a_clip_without_a_link_keeps_the_clocks_time_and_a_short_list_holds_its_last_k
     let late = linked_clip_time(1.0, 1.0, &KEYS, 0.0).unwrap();
     assert!((late - KEYS[1]).abs() < 1e-6, "{late}");
 }
+
+#[test]
+fn cutscene_emitter_events_use_the_open_left_edge_and_double_precision_marks() {
+    use super::emitter_event_at;
+    assert!(!emitter_event_at(0.5, 0.375, 0.125));
+    assert!(emitter_event_at(0.5, 0.375_000_001, 0.125));
+    assert!(emitter_event_at(0.5, 0.5, 0.0));
+    assert!(!emitter_event_at(0.5, 0.500_000_001, 0.125));
+    assert!(!emitter_event_at(0.5, 0.0, 0.125));
+}

@@ -86,7 +86,7 @@ pub fn step_substeps<S: BorrowMut<ActorState>>(
 /// - the animation weight sum's zeroing (+0x4E4, 0x007DA1EF): the host sums its live clips' weights from zero each
 ///   frame;
 /// - the `dt` handed to each update (0x007DA481): no update here reads it, and the starts that do (a face, a movie)
-///   take theirs from the step's times (`player::starts`);
+///   take theirs from the step's times (`player::starts`), as does the host's emitter sweep (`collect_bursts`);
 /// - the first-update byte's store through the array's default entry (0x007DA4B6): the index is below the list's length
 ///   there, as it was at 0x007DA31C.
 pub fn advance(

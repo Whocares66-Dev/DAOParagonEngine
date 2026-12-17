@@ -142,10 +142,6 @@ const CLIP_END_SLACK: f32 = 0.001;
 /// action's own time, capped at its length less [`CLIP_END_SLACK`], plus its offset (+0x4C), weighted by its curve 0
 /// (`weight`, its value at `t`) over [`step::WEIGHT_SCALE`]. An action linked to movement (`link`, its +0x6C,
 /// and `distances`, +0xC4/+0xC8) has its time from the distances instead ([`linked_clip_time`]).
-///
-/// Not ported: the update's sweep of the clip's own `.evt` events for an actor whose model is its own (+0x154,
-/// 0x007DB7D8 to 0x007DB8D1), which hands each event passed to the model's slot 0x100 (the call at 0x007DB8A8), a
-/// function of the model's class this port leaves to #515.
 pub fn animation_weight(
     start: f32,
     stop: f32,
@@ -158,9 +154,31 @@ pub fn animation_weight(
     if !crate::conversation::cutscene::actor::covers(start, stop, t) {
         return None;
     }
-    let local = (t - start).min(stop - start - CLIP_END_SLACK).max(0.0);
-    let time = linked_clip_time(t - start, link, distances, start_offset).unwrap_or(speed * local + start_offset);
+    let time = animation_time(start, stop, speed, start_offset, (link, distances), t);
     Some(((weight / step::WEIGHT_SCALE).clamp(0.0, 1.0), time))
+}
+
+/// Raw clip time for an animation update, including the final substep at the action's stop.
+/// Unlike a rendered pose, the emitter sweep uses this time without wrapping or quantisation.
+pub fn animation_time(
+    start: f32,
+    stop: f32,
+    speed: f32,
+    start_offset: f32,
+    (link, distances): (f32, &[f32]),
+    t: f32,
+) -> f32 {
+    let local = t - start;
+    let end = stop - start - CLIP_END_SLACK;
+    let capped = if local > end { end.max(0.0) } else { local };
+    linked_clip_time(local, link, distances, start_offset).unwrap_or(speed * capped + start_offset)
+}
+
+/// `ActionPlayAnimation::Update` (0x007DB7D8): compare the single-precision clip clock with
+/// the double in the .evt. An exact hit counts even on a zero-length step.
+pub fn emitter_event_at(clip_time: f32, at: f64, dt: f32) -> bool {
+    let past = f64::from(clip_time) - at;
+    past == 0.0 || (past > 0.0 && past < f64::from(dt))
 }
 
 /// Weight and clip time for a recorded non-overlay clip held on the actor's animation tree after
@@ -176,11 +194,7 @@ pub fn held_animation_weight(
     t: f32,
 ) -> Option<(f32, f32)> {
     let t_clamped = t.clamp(start, stop.max(start));
-    let local = (t_clamped - start)
-        .min((stop - start - CLIP_END_SLACK).max(0.0))
-        .max(0.0);
-    let time =
-        linked_clip_time(t_clamped - start, link, distances, start_offset).unwrap_or(speed * local + start_offset);
+    let time = animation_time(start, stop, speed, start_offset, (link, distances), t_clamped);
     let w = (weight / step::WEIGHT_SCALE).clamp(0.0, 1.0);
     (w > 0.0).then_some((w, time))
 }

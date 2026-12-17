@@ -458,3 +458,110 @@ fn settle_does_not_stop_animations_of_an_acting_creature() {
         bevy::animation::RepeatAnimation::Never
     );
 }
+
+/// A three-frame advance at 30 fps crosses the entire 0.20–0.25 s impact.
+/// Its burst must reach the emitter even though only the duration clip is still live.
+#[test]
+fn finding_byron_keeps_the_pool_burst_across_a_short_impact() {
+    use super::drawing::draw_step;
+    use crate::conversation::cutscene::loading::{prepare, read_cut};
+    use crate::render::vfx::{
+        CutsceneVfxDrive,
+        asset::EffectAsset,
+        emitter::{EmitterSim, blueprints},
+        playing::{VisualEffect, advance_effects, life_of},
+    };
+    use bevy::ecs::world::CommandQueue;
+    use paragon_core::rendering::emitter::sim::{Frame, Lcg};
+
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let mut playing = play(read_cut(&install, "bhn100cs_finding_byron").unwrap());
+    assert_eq!(playing.cut.fps, 30);
+    let pool = playing
+        .cut
+        .actors
+        .iter()
+        .position(|a| a.model == "fxa_bl_pool_s_p")
+        .unwrap();
+
+    let model = paragon_assets::Effect::parse(&install.read("fxa_bl_pool_s_p.mmh").unwrap()).unwrap();
+    let item = model.items.iter().position(|i| i.name == "s_po_deca_f").unwrap();
+    let asset = std::sync::Arc::new(EffectAsset {
+        emitters: blueprints(&model),
+        effect: model,
+        ..default()
+    });
+    let bp = asset.emitter(item).unwrap();
+    let mut app = App::new();
+    app.init_resource::<Time<crate::frame::Animation>>()
+        .init_resource::<Assets<crate::render::material::effects::DaoVfxMesh>>();
+    seam::rules_into(app.world_mut(), paragon_core::world::World::default());
+    app.insert_resource(crate::world::level::Install(install))
+        .init_resource::<Assets<AnimationGraph>>()
+        .init_resource::<Assets<AnimationClip>>()
+        .init_resource::<crate::audio::creature_sound::ClipNames>()
+        .init_resource::<crate::creature::anim::ClipCache>()
+        .init_resource::<Dialogue>()
+        .init_resource::<Cutscenes>()
+        .add_message::<crate::audio::creature_sound::ClipSound>();
+    let world = app.world_mut();
+    let entity = world.spawn((Transform::default(), CutsceneVfxDrive::default())).id();
+    let mut fx = VisualEffect::new(asset.clone(), life_of(&asset, true), entity, entity);
+    fx.cutscene_actor = Some(entity);
+    fx.emitters.push(EmitterSim::bare(item, bp));
+    let effect = world.spawn(fx).id();
+    let mut rng = Lcg::default();
+    playing.actors[pool].entity = Some(entity);
+    world.resource_mut::<Cutscenes>().playing = Some(playing);
+    world.run_system_cached(prepare).unwrap();
+    let mut playing = world.resource_mut::<Cutscenes>().playing.take().unwrap();
+    playing.step(0.0);
+    playing.step(0.0);
+
+    let mut later = CommandQueue::default();
+    for (frames, at) in [(2.0, 2_u8), (3.0, 5), (3.0, 8), (1.0, 9)] {
+        let sought = playing.step(frames / 30.0);
+        assert!(!sought);
+        assert!((playing.stepped - f32::from(at) / 30.0).abs() < 1e-5);
+        world
+            .run_system_cached_with(draw_step, (&mut playing, &mut later, sought))
+            .unwrap();
+        later.apply(world);
+        let drive = world.get::<CutsceneVfxDrive>(entity).unwrap();
+        if at == 8 {
+            assert_eq!(drive.clips.len(), 1);
+            assert_eq!(drive.clips[0].file, "fxa_bl_pool_s_p.dura.ani");
+        }
+        let dt = frames / 30.0;
+        crate::frame::step_animation_clock(
+            &mut world.resource_mut::<Time<crate::frame::Animation>>(),
+            dt,
+            1.0,
+            false,
+        );
+        world.run_system_cached(advance_effects).unwrap();
+        let mut fx = world.get_mut::<VisualEffect>(effect).unwrap();
+        let frame = Frame {
+            step: fx.step,
+            real_seconds: dt,
+            physics_seconds: dt,
+            node: default(),
+            carrier: default(),
+            orientation: paragon_core::math::Quat::IDENTITY,
+            target: None,
+            emit: true,
+            seen: true,
+            opacity: 1.0,
+            teleported: false,
+            presimulate: 0.0,
+            eye: default(),
+            scale: 1.0,
+        };
+        let sim = &mut fx.emitters[0];
+        assert_eq!(sim.is_armed(), at == 8, "frame {at}");
+        sim.update(bp, &frame, None, &mut rng);
+        assert_eq!(sim.particles().len(), usize::from(at >= 8), "frame {at}");
+    }
+}

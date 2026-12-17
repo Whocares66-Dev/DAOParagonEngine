@@ -295,3 +295,48 @@ fn apply_gad_step_0x007d92e0_samples_the_travel_since_the_action_started() {
     );
     assert_eq!(travel_at(&action_of(POSITION), START), (None, None));
 }
+
+/// The action update visits the start and stop even when the final pose has moved on.
+/// A seek can hit a mark exactly. It doesn't fire every earlier mark of an offset clip.
+#[test]
+fn cutscene_bursts_use_each_live_substep_including_the_stop() {
+    use crate::conversation::cutscene::actor::VfxClip;
+    use paragon_assets::ClipEvent;
+
+    let action = timed(
+        Kind::PlayAnimation(PlayAnimation {
+            speed: 1.0,
+            start_offset: 0.5,
+            ..blank_animation()
+        }),
+        1.0,
+        1.25,
+    );
+    let mut playing = play(cut_of(2.0, vec![unturned(vec![action])]));
+    let event = |time, name: &str| ClipEvent {
+        time,
+        text: name.into(),
+        ..default()
+    };
+    playing.actors[0].vfx_clips.insert(
+        0,
+        VfxClip {
+            file: "impact.ani".into(),
+            events: [
+                event(0.0, "stale"),
+                event(0.5, "first"),
+                event(0.5, ""),
+                event(0.7, "last"),
+                event(0.75, "past cap"),
+            ]
+            .into(),
+        },
+    );
+    playing.step_to(1.5, 0.875, false, &default(), None);
+    assert_eq!(std::mem::take(&mut playing.actors[0].bursts), ["first", "last"]);
+    playing.step_to(1.75, 1.5, true, &default(), None);
+    assert!(playing.actors[0].bursts.is_empty());
+
+    playing.step_to(1.0, 1.0, false, &default(), None);
+    assert_eq!(playing.actors[0].bursts, ["first"]);
+}

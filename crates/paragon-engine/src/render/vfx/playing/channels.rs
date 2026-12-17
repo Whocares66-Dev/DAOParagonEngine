@@ -31,6 +31,8 @@ pub(crate) struct CutsceneClipSample {
 #[derive(Component, Clone, Debug, Default, PartialEq)]
 pub(crate) struct CutsceneVfxDrive {
     pub(crate) clips: Vec<CutsceneClipSample>,
+    /// One-shot events for the actor's effect, consumed even if it has no channels.
+    pub(crate) bursts: Vec<String>,
 }
 
 /// A VFX mesh node's drawing in an effect (a node whose blueprint is a VFX mesh's, `ObjectNodeVFXMesh`): the item its
@@ -394,7 +396,7 @@ pub(crate) fn advance_effects(
     install: Option<Res<crate::world::level::Install>>,
     mut effects: Query<(Entity, &mut VisualEffect)>,
     mut transforms: Query<&mut Transform>,
-    cutscene_drives: Query<&CutsceneVfxDrive>,
+    mut cutscene_drives: Query<&mut CutsceneVfxDrive>,
     actor_visibility: Query<&InheritedVisibility>,
     mut node_visibility: Query<&mut Visibility>,
     drawn: Query<&MeshMaterial3d<DaoVfxMesh>>,
@@ -435,10 +437,23 @@ pub(crate) fn advance_effects(
                 };
                 vis.set_if_neq(wanted);
             }
+            let mut drive = cutscene_drives.get_mut(actor).ok();
+            if let Some(drive) = &mut drive
+                && !drive.bursts.is_empty()
+            {
+                let state = effect.bypass_change_detection();
+                let mut armed = false;
+                for name in drive.bursts.drain(..) {
+                    armed |= super::lifetime::arm_bursts(&mut state.emitters, &state.asset, &name);
+                }
+                if armed {
+                    effect.set_changed();
+                }
+            }
             drive_cutscene_channels(
                 &mut commands,
                 &mut effect,
-                cutscene_drives.get(actor).ok(),
+                drive.as_deref(),
                 install,
                 &mut indices,
                 &mut keyed_scratch,

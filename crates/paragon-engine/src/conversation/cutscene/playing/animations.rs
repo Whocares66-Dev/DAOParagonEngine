@@ -59,6 +59,48 @@ pub(in super::super) fn idle_clip(
 }
 
 impl Playing {
+    /// The emitter sweep follows the times of [`rules::step::step_substeps`]. Each PlayAnimation
+    /// update runs even on seeks, independently of pose weight and sound flags.
+    pub(super) fn collect_bursts(&mut self, before: f32, times: &[f32]) {
+        for &i in &self.step_order {
+            let acted = &mut self.actors[i];
+            for (&n, clip) in &acted.vfx_clips {
+                if clip.events.is_empty() {
+                    continue;
+                }
+                let action = &self.cut.actors[i].actions[n];
+                let Kind::PlayAnimation(anim) = &action.kind else {
+                    continue;
+                };
+                let mut previous = before;
+                for &t in times {
+                    let dt = t - previous;
+                    previous = t;
+                    if !rules::actor::live(action.start, action.stop, t) {
+                        continue;
+                    }
+                    let time = rules::player::animation_time(
+                        action.start,
+                        action.stop,
+                        anim.speed,
+                        anim.start_offset,
+                        (anim.link_to_movement, &anim.link_distances),
+                        t,
+                    );
+                    for event in clip.events.iter() {
+                        // TriggerEmitterBurst sets a bit. Repeated hits before simulation arm it once.
+                        if !event.text.is_empty()
+                            && rules::player::emitter_event_at(time, event.time, dt)
+                            && !acted.bursts.iter().any(|name| name.eq_ignore_ascii_case(&event.text))
+                        {
+                            acted.bursts.push(event.text.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// An actor's animations live at t, each its action, weight and clip time.
     pub(in super::super) fn weights(&self, actor: usize) -> Vec<(usize, f32, f32)> {
         let t = self.stepped;

@@ -3,6 +3,12 @@ use bevy::prelude::*;
 use paragon_core::animation::clip_set::Sampling;
 use paragon_core::conversation::cutscene::{self as rules, step};
 
+/// Resolved animation on a cutscene effect. Several actions can share one event track.
+pub(super) struct VfxClip {
+    pub(super) file: String,
+    pub(super) events: std::sync::Arc<[paragon_assets::ClipEvent]>,
+}
+
 /// An actor as played: what draws it, and its place as of t.
 #[derive(Default)]
 pub(super) struct Acted {
@@ -27,7 +33,9 @@ pub(super) struct Acted {
     pub(super) clips: HashMap<usize, Clip>,
     /// Resolved `.ani` filenames for `PlayAnimation` actions on actors that carry a [`crate::render::vfx::CutsceneVfxDrive`],
     /// keyed by action index, so VFX channels are driven even when the model has no Bevy `AnimationPlayer`.
-    pub(super) vfx_clips: HashMap<usize, String>,
+    pub(super) vfx_clips: HashMap<usize, VfxClip>,
+    /// Named bursts reached since the last draw, even from actions that have already ended.
+    pub(super) bursts: Vec<String>,
     /// Tiny-weight rest-pose clip on `layers.base` covering bones targeted by additive clips in
     /// this cutscene, so `layers.add` never blends against `Vec3::ZERO`/`Quat::IDENTITY` when no
     /// normal/override clip keys those bones.

@@ -86,7 +86,7 @@ pub(super) fn draw_step(
             insert_if_changed(&mut commands, entity, HeldRoom(room));
         }
     }
-    // Whether the cut's clips' events fire (the player's +0x11B, `CutscenePlayer::Load` 0x007E1910): the file's field
+    // Whether the cut's clips' sound events fire (the player's +0x11B, `CutscenePlayer::Load` 0x007E1910): the file's field
     // 5012 as the reader takes it, on for any byte but 0 and where the file has none.
     let fires = playing.cut.clip_events;
     for i in 0..playing.actors.len() {
@@ -97,7 +97,7 @@ pub(super) fn draw_step(
         if sought {
             // Inferred (#169): the seek's `ResetActions` (0x007D0B20) runs each action's slot 0xC,
             // ActionPlayAnimation's unread; taken as starting its clips again, so that the jump's span fires none of
-            // their events.
+            // their sound events.
             acted.heard.clear();
         }
         let Ok((mut at, player, vfx_drive)) = actors.get_mut(entity) else {
@@ -163,14 +163,17 @@ pub(super) fn draw_step(
             && !playing.actors[i].vfx_clips.is_empty()
         {
             let live = playing.weights(i);
-            let acted = &playing.actors[i];
+            let acted = &mut playing.actors[i];
+            if !acted.bursts.is_empty() {
+                vfx_drive.bursts.append(&mut acted.bursts);
+            }
             vfx_clips.clear();
             for &(n, weight, clip_time) in &live {
                 if weight > 0.0
-                    && let Some(file) = acted.vfx_clips.get(&n)
+                    && let Some(clip) = acted.vfx_clips.get(&n)
                 {
                     vfx_clips.push(crate::render::vfx::CutsceneClipSample {
-                        file: file.clone(),
+                        file: clip.file.clone(),
                         time: clip_time,
                         weight,
                     });

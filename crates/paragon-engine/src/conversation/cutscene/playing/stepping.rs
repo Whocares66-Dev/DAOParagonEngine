@@ -190,6 +190,7 @@ impl Playing {
         self.with_step_ctx(random, grid, |ctx, host, actors, positions| {
             step::step_substeps(ctx, host.order, &times, play_all, positions, actors, &mut player);
         });
+        self.collect_bursts(before, &times);
         self.camera_id = player.camera_id;
         self.fog_action = player.fog;
         self.offset = player.offset.glam();

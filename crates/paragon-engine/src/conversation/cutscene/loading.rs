@@ -372,6 +372,7 @@ pub(super) fn prepare(
             acted.on_graph = false;
             acted.clips.clear();
             acted.vfx_clips.clear();
+            acted.bursts.clear();
             acted.pose = None;
             acted.entering = None;
             acted.transition = None;
@@ -463,7 +464,8 @@ pub(super) fn prepare(
                     continue;
                 }
                 if let Some(file) = install.0.tree_node_clip(tree_name, &animation.animation) {
-                    acted.vfx_clips.insert(n, file);
+                    let events = crate::scripting::performer::clips::clip_events(&install.0, &file).unwrap_or_default();
+                    acted.vfx_clips.insert(n, super::actor::VfxClip { file, events });
                 }
             }
         }
