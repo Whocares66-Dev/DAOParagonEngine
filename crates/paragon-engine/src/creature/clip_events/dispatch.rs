@@ -112,8 +112,7 @@ struct EventBody<'a> {
 
 impl ClipEventBody for EventBody<'_> {
     fn current_ability_clip(&self, world: &paragon_core::world::World, object: u32, file: &str) -> bool {
-        use crate::audio::creature_sound::ClipNames;
-        use crate::creature::clipset::{ClipSet, MOVEMENT_ANIMATION, event_row};
+        use crate::creature::clipset::{MOVEMENT_ANIMATION, event_row};
 
         let ecs = world.ecs();
         let Some(row) = world.playing(object).filter(|&row| row != MOVEMENT_ANIMATION) else {
@@ -122,17 +121,8 @@ impl ClipEventBody for EventBody<'_> {
         let Some(entity) = crate::scripting::objects::drawing_in(ecs, object) else {
             return false;
         };
-        let Some(node) = ecs.get::<ClipSet>(entity).and_then(ClipSet::main) else {
-            return false;
-        };
-        let graph = ecs
-            .get::<AnimationGraphHandle>(entity)
-            .and_then(|handle| ecs.get_resource::<Assets<AnimationGraph>>()?.get(&handle.0));
-        let Some((name, _)) = graph.and_then(|g| ecs.get_resource::<ClipNames>()?.at_node(g, node)) else {
-            return false;
-        };
-        // The graph identifies the file. The row's AnimName may map to an earlier alias.
-        name.eq_ignore_ascii_case(file.strip_suffix(".ani").unwrap_or(file))
+        // The row's AnimName may map to an earlier alias.
+        super::main_clip(ecs, entity, file).is_some()
             && event_row(
                 row,
                 ecs.get_resource::<crate::world::level::Install>().map(|i| i.0.as_ref()),

@@ -83,7 +83,7 @@ fn a_fade_moves_by_the_frames_whole_milliseconds_over_500() {
         if row.shown_again {
             show(&mut w, p, true);
         }
-        fade_frame_of(&mut w, row.frame, row.frame);
+        fade_frame_of(&mut w, row.frame);
         assert_eq!(alpha(&w, p), row.after, "{}", row.name);
     }
     // The 24-bit x87 (0x00865D67) rounds the step before subtracting it from the previous alpha.
@@ -97,7 +97,7 @@ fn a_fade_moves_by_the_frames_whole_milliseconds_over_500() {
     // A 24-bit product at 0x004CB243 is 33 ms for this frame (0x00865D67).
     let (mut w, p) = fading_world();
     show(&mut w, p, false);
-    fade_frame_of(&mut w, 0.033, 0.033);
+    fade_frame_of(&mut w, 0.033);
     assert_eq!(alpha(&w, p), 0.934);
 }
 
@@ -454,49 +454,30 @@ fn the_band_pass_shows_by_the_detail_levels_distance() {
     assert!(!shown_at(&w, a, 40.0) && !shown_at(&w, b, 40.0));
 }
 
-#[derive(Debug)]
-struct Away {
-    name: &'static str,
-    paused: bool,
-    /// Game seconds of each of the frames, each 300 ms of render time.
-    game_seconds: f32,
-    away: f64,
-}
-
-/// When a hidden object's fade has ended (the update after its alpha reached 0), the object shall be out of the scene
-/// and count the game time it stays out from then, none while the game is paused, its fade running on the render clock in a pause too. [`ClientAIMaster::Update`
-/// 0x0064A2D0 and `UpdateObjectsPaused` 0x0064A100 both run `UpdateFade` 0x00695A90 on the render timer]
-/// Effect animations subtract time away before checking which marks their clips crossed.
+/// The normal and paused client passes (0x0064A2D0, 0x0064A100) both step fades on the
+/// render clock. A creature at zero alpha remains listed until the next update.
 #[test]
-fn a_faded_out_object_counts_the_game_time_away_and_a_pause_counts_none() {
-    #[rustfmt::skip]
-    let rows = [
-        Away { name: "running", paused: false, game_seconds: 0.3, away: 0.6 },
-        Away { name: "paused", paused: true, game_seconds: 0.0, away: 0.0 },
-    ];
-    for row in rows {
-        let mut w = bare_world();
-        let here = area_of(&w, w.hero());
-        let c = object(&mut w, here, ObjectType::Creature, "c", Vec3::ZERO);
-        pause(&mut w, row.paused);
+fn a_creature_fades_out_and_reenters_the_scene_even_when_paused() {
+    for paused in [false, true] {
+        // SetVisible registers a show before the area lookup, but only starts the fade in an area.
+        let (mut w, here) = world();
+        let c = creature(&mut w, here, "c", Vec3::ZERO);
+        assert!(pause(&mut w, paused));
+        assert_eq!(animation_paused(&w), paused);
         show(&mut w, c, false);
-        fade_frame_of(&mut w, 0.3, row.game_seconds);
-        assert!(in_scene(&w, c), "{}: still fading", row.name);
-        fade_frame_of(&mut w, 0.3, row.game_seconds);
-        assert_eq!(alpha(&w, c), 0.0, "{}", row.name);
-        fade_frame_of(&mut w, 0.0, 0.0);
-        assert!(!in_scene(&w, c), "{}: the fade ended", row.name);
-        for _ in 0..2 {
-            fade_frame_of(&mut w, 0.3, row.game_seconds);
-        }
-        assert!(
-            (time_away(&w, c) - row.away).abs() < 1e-4,
-            "{}: {}",
-            row.name,
-            time_away(&w, c)
-        );
+        fade_frame(&mut w, 250);
+        assert_eq!(alpha(&w, c), 0.5);
+        fade_frame(&mut w, 250);
+        assert_eq!(alpha(&w, c), 0.0);
+        assert!(in_scene(&w, c));
+        fade_frame(&mut w, 0);
+        assert!(!in_scene(&w, c));
+        fade_frame(&mut w, 500);
+        assert!(!in_scene(&w, c));
         show(&mut w, c, true);
-        assert!(in_scene(&w, c), "{}: shown again, in the scene at once", row.name);
+        assert!(in_scene(&w, c));
+        fade_frame(&mut w, 250);
+        assert_eq!(alpha(&w, c), 0.5);
     }
 }
 

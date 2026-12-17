@@ -193,7 +193,7 @@ mod figure_tests {
         let (entity, id) = creature(&mut app);
         crate::scripting::rules::with_tables(app.world_mut(), |game| {
             set_visibility_immediate(game.world, id, true);
-            set_visible(game, id, true, 0.0, 0.0);
+            set_visible(game, id, true, 0.0);
         });
         if turn {
             app.insert_resource(crate::scripting::world_pass::PassCreature {

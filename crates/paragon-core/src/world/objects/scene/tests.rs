@@ -29,9 +29,9 @@ fn a_frames_fade_ends_leave_the_survivors_in_their_order() {
         scene.set_target(false);
         scene.alpha = 0.1;
     }
-    tick_scene(&mut w, 0.1, 0.1);
+    tick_scene(&mut w, 0.1);
     assert_eq!(listed(&w), made, "at nothing: still listed until the next update");
-    tick_scene(&mut w, 0.1, 0.1);
+    tick_scene(&mut w, 0.1);
     assert_eq!(listed(&w), [700, 750]);
 }
 
@@ -40,7 +40,7 @@ const ITEM_VISUAL: i32 = 77;
 
 /// `SetVisible` (slot 79) asked of `o` by a caller handed the game (no tables), with no frame's step.
 fn visible(w: &mut World, o: u32, shown: bool) {
-    set_visible(&mut crate::scripting::delivery::functions(w).game, o, shown, 0.0, 0.0);
+    set_visible(&mut crate::scripting::delivery::functions(w).game, o, shown, 0.0);
 }
 
 /// When a creature is hidden or shown, its equipped items' effects shall be taken off at once (their visuals
@@ -149,8 +149,8 @@ fn visibility_changes_update_ai_and_clip_events_even_during_a_fade() {
         assert_eq!(crate::ai::movement::on_anim_event(&w, c), shown);
         assert!(drawn(&w, c), "the model stays drawn while fading out");
         if finish_fade {
-            tick_scene(&mut w, 1.0, 1.0);
-            tick_scene(&mut w, 1.0, 1.0);
+            tick_scene(&mut w, 1.0);
+            tick_scene(&mut w, 1.0);
             assert!(!drawn(&w, c));
         }
     }
@@ -182,10 +182,10 @@ fn ecs_proof_zero_alpha_still_owes_the_last_client_update() {
     w.party_state_mut().selection.put(&[hero]);
     set_visibility_target(&mut w, c, false);
     assert!(w.visible_order().contains(&c));
-    tick_scene(&mut w, 0.5, 0.1);
+    tick_scene(&mut w, 0.5);
     assert_eq!(draw_alpha(&w, c), 0.0);
     assert_eq!(w.client_secs(c, 0.1), Some(0.1));
-    tick_scene(&mut w, 0.01, 0.01);
+    tick_scene(&mut w, 0.01);
     assert!(!w.visible_order().contains(&c));
 }
 
@@ -199,9 +199,9 @@ fn a_settled_show_leaves_the_camera_fade_alone() {
     set_fade(&mut w, o, 0.25);
     set_visibility_target(&mut w, o, false);
     set_visibility_target(&mut w, o, true);
-    tick_scene(&mut w, 0.1, 0.1);
+    tick_scene(&mut w, 0.1);
     assert_eq!(scene_alpha(&w, o), 0.25);
     set_visibility_target(&mut w, o, false);
-    tick_scene(&mut w, 0.1, 0.1);
+    tick_scene(&mut w, 0.1);
     assert!(scene_alpha(&w, o) < 0.25);
 }

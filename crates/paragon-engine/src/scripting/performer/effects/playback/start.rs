@@ -1,15 +1,12 @@
 //! Starting a newly dominant effect pose.
 
-use super::super::{
-    Pose, PoseAccess,
-    clips::{load_chain, pose_clip},
-};
+use super::super::{Pose, PoseAccess, clips::load_chain};
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::clips::TABLE_APPEARANCE_ROWS;
 use crate::scripting::rules;
 use bevy::prelude::*;
 use paragon_core::animation::sync_align::SyncRequest;
-use paragon_core::game::effects::animation::{PoseClip, TYPE_PARALYZE, effect_start_row};
+use paragon_core::game::effects::animation::{TYPE_PARALYZE, effect_start_row};
 use paragon_core::world::game::Data;
 
 pub(super) fn start_pose(
@@ -23,7 +20,7 @@ pub(super) fn start_pose(
     now: f32,
     replacing_paralysis: bool,
     top: (i32, i32, i32, u32, u32),
-) -> Option<()> {
+) {
     let (kind, animation, ability, partner, creator) = top;
     // ExecuteEffect (0x007AACFD) asks SkipToStateLoop about GetNextAnimation.
     let world = paragon_core::world::World::from_ecs(access.p0());
@@ -35,7 +32,7 @@ pub(super) fn start_pose(
     if replacing_paralysis {
         let mut p = access.p1();
         let Ok((_, _, _, mut player, ..)) = p.creatures.get_mut(entity) else {
-            return None;
+            return;
         };
         player.resume_all();
         access.p3().set_paused(commands, holder, false); // 0x0069F590
@@ -51,7 +48,7 @@ pub(super) fn start_pose(
     {
         let mut p = access.p1();
         let Ok((_, _, mut performer, ..)) = p.creatures.get_mut(entity) else {
-            return None;
+            return;
         };
         performer.pose = None;
         // The effect's creator, another creature, lends its override tree: sub-action 51 (`ExecuteEffect`
@@ -83,12 +80,12 @@ pub(super) fn start_pose(
     if kind != TYPE_PARALYZE {
         access.p3().take_sync_flags(holder, kind, repeat);
     }
-    // The commands wait and go on after the pose; the clip of the effect, for its impacts.
+    // The commands wait and go on after the pose.
     let shown_clip = {
         let mut p = access.p1();
         let Ok((_, _, mut performer, mut player, _, mut walker, graph, rest, tree, _)) = p.creatures.get_mut(entity)
         else {
-            return None;
+            return;
         };
         walker.stop_movement(true);
         walker.stop_pending = false;
@@ -104,7 +101,7 @@ pub(super) fn start_pose(
                 .assets
                 .load_row(install, graph, rest, *tree, &mut performer, animation)
             else {
-                return Some(());
+                return;
             };
             load_chain(data, animation, |r| {
                 // 0x007A4D5F
@@ -121,14 +118,9 @@ pub(super) fn start_pose(
             access.p3().set_paused(commands, holder, true);
             let mut p = access.p1();
             let Ok(mut performer) = p.creatures.get_mut(entity).map(|(_, _, performer, ..)| performer) else {
-                return None;
+                return;
             };
-            performer.pose = Some(Pose {
-                kind,
-                row: 0,
-                ending: false,
-                clip: PoseClip::default(),
-            });
+            performer.pose = Some(Pose { kind, ending: false });
         }
         Some(length) => {
             // A clear queued by the apply preceded this play and must leave its placement alone.
@@ -151,18 +143,11 @@ pub(super) fn start_pose(
                 });
             });
             let mut p = access.p1();
-            let Ok((_, _, mut performer, .., tree, _)) = p.creatures.get_mut(entity) else {
-                return None;
+            let Ok((_, _, mut performer, ..)) = p.creatures.get_mut(entity) else {
+                return;
             };
-            let clip = pose_clip(install, *tree, &performer, animation, length, repeat, now);
-            performer.pose = Some(Pose {
-                kind,
-                row: animation,
-                ending: false,
-                clip,
-            });
+            performer.pose = Some(Pose { kind, ending: false });
             debug!("{now:.2} s: object {object} shows effect {kind}: row {animation} ({length:.2} s)");
         }
     }
-    Some(())
 }

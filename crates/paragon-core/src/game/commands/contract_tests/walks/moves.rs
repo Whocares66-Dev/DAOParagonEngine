@@ -1140,7 +1140,6 @@ fn undrawn_move_uses_combat_speed_flag_independent_of_combat_state() {
             c,
             false,
             0.0,
-            0.0,
         );
         crate::world::objects::scene::set_visibility_immediate(&mut w, c, false);
         assert!(
@@ -1403,13 +1402,7 @@ fn an_unlisted_melee_attacker_advances_on_its_command_updates() {
     set_health(&mut w, foe, 10.0);
     into_combat(&mut w, c);
     w.activity_mut(c).unwrap().ai_level.level = 2;
-    scene::set_visible(
-        &mut crate::scripting::delivery::functions(&mut w).game,
-        c,
-        false,
-        0.0,
-        0.0,
-    );
+    scene::set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, false, 0.0);
     scene::set_visibility_immediate(&mut w, c, false);
     assert!(!scene::controller_drawn(&w, c));
     queue(

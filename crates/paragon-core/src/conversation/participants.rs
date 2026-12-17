@@ -258,7 +258,7 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn Scripts, object: u32) -
     // frame's step is given (as `party::active_changed`).
     scripts.with_game(world, &mut |game| {
         crate::world::objects::script_commands::set_active(game, object, true);
-        crate::world::objects::scene::set_visible(game, object, true, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(game, object, true, 0.0);
     });
     // `CCObject::SaveLodState` (CALL 0x006952A0 at 0x007F24C9), before the module is told.
     let model_level = world.get_model_lod_level(object);

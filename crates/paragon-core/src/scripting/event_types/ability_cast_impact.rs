@@ -56,6 +56,11 @@ pub fn direct(cast: Cast) -> EventData {
     e
 }
 
+/// The optional fourth integer of an animation hit (0x006AF539).
+pub(crate) fn not_left(text: &str) -> Option<i32> {
+    (!text.is_empty()).then(|| i32::from(!text.starts_with("Left")))
+}
+
 /// `CCCreature::RaiseAbilityImpact` (0x006AF430), an animation's impact: creator the creature; objects 0 to 2; the
 /// target field the record's target; ints 0 to 2, int 3 where the event's string gives one; vector 0 (0x006AF4DA..
 /// 0x006AF5C6).

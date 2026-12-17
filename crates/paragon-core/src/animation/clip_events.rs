@@ -316,15 +316,9 @@ fn creature_reader(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &Cl
             }
         }
         ClipEventKind::AbilityImpact => {
-            // ExecuteEffect (51) sweeps its own looping poses, including skipped cycles.
-            // A use's one-shot clip raises every impact in the client pass (0x006C0C75).
-            if game
-                .world
-                .orders(creature)
-                .and_then(|o| o.current.as_ref())
-                .is_some_and(|c| c.kind == crate::game::commands::USE_ABILITY)
-                && body.current_ability_clip(game.world, creature, &event.clip)
-            {
+            // RaiseAbilityImpact (0x006AF47B) checks the playing row and the armed cast.
+            // Both UseAbility and ExecuteEffect hear the mark before the world advances.
+            if body.current_ability_clip(game.world, creature, &event.clip) {
                 crate::game::combat::ability::animation_impact(game.world, game.tables, creature, text);
             }
         }
@@ -567,7 +561,10 @@ mod tests {
         assert!(drain(&mut s).is_empty());
         s.w.orders_mut(owner).unwrap().current.as_mut().unwrap().kind = EXECUTE_EFFECT;
         s.raise(owner, 7, "Left");
-        assert!(drain(&mut s).is_empty(), "a pose owns its marks");
+        assert_eq!(drain(&mut s), [(10, Some(0))]);
+        s.w.creature_data_mut(owner).cast = CastRecord::RESET;
+        s.raise(owner, 7, "Left");
+        assert!(drain(&mut s).is_empty(), "a released cast cannot hit again");
     }
 
     /// The nodes hidden and shown so far, by name.

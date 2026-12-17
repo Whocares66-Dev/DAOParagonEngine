@@ -1563,7 +1563,7 @@ fn icons_of(layer: &FloatyLayer, owner: u32) -> Vec<u32> {
 
 /// `CCObject::SetVisible` (0x0069A950) with no fade: object `id` shown or hidden.
 fn show(w: &mut crate::world::World, id: u32, shown: bool) {
-    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(w).game, id, shown, 0.0, 0.0);
+    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(w).game, id, shown, 0.0);
 }
 
 /// A world with `n` creatures in area 1, their ids.
@@ -2849,7 +2849,6 @@ fn update_0x00764820_raises_the_place_by_the_height_and_a_tenth() {
         &mut crate::scripting::delivery::functions(&mut h.w).game,
         ids[0],
         false,
-        0.0,
         0.0,
     );
     assert_eq!(raised(&h, ids[0]), None);

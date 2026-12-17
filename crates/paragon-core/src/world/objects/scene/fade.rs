@@ -5,7 +5,6 @@ use crate::world::resources::VisibleOrder;
 use crate::world::state::object::model_state::ModelState;
 use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::object_table::ObjectId;
-use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::prelude::Mut;
 
 /// The double 500.0 at 0x00B03AA8, which `CCObject::UpdateFade` (0x00695A90, `FDIV` at 0x00695B0F and 0x00695B9F)
@@ -17,27 +16,15 @@ fn get_delta_milliseconds(delta: f32) -> i32 {
     paragon_math::time::ms_of(delta) as i32
 }
 
-pub(super) struct FadeFrame {
-    step: f32,
-    game_dt: f32,
-}
-
-impl FadeFrame {
-    pub(super) fn new(dt: f32, game_dt: f32) -> Self {
-        let ms = get_delta_milliseconds(dt) as u32;
-        Self {
-            step: ms as f32 / FADE_MILLISECONDS,
-            game_dt,
-        }
-    }
+pub(super) fn fade_delta(dt: f32) -> f32 {
+    let ms = get_delta_milliseconds(dt) as u32;
+    ms as f32 / FADE_MILLISECONDS
 }
 
 /// One `UpdateFade` (0x00695A90) of a scene: the alpha moves by the frame's whole milliseconds over 500 (the render
 /// timer's `GetDeltaMilliseconds` 0x004CB240: `EclipseGame` +0xB8, a plain `ITimer` on the wall clock, updated once a
-/// frame by `UpdateRenderTimer` 0x00402690), toward 1 shown and toward 0 hidden. A frame spent out of the scene counts its
-/// `game_dt` for [`Scene::away`]. A frame of no whole millisecond
-/// still steps: past the state test the exe runs the branches whatever the delta (0x00695B45), so a fade whose target
-/// is reached settles on it, the alpha moving by nothing.
+/// frame by `UpdateRenderTimer` 0x00402690), toward 1 shown and toward 0 hidden. A frame of no whole millisecond
+/// still settles a fade whose alpha already reached its target (0x00695B45).
 ///
 /// The step is the exe's x87 arithmetic: the milliseconds, read unsigned (`FILD` with 2^32 added to a negative,
 /// 0x00695B03-0x00695B09), over the double 500 ([`FADE_MILLISECONDS`]). The game thread rounds both the division
@@ -47,13 +34,8 @@ impl FadeFrame {
 /// The step that brings a hidden object's alpha to 0 leaves it registered and in the scene, drawn at nothing, and the
 /// next update's end branch unregisters it (0x00695B52-0x00695B85, [`Scene::settled`]). An object off the client
 /// master's list is not stepped: `ClientAIMaster::Update` (0x0064A2D0) walks the list alone.
-pub(super) fn step_fade(scene: &mut Scene, frame: &FadeFrame, target: f32) {
-    let FadeFrame { step, game_dt, .. } = *frame;
-    if scene.settled == Some(scene.target) || !scene.listed {
-        // Out of the scene: the object's clock does not run there (Paragon's own count, [`Scene::away`]).
-        if !scene.listed && scene.alpha <= 0.0 {
-            scene.away += f64::from(game_dt);
-        }
+pub(super) fn step_fade(scene: &mut Scene, step: f32, target: f32) {
+    if !scene.listed || scene.settled == Some(scene.target) {
         return;
     }
     scene.settled = None;
@@ -75,9 +57,6 @@ pub(super) fn step_fade(scene: &mut Scene, frame: &FadeFrame, target: f32) {
         // alpha is 0.
         scene.settled = Some(false);
         scene.listed = false;
-        if target <= 0.0 {
-            scene.away += f64::from(game_dt);
-        }
         target
     };
     scene.alpha = if alpha > 0.0 { alpha.min(1.0) } else { 0.0 };
@@ -112,10 +91,9 @@ pub fn step_scene_fades<'a>(
     models: impl IntoIterator<Item = (&'a ObjectId, Option<&'a Object>, Mut<'a, ModelState>)>,
     nobody_controlled: bool,
     dt: f32,
-    game_dt: f32,
     unlisted: &mut Vec<u32>,
 ) {
-    let frame = FadeFrame::new(dt, game_dt);
+    let step = fade_delta(dt);
     unlisted.clear();
     unlisted.extend(models.into_iter().filter_map(|(id, object, mut model)| {
         let mut scene = model.scene;
@@ -125,19 +103,11 @@ pub fn step_scene_fades<'a>(
             } else {
                 0.0
             };
-            step_fade(&mut scene, &frame, target);
+            step_fade(&mut scene, step, target);
         }
         let unregistered = model.scene.listed && !scene.listed;
         if scene != model.scene {
-            let only_away = scene.alpha == model.scene.alpha
-                && scene.target == model.scene.target
-                && scene.settled == model.scene.settled
-                && scene.listed == model.scene.listed;
-            if only_away {
-                model.bypass_change_detection().scene.away = scene.away;
-            } else {
-                model.scene = scene;
-            }
+            model.scene = scene;
         }
         unregistered.then_some(id.0)
     }));
@@ -156,14 +126,13 @@ pub fn apply_visible_changes(visible: &mut VisibleOrder, unlisted: &mut Vec<u32>
 /// scene at once and fades in. The clock is the render timer's, `dt` real seconds: `ClientAIMaster::Update`
 /// (0x0064A2D0) runs each object's `UpdateFade` every frame, and its paused branch (`UpdateObjectsPaused` 0x0064A100,
 /// taken when the exo app's paused byte +0x100 is set) runs it just the same, so neither a pause nor the game's speed
-/// holds or hastens a fade. `game_dt` is the frame's game seconds, which the time away is counted in (a pause spends
-/// none out of the scene).
-pub fn tick_scene(world: &mut World, dt: f32, game_dt: f32) {
+/// holds or hastens a fade.
+pub fn tick_scene(world: &mut World, dt: f32) {
     let nobody_controlled = world.get(controlled(world.party_state())).is_none();
     let ecs = world.ecs_mut();
     let mut models = ecs.query::<(&ObjectId, Option<&Object>, &mut ModelState)>();
     let mut unlisted = Vec::new();
-    step_scene_fades(models.iter_mut(ecs), nobody_controlled, dt, game_dt, &mut unlisted);
+    step_scene_fades(models.iter_mut(ecs), nobody_controlled, dt, &mut unlisted);
     if !unlisted.is_empty() {
         apply_visible_changes(&mut ecs.resource_mut::<VisibleOrder>(), &mut unlisted);
     }

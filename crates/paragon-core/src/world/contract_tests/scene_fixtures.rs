@@ -45,18 +45,12 @@ pub(super) fn shown_placeables(n: usize) -> (World, Vec<u32>) {
 /// The engine's `SetVisible(o, shown)` (`CCObject::SetVisible` 0x0069A950, a creature's own first), in a frame of no
 /// millisecond.
 pub(super) fn show(w: &mut World, o: u32, shown: bool) {
-    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(w).game, o, shown, 0.0, 0.0);
+    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(w).game, o, shown, 0.0);
 }
 
 /// The band pass's `SetVisible(o, shown)` made in a frame of `seconds` (`LodManager::PutInBand` 0x006184E0).
 pub(super) fn show_in_frame(w: &mut World, o: u32, shown: bool, seconds: f32) {
-    crate::world::objects::scene::set_visible(
-        &mut crate::scripting::delivery::functions(w).game,
-        o,
-        shown,
-        seconds,
-        seconds,
-    );
+    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(w).game, o, shown, seconds);
 }
 
 /// The engine's `SetVisibilityTarget(o, shown)` (`CCObject::SetVisibilityTarget` 0x00695C00).
@@ -70,15 +64,14 @@ pub(super) fn frame_of(ms: u32) -> f32 {
     (ms as f32 + 0.5) / 1000.0
 }
 
-/// One client update of the fades in a frame of `ms` whole milliseconds, each a millisecond of game time too.
+/// One client update of the fades in a frame of `ms` whole milliseconds.
 pub(super) fn fade_frame(w: &mut World, ms: u32) {
-    fade_frame_of(w, frame_of(ms), frame_of(ms));
+    fade_frame_of(w, frame_of(ms));
 }
 
-/// One client update of the fades in a frame of `seconds` of render time and `game_seconds` of game time
-/// (`ClientAIMaster::Update` 0x0064A2D0 runs each listed object's `UpdateFade` 0x00695A90).
-pub(super) fn fade_frame_of(w: &mut World, seconds: f32, game_seconds: f32) {
-    crate::world::objects::scene::tick_scene(w, seconds, game_seconds);
+/// ClientAIMaster::Update (0x0064A2D0) steps fades using the render timer.
+pub(super) fn fade_frame_of(w: &mut World, seconds: f32) {
+    crate::world::objects::scene::tick_scene(w, seconds);
 }
 
 /// `c`'s corpse fade as the decay last left it (`CCCreature::UpdateCorpseDecay` 0x006BC670), or none.
@@ -154,11 +147,6 @@ pub(super) fn shown(w: &World, o: u32) -> bool {
 /// Whether the host draws `o`'s model.
 pub(super) fn drawn(w: &World, o: u32) -> bool {
     crate::world::objects::scene::drawn(w, o)
-}
-
-/// The game seconds `o` has spent out of the scene.
-pub(super) fn time_away(w: &World, o: u32) -> f64 {
-    crate::world::objects::scene::away(w, o)
 }
 
 /// `c`'s corpse fade, none for a creature drawn whole.

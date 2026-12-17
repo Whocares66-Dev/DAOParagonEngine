@@ -245,7 +245,7 @@ fn a_casts_impacts_wait_for_the_creatures_return_and_its_end_does_not() {
     };
     let mut length_ms = 3000;
     s.hide(caster);
-    crate::world::objects::scene::tick_scene(&mut s.w, 0.5, 0.5);
+    crate::world::objects::scene::tick_scene(&mut s.w, 0.5);
     cast_mark(&mut s, caster, 7);
     assert!(impacts_queued(&mut s.w).is_empty());
     assert_eq!(s.w.creature_data(caster).cast, record);

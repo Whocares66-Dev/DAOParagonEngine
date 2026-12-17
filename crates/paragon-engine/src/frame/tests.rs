@@ -403,6 +403,18 @@ fn the_clip_systems_read_the_animation_step_and_the_world_time_comes_back() {
         .add_systems(
             PostUpdate,
             (
+                // The clip's Done callback queues a command to count complete loops in this animation step.
+                (|mut commands: Commands| {
+                    commands.queue(|world: &mut World| {
+                        assert_eq!(
+                            world.resource::<Time>().delta(),
+                            world.resource::<Time<Animation>>().delta(),
+                            "the deferred clip callback saw the world step"
+                        );
+                    });
+                })
+                .in_set(bevy::app::AnimationSystems)
+                .after(animation_time_in),
                 (|time: Res<Time>, mut s: ResMut<Seen>| s.0.push(time.delta_secs()))
                     .after(animation_time_in)
                     .before(animation_time_out),

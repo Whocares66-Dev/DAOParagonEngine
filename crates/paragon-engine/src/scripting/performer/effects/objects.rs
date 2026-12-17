@@ -5,10 +5,9 @@ use bevy::prelude::*;
 use paragon_core::animation::looking::LookAtWrites;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::game::commands::queue::Orders;
-use paragon_core::world::resources::{EventQueue, SyncRequests};
+use paragon_core::world::resources::SyncRequests;
 use paragon_core::world::state::effects_holder::Effects;
 use paragon_core::world::state::object::{Object, ObjectType};
-use paragon_core::world::state::object_table::Objects;
 
 /// Rules components written by a pose. Placement calculations borrow the core read view separately.
 #[derive(SystemParam)]
@@ -18,9 +17,7 @@ pub(in crate::scripting) struct PoseObjects<'w, 's> {
     pub(super) orders: Query<'w, 's, &'static Orders>,
     pub(super) creatures: Query<'w, 's, &'static mut CreatureData>,
     looks: Query<'w, 's, &'static mut LookAtWrites>,
-    items: Query<'w, 's, &'static mut paragon_core::game::items::ItemData>,
     pub(super) sync: ResMut<'w, SyncRequests>,
-    events: ResMut<'w, EventQueue>,
 }
 
 impl PoseObjects<'_, '_> {
@@ -57,79 +54,6 @@ impl PoseObjects<'_, '_> {
         };
         if let Some(effect) = effects.0.valid_mut().find(|e| e.kind == kind) {
             sync_pair::taken_over_by_its_command(effect, looping);
-        }
-    }
-
-    pub(super) fn raise_impacts(
-        &mut self,
-        table: &Objects,
-        holder: Entity,
-        object: u32,
-        data: &dyn paragon_core::world::game::Data,
-        at: i64,
-        now: f32,
-        row: i32,
-        impacts: &[Option<i32>],
-    ) {
-        use paragon_core::game::combat::ability::{ABILITY_CORE, ITEM_TYPE};
-        use paragon_core::scripting::event_types::ability_cast_impact::{Cast, animation};
-        use paragon_core::scripting::{events::Queued, value::OBJECT_INVALID};
-        let Ok(mut creature) = self.creatures.get_mut(holder) else {
-            return;
-        };
-        let cast = &mut creature.cast;
-        if cast.ability == 0 {
-            return;
-        }
-        let item = if data.m2da_int(
-            paragon_core::animation::idle_twitch::ABILITIES_TABLE,
-            "AbilityType",
-            cast.ability,
-            "",
-        ) == Some(ITEM_TYPE)
-        {
-            if cast.item != OBJECT_INVALID
-                && let Some(entity) = table.entity(cast.item)
-                && let Ok(mut item) = self.items.get_mut(entity)
-            {
-                item.reservations.retain(|owner| *owner != object);
-            }
-            cast.item
-        } else {
-            OBJECT_INVALID
-        };
-        let payload = || Cast {
-            caster: object,
-            item,
-            target: cast.target,
-            ability: cast.ability,
-            result: cast.resistance,
-            at: cast.point,
-        };
-        // AddEventNow inserts before the first strictly later time. Restored out-of-range times are passed over.
-        let index = self
-            .events
-            .0
-            .iter()
-            .position(|(_, q, _, off)| off.is_none() && q.at > at)
-            .unwrap_or(self.events.0.len());
-        let raised = impacts.iter().copied().map(|not_left| {
-            let event = animation(payload(), cast.hits, not_left);
-            cast.hits += 1;
-            debug!("{now:.2} s: object {object}'s effect clip (row {row}) raises its ability impact");
-            (
-                object,
-                Queued {
-                    at,
-                    event,
-                    script: Some(ABILITY_CORE.to_owned()),
-                },
-                object,
-                None,
-            )
-        });
-        for (offset, item) in raised.enumerate() {
-            self.events.0.insert(index + offset, item);
         }
     }
 }

@@ -312,7 +312,7 @@ impl ClipEventBody for CastBody {
 }
 
 fn raise_mark(game: &mut paragon_core::game::Game<'_>, caster: u32, file: &str, mark: &paragon_assets::ClipEvent) {
-    paragon_core::world::objects::scene::set_visible(game, caster, true, 0.0, 0.0);
+    paragon_core::world::objects::scene::set_visible(game, caster, true, 0.0);
     assert!(game.world.visible_order().contains(&caster));
     game.world.ecs_mut().resource_mut::<ClipEvents>().raise(ClipEvent {
         owner: caster,

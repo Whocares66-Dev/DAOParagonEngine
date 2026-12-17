@@ -28,7 +28,6 @@ fn creature_with_a_hood() -> (App, Entity, Entity) {
         id,
         true,
         0.0,
-        0.0,
     );
     assert!(
         world.visible_order().contains(&id),

@@ -17,7 +17,7 @@
 //! 2. **Each update** of a creature queues the command again for a valid top that has none ([`update_execute_effect`]),
 //!    and a resume queues it for the top whatever it is ([`queue_top_execute_effect`]).
 //! 3. **The command's sub-action** shows the top's pose: the row it starts with ([`effect_start_row`]), the clip's
-//!    ability impacts ([`PoseClip`]), the row it ends with when the effect is gone ([`pose_end_row`]); it ends once no
+//!    ability impacts ([`crate::animation::clip_events`]), the row it ends with when the effect is gone ([`pose_end_row`]); it ends once no
 //!    effect is left to show ([`shows_an_effect`], [`end_execute_effect`]). The pose is the host's to play.
 //! 4. **An effect is dropped** from the list: if it was the top, the top is found again ([`remove_effect`]).
 //!
@@ -29,8 +29,8 @@
 mod pose;
 
 pub use pose::{
-    PoseClip, effect_start_row, has_pose_effect, pose_end_row, pose_exit_row, pose_start_row, shows_an_effect,
-    top_effect, top_pose,
+    effect_start_row, has_pose_effect, pose_end_row, pose_exit_row, pose_start_row, shows_an_effect, top_effect,
+    top_pose,
 };
 pub(in crate::game::effects) use pose::{first_tick_row, shows_dead};
 

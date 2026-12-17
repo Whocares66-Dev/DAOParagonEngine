@@ -59,7 +59,7 @@ use crate::ai::pathfinding::contract_support::*;
 
 /// `c` shown (`SetVisible` 0x006AA890), at once.
 fn show(w: &mut World, c: u32) {
-    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(w).game, c, true, 0.0, 0.0);
+    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(w).game, c, true, 0.0);
 }
 
 mod drive;

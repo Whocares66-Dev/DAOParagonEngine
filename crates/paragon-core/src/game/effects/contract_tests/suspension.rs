@@ -148,8 +148,7 @@ fn a_shown_objects_unmade_visuals_are_made_once() {
     };
     vfx.script.set_ints(vec![VISUAL]);
     w.effects_mut(c).unwrap().push(vfx);
-    let shown =
-        |w: &mut World, on: bool| set_visible(&mut crate::scripting::delivery::functions(w).game, c, on, 0.0, 0.0);
+    let shown = |w: &mut World, on: bool| set_visible(&mut crate::scripting::delivery::functions(w).game, c, on, 0.0);
     shown(&mut w, false);
     shown(&mut w, true);
     assert!(list_of(&w, c)[0].visual.is_made());

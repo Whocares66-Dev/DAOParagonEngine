@@ -193,7 +193,8 @@ impl Plugin for FrameOrderPlugin {
                 (
                     animation_time_in.before(crate::creature::clipset::advance),
                     animation_time_out
-                        .after(crate::creature::clipset::expire)
+                        // Clip callbacks include deferred commands that read this animation step.
+                        .after(bevy::app::AnimationSystems)
                         .after(animation_time_in)
                         .before(TransformSystems::Propagate),
                 ),

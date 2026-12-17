@@ -319,7 +319,6 @@ fn apply_bands(In(update): In<LodUpdate>, world: &mut World, mut classifier: Loc
 pub(in crate::scripting) fn scene_fades(
     party: Option<Res<PartyData>>,
     objects: Option<Res<Objects>>,
-    time: Option<Res<Time>>,
     real: Option<Res<Time<Real>>>,
     existing: Query<(), With<Object>>,
     mut models: Query<(&ObjectId, Option<&Object>, &mut ModelState)>,
@@ -327,8 +326,7 @@ pub(in crate::scripting) fn scene_fades(
     mut client: Option<ResMut<crate::creature::update_gate::ClientAiMaster>>,
     mut standalone: Local<Vec<u32>>,
 ) {
-    let (Some(party), Some(objects), Some(time), Some(real), Some(mut visible)) = (party, objects, time, real, visible)
-    else {
+    let (Some(party), Some(objects), Some(real), Some(mut visible)) = (party, objects, real, visible) else {
         return;
     };
     let controlled = paragon_core::game::party::selection::controlled(&party);
@@ -340,7 +338,6 @@ pub(in crate::scripting) fn scene_fades(
         models.iter_mut(),
         nobody_controlled,
         real.delta_secs(),
-        time.delta_secs(),
         unlisted,
     );
     if !defer && !unlisted.is_empty() {
@@ -456,7 +453,7 @@ mod tests {
 
         // SetVisible takes the first fade step. The next reaches zero but leaves the walker listed.
         let world = rules::rules_mut(app.world_mut());
-        set_visible(&mut Game::bare(world), id, false, 0.25, 0.25);
+        set_visible(&mut Game::bare(world), id, false, 0.25);
         world.clock_mut().now += 0.25;
         app.update();
         let world = rules::rules(app.world());

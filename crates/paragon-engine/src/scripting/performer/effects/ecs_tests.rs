@@ -1,138 +1,431 @@
 use super::*;
 use crate::scripting::rules;
+use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::commands::{CommandData, EXECUTE_EFFECT};
 use paragon_core::game::effects::animation::EFFECT_KNOCKDOWN;
 use paragon_core::game::effects::sync_pair::Released;
+use paragon_core::world::objects::scene;
 use paragon_core::world::state::object::ObjectType;
-use paragon_core::world::state::timer::WorldClock;
+use std::{sync::Arc, time::Duration};
+
+fn pose_world() -> (paragon_core::world::World, u32) {
+    use paragon_core::scripting::events::{EventData, Queued};
+    let mut world = paragon_core::world::World::default();
+    // SetVisible only fades a returning model back in if its area exists.
+    let origin = paragon_core::math::Vec3::ZERO;
+    let area = world.add(ObjectType::Area, "arena", "", world.module(), origin);
+    let object = world.add(ObjectType::Creature, "caster", "", area, origin);
+    world.store_property(
+        object,
+        paragon_core::game::combat::HEALTH,
+        paragon_core::world::properties::PropertyValue::Current,
+        5.0,
+    );
+    scene::set_visibility_immediate(&mut world, object, true);
+    scene::set_visible(
+        &mut paragon_core::scripting::delivery::functions(&mut world).game,
+        object,
+        true,
+        0.0,
+    );
+    assert!(world.visible_order().contains(&object));
+    let cast = &mut world.creature_mut(object).unwrap().cast;
+    cast.ability = 90129; // Overwhelm
+    cast.target = object;
+    world.add_command(
+        object,
+        CommandData {
+            kind: EXECUTE_EFFECT,
+            ..default()
+        },
+    );
+    assert!(paragon_core::game::effects::animation::begin_execute_effect(
+        &mut world, object
+    ));
+    world.add_event_now(object, EventData::new(10));
+    world.queue_to(
+        object,
+        Queued {
+            at: world.world_ms() + 5,
+            event: EventData::new(11),
+            script: None,
+        },
+    );
+    (world, object)
+}
+
+/// Drive the same clip player, distance gate and client pass as a drawn creature.
+/// The client can be held for several frames while First collects crossed marks.
+struct PosePlayer {
+    app: App,
+    drawing: Entity,
+    object: u32,
+}
+
+impl PosePlayer {
+    fn new(
+        install: Arc<paragon_assets::Index>,
+        file: &str,
+        row: i32,
+        length: f32,
+        events: &[paragon_assets::ClipEvent],
+    ) -> Self {
+        use crate::creature::{clip_events, clipset::ClipSetPlugin, pose_gate};
+        use crate::scripting::performer::play_rows::{Shown, show_played};
+        use bevy::animation::AnimationPlugin;
+        use bevy::time::TimeUpdateStrategy;
+
+        let (made, object) = pose_world();
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), made);
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            AnimationPlugin,
+            ClipSetPlugin,
+            clip_events::ClipEventsPlugin,
+        ))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)))
+        .insert_resource(crate::world::level::Install(install))
+        .init_resource::<crate::audio::creature_sound::ClipNames>()
+        .init_resource::<crate::creature::anim::ClipCache>()
+        .init_resource::<Shown>()
+        .add_message::<paragon_core::animation::play::Played>()
+        .add_message::<Released>()
+        .add_systems(Update, (effect_poses, show_played).chain());
+        pose_gate::register(&mut app);
+
+        let mut clip = AnimationClip::default();
+        clip.set_duration(length);
+        clip_events::add_events(file, events, &mut clip, |_| false);
+        let clip = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
+        app.world_mut()
+            .resource_mut::<crate::audio::creature_sound::ClipNames>()
+            .insert(&clip, file, length);
+        let (mut graph, node) = AnimationGraph::from_clip(clip);
+        let mut pause = AnimationClip::default();
+        pause.set_duration(1.0);
+        let pause = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(pause);
+        let pause = graph.add_clip(pause, 1.0, graph.root);
+        let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+
+        let looping = matches!(row, 2053 | 30006);
+        let mut rows = PlayingRows::default();
+        let mut set = ClipSet::new();
+        let mut player = AnimationPlayer::default();
+        let active = set.play(&mut rows, &mut player, row, node, Duration::ZERO);
+        if looping {
+            active.repeat();
+        }
+        let mut performer = Performer::new(pause, default());
+        performer.pose = Some(Pose {
+            kind: if row == 148 { EFFECT_KNOCKDOWN } else { 1043 },
+            ending: false,
+        });
+        performer.borrowed = Some("sync-tree".into());
+        let drawing = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            object,
+            (
+                performer,
+                player,
+                set,
+                crate::world::level::Walker::default(),
+                AnimationGraphHandle(graph),
+                crate::world::level::ClipRest(default(), Vec3::ONE, default()),
+                crate::world::level::ClipTree {
+                    appearance: 0,
+                    gender: 0,
+                },
+                Transform::IDENTITY,
+            ),
+        );
+        let world = rules::rules_mut(app.world_mut());
+        let body = world.entity_of(object).unwrap();
+        if looping {
+            use paragon_core::game::effects::{EffectData, sync_pair};
+            let mut effect = EffectData {
+                id: 1,
+                kind: 1043,
+                animation: row,
+                priority: 10,
+                ability: world.creature(object).unwrap().cast.ability,
+                creator: object,
+                ..default()
+            };
+            effect.engine.set_flag(sync_pair::Taken::Clip as usize, 1);
+            sync_pair::taken_over_by_its_command(&mut effect, true);
+            world.effects_mut(object).unwrap().with_invalid_mut().push(effect);
+        }
+        app.world_mut().entity_mut(body).insert(rows);
+        app.update(); // Bevy's first frame is zero seconds.
+        Self { app, drawing, object }
+    }
+
+    fn knockdown(events: &[paragon_assets::ClipEvent]) -> Self {
+        let install = Arc::new(crate::scripting::performer::tests_support::pose_install());
+        Self::new(install, "fall.ani", 148, 1.0, events)
+    }
+
+    fn overwhelm(row: i32) -> Option<Self> {
+        let install = crate::test_support::install()?;
+        let (file, length, times): (_, _, &[f64]) = match row {
+            2019 => ("c_shka.tal_ovlm_en_w.ani", 3.567, &[0.0, 0.60, 1.43, 1.90, 2.53, 3.13]),
+            2053 => ("c_shka.tal_ovlm_lp.ani", 1.1, &[0.27, 0.77]),
+            _ => unreachable!(),
+        };
+        let events = crate::scripting::performer::clips::clip_events(&install, file).unwrap();
+        let marks: Vec<_> = events.iter().filter(|m| m.id == 7).cloned().collect();
+        assert_eq!(marks.len(), times.len());
+        for (mark, time) in marks.iter().zip(times) {
+            assert!((mark.time - time).abs() < 0.001);
+        }
+        Some(Self::new(install, file, row, length, &marks))
+    }
+
+    fn frames(&mut self, n: usize) {
+        for _ in 0..n {
+            self.app.update();
+        }
+    }
+
+    fn seek(&self) -> f32 {
+        let entity = self.app.world().entity(self.drawing);
+        let node = entity.get::<ClipSet>().unwrap().main().unwrap();
+        entity
+            .get::<AnimationPlayer>()
+            .unwrap()
+            .animation(node)
+            .unwrap()
+            .seek_time()
+    }
+
+    fn scaled_frame(&mut self, speed: f32, expected_seek: f32) {
+        crate::frame::set_world_speed(&mut self.app.world_mut().resource_mut::<Time<Virtual>>(), speed);
+        self.frames(1);
+        let dt = self.app.world().resource::<Time<Virtual>>().delta_secs();
+        assert!((dt - 0.1 * speed).abs() < 0.0001, "animation step {dt}");
+        assert!((self.seek() - expected_seek).abs() < 0.0001, "seek {}", self.seek());
+    }
+
+    fn dispatch(&mut self, expected: usize) {
+        self.app.world_mut().run_schedule(First);
+        self.app
+            .world_mut()
+            .run_schedule(crate::scripting::world_pass::ClientPass);
+        assert_eq!(impact_count(&self.app), expected);
+    }
+
+    fn release(&mut self) {
+        use paragon_core::game::effects::remove_effects_where;
+        let world = rules::rules_mut(self.app.world_mut());
+        remove_effects_where(&mut paragon_core::game::Game::bare(world), self.object, |e| e.id == 1);
+        assert_eq!(
+            world.playing(self.object),
+            Some(paragon_core::game::performing::PAUSE_ROW)
+        );
+        assert_ne!(world.creature(self.object).unwrap().cast.ability, 0);
+    }
+}
+
+fn impact_count(app: &App) -> usize {
+    rules::rules(app.world())
+        .pending_events()
+        .into_iter()
+        .filter(|(_, q)| q.event.kind == paragon_core::game::combat::ability::ABILITY_CAST_IMPACT)
+        .count()
+}
+
+/// Distance LOD removes the model without ending ExecuteEffect. Its first mark
+/// waits for a playing frame, and the third stays at 1.43 seconds of clip time.
+#[test]
+fn overwhelm_waits_for_the_model_to_reenter_the_scene() {
+    let Some(mut pose) = PosePlayer::overwhelm(2019) else {
+        return;
+    };
+    let object = pose.object;
+    let show = |app: &mut App, shown| {
+        rules::with_tables(app.world_mut(), |game| {
+            let hero = game.world.hero();
+            assert!(paragon_core::game::party::selection::set_selection_list(
+                game.world,
+                &[hero],
+                true
+            ));
+            scene::set_visible(game, object, shown, 0.5);
+            scene::tick_scene(game.world, 0.0);
+            assert_eq!(scene::in_scene(game.world, object), shown);
+        });
+    };
+    for (shown, frames, hits) in [
+        (false, 3, 0),
+        (true, 1, 1),
+        (true, 6, 2),
+        (false, 10, 2),
+        (true, 7, 2),
+        (true, 1, 3),
+        (true, 5, 4),
+        (true, 6, 5),
+        (true, 6, 6),
+        (true, 4, 6),
+    ] {
+        show(&mut pose.app, shown);
+        pose.frames(frames);
+        pose.dispatch(hits);
+    }
+}
+
+/// The clip crossed an impact in PostUpdate. The client hands it out before the
+/// same frame's world pass can remove the effect and switch to the pause row.
+#[test]
+fn overwhelm_crossing_reaches_client_before_same_frame_release() {
+    let Some(mut pose) = PosePlayer::overwhelm(2053) else {
+        return;
+    };
+    pose.frames(3);
+    let world = rules::rules(pose.app.world());
+    assert_eq!(world.playing(pose.object), Some(2053));
+    assert_eq!(
+        world.orders(pose.object).unwrap().current.as_ref().unwrap().kind,
+        EXECUTE_EFFECT
+    );
+    assert_ne!(world.creature(pose.object).unwrap().cast.ability, 0);
+    assert_eq!(impact_count(&pose.app), 0);
+    pose.dispatch(1);
+    pose.release();
+    pose.frames(1);
+    pose.dispatch(1);
+}
+
+/// Removal at 0.7 s plays the pause (0x006B944C) before the 0.77 s impact.
+#[test]
+fn removing_a_looping_sync_effect_suppresses_its_next_hit() {
+    let Some(mut pose) = PosePlayer::overwhelm(2053) else {
+        return;
+    };
+    pose.frames(7);
+    pose.dispatch(1);
+    let hits = rules::rules(pose.app.world()).creature(pose.object).unwrap().cast.hits;
+    pose.release();
+    pose.frames(2);
+    pose.dispatch(1);
+    assert_eq!(
+        rules::rules(pose.app.world()).creature(pose.object).unwrap().cast.hits,
+        hits
+    );
+}
+
+#[test]
+fn overwhelm_keeps_each_loop_crossing_once_across_held_client_passes_and_pause() {
+    let Some(mut pose) = PosePlayer::overwhelm(2053) else {
+        return;
+    };
+    pose.frames(22);
+    assert_eq!(impact_count(&pose.app), 0);
+    pose.dispatch(4);
+    let pause = |app: &mut App, paused| {
+        rules::rules_mut(app.world_mut()).set_paused(paused, false);
+        let mut time = app.world_mut().resource_mut::<Time<Virtual>>();
+        if paused {
+            time.pause();
+        } else {
+            time.unpause();
+        }
+    };
+    pause(&mut pose.app, true);
+    pose.frames(12);
+    pose.dispatch(4);
+    pause(&mut pose.app, false);
+    pose.frames(3);
+    pose.dispatch(5);
+    pose.frames(8);
+    pose.dispatch(6);
+    pose.dispatch(6);
+}
+
+/// A single 2.2 s animation step covers two whole cycles of the 1.1 s clip.
+#[test]
+fn overwhelm_crosses_two_loops_in_one_frame() {
+    let Some(mut pose) = PosePlayer::overwhelm(2053) else {
+        return;
+    };
+    pose.scaled_frame(22.0, 0.0);
+    pose.dispatch(4);
+}
+
+/// Awakening's ep1_abilities.anb, Unending Flurry. From 0.70 s to 1.50 s
+/// neither partial cycle contains a hit. The two marks belong to the full cycle between them.
+#[test]
+fn unending_flurry_crosses_two_loops_in_one_frame() {
+    use paragon_formats::gda::Cell::{Int, Text};
+    let install = crate::scripting::performer::tests_support::pose_install();
+    install.add_virtual_file(
+        "test",
+        "anim_base.gda",
+        crate::scripting::install_data::test_table(
+            &["ID", "AnimName"],
+            &[&[Int(30006), Text("talent_unendingflurry".into())]],
+        ),
+    );
+    // The shipped .evt fields, so the regression runs without an expansion install.
+    let marks = [(0.10, ""), (0.47, "|Left")].map(|(time, text)| paragon_assets::ClipEvent {
+        time,
+        id: 7,
+        target: 1,
+        text: text.into(),
+    });
+    let length = 0.733333;
+    let mut pose = PosePlayer::new(Arc::new(install), "mh_c.dw_tal_endfury.ani", 30006, length, &marks);
+    pose.frames(7);
+    assert!((pose.seek() - 0.70).abs() < 0.0001);
+    pose.dispatch(2);
+    pose.scaled_frame(8.0, 1.50 - 2.0 * length);
+    pose.dispatch(4);
+}
 
 #[test]
 fn pose_impacts_match_core_queue_order_without_an_install() {
     use paragon_core::game::combat::ability::animation_impact;
-    use paragon_core::scripting::events::{EventData, Queued};
-    let make = || {
-        let mut world = paragon_core::world::World::default();
-        let object = world.add(
-            ObjectType::Creature,
-            "caster",
-            "",
-            world.module(),
-            paragon_core::math::Vec3::ZERO,
-        );
-        world.store_property(
-            object,
-            paragon_core::game::combat::HEALTH,
-            paragon_core::world::properties::PropertyValue::Current,
-            5.0,
-        );
-        let cast = &mut world.creature_mut(object).unwrap().cast;
-        cast.ability = 5;
-        cast.target = object;
-        world.add_command(
-            object,
-            CommandData {
-                kind: EXECUTE_EFFECT,
-                ..default()
-            },
-        );
-        assert!(paragon_core::game::effects::animation::begin_execute_effect(
-            &mut world, object
-        ));
-        world.add_event_now(object, EventData::new(10));
-        world.queue_to(
-            object,
-            Queued {
-                at: world.world_ms() + 5,
-                event: EventData::new(11),
-                script: None,
-            },
-        );
-        (world, object)
-    };
-    let (mut expected, object) = make();
-    for text in ["Left", "hit", ""] {
-        assert!(animation_impact(
-            &mut expected,
-            &paragon_core::game::NoTables,
-            object,
-            text
-        ));
-    }
-    let (made, id) = make();
-    assert_eq!(id, object);
-    let mut app = App::new();
-    rules::rules_into(app.world_mut(), made);
-    let index =
-        paragon_assets::Index::build(&std::env::temp_dir().join("paragon-empty-pose-install"), None, None).unwrap();
-    app.insert_resource(crate::world::level::Install(std::sync::Arc::new(index)))
-        .init_resource::<Assets<AnimationGraph>>()
-        .init_resource::<Assets<AnimationClip>>()
-        .init_resource::<crate::audio::creature_sound::ClipNames>()
-        .init_resource::<crate::creature::anim::ClipCache>()
-        .add_message::<Released>()
-        .add_systems(Update, effect_poses);
-    let mut performer = Performer::new(AnimationNodeIndex::new(0), default());
-    let now = app.world().resource::<WorldClock>().now as f32;
-    performer.pose = Some(Pose {
-        kind: EFFECT_KNOCKDOWN,
-        row: 148,
-        ending: false,
-        clip: PoseClip::new(
-            vec![(0.0, "Left".into()), (0.0, "hit".into()), (0.0, String::new())],
-            1.0,
-            false,
-            now,
-        ),
-    });
-    performer.borrowed = Some("sync-tree".into());
-    let drawing = crate::scripting::objects::spawn_drawing(
-        app.world_mut(),
-        object,
-        (
-            performer,
-            AnimationPlayer::default(),
-            ClipSet::new(),
-            crate::world::level::Walker::default(),
-            AnimationGraphHandle::default(),
-            crate::world::level::ClipRest(default(), Vec3::ONE, default()),
-            crate::world::level::ClipTree {
-                appearance: 0,
-                gender: 0,
-            },
-            Transform::IDENTITY,
-        ),
-    );
-    app.world_mut().write_message(Released {
+    let (mut expected, object) = pose_world();
+    let marks =
+        [(0.0, "Left"), (0.02, "hit"), (0.06, ""), (0.13, "Left")].map(|(time, text)| paragon_assets::ClipEvent {
+            time,
+            id: 7,
+            text: text.into(),
+            ..default()
+        });
+    let mut pose = PosePlayer::knockdown(&marks);
+    assert_eq!(pose.object, object);
+    pose.app.world_mut().write_message(Released {
         holder: object,
         tree: Some("sync-tree".into()),
         pause: false,
     });
-    for tick in 0..2 {
-        if tick == 1 {
-            // The final impact still lands on the tick the owner's step finished the command.
-            let mut performer = app.world_mut().get_mut::<Performer>(drawing).unwrap();
-            performer.pose.as_mut().unwrap().clip = PoseClip::new(vec![(0.0, "Left".into())], 1.0, false, now);
+    for (tick, crossed) in [&marks[..3], &marks[3..]].into_iter().enumerate() {
+        for mark in crossed {
             assert!(animation_impact(
                 &mut expected,
                 &paragon_core::game::NoTables,
                 object,
-                "Left"
-            ));
-            assert!(paragon_core::game::effects::animation::end_execute_effect(
-                rules::rules_mut(app.world_mut()),
-                &paragon_core::game::NoTables,
-                object,
+                &mark.text
             ));
         }
-        app.update();
-        let mut performer = app.world_mut().get_mut::<Performer>(drawing).unwrap();
+        pose.frames(1);
+        pose.dispatch(3 + tick);
+        let mut performer = pose.app.world_mut().get_mut::<Performer>(pose.drawing).unwrap();
         if tick == 0 {
             assert!(performer.borrowed.is_none());
             performer.borrowed = Some("sync-tree".into());
         } else {
             assert_eq!(performer.borrowed.as_deref(), Some("sync-tree"));
+            // The client has handed out the last mark before the command ends.
+            assert!(paragon_core::game::effects::animation::end_execute_effect(
+                rules::rules_mut(pose.app.world_mut()),
+                &paragon_core::game::NoTables,
+                object,
+            ));
         }
-        let actual = rules::rules(app.world());
+        let actual = rules::rules(pose.app.world());
         assert_eq!(
             actual.creature(object).unwrap().cast.hits,
             expected.creature(object).unwrap().cast.hits
@@ -253,14 +546,12 @@ fn an_inactive_creatures_queued_execute_effect_is_not_begun() {
 /// command queues, while still draining and applying pending `Released` messages cleanly.
 #[test]
 fn effect_poses_gates_on_world_runs_while_still_handling_releases() {
-    let mut world = paragon_core::world::World::default();
-    let creature = world.add(
-        ObjectType::Creature,
-        "c",
-        "",
-        world.module(),
-        paragon_core::math::Vec3::ZERO,
-    );
+    let PosePlayer {
+        mut app,
+        drawing,
+        object: creature,
+    } = PosePlayer::knockdown(&[]);
+    let world = rules::rules_mut(app.world_mut());
     let placeable = world.add(
         ObjectType::Placeable,
         "p",
@@ -277,37 +568,6 @@ fn effect_poses_gates_on_world_runs_while_still_handling_releases() {
     );
     world.set_paused(true, false);
 
-    let index =
-        paragon_assets::Index::build(&std::env::temp_dir().join("paragon-empty-pose-paused"), None, None).unwrap();
-    let mut app = App::new();
-    rules::rules_into(app.world_mut(), world);
-    app.insert_resource(crate::world::level::Install(std::sync::Arc::new(index)))
-        .init_resource::<Assets<AnimationGraph>>()
-        .init_resource::<Assets<AnimationClip>>()
-        .init_resource::<crate::audio::creature_sound::ClipNames>()
-        .init_resource::<crate::creature::anim::ClipCache>()
-        .add_message::<Released>()
-        .add_systems(Update, effect_poses);
-
-    let mut performer = Performer::new(AnimationNodeIndex::new(0), default());
-    performer.borrowed = Some("sync-tree".into());
-    let drawing = crate::scripting::objects::spawn_drawing(
-        app.world_mut(),
-        creature,
-        (
-            performer,
-            AnimationPlayer::default(),
-            ClipSet::new(),
-            crate::world::level::Walker::default(),
-            AnimationGraphHandle::default(),
-            crate::world::level::ClipRest(default(), Vec3::ONE, default()),
-            crate::world::level::ClipTree {
-                appearance: 0,
-                gender: 0,
-            },
-            Transform::IDENTITY,
-        ),
-    );
     app.world_mut().write_message(Released {
         holder: creature,
         tree: Some("sync-tree".into()),
@@ -384,9 +644,7 @@ fn exit_pose_uses_the_first_death_even_if_invalid_or_its_creator_is_missing() {
             performer.clips.insert(364, (AnimationNodeIndex::new(2), 2.0));
             performer.pose = Some(Pose {
                 kind: EFFECT_KNOCKDOWN,
-                row: 148,
                 ending: false,
-                clip: default(),
             });
         }
         let orders = rules::rules(app.world()).orders(id).unwrap();
@@ -415,7 +673,7 @@ fn exit_pose_uses_the_first_death_even_if_invalid_or_its_creator_is_missing() {
             .collect();
         assert_eq!(played, [(152, 3.0)], "clip_sites: the way out is core's play");
         let pose = app.world().get::<Performer>(drawing).unwrap().pose.as_ref().unwrap();
-        assert_eq!(pose.row, 152);
+        assert_eq!(rules::rules(app.world()).playing(id), Some(152));
         assert!(pose.ending);
     }
 }
@@ -449,8 +707,15 @@ fn a_placement_that_turns_its_creature_clears_the_desired_facing() {
 /// at the host's own blend (`ExecuteEffect` 0x007AAC10, Game/CSSubActionHandler.cpp:4025).
 #[test]
 fn clip_sites_an_effects_start_plays_through_the_creatures_play() {
+    use crate::scripting::performer::tests_support::{event_track, pose_app};
+    use paragon_core::game::combat::ability::ANIMATION_EVENT_ABILITY_IMPACT;
     use paragon_core::game::effects::EffectData;
-    let (mut app, drawing, id) = crate::scripting::performer::tests_support::pose_app();
+    let (mut app, drawing, id) = pose_app();
+    // Give this clip the same immediate hit as Overwhelm's entry while the previous row is still pause.
+    app.world()
+        .resource::<crate::world::level::Install>()
+        .0
+        .add_virtual_file("test", "rise.evt", event_track(ANIMATION_EVENT_ABILITY_IMPACT, &[0.0]));
     let world = rules::rules_mut(app.world_mut());
     world.store_property(
         id,
@@ -461,6 +726,7 @@ fn clip_sites_an_effects_start_plays_through_the_creatures_play() {
     world.effects_mut(id).unwrap().with_invalid_mut().push(EffectData {
         kind: EFFECT_KNOCKDOWN,
         animation: 152,
+        ability: 5,
         priority: 10,
         ..default()
     });
@@ -489,12 +755,13 @@ fn clip_sites_an_effects_start_plays_through_the_creatures_play() {
         .told_iter::<paragon_core::animation::play::Played>()
         .map(|p| (p.row, p.blend))
         .collect();
-    let pose = app
-        .world()
-        .get::<Performer>(drawing)
-        .unwrap()
-        .pose
-        .as_ref()
-        .map(|p| p.row);
-    assert_eq!((played, pose), (vec![(152, 3.0)], Some(152)));
+    assert_eq!(played, [(152, 3.0)]);
+    assert_eq!(rules::rules(app.world()).playing(id), Some(152));
+    let pose = app.world().get::<Performer>(drawing).unwrap().pose.as_ref().unwrap();
+    assert_eq!(pose.kind, EFFECT_KNOCKDOWN);
+    // Starting the pose cannot deliver the clip's time-zero hit ahead of its first playing frame.
+    assert_ne!(rules::rules(app.world()).creature(id).unwrap().cast.ability, 0);
+    assert_eq!(impact_count(&app), 0);
+    app.update();
+    assert_eq!(impact_count(&app), 0);
 }

@@ -440,10 +440,10 @@ fn a_deactivated_object_is_drawn_until_its_fade_ends() {
     let p = object(&mut w, here, ObjectType::Placeable, "p", Vec3::ZERO);
     assert!(drawn(&w, p));
     engine_set_active(&mut w, p, false, None);
-    fade_frame_of(&mut w, 0.3, 0.3);
+    fade_frame_of(&mut w, 0.3);
     assert!(drawn(&w, p), "still fading out");
-    fade_frame_of(&mut w, 0.3, 0.3);
-    fade_frame_of(&mut w, 0.0, 0.0); // 0x00695A90 unregisters on the next update at zero alpha.
+    fade_frame_of(&mut w, 0.3);
+    fade_frame_of(&mut w, 0.0); // 0x00695A90 unregisters on the next update at zero alpha.
     assert!(!drawn(&w, p));
     engine_set_active(&mut w, p, true, None);
     assert!(

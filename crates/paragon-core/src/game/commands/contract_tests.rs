@@ -658,7 +658,6 @@ impl Stage {
             o,
             true,
             0.0,
-            0.0,
         );
         crate::world::objects::scene::set_visibility_immediate(&mut self.w, o, true);
         assert!(self.w.visible_order().contains(&o), "fixture: listed");
@@ -679,10 +678,9 @@ impl Stage {
             o,
             false,
             0.0,
-            0.0,
         );
         for dt in [0.5, 0.0] {
-            crate::world::objects::scene::tick_scene(&mut self.w, dt, 0.0);
+            crate::world::objects::scene::tick_scene(&mut self.w, dt);
         }
         assert!(!self.w.visible_order().contains(&o), "fixture: off the list");
     }

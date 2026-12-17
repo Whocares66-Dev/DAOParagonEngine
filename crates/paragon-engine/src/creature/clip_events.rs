@@ -86,6 +86,36 @@ impl Plugin for ClipEventsPlugin {
     }
 }
 
+/// Resolve the actual clip on the main node, including borrowed animation trees.
+fn main_clip(world: &World, entity: Entity, file: &str) -> Option<bevy::animation::graph::AnimationNodeIndex> {
+    let node = world.get::<crate::creature::clipset::ClipSet>(entity)?.main()?;
+    let handle = world.get::<AnimationGraphHandle>(entity)?;
+    let graph = world.get_resource::<Assets<AnimationGraph>>()?.get(&handle.0)?;
+    let (name, _) = world
+        .get_resource::<crate::audio::creature_sound::ClipNames>()?
+        .at_node(graph, node)?;
+    name.eq_ignore_ascii_case(file.strip_suffix(".ani").unwrap_or(file))
+        .then_some(node)
+}
+
+/// Bevy delivers the tail and head at a wrap. SweepEvents (0x00815990) also
+/// delivers each complete cycle between them. The difference between the
+/// player's step and its change in seek position is a whole number of wraps.
+fn intermediate_cycles(world: &World, entity: Entity, clip: &str, length: f32) -> u32 {
+    let Some(active) =
+        main_clip(world, entity, clip).and_then(|node| world.get::<AnimationPlayer>(entity)?.animation(node))
+    else {
+        return 0;
+    };
+    let Some(last) = active.last_seek_time() else { return 0 };
+    if active.is_finished() || length <= 0.0 {
+        return 0;
+    }
+    let step = world.resource::<Time>().delta_secs() * active.speed();
+    let wraps = ((last + step - active.seek_time()) / length).round() as u32;
+    wraps.saturating_sub(1)
+}
+
 /// Every mark of a clip's `.evt` file put into the Bevy clip, each writing a [`ClipEventCrossed`] with the clip's
 /// file as its playhead crosses it, while the clip has weight: a clip of no weight raises no mark (core's
 /// [`marks_raised`](crate::creature::anim::sampling::marks_raised), by the weight the clip set plays it at, which
@@ -108,9 +138,14 @@ pub(crate) fn add_events(
 ) {
     let raising: Arc<str> = Arc::from(file);
     let name = paragon_core::audio::clip_sounds::clip_name(file);
+    let impact = paragon_core::animation::clip_events::ClipEventKind::AbilityImpact.id();
+    let mut impacts = Vec::new();
     for e in events {
         let sound = is_sound(e.id).then(|| name.clone());
         let (id, text, raising) = (e.id, Arc::<str>::from(e.text.as_str()), raising.clone());
+        if id == impact {
+            impacts.push((e.time, text.clone()));
+        }
         clip.add_event_fn(e.time as f32, move |commands, entity, _time, weight| {
             if !crate::creature::anim::sampling::marks_raised(weight) {
                 return;
@@ -133,7 +168,29 @@ pub(crate) fn add_events(
         });
     }
     let done = paragon_core::animation::clip_events::ClipEventKind::AnimationDone.id();
-    clip.add_event_fn(clip.duration(), move |commands, entity, _time, _weight| {
+    impacts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let impacts = (!impacts.is_empty()).then(|| Arc::new(impacts));
+    let length = clip.duration();
+    clip.add_event_fn(length, move |commands, entity, _time, weight| {
+        if let Some(marks) = &impacts
+            && crate::creature::anim::sampling::marks_raised(weight)
+        {
+            let marks = marks.clone();
+            let clip = raising.clone();
+            commands.queue(move |world: &mut World| {
+                for _ in 0..intermediate_cycles(world, entity, &clip, length) {
+                    for (_, text) in marks.iter() {
+                        world.write_message(ClipEventCrossed {
+                            entity,
+                            id: impact,
+                            clip: clip.clone(),
+                            text: text.clone(),
+                        });
+                    }
+                }
+            });
+        }
+
         commands.write_message(ClipEventCrossed {
             entity,
             id: done,

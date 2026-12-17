@@ -688,13 +688,7 @@ fn a_barred_retry_repeating_the_same_spot_falls_back_to_near_side_and_opens_the_
     let (mut w, c, door) = use_fixture(ObjectType::Creature, Vec3::new(1.25, 0.25, 0.0), |t| use_of(t, 0.0));
     w.placeable_mut(door).unwrap().base_type = Some(crate::world::objects::door::DOOR_BASE_TYPE);
     // Undrawn creature so `step_undrawn` advances it along the recovered SW path into `UseObject`.
-    crate::world::objects::scene::set_visible(
-        &mut crate::scripting::delivery::functions(&mut w).game,
-        c,
-        false,
-        0.0,
-        0.0,
-    );
+    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, false, 0.0);
     crate::world::objects::scene::set_visibility_immediate(&mut w, c, false);
 
     let barred_ne = Vec2::new(2.0, 0.25);

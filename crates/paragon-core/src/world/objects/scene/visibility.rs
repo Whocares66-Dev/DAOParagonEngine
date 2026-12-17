@@ -1,5 +1,5 @@
 use super::DEACTIVATED_BAND;
-use super::fade::{FadeFrame, fade_target_of, get_fade_target_alpha, step_fade};
+use super::fade::{fade_delta, fade_target_of, get_fade_target_alpha, step_fade};
 use crate::ai::ai_level::update_ai_level;
 use crate::game::Game;
 use crate::game::combat::is_creature;
@@ -11,12 +11,12 @@ use crate::world::state::object::ObjectType;
 /// the slot `LodManager::PutInBand` 0x006184E0 and `CCObject::SetActive` 0x00698CD0 both call, 0x13C). Nothing is done
 /// for an object already as asked. In explore and combat a change fades over half a second (`UpdateFade` runs once at
 /// the call, 0x0069AA5C, with the frame's `dt`, then each frame: [`tick_scene`](super::tick_scene)); in any other mode it is at once. `dt`
-/// is the frame's real seconds, `game_dt` its game seconds (a caller outside the frame's systems, a script's
+/// is the frame's real seconds (a caller outside the frame's systems, a script's
 /// `SetActive`, has none to give: the frame's own tick makes the step).
 ///
 /// The test of a dialogue's or a cutscene's objects is not here: it is the pass's own, before it calls
 /// (`World::object_in_dialog_or_cutscene`). A show's effects are applied again inside the call, with the game's tables.
-pub fn set_visible(game: &mut Game<'_>, o: u32, shown: bool, dt: f32, game_dt: f32) {
+pub fn set_visible(game: &mut Game<'_>, o: u32, shown: bool, dt: f32) {
     use crate::gui::GameMode;
     let world = &mut *game.world;
     if world.object(o).is_none() {
@@ -61,7 +61,7 @@ pub fn set_visible(game: &mut Game<'_>, o: u32, shown: bool, dt: f32, game_dt: f
     }
     let target = get_fade_target_alpha(world, o);
     if let Some(m) = world.model_state_mut(o) {
-        step_fade(&mut m.scene, &FadeFrame::new(dt, game_dt), target);
+        step_fade(&mut m.scene, fade_delta(dt), target);
     }
     if !shown {
         world.track_visible(o);
@@ -169,13 +169,13 @@ pub fn active_changed(game: &mut Game<'_>, o: u32, active: bool) {
         .is_some_and(|c| matches!(c.kind, ObjectType::Creature | ObjectType::Placeable));
     if active {
         if !controlled || game.world.object_in_dialog_or_cutscene(o) {
-            set_visible(game, o, true, 0.0, 0.0);
+            set_visible(game, o, true, 0.0);
         }
         if controlled {
             game.world.tell(crate::game::performing::BandPassAsked);
         }
     } else {
-        set_visible(game, o, false, 0.0, 0.0);
+        set_visible(game, o, false, 0.0);
         if controlled {
             // The scene-controlled object's slot 0x144 with 3 (CALL at 0x00698DE9, `SetModelLodLevel` 0x0069F180 for a
             // creature, 0x00695E00 for a placeable): the model drops to the last band, as the pass hands it one

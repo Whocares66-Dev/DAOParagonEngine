@@ -323,7 +323,7 @@ pub fn animation_impact(world: &mut World, data: &dyn Data, creature: u32, event
     if item_ability {
         can_use::release_for_use(world, creature, record.item);
     }
-    let not_left = (!event_text.is_empty()).then(|| i32::from(!event_text.starts_with("Left")));
+    let not_left = crate::scripting::event_types::ability_cast_impact::not_left(event_text);
     let item = if item_ability { record.item } else { OBJECT_INVALID };
     let e = crate::scripting::event_types::ability_cast_impact::animation(
         cast_event_payload(creature, &record, item),
