@@ -79,18 +79,20 @@ pub(super) fn shown_text(
     let get = |id: u32| table.entity(id).and_then(|entity| objects.get(entity).ok());
     let party_names = get(party_id.0).map(|_| &party.names);
     let mode = &dialogue.mode;
-    let (Some(line), Some(file), Some(owner)) = (mode.shown_line(), mode.file(), dialogue.owner()) else {
+    let (Some(_), Some(file), Some(owner)) = (mode.shown_line(), mode.file(), dialogue.owner()) else {
         return Some((String::new(), Color::srgba(0.0, 0.0, 0.0, 0.0)));
     };
-    let npc = file.line(line)?;
     // Who speaks as resolved (an inactive speaker's line is the owner's).
-    let speaker = mode.speaker().and_then(get).or_else(|| get(owner));
-    let speaker = speaker.map_or_default(|o| o.tag.clone());
-    let words = rules::text::plain_line_with_names(
-        &tags,
-        party_names,
-        &talks.line_text(npc.text, npc.inline_text.as_deref()),
-    );
+    let speaker = mode
+        .cut_speaker_tag()
+        .or_else(|| {
+            mode.speaker()
+                .and_then(get)
+                .or_else(|| get(owner))
+                .map(|o| o.tag.as_str())
+        })
+        .unwrap_or_default();
+    let words = rules::text::plain_line_with_names(&tags, party_names, &talks.npc_text(mode));
     let mut shown = if words.is_empty() {
         String::new()
     } else {

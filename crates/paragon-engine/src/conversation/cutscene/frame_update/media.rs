@@ -1,4 +1,4 @@
-//! Movie and sound actions, voices and script-cut subtitles.
+//! Movie and sound actions, voices and subtitles.
 
 use crate::conversation::cutscene::{CutsceneSound, Playing};
 use crate::conversation::dialogue::open_conversation::Dialogue;
@@ -6,11 +6,12 @@ use crate::vector::ToGlam;
 use bevy::ecs::system::{InMut, SystemParam};
 use bevy::prelude::*;
 use paragon_core::conversation::state::ConversationState;
+use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object_table::Objects;
 
 /// The audio and movies that a cutscene step can start or stop.
 #[derive(SystemParam)]
 pub(super) struct CutMedia<'w, 's> {
-    time: Res<'w, Time>,
     movies: ResMut<'w, crate::ui::video::Movies>,
     voices: Res<'w, crate::audio::Voices>,
     speak: MessageWriter<'w, crate::audio::Speak>,
@@ -18,6 +19,8 @@ pub(super) struct CutMedia<'w, 's> {
     speaking: Query<'w, 's, &'static crate::audio::Speaking>,
     shown: Res<'w, crate::world::level::AreaToShow>,
     conversation: ResMut<'w, ConversationState>,
+    table: Res<'w, Objects>,
+    objects: Query<'w, 's, &'static Object>,
 }
 
 pub(super) fn play_media(
@@ -44,7 +47,10 @@ pub(super) fn play_media(
     f.sounds.write_batch(playing.sound_requests.drain(..));
     for start in playing.line_starts.drain(..) {
         let mut voiced = false;
-        if let Some((bank, text, speaker)) = start.voice {
+        if let Some((bank, text, speaker)) = start.voice
+            && (playing.line.is_none() || !playing.no_voice)
+            && let Some(clip) = f.voices.voice(&bank, text, female)
+        {
             // At the line's start, where the player has an area, the line's event takes the reverb preset of the
             // actor's place (`CCArea::GetReverbPresetAtPoint` CALL 0x007CF906, `SetReverbPresetName` CALL
             // 0x007CF913).
@@ -58,18 +64,7 @@ pub(super) fn play_media(
                     crate::audio::ambience::area_reverb_preset_at(area, Vec2::new(at.x, at.y)).to_owned()
                 })
             };
-            // A line cut's voice: in the conversation's slot, started in the call of its action's first run
-            // (0x007CF9E9, or by the speaker's face), and ending the line's voice then (LineFinished once the voice
-            // has played out).
-            if let Some(line) = playing.line {
-                if playing.no_voice {
-                    continue;
-                }
-                let now = f.time.elapsed_secs();
-                let Some(clip) = f.voices.voice(&bank, text, female) else {
-                    dialogue.mode.cut_is_silent(line, now);
-                    continue;
-                };
+            let slot = if playing.line.is_some() {
                 debug!(
                     "line cut {}: voice {} ({:.2} s) at {:.2} s",
                     playing.name,
@@ -77,42 +72,46 @@ pub(super) fn play_media(
                     clip.seconds,
                     playing.player.time()
                 );
-                // Pending until it sounds: the speaker's face starts it (creature/face.rs), a speaker with none at
-                // once.
-                dialogue.mode.cut_voice_until(line, f32::INFINITY);
-                playing.voiced = Some(text);
-                f.speak.write(crate::audio::Speak {
-                    slot: crate::audio::VoiceSlot::Conversation,
-                    clip,
-                    speaker,
-                    reverb: reverb(),
-                    keep_previous: None,
-                });
-                continue;
-            }
-            if let Some(clip) = f.voices.voice(&bank, text, female) {
+                crate::audio::VoiceSlot::Conversation
+            } else {
                 info!(
                     "cutscene {}: voice {} at {:.2} s",
                     playing.name,
                     clip.line,
                     playing.player.time()
                 );
-                playing.voiced = Some(text);
                 playing.voice_heard = false;
-                voiced = true;
-                f.speak.write(crate::audio::Speak {
-                    slot: crate::audio::VoiceSlot::Cutscene,
-                    clip,
-                    speaker,
-                    reverb: reverb(),
-                    keep_previous: None,
-                });
-            }
+                crate::audio::VoiceSlot::Cutscene
+            };
+            playing.voiced = Some(text);
+            voiced = true;
+            f.speak.write(crate::audio::Speak {
+                slot,
+                clip,
+                speaker,
+                reverb: reverb(),
+                keep_previous: None,
+            });
         }
-        // A script's cut hands the line's text to the cutscene mode (`GameModeCutscene::SetSubtitle` 0x00691FF0,
-        // CALL 0x007CFA94), with whether its voice plays; a line's cut hands it to the conversation, which shows
-        // its own line.
-        if playing.line.is_none() {
+        // Even an action without a voice replaces the previous text. Dialogue keeps the text
+        // until another SetNPCLine. Only a script cut clears its subtitle when the voice ends.
+        if let Some(line) = playing.line {
+            // A silent action has an actor too. Prefer its bound character's actual tag over
+            // aliases such as PLAYER and HENCHMAN, then the mapping for an offscreen actor.
+            let mapping = &playing.cut.actors[start.actor].mapping_tag;
+            let tag = playing.actors[start.actor]
+                .object
+                .or_else(|| dialogue.owner().filter(|_| mapping.eq_ignore_ascii_case("OWNER")))
+                .and_then(|id| f.table.entity(id))
+                .and_then(|entity| f.objects.get(entity).ok())
+                .map(|object| &object.tag)
+                .filter(|tag| !tag.is_empty())
+                .or_else(|| (!mapping.is_empty()).then_some(mapping))
+                .cloned();
+            dialogue
+                .mode
+                .set_cut_npc_line(line, start.text, start.inline_text, tag, voiced);
+        } else {
             f.conversation
                 .cutscene_mode
                 .subtitle_mut()

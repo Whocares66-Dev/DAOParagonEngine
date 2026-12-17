@@ -212,13 +212,12 @@ impl Dialogue {
         cut_runs_on: bool,
         _now: f32,
     ) -> Option<paragon_core::gui::tree::ConversationView> {
-        let line = self.mode.shown_line()?;
+        self.mode.shown_line()?;
         let file = self.mode.file()?;
-        let npc = file.line(line)?;
         let offered = self.mode.offered() && !held;
         let waits = self.mode.continue_waits_for_click(cut_runs_on);
         Some(paragon_core::gui::tree::ConversationView {
-            line: talks.line_text(npc.text, npc.inline_text.as_deref()),
+            line: talks.npc_text(&self.mode),
             responses: self
                 .mode
                 .replies()
@@ -249,7 +248,9 @@ impl Dialogue {
         let line = self.mode.shown_line()?;
         let file = self.mode.file()?;
         let npc = file.line(line)?;
-        let speaker = if npc.speaker.is_empty() || npc.speaker.eq_ignore_ascii_case("OWNER") {
+        let speaker = if let Some(tag) = self.mode.cut_speaker_tag() {
+            tag.to_owned()
+        } else if npc.speaker.is_empty() || npc.speaker.eq_ignore_ascii_case("OWNER") {
             self.owner_tag.clone()
         } else {
             npc.speaker.clone()
@@ -270,7 +271,7 @@ impl Dialogue {
                 }
             })
             .collect();
-        Some((speaker, talks.line_text(npc.text, npc.inline_text.as_deref()), replies))
+        Some((speaker, talks.npc_text(&self.mode), replies))
     }
 }
 

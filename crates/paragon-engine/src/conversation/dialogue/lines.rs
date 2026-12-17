@@ -248,7 +248,7 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
         });
     }
     // A matching dialogue clip alone cannot voice a cut without a speak-line action.
-    let voice = (speaks || (by_cut && mode.has_voice()))
+    let voice = speaks
         .then(|| {
             if l.no_vo_in_game {
                 return None;
@@ -262,10 +262,7 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
     // The speaker's face player starts the voice when its face's time passes 0 (`FacialAnimationPlayer::Update`
     // 0x00850FB0), a head with no face starting it at once; the line's length is the face's duration while the face
     // plays, else the sound's (`GetVoiceLength` 0x00A5D4D0).
-    let timing = voice
-        .as_ref()
-        .filter(|_| !by_cut)
-        .and_then(|v| s.faces.timing(speaker, &v.line));
+    let timing = voice.as_ref().and_then(|v| s.faces.timing(speaker, &v.line));
     let length = speaks.then(|| {
         let voice = voice.as_ref().map_or(0.0, |v| {
             paragon_core::game_modes::staging::voice_length(timing.map(|t| t.duration), Some(v.seconds))
@@ -273,7 +270,7 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
         paragon_core::game_modes::staging::line_length(voice, l.no_vo_in_game)
     });
     let has_voice = voice.is_some();
-    if let Some(clip) = voice.filter(|_| !by_cut) {
+    if let Some(clip) = voice {
         info!("voice {} ({:.1} s)", clip.line, clip.seconds);
         out.speak = Some(Speak {
             slot: VoiceSlot::Conversation,

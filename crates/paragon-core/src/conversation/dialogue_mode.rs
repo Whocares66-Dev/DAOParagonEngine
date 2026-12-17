@@ -62,6 +62,10 @@ pub struct Screen {
     forced: bool,
     /// The line shown (+0x174) and its speaker (+0x16C).
     shown: Option<u32>,
+    /// The movie's NPCLine, independent of the shown DLG node. A cut can set it several times.
+    npc_text: (u32, Option<String>),
+    /// Display tag for the current text. The actor speaking in a cut can differ from the DLG speaker.
+    npc_speaker: Option<String>,
     presentation: LinePresentation,
     cut: LineCut,
     /// The NPC line last played (+0x2C0), shown or passed over: `PlayLine`'s tail writes it for every line of a

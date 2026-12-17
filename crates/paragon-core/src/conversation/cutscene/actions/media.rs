@@ -19,8 +19,8 @@ pub fn action_speak_line_voice(text: u32, bank: &str, no_vo_in_game: bool) -> bo
 /// host forgets that clearing.
 ///
 /// Left to the host or out: a line cut's first run hands the same text to the conversation's GUI instead
-/// (`GameModeDialog::SetNPCLine` 0x0068CED0, CALL 0x007CFAB7, mode 4), which the conversation's own view of its line
-/// already shows (`ConversationView::line`); the log at 0x007CFABC is behind `Stub::ReturnFalse`; the face's seek at
+/// (`GameModeDialog::SetNPCLine` 0x0068CED0, CALL 0x007CFAB7, mode 4), replacing the text for each new action
+/// (`DialogueMode::set_cut_npc_line`); the log at 0x007CFABC is behind `Stub::ReturnFalse`; the face's seek at
 /// 0x007CFB59 needs the player's state 5 while seeking, where the step leaves a spoken line out
 /// ([`skips_when_seeking`](crate::conversation::cutscene::actor::skips_when_seeking)); with no movie capture
 /// (`IsCapturingMovie` 0x0068CD60, CALL 0x007CF96F) the face is always handed the line's event.

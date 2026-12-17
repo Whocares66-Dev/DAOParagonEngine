@@ -74,15 +74,6 @@ impl Playing {
         Some(turn.glam() * Vec3::Y)
     }
 
-    /// Whether a speak-line action of this cut has a voice to ask for.
-    pub(in super::super) fn has_voice_action(&self) -> bool {
-        !self.no_voice
-            && self.cut.actors.iter().flat_map(|a| &a.actions).any(|x| {
-                spoken(x).is_some_and(|(text, _, bank, no_vo)| {
-                    paragon_core::conversation::cutscene::actions::action_speak_line_voice(text, bank, no_vo)
-                })
-            })
-    }
     /// The movies, spoken lines, sounds and faces whose start the time shown has reached, once each (core's
     /// `player::starts`, which has the rules), asked of the host's players here: a movie by its name, ".bik" appended
     /// to one with no "." (0x007DCF20), with its ducking event; a sound by its event's path, from its beginning; a
@@ -150,7 +141,7 @@ impl Playing {
                     let voice =
                         paragon_core::conversation::cutscene::actions::action_speak_line_voice(text, bank, no_vo)
                             .then(|| (bank.to_owned(), text, self.actors[a].object));
-                    // The line's first run hands its text to the cutscene mode (SetSubtitle, CALL 0x007CFA94).
+                    // The first run hands its text to SetSubtitle or SetNPCLine according to the game mode.
                     self.line_starts.push(LineStart {
                         text: paragon_core::conversation::cutscene::actions::action_speak_line_update(text),
                         inline_text,

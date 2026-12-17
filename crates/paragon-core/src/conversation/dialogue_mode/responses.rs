@@ -215,6 +215,12 @@ impl DialogueMode {
         }
     }
 
+    /// ActionSpeakLine::Update (0x007CF840) tells the movie when speech finishes even while
+    /// the cut still holds replies. The host tracks the current voice by its playback deadline.
+    fn update_cut_voice(&mut self, now: f32) {
+        self.screen.voice_over = self.screen.has_voice && self.screen.voice_until.is_some_and(|t| now >= t);
+    }
+
     /// One frame of the mode (`GameModeDialog::Update` 0x0068DDD0), in its order:
     /// 1. a queued reply taken (`TakeReply`, 0x0068DDF7);
     /// 2. the lockout run down (0x0068DE0C);
@@ -223,7 +229,7 @@ impl DialogueMode {
     ///    lockout started (0x0068DED1, 0x0068DF4A);
     /// 4. the timer run down, the replies offered at 0 (0x0068E1C7).
     ///
-    /// `held`: a line's cut holds the replies (its own update offers them), so only the lockout and the timer run.
+    /// `held`: a line's cut holds the replies. Its lockout, voice and timer still advance.
     pub fn update(
         &mut self,
         talk: &mut Talk<'_>,
@@ -237,6 +243,7 @@ impl DialogueMode {
             return;
         }
         if held {
+            self.update_cut_voice(now);
             self.screen.lockout.tick(dt);
             self.fade_camera_partner(talk.world);
             self.run_timer(talk, dt);
@@ -251,7 +258,7 @@ impl DialogueMode {
         self.screen.lockout.tick(dt);
         self.fade_camera_partner(talk.world);
         if voice.line_cut {
-            self.screen.voice_over = self.screen.voice_until.is_some_and(|t| now >= t);
+            self.update_cut_voice(now);
         } else {
             let sound_playing = self.screen.voice_until.is_some_and(|t| now < t);
             let finished = staging::voice_finished(sound_playing, voice.face_playing);

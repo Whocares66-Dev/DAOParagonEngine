@@ -113,6 +113,11 @@ impl Talks {
         )
     }
 
+    pub(super) fn npc_text(&self, mode: &rules::dialogue_mode::DialogueMode) -> String {
+        let (text, inline) = mode.npc_text();
+        self.line_text(text, inline)
+    }
+
     pub(super) fn line_text(&self, id: u32, inline: Option<&str>) -> String {
         if let Some(s) = inline
             && !s.is_empty()

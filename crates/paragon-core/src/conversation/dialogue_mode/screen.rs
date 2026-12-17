@@ -8,6 +8,15 @@ use crate::game_modes::staging::{self, EntryStep, LineTimer, Lockout};
 use crate::scripting::value::OBJECT_INVALID;
 
 impl Screen {
+    /// ShowLine sets NPCLine itself for slides and ordinary lines (including a failed cut load).
+    fn show_file_text(&mut self, world: &crate::world::World, conversation: &Conversation, line: u32) {
+        let file = conversation.file();
+        self.npc_text = (file.text(line), file.inline_text(line).map(str::to_owned));
+        // The next cut can retain this text before its first cue. Keep its actor with it.
+        self.npc_speaker = world.get(self.speaker).map(|o| o.tag.clone());
+        self.has_voice = false;
+    }
+
     #[cfg(test)]
     pub(in crate::conversation) fn reply_state(&self) -> (Option<u32>, &[Reply]) {
         (self.npc_line, &self.replies)
@@ -76,6 +85,10 @@ pub(in crate::conversation) fn begin_conversation(
     talk: &mut Talk<'_>,
     conversation: &Conversation,
 ) {
+    // BeginConversation initializes ConversationData before the first ShowLine.
+    screen.npc_text = (u32::MAX, None);
+    screen.npc_speaker = None;
+    screen.has_voice = true;
     talk.world.mode_states_mut().dialog.owner = Some(conversation.owner());
     talk.world.plots_mut().journal.begin_conversation();
     talk.scripts.with_game(talk.world, &mut |game| {
@@ -143,6 +156,13 @@ pub(in crate::conversation) fn show_line(
     screen.speaker = speaker;
     screen.unvoiced = true;
     screen.timer_pending = true;
+    if screen.cut == LineCut::Ordinary {
+        screen.show_file_text(talk.world, conversation, line);
+    } else {
+        // A successful cut leaves NPCLine and HasVO alone until a SpeakLine action runs.
+        screen.voice_until = None;
+        screen.voice_over = false;
+    }
     if screen.forced {
         return;
     }
@@ -186,6 +206,21 @@ impl DialogueMode {
 
     pub fn presentation(&self) -> Option<LinePresentation> {
         self.shown_line().map(|_| self.screen.presentation)
+    }
+
+    /// The movie's current NPCLine as a talk-table reference and optional inline text.
+    pub fn npc_text(&self) -> (u32, Option<&str>) {
+        (self.screen.npc_text.0, self.screen.npc_text.1.as_deref())
+    }
+
+    /// The actor whose text a cut is displaying, for the remote and placeholder speaker labels.
+    /// Ordinary lines use their normal dialogue speaker lookup.
+    pub fn cut_speaker_tag(&self) -> Option<&str> {
+        if self.plays_cut() {
+            self.screen.npc_speaker.as_deref()
+        } else {
+            None
+        }
     }
 
     /// The speaker of the line shown (+0x16C).
@@ -263,12 +298,12 @@ impl DialogueMode {
         dt: f32,
     ) {
         self.screen.voice_speaker = speaker;
-        self.screen.has_voice = has_voice;
-        self.screen.voice_over = false;
         if line_cut {
-            self.screen.voice_until = None;
+            // A cue at time zero may already have set the movie's text and started its voice.
             return;
         }
+        self.screen.has_voice = has_voice;
+        self.screen.voice_over = false;
         self.screen.voice_until = has_voice.then_some(f32::INFINITY);
         if std::mem::take(&mut self.screen.timer_pending) {
             self.screen.timer.show(length);
@@ -285,19 +320,38 @@ impl DialogueMode {
         }
     }
 
-    /// A line cut's voice started for the line shown: it ends then.
+    /// A seek stopped the line cut's voice.
     pub fn cut_voice_until(&mut self, line: LinePresentation, until: f32) {
         if self.presentation() == Some(line) {
             self.screen.voice_until = Some(until);
         }
     }
 
-    /// A line cut with no voice of its own, its speak-line actions being all the voice it has: the line is not voiced
-    /// after all.
-    pub fn cut_is_silent(&mut self, line: LinePresentation, now: f32) {
-        if self.presentation() == Some(line) && self.screen.has_voice {
-            self.screen.has_voice = false;
-            self.screen.voice_until = Some(now);
+    /// Part of `EC::Cutscene::Actor::ActionSpeakLine::Update` (0x007CF840): the first run in dialogue
+    /// calls GameModeDialog::SetNPCLine (0x0068CED0 at 0x007CFAB7). Only the movie's NPCLine and
+    /// HasVO change. The DLG node still owns the speaker, journal entry, timer and replies.
+    pub fn set_cut_npc_line(
+        &mut self,
+        line: LinePresentation,
+        text: Option<u32>,
+        inline: Option<String>,
+        speaker_tag: Option<String>,
+        voiced: bool,
+    ) {
+        if self.presentation() != Some(line) || self.screen.cut != LineCut::Playing {
+            return;
+        }
+        self.screen.npc_text = (text.unwrap_or(u32::MAX), inline);
+        self.screen.npc_speaker = speaker_tag;
+        self.screen.has_voice = voiced;
+        self.screen.voice_over = false;
+        if voiced {
+            // Pending until the face starts playback or the voice sounds directly.
+            self.screen.voice_until = Some(f32::INFINITY);
+        } else if self.screen.voice_until == Some(f32::INFINITY) {
+            // A silent cue cannot start the previous pending request. Keep a finite deadline
+            // for any voice already sounding across this cue (the player's speakingLines).
+            self.screen.voice_until = None;
         }
     }
 
@@ -308,12 +362,11 @@ impl DialogueMode {
 
     /// Resolve the pending load once. A loaded cut supplies its length (0x0068E5BE) and
     /// can have voice only through its speak-line actions.
-    pub fn resolve_line_cut(&mut self, length: f32, has_voice_action: bool) {
+    pub fn resolve_line_cut(&mut self, length: f32) {
         if self.screen.cut != LineCut::Pending {
             return;
         }
         self.screen.cut = LineCut::Playing;
-        self.screen.has_voice = has_voice_action;
         if std::mem::take(&mut self.screen.timer_pending) {
             self.screen.timer.show(Some(length));
         }
@@ -329,6 +382,7 @@ impl DialogueMode {
             return;
         };
         self.screen.cut = LineCut::Ordinary;
+        self.screen.show_file_text(talk.world, conversation, line);
         let speaker = self.screen.speaker;
         stage_ordinary(&mut self.screen, talk, conversation, speaker, line);
     }

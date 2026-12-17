@@ -250,9 +250,7 @@ fn stage_line(
                 playing.incoming = dialogue.camera_offset();
                 playing.offset = playing.incoming;
                 playing.no_voice = line.no_vo_in_game.unwrap_or(0) != 0;
-                dialogue
-                    .mode
-                    .resolve_line_cut(playing.line_length(), playing.has_voice_action());
+                dialogue.mode.resolve_line_cut(playing.line_length());
                 // The cut's .stg is bound only where SetStageByTag succeeded (0x007D2BBC, the find and the store to
                 // +0xC0 after the success path's SetStage); each of its false returns leaves +0xC0 null.
                 if set_stage.is_some() {

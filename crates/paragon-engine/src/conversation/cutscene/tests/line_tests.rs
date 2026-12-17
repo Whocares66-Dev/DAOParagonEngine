@@ -80,6 +80,7 @@ enum Track {
     LinkPlayer,
     Marker,
     Voice,
+    Lines,
 }
 
 /// A named cut read by the installed resource path. The two link tracks differ only in their
@@ -131,8 +132,25 @@ fn scene(track: Track) -> Vec<u8> {
     if matches!(track, Track::Empty) {
         return w.save();
     }
-    let actors = w.structs(root, 5200, if linked { 2 } else { 1 });
+    let actors = w.structs(root, 5200, if linked || matches!(track, Track::Lines) { 2 } else { 1 });
     w.u32(actors[0], 5201, 1);
+    if matches!(track, Track::Lines) {
+        w.string(actors[0], 5216, "offscreen");
+        w.u32(actors[1], 5201, 2);
+        w.string(actors[1], 5216, "PLAYER");
+        let first = w.structs(actors[0], 5206, 1);
+        let next = w.structs(actors[1], 5206, 2);
+        for (action, at, text) in [(first[0], 0.5, 10), (next[0], 1.5, 12), (next[1], 2.5, u32::MAX)] {
+            w.u8(action, 5300, ActionKind::SpeakLine as u8);
+            w.f32(action, 5301, at);
+            w.f32(action, 5302, at + 0.75);
+            w.u32(action, 22, text);
+            if text == 10 {
+                w.string(action, 5563, "voice");
+            }
+        }
+        return w.save();
+    }
     let actions = w.structs(actors[0], 5206, if voiced { 2 } else { 1 });
     let first = actions[0];
     w.f32(first, 5301, 0.);
@@ -394,6 +412,7 @@ fn fallback(bytes: Option<Vec<u8>>, choice: bool) {
         s.tick(1);
     }
     assert_eq!(s.mode().shown_line(), Some(index));
+    assert_eq!(s.mode().npc_text(), (10, Some("Line 10.")));
     assert!(s.app.world().resource::<Cutscenes>().playing.is_none());
     assert_eq!(*s.app.world().resource::<CameraDriver>(), CameraDriver::Line);
     s.offer();
@@ -508,6 +527,114 @@ fn choice_with_available_voice(bytes: Option<Vec<u8>>) -> Stage {
     );
     s.offer();
     s
+}
+
+/// One DLG node can carry several timed lines (bdn120_harrowmont 25, for example).
+#[test]
+fn line_cut_updates_the_movie_per_speech_action_without_advancing_the_dialogue() {
+    let mut s = choice_with_available_voice(Some(scene(Track::Lines)));
+    s.press(KeyMessage::SelectResponse(0));
+    let presentation = s.mode().presentation();
+    let speaker = s.mode().speaker().unwrap();
+    assert_eq!(s.mode().shown_line(), Some(2));
+    assert_eq!(s.mode().cut_speaker_tag(), Some("owner"));
+    assert_eq!(s.mode().npc_text(), (11, Some("Line 11.")), "before the first cue");
+    assert!(!s.mode().has_voice());
+    s.tick(10);
+    assert_eq!(s.mode().npc_text(), (10, None));
+    assert_eq!(s.mode().cut_speaker_tag(), Some("offscreen"));
+    assert!(s.mode().has_voice());
+    s.tick(10);
+    assert_eq!(s.mode().npc_text(), (12, None));
+    assert_eq!(s.mode().cut_speaker_tag(), Some("player"));
+    assert_eq!(s.mode().speaker(), Some(speaker));
+    assert!(s.mode().voice_speaking(s.app.world().resource::<Time>().elapsed_secs()));
+    assert!(!s.mode().has_voice());
+    assert!(!s.mode().offered());
+
+    #[cfg(any(feature = "gui", feature = "remote"))]
+    {
+        use paragon_formats::{talk_tables, tlk};
+        let mut tables = talk_tables::TalkTables::new();
+        tables.push(talk_tables::Entry {
+            name: "test".into(),
+            file: "test".into(),
+            female: false,
+            table: Arc::new(tlk::Table::parse(tlk::encode(&[(12, Some("Second cue"))])).unwrap()),
+        });
+        let talks = Talks::from_tables(tables);
+        let dialogue = s.app.world().resource::<Dialogue>();
+        #[cfg(feature = "gui")]
+        {
+            let view = dialogue.shown(&talks, true, false, 0.).unwrap();
+            assert_eq!(view.line, "Second cue");
+            assert!(!view.has_voice && !view.ready && view.responses.is_empty());
+        }
+        #[cfg(feature = "remote")]
+        {
+            let (speaker, text, _) = dialogue.view(&talks).unwrap();
+            assert_eq!(speaker, "player");
+            assert_eq!(text, "Second cue");
+        }
+    }
+
+    s.tick(10);
+    assert_eq!(s.mode().npc_text(), (u32::MAX, None), "empty cue clears the text");
+    assert_eq!(s.mode().presentation(), presentation);
+    assert!(!s.mode().offered());
+    s.tick(25);
+    assert_eq!(s.mode().presentation(), presentation);
+    assert!(s.mode().offered());
+    assert_eq!(s.mode().replies()[0].line(), Some(3));
+}
+
+#[test]
+fn cut_reports_a_finished_voice_to_the_movie_while_replies_are_held() {
+    let mut s = choice_with_available_voice(Some(scene(Track::Lines)));
+    s.app
+        .insert_resource(audio::Voices(Arc::new(audio::Tone(audio::Pcm::tone(330., 0.2, 8000)))));
+    s.press(KeyMessage::SelectResponse(0));
+    s.tick(12);
+    assert!(s.app.world().resource::<RepliesHeld>().0);
+    assert!(s.mode().voice_over());
+    assert_eq!(s.mode().npc_text(), (10, None));
+    s.tick(8);
+    assert_eq!(s.mode().npc_text(), (12, None));
+    assert!(!s.mode().voice_over());
+    assert!(!s.mode().offered());
+}
+
+#[test]
+fn silent_cue_drops_the_wait_for_a_voice_that_never_started() {
+    let mut s = choice_with_available_voice(Some(scene(Track::Lines)));
+    s.press(KeyMessage::SelectResponse(0));
+    let mode = &mut s.app.world_mut().resource_mut::<Dialogue>().into_inner().mode;
+    let presentation = mode.presentation().unwrap();
+    mode.set_cut_npc_line(presentation, Some(10), None, None, true);
+    assert!(mode.voice_speaking(100.));
+    mode.set_cut_npc_line(
+        presentation,
+        None,
+        Some("Silent".into()),
+        Some("offscreen".into()),
+        false,
+    );
+    assert_eq!(mode.npc_text(), (u32::MAX, Some("Silent")));
+    assert!(!mode.has_voice());
+    assert!(!mode.voice_speaking(100.));
+}
+
+#[test]
+fn first_cut_starts_blank_and_shows_text_even_when_voice_is_disabled() {
+    let mut s = Stage::new(vec![cut_line(None)], Some(scene(Track::Lines)));
+    s.tick(2);
+    assert_eq!(s.mode().npc_text(), (u32::MAX, None));
+    assert!(s.mode().has_voice(), "BeginConversation initializes HasVO");
+    s.tick(8);
+    assert_eq!(s.mode().npc_text(), (10, None));
+    assert!(!s.mode().has_voice());
+    s.tick(12);
+    assert_eq!(s.mode().npc_text(), (12, None));
 }
 
 #[test]
