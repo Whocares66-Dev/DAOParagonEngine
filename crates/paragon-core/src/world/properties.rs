@@ -363,11 +363,25 @@ pub fn refresh_creature_attribute(world: &World, creature: u32, id: i32) -> Crea
     let Some(properties) = world.properties(creature) else {
         return CreatureAttribute::default();
     };
+    mirror_attribute(
+        properties,
+        world.party_properties(),
+        world.property_definitions().definitions.tables_read(),
+        id,
+    )
+}
+
+fn mirror_attribute(
+    properties: &CreatureProperties,
+    party: &PartyProperties,
+    loaded: bool,
+    id: i32,
+) -> CreatureAttribute {
     let Some((list, index)) = List::of(id) else {
         return CreatureAttribute::default();
     };
     if list == List::Party {
-        let Some(Some(p)) = world.party_properties().properties.get(index) else {
+        let Some(Some(p)) = party.properties.get(index) else {
             return CreatureAttribute::default();
         };
         return CreatureAttribute {
@@ -387,7 +401,7 @@ pub fn refresh_creature_attribute(world: &World, creature: u32, id: i32) -> Crea
             ..Default::default()
         };
     }
-    if !world.property_definitions().definitions.tables_read() {
+    if !loaded {
         return CreatureAttribute {
             total,
             ..Default::default()
@@ -470,29 +484,45 @@ pub fn property_ids(world: &World) -> Vec<i32> {
     world.property_definitions().property_ids()
 }
 
-/// The ids of the heroic properties (1000..1999) defined in `HeroicStats` (none before the tables are read).
-pub fn heroic_property_ids(world: &World) -> Vec<i32> {
-    let defs = world.property_definitions();
-    if !defs.definitions.tables_read() {
-        return Vec::new();
-    }
-    defs.definitions
-        .list(List::Heroic)
+/// Property IDs in list order, skipping gaps in sparse definitions.
+fn listed_ids(list: List, entries: &[Option<Property>]) -> impl Iterator<Item = i32> {
+    entries
         .iter()
         .enumerate()
-        .filter_map(|(i, p)| p.is_some().then_some(List::Heroic.first_id() + i as i32))
-        .collect()
+        .filter_map(move |(i, p)| p.is_some().then_some(list.first_id() + i as i32))
 }
 
-/// The ids of the party-wide heroic properties (2000..) currently held in `PartyProperties`.
-pub fn party_property_ids(world: &World) -> Vec<i32> {
-    world
-        .party_properties()
-        .properties
-        .iter()
-        .enumerate()
-        .filter_map(|(i, p)| p.is_some().then_some(List::Party.first_id() + i as i32))
-        .collect()
+/// The party HUD's mirror in the order the interface fills it. A write copies a whole list of definitions,
+/// so the copied IDs add nothing once the tables are loaded. Before then, the HUD shows the party-wide
+/// set, both bars and any copied creature lists. A bar with no row in a loaded table gets a zero entry.
+pub fn creature_attributes(world: &World, creature: u32) -> Option<impl Iterator<Item = (i32, CreatureAttribute)>> {
+    use crate::game::combat::{HEALTH, MANA_STAMINA};
+
+    let properties = world.properties(creature)?;
+    let definitions = &world.property_definitions().definitions;
+    let party = world.party_properties();
+    let loaded = definitions.tables_read();
+    let defined = loaded.then_some(definitions).into_iter().flat_map(|defs| {
+        defs.own_ids_slice()
+            .iter()
+            .copied()
+            .chain(listed_ids(List::Heroic, defs.list(List::Heroic)))
+    });
+    let bars = [HEALTH, MANA_STAMINA]
+        .into_iter()
+        .filter(move |&id| !loaded || properties.property(id).is_none());
+    let written = (!loaded)
+        .then_some(properties)
+        .into_iter()
+        .flat_map(CreatureProperties::written_ids_iter)
+        .filter(|&id| !matches!(id, HEALTH | MANA_STAMINA));
+    Some(
+        defined
+            .chain(listed_ids(List::Party, &party.properties))
+            .chain(bars)
+            .chain(written)
+            .map(move |id| (id, mirror_attribute(properties, party, loaded, id))),
+    )
 }
 
 /// What a creature's animation set is asked, for the host that has its figure to do in order: an

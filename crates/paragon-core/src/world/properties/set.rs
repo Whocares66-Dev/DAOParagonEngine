@@ -153,17 +153,11 @@ impl CreatureProperties {
 
     /// The ids of the properties the set holds a copy of.
     pub fn written_ids(&self) -> Vec<i32> {
-        let own = self
-            .own
-            .iter()
-            .enumerate()
-            .filter_map(|(i, p)| p.is_some().then_some(i as i32));
-        let heroic = self
-            .heroic
-            .iter()
-            .enumerate()
-            .filter_map(|(i, p)| p.is_some().then_some(HEROIC_FIRST + i as i32));
-        own.chain(heroic).collect()
+        self.written_ids_iter().collect()
+    }
+
+    pub(super) fn written_ids_iter(&self) -> impl Iterator<Item = i32> {
+        super::listed_ids(List::Own, &self.own).chain(super::listed_ids(List::Heroic, &self.heroic))
     }
 
     fn list(&self, list: List) -> &[Option<Property>] {

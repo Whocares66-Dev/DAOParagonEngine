@@ -75,22 +75,11 @@ pub(super) fn refresh(
     let bar = paragon_core::game::party::party_bar::party_bar(w); // 0x0063623B, 0x006373B5
     let ids = &bar.members;
     let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
-    let defined_properties = paragon_core::world::properties::property_ids(w);
-    let heroic_properties = paragon_core::world::properties::heroic_property_ids(w);
-    let party_properties = paragon_core::world::properties::party_property_ids(w);
     let mut view = |id: u32, member: &mut Member, names: &mut TalkStrings| -> Option<()> {
         let o = w.get(id)?;
         // A member is a creature: its own fields.
         let c = w.creature(id)?;
-        // Every property the creature has (own, heroic, party-wide) and the two bars (7 health, 8 mana or stamina).
-        let written_properties = w.properties(id)?.written_ids();
-        let properties = defined_properties
-            .iter()
-            .copied()
-            .chain(heroic_properties.iter().copied())
-            .chain(party_properties.iter().copied())
-            .chain([7, 8])
-            .chain(written_properties);
+        let attributes = paragon_core::world::properties::creature_attributes(w, id)?;
         let holdings = if screen_up { Some(w.holdings(id)?) } else { None };
         let orders = w.orders(id)?;
         let abilities = w.abilities(id)?;
@@ -99,12 +88,9 @@ pub(super) fn refresh(
         // creature's Attributes.<id>.<field> tokens").
         member.attributes.clear();
         member.bases.clear();
-        for p in properties {
-            if let std::collections::hash_map::Entry::Vacant(entry) = member.attributes.entry(p) {
-                let a = paragon_core::world::properties::refresh_creature_attribute(w, id, p);
-                entry.insert((a.current, a.total));
-                member.bases.insert(p, (a.base, a.modifier));
-            }
+        for (p, a) in attributes {
+            member.attributes.insert(p, (a.current, a.total));
+            member.bases.insert(p, (a.base, a.modifier));
         }
         member.equipment.clear();
         if let Some(holdings) = holdings {
