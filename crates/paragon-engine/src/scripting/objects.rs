@@ -137,16 +137,16 @@ pub struct ObjectDrawings<'w, 's> {
 }
 
 impl ObjectDrawings<'_, '_> {
+    /// The newest drawing still attached to a live object.
+    pub(crate) fn live(&self, id: u32) -> Option<Entity> {
+        let object = self.table.as_ref()?.entity(id)?;
+        newest(self.drawings.get(object).ok()?)
+    }
+
     /// The entity drawing the object, if one does: its newest drawing, else, through the frame its entity was despawned
     /// in, the drawing it left.
     pub fn entity(&self, id: u32) -> Option<Entity> {
-        let drawn = self
-            .table
-            .as_ref()
-            .and_then(|table| table.entity(id))
-            .and_then(|object| self.drawings.get(object).ok())
-            .and_then(newest);
-        drawn.or_else(|| {
+        self.live(id).or_else(|| {
             self.gone
                 .iter()
                 .find(|(_, gone)| gone.0 == id)

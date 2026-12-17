@@ -403,7 +403,7 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         "hold": party.hold,
         "run": party.run,
         "swapped": party.follow.swapped,
-        "moving": party.moving_destination(controlled).map(paragon_core::math::Vec3::to_array),
+        "moving": crate::movement::follow::live_motion(script, controlled).and_then(|m| m.destination).map(paragon_core::math::Vec3::to_array),
         "members": members,
     }))
 }

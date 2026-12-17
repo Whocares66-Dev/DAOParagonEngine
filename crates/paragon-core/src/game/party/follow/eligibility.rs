@@ -55,7 +55,7 @@ pub(crate) fn should_move(world: &World, tables: &dyn Data, follower: u32, leade
     let (Some(oc), Some(lc)) = (world.creature(follower), world.creature(leader)) else {
         return false;
     };
-    let destination = world.party_state().moving_destination(leader);
+    let destination = tables.party_motion(world, leader).and_then(|m| m.destination);
     let reference = destination.unwrap_or(l_place.position);
     let standing = destination.is_none();
     let start =

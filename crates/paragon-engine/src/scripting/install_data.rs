@@ -289,9 +289,12 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         crate::scripting::performer::clips::row_root_clip(self.install, *tree, performer, row)
     }
 
+    fn party_motion(&self, world: &World, creature: u32) -> Option<paragon_core::game::party::follow::Motion> {
+        crate::movement::follow::live_motion(world, creature)
+    }
+
     fn controller_motion(&self, world: &World, creature: u32) -> Option<paragon_core::ai::movement::Motion> {
-        let drawing = crate::scripting::objects::drawing_in(world.ecs(), creature)?;
-        Some(world.ecs().get::<crate::world::level::hero::Walker>(drawing)?.motion)
+        Some(crate::movement::follow::live_walker(world, creature)?.motion)
     }
 
     fn has_animation(&self, world: &paragon_core::world::World, creature: u32, row: i32) -> Option<bool> {

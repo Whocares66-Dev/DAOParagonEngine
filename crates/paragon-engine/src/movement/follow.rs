@@ -18,9 +18,8 @@
 
 use crate::camera::CameraTarget;
 use crate::input::KeyMessage;
-use crate::scripting::Draws;
+use crate::scripting::ObjectDrawings;
 use crate::scripting::rules;
-use crate::vector::ToCore;
 use crate::world::level::hero::Walker;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -109,7 +108,7 @@ pub(crate) fn mark_controlled(
     party: Res<paragon_core::game::party::PartyData>,
     mut targets: MessageWriter<CameraTarget>,
     mut sets: MessageReader<paragon_core::game::party::selection::SelectionSet>,
-    objects: crate::scripting::ObjectDrawings,
+    objects: ObjectDrawings,
     mut walkers: Query<&mut Walker>,
     marked: Query<(Entity, &Transform), With<Controlled>>,
     mut pending_switch: Local<Option<(u32, Vec3)>>,
@@ -186,26 +185,32 @@ fn party_after_talk(
     *talking = playing;
 }
 
+pub(crate) fn live_walker(world: &ScriptWorld, id: u32) -> Option<&Walker> {
+    let drawing = crate::scripting::objects::drawing_in(world.ecs(), id)?;
+    world.ecs().get::<Walker>(drawing)
+}
+
+/// A command step can replace the route between the party update and the next input.
+pub(crate) fn live_motion(world: &ScriptWorld, id: u32) -> Option<FollowMotion> {
+    let mut motion = FollowMotion::of(live_walker(world, id)?, world.place(id)?.position)?;
+    // A cancelled move has already ended, even if the client pass has yet to deliver
+    // DropWalk to the walker. The last heading survives it.
+    if world.command_ends(id).iter().any(|end| end.drop_walk) {
+        motion.destination = None;
+        motion.path_goal = paragon_core::math::Vec3::ZERO;
+    }
+    Some(motion)
+}
+
 /// What the party's update reads of the app: the clock, the walkers as they stand and the camera that shows them.
 #[derive(SystemParam)]
 struct FollowScene<'w, 's> {
     time: Res<'w, Time>,
-    walkers: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static Draws,
-            &'static Transform,
-            &'static Walker,
-            Has<ChildOf>,
-        ),
-        With<GlobalTransform>,
-    >,
+    drawings: ObjectDrawings<'w, 's>,
+    walkers: Query<'w, 's, (&'static Transform, Has<ChildOf>), (With<Walker>, With<GlobalTransform>)>,
     /// Each walker's place as it stands at its turn, its transforms brought up to date
     /// ([`crate::transforms::world_transform`]): the world pass runs before the frame's propagation.
     transforms: bevy::transform::helper::TransformHelper<'w, 's>,
-    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
     camera: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<crate::render::render_path::PathCamera>>,
 }
 
@@ -215,7 +220,6 @@ fn follow_party(
     party: Option<ResMut<PartyData>>,
     scripts: Option<(Res<crate::world::level::Install>, Res<crate::scripting::ScriptCache>)>,
     mut scratch_on_screen: Local<std::collections::HashSet<u32>>,
-    mut scratch_motion: Local<std::collections::HashMap<u32, FollowMotion>>,
     mut commands: Commands,
 ) {
     let (Some(scene), Some(mut party)) = (scene, party) else {
@@ -228,9 +232,19 @@ fn follow_party(
         .find(|(c, _)| c.is_active)
         .and_then(|(c, eye)| Some((c, eye, c.physical_viewport_size()?.as_vec2())));
     scratch_on_screen.clear();
-    scratch_motion.clear();
-    for (entity, drawn, at, walker, parented) in &scene.walkers {
-        let Some(id) = drawn.id_in(&scene.ids) else { continue };
+    // Only the controlled creature and its potential followers participate. Read their newest
+    // drawings directly: a previous area's walker can outlive its replacement's first frame.
+    let leader = paragon_core::game::party::selection::controlled(&party);
+    let active = party.membership.active();
+    let followers = party.membership.non_party().iter().filter(|id| !active.contains(id));
+    let members = active.iter().chain(followers).copied().filter(|&id| id != leader);
+    for id in std::iter::once(leader).chain(members) {
+        let Some(entity) = scene.drawings.live(id) else {
+            continue;
+        };
+        let Ok((at, parented)) = scene.walkers.get(entity) else {
+            continue;
+        };
         if view.is_some_and(|(camera, eye, size)| {
             let position = if parented {
                 crate::transforms::world_transform(&scene.transforms, entity).map(|place| place.translation())
@@ -243,15 +257,9 @@ fn follow_party(
         }) {
             scratch_on_screen.insert(id);
         }
-        if let Some(motion) = FollowMotion::of(walker, at.translation.core()) {
-            scratch_motion.insert(id, motion);
-        }
     }
     if *scratch_on_screen != party.on_screen {
         std::mem::swap(&mut party.on_screen, &mut *scratch_on_screen);
-    }
-    if *scratch_motion != party.motion {
-        std::mem::swap(&mut party.motion, &mut *scratch_motion);
     }
     if scripts.is_none() {
         return;
@@ -268,8 +276,124 @@ fn follow_party(
 mod tests {
     use super::*;
     use crate::scripting::objects::spawn_drawing;
+    use crate::vector::ToCore;
     use crate::world::level::hero::Player;
     use paragon_core::math::Vec3 as CoreVec3;
+
+    /// MoveToPoint (0x007640AF) compares the click with the path at input time. A command step
+    /// can replace that path after the previous frame's party update.
+    #[test]
+    fn a_click_reads_the_current_route_after_a_retarget_or_cancel() {
+        use crate::scripting::install_data::InstallData;
+        use paragon_core::game::commands::MOVE_TO_LOCATION;
+        use paragon_core::game::party::follow::group_move;
+        let index = paragon_assets::Index::build(&std::env::temp_dir().join("ecs-proof"), None, None).unwrap();
+        let tables = InstallData::new(&index, None);
+        let mut app = App::new();
+        ScriptWorld::install(app.world_mut());
+        app.init_resource::<Time>().add_systems(Update, follow_party);
+        let w = rules::rules_mut(app.world_mut());
+        let id = w.hero();
+        let a = CoreVec3::X * 10.0;
+        let b = CoreVec3::Y * 10.0;
+        let mut walker = Walker::default();
+        walker.set_moving(true);
+        walker.path = vec![CoreVec3::ZERO, a];
+        let drawing = spawn_drawing(app.world_mut(), id, (walker, Transform::default()));
+        app.update();
+        let click = |w: &mut ScriptWorld, point, us| {
+            w.slice_mut().set_clock(move || us);
+            let mut game = paragon_core::game::Game::bare(w);
+            game.tables = &tables;
+            group_move(&mut game, point, true);
+        };
+        let w = rules::rules_mut(app.world_mut());
+        click(w, b, 0);
+        assert_eq!(w.start_next(id, &tables).unwrap().location().unwrap().position, b);
+        w.ecs_mut().get_mut::<Walker>(drawing).unwrap().path[1] = b;
+        click(w, a, 10_000);
+        let current = w.orders(id).unwrap().current.as_ref().unwrap();
+        assert_eq!(current.location().unwrap().position, a);
+        w.ecs_mut().get_mut::<Walker>(drawing).unwrap().path[1] = a;
+        w.clear_all_commands(&tables, id);
+        assert!(w.command_ends(id).iter().any(|end| end.drop_walk));
+        click(w, a, 1_009_000);
+        assert!(w.orders(id).unwrap().commands.is_empty());
+        click(w, a, 1_010_000);
+        assert_eq!(
+            w.orders(id).unwrap().commands.back().map(|c| c.kind),
+            Some(MOVE_TO_LOCATION)
+        );
+    }
+
+    /// A stale drawing can still have a path when its replacement is already idle. Its direction
+    /// must not survive the area transition or set the next formation's destination.
+    #[test]
+    fn party_follow_ignores_a_replaced_walker() {
+        use paragon_core::game::party::membership;
+
+        let mut app = App::new();
+        ScriptWorld::install(app.world_mut());
+        app.init_resource::<Time>().add_systems(Update, follow_party);
+        let hero = app.world().resource::<paragon_core::world::ActiveHero>().0;
+        let rules = rules::rules_mut(app.world_mut());
+        let area = rules.module();
+        let [member, follower, stranger] = ["member", "follower", "stranger"].map(|name| {
+            rules.add(
+                paragon_core::world::state::object::ObjectType::Creature,
+                name,
+                name,
+                area,
+                CoreVec3::ZERO,
+            )
+        });
+        membership::set_follower_state(rules, member, 1);
+        assert!(membership::add_non_party_follower(
+            &mut paragon_core::game::Game::bare(rules),
+            follower
+        ));
+        let mut camera = Camera::default();
+        camera.computed.target_info = Some(bevy::camera::RenderTargetInfo {
+            physical_size: UVec2::new(800, 600),
+            scale_factor: 1.0,
+        });
+        camera.computed.clip_from_view =
+            bevy::camera::CameraProjection::get_clip_from_view(&PerspectiveProjection::default());
+        app.world_mut().spawn((
+            crate::render::render_path::PathCamera,
+            camera,
+            GlobalTransform::IDENTITY,
+        ));
+        for id in [hero, member, follower, stranger] {
+            let walker = Walker {
+                controller: paragon_core::ai::movement::movement_controller::MovementController {
+                    motion: paragon_core::ai::movement::Motion::Moving,
+                    move_dir: Vec2::X.core(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            spawn_drawing(app.world_mut(), id, (walker, Transform::from_xyz(0.0, 0.0, -5.0)));
+        }
+        app.update();
+        let visible = &app.world().resource::<PartyData>().on_screen;
+        assert!([hero, member, follower].into_iter().all(|id| visible.contains(&id)));
+        assert!(!visible.contains(&stranger));
+        assert!(
+            live_motion(rules::rules(app.world()), hero)
+                .unwrap()
+                .destination
+                .is_some()
+        );
+        spawn_drawing(
+            app.world_mut(),
+            hero,
+            (Walker::default(), Transform::from_xyz(0.0, 0.0, 5.0)),
+        );
+        app.update();
+        assert!(!app.world().resource::<PartyData>().on_screen.contains(&hero));
+        assert!(live_motion(rules::rules(app.world()), hero).is_none());
+    }
 
     /// The hero drawn twice after a transition: the area left's stale drawing, marked and unseen,
     /// and the one walked in the area entered (`Player`): the mark moves to the walked one.
@@ -382,9 +506,9 @@ mod tests {
         let mut slot = |walker: &Walker, facing: CoreVec3| {
             world.place_mut(hero).unwrap().orientation = facing;
             let motion = FollowMotion::of(walker, CoreVec3::ZERO);
-            world.party_state_mut().motion.clear();
+            world.remove_part::<FollowMotion>(hero);
             if let Some(motion) = motion {
-                world.party_state_mut().motion.insert(hero, motion);
+                world.insert_part(hero, motion);
             }
             world.with_installed_tables(|game| get_follower_would_be_location(game, follower, hero).unwrap())
         };

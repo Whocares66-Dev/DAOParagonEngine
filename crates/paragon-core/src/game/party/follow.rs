@@ -83,7 +83,7 @@ pub struct LastOrder {
 
 /// The leader's movement direction (+0xAB0) survives a stop or a turn in place.
 /// Only a moving leader has a destination for ShouldMove (0x00760A06).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(bevy_ecs::component::Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct Motion {
     /// Reference for the formation distance, absent when standing.
     pub destination: Option<Vec3>,

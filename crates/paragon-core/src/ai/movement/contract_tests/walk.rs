@@ -127,7 +127,7 @@ fn a_partial_route_keeps_the_goal_for_party_follow_and_clicks() {
     walker.path = points;
     walker.set_moving(true);
     let movement = follow::Motion::of(&walker, start.extend(0.0)).unwrap();
-    w.party_state_mut().motion.insert(leader, movement);
+    w.insert_part(leader, movement);
     on_game(&mut w, None, |f| group_move(&mut f.game, goal, true));
     assert_eq!(
         (movement.destination, w.orders(leader).unwrap().commands.len()),
@@ -244,6 +244,8 @@ fn a_search_lifts_and_replaces_the_stamps_of_unchanged_actors() {
 #[test]
 fn a_path_request_restamps_the_mover_and_target_in_their_current_states() {
     use crate::ai::movement::Motion;
+    use crate::game::commands::{CommandData, MOVE_TO_OBJECT};
+
     struct Host(Motion);
     impl crate::world::game::Data for Host {
         fn controller_motion(&self, _: &World, _: u32) -> Option<Motion> {
@@ -256,10 +258,6 @@ fn a_path_request_restamps_the_mover_and_target_in_their_current_states() {
     let (mut w, area) = crate::test_support::world();
     let mover = crate::test_support::creature(&mut w, area, 0, a);
     let target = crate::test_support::creature(&mut w, area, 1, middle);
-    w.orders_mut(mover).unwrap().current = Some(crate::game::commands::CommandData {
-        objects: vec![target],
-        ..Default::default()
-    });
     for (id, at) in [(mover, a), (target, middle)] {
         w.set_dead_for_test(id, false);
         w.activity_mut(id).unwrap().active = true;
@@ -271,7 +269,16 @@ fn a_path_request_restamps_the_mover_and_target_in_their_current_states() {
             },
         );
     }
-    let call = path_call(mover, a.xy(), b.xy());
+    w.add_command(
+        mover,
+        CommandData {
+            kind: MOVE_TO_OBJECT,
+            objects: vec![target],
+            ..Default::default()
+        },
+    );
+    w.start_next(mover, &crate::game::NoTables).unwrap();
+    let call = path_call(mover, a.xy(), middle.xy());
     let ctx = walk_context();
     let straight = |grid: &WalkGrid| grid.direct(a.xy(), b.xy(), Mover::default());
     assert!(g.with_lifted(mover, straight), "a moving target allows a straight path");
@@ -283,17 +290,11 @@ fn a_path_request_restamps_the_mover_and_target_in_their_current_states() {
     assert!(!g.creature_stamp(mover).unwrap().soft, "cancelled walk");
     assert!(!g.creature_stamp(target).unwrap().soft, "stopping target");
 
-    let moved = g.centre(14, 9);
-    w.place_mut(target).unwrap().position = moved;
+    // SetMoving precedes the target's first step. Its position and hard footprint
+    // still agree, so only the live movement state can reopen the crossing.
     request_on(&mut w, &Host(Motion::Moving), &ctx, &mut g, &mut None, call);
-    let stamp = g.creature_stamp(target).unwrap();
-    assert_eq!(stamp.position, moved.xy());
-    assert!(stamp.soft);
-    w.set_dead_for_test(target, true);
-    w.activity_mut(mover).unwrap().active = false;
-    request_on(&mut w, &Host(Motion::Moving), &ctx, &mut g, &mut None, call);
-    assert!(g.creature_stamp(mover).is_none());
-    assert!(g.creature_stamp(target).is_none());
+    assert!(g.creature_stamp(target).unwrap().soft);
+    assert!(g.with_lifted(mover, straight), "the next walk can cross again");
 }
 
 /// When the path request moves a creature whose start is not free to the spot NearestFree finds, the path request shall

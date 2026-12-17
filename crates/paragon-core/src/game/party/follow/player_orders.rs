@@ -141,10 +141,8 @@ pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool) {
     // MoveToPoint compares the click with MovementPath +0x30 in 3D (0x007640AF..0x00764108).
     // Clear (0x00A62F30) zeroes it. A partial path and a drive can have a different formation reference.
     let goal = game
-        .world
-        .party_state()
-        .motion
-        .get(&leader)
+        .tables
+        .party_motion(game.world, leader)
         .map_or(Vec3::ZERO, |m| m.path_goal);
     if goal.distance(point) < SAME_DESTINATION {
         return;
