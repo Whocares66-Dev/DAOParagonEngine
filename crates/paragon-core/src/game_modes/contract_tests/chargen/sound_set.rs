@@ -4,6 +4,7 @@
 use super::*;
 use crate::game_modes::chargen::sound_set_messages::{handle_message_set_sound_set, handle_message_test_sound_set};
 use crate::gui::sound::SoundRequest;
+use crate::world::creature::records::Voice;
 use crate::world::creature::set_sound_set::{set_sound_set, sound_set};
 
 /// When the voice page picks a set, the GUI system shall immediately give the paper creature the set as named, not as
@@ -40,23 +41,56 @@ fn a_picked_voice_is_given_to_the_paper_creature_not_as_its_default() {
         let mut w = world();
         let hero = w.hero();
         set_sound_set(&mut w, hero, before, true);
+        let mut paper = w.creature_data(hero).voice.clone();
         w.forget_told::<crate::gui::sound::SoundRequest>();
         assert!(
-            handle_message_set_sound_set(&mut w, true, Some(hero), name),
+            handle_message_set_sound_set(&mut w, true, Some(&mut paper), name),
             "{case}: handled"
         );
-        assert_eq!(sound_set(&w, hero), name, "{case}");
-        let default = w
-            .get(hero)
-            .map(|_| w.creature_data(hero).voice.default_sound_set.clone());
-        assert_eq!(default.as_deref(), Some(before), "{case}: the default kept");
+        assert_eq!(paper.sound_set, name, "{case}");
+        assert_eq!(paper.default_sound_set, before, "{case}: the default kept");
+        assert_eq!(sound_set(&w, hero), before, "{case}: hero untouched");
         let loaded: Vec<(u32, String)> = if loads.yes() {
-            vec![(hero, name.to_owned())]
+            vec![(OBJECT_INVALID, name.to_owned())]
         } else {
             vec![]
         };
         assert_eq!(crate::audio::sound_set::loads_asked(&w), loaded, "{case}");
     }
+}
+
+/// Event 48 must still commit the chosen default after a preview of the same name. Releasing
+/// the preview unloads only the extra reference, leaving the hero's set for the morph rebuild.
+#[test]
+fn preview_then_commit_keeps_the_hero_voice_and_releases_the_preview() {
+    use crate::audio::sound_set::{ProjectStep, steps_told};
+    use crate::game_modes::chargen::sound_set_messages::{refresh_paper_voice, release_paper_voice};
+
+    let mut w = world();
+    let hero = w.hero();
+    let mut paper = Voice::default();
+    set_sound_set(&mut w, hero, "original", true);
+    w.forget_told::<SoundRequest>();
+    refresh_paper_voice(&mut w, &mut paper);
+    assert_eq!(paper.sound_set, "original");
+    assert!(handle_message_set_sound_set(&mut w, true, Some(&mut paper), "chosen"));
+    assert_eq!(sound_set(&w, hero), "original");
+    set_sound_set(&mut w, hero, "chosen", true);
+    release_paper_voice(&mut w, &mut paper);
+    assert_eq!(paper, Voice::default());
+    assert_eq!(sound_set(&w, hero), "chosen");
+    assert_eq!(w.creature_data(hero).voice.default_sound_set, "chosen");
+    assert_eq!(
+        steps_told(w.told::<SoundRequest>()),
+        [
+            ProjectStep::Load(OBJECT_INVALID, "original".into()),
+            ProjectStep::Unload("original".into()),
+            ProjectStep::Load(OBJECT_INVALID, "chosen".into()),
+            ProjectStep::Unload("original".into()),
+            ProjectStep::Load(hero, "chosen".into()),
+            ProjectStep::Unload("chosen".into()),
+        ]
+    );
 }
 
 /// When the voice page auditions an entry on the creation screen's paper creature, the GUI system shall immediately ask
@@ -66,12 +100,16 @@ fn a_picked_voice_is_given_to_the_paper_creature_not_as_its_default() {
 fn an_audition_plays_the_entry_on_the_paper_creature_forced() {
     let mut w = world();
     let hero = w.hero();
-    assert!(handle_message_test_sound_set(&mut w, true, Some(hero), 7));
+    let paper = Voice {
+        sound_set: "preview".into(),
+        ..Voice::default()
+    };
+    assert!(handle_message_test_sound_set(&mut w, true, Some(&paper), 7));
     assert_eq!(
         w.told::<crate::gui::sound::SoundRequest>(),
         [SoundRequest::SoundSet {
             creature: hero,
-            set: crate::world::creature::set_sound_set::sound_set(&w, hero).to_owned(),
+            set: "preview".into(),
             entry: 7,
             probability: 1.0,
             force: true,
@@ -108,13 +146,13 @@ fn a_voice_off_the_creation_screen_or_without_its_creature_is_unhandled() {
     {
         let mut w = world();
         let hero = w.hero();
-        let creature = has_creature.yes().then_some(hero);
+        let mut creature = has_creature.yes().then(Voice::default);
         assert!(
-            !handle_message_set_sound_set(&mut w, screen.yes(), creature, "voice"),
+            !handle_message_set_sound_set(&mut w, screen.yes(), creature.as_mut(), "voice"),
             "{case}: the pick"
         );
         assert!(
-            !handle_message_test_sound_set(&mut w, screen.yes(), creature, 3),
+            !handle_message_test_sound_set(&mut w, screen.yes(), creature.as_ref(), 3),
             "{case}: the audition"
         );
         assert_eq!(sound_set(&w, hero), "", "{case}");

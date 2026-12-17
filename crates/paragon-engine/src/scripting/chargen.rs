@@ -388,6 +388,8 @@ pub(crate) mod chargen_tests {
         tag: String,
         party: Vec<u32>,
         appearance: i32,
+        sound_set: String,
+        default_sound_set: String,
     }
 
     pub(crate) fn hero_of(world: &World) -> Hero {
@@ -449,6 +451,8 @@ pub(crate) mod chargen_tests {
             tag: o.tag.clone(),
             party: paragon_core::game::party::membership::members(w),
             appearance: w.model_state(hero).unwrap().appearance,
+            sound_set: w.creature(hero).unwrap().voice.sound_set.clone(),
+            default_sound_set: w.creature(hero).unwrap().voice.default_sound_set.clone(),
         }
     }
 

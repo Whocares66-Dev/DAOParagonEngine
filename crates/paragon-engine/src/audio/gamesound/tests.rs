@@ -566,8 +566,9 @@ fn play_a_then_assign_b_same_tick() {
     Arc::make_mut(&mut project).events[0].event.parameters = event.event().parameters.clone();
     mixer.bank.cache_test_project("ss_a", project);
     let world = rules::rules_mut(app.world_mut());
-    assert!(handle_message_test_sound_set(world, true, Some(hero), 1));
-    assert!(handle_message_set_sound_set(world, true, Some(hero), "ss_b"));
+    let mut paper = world.creature(hero).unwrap().voice.clone();
+    assert!(handle_message_test_sound_set(world, true, Some(&paper), 1));
+    assert!(handle_message_set_sound_set(world, true, Some(&mut paper), "ss_b"));
     app.update();
     let orders = app.world_mut().resource_mut::<Mixer>().take_music_orders();
     assert_eq!(

@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use paragon_core::game_modes::chargen::gui_char_gen_base::{
     AssignAbility, AssignAttribute, CharGenEndStep, Select, SelectStep,
 };
+use paragon_core::game_modes::chargen::sound_set_messages;
 use paragon_core::gui::tree::Tree;
 use std::sync::MutexGuard;
 
@@ -59,7 +60,9 @@ pub(super) fn select(
                     has_saved_player_morph(Some(bytes))
                 };
                 let rebuilt = rebuild_paper_creature(true, creature, saved);
-                if !rebuilt {
+                if rebuilt {
+                    sound_set_messages::refresh_paper_voice(world, &mut state.paper_voice);
+                } else {
                     debug!("character creation: the paper creature is kept (RebuildPaperCreature 0x007356F0)");
                 }
             }
@@ -172,8 +175,8 @@ pub(super) fn event_message(
         // tokens the pages read back (the attribute page shows `Attributes.<n>.Total` as the assignment changed it, the
         // skills' and the talents' lists come from FindAbilityChains over what the hero has learned). `CharGenStart
         // <creature> <mode>` (0x00736680, core's `handle_message_char_gen_start_message`): CHARGEN_START for the
-        // message's creature, int 0 the mode. Creation's screen always has its paperdoll; its refresh of the source
-        // creature is the figure's own following of the hero here (stage.rs), so that step has nothing to do.
+        // message's creature, int 0 the mode. The stage follows the hero's look, while the preview
+        // keeps its own copy of the voice.
         "GUICharGen.CharGenStart" => {
             use paragon_core::game_modes::chargen::gui_char_gen::CharGenStartStep;
 
@@ -184,12 +187,17 @@ pub(super) fn event_message(
             for step in paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_start_message(
                 world, creature, mode, true,
             ) {
-                if let CharGenStartStep::DeliverNow(event) = step {
-                    let module = event.creator;
-                    if let Err(e) =
-                        crate::scripting::event_now_with(world, install, cache, Some(talks), module, *event, None)
-                    {
-                        state.report_error(format!("event 44: {e}"));
+                match step {
+                    CharGenStartStep::RefreshSourceCreature => {
+                        sound_set_messages::refresh_paper_voice(world, &mut state.paper_voice);
+                    }
+                    CharGenStartStep::DeliverNow(event) => {
+                        let module = event.creator;
+                        if let Err(e) =
+                            crate::scripting::event_now_with(world, install, cache, Some(talks), module, *event, None)
+                        {
+                            state.report_error(format!("event 44: {e}"));
+                        }
                     }
                 }
             }
@@ -268,8 +276,8 @@ pub(super) fn event_message(
                                 hero,
                             ) {
                                 morphs.set_saved_morph(saved);
-} else {
- state.report_error("could not commit the selected head".to_owned());
+                            } else {
+                                state.report_error("could not commit the selected head".to_owned());
                             }
                         });
                         world.ecs_mut().insert_resource(morphs);
@@ -338,6 +346,7 @@ pub(super) fn event_message(
             {
                 state.report_error(format!("end: {e}"));
             }
+            sound_set_messages::release_paper_voice(world, &mut state.paper_voice);
             state.character_portrait_due |= portrait_due;
             state.hero_stats_due |= stats_due;
         }

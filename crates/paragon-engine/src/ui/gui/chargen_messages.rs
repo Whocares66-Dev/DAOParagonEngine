@@ -7,6 +7,7 @@ use crate::ui::gui::screen_messages::screen_message_parts;
 
 use bevy::prelude::*;
 use paragon_core::game_modes::chargen::gui_char_gen_base::{Select, SelectKind};
+use paragon_core::game_modes::chargen::sound_set_messages;
 use paragon_core::gui::tree::Invoke;
 
 mod appearance;
@@ -41,6 +42,8 @@ pub(crate) fn request_module(
 pub(crate) struct CharGenState {
     /// What the player has spent, as the paperdoll keeps it for the character file (0x007B70C0, 0x007B8900).
     picks: paragon_core::game_modes::chargen::Picks,
+    /// The paper figure's own preview. Event 48 alone commits a voice to the hero.
+    paper_voice: paragon_core::world::creature::records::Voice,
     /// chargenmorphcfg.xml's lists (the appearance sliders' ranges), read once.
     morph_config: Option<paragon_assets::MorphConfig>,
     /// The head preset the sliders stand on: the Preset slider's value as the paperdoll keeps it (+0x298, 0x0080ACA8),
@@ -185,33 +188,17 @@ pub(super) fn chargen_message(
                 }
             }
         }
-        // The voice page's pick and audition. With the creation screen up and its paper creature made, `SetSoundSet
-        // <name>` gives the paper creature that set without making it the default (`HandleMessage_SetSoundSetMessage`
-        // 0x0060B9C0 → `ForScript_SetSoundSet(name, 0)` 0x006BD0E0), and `TestSoundSet <entry>` plays that entry of its
-        // set, forced, at probability 1.0 (0x0060BA20 → `ForScript_PlaySoundSet` 0x006B5740); anywhere else both are
-        // unhandled. The hero's own set is the script's, from CharGenSelectAppearanceAndSoundSet's event below. The
-        // paper creature (the paperdoll's +0x5C attribute, +0x110 of the screen) is the hero, which the screen gives it
-        // with `GUIPaperdoll::Refresh(hero, ...)` at 0x007384C4 and 0x00738785 (below; CHARGEN.md lists the callers).
-        // The message's string (+4) is the set's name whole; with no paper creature the message is unhandled.
+        // The voice page targets the paper creature (0x0060B9C0, 0x0060BA20), a distinct copy
+        // (0x007BC110). Previewing on the hero would make the script's SetSoundSet see the same
+        // name and skip committing the default (0x006BD12D). A morph rebuild then loses the voice.
         "GUI.SetSoundSet" => {
-            let hero = world.hero();
-            let paper = world.get(hero).is_some().then_some(hero);
-            let screen = tree.front_end == 1;
-            return paragon_core::game_modes::chargen::sound_set_messages::handle_message_set_sound_set(
-                world,
-                screen,
-                paper,
-                args.trim(),
-            );
+            let paper = world.creature(world.hero()).map(|_| &mut state.paper_voice);
+            return sound_set_messages::handle_message_set_sound_set(world, tree.front_end == 1, paper, args.trim());
         }
         "GUI.TestSoundSet" => {
-            let hero = world.hero();
-            let paper = world.get(hero).is_some().then_some(hero);
-            let screen = tree.front_end == 1;
+            let paper = world.creature(world.hero()).map(|_| &state.paper_voice);
             let entry = tokens.first().and_then(|t| t.parse::<i32>().ok()).unwrap_or_default();
-            return paragon_core::game_modes::chargen::sound_set_messages::handle_message_test_sound_set(
-                world, screen, paper, entry,
-            );
+            return sound_set_messages::handle_message_test_sound_set(world, tree.front_end == 1, paper, entry);
         }
 
         // Creation's screen hidden (Quick Play's or Play's difficulty asked, CharGen.PromptDifficulty, or the review's
@@ -223,6 +210,7 @@ pub(super) fn chargen_message(
         // made as it first saves (savewrite.rs), so it stands made here. Then every full-screen screen is popped:
         // creation's own, which is the front end here and not on the tree's stack, is told below.
         "GUI.HideFullScreenGUI" if tree.front_end == 1 => {
+            sound_set_messages::release_paper_voice(world, &mut state.paper_voice);
             tree.handle_message_hide_full_screen_gui_message(world, true);
             tree.invokes
                 .push(Invoke::new("chargen", "_root", "FinishSceneFromGame"));
@@ -242,6 +230,7 @@ pub(super) fn chargen_message(
         }
         // Creation's exit to the start menu: the game made again from the start (gui_saves::run_jobs).
         "GameModeController.ExitToStartMenu" | "GameModeController.ExitToStartMenuMessage" => {
+            sound_set_messages::release_paper_voice(world, &mut state.paper_voice);
             tree.to_start_menu = true;
         }
 

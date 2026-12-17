@@ -1,5 +1,20 @@
 //! `GUI::DragonAgeGUISystem`'s SetSoundSet and TestSoundSet messages.
 
+use crate::world::creature::records::Voice;
+use crate::world::creature::set_sound_set::{set_paper_sound_set, sound_set};
+
+/// The paper creature copies the source's current set when built (0x007C0BF0), independently of
+/// subsequent changes to the source or the preview.
+pub fn refresh_paper_voice(world: &mut crate::world::World, voice: &mut Voice) {
+    let source = sound_set(world, world.hero()).to_owned();
+    set_paper_sound_set(world, voice, &source);
+}
+
+/// Release the preview's project on leaving creation. The hero holds its own reference after event 48.
+pub fn release_paper_voice(world: &mut crate::world::World, voice: &mut Voice) {
+    set_paper_sound_set(world, voice, "");
+}
+
 /// `GUI::DragonAgeGUISystem::HandleMessage_SetSoundSetMessage` (0x0060B9C0): the voice page's pick. Unhandled (false,
 /// 0x0060BA0C) where the scene is not the creation screen (the `GUICharGen` cast at 0x0060B9D8) or its paperdoll has no
 /// creature (+0x110's +0x5C attribute, 0x0060B9F4). Else the paper creature is given the message's string (+4) whole,
@@ -8,13 +23,13 @@
 pub fn handle_message_set_sound_set(
     world: &mut crate::world::World,
     chargen_screen: bool,
-    paper_creature: Option<u32>,
+    paper_creature: Option<&mut Voice>,
     name: &str,
 ) -> bool {
-    let Some(creature) = paper_creature.filter(|_| chargen_screen) else {
+    let Some(voice) = paper_creature.filter(|_| chargen_screen) else {
         return false;
     };
-    crate::world::creature::set_sound_set::set_sound_set(world, creature, name, false);
+    set_paper_sound_set(world, voice, name);
     true
 }
 
@@ -29,18 +44,16 @@ pub const TEST_SOUND_SET_PROBABILITY: f32 = 1.0;
 pub fn handle_message_test_sound_set(
     world: &mut crate::world::World,
     chargen_screen: bool,
-    paper_creature: Option<u32>,
+    paper_creature: Option<&Voice>,
     entry: i32,
 ) -> bool {
-    let Some(creature) = paper_creature.filter(|_| chargen_screen) else {
+    let Some(voice) = paper_creature.filter(|_| chargen_screen) else {
         return false;
     };
-    let set = world
-        .creature(creature)
-        .map_or_else(String::new, |c| c.voice.sound_set.clone());
+    // The renderer identifies the paper figure by the hero's id for speaker placement at the listener.
     world.tell(crate::gui::sound::SoundRequest::SoundSet {
-        creature,
-        set,
+        creature: world.hero(),
+        set: voice.sound_set.clone(),
         entry,
         probability: TEST_SOUND_SET_PROBABILITY,
         force: true,

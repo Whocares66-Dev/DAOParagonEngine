@@ -2,6 +2,7 @@
 
 use crate::audio::sound_set::ProjectStep;
 use crate::world::World;
+use crate::world::creature::records::Voice;
 use crate::world::game::Data;
 
 // A creature's sound set (+0x96C, a name such as `ss_pc_mhuman_wise`) is the one its barks play from (PlaySoundSet's
@@ -25,15 +26,26 @@ pub fn set_sound_set(world: &mut World, creature: u32, name: &str, default: bool
     let Some(x) = world.creature_mut(creature) else {
         return;
     };
+    let steps = assign(creature, &mut x.voice, name, default);
+    tell_project_steps(world, steps);
+}
+
+/// The same assignment for the creation screen's paper creature (0x007BC110). Its project has no world
+/// object to flag on load. In particular, auditioning a project must not set the hero's probability flag.
+pub(crate) fn set_paper_sound_set(world: &mut World, voice: &mut Voice, name: &str) {
+    let steps = assign(crate::scripting::value::OBJECT_INVALID, voice, name, false);
+    tell_project_steps(world, steps);
+}
+
+fn assign(creature: u32, voice: &mut Voice, name: &str, default: bool) -> [Option<ProjectStep>; 2] {
     // An equal name skips the default's store too (that store is inside the branch).
-    if x.voice.sound_set == name {
-        return;
+    if voice.sound_set == name {
+        return [None, None];
     }
     if default {
-        name.clone_into(&mut x.voice.default_sound_set);
+        name.clone_into(&mut voice.default_sound_set);
     }
-    let steps = replace_project(creature, &mut x.voice.sound_set, name.to_owned());
-    tell_project_steps(world, steps);
+    replace_project(creature, &mut voice.sound_set, name.to_owned())
 }
 
 fn replace_project(creature: u32, current: &mut String, name: String) -> [Option<ProjectStep>; 2] {

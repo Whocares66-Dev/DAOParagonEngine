@@ -125,11 +125,16 @@ pub(crate) fn create_hero(world: &mut World, c: &Chargen, preset: u32) -> Result
     ] {
         run(world, Step::Send(message.to_owned()))?;
     }
+    let first = crate::scripting::chargen::first_sound_set(&install, c.race, c.gender);
     let sound_set = if c.sound_set.is_empty() {
-        crate::scripting::chargen::first_sound_set(&install, c.race, c.gender)
+        first.clone()
     } else {
         c.sound_set.clone()
     };
+    run(world, Step::Send(format!("GUI.SetSoundSet {first}")))?;
+    if sound_set != first {
+        run(world, Step::Send(format!("GUI.SetSoundSet {sound_set}")))?;
+    }
     if preset != 0 {
         let path = {
             let t = tree.lock();
@@ -305,6 +310,7 @@ mod tests {
                 "GUICharGen.CharGenStartAppearanceScene 1".to_owned(),
                 "Paperdoll.SetCameraPreset 1".to_owned(),
                 "Paperdoll.UpdatePortrait".to_owned(),
+                "GUI.SetSoundSet ss_pc_felf_wise".to_owned(),
                 format!("GUICharGen.CharGenSelectAppearanceAndSoundSet {hero} 0 ss_pc_felf_wise"),
                 "SetValueUnicode GUICharGen.TempCharName Tester".to_owned(),
                 format!("GUICharGen.CharGenSelectName {hero}"),
