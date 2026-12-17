@@ -190,9 +190,8 @@ pub trait CommandHost<N> {
     /// one-shot runs to its end and hands on to what follows `row` in the animation table (`CCObject::
     /// OnAnimEventAnimationDone` 0x00696C50); `row` none: the row the creature shows.
     fn let_clip_run_out(&mut self, world: &mut World, row: Option<i32>);
-    /// The clips of `row` and of what its TransitionTo leads on to made ready, where the creature's clips were not
-    /// fetched with them: a deathblow's cast, known only when the blow starts.
-    fn fetch_clips(&mut self, world: &mut World, row: i32);
+    /// Apply the attacker's pending animation trees before the cast asks for its clip and duration.
+    fn apply_cast_trees(&mut self, world: &mut World);
     /// What a deathblow's start reads of this creature's figure and of its `target`'s
     /// ([`deathblow::DeathblowFigures`]).
     fn deathblow_figures(&self, target: u32) -> deathblow::DeathblowFigures;

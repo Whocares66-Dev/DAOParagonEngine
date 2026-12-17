@@ -144,7 +144,7 @@ impl CommandHost<()> for Bare {
     fn let_clip_run_out(&mut self, _: &mut World, row: Option<i32>) {
         self.ran_out.push(row);
     }
-    fn fetch_clips(&mut self, _: &mut World, _: i32) {}
+    fn apply_cast_trees(&mut self, _: &mut World) {}
     fn deathblow_figures(&self, _: u32) -> super::DeathblowFigures {
         self.figures
     }

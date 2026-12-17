@@ -2,7 +2,7 @@
 
 mod host;
 
-use crate::audio::creature_sound::{ClipNames, NamedClips};
+use crate::audio::creature_sound::ClipNames;
 use crate::creature::anim::ClipCache;
 use crate::creature::clipset::{ClipSet, rows_in};
 use crate::scripting::objects::Draws;
@@ -10,9 +10,8 @@ use crate::scripting::objects::drawing_in;
 use crate::scripting::performer::Performer;
 use crate::scripting::{ScriptTrace, creature_clock, rules, with_world_functions};
 use crate::vector::ToGlam;
-use crate::world::level::{ClipRest, ClipTree, Install, Walker};
+use crate::world::level::{ClipTree, Install, Walker};
 use bevy::ecs::query::QueryData;
-use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use host::{CommandBody, TargetFigure};
 use paragon_core::ai::ai_slice::SliceState;
@@ -28,7 +27,6 @@ use paragon_core::world::state::object_table::ObjectId;
 pub(crate) fn carry_out(
     world: &mut World,
     bodies: &mut QueryState<StepBody, (With<AnimationPlayer>, With<ClipSet>)>,
-    clips: &mut SystemState<StepClips<'static, 'static>>,
     mut lines: Local<Vec<String>>,
 ) {
     if !rules::has_rules(world) || !world.contains_resource::<Install>() {
@@ -55,7 +53,6 @@ pub(crate) fn carry_out(
         .filter(|o| o.current.is_none())
         .and_then(|o| o.commands.front())
         .filter(|c| c.kind == paragon_core::game::commands::DEATHBLOW);
-    let fetch_clips = blow.is_some();
     let blow_target = blow.and_then(|c| c.objects.first().copied()).and_then(|object| {
         let drawing = drawing_in(world, object)?;
         let body = bodies.get(world, drawing).ok()?;
@@ -84,8 +81,6 @@ pub(crate) fn carry_out(
             entity,
             at,
             tree,
-            graph,
-            rest,
             performer,
             walker,
             ..
@@ -106,11 +101,6 @@ pub(crate) fn carry_out(
             (carrying, clips)
         });
         let (mut at, clip_tree) = (*at, tree.copied());
-        let (graph, rest) = if fetch_clips {
-            (graph.cloned(), rest.cloned())
-        } else {
-            (None, None)
-        };
         // Its milliseconds are those since its last update (ObjectTimer +8, 0x006FA1D0).
         let update_ms = world.resource::<SliceState>().update_ms(object, frame_ms);
         let area = crate::scripting::route::Area::new(world);
@@ -170,8 +160,6 @@ pub(crate) fn carry_out(
                 ground: scene.0,
                 lines: &mut lines,
                 log,
-                clips,
-                figure: graph.as_ref().zip(rest.as_ref()),
                 blow_target,
             };
             with_world_functions(rules, install, cache, talks, |f| {
@@ -239,16 +227,6 @@ pub(crate) struct StepBody {
     at: &'static Transform,
     walker: &'static Walker,
     tree: Option<&'static ClipTree>,
-    graph: Option<&'static AnimationGraphHandle>,
-    rest: Option<&'static ClipRest>,
-}
-
-/// Animation data borrowed together when a deathblow asks for additional rows.
-#[derive(SystemParam)]
-pub(crate) struct StepClips<'w, 's> {
-    graphs: ResMut<'w, Assets<AnimationGraph>>,
-    clips: NamedClips<'w>,
-    performers: Query<'w, 's, &'static mut Performer>,
 }
 
 /// Reconciles `Place::orientation` and the movement controller's orientation after `step_commands`:

@@ -12,7 +12,7 @@
 //!    chosen, the victim is killed, lent trees are applied and the pair is bound;
 //! 3. a start that added no cast (no humanoid, a refused weapon, a row with no cast animation) leaves a command with
 //!    nothing to do, which ends with success at the attacker's next step;
-//! 4. else the body makes the cast's clips ready, and the cast's play is put on the command's list
+//! 4. else the body applies the cast's animation trees, and the cast's play is put on the command's list
 //!    ([`PlayingAnimation::added_by_start`], byte 0, so a soft clear ends the blow), which the runner runs in the same
 //!    step (`super::play_animation`): placed against the victim, its movement controller out of the others' way until
 //!    the clip's time is out. The start turns nothing itself (0x00745E10 writes no orientation): the attacker comes to
@@ -82,7 +82,7 @@ pub(super) fn begin_deathblow<N>(
         cx.game.world.complete(tables, attacker, START_REFUSED_END);
         return;
     }
-    host.fetch_clips(cx.game.world, cast);
+    host.apply_cast_trees(cx.game.world);
     // `AddPlayAnimationSubAction(cast, 0, 0, 1, -1, placement)` at 0x007463EF: the play at the list's back with byte 0
     // (`AddSubAction(0x25, .., 0, 0, 0)` at 0x007A5FC0), which the runner runs in this step.
     let play = PlayingAnimation::added_by_start(cast, placed, true);

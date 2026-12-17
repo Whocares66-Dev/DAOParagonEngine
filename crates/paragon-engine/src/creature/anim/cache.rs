@@ -130,22 +130,6 @@ pub fn figure_clip(
     marks: Marks,
 ) -> Handle<AnimationClip> {
     let crate::audio::creature_sound::NamedClips { assets, names, cache } = clips;
-    figure_clip_in(assets, names, cache, install, file, clip, rest, scale, marks)
-}
-
-/// [`figure_clip`] over the clips' assets, names and cache held apart from the app's world (a creature's command step
-/// holds them across a rule over the whole world: scripting/commands.rs).
-pub fn figure_clip_in(
-    assets: &mut impl std::ops::DerefMut<Target = Assets<AnimationClip>>,
-    names: &mut impl std::ops::DerefMut<Target = crate::audio::creature_sound::ClipNames>,
-    cache: &mut impl std::ops::DerefMut<Target = ClipCache>,
-    install: &paragon_assets::Index,
-    file: &str,
-    clip: &Clip,
-    rest: &HashMap<String, Vec3>,
-    scale: Vec3,
-    marks: Marks,
-) -> Handle<AnimationClip> {
     let key = ClipKey::new(file, clip, rest, scale, marks);
     let made = cache.get_or_make(key, clip.length, || {
         let mut made = bevy_clip_scaled(clip, rest, scale);

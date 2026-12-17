@@ -70,31 +70,81 @@ pub(super) fn stop_tree(commands: &mut Commands, entity: Entity, name: String, n
 /// (`LookAt::StartPartClips` 0x006C9EF0, CALL at 0x006B5CD8); `UpdateWeaponTrees`' moves are not that function's and
 /// begin none.
 pub(in crate::scripting) fn apply_mode_trees(
-    install: Option<Res<crate::world::level::Install>>,
-    table: Option<Res<Objects>>,
-    objects: Query<(&ObjectId, Option<&Holdings>, Option<&Abilities>), With<Object>>,
-    items: Query<&ItemData>,
+    mut creatures: Query<TreeFigure>,
     mut trees: ModeTrees,
-    mut commands: Commands,
-    mut scratch: Local<ModeTreeScratch>,
+    mut drawn: Local<HashSet<u32>>,
 ) {
-    let Some(table) = table else { return };
-    let install = install.as_ref().map(|install| install.0.as_ref());
-    let data = InstallData::of(install);
-    let ModeTreeScratch { drawn, orders } = &mut *scratch;
+    if trees.table.is_none() {
+        return;
+    }
     drawn.clear();
-    for (entity, draws, mut performer, tree, set) in &mut trees.creatures {
+    drawn.extend(creatures.iter_mut().filter_map(|figure| trees.apply(figure)));
+    paragon_core::game::performing::trim_undrawn_trees(&mut trees.data, &drawn);
+}
+
+/// DeathblowStart applies the victim's override before PlayAnimation measures the cast.
+/// Consume just the attacker's orders here. The normal pass handles subsequent changes.
+pub(in crate::scripting) fn apply_cast_trees(
+    In(entity): In<Entity>,
+    mut creatures: Query<TreeFigure>,
+    mut trees: ModeTrees,
+) {
+    if let Ok(figure) = creatures.get_mut(entity) {
+        trees.apply(figure);
+    }
+}
+
+#[derive(bevy::ecs::query::QueryData)]
+#[query_data(mutable)]
+pub(in crate::scripting) struct TreeFigure {
+    entity: Entity,
+    draws: &'static Draws,
+    performer: &'static mut Performer,
+    tree: Option<&'static crate::world::level::ClipTree>,
+    set: Option<&'static ClipSet>,
+}
+
+#[derive(SystemParam)]
+pub(in crate::scripting) struct ModeTrees<'w, 's> {
+    install: Option<Res<'w, crate::world::level::Install>>,
+    table: Option<Res<'w, Objects>>,
+    objects: Query<'w, 's, (&'static ObjectId, Option<&'static Holdings>, Option<&'static Abilities>), With<Object>>,
+    items: Query<'w, 's, &'static ItemData>,
+    commands: Commands<'w, 's>,
+    orders: Local<'s, Vec<TreeOrder>>,
+    rows: MessageWriter<'w, RowPlay>,
+    data: Query<'w, 's, (&'static ObjectId, &'static mut CreatureData)>,
+    /// Every performer in this query has a Draws relationship, so the object holds its body rows.
+    bodies: Query<'w, 's, &'static mut PlayingRows>,
+    figures: Query<
+        'w,
+        's,
+        (
+            &'static crate::creature::figure::FigureOf,
+            &'static mut crate::creature::lookat::LookAt,
+        ),
+    >,
+}
+
+impl ModeTrees<'_, '_> {
+    fn apply(&mut self, figure: TreeFigureItem<'_, '_>) -> Option<u32> {
+        let TreeFigureItem {
+            entity,
+            draws,
+            mut performer,
+            tree,
+            set,
+        } = figure;
+        let table = self.table.as_ref()?;
         let object = draws.0;
-        let Ok((&ObjectId(id), holdings, abilities)) = objects.get(object) else {
-            continue;
-        };
-        drawn.insert(id);
+        let (&ObjectId(id), holdings, abilities) = self.objects.get(object).ok()?;
+        let orders = &mut *self.orders;
         let new_figure = performer.trees_built;
         if new_figure {
             performer.trees_built = false;
         }
         let mut weapon_set = None;
-        if let Ok((_, mut creature)) = trees.data.get_mut(object) {
+        if let Ok((_, mut creature)) = self.data.get_mut(object) {
             weapon_set = Some(creature.combat.weapon_set());
             if !creature.tree_orders.is_empty() {
                 orders.extend(paragon_core::game::performing::due_tree_orders(&mut creature));
@@ -113,8 +163,10 @@ pub(in crate::scripting) fn apply_mode_trees(
             orders.extend(abilities.reapply_tree_orders());
         }
         if orders.is_empty() {
-            continue;
+            return Some(id);
         }
+        let install = self.install.as_ref().map(|i| i.0.as_ref());
+        let data = InstallData::of(install);
         let wield = data
             .as_ref()
             .filter(|_| orders.iter().any(|o| matches!(o, TreeOrder::WeaponTrees { .. })))
@@ -122,15 +174,15 @@ pub(in crate::scripting) fn apply_mode_trees(
                 let main_hand = holdings
                     .and_then(|held| held.equipped.get(&0))
                     .and_then(|id| table.entity(*id))
-                    .and_then(|entity| items.get(entity).ok())
+                    .and_then(|entity| self.items.get(entity).ok())
                     .map(|item| WieldModel::of(data, item.base_item));
                 WieldTrees::of(weapon_set.unwrap_or_default(), main_hand.as_ref())
             });
         // The body's rows: the playing animation (AnimBase +0x13C, `GetPlayingAnimation` 0x006956B0) the trees' order
         // replays, and the trees' list (+0x64) the orders change. A creature with no body has no list to change.
-        let Some(mut body) = set.and_then(|_| trees.bodies.get_mut(object).ok()) else {
+        let Some(mut body) = set.and_then(|_| self.bodies.get_mut(object).ok()) else {
             orders.clear();
-            continue;
+            return Some(id);
         };
         for order in orders.drain(..) {
             // The join of every kind at 0x006B5CCF; an empty name has skipped it (0x006B5B6F).
@@ -151,7 +203,7 @@ pub(in crate::scripting) fn apply_mode_trees(
                                 (root == Some(removed)).then_some(node)
                             })
                             .collect();
-                        stop_tree(&mut commands, entity, format!("{removed}.anb"), nodes);
+                        stop_tree(&mut self.commands, entity, format!("{removed}.anb"), nodes);
                     }
                     apply_tree(install, &mut body, kind, &name)
                 }
@@ -171,57 +223,22 @@ pub(in crate::scripting) fn apply_mode_trees(
                 None => performer.clips.follow(body.trees(), |_, _| None),
             }
             if let Some(row) = replay {
-                trees.rows.write(RowPlay {
+                self.rows.write(RowPlay {
                     blend: paragon_core::game::performing::BLEND_CODE_FIFTH,
                     object: id,
                     row,
                 });
             }
             if restart_look_at {
-                for (of, mut look) in &mut trees.figures {
+                for (of, mut look) in &mut self.figures {
                     if of.0 == entity {
                         look.start_part_clips(); // StartPartClips CALL 0x006C9EF0 at 0x006B5CD8
                     }
                 }
             }
         }
+        Some(id)
     }
-
-    paragon_core::game::performing::trim_undrawn_trees(&mut trees.data, drawn);
-}
-
-#[derive(Default)]
-pub(in crate::scripting) struct ModeTreeScratch {
-    drawn: HashSet<u32>,
-    orders: Vec<TreeOrder>,
-}
-
-/// What [`apply_mode_trees`] carries out the orders on: the figures, their look-ats, and the rows asked to play again.
-#[derive(SystemParam)]
-pub(in crate::scripting) struct ModeTrees<'w, 's> {
-    rows: MessageWriter<'w, RowPlay>,
-    data: Query<'w, 's, (&'static ObjectId, &'static mut CreatureData)>,
-    creatures: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static Draws,
-            &'static mut Performer,
-            Option<&'static crate::world::level::ClipTree>,
-            Option<&'static ClipSet>,
-        ),
-    >,
-    /// Every performer in this query has a Draws relationship, so the object holds its body rows.
-    bodies: Query<'w, 's, &'static mut PlayingRows>,
-    figures: Query<
-        'w,
-        's,
-        (
-            &'static crate::creature::figure::FigureOf,
-            &'static mut crate::creature::lookat::LookAt,
-        ),
-    >,
 }
 
 /// `ApplyAnimationTree`'s kind and name applied to the body's list (`body`'s trees, the base's +0x64), the row to play
@@ -389,7 +406,8 @@ mod tests {
             });
             app.update();
             let after = ticks(&app);
-            assert_ne!(after.0, before.0);
+            // A missing or cached row does not write the animation graph either.
+            assert_eq!(after.0 != before.0, created);
             for (old, new) in before.1.into_iter().zip(after.1) {
                 assert_eq!(old != new, created);
             }

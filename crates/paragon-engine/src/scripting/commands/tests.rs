@@ -202,6 +202,106 @@ fn waiting_creature(seconds: f32) -> (App, u32, CoreVec3) {
 }
 
 #[test]
+fn ogre_deathblow_times_the_attackers_override_clip() {
+    use crate::scripting::performer::mode_trees::apply_mode_trees;
+    use crate::scripting::performer::play_rows::{Shown, play_rows, show_played};
+    use crate::scripting::rules::{rules, rules_mut};
+    use crate::world::level::{ClipRest, ClipTree, Install, Walker};
+    use paragon_core::animation::play::{Played, RowPlay};
+    use paragon_core::animation::playing::PlayingRows;
+    use paragon_core::game::combat::combat_data::WeaponSet;
+    use paragon_core::game::commands::{CommandData, DEATHBLOW};
+
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let (mut app, attacker, _) = waiting_creature(0.0);
+    let world = rules_mut(app.world_mut());
+    let ogre = world.add(
+        ObjectType::Creature,
+        "ogre",
+        "",
+        world.area_of(attacker),
+        CoreVec3::ZERO,
+    );
+    world.model_state_mut(attacker).unwrap().appearance = 1;
+    world.model_state_mut(ogre).unwrap().appearance = 47;
+    world
+        .creature_mut(attacker)
+        .unwrap()
+        .combat
+        .set_weapon_set(WeaponSet::OneWeapon);
+    world.orders_mut(attacker).unwrap().commands.clear();
+    // Fix syncdeathanimations row 5 to isolate the timing from the random row selection.
+    world.add_command(
+        attacker,
+        CommandData {
+            kind: DEATHBLOW,
+            ints: vec![5],
+            objects: vec![ogre],
+            ..default()
+        },
+    );
+    let mut rows = PlayingRows::default();
+    rows.trees_mut().add("ws");
+    let mut performer = Performer::new(AnimationNodeIndex::new(0), default());
+    performer.clips.follow(rows.trees(), |_, _| None);
+    let graph = app
+        .world_mut()
+        .resource_mut::<Assets<AnimationGraph>>()
+        .add(AnimationGraph::new());
+    let entity = crate::scripting::objects::spawn_drawing(
+        app.world_mut(),
+        attacker,
+        (
+            performer,
+            rows,
+            AnimationPlayer::default(),
+            ClipSet::new(),
+            Transform::IDENTITY,
+            Walker::default(),
+            AnimationGraphHandle(graph),
+            ClipRest(default(), Vec3::ONE, default()),
+            ClipTree {
+                appearance: 1,
+                gender: 0,
+            },
+        ),
+    );
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_millis(16));
+    app.insert_resource(Install(install))
+        .insert_resource(PassCreature {
+            id: attacker,
+            entity: Some(entity),
+            ..default()
+        })
+        .init_resource::<Shown>()
+        .add_message::<RowPlay>()
+        .add_message::<Played>()
+        .add_systems(Update, (carry_out, apply_mode_trees, play_rows, show_played).chain());
+    app.update();
+
+    // Both trees have row 341. The ogre lends mh_c.cr_dblw_ogre_atk.ani (12.5 s)
+    // instead of the sword-and-shield tree's mh_c.sw_dblow_v3_1.ani (4.133 s).
+    let (node, length) = app.world().get::<Performer>(entity).unwrap().clip(341).unwrap();
+    assert_eq!(app.world().get::<ClipSet>(entity).unwrap().main(), Some(node));
+    assert_eq!(length, 12.5);
+    let orders = rules(app.world()).orders(attacker).unwrap();
+    assert_eq!(orders.sub_actions.entries()[0].length_ms, 12_500);
+    // Keep stepping past the ordinary sword clip until the actual cast finishes.
+    for frame in 1..=800 {
+        app.update();
+        if rules(app.world()).orders(attacker).unwrap().sub_actions.is_empty() {
+            assert!((12_500..=12_532).contains(&(frame * 16)));
+            return;
+        }
+    }
+    panic!("the ogre cast did not finish");
+}
+
+#[test]
 fn a_creatures_wait_runs_on_its_timer_without_a_drawing() {
     use crate::scripting::rules::{rules, rules_mut};
     use paragon_core::game::commands::{SUBACTION_WAIT, WAIT, command_turn};
