@@ -182,7 +182,7 @@ pub struct ItemProps {
     /// The item's `StackingGroupID` (+0x600), the y of its Position in a container's list (`ItemContainer::Save`
     /// 0x00761D10 writes it, `InsertItem` 0x007CAC30 sets it back): kept as a save has it. In play a new place in a
     /// list is given the last entry's group plus 1, or 1 in an empty list (`ListItemLocation::FindLocationFor`
-    /// 0x007CA5E0, stored by `AddAt` 0x007CAC30: `inventory.rs`'s `ListPlace::End`). The exe holds it as an unsigned
+    /// 0x007CA5E0, stored by `InsertItem` 0x007CAC30). The exe holds it as an unsigned
     /// int (the save's y cut to one, `ListItemLocation::PositionToLocation` 0x007CA6C0); a save's whole values read the
     /// same as this float.
     pub stacking_group: f32,

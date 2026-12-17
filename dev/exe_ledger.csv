@@ -8321,7 +8321,7 @@ Game,0x007caa00,20563,ListItemLocation::FindItemLocation,replaced,crates/paragon
 Game,0x007caaa0,20564,ListItemLocation::RemoveItem,replaced,,,"ListItemLocation::RemoveItem: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
 Game,0x007caae0,20565,ListItemLocation::ListItemLocation,ported,crates/paragon-core/src/game/party.rs,,
 Game,0x007cab90,20567,ListItemLocation::~ListItemLocation,not-needed,,,"ListItemLocation::~ListItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-Game,0x007cac30,20568,ListItemLocation::InsertItem,ported,crates/paragon-core/src/game/items/inventory/lists.rs,,
+Game,0x007cac30,20568,ListItemLocation::InsertItem,ported,crates/paragon-core/src/game/items/inventory/transfer.rs,,
 Game,0x007cac90,20569,ListItemLocation::AddSaveFieldsToSchema,not-needed,,,ListItemLocation::AddSaveFieldsToSchema: declares the item list and field 0x3F62 in the GFF4 schema; DAOLib's writer owns the .das schema.
 Game,0x007cacc0,20570,ListItemLocation::`scalar deleting destructor',not-needed,,,"ListItemLocation::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 Game,0x007cace0,20571,MeleeRing::ClampRadius,ported,crates/paragon-core/src/game/combat/melee_ring/geometry.rs,,

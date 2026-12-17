@@ -1,6 +1,6 @@
 //! Move items between locations, update holders, and route recipes and money.
 
-use super::{ListItemLocation, ListPlace, NO_ITEM_LIMIT, find_location_for_or_invalid, in_backpack, take_item};
+use super::{ListItemLocation, NO_ITEM_LIMIT, find_location_for_or_invalid, in_backpack, take_item};
 use crate::game::Game;
 use crate::game::crafting;
 use crate::game::items::loot::COPPER;
@@ -18,20 +18,27 @@ use crate::world::game::Data;
 /// object's area and place.
 pub(crate) fn put_in(game: &mut Game<'_>, to: u32, item: u32) {
     // The party's OnItemAdded (0x006313A0) gives the pool the item's ability.
-    if place_in(game.world, to, item) && game.world.pack_of(to) == game.world.party() {
+    if place_in(game.world, to, item, None) && game.world.pack_of(to) == game.world.party() {
         item_abilities::add_item_ability_to_members(game, item);
     }
 }
 
 /// [`put_in`]'s placement alone, the pool given no ability: whether the item is new to the inventory.
-fn place_in(world: &mut World, to: u32, item: u32) -> bool {
+fn place_in(world: &mut World, to: u32, item: u32, index: Option<usize>) -> bool {
     let holder = world.pack_of(to);
     // An `Inventory` keeps its backpack, its plot items and its money in three locations and lists them in that order
     // (`Inventory` slot 3 0x00740430, inventory.md), so a backpack item arriving goes before the plot items that are
     // in the one list here, and a restore does not leave them first.
-    let at = (world.is_inventory(holder) && in_backpack(world, item)).then(|| {
-        let held = &world.holdings(holder).map_or(&[][..], |o| &o.inventory[..]);
-        held.iter().position(|&i| !in_backpack(world, i)).unwrap_or(held.len())
+    let at = index.or_else(|| {
+        if world.is_inventory(holder) && in_backpack(world, item) {
+            world
+                .holdings(holder)?
+                .inventory
+                .iter()
+                .position(|&i| !in_backpack(world, i))
+        } else {
+            None
+        }
     });
     let Some(o) = world.holdings_mut(holder) else {
         return false;
@@ -210,7 +217,7 @@ fn move_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
         .and_then(|o| o.inventory.iter().position(|&i| i == item));
     let own_place = held_at.is_some() && {
         let list = ListItemLocation::of(stacking::records(game.world, game.tables), to, item);
-        matches!(list.find_location_for(item), ListPlace::Stack(e) | ListPlace::Before { entry: e, .. } if e == item)
+        list.find_location_for(item).index == held_at
     };
     // A move done with nothing moved (0x00762A64) needs the item's location to be the one it goes to (`CMP [ESI+0x4E8],
     // EDI` at 0x00762A26) and its place there the one asked for (`SameKey`, the location's slot +0x20 at 0x00762A48; a
@@ -316,7 +323,7 @@ pub(crate) fn add_to_location(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     if merged_in_part && !can_add(game.world, game.tables, to, item) {
         return false;
     }
-    place_in_list(game.world, game.tables, to, item);
+    insert_item(game.world, game.tables, to, item);
     owner_told::tell_owner_added(game, to, item);
     true
 }
@@ -342,27 +349,15 @@ fn add_to_money(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     true
 }
 
-/// An item put in the list of `to` where the list's `FindLocationFor` places it (`ListItemLocation::InsertItem`
-/// 0x007CAC30: the array's InsertAt at the place's index, then the item's StackingGroupID, +0x600, set to the place's
-/// second word). Returns whether the item was newly inserted into the list.
-fn place_in_list(world: &mut World, tables: &dyn Data, to: u32, item: u32) -> bool {
+/// `ListItemLocation::InsertItem` (0x007CAC30). Insert at the index returned
+/// by FindLocationFor and copy its group, including zero. The store selects
+/// items by this group.
+fn insert_item(world: &mut World, tables: &dyn Data, to: u32, item: u32) {
     let place = ListItemLocation::of(stacking::records(world, tables), to, item).find_location_for(item);
-    let held = world.backpack(to).contains(&item);
-    let added = place_in(world, to, item);
-    if !held {
-        let holder = world.pack_of(to);
-        if let Some(o) = world.holdings_mut(holder) {
-            place.insert_item(&mut o.inventory, item);
-        }
-    }
-    // FindLocationFor (0x007CA674..0x007CA683) copies a match's group, even zero.
-    // Assigning max + 1 in the middle can collide with the next group's tail + 1,
-    // and store messages select every item with that group regardless of its tag.
-    let group = place.group(|e| world.item(e).map_or(0.0, |i| i.props.stacking_group));
+    place_in(world, to, item, place.index);
     if let Some(i) = world.item_mut(item) {
-        i.props.stacking_group = group;
+        i.props.stacking_group = place.group;
     }
-    added
 }
 
 /// `Inventory::Add`'s recipe branch (0x00740950, 0x00740A5E to 0x00740A80; DAOLib dev/ITEMS.md): an item not plot

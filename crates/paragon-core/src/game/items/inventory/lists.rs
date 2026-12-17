@@ -12,41 +12,13 @@ pub(crate) const NO_ITEM_LIMIT: i32 = -1;
 
 /// Where `ListItemLocation::FindLocationFor` (0x007CA5E0) puts an arriving item.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum ListPlace {
-    /// A stackable item's first entry that `CanStack` (0x00755CB0): the location returned is that entry's own.
-    Stack(u32),
-    /// Any other item's first entry that `CanMergeWith` (0x00755A70): just before it, in its `StackingGroupID`.
-    Before { entry: u32, group: f32 },
-    /// No match: at the end (index `GetItemCount`), in the last entry's group plus 1, or 1 in an empty list.
-    End { group: f32 },
-}
-
-impl ListPlace {
-    /// The placement of `ListItemLocation::InsertItem` (0x007CAC30, the list's slot 0x38) for an item newly in `list`:
-    /// the array's InsertAt at the place's index (`PUSH EAX` of location word 0 at 0x007CAC3B, then the call
-    /// 0x007CAC46), just before the entry it went beside; at the end, where it was put, for none. The count attribute
-    /// (0x007CAC68) is the list's length.
-    pub(crate) fn insert_item(self, list: &mut Vec<u32>, item: u32) {
-        let (Self::Stack(beside) | Self::Before { entry: beside, .. }) = self else {
-            return;
-        };
-        let Some(at) = list.iter().position(|&i| i == beside) else {
-            return;
-        };
-        if let Some(from) = list.iter().position(|&i| i == item) {
-            list.remove(from);
-            list.insert(list.iter().position(|&i| i == beside).unwrap_or(at), item);
-        }
-    }
-
-    /// The `StackingGroupID` (+0x600) the item takes, the place's second word (the attribute's slot 0x54 called with
-    /// location word 1 at 0x007CAC81), for every item put in a list, not only a restored one.
-    pub(crate) fn group(self, entry_group: impl FnOnce(u32) -> f32) -> f32 {
-        match self {
-            Self::Stack(entry) => entry_group(entry),
-            Self::Before { group, .. } | Self::End { group } => group,
-        }
-    }
+pub(super) struct ListPlace {
+    /// InsertItem (0x007CAC30) uses the index found by the search. Keep the
+    /// physical index, since the backpack and plot items share one vector.
+    /// None appends to the appropriate list.
+    pub index: Option<usize>,
+    pub group: f32,
+    pub stack: Option<u32>,
 }
 
 /// Which of an `Inventory`'s three locations holds an item (`Inventory::FindLocationFor` 0x0073F710): a plot item
@@ -93,11 +65,16 @@ impl<'a> ListItemLocation<'a> {
         }
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = u32> + '_ {
+    fn indexed(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
         self.entries
             .iter()
             .copied()
-            .filter(|&entry| !self.apart || self.records.world.item(entry).map(InventoryList::of) == self.kind)
+            .enumerate()
+            .filter(|&(_, entry)| !self.apart || self.records.world.item(entry).map(InventoryList::of) == self.kind)
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = u32> + '_ {
+        self.indexed().map(|(_, item)| item)
     }
 
     /// A full pack can still take a whole lot across several compatible stacks. Check the
@@ -128,26 +105,30 @@ impl<'a> ListItemLocation<'a> {
     /// entry its argument (0x007CA616 is the item, 0x007CA615 pushes the entry), so the size-below-maximum test
     /// (0x007CA621 on its answer) is the entry's own against its own maximum (0x00755CB0): a full entry is passed over.
     /// A non-stackable item's `CanMergeWith` (0x007CA63C, taken at 0x007CA643) is asked of every entry just the same.
-    pub(crate) fn find_location_for(&self, item: u32) -> ListPlace {
+    pub(super) fn find_location_for(&self, item: u32) -> ListPlace {
         let r = self.records;
         let group = |e: u32| r.world.item(e).map_or(0.0, |i| i.props.stacking_group);
         let stacks = r.stacks(item);
         let mut last = None;
-        for e in self.iter() {
-            if stacks {
-                if r.can_stack(item, e) {
-                    return ListPlace::Stack(e);
-                }
-            } else if r.can_merge_with(item, e) {
-                return ListPlace::Before {
-                    entry: e,
+        for (index, e) in self.indexed() {
+            let matches = if stacks {
+                r.can_stack(item, e)
+            } else {
+                r.can_merge_with(item, e)
+            };
+            if matches {
+                return ListPlace {
+                    index: Some(index),
                     group: group(e),
+                    stack: stacks.then_some(e),
                 };
             }
             last = Some(e);
         }
-        ListPlace::End {
+        ListPlace {
+            index: None,
             group: last.map_or(1.0, |e| group(e).trunc() + 1.0),
+            stack: None,
         }
     }
 }
@@ -164,8 +145,7 @@ pub(crate) fn in_backpack(world: &World, item: u32) -> bool {
 /// walking the list; here the search answers for it, the item's own entry not excluded (an in-pack item answers for
 /// itself, as in `CanAdd`, 0x007CA900).
 pub(crate) fn find_location_for_or_invalid(world: &World, tables: &dyn Data, to: u32, item: u32) -> Option<u32> {
-    match ListItemLocation::of(stacking::records(world, tables), to, item).find_location_for(item) {
-        ListPlace::Stack(entry) => Some(entry),
-        ListPlace::Before { .. } | ListPlace::End { .. } => None,
-    }
+    ListItemLocation::of(stacking::records(world, tables), to, item)
+        .find_location_for(item)
+        .stack
 }

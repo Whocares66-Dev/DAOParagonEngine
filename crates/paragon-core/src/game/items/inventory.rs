@@ -27,9 +27,7 @@ mod removal;
 mod templates;
 mod transfer;
 
-pub(crate) use lists::{
-    InventoryList, ListItemLocation, ListPlace, NO_ITEM_LIMIT, find_location_for_or_invalid, in_backpack,
-};
+pub(crate) use lists::{InventoryList, ListItemLocation, NO_ITEM_LIMIT, find_location_for_or_invalid, in_backpack};
 pub use loadout::load_items_from_template;
 pub(crate) use loadout::{add_listed, load_equip_item_list, read_entry_fields};
 pub(crate) use material::{notify_holder, set_damaged, set_material};
