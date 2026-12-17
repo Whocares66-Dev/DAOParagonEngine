@@ -268,13 +268,11 @@ pub(crate) fn recorder(tail: Vec<Op>) -> Arc<Script> {
 pub(crate) struct Heard {
     /// The nodes hidden (false) and shown (true), by object.
     pub(crate) nodes: Vec<(u32, String, bool)>,
-    /// The evades asked: the attacker, then the target.
-    pub(crate) evades: Vec<(u32, u32)>,
     /// The events the movement's animation was told.
     pub(crate) movement: Vec<ClipEvent>,
     /// The BlendStarts handed to the body: the object and the clip's file.
     pub(crate) blend_starts: Vec<(u32, String)>,
-    /// What was asked, in order: "node", "head", "evade", "movement", "blend start".
+    /// What was asked, in order: "node", "head", "movement", "blend start".
     pub(crate) order: Vec<&'static str>,
     pub(crate) lines: Vec<String>,
 }
@@ -292,10 +290,6 @@ impl ClipEventBody for Heard {
         self.order.push("head");
         self.nodes.push((object, node.to_owned(), !hidden));
         false
-    }
-    fn evade(&mut self, attacker: u32, target: u32) {
-        self.order.push("evade");
-        self.evades.push((attacker, target));
     }
     fn movement_animation_hears(&mut self, event: &ClipEvent) {
         self.order.push("movement");

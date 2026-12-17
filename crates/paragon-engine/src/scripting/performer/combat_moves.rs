@@ -1,17 +1,15 @@
-//! The performer's combat moves: overlays, additive animations, the evade.
+//! The performer's combat moves: overlays and additive animations.
 
 use crate::creature::clipset::ClipSet;
-use crate::scripting::install_data::{InstallData, as_data};
-use crate::scripting::objects::{Naming, named_in};
+use crate::scripting::Draws;
+use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
 use crate::scripting::performer::stops::hard_stop;
 use crate::scripting::performer::weapons::set_weapon_state;
-use crate::scripting::{Draws, ObjectDrawings};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::play::AdditivePlay;
 use paragon_core::game::combat::CreatureData;
-use paragon_core::game::performing::EVADE_V1;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
 use paragon_core::world::state::timer::WorldClock;
 
@@ -217,74 +215,6 @@ pub(in crate::scripting) struct AdditiveBodies<'w, 's> {
     objects: Query<'w, 's, &'static ObjectId>,
     combat: Query<'w, 's, &'static CreatureData>,
     rows: crate::creature::clipset::Rows<'w, 's>,
-}
-
-/// The target's evade on a miss (lib-agent-2, anim2hit 3 and cbt-ev, 0x006AAE20): the attacker's swing clip reached its
-/// event 2 with the blow a miss (the event's own hand's record: the "Left" event the off hand's, so a dual wielder's
-/// hit and miss can be evaded on the miss). The rule is `paragon_core::game::performing::play_miss_evade_reaction`;
-/// here the target's evade clip (row 181, its tree's own), its attack under way and its draw are handed to it. The
-/// evade queued in front with override 2 (`0x0073D150`: `ClearAllCommands(1, 0)` first) clears the target's whole queue
-/// (its own swing cancelled, -2).
-pub(in crate::scripting) fn evade(
-    mut commands: Commands,
-    clock: Option<Res<WorldClock>>,
-    mut creatures: Query<(Naming, &mut Performer)>,
-    objects: Query<&ObjectId>,
-) {
-    let Some(clock) = clock else { return };
-    let now = clock.now as f32;
-    for (naming, mut performer) in &mut creatures {
-        // An attacker destroyed earlier in the frame is named by the drawing it left.
-        if let Some(attacker) = named_in(&objects, naming)
-            && let Some(target) = performer.evade_for.take()
-        {
-            commands.run_system_cached_with(queue_evade, (attacker, target, now));
-        }
-    }
-}
-
-fn queue_evade(
-    In((attacker, target, now)): In<(u32, u32, f32)>,
-    mut commands: Commands,
-    drawings: ObjectDrawings,
-    performers: Query<&Performer>,
-    install: Option<Res<crate::world::level::Install>>,
-) {
-    let Some(entity) = drawings.entity(target) else {
-        return;
-    };
-    let Ok(performer) = performers.get(entity) else {
-        return;
-    };
-    // A creature without an evade node resolves the row to its pause.
-    if performer.clips.get(&EVADE_V1).is_none_or(|c| c.0 == performer.pause) {
-        return;
-    }
-    let mut rng = performer.rng;
-    let install = install.map(|i| i.0.clone());
-    commands.queue(move |world: &mut World| {
-        // Queueing an evade clears the current command through the core command lifecycle.
-        let rules = paragon_core::world::World::from_ecs_mut(world);
-        if rules.creature_dead(target) || rules.update_held(target) {
-            return;
-        }
-        let data = InstallData::of(install.as_deref());
-        let mut functions = paragon_core::scripting::delivery::functions(rules);
-        functions.game.tables = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NO_TABLES);
-        let evaded = paragon_core::game::performing::play_miss_evade_reaction(
-            &mut functions.game,
-            attacker,
-            target,
-            true,
-            || paragon_core::game::performing::xorshift(&mut rng),
-        );
-        if let Some(mut performer) = world.get_mut::<Performer>(entity) {
-            performer.rng = rng;
-        }
-        if let Some(row) = evaded {
-            info!("{now:.2} s: object {target} evades {attacker} (row {row})");
-        }
-    });
 }
 
 /// What `Conversation::BindLookAt` (0x007F2460) does to a creature a cut binds besides the look-at: `HardStop` (the

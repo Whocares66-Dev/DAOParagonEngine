@@ -77,10 +77,7 @@ impl SubAction {
                 data.set_object(0, order.target);
                 data.set_flag(0, i32::from(*turning));
             }
-            Self::Strike(strike) => {
-                data.set_object(0, strike.order.target);
-                data.set_flag(0, i32::from(strike.swing.is_some()));
-            }
+            Self::Strike(strike) => data.set_object(0, strike.target),
             Self::Use(step) => {
                 let cast = &step.casting;
                 if step.number() == SUBACTION_ANIMATION {
@@ -171,15 +168,10 @@ impl SubAction {
             SUBACTION_APPLY_TREE if flag => Self::RemoveTemporaryTrees,
             kind => {
                 let kind = StrikeKind::of(kind)?;
-                if flag {
+                if flag && kind != StrikeKind::Swing {
                     return Some(Self::CountedDown { kind: kind.number() });
                 }
-                let ranged = (kind == StrikeKind::Shot).then_some(0.0);
-                Self::Strike(Box::new(Strike {
-                    kind,
-                    order: order(ranged, 0.0),
-                    swing: None,
-                }))
+                Self::Strike(Strike { kind, target })
             }
         })
     }

@@ -199,7 +199,7 @@ fn evade_facing_refuses_only_angles_greater_than_the_limit() {
 fn evades(w: &mut World, attacker: u32, target: u32, random: impl FnOnce() -> u32) -> Option<i32> {
     let mut f = functions(w);
     f.game.tables = &EVADE_TABLES;
-    play_miss_evade_reaction(&mut f.game, attacker, target, true, random)
+    play_miss_evade_reaction(&mut f.game, attacker, target, true, |_| random())
 }
 
 /// A command of `kind` with nothing else set.
@@ -252,44 +252,49 @@ const ODD: u32 = 7;
 /// The target's attack at `at` with its blow set up as the front step of its list, its two hands' results as given:
 /// the swing itself (sub-action 1) or, with `is_swing` false, the side turn attack (sub-action 13).
 fn swinging_at(w: &mut World, target: u32, at: u32, is_swing: bool, results: [i32; 2]) {
-    use crate::game::combat::attack::attack_record::{Hand, Swing};
-    let hand = |result| Hand { result, ..Hand::RESET };
-    let swing = Swing {
-        hands: [hand(results[0]), hand(results[1])],
-        ..Swing::default()
-    };
-    blow_at(w, target, at, is_swing, Some(swing));
-}
-
-/// The target's attack at `at` with its blow (a swing, else a side turn attack) the front step of its list, set up
-/// as given.
-fn blow_at(
-    w: &mut World,
-    target: u32,
-    at: u32,
-    is_swing: bool,
-    swing: Option<crate::game::combat::attack::attack_record::Swing>,
-) {
     use crate::game::carry_out::{Entry, SubAction, SubActionList};
     use crate::game::swing::carry_out::{Strike, StrikeKind};
+
+    let creature = w.creature_data_mut(target);
+    creature.combat.set_attack_target(Some(at));
+    for (hand, result) in creature.attack.hands.iter_mut().zip(results) {
+        hand.result = result;
+    }
     let kind = if is_swing {
         StrikeKind::Swing
     } else {
         StrikeKind::TurnAttack
     };
-    let attack_order = crate::game::swing::AttackOrder {
-        target: at,
-        ranged: None,
-        spaces: 0.0,
-    };
-    let strike = SubAction::Strike(Box::new(Strike {
-        kind,
-        order: attack_order,
-        swing,
-    }));
+    let mut strike = Entry::new(SubAction::Strike(Strike { kind, target: at }), true);
+    strike.record.data.set_flag(0, 1);
+    strike.length_ms = 1200;
+    strike.spent_ms = 400;
     let o = w.orders_mut(target).unwrap();
     o.current = Some(order(ATTACK));
-    o.sub_actions = SubActionList::of(vec![Entry::new(strike, true)]);
+    o.sub_actions = SubActionList::of(vec![strike]);
+}
+
+/// A click during an uninterruptible swing changes the combat target immediately (0x00712A60).
+/// A miss by the old enemy must leave the player's queued attack alone (0x006AAEFD).
+#[test]
+fn a_miss_by_the_previous_enemy_cannot_erase_a_new_attack_order() {
+    use crate::gui::explore_actions::{KIND_ATTACK, perform_action_on_target};
+    let (mut w, enemy, member) = evade_pair();
+    let area = w.place(member).unwrap().area;
+    let other = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
+    crate::game::party::membership::set_follower_state(&mut w, member, 1);
+    crate::game::party::selection::set_selection_list(&mut w, &[member], true);
+    swinging_at(&mut w, member, enemy, true, [3, 0]);
+    let mut f = functions(&mut w);
+    f.game.tables = &crate::game::commands::queue::CommandsGda;
+    perform_action_on_target(&mut f.game, other, KIND_ATTACK, false);
+    assert_eq!(w.creature_data(member).combat.attack_target(), Some(other));
+    assert_eq!(w.orders(member).unwrap().sub_actions.front_type(), Some(1));
+    assert_eq!(w.orders(member).unwrap().commands[0].object(0), other);
+    let reaction = evades(&mut w, enemy, member, || ODD);
+    let order = &w.orders(member).unwrap().commands[0];
+    assert_eq!((order.kind, order.object(0)), (ATTACK, other));
+    assert_eq!(reaction, None);
 }
 
 /// 0x006AAEAC: without Evade v1's clip (`HasAnimation(0xB5)`) the target does not evade.
@@ -299,7 +304,7 @@ fn play_miss_evade_reaction_needs_the_evade_clip() {
     let mut f = functions(&mut w);
     f.game.tables = &EVADE_TABLES;
     assert_eq!(
-        play_miss_evade_reaction(&mut f.game, attacker, target, false, || ODD),
+        play_miss_evade_reaction(&mut f.game, attacker, target, false, |_| ODD),
         None
     );
     assert!(w.orders(target).unwrap().commands.is_empty());
@@ -334,7 +339,7 @@ fn play_miss_evade_reaction_busy_target_only_in_its_swing_at_the_attacker() {
     assert_eq!(evades(&mut w, attacker, target, || ODD), None);
 
     let (mut w, attacker, target) = evade_pair();
-    blow_at(&mut w, target, attacker, true, None);
+    w.orders_mut(target).unwrap().current = Some(order(ATTACK));
     assert_eq!(evades(&mut w, attacker, target, || ODD), None);
 
     let (mut w, attacker, target) = evade_pair();

@@ -769,20 +769,16 @@ fn a_swing_or_conjure_saved_set_up_counts_down_what_was_left() {
         };
         match left {
             Some(left) => {
-                let counted = if kind == ATTACK {
-                    matches!(last.action, SubAction::CountedDown { .. })
+                let expected = if kind == ATTACK {
+                    SUBACTION_SWING
                 } else {
-                    matches!(
-                        last.action,
-                        SubAction::Resume {
-                            kind: SUBACTION_CONJURE
-                        }
-                    ) && last.record.data.is_flag_set(0)
+                    SUBACTION_CONJURE
                 };
-                assert!(counted, "{case}");
+                assert_eq!(last.action.number(), expected, "{case}");
+                assert!(last.record.data.is_flag_set(0), "{case}");
                 assert_eq!(last.remaining_ms().max(0), left, "{case}");
             }
-            None => assert!(!matches!(last.action, SubAction::CountedDown { .. }), "{case}"),
+            None => assert!(!last.record.data.is_flag_set(0), "{case}"),
         }
     }
 }
@@ -1002,7 +998,7 @@ fn an_attack_saved_mid_way_comes_back_as_its_steps() {
         Entry::giving_way(SubAction::ApproachMelee(blow)),
         Entry::giving_way(SubAction::AttackPrepare(ranged)),
         Entry::giving_way(SubAction::AttackTurn { order: melee, turning: true }),
-        Entry::new(SubAction::Strike(Box::new(Strike { kind: StrikeKind::Swing, order: melee, swing: None })), true),
+        Entry::new(SubAction::Strike(Strike { kind: StrikeKind::Swing, target: melee.target }), true),
     ];
     let mut attack = of(ATTACK);
     attack.ints = vec![3];

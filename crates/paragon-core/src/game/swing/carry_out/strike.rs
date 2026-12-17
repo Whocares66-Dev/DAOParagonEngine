@@ -1,9 +1,9 @@
 //! Strike dispatch, melee blows, and the progress of a strike already under way.
 
-use super::super::{ATTACK_SWING, AttackOrder, aim_fire};
+use super::super::{ATTACK_SWING, aim_fire};
 use super::{AttackHost, fail};
 use crate::game::Game;
-use crate::game::carry_out::sub_actions::Answer;
+use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::combat::attack::attack_record::Swing;
 use crate::game::commands::{SUBACTION_SHOT, SUBACTION_SWING, SUBACTION_TURN_ATTACK};
 use crate::game::sync::Placement;
@@ -20,22 +20,11 @@ pub enum StrikeKind {
     TurnAttack,
 }
 
-/// The blow's step (sub-action 1, 2 or 13): the order, the kind, and the blow once set up at its first run.
-#[derive(Clone)]
+/// The step identifies the original target. The creature owns the live hand records.
+#[derive(Clone, Copy, Debug)]
 pub struct Strike {
     pub kind: StrikeKind,
-    pub order: AttackOrder,
-    pub swing: Option<Swing>,
-}
-
-impl std::fmt::Debug for Strike {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.debug_struct("Strike")
-            .field("kind", &self.kind)
-            .field("order", &self.order)
-            .field("set_up", &self.swing.is_some())
-            .finish()
-    }
+    pub target: u32,
 }
 
 impl StrikeKind {
@@ -65,34 +54,43 @@ impl StrikeKind {
     }
 }
 
+/// Once Swing has set flag 0, only the attacker and the step clock are checked, even on the final
+/// tick (0x007A8820..0x007A8867). No animation host or original attack roll is needed after a load.
+pub(crate) fn continue_swing(game: &Game<'_>, object: u32, entry: &Entry) -> Option<Answer> {
+    let SubAction::Strike(strike) = &entry.action else {
+        return None;
+    };
+    if strike.kind != StrikeKind::Swing || !entry.record.data.is_flag_set(0) {
+        return None;
+    }
+    if let Some(status) = crate::game::combat::attack::swing::swing_run_failure(game.world, game.tables, object) {
+        return Some(Answer::Failed(status));
+    }
+    Some(swing_progress(entry.spent_ms, entry.length_ms))
+}
+
 /// A melee swing runs on the current step's millisecond clock. ShotPending and
 /// AttackPendingTurn finish after queuing the animation steps they require.
-pub(crate) fn strike_run(
+pub(crate) fn start_strike(
     f: &mut Game<'_>,
     host: &mut dyn AttackHost,
     object: u32,
-    step: &mut Strike,
+    step: Strike,
+    data: &mut crate::game::data_arrays::DataArrays,
     spent_ms: i32,
     length_ms: &mut i32,
 ) -> Answer {
-    let target = step.order.target;
+    let target = step.target;
     if step.kind == StrikeKind::Swing {
-        if step.swing.is_some() {
-            return continue_swing(f, object, spent_ms, *length_ms);
-        }
         let setup = crate::game::combat::attack::swing::attack_pending(f, object, target, false)
             .and_then(|swing| melee_swing(f, host, object, target, swing));
         return match setup {
             Err(status) => fail(host, object, status),
             Ok(None) => Answer::Done,
-            Ok(Some((swing, duration))) => {
+            Ok(Some(duration)) => {
                 *length_ms = duration;
-                step.swing = Some(swing);
-                if spent_ms >= duration {
-                    Answer::Done
-                } else {
-                    Answer::GoingOn
-                }
+                data.set_flag(0, 1);
+                swing_progress(spent_ms, duration)
             }
         };
     }
@@ -120,12 +118,7 @@ pub(crate) fn strike_run(
     Answer::Done
 }
 
-/// A started swing checks its attacker even on its final tick (0x007A8820..0x007A8867).
-/// A restored swing needs neither the clip nor the original attack roll for this check.
-pub(crate) fn continue_swing(game: &Game<'_>, object: u32, spent_ms: i32, length_ms: i32) -> Answer {
-    if let Some(status) = crate::game::combat::attack::swing::swing_run_failure(game.world, game.tables, object) {
-        return Answer::Failed(status);
-    }
+fn swing_progress(spent_ms: i32, length_ms: i32) -> Answer {
     if spent_ms >= length_ms {
         Answer::Done
     } else {
@@ -167,7 +160,7 @@ pub(super) fn melee_swing(
     object: u32,
     target: u32,
     swing: Swing,
-) -> Result<Option<(Swing, i32)>, i32> {
+) -> Result<Option<i32>, i32> {
     let now = host.now();
     // GetSwingResults reads the creature's weapon style as it is now (GetWeaponStyle 0x006A3C30), not the one its
     // figure was built with: a creature that switched weapon sets swings as the set it holds. A bare model, with
@@ -249,5 +242,5 @@ pub(super) fn melee_swing(
     host.say(format!(
         "{now:.2} s: object {object} swings at {target}: {results:?} as {result} (forced {forced}) for {seconds:.2} s, row {row}"
     ));
-    Ok(Some((swing, timing.length_ms)))
+    Ok(Some(timing.length_ms))
 }

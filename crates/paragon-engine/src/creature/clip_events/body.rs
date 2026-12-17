@@ -30,7 +30,7 @@ pub(super) struct Bodies<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     names: Query<'w, 's, &'static Name>,
     visibility: Query<'w, 's, &'static mut Visibility>,
-    performers: Query<'w, 's, &'static mut Performer>,
+    performers: Query<'w, 's, &'static Performer>,
     sets: Query<'w, 's, &'static mut ClipSet>,
     rows: crate::creature::clipset::Rows<'w, 's>,
     movement: MessageWriter<'w, MovementAnimEvent>,
@@ -59,7 +59,6 @@ impl BodyWrites<'_, '_, '_> {
         match asked {
             Asked::ShowNode { object, node, shown } => self.show_node(object, &node, shown),
             Asked::HeadNode { object, node, hidden } => self.set_head_node(object, &node, hidden),
-            Asked::Evade { attacker, target } => self.evade(attacker, target),
             Asked::Movement(event) => self.movement_animation_hears(event),
             Asked::BlendStart { object, clip } => self.blend_start(object, &clip),
             Asked::Say(line) => self.say(line),
@@ -117,15 +116,6 @@ impl BodyWrites<'_, '_, '_> {
             return;
         };
         set_head_node(figure, lods, children, names, visibility, node, hidden);
-    }
-
-    /// The attacker's performer is asked for the evade, which scripting's `evade` system carries out this frame with
-    /// the target's own clips and attack.
-    fn evade(&mut self, attacker: u32, target: u32) {
-        let attacker = self.of.drawings.entity(attacker);
-        if let Some(mut performer) = attacker.and_then(|e| self.of.performers.get_mut(e).ok()) {
-            performer.ask_evade_of(target);
-        }
     }
 
     /// An event the creature's movement animation hears, written as the message the walk's reader takes

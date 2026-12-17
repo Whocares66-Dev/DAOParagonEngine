@@ -41,11 +41,7 @@ pub(crate) fn prepare_run(f: &mut Game<'_>, host: &mut dyn AttackHost, object: u
             o.sub_actions.push(step);
         }
         o.sub_actions.push(Entry::new(
-            SubAction::Strike(Box::new(Strike {
-                kind,
-                order,
-                swing: None,
-            })),
+            SubAction::Strike(Strike { kind, target }),
             kind.uninterruptible(),
         ));
     }

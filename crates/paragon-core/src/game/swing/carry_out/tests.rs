@@ -35,17 +35,29 @@ impl Runs for Attacker<'_, '_> {
     }
 
     fn run(&mut self, entry: &mut Entry) -> Answer {
+        if let Some(answer) = continue_swing(&self.f.game, self.object, entry) {
+            return answer;
+        }
         let Entry {
             action,
             spent_ms,
             length_ms,
+            record,
             ..
         } = entry;
         let (f, host, object) = (&mut *self.f, &mut *self.host, self.object);
         match action {
             SubAction::AttackPrepare(order) => prepare_run(&mut f.game, host, object, *order),
             SubAction::AttackTurn { order, turning } => turn_run(&mut f.game, host, object, order.target, turning),
-            SubAction::Strike(strike) => strike_run(&mut f.game, host, object, strike, *spent_ms, length_ms),
+            SubAction::Strike(strike) => start_strike(
+                &mut f.game,
+                host,
+                object,
+                *strike,
+                &mut record.data,
+                *spent_ms,
+                length_ms,
+            ),
             SubAction::DrawOrSheathe { begun, .. } if !*begun => {
                 *begun = true;
                 host.asked.push("draw");
@@ -144,10 +156,17 @@ fn approached(world: &mut World, attacker: u32, order: AttackOrder) {
 fn at_blow(world: &mut World, attacker: u32, order: AttackOrder, kind: StrikeKind, swing: Option<Swing>) {
     let underway = kind == StrikeKind::Swing && swing.is_some();
     let mut entry = Entry::new(
-        SubAction::Strike(Box::new(Strike { kind, order, swing })),
+        SubAction::Strike(Strike {
+            kind,
+            target: order.target,
+        }),
         kind.uninterruptible(),
     );
+    if let Some(swing) = swing {
+        world.creature_data_mut(attacker).attack.hands = swing.hands;
+    }
     if underway {
+        entry.record.data.set_flag(0, 1);
         entry.length_ms = 2000;
     }
     list(world, attacker, vec![entry]);
@@ -289,7 +308,7 @@ fn an_attack_in_reach_waits_for_its_draw_then_turns_then_swings() {
     assert_eq!(host.asked, ["turn_toward", "turn_done", "play_at"]);
     assert_eq!(host.played, [ATTACK_SWING]);
     let steps = &f.game.world.orders(attacker).unwrap().sub_actions;
-    assert!(steps.swinging().is_some());
+    assert!(steps.entries()[0].record.data.is_flag_set(0));
     assert_eq!(steps.entries()[0].length_ms, 1600);
 }
 
@@ -501,17 +520,13 @@ fn side_attack_uses_the_timed_animation_step() {
     for _ in 0..23 {
         s.frame(50.0);
     }
-    let (_, _, saved) = s.w.saved_commands(attacker, &|_, _| None);
-    let saved = &saved.unwrap()[0];
-    assert_eq!((saved.elapsed_ms, saved.length_ms), (1150, 1200));
+    let turn = &s.w.orders(attacker).unwrap().sub_actions.entries()[0];
+    assert_eq!(turn.action.number(), crate::game::commands::SUBACTION_ANIMATION);
+    assert_eq!((turn.spent_ms, turn.length_ms), (1150, 1200));
+    assert!(turn.uninterruptible);
     s.frame(50.0);
     assert!(steps(&s.w, attacker).is_empty());
-    assert_eq!(saved.kind, crate::game::commands::SUBACTION_ANIMATION);
-    assert_eq!(saved.data.ints()[0], PENDING_TURN_RIGHT);
     assert_eq!(s.fighters[&attacker].played, [PENDING_TURN_RIGHT]);
-    assert!(saved.flag);
-    assert!(saved.data.is_flag_set(2));
-    assert_eq!(saved.data.floats()[1], 0.25);
 }
 
 /// Without `HasTurnAttacks`, or with the target ahead (under 45 degrees off), the attacker turns to face (39)
@@ -655,7 +670,6 @@ fn a_swing_under_way_strikes_nothing_itself_and_is_done_when_its_time_is_out() {
     let mut world = World::default();
     let (attacker, target, order) = attacking(&mut world, 0);
     let swing = swinging(target, crate::game::combat::attack::RESULT_MISS);
-    world.creature_data_mut(attacker).attack.hands = swing.hands;
     at_blow(&mut world, attacker, order, StrikeKind::Swing, Some(swing));
     let mut host = host();
     let mut f = functions(&mut world);
@@ -689,9 +703,9 @@ fn swing_0x007a87c0_an_attacker_disabled_mid_clip_ends_minus_eight() {
     assert_eq!(current_kind(f.game.world, attacker), None, "the command is over");
 }
 
-/// Swing checks the attacker's effects (0x007A8830) before flag 0 sends a restored swing to its wait (0x007A8867).
+/// Swing checks the attacker's effects (0x007A8830) before flag 0 sends the swing to its wait (0x007A8867).
 #[test]
-fn a_swing_loaded_mid_clip_fails_when_its_attacker_is_disabled() {
+fn swing_checks_the_attacker_on_its_final_tick_without_a_carrier() {
     use crate::game::carry_out::tests::{Bare, step_with_tables};
 
     let mut world = World::default();
@@ -703,14 +717,21 @@ fn a_swing_loaded_mid_clip_fails_when_its_attacker_is_disabled() {
         StrikeKind::Swing,
         Some(swinging(target, 1)),
     );
-    step_with_tables(&mut world, &mut Bare::default(), attacker, 0.0, None);
-    let (queue, current, steps) = world.saved_commands(attacker, &|_, _| None);
-    world.load_commands(attacker, current.as_ref(), &queue, steps);
+    let mut host = Bare {
+        stepped_at: Some(0.0),
+        ..Bare::default()
+    };
+    // Bare::attacking always stamps the carrier with the current time on entry.
+    host.carrier.now = -1.0;
+    step_with_tables(&mut world, &mut host, attacker, 1.0, None);
+    assert_eq!(host.carrier.now, -1.0);
     let entry = &world.orders(attacker).unwrap().sub_actions.entries()[0];
-    assert!(entry.record.data.is_flag_set(0) && entry.spent_ms > 0 && entry.remaining_ms() > 0);
+    assert!(entry.record.data.is_flag_set(0));
+    assert_eq!((entry.spent_ms, entry.remaining_ms()), (1000, 1000));
 
     disable(&mut world, attacker);
-    step_with_tables(&mut world, &mut Bare::default(), attacker, 0.0, None);
+    step_with_tables(&mut world, &mut host, attacker, 2.0, None);
+    assert_eq!(host.carrier.now, -1.0);
     assert_eq!(world.command_ends(attacker).last().map(|e| e.status), Some(DISABLED));
     assert_eq!(current_kind(&world, attacker), None);
 }
@@ -822,23 +843,16 @@ fn shooting() -> (Stage, u32, u32) {
 }
 
 #[test]
-fn saving_a_bow_attack_during_aim_wait_keeps_the_wait_and_fire() {
-    let (mut s, attacker, target) = shooting();
+fn a_bow_attack_waits_before_firing() {
+    let (mut s, attacker, _) = shooting();
     // Spend Aim's 1000 ms, start the wait on the next update, then spend 400 ms of it.
     for _ in 0..(20 + 1 + 8) {
         s.frame(50.0);
     }
-    let orders = s.w.orders(attacker).unwrap();
-    let saved = orders.sub_actions.saved(orders.current.as_ref().unwrap());
-    assert_eq!(saved.len(), 2);
-    assert_eq!((saved[0].kind, saved[0].elapsed_ms, saved[0].length_ms), (6, 400, 1000));
-    assert_eq!(saved[0].data.objects(), [target]);
-    assert_eq!(saved[0].data.vectors(), [Vec3::ZERO]);
-    assert!(saved[0].data.is_flag_set(0));
-    assert_eq!(saved[1].kind, 37);
-    assert_eq!(saved[1].data.ints()[0], FIRE);
-    assert!(!saved[1].data.is_flag_set(0));
-    assert!(saved.iter().all(|record| record.flag));
+    assert_eq!(steps(&s.w, attacker), [6, 37]);
+    let wait = &s.w.orders(attacker).unwrap().sub_actions.entries()[0];
+    assert_eq!((wait.spent_ms, wait.length_ms), (400, 1000));
+    assert_eq!(s.fighters[&attacker].played, [AIM]);
 }
 
 /// The arrow is made at Aim's load mark, held until Fire's launch mark, and survives

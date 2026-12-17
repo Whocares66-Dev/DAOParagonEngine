@@ -105,7 +105,6 @@ pub(crate) struct HandOutFrame<'w, 's> {
 pub(super) enum Asked {
     ShowNode { object: u32, node: String, shown: bool },
     HeadNode { object: u32, node: String, hidden: bool },
-    Evade { attacker: u32, target: u32 },
     Movement(ClipEvent),
     BlendStart { object: u32, clip: String },
     Say(String),
@@ -170,10 +169,6 @@ impl ClipEventBody for EventBody<'_> {
             });
         }
         found
-    }
-
-    fn evade(&mut self, attacker: u32, target: u32) {
-        self.asked.push(Asked::Evade { attacker, target });
     }
 
     fn movement_animation_hears(&mut self, event: &ClipEvent) {

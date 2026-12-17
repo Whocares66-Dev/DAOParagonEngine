@@ -3,7 +3,6 @@
 use super::{Entry, SubAction};
 use crate::game::cast::use_ability::Casting;
 use crate::game::commands::{CommandData, Subaction};
-use crate::game::swing::carry_out::StrikeKind;
 
 /// The owner's list of the steps of its command under way (the exe's `CurrentActionQueue`, 0x1C bytes at
 /// `CCObject+0x2DC`: +0xC the list, +8 the step whose handler runs now, +4 "the list was released under it"). The
@@ -129,17 +128,6 @@ impl SubActionList {
     /// The steps waiting, for steering and click orders to refresh a live movement step.
     pub(crate) fn entries_mut(&mut self) -> &mut [Entry] {
         &mut self.entries
-    }
-
-    /// The target and the hands' records of the melee swing the front step plays (sub-action 1 set up, `IsConjuring` 1
-    /// as `PlayMissEvadeReaction` 0x006AAE20 asks it at 0x006AAEE4), none in any other step.
-    pub fn swinging(&self) -> Option<(u32, &crate::game::combat::attack::attack_record::Swing)> {
-        match &self.entries.first()?.action {
-            SubAction::Strike(strike) if strike.kind == StrikeKind::Swing => {
-                strike.swing.as_ref().map(|s| (strike.order.target, s))
-            }
-            _ => None,
-        }
     }
 
     /// Hand runtime state on to the next live use. Restored entries keep their own

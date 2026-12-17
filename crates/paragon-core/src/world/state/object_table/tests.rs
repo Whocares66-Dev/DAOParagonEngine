@@ -259,7 +259,6 @@ fn rekeyed_hero_receives_clip_events_in_client_pass() {
         fn set_head_node(&mut self, _: u32, _: &str, _: bool) -> bool {
             false
         }
-        fn evade(&mut self, _: u32, _: u32) {}
         fn movement_animation_hears(&mut self, _: &ClipEvent) {}
         fn blend_start(&mut self, object: u32, clip: &str) {
             self.0.push((object, clip.to_owned()));

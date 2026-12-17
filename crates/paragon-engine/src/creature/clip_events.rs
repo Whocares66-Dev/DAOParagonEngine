@@ -8,7 +8,7 @@
 //! 2. In the next frame's [`ClipEventSet`](crate::frame::ClipEventSet), before any creature moves or steps its
 //!    commands, [`hand_out`] raises each crossed mark of a creature of the script world on core's list and runs core's
 //!    hand-out, answering what it asks of the body (`EventBody`): a node of the model hidden or shown, a head part's
-//!    node, a target's evade asked of the attacker's performer, and the movement animation's events passed on to the
+//!    node, a target's available reaction clip, and the movement animation's events passed on to the
 //!    walk's readers (movement/walk/start_stop.rs).
 //! 3. A creature drawn already decapitated has its head parts hidden as its figure is built
 //!    (`hide_heads_of_the_decapitated`).

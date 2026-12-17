@@ -125,6 +125,8 @@ impl Casting {
         *length_ms = (command * MS_PER_SECOND).round() as i32;
         if clip.is_some() {
             host.play(cast_anim);
+            // UseAbility's PlayAnimation (0x007A45AA) has no speed override.
+            crate::animation::play::begin_root_motion(game.world, game.tables, object, cast_anim, 1.0);
         }
         host.say(format!(
             "{now:.2} s: object {object} casts ability {ability} for {command:.2} s"

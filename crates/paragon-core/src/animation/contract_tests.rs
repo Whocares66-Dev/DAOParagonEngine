@@ -1126,9 +1126,6 @@ mod gog_events {
             self.calls.push((o, "head", name.to_owned()));
             false
         }
-        fn evade(&mut self, a: u32, _: u32) {
-            self.calls.push((a, "evade", String::new()));
-        }
         fn movement_animation_hears(&mut self, e: &ClipEvent) {
             self.calls.push((e.owner, "movement", e.text.to_string()));
         }

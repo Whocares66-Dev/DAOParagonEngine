@@ -306,7 +306,6 @@ impl ClipEventBody for CastBody {
     fn set_head_node(&mut self, _: u32, _: &str, _: bool) -> bool {
         false
     }
-    fn evade(&mut self, _: u32, _: u32) {}
     fn movement_animation_hears(&mut self, _: &ClipEvent) {}
     fn blend_start(&mut self, _: u32, _: &str) {}
     fn say(&mut self, _: String) {}
@@ -455,6 +454,70 @@ fn a_hurlocks_talents_are_timed_by_its_weapon_sets_clips() {
     assert!(
         own_cast_timing(&install, None, &world, 1, 147, Some(hurlock), Some(&bare)).is_none_or(|own| own.command < 0.0)
     );
+}
+
+/// First PlayAnimation tick after CAST_START. The carrier uses a snapshot while
+/// InstallData resolves root clips through the creature's live drawing.
+fn cast_motion(
+    install: &paragon_assets::Index,
+    ability: i32,
+    previous: Option<i32>,
+) -> paragon_core::ai::movement::root_motion::Record {
+    let data = crate::scripting::install_data::InstallData::new(install, None);
+    let mut world = World::default();
+    let (caster, _, mut state) = casting_for(&mut world, ability);
+    state.phase = CastPhase::Stance;
+    state.row = paragon_core::game::combat::ability::AbilityRow::read(&data, ability).unwrap();
+    let row = state.row.cast_anim;
+    let body = crate::world::level::ClipTree {
+        appearance: 16,
+        gender: 1,
+    };
+    let mut trees = crate::creature::trees::appearance_set(install, body.appearance, body.gender);
+    trees.apply(paragon_core::animation::trees::APPLY, "WS.anb", None);
+    let file = tree_file(install, &trees, row).unwrap();
+    let seconds = paragon_data::animation_clips::read_clip(install, &file).unwrap().length;
+    let performer = || {
+        let mut p = Performer::new(AnimationNodeIndex::new(0), default());
+        p.clips.follow(&trees, |_, _| None);
+        p.clips.insert(row, (AnimationNodeIndex::new(1), seconds));
+        p
+    };
+    let holder = world.entity_of(caster).unwrap();
+    world
+        .ecs_mut()
+        .spawn((crate::scripting::Draws(holder), body, performer()));
+    if let Some(old) = previous {
+        paragon_core::animation::play::begin_root_motion(&mut world, &data, caster, old, 1.0);
+        assert_eq!(world.creature(caster).unwrap().root_motion.clip_row(), Some(old));
+    }
+    hosted_on(&mut world, install, Some(&mut performer()), |f, host| {
+        host.body.tree = Some(body);
+        let answer = state.cast_run(&mut f.game, host, caster, 0, &mut 0);
+        assert_eq!(answer, Answer::GoingOn);
+        assert_eq!(host.body.rows.as_deref().unwrap().current(), row);
+    });
+    std::mem::take(&mut world.creature_mut(caster).unwrap().root_motion)
+}
+
+/// UseAbility queues PlayAnimation (0x007A7440). Its Play at 0x007A45AA starts
+/// mh_c.sw_tal_sbash.gad, which moves the actor 0.68 m in its first second.
+#[test]
+fn cast_motion_shield_bash_advances_the_creature() {
+    let Some(install) = install() else { return };
+    let mut motion = cast_motion(&install, 617, None);
+    assert_eq!(motion.clip_row(), Some(147));
+    let place = motion.update(1000).unwrap().place.unwrap();
+    assert!((place.length() - 0.68).abs() < 0.01, "{place:?}");
+}
+
+/// Assault's clip has no gob track. RootMotion::Start (0x00A65BD0) drops the
+/// previous clip even if its motion has time left.
+#[test]
+fn cast_motion_assault_releases_an_unfinished_bash() {
+    let Some(install) = install() else { return };
+    let motion = cast_motion(&install, 38, Some(147));
+    assert!(!motion.is_root_motion_clip_held());
 }
 
 /// One client pass can receive several hits. Assault's four marks must stay in order and fire once each.

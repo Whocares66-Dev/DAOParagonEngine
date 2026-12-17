@@ -74,8 +74,13 @@ pub(in crate::scripting) fn animation_requests(
                             return;
                         };
                         crate::scripting::rules::with_tables(world, |game| {
-                            let clip = game.tables.row_root_clip(game.world, object, row);
-                            paragon_core::animation::play::begin_root_motion(game.world, object, row, clip, speed);
+                            paragon_core::animation::play::begin_root_motion(
+                                game.world,
+                                game.tables,
+                                object,
+                                row,
+                                speed,
+                            );
                         });
                     });
                 }

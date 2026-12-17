@@ -1,5 +1,5 @@
 //! A creature's acting: its `Performer` (the clips loaded for it and the one playing), the animation a command asks for
-//! fetched and stepped, the weapon drawn and sheathed, the overlays and evades, the deathblow, the idle twitches, the
+//! fetched and stepped, the weapon drawn and sheathed, the overlays, the deathblow, the idle twitches, the
 //! stance's pause and move, the level of detail bands, and the model's places given back to the script world.
 
 use crate::creature::clipset::ClipSet;
@@ -87,9 +87,6 @@ pub struct Performer {
     pub kinds: crate::creature::anim::ClipKinds,
     /// The upper body's equip or unequip (anim_combat 108, 109) while the legs move: the same kind of layer.
     pub(super) upper: Option<(AnimationNodeIndex, f32, f32)>,
-    /// A swing of its own missed at this target and reached its reaction event: the target's evade is asked
-    /// (`evade`).
-    pub(super) evade_for: Option<u32>,
     /// How it wields as its model was built (table 102's WeaponWield: 1 one weapon, 2 two, 3 two-handed): the wield
     /// taken for a creature whose weapons the script world does not hold (spawned from a template, not equipped there).
     pub wield: i32,
@@ -146,12 +143,6 @@ impl Stance {
 }
 
 impl Performer {
-    /// Its swing reached its reaction event with a miss at `target` (the clip events' hand-out,
-    /// creature/clip_events.rs): the `evade` system asks the target's evade this frame.
-    pub(crate) fn ask_evade_of(&mut self, target: u32) {
-        self.evade_for = Some(target);
-    }
-
     pub fn new(pause: AnimationNodeIndex, clips: HashMap<i32, (AnimationNodeIndex, f32)>) -> Self {
         Self {
             pause,
@@ -175,7 +166,6 @@ impl Performer {
             kinds: Default::default(),
             upper: None,
             drawing: None,
-            evade_for: None,
             wield: 1,
             pose: None,
             trees_built: true,

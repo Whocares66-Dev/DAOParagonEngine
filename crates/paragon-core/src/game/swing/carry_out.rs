@@ -16,7 +16,8 @@
 //!    not (48 put in front), then the turn and the swing or the shot, or the side turn attack alone: [`prepare_run`];
 //! 3. the turn to face the target (39, `TurnToObject` 0x007A69E0 through `TurnToward` 0x007A51F0): [`turn_run`];
 //! 4. the blow: the swing (1, `CSSubActionHandler::Swing` 0x007A87C0), the shot (2, `ShotPending` 0x007A6490 and the
-//!    aim and fire it queues) or the side turn attack (13, `AttackPendingTurn` 0x007A3440): [`strike_run`].
+//!    aim and fire it queues) or the side turn attack (13, `AttackPendingTurn` 0x007A3440). [`start_strike`] handles
+//!    the first run and [`continue_swing`] handles later runs of a melee swing.
 //!
 //! `Commands::AttackStart` (0x00742FD0) adds the first two with byte 0 ([`super::AttackOrder`]); `AttackPrepare` adds the
 //! swing and the side turn attack with byte 1 and the turn and the shot with byte 0, so a soft clear ends the attack
@@ -37,7 +38,7 @@ mod tests;
 pub use approach::turn_run;
 pub(crate) use prepare::prepare_run;
 pub use strike::{Strike, StrikeKind};
-pub(crate) use strike::{continue_swing, strike_run};
+pub(crate) use strike::{continue_swing, start_strike};
 
 use crate::game::carrier::CarrierHost;
 use crate::game::carry_out::sub_actions::Answer;

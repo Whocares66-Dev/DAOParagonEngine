@@ -201,8 +201,7 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
         if row != crate::animation::playing::MOVEMENT_TREE
             && game.tables.has_animation(game.world, creature, row) != Some(false)
         {
-            let clip = game.tables.row_root_clip(game.world, creature, row);
-            crate::animation::play::begin_root_motion(game.world, creature, row, clip, 1.0);
+            crate::animation::play::begin_root_motion(game.world, game.tables, creature, row, 1.0);
         }
     }
     // The movement controller is on again (`MOV byte ptr [ESI+0xAA5], 1` at 0x007F2A9D), after the placing above, which

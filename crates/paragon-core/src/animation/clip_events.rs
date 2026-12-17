@@ -193,8 +193,7 @@ pub struct ClipEvent {
     pub text: Arc<str>,
 }
 
-/// What the hand-out asks of the creature's body: the readers that only draw, and the two that end in the body's own
-/// state (a target's evade, the movement's animation).
+/// The body supplies clip and node information and applies visual changes. Core resolves combat.
 pub trait ClipEventBody {
     /// RaiseAbilityImpact compares the event's animation to the current one at dispatch
     /// (0x006AF47B). A previous clip can still cross marks while fading out.
@@ -205,10 +204,6 @@ pub trait ClipEventBody {
     /// A head part's node is hidden or shown as a decapitation leaves it (the node lookup of
     /// `CAppearance::UpdateHeadPartVisibility` 0x006A6B90); whether the model has the node.
     fn set_head_node(&mut self, object: u32, node: &str, hidden: bool) -> bool;
-    /// `attacker`'s swing reached its reaction mark with a miss at `target`, who may evade
-    /// (`CCCreature::PlayMissEvadeReaction` 0x006AAE20, `game/performing.rs` `play_miss_evade_reaction`, which asks
-    /// the target's own clips and attack).
-    fn evade(&mut self, attacker: u32, target: u32);
     /// An event for the creature's movement animation, which picks its own kinds out of every event
     /// (`MovementAnimController::OnAnimEvent` 0x00A6BFA0); only a creature drawn is told.
     fn movement_animation_hears(&mut self, event: &ClipEvent);
@@ -337,8 +332,18 @@ fn creature_reader(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &Cl
             }
         }
         ClipEventKind::AttackImpactReaction => {
-            if let Some(target) = on_attack_impact_reaction_event(game.world, creature, text) {
-                body.evade(creature, target);
+            use crate::game::performing::{EVADE_V1, play_miss_evade_reaction};
+            if let Some(target) = on_attack_impact_reaction_event(game.world, creature, text)
+                && let Some(row) = play_miss_evade_reaction(
+                    game,
+                    creature,
+                    target,
+                    game.tables.has_animation(game.world, target, EVADE_V1) == Some(true),
+                    crate::random::Randoms::crt_rand,
+                )
+            {
+                let now = game.world.clock().now;
+                body.say(format!("{now:.2} s: object {target} evades {creature} (row {row})"));
             }
         }
         ClipEventKind::Decapitate => {

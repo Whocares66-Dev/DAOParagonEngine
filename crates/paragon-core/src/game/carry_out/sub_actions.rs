@@ -96,8 +96,7 @@ pub enum SubAction {
     ExecuteEffect { kept: Option<Box<Subaction>>, loaded: bool },
     /// Sub-action 16, `CSSubActionHandler::Drive` 0x007A8C20: the drive queued by player steering.
     Drive,
-    /// A restored strike or legacy cast that has already started. Resume its timer without replaying
-    /// the clip. A melee swing still checks the attacker every tick (CSSubActionHandler::Swing 0x007A87C0).
+    /// A restored shot, turn attack or legacy cast already started. A swing uses its ordinary handler.
     CountedDown { kind: u32 },
     /// Sub-action 50 of an attack, `CSSubActionHandler::AttackPrepare` 0x007A6150.
     AttackPrepare(AttackOrder),
@@ -105,8 +104,8 @@ pub enum SubAction {
     AimWait,
     /// Sub-action 39 of an attack, its turn to the target (`TurnToObject` 0x007A69E0); `turning` its flag 0.
     AttackTurn { order: AttackOrder, turning: bool },
-    /// Sub-action 1, 2 or 13 of an attack, its blow.
-    Strike(Box<Strike>),
+    /// Sub-action 1, 2 or 13. Swing (0x007A87C0) reads the same setup flag before and after a load.
+    Strike(Strike),
     /// A step of a use of an ability after its approach (39 or 40; 50; 7; 8).
     Use(Box<UseAbility>),
     /// A step of a use of an ability a load put back (`CurrentActionQueue::Read` 0x00747100 appends each as saved), of

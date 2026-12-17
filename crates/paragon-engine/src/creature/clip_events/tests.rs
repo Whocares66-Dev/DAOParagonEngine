@@ -362,3 +362,101 @@ fn only_the_current_cast_clip_can_raise_an_impact_during_a_blend() {
         .collect();
     assert_eq!(hands, [0]);
 }
+
+#[test]
+fn a_miss_queues_the_evade_before_the_targets_next_command_step() {
+    check_miss_reaction(true);
+}
+
+#[test]
+fn a_cached_replacement_cannot_interrupt_a_command_on_a_miss() {
+    check_miss_reaction(false);
+}
+
+fn check_miss_reaction(has_evade: bool) {
+    use crate::scripting::install_data::test_table;
+    use crate::scripting::performer::Performer;
+    use crate::scripting::performer::clips::tree_file;
+    use crate::world::level::{ClipTree, Install};
+    use paragon_core::animation::trees::TreeSet;
+    use paragon_core::game::combat::attack::RESULT_MISS;
+    use paragon_core::game::commands::{CommandData, MOVE_TO_LOCATION, PLAY_ANIMATION};
+    use paragon_core::game::performing::{EVADE_V1, EVADE_V2};
+    use paragon_core::math::Vec3;
+    use paragon_formats::gda::Cell::{Int, Text};
+
+    let (mut app, entity, _) = creature_with_a_hood();
+    let attacker = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
+    let w = rules::rules_mut(app.world_mut());
+    let area = w.place(attacker).unwrap().area;
+    let target = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
+    w.place_mut(attacker).unwrap().position = Vec3::Y;
+    w.place_mut(target).unwrap().orientation = Vec3::Y;
+    let hand = &mut w.creature_mut(attacker).unwrap().attack.hands[0];
+    hand.result = RESULT_MISS;
+    hand.target = target;
+    w.add_command(
+        target,
+        CommandData {
+            kind: MOVE_TO_LOCATION,
+            ..default()
+        },
+    );
+    let mut expected = *w.random();
+    let order = if has_evade {
+        (
+            PLAY_ANIMATION,
+            if expected.crt_rand() & 1 == 0 {
+                EVADE_V2
+            } else {
+                EVADE_V1
+            },
+        )
+    } else {
+        (MOVE_TO_LOCATION, 0)
+    };
+    // Like the wolf's evade_v1, a missing row can still resolve to a playable pause.
+    let install = crate::scripting::performer::tests_support::pose_install();
+    let name = if has_evade { "die" } else { "absent" };
+    install.add_virtual_file(
+        "test",
+        "anim_base.gda",
+        test_table(
+            &["ID", "AnimName", "Replacement"],
+            &[
+                &[Int(EVADE_V1.into()), Text(name.into()), Int(1)],
+                &[Int(1), Text("rise".into()), Int(0)],
+            ],
+        ),
+    );
+    let mut trees = TreeSet::default();
+    trees.add("pose");
+    let file = tree_file(&install, &trees, EVADE_V1).unwrap();
+    assert_eq!(file, if has_evade { "die.ani" } else { "rise.ani" });
+    let mut performer = Performer::new(AnimationNodeIndex::new(0), default());
+    performer.clips.follow(&trees, |t, row| tree_file(&install, t, row));
+    performer.clips.insert(EVADE_V1, (AnimationNodeIndex::new(1), 1.0));
+    app.insert_resource(Install(std::sync::Arc::new(install)));
+    crate::scripting::objects::spawn_drawing(
+        app.world_mut(),
+        target,
+        (
+            performer,
+            ClipTree {
+                appearance: 0,
+                gender: 0,
+            },
+        ),
+    );
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(Performer::new(AnimationNodeIndex::new(0), default()));
+
+    // With a deferred evade, the target would start its move in the world pass first.
+    cross(&mut app, entity, 2, "");
+    let w = rules::rules_mut(app.world_mut());
+    let pending = &w.orders(target).unwrap().commands;
+    assert_eq!(pending.len(), 1);
+    assert_eq!((pending[0].kind, pending[0].int(0)), order);
+    assert_eq!(*w.random(), expected);
+}
