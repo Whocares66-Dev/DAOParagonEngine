@@ -151,6 +151,37 @@ fn the_front_end_shows_the_failures_box_once() {
     }
 }
 
+/// A host that unloads as the engine's does: the world made again (`UnloadModule` 0x005D6A50), counted.
+struct Unloading(crate::test_support::Strings, u32);
+
+impl FrameHost for Unloading {
+    fn data(&self) -> &dyn crate::world::game::Data {
+        &self.0
+    }
+    fn pregame_unload(&mut self, world: &mut World) {
+        self.1 += 1;
+        world.unload_module(World::default());
+    }
+}
+
+/// When the front end is entered after a failure, it shall first unload the module and then show the failure's box over
+/// the start menu, so the box survives the unload. [GameModePregame::Enter 0x0064CB50: UnloadModule at 0x0064CB9F,
+/// then ShowPopup at 0x0064CCC4]
+#[test]
+fn the_front_end_unloads_before_it_shows_the_failures_box() {
+    let mut host = Unloading(
+        crate::test_support::Strings::default().string(FAIL_POPUP_BUTTON as i32, "OK"),
+        0,
+    );
+    let mut w = loading(2);
+    w.fail_load(FAIL_BAD_SAVE);
+    w.advance_clock(1.0);
+    w.update_game_mode(&mut host);
+    assert_eq!(mode(&w), GameMode::Pregame);
+    assert_eq!(host.1, 1, "the enter unloads once");
+    assert!(w.interface().popup_pending.is_some(), "the box shown after the unload");
+}
+
 /// When a failure has a string, the loading mode shall immediately build its box: that text, no input field, one button
 /// 0x4F76B that sends GUI.DialogBoxClosed. [FailLoad 0x006C5A60: 0x006C5B51 to 0x006C5BA4]
 #[test]

@@ -12,7 +12,6 @@
 //! Before that, a participant a line's cut had bound with an ambient pattern has its ambient behaviour restored
 //! ([`restore_ambient`], `Conversation::ReleaseParticipant` 0x007F0790).
 
-use crate::animation::sync_align;
 use crate::frame;
 use crate::game::Game;
 use crate::game::effects::{animation, death};
@@ -177,8 +176,10 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
         send_ambient_continue(game, creature);
     }
     // The movement controller is on again (`MOV byte ptr [ESI+0xAA5], 1` at 0x007F2A9D), after the placing above, which
-    // found no physics controller to snap.
+    // found no physics controller to snap, and stopped hard (`MovementController::HardStop` 0x00A63AF0, the host's).
     game.world.set_movement_enabled(creature, true);
+    game.world
+        .tell(crate::world::state::movement_controller::HardStopped { creature });
     // The physics controller made again (`CreatePhysicsController(-1, -1)`, CALL 0x006B1ED0 at 0x007F2B00), after the
     // look-at's resets the host makes: the bind destroyed it (0x007F25EE).
     let tables = game.tables;
@@ -193,9 +194,10 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
         replay: animation::replay_effect_animation(game.world, game.tables, creature, play_pause),
     };
     // The replay is `CCCreature::Play` (0x006AA7E0) with its fourth argument set (`PUSH 0x1` at 0x00696531 and
-    // 0x00696566), which lets go of the pair; the clip is the host's.
+    // 0x00696566): the play's own half, which begins the root motion anew and lets go of the pair; the clip is the
+    // host's.
     if let Some(row) = shown.replay {
-        sync_align::after_play(game.world, creature, row, true);
+        crate::animation::play::played(game.world, game.tables, creature, row, true);
     }
     game.world.tell(ReleasePlay {
         creature,

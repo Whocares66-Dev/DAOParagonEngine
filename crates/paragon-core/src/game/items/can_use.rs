@@ -223,7 +223,7 @@ pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> boo
     let (damaged, ability, base, material) = (i.damaged, i.ability, i.base_item, i.material);
     // Only the one value is no ability here (`CMP EAX, 0x30D40` at 0x006AE916): any other, a negative one too, is held
     // by the lock.
-    if damaged || (ability != NO_ITEM_ABILITY && quickbar_locked_out(game.world, creature)) {
+    if damaged != 0 || (ability != NO_ITEM_ABILITY && quickbar_locked_out(game.world, creature)) {
         return false;
     }
     let d = game.tables;

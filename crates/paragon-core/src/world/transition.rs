@@ -371,10 +371,12 @@ pub fn put_hero(world: &mut World, position: Vec3, facing: f32) {
 ///
 /// The rest of the party pool comes too, whatever its state (AVAILABLE, UNAVAILABLE, SUSPENDED): not into the formation
 /// but deactivated at its old place (the arrival, 0x006C73C0, walks the pool at party+0x244 and gives each member
-/// outside the active party SetActive(false), its coordinates kept; lib-agent-2's reading). The scripts activate them
+/// outside the active party its own `SetActive(0)`, [`crate::world::objects::script_commands::set_active`], before its
+/// `SetLocation`, its coordinates kept). The scripts activate them
 /// there (bhm100tr_jowan_caught finds UNAVAILABLE Jowan and Lily through Party_GetFollowerByTag).
 pub fn place_party(
     world: &mut World,
+    tables: &dyn Data,
     arrival: Arrival,
     mut safe: impl FnMut(&World, u32, Vec3) -> Option<Vec3>,
 ) -> Vec<u32> {
@@ -416,8 +418,9 @@ pub fn place_party(
         world.add_to_area(m);
     }
     for m in pool.into_iter().filter(|m| *m != hero && !plays.contains(m)) {
+        // `creature->SetActive(0)` (slot 0x140, `CCCreature::SetActive` 0x006B5D90) before its `SetLocation`.
+        crate::world::objects::script_commands::set_active(&mut crate::game::Game::new(world, tables, None), m, false);
         world.put_in_area(m, area);
-        object::set_object_active(world, m, false); // CCObject::SetActive 0x00698CD0
     }
     let swapped = world.party_state().follow.swapped;
     for &member in &plays {

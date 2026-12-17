@@ -49,8 +49,9 @@ pub(crate) fn rules_into(app: &mut World, world: paragon_core::world::World) {
     replaced(app);
 }
 
-/// Core's `World::unload_module` (0x005D6A50) over the app's rules' world: `made` the next module's world, in place of
-/// the one the app held (a load, a new game), the process's own kept.
+/// Part of `CClientExoApp::UnloadModule` (0x005D6A50): core's `World::unload_module` over the app's rules' world, `made`
+/// the next module's world in place of the one the app held (a load, a new game), the process's own kept, and the
+/// replacement counted.
 pub(crate) fn unload_module(app: &mut World, made: paragon_core::world::World) {
     rules_mut(app).unload_module(made);
     replaced(app);

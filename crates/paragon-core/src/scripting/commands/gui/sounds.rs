@@ -1,6 +1,7 @@
 //! The sound script commands' handlers (PlaySound, StopSound, the sound objects, the music's intensity and volume
 //! state, PlaySoundSet), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::audio::sound_object::ActiveOrder;
 use crate::gui::script_commands::in_players_area;
 use crate::gui::sound::SoundRequest;
 use crate::scripting::commands::Functions;
@@ -44,8 +45,7 @@ impl Functions<'_> {
     /// saved as on).
     pub(crate) fn play_sound_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        if let Some(sound) = self.game.world.sound_mut(o) {
-            sound.playing = true;
+        if self.game.world.sound_mut(o).is_some_and(|s| s.play_sound_object()) {
             self.game.world.tell(SoundRequest::StartObject(o));
         }
         Ok(())
@@ -56,8 +56,7 @@ impl Functions<'_> {
     /// is (an Active sound stopped this way the sound object's tick may start again: the host's).
     pub(crate) fn stop_sound_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        if let Some(sound) = self.game.world.sound_mut(o) {
-            sound.playing = false;
+        if self.game.world.sound_mut(o).is_some_and(|s| s.stop_sound_object()) {
             self.game.world.tell(SoundRequest::StopObject(o));
         }
         Ok(())
@@ -75,24 +74,16 @@ impl Functions<'_> {
     /// 0x0067C230 and `SetActive` 0x007C2190): the tag and the int popped; each sound object of the tag in the
     /// controlled creature's area (the area's own list, whose objects its load makes: `world::area::add_sound`) given
     /// Active, any non-zero as 1, and played or stopped where that changes it; the same value again restarts nothing.
-    /// Sound objects of other areas are not touched. The playing flag goes with Active here because the audio host
-    /// makes an object's event with the object; in the exe `Play` (0x007C20F0) and `Stop` (0x007C1FF0) change the flag
-    /// only where the object has an event instance (`audio::sound_object::SoundObjectState::set_active`), so an object
-    /// whose event could not be made keeps its flag, which the host's hand-back gives this object at its next tick.
     pub(crate) fn activate_sound_by_tag(&mut self, m: &mut Machine) -> Result<(), String> {
         let tag = m.pop_string()?;
         let active = m.pop_int()? != 0;
         for id in in_players_area(self.game.world, ObjectType::Sound, &tag) {
-            let Some(sound) = self.game.world.sound_mut(id) else {
-                continue;
-            };
-            if sound.active == active {
-                continue;
+            if let Some(order) = self.game.world.sound_mut(id).and_then(|sound| sound.set_active(active)) {
+                self.game.world.tell(match order {
+                    ActiveOrder::Play => SoundRequest::StartObject(id),
+                    ActiveOrder::Stop => SoundRequest::StopObject(id),
+                });
             }
-            (sound.active, sound.playing) = (active, active);
-            self.game
-                .world
-                .tell(SoundRequest::ActivateObject { object: id, active });
         }
         Ok(())
     }
@@ -183,6 +174,8 @@ mod tests {
     fn sound_in(world: &mut World, area: u32, tag: &str, active: bool) -> u32 {
         let o = world.add(ObjectType::Sound, tag, tag, area, Vec3::ZERO);
         let sound = world.sound_mut(o).unwrap();
+        sound.set_in_world(true);
+        sound.has_instance = true;
         (sound.active, sound.playing) = (active, active);
         o
     }
@@ -228,13 +221,7 @@ mod tests {
             let fire = sound_in(&mut world, area, "fire", false);
             run_script(&mut world, activate(n, "fire")).unwrap();
             assert_eq!(flags(&world, fire), (true, true), "{n}");
-            assert_eq!(
-                world.told::<SoundRequest>(),
-                [SoundRequest::ActivateObject {
-                    object: fire,
-                    active: true
-                }]
-            );
+            assert_eq!(world.told::<SoundRequest>(), [SoundRequest::StartObject(fire)]);
         }
         let (mut world, area) = controlled_world();
         let fire = sound_in(&mut world, area, "fire", true);
@@ -266,13 +253,7 @@ mod tests {
         run_script(&mut world, activate(0, "fire")).unwrap();
         assert_eq!(flags(&world, here), (false, false));
         assert_eq!(flags(&world, away), (true, true));
-        assert_eq!(
-            world.told::<SoundRequest>(),
-            [SoundRequest::ActivateObject {
-                object: here,
-                active: false
-            }]
-        );
+        assert_eq!(world.told::<SoundRequest>(), [SoundRequest::StopObject(here)]);
     }
 
     /// The tag is compared exactly (0x004C0DE0 at 0x0067C2A4): case and the whole string count; every match is set.
@@ -290,7 +271,7 @@ mod tests {
             assert_eq!(flags(&world, o), (true, true), "{o}");
         }
         let asked = asked(&world, |r| match r {
-            SoundRequest::ActivateObject { object, active: false } => Some(*object),
+            SoundRequest::StopObject(object) => Some(*object),
             _ => None,
         });
         assert_eq!(asked, [a.min(b), a.max(b)]);
@@ -321,8 +302,22 @@ mod tests {
         assert_eq!(flags(&world, fire), (false, false));
         assert_eq!(
             world.told::<SoundRequest>(),
-            [true, false].map(|active| SoundRequest::ActivateObject { object: fire, active })
+            [SoundRequest::StartObject(fire), SoundRequest::StopObject(fire)]
         );
+    }
+
+    /// SetActive (0x007C2190) stores the change even when Play or Stop finds no instance (0x007C23D0).
+    #[test]
+    fn activation_without_a_resolved_event_changes_only_active() {
+        let (mut world, area) = controlled_world();
+        let fire = sound_in(&mut world, area, "fire", false);
+        world.sound_mut(fire).unwrap().has_instance = false;
+        run_script(&mut world, activate(1, "fire")).unwrap();
+        assert_eq!(flags(&world, fire), (true, false));
+        world.sound_mut(fire).unwrap().playing = true;
+        run_script(&mut world, activate(0, "fire")).unwrap();
+        assert_eq!(flags(&world, fire), (false, true));
+        assert!(world.told::<SoundRequest>().is_empty());
     }
 
     /// The same value is nothing (`JZ` 0x007C21B3): no restart, no request, the playing flag as it was. An object given

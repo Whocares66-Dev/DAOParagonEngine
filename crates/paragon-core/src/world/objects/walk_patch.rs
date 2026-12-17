@@ -31,7 +31,10 @@ pub trait PlaceableTypes: Send + Sync {
     /// The type's patches, one a state (`CCPlaceable::LoadWalkPatches` 0x007500E0: `<ModelName>_<appearance>.pwk`);
     /// none for a type with none.
     fn walk_patches(&self, appearance: i32) -> Option<Arc<Vec<WalkPatch>>>;
-    /// `CCPlaceable::IsRemovedWhenDead` (0x0074D1B0): `placeable_types.RemoveWhenDead` set.
+    /// Part of `CCPlaceable::IsRemovedWhenDead` (0x0074D1B0, [`removed_when_dead`]): the install's answer for the walk
+    /// grid's stamps, which hold no tables.
+    ///
+    /// [`removed_when_dead`]: crate::world::objects::placeable::removed_when_dead
     fn removed_when_dead(&self, appearance: i32) -> bool;
 }
 

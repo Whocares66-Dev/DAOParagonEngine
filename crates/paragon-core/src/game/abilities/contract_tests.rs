@@ -911,7 +911,7 @@ pub(super) fn flagged(w: &mut World, o: u32, flags: i32, invalid: bool) {
 
 /// `item` damaged, as a fight or a script leaves it.
 pub(super) fn damaged(w: &mut World, item: u32) {
-    w.item_mut(item).unwrap().damaged = true;
+    w.item_mut(item).unwrap().damaged = 1;
 }
 
 /// A spell (type 2, hostile or ground, Range 1, a conjure of anim row 40 and its visual 12), an item ability (type 4),

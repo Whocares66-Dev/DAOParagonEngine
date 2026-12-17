@@ -43,11 +43,8 @@ pub use stream::MovieSound;
 
 use crate::audio::audio_device::AddDeviceAudio;
 use bevy::prelude::*;
-use paragon_core::game_modes::game_mode_controller::GameModeController;
-use paragon_core::gui::{GameMode, Interface, sound::SoundRequest};
-#[cfg(test)]
+use paragon_core::gui::GameMode;
 use paragon_core::world::World as RulesWorld;
-use paragon_core::world::state::timer::WorldClock;
 use playback::Active;
 use std::collections::VecDeque;
 
@@ -167,47 +164,19 @@ pub fn start_up(world: &mut World) {
     start_with(world, names);
 }
 
+/// The start-up list `names` given to core, as `PlayStartupMoviesOrReturnToStartMenu` (0x005DD5A0) goes: core's
+/// `PlayStartupMovies` ([`RulesWorld::play_startup_movies`], which asks for the movie mode through the one `PlayMovie`
+/// port, [`RulesWorld::play_movie`]) and, where it answers false, `ReturnToStartMenu(0)`
+/// ([`RulesWorld::return_to_start_menu`], which unpauses first). The names are the host's to play: they join
+/// [`Movies`] as the start-up list's.
 fn start_with(world: &mut World, names: Vec<String>) {
-    world
-        .run_system_cached_with(queue_startup, names)
-        .expect("startup movie resources");
-}
-
-fn queue_startup(
-    In(names): In<Vec<String>>,
-    mut movies: ResMut<Movies>,
-    mut interface: ResMut<Interface>,
-    mut modes: ResMut<GameModeController>,
-    clock: Res<WorldClock>,
-    mut sounds: MessageWriter<SoundRequest>,
-    mut commands: Commands,
-) {
-    if names.is_empty() || interface.movie.disabled {
+    let rules = RulesWorld::from_ecs_mut(world);
+    if !rules.play_startup_movies(&names) {
         info!("start-up movies: none");
-        if clock.paused() {
-            // Core owns the pause flag and its tutorial and clock side effects.
-            commands.queue(|world: &mut World| {
-                paragon_core::world::World::from_ecs_mut(world).return_to_start_menu(false);
-            });
-            return;
-        }
-        modes.set_game_mode(
-            GameMode::Pregame,
-            false,
-            Some(paragon_core::gui::ModeData::Pregame(paragon_core::gui::PregameData {
-                scene: -1,
-                popup: None,
-                credits_module: None,
-            })),
-        );
+        rules.return_to_start_menu(false);
         return;
     }
-    interface.movie.return_to_start_menu = true;
-    if modes.set_game_mode(GameMode::Movie, false, None) {
-        interface.saving_flag = false;
-    }
-    sounds.write(SoundRequest::Engine(paragon_core::audio::ducking::ON_MOVIE));
-    interface.movie.active = true;
+    let mut movies = world.resource_mut::<Movies>();
     for name in names {
         movies.push(Request {
             name,

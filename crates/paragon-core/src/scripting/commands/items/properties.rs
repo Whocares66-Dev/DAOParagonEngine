@@ -7,15 +7,14 @@ use crate::game::items::SLOT_INVALID;
 use crate::game::items::can_use;
 use crate::game::items::equipment;
 use crate::game::items::inventory;
-use crate::game::items::item_props;
 use crate::game::items::stacking;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     ADD_ITEM_SUB_ITEM, GET_BASE_ITEM_TYPE, GET_ITEM_ABILITY_ID, GET_ITEM_EQUIP_SLOT, GET_ITEM_HERALDRY,
     GET_ITEM_MATERIAL_PROGRESSION, GET_ITEM_MATERIAL_TYPE, GET_ITEM_STACK_SIZE, GET_ITEM_UNIQUE, GET_ITEM_VALUE,
     GET_MAX_ITEM_STACK_SIZE, IS_ITEM_DROPPABLE, IS_ITEM_INDESTRUCTIBLE, IS_ITEM_IRREMOVABLE, IS_ITEM_STEALABLE,
-    REMOVE_ITEM_VISUAL_EFFECT, SET_ITEM_DAMAGED, SET_ITEM_DROPPABLE, SET_ITEM_HERALDRY, SET_ITEM_INDESTRUCTIBLE,
-    SET_ITEM_IRREMOVABLE, SET_ITEM_MATERIAL_TYPE, SET_ITEM_STACK_SIZE,
+    REMOVE_ITEM_VISUAL_EFFECT, SET_ITEM_DAMAGED, SET_ITEM_HERALDRY, SET_ITEM_INDESTRUCTIBLE, SET_ITEM_IRREMOVABLE,
+    SET_ITEM_MATERIAL_TYPE, SET_ITEM_STACK_SIZE,
 };
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{INTS, OBJECT_INVALID, OBJECTS, Value};
@@ -118,7 +117,8 @@ impl Functions<'_> {
                 GET_ITEM_HERALDRY => i.heraldry,
                 // IsItemIrremovable 0x0066BD70: handler (DAOLib dev/script_commands)
                 IS_ITEM_IRREMOVABLE => i.irremovable.into(),
-                _ => i.damaged.into(),
+                // GetItemDamaged: the whole integer (GetObjectProperty 0x00668A20, case 0x286).
+                _ => i.damaged,
             })
         };
         m.push(Value::Int(v));
@@ -187,13 +187,11 @@ impl Functions<'_> {
                 // `SetAppearance` with the holder's own appearance: `BuildModel` (0x006BDC70) unchanged.
                 equipment::build_model(&mut self.game, holder, false);
             }
+        } else if command == SET_ITEM_DAMAGED {
+            inventory::set_damaged(&mut self.game, item, v);
         } else {
-            // SetItemDamaged does nothing to an item being worn (`CCItem::SetDamaged` 0x00753250: its wearer, +0x4A8,
-            // must be -1).
-            let worn = item_props::wearer(self.game.world, item).is_some();
             if let Some(i) = self.game.world.item_mut(item) {
                 match command {
-                    SET_ITEM_DROPPABLE => i.droppable = v != 0,
                     // SetItemIrremovable 0x006654B0 (ForScript_SetItemIrremovable 0x00752BF0: the attribute set, the
                     // holder told)
                     SET_ITEM_IRREMOVABLE => i.irremovable = v != 0,
@@ -201,17 +199,11 @@ impl Functions<'_> {
                     // the holder told, then one more virtual call of the item's, slot 25 (0x64), which for CCItem is
                     // Stub::NoOp 0x005BDCF0)
                     SET_ITEM_INDESTRUCTIBLE => i.indestructible = v != 0,
-                    _ if worn => {}
-                    _ => i.damaged = v != 0,
+                    // SetItemDroppable.
+                    _ => i.droppable = v != 0,
                 }
             }
-            // The holder's slot 0x28 with the item after the attribute is set: `CALL EAX` at 0x00752C1E
-            // (ForScript_SetItemIrremovable) and at 0x00752C5E (ForScript_SetItemIndestructible), and in
-            // `CCItem::SetDamaged`'s branch for an item not worn (0x00753250: the holder +0x4E8's slot 0x28).
-            if matches!(command, SET_ITEM_IRREMOVABLE | SET_ITEM_INDESTRUCTIBLE)
-                || (command == SET_ITEM_DAMAGED && !worn)
-            {
-                // CALL EAX at 0x00752C1E (irremovable), 0x00752C5E (indestructible)
+            if matches!(command, SET_ITEM_IRREMOVABLE | SET_ITEM_INDESTRUCTIBLE) {
                 inventory::notify_holder(&mut self.game, item);
             }
         }

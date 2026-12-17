@@ -9,7 +9,7 @@ pub const KIND: i32 = 98;
 /// The completed plot's display name (`SetString(0, ..)`).
 pub const NAME: Text = Text::at(0);
 
-/// `Journal::CompletePlot` (0x006F5380) and `Journal::CompletePlotGroup` (0x006F5DA0): creator and target the module,
+/// Part of `Journal::CompletePlot` (0x006F5380), which `Journal::CompletePlotGroup` (0x006F5DA0) runs: creator and target the module,
 /// string 0 the plot name.
 pub fn completed(module: u32, name: String) -> EventData {
     let mut e = EventData::for_self(KIND, module);

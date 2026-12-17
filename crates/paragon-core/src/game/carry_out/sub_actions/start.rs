@@ -66,7 +66,10 @@ pub fn started(world: &World, tables: &dyn Data, object: u32, command: &CommandD
         JUMP_TO_OBJECT => vec![Entry::giving_way(SubAction::JumpToObject)],
         JUMP_TO_LOCATION => vec![Entry::giving_way(SubAction::JumpToLocation)],
         SWITCH_WEAPON_SETS => switch_weapon_sets_start(world, object, command),
-        EXECUTE_EFFECT => vec![Entry::giving_way(SubAction::ExecuteEffect { kept: None })],
+        EXECUTE_EFFECT => vec![Entry::giving_way(SubAction::ExecuteEffect {
+            kept: None,
+            loaded: false,
+        })],
         DRIVE => vec![Entry::giving_way(SubAction::Drive)],
         _ => Vec::new(),
     }

@@ -600,14 +600,15 @@ fn root_motion_update_0x00a65ed0_answers_with_no_clip_only_what_its_flags_ease()
     assert!(near(pose.place.expect("a place"), target), "{pose:?}");
     assert_eq!(pose.orientation, None);
 
-    let mut yaw_only: RootMotion<Straight> =
-        RootMotion::lunge(Vec3::ZERO, Vec3::Y, target, 100, 1.0).placed(None, Some(90.0), 100);
+    let mut yaw_only: RootMotion<Straight> = RootMotion::lunge(Vec3::ZERO, Vec3::Y, target, 100, 1.0);
+    yaw_only.target = None;
+    yaw_only.place_toward(None, Some(90.0), 100);
     let pose = yaw_only.update(50).expect("a step");
     assert_eq!(pose.place, None);
     assert!(near(pose.orientation.expect("a turn"), -Vec3::X), "{pose:?}");
 
-    let mut neither: RootMotion<Straight> =
-        RootMotion::lunge(Vec3::ZERO, Vec3::Y, target, 100, 1.0).placed(None, None, 100);
+    let mut neither: RootMotion<Straight> = RootMotion::lunge(Vec3::ZERO, Vec3::Y, target, 100, 1.0);
+    neither.target = None;
     let pose = neither.update(50).expect("a step");
     assert_eq!((pose.place, pose.orientation), (None, None));
 }
@@ -969,4 +970,28 @@ pub(crate) fn holding_a_clip() -> Record {
         }
     }
     RootMotion::start(Clip(Arc::new(Walk)), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0)
+}
+
+/// StartRootMotionLunge 0x006A3C50 turns off the previous yaw ease.
+#[test]
+fn a_lunge_clears_the_placement_yaw() {
+    let mut motion = Record::default().placed(None, Some(90.0), 300);
+    motion.start_lunge(Vec3::X, 500);
+    assert_eq!(motion.target_yaw, None);
+}
+
+/// `ApplyAnimationPlacement` (0x007A3370) sets the target place only where the placement gives one (0x007A3381) and the
+/// yaw only where it gives one (0x007A3398): a lunge's place and an earlier placement's yaw stay under a placement that
+/// gives the other.
+#[test]
+fn a_placement_leaves_the_targets_it_does_not_give() {
+    let target = Vec3::new(1.0, 0.0, 0.0);
+    let mut motion: RootMotion<Straight> = RootMotion::lunge(Vec3::ZERO, Vec3::Y, target, 100, 1.0);
+    motion.place_toward(None, Some(90.0), 300);
+    assert_eq!(
+        (motion.target, motion.target_yaw, motion.end_ms()),
+        (Some(target), Some(90.0), 300)
+    );
+    motion.place_toward(Some(Vec3::ZERO), None, 400);
+    assert_eq!((motion.target, motion.target_yaw), (Some(Vec3::ZERO), Some(90.0)));
 }

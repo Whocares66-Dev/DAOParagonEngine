@@ -898,7 +898,7 @@ impl<T: Data> Bench<T> {
     }
 
     /// The hero in a training mode whose step waits for the tutorial event `kind` (and the one slot `slot`).
-    pub(crate) fn training(&mut self, kind: i32, slot: Option<u64>) -> u32 {
+    pub(crate) fn training(&mut self, kind: i32, slot: i32) -> u32 {
         let hero = self.w.hero();
         crate::game::party::selection::set_selection(&mut self.w, hero, false);
         self.w.interface_mut().training_mode = 2;

@@ -69,9 +69,8 @@ pub struct VisualEffect {
     /// Taken off its holder (the visual's handle cleared, 0x007A0150): no longer a candidate for the top effect, though
     /// an impact-only one plays on.
     pub(crate) removed: bool,
-    /// Whether `remote_materials` has seen it attached, and removed.
+    /// Whether `remote_materials` has seen it attached.
     pub(crate) remote_attached: bool,
-    pub(crate) remote_removed: bool,
     /// The holder and the effect's id on it in the script world; None for a placement without a rules effect.
     pub(crate) key: Option<(u32, i32)>,
     /// Whether it follows its owner each update (`SyncEffectToOwner` 0x0079D580: an effect on an object that is not
@@ -158,7 +157,6 @@ impl VisualEffect {
             stop_after: None,
             removed: false,
             remote_attached: false,
-            remote_removed: false,
             key: None,
             follows: None,
             nodes: Vec::new(),

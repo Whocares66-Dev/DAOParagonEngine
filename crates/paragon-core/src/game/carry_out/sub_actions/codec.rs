@@ -60,7 +60,7 @@ impl SubAction {
             // (0x007A26E0, `SetFlag(0, 1)`).
             Self::RemoveTemporaryTrees => record.data.set_flags(vec![1]),
             Self::SwitchWeaponSet { set } => record.data.set_ints(vec![*set]),
-            Self::ExecuteEffect { kept: Some(kept) } => *record = (**kept).clone(),
+            Self::ExecuteEffect { kept: Some(kept), .. } => *record = (**kept).clone(),
             Self::CountedDown { .. } => record.data.set_flags(vec![1]),
             // `AttackStart` (0x00742FD0): object 0 the target on each; the ranged approach's float 0 the range and
             // float 1 both spaces (0x00743110), the melee one's float 3 the attacker's space (0x007431B5); 50's int 1
@@ -110,7 +110,7 @@ impl SubAction {
             | Self::Fly
             | Self::JumpToObject
             | Self::JumpToLocation
-            | Self::ExecuteEffect { kept: None }
+            | Self::ExecuteEffect { kept: None, .. }
             | Self::Drive
             | Self::BeginAgain { .. } => {}
         }
@@ -213,6 +213,7 @@ impl SubAction {
             SUBACTION_SWITCH_WEAPON_SET => Self::SwitchWeaponSet { set: int(0) },
             SUBACTION_EXECUTE_EFFECT => Self::ExecuteEffect {
                 kept: Some(Box::new(record.clone())),
+                loaded: true,
             },
             SUBACTION_DRIVE => Self::Drive,
             kind => Self::Turn(Turning::read(kind, record)?),

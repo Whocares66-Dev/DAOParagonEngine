@@ -10,7 +10,7 @@ use crate::world::plots::plot::{FIRST_DEFINED, PLOT_GROUP_TYPE, PLOT_RESOURCE_EX
 use crate::world::plots::saves::SavedJournal;
 use crate::world::plots::saves::load_plots_from_save;
 use crate::world::plots::saves::read_journal_from_save;
-use crate::world::plots::told::update_entry;
+use crate::world::plots::told::talk;
 use crate::world::worldmap::NO_STRING;
 use std::collections::BTreeSet;
 
@@ -506,10 +506,9 @@ fn a_saves_headings_raise_the_heading_counter() {
         .read_plot_group_from_save("unset", PLOT_GROUP_UNSET, true, true);
     assert_eq!(w.plots().journal.plot_group_last_id, 7);
     w.plots_mut().journal.add_plot_group("new_group", 1);
-    update_entry(
-        &mut functions(&mut w, &Install, None).game,
-        child("new_quest", "new_group"),
-    );
+    w.plots_mut()
+        .journal
+        .update_entry(child("new_quest", "new_group"), &talk(&Install));
     let new = w
         .plots()
         .journal
@@ -573,7 +572,9 @@ fn a_save_writes_the_three_lists_updated_and_the_offer_for_plotlist_only() {
 }
 
 /// After saving and reloading a completed quest whose parts moved with it into `completed`, both the parent quest
-/// and its parts remain in `completed` in order with `updated` cleared and none returned to `in_progress`.
+/// and its parts remain in `completed` in order with `updated` cleared and none returned to `in_progress`. Pins an
+/// improvement over the exe: `ReadFromSave` 0x006F7290 replays each through `CompletePlot` 0x006F5380, which only marks
+/// a part (0x006F541B), so the game's reload puts the parts back among the quests in progress.
 #[test]
 fn a_completed_quest_and_its_parts_round_trip_in_completed() {
     let (mut w, _) = game();

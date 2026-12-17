@@ -44,7 +44,7 @@ pub fn move_click(game: &mut Game<'_>, point: Vec3, ground: Option<Ground>) {
     }
     group_move(game, point, true, ground); // CALL 0x006389F0 at 0x0076412C, run 1 pushed at 0x00764122
     explore_actions::order_received(game, leader, crate::scripting::value::OBJECT_INVALID);
-    send_training_event(game, TRAINING_MOVE, None);
+    send_training_event(game, TRAINING_MOVE, 0);
 }
 
 /// The pre-move byte `s_movePressed` (0x00C35E77), which `HandleMessage_MoveCharacterToLocationMessage` (0x0070C9A0)

@@ -212,7 +212,7 @@ fn a_conversations_end_places_the_members_out_of_sight() {
         };
         let want = would_be_of(&mut w, o, leader, None);
         let reaches: fn(&World, u32, u32) -> bool = if ray { clear } else { blocked };
-        party_after_conversation(&mut w, None, &clear, &reaches);
+        party_after_conversation(&mut crate::game::Game::bare(&mut w), None, &clear, &reaches);
         let after = w.place(o).unwrap();
         if placed {
             assert!(near(after.position, want.unwrap()), "{case}: {:?}", after.position);
@@ -223,4 +223,25 @@ fn a_conversations_end_places_the_members_out_of_sight() {
             assert!(!w.is_placed(o), "{case}");
         }
     }
+}
+
+/// When a conversation ends and a member out of the controlled creature's sight is set on its walking slot, the party
+/// shall move it as `SetPosition` moves an object: the area of effect attached to it (a sustained aura) follows it there.
+/// [`CCParty::CatchUpMembers` 0x006326C0: `CCObject::SetPosition(spot, 0)` at 0x006327DA; `OnPositionChanged`
+/// 0x00697AE0, `MoveLinkedObjects` 0x006969F0]
+#[test]
+fn a_member_caught_up_after_a_conversation_brings_its_aura() {
+    let (mut w, f) = party(1, Vec3::new(0.0, -5.0, 0.0));
+    let member = f[0];
+    let area = w.place(member).unwrap().area;
+    let aura = crate::game::combat::contract_support::sphere_at(&mut w, area, 0.0, 3.0);
+    w.place_mut(aura).unwrap().position = w.place(member).unwrap().position;
+    w.aoe_mut(aura).unwrap().owner = member;
+    crate::game::combat::aoe::carry_attached(&mut crate::game::Game::bare(&mut w), member);
+    let leader = controlled(w.party_state());
+    let want = would_be_of(&mut w, member, leader, None).expect("a walking slot");
+    party_after_conversation(&mut crate::game::Game::bare(&mut w), None, &clear, &blocked);
+    let at = w.place(member).unwrap().position;
+    assert!(near(at, want), "{at:?}");
+    assert_eq!(w.place(aura).unwrap().position, at, "the aura follows");
 }

@@ -2,7 +2,6 @@ use crate::ai::ai_level;
 use crate::game::combat::combat_state;
 use crate::game::effects;
 use crate::game::effects::hand_items;
-use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
@@ -46,21 +45,12 @@ impl Functions<'_> {
     }
 
     /// SetStealthEnabled (case 0x2F6 of `ScriptCommand::SetObjectProperty` 0x0066BE50; script command 758,
-    /// `ClientScriptCommand::SETSTEALTHENABLED` 0x006D7840): the shared pops, then on a creature
-    /// `CCCreature::SetStealthEnabled` (0x006A2400), which acts on a change of the stored int alone, or on any value
-    /// while the game mode is 9, loading (0x006A244C); its hand items' effects follow (effects/hand_items.rs, the
-    /// CALL at 0x006D78B2).
+    /// `ClientScriptCommand::SETSTEALTHENABLED` 0x006D7840): the shared pops, then on a creature the creature's own
+    /// setter ([`hand_items::set_stealth_enabled`], the CALL at 0x006D78B2), which acts on a change of the stored int
+    /// alone, or on any value while the game is loading; its hand items' effects follow at the next update.
     pub(crate) fn set_stealth_enabled(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, v) = Self::pop_object_property_value(m, args)?;
-        let loading = self.game.world.game_mode_controller().mode() == GameMode::Loading;
-        let Some(c) = self.game.world.creature_mut(o) else {
-            return Ok(());
-        };
-        let changed = loading || c.concealment.stealth_mode != v;
-        c.concealment.stealth_mode = v;
-        if changed {
-            effects::set_stealth_enabled(self.game.world, o); // 0x006D78B2
-        }
+        effects::set_stealth_enabled(self.game.world, o, v); // 0x006D78B2
         Ok(())
     }
 
@@ -76,18 +66,10 @@ impl Functions<'_> {
     }
 
     /// SetCreatureIsGhost (case 0x283 of `ScriptCommand::SetObjectProperty` 0x0066BE50): the shared pops, then on a
-    /// creature `CCCreature::SetGhost` (0x006BBFC0) with the int as given, which acts on a change of the stored int
-    /// alone; its hand items' effects follow (effects/hand_items.rs).
+    /// creature `CCCreature::SetGhost` (0x006BBFC0) with the int as given ([`hand_items::set_ghost`]).
     pub(crate) fn set_creature_is_ghost(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, v) = Self::pop_object_property_value(m, args)?;
-        let Some(c) = self.game.world.creature_mut(o) else {
-            return Ok(());
-        };
-        let changed = c.controller.ghost != v;
-        c.controller.ghost = v;
-        if changed {
-            hand_items::ghost_changed(&mut self.game, o, v != 0);
-        }
+        hand_items::set_ghost(&mut self.game, o, v);
         Ok(())
     }
 }

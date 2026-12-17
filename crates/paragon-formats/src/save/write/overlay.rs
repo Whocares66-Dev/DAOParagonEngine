@@ -221,7 +221,7 @@ fn overlay_item(i: &SavedItem, base: Option<&SavedItem>, alloc: &mut IdAlloc) ->
         subitems: i.subitems.clone(),
         crafting_recipe: overlay_opt(base.map(|b| b.crafting_recipe), i.crafting_recipe, 0),
         droppable: overlay_opt(base.map(|b| b.droppable), i.droppable, false),
-        damaged: overlay_opt(base.map(|b| b.damaged), i.damaged, false),
+        damaged: overlay_opt(base.map(|b| b.damaged), i.damaged, 0),
         irremovable: overlay_opt(base.map(|b| b.irremovable), i.irremovable, false),
         indestructible: overlay_opt(base.map(|b| b.indestructible), i.indestructible, false),
         stealable: overlay_opt(base.map(|b| b.stealable), i.stealable, false),

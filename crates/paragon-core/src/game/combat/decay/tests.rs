@@ -770,27 +770,31 @@ fn update_corpse_decay_steps_at_the_step_time_left() {
     );
 }
 
+/// A pooled corpse of DecayBehaviour 3 (the Blackmarsh dragon's wisps, apr_base 20001) is back in its pool about three
+/// seconds after its DEATH, whatever the corpse time: creature_core's DEATH calls SpawnBodyBag for a creature that
+/// cannot die permanently, which sets a delay of 1000 for behaviour 3 before any other test (0x006A91E0), and the
+/// decay's end makes the pooled creature inactive and available (0x006BC7B4). A behaviour 0 corpse waits out the total.
 #[test]
-fn blackmarsh_wisps_return_to_the_pool_before_the_next_regeneration() {
+fn a_pooled_behaviour_3_corpse_is_back_in_its_pool_three_seconds_after_spawn_body_bag() {
     let mut w = World::default();
     w.deaths_mut().decay.total_ms = 120_000.0;
-    let wisp = corpse(&mut w, 0);
-    let other = corpse(&mut w, 0);
+    let (wisp, other) = (corpse(&mut w, 3), corpse(&mut w, 0));
     for c in [wisp, other] {
         make_pooled(&mut w, c);
         w.activity_mut(c).unwrap().active = true;
     }
-    w.creature_data_mut(wisp).pool.as_mut().unwrap().name = "stb110cr_fade_dragon_wisp.utc".into();
+    on_game(&mut w, |g| {
+        for c in [wisp, other] {
+            crate::game::combat::body_bag::spawn_body_bag(g, c, false);
+        }
+    });
     for c in [wisp, other] {
-        update_corpse_decay(&mut w, c, 1.0);
+        update_corpse_decay(&mut w, c, 2.9);
         assert!(!w.get_pool_available(c), "the fade must finish first");
-        update_corpse_decay(&mut w, c, 1.1);
+        update_corpse_decay(&mut w, c, 0.2);
     }
-    assert!(w.get_pool_available(wisp));
-    assert!(!w.activity(wisp).unwrap().active);
-    assert!(!w.get_pool_available(other));
-    assert!(w.activity(other).unwrap().active);
-    assert_eq!(corpse_fade(&w, other), None);
+    assert!(w.get_pool_available(wisp) && !w.activity(wisp).unwrap().active);
+    assert!(!w.get_pool_available(other) && w.activity(other).unwrap().active);
 }
 
 /// 0x006BC795..0x006BC7DA: at the total the fade is 0, the step runs at once, a pooled creature is made inactive

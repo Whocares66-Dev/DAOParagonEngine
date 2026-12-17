@@ -14,6 +14,13 @@
 //!    promptly when combat starts, when another ally pulls aggro, after weapon-draw animations (which do
 //!    not emit `COMMAND_COMPLETE`), or when toggled on mid-combat — without ever interrupting player
 //!    commands or WASD movement.
+//!
+//! Workaround, owed a root-cause fix: the same poke goes, whatever the option, to an active member deselected in combat
+//! or idle after a silent command (`on_selection_changed`, `on_silent_command_finished`), added against followers
+//! standing still in combat (`01d907f71`, `33a7a18d0`). The exe sends no such event: `COMMAND_COMPLETE` is raised only by
+//! `CSCommandHandler::EndShared` (0x00746900) for a command whose `signalComplete` is set; `CCPlayer::SetControlled`
+//! (0x0069D540) only updates the AI levels (`CCCreature::UpdateAILevel` 0x006A53E0); the weapon draw is queued with the
+//! byte clear (`RecheckWeaponsDrawn` 0x006A8580). It goes once the event that should wake such a follower is found.
 
 use std::collections::{BTreeMap, BTreeSet};
 

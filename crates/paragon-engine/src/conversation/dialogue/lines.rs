@@ -10,9 +10,9 @@ use crate::conversation::dialogue::talks::Talks;
 use crate::conversation::mode_host::with_dialogue_mode;
 use crate::input::KeyMessage;
 use crate::scripting::ScriptCache;
-use crate::scripting::performer::play_rows::PlayRow;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use paragon_core::animation::play::RowPlay;
 use paragon_core::conversation::Files;
 use paragon_core::conversation::dialogue_mode::{DialogueMode, SelectReplyError, VoiceNow};
 use paragon_core::game::combat::CreatureData;
@@ -162,8 +162,8 @@ pub(super) struct VoiceScene<'w, 's> {
 /// What [`voice_line`] tells the audio and the performers, written once the line's rule has run.
 #[derive(Default)]
 struct VoiceOut {
-    revert: Option<PlayRow>,
-    gesture: Option<PlayRow>,
+    revert: Option<RowPlay>,
+    gesture: Option<RowPlay>,
     cancel: bool,
     hush: bool,
     speak: Option<Speak>,
@@ -209,7 +209,7 @@ pub(super) fn voice_line(mut commands: Commands, scene: Option<VoiceScene>, dial
 
 fn write_voice(
     In(out): In<VoiceOut>,
-    rows: Option<MessageWriter<PlayRow>>,
+    rows: Option<MessageWriter<RowPlay>>,
     cancel: Option<MessageWriter<crate::audio::CancelFadeOut>>,
     speak: Option<MessageWriter<Speak>>,
     hush: Option<MessageWriter<Hush>>,
@@ -246,7 +246,11 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
             out.hush = true;
         }
         if let Some(object) = s.revert.take() {
-            out.revert = Some(PlayRow { object, row: 1 });
+            out.revert = Some(RowPlay {
+                blend: paragon_core::game::performing::BLEND_CODE_FIFTH,
+                object,
+                row: 1,
+            });
         }
         return None;
     }
@@ -259,7 +263,11 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
         return None;
     }
     if let Some(object) = s.revert.take() {
-        out.revert = Some(PlayRow { object, row: 1 });
+        out.revert = Some(RowPlay {
+            blend: paragon_core::game::performing::BLEND_CODE_FIFTH,
+            object,
+            row: 1,
+        });
     }
     let (Some(line), Some(speaker), Some(file)) = (mode.shown_line(), mode.speaker(), mode.file()) else {
         return None;
@@ -269,7 +277,8 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
     let speaks = mode.stages_line() && !by_cut && s.table.entity(speaker).is_some_and(|e| s.objects.contains(e));
     if speaks {
         if let Some(row) = l.animation {
-            out.gesture = Some(PlayRow {
+            out.gesture = Some(RowPlay {
+                blend: paragon_core::game::performing::BLEND_CODE_FIFTH,
                 object: speaker,
                 row: row as i32,
             });

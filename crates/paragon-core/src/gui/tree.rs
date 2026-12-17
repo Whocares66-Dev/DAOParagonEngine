@@ -333,9 +333,6 @@ pub struct Tree {
     pub cursor_asks: Vec<String>,
     /// The interface's external drag (`StartDragging`/`StopDragging`), `GUI.Dragging`.
     pub drag: ExternalDrag,
-    /// `MeetsItemPropertyCondition`'s answers (0x006ACF60) by creature, item and property, while a screen is up
-    /// (requirements.rs: a script's, which the movie's synchronous question cannot run).
-    pub item_conditions: HashMap<(u32, u32, i32), bool>,
     /// `GUI.SelectedChar` (+0x15C) where it is not the controlled creature: the character arrows' or an alert's
     /// follower (`SetSelectedChar` 0x0060C830, which leaves the controlled creature be). Any selection change makes it
     /// the controlled one again (`CCParty::OnSelectionChanged` 0x00637220).

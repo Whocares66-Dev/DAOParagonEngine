@@ -1,30 +1,31 @@
 //! Load a creature or container's inventory and equipment from template lists.
 
-use super::{make_item, remove_and_destroy, transfer::put_in_list, with_flags};
+use super::{for_script_destroy_object, make_item, with_flags};
 use crate::game::Game;
 use crate::game::items::equipment::{EQUIP_NO, EQUIP_OK, EQUIP_UNUSABLE};
-use crate::game::items::{self, NO_WRAPPER_CHECK, TemplateItem, TemplateItems, equipment, stacking};
+use crate::game::items::{self, NO_WRAPPER_CHECK, TemplateItem, TemplateItems, equipment};
 use crate::world::World;
 
-/// One entry of a template's item list made and added (the list loader 0x00761EC0 and its entry reader
-/// `CCItem::LoadFromListEntry` 0x00753800 / `ReadEntryFields` 0x00753710, which a creature's backpack
-/// and a placeable's inventory share): the item as made from its `.uti`, with the entry's StackSize, Droppable and
-/// Stealable over it and, for a store's stock, its Infinite, before the add ([`read_entry_fields`]); added through
-/// `Backpack::Add` (0x00762240), which merges it onto a stack that takes it (a template's three poultices are one
-/// stack of three). No INVENTORY_ADDED is raised: the loads run under the flag 0x2 (DAOLib dev/ITEMS.md, "A
-/// store's load"). The item made, or none where there is no such template; the item is gone where it merged.
-pub(crate) fn add_listed(game: &mut Game<'_>, to: u32, entry: &TemplateItem) -> Option<u32> {
+/// `ItemLocation::LoadItemsFromTemplate` (0x00761EC0), one entry of the template's `ItemList` (a creature's backpack,
+/// a placeable's inventory and a store's stock share it): the item made from its `.uti` with the entry's fields over
+/// it (`CCItem::LoadFromListEntry` 0x00753800, [`read_entry_fields`]), then added as any item is
+/// (`AddItemFindingPlace` 0x00761940, [`items::add_item_to`]: the location's whole add under the flag 8). So it
+/// merges onto a stack that takes it (a template's three poultices are one stack of three), an `Inventory` learns a
+/// recipe and banks the party's copper, and the possessor is told ([`crate::game::items::owner_told`]): for a member
+/// of the pool the party's `OnItemAdded` (0x006313A0: the pack-full flag, INVENTORY_ADDED to the controlled creature,
+/// the "items received" notice, the newly-acquired mark, the item's ability), for a placeable INVENTORY_ADDED and its
+/// interactive byte (`CCPlaceable::OnItemAdded` 0x0074BE00), and a creature outside the active party hears nothing
+/// (`CCCreature::OnItemAdded` 0x006A2EE0). Neither the loader nor its callers on a template (`LoadEquipItemList`
+/// 0x006BCE20, `CCPlaceable::ReadFields`, `Store::ReadFields`) set a global flag: the flag 0x2 that silences the
+/// events is the save's load's (`CCCreature::Load` 0x006ABDC0), which loads no template's list. An entry with no
+/// such template makes nothing.
+pub(crate) fn add_listed(game: &mut Game<'_>, to: u32, entry: &TemplateItem) {
     let Some(item) = make_item(game, &entry.resref) else {
         game.note(format!("no item {}", entry.resref));
-        return None;
+        return;
     };
     read_entry_fields(game.world, item, entry);
-    if stacking::merge_onto_stacks(game.world, game.tables, to, item) {
-        game.world.destroy(item);
-    } else {
-        put_in_list(game, to, item);
-    }
-    Some(item)
+    items::add_item_to(game, item, to); // AddItemFindingPlace, 0x00761F6B; its ItemMove is destroyed unused
 }
 
 /// `CCItem::ReadEntryFields` (0x00753710): a list entry's fields read over the item just made from its `.uti`, each
@@ -41,11 +42,16 @@ pub(crate) fn read_entry_fields(world: &mut World, item: u32, entry: &TemplateIt
     }
 }
 
-/// `LoadItemsFromTemplate`: the creature's equipped items destroyed; with `replace`, its backpack too and the
-/// template's ItemList loaded into it; then each Equip_ItemList entry made and equipped in its slot and set, into the
-/// backpack where the slot does not take it. A creature's spawn gives it its template's items so, with `replace`
-/// (bReplaceInventory). `template` is the resref, with or without ".utc"; nothing where there are no tables or no such
-/// template.
+/// `CCCreature::ForScript_LoadItemsFromTemplate` (0x006C1E30): each item the creature has equipped is asked its
+/// destroy (slot 0x198 with 0, [`for_script_destroy_object`]: out of its slot now, UNEQUIP and INVENTORY_REMOVED
+/// raised, destroyed when its event 0xB is delivered); with `replace`, each item of its inventory too; then the
+/// template's lists are loaded ([`load_equip_item_list`]): each Equip_ItemList entry made and equipped in its slot and
+/// set, into the backpack where the slot does not take it, and with `replace` the ItemList into the backpack. A
+/// creature's spawn gives it its template's items so, with `replace` (bReplaceInventory). `template` is the resref,
+/// with or without ".utc"; nothing where there are no tables or no such template.
+///
+/// Left: the model's rebuild held back for the call and forced at its end (`modelBuildAllowed`, `SetAppearance(app, 0,
+/// 0, 1)`), the host's, which draws the creature from what it wears.
 pub fn load_items_from_template(game: &mut Game<'_>, creature: u32, template: &str, replace: bool) {
     if !crate::game::combat::is_creature(game.world, creature) {
         return;
@@ -61,7 +67,7 @@ pub fn load_items_from_template(game: &mut Game<'_>, creature: u32, template: &s
         return;
     };
     for item in super::held(game.world, creature, items::OPTION_EQUIPPED) {
-        remove_and_destroy(game, item);
+        for_script_destroy_object(game, item, 0);
     }
     if replace {
         // For a member of the party the creature's backpack is the party's: the exe destroys the
@@ -69,7 +75,7 @@ pub fn load_items_from_template(game: &mut Game<'_>, creature: u32, template: &s
         // dev/ITEMS.md:14 with :124 and :222; "Read for DAOParagonEngine #169 (items)").
         let backpack = game.world.backpack(creature).to_vec();
         for item in backpack {
-            remove_and_destroy(game, item);
+            for_script_destroy_object(game, item, 0);
         }
     }
     super::load_equip_item_list(game, creature, &items, replace);

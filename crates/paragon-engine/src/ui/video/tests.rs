@@ -151,6 +151,19 @@ fn the_list_is_asked_in_mode_ten_and_marks_its_end_for_the_start_menu() {
         );
         assert_eq!(world.game_mode_controller().requests().len(), 1);
         assert!(world.interface().movie.active, "+0x84 set (0x006DC713)");
+        // The one `PlayMovie` port ran (0x006DC680): its ducking cue was played (0x006DC6FD), once, and the mode's
+        // own queue holds no name (`PlayMovie("")`, 0x006DC835).
+        let cues: Vec<_> = world
+            .told_iter::<paragon_core::gui::sound::SoundRequest>()
+            .cloned()
+            .collect();
+        assert_eq!(
+            cues,
+            [paragon_core::gui::sound::SoundRequest::Engine(
+                paragon_core::audio::ducking::ON_MOVIE
+            )]
+        );
+        assert!(world.interface().movies.is_empty());
     }
     // Filed (0x006DC6D0); the controller's update takes it (0x00641F9A).
     RulesWorld::from_ecs_mut(app.world_mut()).tick(0.0);

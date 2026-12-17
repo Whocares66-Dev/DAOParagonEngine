@@ -68,7 +68,7 @@ fn set_training_mode_0x00692e90_the_same_session_changes_nothing() {
     let waiting = crate::gui::tutorials::Waiting {
         step: 1,
         kind: 2,
-        event: None,
+        event: 0,
     };
     world.interface_mut().tutorials.waiting = Some(waiting);
     assert!(world.set_paused(true));
@@ -92,7 +92,7 @@ fn set_training_mode_0x00692e90_a_change_resets_the_step_waited_for() {
     let waiting = crate::gui::tutorials::Waiting {
         step: 1,
         kind: 2,
-        event: Some(5),
+        event: 5,
     };
     world.interface_mut().tutorials.waiting = Some(waiting);
     set_training(&mut world, 1, None);
@@ -405,7 +405,7 @@ fn bracket_ids_are_bounded_and_a_training_step_clears_the_highlights() {
         vec![int(0), int(1050), int(2), action(BEGIN_TRAINING_STEP, 3), Op::Retn],
     );
     assert!(w.interface().gui_highlights.iter().all(Option::is_none));
-    assert_eq!(w.interface().tutorials.send_event(2, 1050, None), Some(2));
+    assert_eq!(w.interface().tutorials.send_event(2, 1050, 0), Some(2));
 }
 
 /// With the controlled creature in no area (its area id names an object that is not an area, so `GetControlledArea`

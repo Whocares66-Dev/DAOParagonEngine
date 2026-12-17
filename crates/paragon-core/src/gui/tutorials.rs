@@ -30,6 +30,7 @@
 //! The host shows `entries` in its popup, calls `consume`, and puts the game's pause where `paused` says.
 
 mod training;
+pub(crate) use training::deliver_training_event;
 mod world;
 
 #[cfg(test)]
@@ -93,7 +94,7 @@ pub struct TutorialControl {
 pub struct Waiting {
     pub step: i32,
     pub kind: i32,
-    pub event: Option<u64>,
+    pub event: i32,
 }
 
 impl Default for TutorialControl {

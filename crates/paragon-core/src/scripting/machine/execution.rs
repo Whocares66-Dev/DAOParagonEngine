@@ -340,12 +340,10 @@ impl Machine {
                 let seconds = self.pop_float()?;
                 let state = self.stack_pop_command()?; // 0x00A31A07
                 SPENT.set(*spent);
-                let res = host.wait_for(seconds, state);
-                *spent = SPENT.get();
-                res?;
                 // The implementer took the frame (0x00A31AF4 clears the byte at +0x1758): the run keeps nothing on the
-                // stack.
-                self.delayed = true;
+                // stack. Refused, the frame is deleted and the run goes on (0x00A31A07's `delete`).
+                self.delayed |= host.wait_for(seconds, state);
+                *spent = SPENT.get();
             }
             // The array's cell is counted before the index is popped, the index still on the stack
             // (lib-agent-2, from the exe: 0x00A30638, 0x00A308A5).

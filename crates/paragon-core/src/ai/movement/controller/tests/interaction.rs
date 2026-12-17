@@ -300,3 +300,25 @@ fn adjust_controller_interaction_count_0x006a0e30_applies_only_when_the_count_cr
     adjust_controller_interaction_count(&mut w, c, true);
     assert!(!controller_included(&w, c), "1 to 2 does not cross: nothing applied");
 }
+
+/// EndManualPlacement 0x006BA870 snaps via SetPosition (0x006B1790), moving linked objects inside the call.
+#[test]
+fn ending_manual_placement_takes_the_linked_area_along() {
+    let (mut world, creature) = shown_creature();
+    let area = world.place(creature).unwrap().area;
+    let linked = world.add(ObjectType::AreaOfEffect, "linked", "", area, Vec3::ZERO);
+    world.insert_part(
+        linked,
+        crate::game::combat::aoe::AoeData {
+            owner: creature,
+            ..Default::default()
+        },
+    );
+    world.place_mut(creature).unwrap().placement.manual = true;
+    world.end_manual_placement(&GROUNDED, creature);
+    assert!(snapped(&world, creature));
+    assert_eq!(
+        world.place(linked).unwrap().position,
+        world.place(creature).unwrap().position
+    );
+}

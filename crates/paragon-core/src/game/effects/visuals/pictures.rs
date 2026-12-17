@@ -7,7 +7,7 @@ use super::Visual;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
-/// The effect of a holder's list whose visual lays its material over the holder, none where none does: step 5 of the
+/// The effect of a holder's list (`effects`) whose visual lays its material over the holder, none where none does: step 5 of the
 /// module's head (`EffectsManager::SelectTopEffectVisual` 0x0079F7A0; the laying itself,
 /// `VfxManager::ApplyRemoteMaterial` 0x0079ECA0, is the host's).
 ///
@@ -19,12 +19,11 @@ use crate::world::state::object::ObjectType;
 /// is not made is answered as none: the manager finds no visual of its handle (0x0079ECB4) and nothing is laid.
 pub fn covering_visual(
     data: &dyn crate::world::game::Data,
-    world: &World,
-    holder: u32,
+    effects: &EffectList,
     effect: Option<&EffectData>,
     applying: bool,
 ) -> Option<i32> {
-    let effects = &world.effects(holder)?.list;
+    let effects = &effects.list;
     let exclude = effect.filter(|_| !applying).map(|e| e.id);
     let priority = |row: i32| crate::rendering::emitter::get_row_priority(data, row as u32);
     let mut best = effect

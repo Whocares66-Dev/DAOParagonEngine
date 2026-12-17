@@ -1,6 +1,5 @@
 //! Decal, distortion and volume textures bound by effect materials.
 
-use super::ensure_ext;
 use crate::render::vfx::asset::EffectLibrary;
 use crate::world::level::pictures::read_image;
 use bevy::asset::RenderAssetUsages;
@@ -51,18 +50,23 @@ impl EffectLibrary {
         made
     }
 
-    /// A tiling texture, sampled as authored bytes for both colour and distortion.
+    /// A tiling texture, sampled as authored bytes for both colour and distortion: the file
+    /// `TexManager::TextureManager::Load` (0x00845D80) takes for `name` (core's `texture_manager_load_file`: the name's
+    /// own file, or with none the first of `.dds`, `.tga`, `.png` and `.jpg` the install has, else
+    /// `default_missing`'s), kept under core's `texture_cache_name` (0x00845E2E: lower case, cut at its first '.').
     pub(super) fn image(
         &mut self,
         install: &paragon_assets::Index,
         images: &mut Assets<Image>,
         name: &str,
     ) -> Option<Handle<Image>> {
-        let file = ensure_ext(name, ".dds");
-        if let Some(found) = self.images.get(&file) {
+        use paragon_core::rendering::texture_manager::{texture_cache_name, texture_manager_load_file};
+        let key = texture_cache_name(name.trim());
+        if let Some(found) = self.images.get(&key) {
             return found.clone();
         }
-        let made = read_image(install, &file, false)
+        let made = texture_manager_load_file(name.trim(), |f| install.has(f))
+            .and_then(|file| read_image(install, &file, false).map_err(|e| warn!("{file}: {e}")).ok())
             .map(|mut image| {
                 image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
                     address_mode_u: ImageAddressMode::Repeat,
@@ -72,10 +76,8 @@ impl EffectLibrary {
                 });
                 image
             })
-            .map(|image| images.add(image))
-            .map_err(|e| warn!("{file}: {e}"))
-            .ok();
-        self.images.insert(file, made.clone());
+            .map(|image| images.add(image));
+        self.images.insert(key, made.clone());
         made
     }
 }

@@ -8,8 +8,8 @@ use bevy::prelude::*;
 use bevy::tasks::Task;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::game_modes::game_mode_loading::GameModeLoading;
-use paragon_core::gui::mode_effects::{FAIL_LOAD_AREA, LOAD_KIND_NO_ARRIVAL, LoadFailure, LoadKind};
-use paragon_core::gui::{GameMode, Interface, ModeData, PregameData};
+use paragon_core::gui::mode_effects::{LOAD_KIND_NO_ARRIVAL, LoadFailure, LoadKind};
+use paragon_core::gui::{GameMode, Interface};
 use paragon_core::save::marks::SaveMarks;
 use paragon_core::world::area::{AREALOAD_POSTLOADEXIT, AREALOAD_PRELOADEXIT, SAVED_LOAD_STEP};
 use paragon_core::world::area_list::ModuleLists;
@@ -228,51 +228,25 @@ pub(super) fn should_run_world_load(
         )
 }
 
-#[derive(SystemParam)]
-pub(super) struct Loading<'w> {
-    interface: ResMut<'w, Interface>,
-    controller: ResMut<'w, GameModeController>,
-}
-
-impl Loading<'_> {
-    fn fail_area_load(&mut self) -> LoadFailure {
-        let failure = paragon_core::gui::mode_effects::fail_load(self.interface.loading_kind, FAIL_LOAD_AREA);
-        self.interface.loading_error = FAIL_LOAD_AREA;
-        finish_load(&mut self.interface, 0);
-        self.controller.set_game_mode(
-            GameMode::Pregame,
-            false,
-            Some(ModeData::Pregame(PregameData {
-                popup: failure.popup(),
-                ..default()
-            })),
-        );
-        failure
-    }
-}
-
-pub(super) fn fail_area_load(mut loading: Loading) -> LoadFailure {
-    loading.fail_area_load()
-}
-
-/// Advance into light loading or the list swap. A missing arrival ends the load in the current area.
-pub(super) fn accept_arrival(
-    In((empty_tag, same_list)): In<(bool, Option<bool>)>,
-    mut loading: Loading,
-    mut marks: ResMut<SaveMarks>,
-) -> Option<LoadFailure> {
-    if loading.interface.loading_error != 0 {
-        return None;
-    }
-    if empty_tag {
-        return Some(loading.fail_area_load());
-    }
-    if let Some(same_list) = same_list {
-        paragon_core::world::transition::begin_transition_load(&mut loading.interface, marks.reborrow(), same_list);
-    } else {
-        finish_load(&mut loading.interface, LOAD_KIND_NO_ARRIVAL);
-    }
-    None
+/// The area transition's routine (`GameModeLoading::UpdateAreaTransition` 0x006C7380, core's
+/// [`paragon_core::world::World::update_area_transition`]) over the arrival the host found: `same_list` is the
+/// arrival's list against the current one (`ReadArrivalPoint` 0x006C7080 sets the light loading's kind or the list
+/// swap's), none where the area is the current one (no arrival read, the load ended). A load failed for an empty tag
+/// answers its failure (`FailLoad` 0x006C5A60).
+pub(super) fn accept_arrival(world: &mut World, tag: &str, same_list: Option<bool>) -> Option<LoadFailure> {
+    paragon_core::world::World::from_ecs_mut(world).update_area_transition(tag, |rules| {
+        let Some(same_list) = same_list else {
+            return false;
+        };
+        rules.ecs_mut().resource_scope(|world, marks: Mut<SaveMarks>| {
+            paragon_core::world::transition::begin_transition_load(
+                &mut world.resource_mut::<Interface>(),
+                marks,
+                same_list,
+            );
+        });
+        true
+    })
 }
 
 pub(super) fn finish_load(interface: &mut Interface, kind: i32) {

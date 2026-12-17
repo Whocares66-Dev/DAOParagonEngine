@@ -142,7 +142,7 @@ fn an_irremovable_occupant_refuses_before_the_use_test() {
         assert!(g.equip_item(c, occupant, MAIN, -1));
         g.data(occupant).irremovable = irremovable;
         let item = g.loose("light");
-        g.data(item).damaged = damaged;
+        g.data(item).damaged = damaged.into();
         assert_eq!(reason(&mut g, c, item, asked), want, "{case}");
     }
 }
@@ -183,7 +183,7 @@ fn an_unusable_item_is_2_in_any_slot_its_mask_has() {
         let mut g = can_equip_game(None);
         let c = g.stranger();
         let item = g.loose("light");
-        g.data(item).damaged = true;
+        g.data(item).damaged = 1;
         assert_eq!(reason(&mut g, c, item, slot), want, "{case}");
     }
 }
@@ -268,7 +268,7 @@ fn an_equip_goes_through_only_on_the_answer_1() {
         let mut g = can_equip_game(None);
         let c = g.stranger();
         let item = g.loose(resref);
-        g.data(item).damaged = damaged;
+        g.data(item).damaged = damaged.into();
         assert_eq!(g.equip_item(c, item, OFF_HAND, -1), equipped, "{case}");
         assert_eq!(g.slot(c, OFF_HAND), equipped.then_some(item), "{case}");
     }
@@ -282,7 +282,7 @@ fn an_unusable_item_leaves_the_slots_occupant() {
     let c = g.stranger();
     let held = g.loose("light");
     let broken = g.loose("light");
-    g.data(broken).damaged = true;
+    g.data(broken).damaged = 1;
     assert!(g.equip_item(c, held, MAIN, -1));
     assert!(!g.equip_item(c, broken, MAIN, -1));
     assert_eq!(g.slot(c, MAIN), Some(held));

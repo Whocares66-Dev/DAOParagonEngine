@@ -9,7 +9,6 @@
 
 use crate::game::carry_out::step::{CommandHost, StepCx, stand, use_object};
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
-use crate::game::combat::attack::reach;
 use crate::game::swing::carry_out::{approach_run, attack_steps, prepare_run, strike_run, turn_run};
 
 /// The weapon-state mode `Commands::AttackStart` (0x00742FD0) gives its melee approach (`SetInteger(2, 1)` on
@@ -78,7 +77,7 @@ pub(super) fn attack_end<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<
         walker.next = 0;
         return;
     }
-    let ranged = reach::has_ranged_weapon(cx.game, cx.object);
+    let ranged = crate::game::items::equipment::has_ranged_weapon(cx.game.world, cx.game.tables, cx.object);
     if crate::game::combat::attack::swing::attack_end(status, ranged) {
         host.pause_at_end(cx.game.world);
     } else {

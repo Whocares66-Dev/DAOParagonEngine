@@ -193,7 +193,7 @@ fn a_copy_takes_the_sources_identity_and_attributes() {
     d.droppable = true;
     d.stealable = true;
     d.material = 4;
-    d.damaged = true;
+    d.damaged = 1;
     d.newly_acquired = true;
     d.irremovable = true;
     d.indestructible = true;
@@ -231,7 +231,7 @@ fn a_copy_takes_the_sources_identity_and_attributes() {
             b.indestructible,
             b.props.infinite
         ),
-        (true, true, true, true, true)
+        (1, true, true, true, true)
     );
     assert_eq!(
         (b.ability, b.base_cost, b.value, b.store_mark, b.sub_group),
@@ -553,7 +553,7 @@ fn remove_items_by_tag_on_a_non_possessor_removes_nothing() {
 }
 
 /// A positive count can take worn items to fill a shortfall. Every detached item is queued for
-/// destruction, including the inventory move discarded by vanilla at 0x006B34CF (#534).
+/// destruction, including the inventory move discarded by vanilla at 0x006B34CF: an improvement over the exe (#534).
 #[test]
 fn remove_items_by_tag_destroys_backpack_matches_and_only_the_requested_worn_matches() {
     let mut g = Bench::new();
@@ -800,7 +800,7 @@ const OWNERS: [Owner; 2] = [
 ];
 
 /// The plot list gets the remaining count on both a creature and the party. Vanilla passes the
-/// full requested count to it at 0x007404CF (#534).
+/// full requested count to it at 0x007404CF: an improvement over the exe (#534).
 #[test]
 fn remove_items_by_tag_splits_only_the_remainder_from_the_plot_stack() {
     for Owner { case, of } in OWNERS {

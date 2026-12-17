@@ -69,10 +69,14 @@ impl Object {
         self.voices.drain(..)
     }
 
-    /// The flags core's rules read (an instance is there while the object is in the world: the host makes the event
-    /// with the object).
+    /// The event can fail to resolve even for an object already in the world (0x007C23D0).
     pub(super) fn state(&self) -> SoundObjectState {
-        state_of(&self.sound, self.started, self.in_world)
+        SoundObjectState {
+            active: self.sound.active,
+            playing: self.started,
+            in_world: self.in_world,
+            has_instance: self.in_world && self.event.is_some(),
+        }
     }
 
     /// Writes the flags core's rules changed back.
@@ -139,16 +143,6 @@ impl Object {
             1.0
         };
         event.effective_max_distance() * mult
-    }
-}
-
-/// A sound object's flags as `play_sounds` knows them, with an instance while it is in the world.
-pub(super) fn state_of(s: &AreaSound, playing: bool, in_world: bool) -> SoundObjectState {
-    SoundObjectState {
-        active: s.active,
-        playing,
-        in_world,
-        has_instance: in_world,
     }
 }
 

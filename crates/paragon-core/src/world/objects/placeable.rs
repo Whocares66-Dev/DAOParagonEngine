@@ -36,10 +36,11 @@ mod contract_tests;
 
 pub use records::{Container, Durability, Key, Labels, Lock, NO_ROOM, Rooms, Trap, TrapChecks};
 pub use state_machine::{Look, StateRow};
+pub use transitions::removed_when_dead;
 pub use transitions::{
     action_unless_plot, base_type, is_usable_now, placeable_action, placeable_animation_done, state_of,
 };
-pub(crate) use transitions::{for_script_set_placeable_state, removed_when_dead, state_row};
+pub(crate) use transitions::{for_script_set_placeable_state, state_row};
 pub(crate) use transitions::{placeable_action_result, set_placeable_state, set_trap_detected, snap_to_current_state};
 
 /// The run-time words of a placeable (`CCPlaceable`): its state and what follows it. Only a placeable holds one (a

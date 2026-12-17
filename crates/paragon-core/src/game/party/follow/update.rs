@@ -168,18 +168,21 @@ pub fn replan(world: &mut World) {
     world.party_state_mut().follow.timer = PERIOD;
 }
 
-/// A conversation's end (`CCParty::CatchUpMembers` 0x006326C0, from GameModeDialog's leave): unless the party holds,
-/// every member of the active list but the controlled creature (no slot limit, 0x006326E7) that the controlled creature
-/// is no longer perceived by, by the member's own perception range and the ray between their eyes (`IsStillPerceived`
-/// with its third argument 0, 0x0063279B; `view` and `ray` are as
+/// `CCParty::CatchUpMembers` (0x006326C0), run at a conversation's end (GameModeDialog's leave): unless the party
+/// holds, every member of the active list but the controlled creature (no slot limit, 0x006326E7) that the controlled
+/// creature is no longer perceived by, by the member's own perception range and the ray between their eyes
+/// (`IsStillPerceived` with its third argument 0, 0x0063279B; `view` and `ray` are as
 /// [`crate::game::combat::perception::still_perceived_in_own_range`]'s), is set on its walking slot at once
-/// (GetFollowerWouldBeLocation, then `SetPosition` with no area, 0x006327DA).
+/// (GetFollowerWouldBeLocation, then `CCObject::SetPosition(spot, 0)`, 0x006327DA:
+/// [`crate::world::placement::set_position`], so the member is snapped to the ground and out of an overlap there, and
+/// its regions and the areas of effect it carries follow it).
 pub fn party_after_conversation(
-    world: &mut World,
+    game: &mut crate::game::Game<'_>,
     ground: Option<Ground>,
     view: &dyn Fn(&World, u32, u32) -> bool,
     ray: &dyn Fn(&World, u32, u32) -> bool,
 ) {
+    let (world, tables) = (&mut *game.world, game.tables);
     if world.party_state().hold {
         return;
     }
@@ -198,9 +201,6 @@ pub fn party_after_conversation(
             _ => world.place(leader).map(|l| l.position),
         };
         let Some(spot) = spot else { continue };
-        if let Some(o) = world.place_mut(member) {
-            o.position = spot;
-        }
-        world.after_set_location(member);
+        crate::world::placement::set_position(world, tables, member, spot, false); // CALL 0x00695540 at 0x006327DA
     }
 }

@@ -154,7 +154,7 @@ fn an_item_made_from_a_template_holds_the_templates_fields() {
             heraldry: 2,
             crafting_recipe: 11,
             sub_group: 4,
-            damaged: true,
+            damaged: 1,
             unique: true,
             cost: PLAIN_COST,
             tag: "full_tag".into(),
@@ -170,7 +170,7 @@ fn an_item_made_from_a_template_holds_the_templates_fields() {
         (GREATSWORD, 3, PLAIN_MATERIAL, 45, 2)
     );
     assert_eq!((i.props.crafting_recipe, i.sub_group, i.base_cost), (11, 4, PLAIN_COST));
-    assert!(i.damaged && i.unique && !i.droppable && !i.stealable);
+    assert!(i.damaged == 1 && i.unique && !i.droppable && !i.stealable);
     assert_eq!(&*b.w.get(item).unwrap().tag, "full_tag");
 }
 
@@ -286,7 +286,7 @@ fn an_item_made_from_a_template_starts_with_the_defaults_of_a_new_item() {
     let item = b.loose("bare");
     let i = b.data(item).clone();
     assert_eq!(i.owner, OBJECT_INVALID);
-    assert!(!i.newly_acquired && !i.made && !i.damaged && !i.props.infinite);
+    assert!(!i.newly_acquired && !i.made && i.damaged == 0 && !i.props.infinite);
     assert_eq!(i.store_mark, StoreMark::Unmarked);
     assert_eq!(
         (i.value, i.base_cost, i.sub_group, i.props.crafting_recipe),
@@ -330,19 +330,52 @@ fn load_items_from_template_replaces_what_the_creature_wears() {
     assert!(b.equip(c, old, MAIN, ACTIVE));
     let load = |b: &mut Bench, replace| b.call(c, LOAD_ITEMS_FROM_TEMPLATE, &[O(c), S(Arc::from("mage")), I(replace)]);
     load(&mut b, 0);
-    assert!(b.w.get(old).is_none(), "the sword worn is destroyed");
+    assert!(
+        b.gone(old) && b.w.item(old).is_some_and(|i| i.owner == OBJECT_INVALID),
+        "the sword worn is taken off, its destroy queued"
+    );
     let robe = b.w.holdings(c).unwrap().equipped[&CHEST];
     assert_eq!(b.w.get(robe).unwrap().resref, "robe");
     assert!(!b.data(robe).droppable);
     assert!(b.w.backpack(c).is_empty());
     assert!((crate::game::items::contract_tests::armour(&b.w, c) - LEATHER_BOOTS_ARMOUR).abs() < 1e-6);
     load(&mut b, 1);
-    assert!(b.w.get(robe).is_none(), "the robe worn is destroyed");
+    assert!(b.gone(robe), "the robe worn is asked its destroy");
     assert_eq!((b.w.holdings(c).unwrap().equipped.len(), b.w.backpack(c).len()), (2, 1));
     let held: Vec<u32> = b.w.holdings(c).unwrap().equipped.values().copied().collect();
     assert!((crate::game::items::contract_tests::armour(&b.w, c) - LEATHER_BOOTS_ARMOUR).abs() < 1e-6);
     b.w.destroy(c);
     assert!(held.iter().all(|i| b.w.get(*i).is_none()));
+}
+
+/// When a template's ItemList is loaded, each entry shall be added as any item is (`ItemLocation::LoadItemsFromTemplate`
+/// 0x00761EC0 through `AddItemFindingPlace` 0x00761940, no global flag set): into a member of the pool the party is told
+/// (`CCParty::OnItemAdded` 0x006313A0: the newly-acquired mark), and a placeable hears INVENTORY_ADDED for each
+/// (`CCPlaceable::OnItemAdded` 0x0074BE00).
+#[test]
+fn a_templates_item_list_is_added_as_any_item_is() {
+    let mut b = bench();
+    let hero = b.w.hero();
+    b.call(hero, LOAD_ITEMS_FROM_TEMPLATE, &[O(hero), S(Arc::from("mage")), I(1)]);
+    let pack = b.w.backpack(hero).to_vec();
+    assert!(!pack.is_empty(), "the ItemList loaded");
+    assert!(
+        pack.iter().all(|&i| b.w.item(i).is_some_and(|d| d.newly_acquired)),
+        "the party's OnItemAdded marks each newly acquired"
+    );
+
+    let chest = placeable(&mut b, "chest");
+    let queued = b.w.pending_events().len();
+    b.with(|f| crate::game::items::give_placeable_items(&mut f.game, chest, "chest.utp"));
+    let added = b.w.pending_events()[queued..]
+        .iter()
+        .filter(|(to, q)| *to == chest && q.event.kind == crate::game::items::EVENT_INVENTORY_ADDED)
+        .count();
+    assert_eq!(
+        added,
+        b.w.holdings(chest).unwrap().inventory.len(),
+        "INVENTORY_ADDED to the chest for each item"
+    );
 }
 
 /// If LoadItemsFromTemplate is given an object that is no creature, then the item script commands shall immediately
@@ -404,7 +437,7 @@ fn a_template_item_its_creature_cannot_use_is_carried_and_not_worn() {
         let mut b = bench();
         let t = b.data.items.get_mut("robe").unwrap();
         match robe {
-            Damaged => t.damaged = true,
+            Damaged => t.damaged = 1,
             Heavy | HeavyIgnoring => {
                 t.base_item = HEAVY_BASE;
                 if let Heavy = robe {

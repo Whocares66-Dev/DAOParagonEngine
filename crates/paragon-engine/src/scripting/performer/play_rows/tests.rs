@@ -118,7 +118,7 @@ fn a_statue_change_reaches_the_body_in_the_frame_it_is_made() {
             set_is_statue(rules::rules_mut(world), &paragon_core::game::NoTables, id, statue);
         }
     };
-    app.add_message::<PlayRow>()
+    app.add_message::<paragon_core::animation::play::RowPlay>()
         .init_resource::<Asked>()
         .add_systems(Update, (ask, statues, freeze_statues).chain());
     app.update();
@@ -220,7 +220,7 @@ fn awakening_statue_switching_stance_and_dying_leaves_only_dead_clip() {
 
     let mut app = App::new();
     app.init_resource::<Time>()
-        .add_message::<PlayRow>()
+        .add_message::<paragon_core::animation::play::RowPlay>()
         .add_schedule(schedule(CreatureStep));
     rules::rules_into(app.world_mut(), paragon_core::world::World::default());
     let (entity, id) = creature(&mut app);
@@ -360,4 +360,25 @@ fn awakening_statue_switching_stance_and_dying_leaves_only_dead_clip() {
         vec![dead_clip],
         "only the dead clip may remain active after death"
     );
+}
+
+/// Each `CCCreature::Play` (0x006AA7E0) is made at its call: `SetCurrentAnimation` (0x00A5FCC0) records every play in
+/// the order of the calls, whoever asked it, none dropped for a later one in the same frame.
+#[test]
+fn consecutive_plays_record_each_row_in_call_order() {
+    use paragon_core::animation::play::{BLEND_AT_ONCE, RowPlay};
+    use paragon_core::game::performing::BLEND_CODE_FIFTH;
+    let (mut app, drawing, object) = crate::scripting::performer::tests_support::pose_app();
+    app.world_mut()
+        .get_mut::<crate::scripting::performer::Performer>(drawing)
+        .unwrap()
+        .borrowed_clips
+        .insert(152, (bevy::animation::graph::AnimationNodeIndex::new(2), 1.0));
+    app.add_message::<RowPlay>().add_systems(Update, play_rows);
+    for (row, blend) in [(1, BLEND_AT_ONCE), (152, BLEND_CODE_FIFTH), (1, BLEND_AT_ONCE)] {
+        app.world_mut().write_message(RowPlay { object, row, blend });
+    }
+    app.update();
+    let rows = rules::rules(app.world()).playing_rows(object).unwrap();
+    assert_eq!((rows.plays(), rows.previous(), rows.current()), (3, 152, 1));
 }

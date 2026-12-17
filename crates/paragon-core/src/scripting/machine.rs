@@ -40,10 +40,12 @@ pub trait Host {
     /// popped.
     fn call(&mut self, machine: &mut Machine, command: u16, args: u8) -> Result<(), String>;
 
-    /// `WAITFOR`: runs `state` after `seconds`. None but the client's implementer does this.
-    fn wait_for(&mut self, seconds: f32, state: SavedState) -> Result<(), String> {
+    /// `WAITFOR`: whether the host takes `state` to run after `seconds`. Only the client's implementer does
+    /// (`CClientVirtualMachineCommands::WaitFor` 0x006D3B70); the game machine's slot 11 (0x00A21F90) answers 0, and
+    /// the run drops the frame and goes on.
+    fn wait_for(&mut self, seconds: f32, state: SavedState) -> bool {
         let _ = (seconds, state);
-        Err("WAITFOR: this host does not wait".into())
+        false
     }
 }
 

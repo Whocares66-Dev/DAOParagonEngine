@@ -41,7 +41,6 @@ use crate::game::commands::animation::PlayRows;
 use crate::game::commands::animation::PlayingAnimation;
 use crate::game::effects::animation::object_animation_loops;
 use crate::game::performing::PAUSE_ROW;
-use crate::math::Vec3;
 use crate::world::properties::TreeOrder;
 
 /// What added a play to its command's list, which says how its clip is left when the play is over.
@@ -224,16 +223,11 @@ fn set_up<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, playing: &P
 }
 
 /// The first clip's placement (`ApplyAnimationPlacement` 0x007A3370, called at 0x007A460D after the play): the clip's
-/// root motion eased to the placement's target over the step's length; a placement that turns the creature clears the
-/// movement controller's desired facing (`SetDesiredFacing` of the zero vector at 0x007A33CB), so the controller does
-/// not turn it back.
+/// root motion eased to the placement's target over the step's length, the host's (`CommandHost::clip_placed`).
 fn place<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, playing: &PlayingAnimation) {
     let Some(placement) = playing.placement() else {
         return;
     };
-    if placement.facing.is_some() {
-        host.controller_mut().desired_facing = Vec3::ZERO;
-    }
     let seconds = host.step_seconds(cx.game.world, cx.object, playing.animation);
     host.clip_placed(cx.game.world, playing.animation, seconds, placement);
 }

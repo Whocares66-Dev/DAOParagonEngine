@@ -57,10 +57,53 @@ pub struct AddInRecord {
     pub had_authentication_failures: bool,
     /// Its details viewed (+0x174), from the profile's saved add-in state.
     pub details_viewed: bool,
+    /// The manager's core and module mounts (+0x175, +0x176).
+    pub core_mounted: bool,
+    pub module_mounted: bool,
     /// The game version check's result (+0x177, `CheckGameVersion` 0x005EDDE0).
     pub meets_requirements: bool,
     /// Its prerequisites (+0x294): each one's product id, micro-content id and title.
     pub prereqs: Vec<(i32, String, String)>,
+}
+
+/// The two lists the PRC commands query, before the journal filters offers for display.
+#[derive(Default)]
+pub struct Prc {
+    pub add_ins: Vec<AddInRecord>,
+    pub has_offers: bool,
+}
+
+impl AddInRecord {
+    fn authorized_to_mount(&self) -> bool {
+        self.enabled && (!self.requires_authorization || self.authorized)
+    }
+}
+
+impl Prc {
+    /// The mounts at campaign start. ApplyChanges (0x005F4610) sets coreMounted for each eligible record.
+    /// MountResources (0x005EF460) sets moduleMounted for those extending this module, even if a folder
+    /// source failed. The index owns the sources and is rebuilt for a different campaign, so there are
+    /// no nested mount counts or reloads of the same manager here.
+    pub fn for_campaign(mut add_ins: Vec<AddInRecord>, has_offers: bool, campaign: &str) -> Self {
+        for record in &mut add_ins {
+            record.core_mounted = record.authorized_to_mount() && record.meets_requirements;
+            record.module_mounted = record.core_mounted && record.module.eq_ignore_ascii_case(campaign);
+        }
+        Self { add_ins, has_offers }
+    }
+
+    /// `GetPRCEnabled` (0x0066D6D0) checks the first exact UID match, including both mount flags.
+    pub fn get_prc_enabled(&self, uid: &str) -> bool {
+        self.add_ins
+            .iter()
+            .find(|r| r.uid == uid)
+            .is_some_and(|r| r.authorized_to_mount() && r.core_mounted && r.module_mounted)
+    }
+
+    /// `IsPRCAvailable` (0x0066D930) counts either manager's records, including disabled add-ins.
+    pub fn is_prc_available(&self) -> bool {
+        !self.add_ins.is_empty() || self.has_offers
+    }
 }
 
 /// What `AddInsManager::FindAddInFolder` (0x005F0A90) finds of an add-in's folder, under the profile's `AddIns\` (the
@@ -173,6 +216,44 @@ mod tests {
             enabled: true,
             game_version: "1.0".into(),
             ..AddInRecord::default()
+        }
+    }
+
+    /// GetPRCEnabled (0x0066D6D0) stops at the first exact match, checking each flag independently.
+    #[test]
+    fn prc_requires_both_mounts_and_any_required_authorization() {
+        let mounted = AddInRecord {
+            enabled: true,
+            core_mounted: true,
+            module_mounted: true,
+            ..record("DLC", 1)
+        };
+        for first in [
+            AddInRecord {
+                enabled: false,
+                ..mounted.clone()
+            },
+            AddInRecord {
+                requires_authorization: true,
+                ..mounted.clone()
+            },
+            AddInRecord {
+                core_mounted: false,
+                ..mounted.clone()
+            },
+            AddInRecord {
+                module_mounted: false,
+                ..mounted.clone()
+            },
+        ] {
+            let mut prc = Prc {
+                add_ins: vec![first, mounted.clone()],
+                has_offers: false,
+            };
+            assert!(prc.is_prc_available());
+            assert!(!prc.get_prc_enabled("DLC"));
+            prc.add_ins.reverse();
+            assert!(prc.get_prc_enabled("DLC"));
         }
     }
 

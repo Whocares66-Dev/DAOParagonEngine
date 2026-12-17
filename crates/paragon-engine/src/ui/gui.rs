@@ -29,9 +29,7 @@ use crate::ui::gui::scene_host::{
     QuickSaveKey, book_blur, book_scene, chargen_left, explore_select_default, front_end, hud_on_mode_change,
     quit_asked, saving_scene, scene_events, screen_pause, screens,
 };
-use crate::ui::gui::screen_messages::{
-    TalkAsked, levelup_chains, portrait_talk, screen_keys, script_screen_asks, talk_to,
-};
+use crate::ui::gui::screen_messages::{levelup_chains, screen_keys, script_screen_asks};
 use crate::ui::gui::tree_refresh::{
     SelectionChanged, announce_selection_change, quickbars_update, refresh_tree, refreshed, write_back_newly_acquired,
 };
@@ -252,7 +250,6 @@ impl Plugin for GuiPlugin {
                     .in_set(crate::frame::InterfacePhase::Present),
             )
             .add_message::<crate::ui::scenes::SceneChange>()
-            .init_resource::<TalkAsked>()
             .init_resource::<CharGenState>()
             .init_resource::<crate::ui::death::DeathScreenUp>()
             .init_resource::<crate::ui::stage::Stage>()
@@ -261,10 +258,6 @@ impl Plugin for GuiPlugin {
                 Update,
                 (
                     crate::ui::journal::journal_view,
-                    crate::ui::requirements::ask_item_property_conditions.run_if(|tree: Res<SharedTree>| {
-                        let t = tree.lock();
-                        t.any_screen() || t.container.is_some() || !t.item_conditions.is_empty()
-                    }),
                     crate::ui::map::map_view
                         .pipe(crate::ui::map::world_map_view)
                         .after(super::loadscreen::LoadScreenUpdate),
@@ -341,7 +334,6 @@ impl Plugin for GuiPlugin {
                 (
                     actions,
                     appearance_head,
-                    portrait_talk.pipe(talk_to),
                     screens,
                     scene_events.after(write_back_newly_acquired),
                     (book_scene, book_blur).chain(),

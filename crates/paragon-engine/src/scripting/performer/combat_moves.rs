@@ -14,9 +14,10 @@ use paragon_core::game::performing::EVADE_V1;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
 use paragon_core::world::state::timer::WorldClock;
 
-/// `CCObject::PlayOverlayAnimation` (0x00696B50) of the draw or sheathe row at a 3.0 blend, not forced: played only
-/// where the weapons are not as asked, the creature has the clip, an override or additive one, and its own layer has no
-/// weight yet (0x00696B99; the other row's clip does not matter). Whether the clip was played.
+/// Part of `CCObject::PlayOverlayAnimation` (0x00696B50): the draw or sheathe row's clip put on the body's upper layer
+/// at a 3.0 blend, not forced, as the rule allows (`paragon_core::game::performing::play_overlay_animation`): played
+/// only where the weapons are not as asked, the creature has the clip, an override or additive one, and its own layer
+/// has no weight yet (0x00696B99; the other row's clip does not matter). Whether the clip was played.
 pub(in crate::scripting) fn play_overlay_animation(
     world: &paragon_core::world::World,
     performer: &mut Performer,

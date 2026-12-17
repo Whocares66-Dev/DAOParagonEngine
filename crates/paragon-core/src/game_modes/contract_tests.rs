@@ -345,9 +345,16 @@ fn load_seeded(seeded: &mut Vec<CharData>, screen_paperdoll: bool, files: Vec<Op
     })
 }
 
+/// The steps an end message takes on `w`, none of them carried out.
+fn end_steps(w: &mut World, message: &CharGenEnd, save_game: bool, paperdoll: bool) -> Vec<CharGenEndStep> {
+    let mut steps = Vec::new();
+    handle_message_char_gen_end_message(w, message, save_game, paperdoll, |_, step| steps.push(step));
+    steps
+}
+
 /// The CHARGEN_END event an end message delivers on `w`, with the save-game object and the paperdoll there.
-fn end_event(w: &World, message: &CharGenEnd) -> EventData {
-    let steps = handle_message_char_gen_end_message(w, message, true, true);
+fn end_event(w: &mut World, message: &CharGenEnd) -> EventData {
+    let steps = end_steps(w, message, true, true);
     let events: Vec<&EventData> = steps
         .iter()
         .filter_map(|s| match s {

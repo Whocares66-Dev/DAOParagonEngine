@@ -731,7 +731,7 @@ pub(crate) fn placeable_shapes(
             }
             entry => entry,
         };
-        let shapes = shapes_for_placeable(activity, placeable, model, &data, &install.0);
+        let shapes = shapes_for_placeable(activity, placeable, model, &data);
         let position = place.position.to_array();
         // Full 3-D model orientation (`CCPlaceable::OnModelReady` 0x00751FB0) so tipped props
         // (such as Redcliffe's overturned barricades) collide in their posed orientation.
@@ -835,7 +835,6 @@ fn shapes_for_placeable(
     placeable: Option<&Placeable>,
     model: &ModelState,
     data: &InstallData<'_>,
-    install: &Index,
 ) -> Shapes {
     let base_type = placeable
         .and_then(|p| p.base_type)
@@ -845,7 +844,7 @@ fn shapes_for_placeable(
     let blocks =
         door && paragon_core::world::objects::door::door_blocks_sight(placeable, Some(activity), Some(model), data);
     paragon_core::world::objects::placeables::placeable_shapes(placeable, activity, door, blocks, || {
-        paragon_data::placeable_types::removed_when_dead(install, model.appearance)
+        paragon_core::world::objects::placeable::removed_when_dead(data, model.appearance)
     })
 }
 
@@ -856,7 +855,6 @@ fn shapes_for_placeable(
 pub(crate) fn shapes_now(
     w: &paragon_core::world::World,
     data: &InstallData<'_>,
-    install: &Index,
     id: u32,
     appearance: i32,
 ) -> Option<Shapes> {
@@ -865,7 +863,7 @@ pub(crate) fn shapes_now(
         appearance,
         ..w.model_state(id).cloned().unwrap_or_default()
     };
-    Some(shapes_for_placeable(activity, w.placeable(id), &model, data, install))
+    Some(shapes_for_placeable(activity, w.placeable(id), &model, data))
 }
 
 struct KinematicProp {

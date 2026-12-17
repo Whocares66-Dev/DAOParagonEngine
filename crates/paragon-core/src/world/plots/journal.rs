@@ -172,7 +172,7 @@ impl EntryName {
 }
 
 impl Journal {
-    /// A quest told of a flag with journal text (`Journal::UpdateEntry` 0x006F5040), found by its name: nothing where
+    /// `Journal::UpdateEntry` (0x006F5040): a quest told of a flag with journal text, found by its name: nothing where
     /// the name is among the completed quests; the text replaced and the entry marked updated where it is in progress;
     /// else filed anew. So two plots that share a name share an entry, as in the game.
     pub fn update_entry(&mut self, entry: JournalEntry, text: TalkText) {
@@ -202,7 +202,7 @@ impl Journal {
         });
     }
 
-    /// A quest completed (`Journal::CompletePlot` 0x006F5380), found by its resref exactly among the quests in
+    /// Part of `Journal::CompletePlot` (0x006F5380): the quest found by its resref exactly among the quests in
     /// progress; none found, nothing. It is marked Completed. A part (it has a parent) is only marked: it stays, and
     /// nothing is sent (0x006F541B). A quest with no parent moves to the end of the completed quests with every quest
     /// in progress whose chain of listed parents ends at it, in their order, each with Updated cleared; the active
@@ -274,21 +274,6 @@ impl Journal {
             updated: false,
             ..entry
         });
-    }
-
-    /// Every quest in progress filed under a heading completed (`Journal::CompletePlotGroup` 0x006F5DA0, the heading
-    /// compared exactly), in the list's order. Answers the names of the quests that moved, for the events.
-    pub fn complete_plot_group(&mut self, group: &str, text: TalkText) -> Vec<String> {
-        let members: Vec<String> = self
-            .in_progress
-            .iter()
-            .filter(|e| e.group == group)
-            .map(|e| e.resref.clone())
-            .collect();
-        members
-            .iter()
-            .filter_map(|resref| self.complete_plot(resref, text))
-            .collect()
     }
 
     /// A quest taken out of the journal (`Journal::RemovePlot` 0x006EF5E0): the first entry of that resref, exactly,

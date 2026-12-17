@@ -172,7 +172,7 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
         s.ask_input_group_refresh(o);
     }
     if o != OBJECT_INVALID && o != leader(world.party_state()) {
-        world.with_script_host(|f| send_training_event(f, SELECTED_ANOTHER, None));
+        world.with_script_host(|f| send_training_event(f, SELECTED_ANOTHER, 0));
     }
     on_selection_changed(world, &previous);
     follow::reset_catch_up(world);

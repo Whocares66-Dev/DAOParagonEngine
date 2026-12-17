@@ -11,7 +11,6 @@ use paragon_core::game::combat::CreatureData;
 use paragon_core::game::combat::combat_state::{self, PendingCombatBody};
 use paragon_core::game::performing::is_animation_active;
 use paragon_core::world::game::Data;
-use paragon_core::world::properties::{is_dead_creature, set::CreatureProperties};
 use paragon_core::world::resources::SyncRequests;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
@@ -28,7 +27,7 @@ pub(in crate::scripting) fn stance(
     pass: Option<Res<crate::scripting::world_pass::PassCreature>>,
     install: Option<Res<crate::world::level::Install>>,
     mut frame: super::StanceFrame,
-    mut replays: Option<MessageWriter<crate::scripting::performer::play_rows::ReplayRow>>,
+    mut replays: Option<MessageWriter<paragon_core::animation::play::RowPlay>>,
 ) {
     // Worksheet 1 is the merged abi_base table (core's animation::trees::mode_trees).
     const ABILITIES_WORKSHEET: i32 = 1;
@@ -40,21 +39,21 @@ pub(in crate::scripting) fn stance(
     else {
         return;
     };
-    let (Ok((obj, properties, creature, pending)), Some(mut rows)) =
-        (frame.objects.get_mut(draws.0), frame.rows.of_mut(entity))
+    let (Ok((obj, creature, pending)), Some(mut rows)) = (frame.objects.get_mut(draws.0), frame.rows.of_mut(entity))
     else {
         return;
     };
     let object = obj.id;
     let now = clock.now as f32;
-    // Consume this creature's requests even when it died before its turn.
     let asked = if let Some(mut pending) = pending {
         commands.entity(draws.0).try_remove::<PendingCombatBody>();
         std::mem::take(&mut pending.0)
     } else {
         Vec::new()
     };
-    let Some(o) = creature.filter(|_| !is_dead_creature(obj, properties)) else {
+    // `SetCombatTrees` (0x006A7F30) has no dead test: a creature's trees follow its asks dead or alive, so a
+    // `LeaveCombat` (0x006ABBF0) that reaches them on a corpse is not lost to its revival.
+    let Some(o) = creature else {
         return;
     };
     let install = install.as_ref().map(|i| i.0.as_ref());
@@ -164,7 +163,11 @@ pub(in crate::scripting) fn stance(
         }
     })();
     if let (Some(row), Some(replays)) = (replay, replays.as_mut()) {
-        replays.write(crate::scripting::performer::play_rows::ReplayRow { object, row });
+        replays.write(paragon_core::animation::play::RowPlay {
+            blend: paragon_core::game::performing::COMBAT_TREES_REPLAY_BLEND,
+            object,
+            row,
+        });
     }
 }
 
@@ -187,7 +190,6 @@ pub(in crate::scripting) struct StanceFrame<'w, 's> {
         's,
         (
             &'static Object,
-            Option<&'static CreatureProperties>,
             Option<&'static CreatureData>,
             Option<&'static mut PendingCombatBody>,
         ),

@@ -132,16 +132,6 @@ impl Ambience {
         }
     }
 
-    /// ActivateSoundByTag (`SoundRequest::ActivateObject`): `CCSoundObject::SetActive` (0x007C2190), core's
-    /// `SoundObjectState::set_active`, on the object: a changed Active is kept and plays or stops the object (its
-    /// playing flag with it); the same value does nothing. Only an object of the area's own list is one
-    /// (`CCArea::ActivateSoundByTag` 0x0067C230 walks the area's list).
-    pub fn set_active(&mut self, object: u32, active: bool) -> usize {
-        self.each(object, |s| {
-            s.set_active(active);
-        })
-    }
-
     /// PlaySoundObject (`SoundRequest::StartObject`, `ForScript_PlaySoundObject` 0x007C20F0): the playing flag set,
     /// Active left as it is. The object sounds while the listener is within its range, as FMOD's event does.
     pub fn play(&mut self, object: u32) -> usize {

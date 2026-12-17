@@ -165,10 +165,7 @@ pub(super) fn reset_untaken(w: &mut World, id: u32) {
 
 /// The creatures the host was asked to play the idle row on (slot 0xB0, `Play(1, 1.0, -1.0, 1)`), in order.
 pub(super) fn idle_plays(w: &World) -> Vec<u32> {
-    w.told::<crate::animation::play::IdlePlay>()
-        .into_iter()
-        .map(|p| p.creature)
-        .collect()
+    crate::animation::play::pause_plays_told(w)
 }
 
 /// `id`'s pool reference made available or not (`CreaturePoolRef::SetAvailable` 0x0069E300), as a deactivation or a

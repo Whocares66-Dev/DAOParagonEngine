@@ -18,6 +18,8 @@ use paragon_core::world::game::Data;
 /// methods below, the level being played.
 pub(crate) struct InstallData<'a> {
     files: paragon_data::install_data::InstallData<'a>,
+    /// The install itself, for what is read of a creature's own clips ([`Data::row_root_clip`]).
+    install: &'a paragon_assets::Index,
 }
 
 /// Functions over the world with the install's data tables and no scripts: what the host's own work
@@ -51,6 +53,7 @@ impl<'a> InstallData<'a> {
     ) -> Self {
         Self {
             files: paragon_data::install_data::InstallData::new(install, talks.map(std::ops::Deref::deref)),
+            install,
         }
     }
 
@@ -131,12 +134,8 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.files.use_points(appearance)
     }
 
-    fn addin_whole(&self, uid: &str) -> bool {
-        self.files.addin_whole(uid)
-    }
-
-    fn addin_count(&self) -> usize {
-        self.files.addin_count()
+    fn prc(&self) -> Option<std::sync::Arc<paragon_core::app::add_ins::Prc>> {
+        self.files.prc()
     }
 
     fn decay_behaviour(&self, appearance: i32) -> Option<i32> {
@@ -259,6 +258,19 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     ) -> Option<bool> {
         crate::movement::ground::current()
             .map(|g| g.attack_sight(from.to_array(), to.to_array(), ignore, end.to_array(), mask))
+    }
+
+    fn row_root_clip(
+        &self,
+        world: &paragon_core::world::World,
+        creature: u32,
+        row: i32,
+    ) -> Option<paragon_core::ai::movement::root_motion::Clip> {
+        // The creature's body as it is drawn: the clips its performer and its tree name.
+        let drawing = crate::scripting::objects::drawing_in(world.ecs(), creature)?;
+        let performer = world.ecs().get::<crate::scripting::performer::Performer>(drawing)?;
+        let tree = world.ecs().get::<crate::world::level::ClipTree>(drawing)?;
+        crate::scripting::performer::clips::row_root_clip(self.install, *tree, performer, row)
     }
 
     fn room_views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> Option<bool> {

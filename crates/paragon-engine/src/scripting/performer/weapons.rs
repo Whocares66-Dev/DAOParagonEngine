@@ -290,10 +290,10 @@ mod figure_tests {
     use crate::scripting::commands::stance;
     use crate::scripting::performer::combat_moves::additive_animations;
     use crate::scripting::performer::mode_trees::apply_mode_trees;
-    use crate::scripting::performer::play_rows::{PlayRow, ReplayRow};
     use crate::scripting::performer::tests_support::{creature, hands, set};
     use crate::world::level::Weapons;
     use bevy::platform::collections::HashMap;
+    use paragon_core::animation::play::RowPlay;
     use paragon_core::game::combat::combat_data::DrawnHand;
 
     use super::*;
@@ -310,9 +310,7 @@ mod figure_tests {
     ) -> (App, Entity, u32) {
         let mut app = App::new();
         paragon_core::world::World::install(app.world_mut());
-        app.add_message::<ReplayRow>()
-            .add_message::<PlayRow>()
-            .add_systems(Update, systems);
+        app.add_message::<RowPlay>().add_systems(Update, systems);
         let (entity, id) = creature(&mut app);
         if turn {
             app.insert_resource(crate::scripting::world_pass::PassCreature {
@@ -389,6 +387,34 @@ mod figure_tests {
         );
         assert!(app.world().get::<Weapons>(drawn.figure).is_some());
         assert!(dangling(app.world_mut()).is_empty());
+    }
+
+    /// `SetCombatTrees` (0x006A7F30) has no dead test: a `LeaveCombat` (0x006ABBF0) that reaches it on a creature
+    /// already at 0 health swaps its trees back as on a living one, so a beast that died in combat and lives again
+    /// stands and runs out of combat in its exploring trees, its combat state 0.
+    #[test]
+    fn a_dead_creature_leaves_its_combat_trees() {
+        let (mut app, entity, id) = creature_app(stance, true);
+        app.update();
+        app.world_mut().get_mut::<Performer>(entity).unwrap().stance_wanted = true;
+        let world = app.world_mut();
+        let object = world
+            .resource::<paragon_core::world::state::object_table::Objects>()
+            .entity(id)
+            .unwrap();
+        crate::scripting::rules::rules_mut(world).store_property(
+            id,
+            paragon_core::game::combat::HEALTH,
+            paragon_core::world::properties::PropertyValue::Current,
+            0.0,
+        );
+        world
+            .entity_mut(object)
+            .insert(paragon_core::game::combat::combat_state::PendingCombatBody(vec![
+                paragon_core::game::combat::combat_state::BodyChange::Trees(false),
+            ]));
+        app.update();
+        assert!(!app.world().get::<Performer>(entity).unwrap().stance_wanted);
     }
 
     /// A draw on the move out of combat (`SetWeaponState` 0x007A4F90 with its overlay set, a staff's row 108): the

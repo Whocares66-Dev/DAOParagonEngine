@@ -45,7 +45,6 @@ use crate::game::combat::attack::swing;
 use crate::game::combat::attack::swing::on_attack_impact_reaction_event;
 use crate::game::effects::engine_adds;
 use crate::world::objects::script_commands;
-use crate::world::resources::SyncRequests;
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
@@ -196,16 +195,6 @@ pub struct ClipEvent {
     pub text: Arc<str>,
 }
 
-/// A row a clip's own event plays on a creature at once (`Play(row, 1.0, -1.0, 0)`), told to the host
-/// ([`crate::world::World::tell`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, bevy_ecs::message::Message)]
-pub struct ClipEventPlay {
-    /// The creature that plays it.
-    pub creature: u32,
-    /// The animation table's row.
-    pub row: i32,
-}
-
 /// What the hand-out asks of the creature's body: the readers that only draw, and the two that end in the body's own
 /// state (a target's evade, the movement's animation).
 pub trait ClipEventBody {
@@ -349,7 +338,7 @@ fn creature_reader(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &Cl
             sync_align::on_attach_point_event(game.world, creature, kind, text);
         }
         ClipEventKind::DeathblowAttack | ClipEventKind::DeathblowDieMerge => {
-            return on_deathblow_clip_event(game.world, creature, event.kind);
+            return on_deathblow_clip_event(game, creature, event.kind);
         }
         // `EnableControllerCollision` 0x006A0E10.
         ClipEventKind::ControllerOn => movement::enable_controller_collision(game.world, game.tables, creature),
@@ -369,10 +358,12 @@ fn creature_reader(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &Cl
 /// 0x006A9140: 0x150 to 0x152), or the death its killer's weapons give (32, `GetKillerDeathAnimation` 0x006BF8A0: 0x16C
 /// to 0x16E, the killer the creator of the first death effect it holds). With a row, the creature's root motion is let
 /// go (`ResetRootMotion` 0x006A2150) and the row played at speed 1.0 with the weight jumping at once (`Play(row, 1.0,
-/// -1.0, 0)`): both are the host's, asked in that order. With none (no weapon set that has one, no killer that is a
-/// creature) nothing is done and the event is not taken, so it goes on to the reader every object has, which has no
-/// case for it.
-fn on_deathblow_clip_event(world: &mut crate::world::World, creature: u32, kind: ClipEventKind) -> bool {
+/// -1.0, 0)`), in that order: the clip is the host's (a [`crate::animation::play::RowPlay`] told), the play's own half the rules'
+/// ([`crate::animation::play::played`]: the root motion begun anew on the row's clip, its pair kept, the fourth
+/// argument 0). With none (no weapon set that has one, no killer that is a creature) nothing is done and the event
+/// is not taken, so it goes on to the reader every object has, which has no case for it.
+fn on_deathblow_clip_event(game: &mut Game<'_>, creature: u32, kind: ClipEventKind) -> bool {
+    let world = &mut *game.world;
     let Some((attack, death)) = crate::game::effects::death::killer_rows(world, creature) else {
         return false;
     };
@@ -384,12 +375,15 @@ fn on_deathblow_clip_event(world: &mut crate::world::World, creature: u32, kind:
     if row == 0 {
         return false;
     }
-    world
-        .ecs_mut()
-        .resource_mut::<SyncRequests>()
-        .0
-        .push(sync_align::SyncRequest::ResetRootMotion(creature));
-    world.tell(ClipEventPlay { creature, row });
+    if let Some(c) = world.creature_mut(creature) {
+        c.root_motion.reset(); // `ResetRootMotion` 0x006A2150
+    }
+    world.tell(crate::animation::play::RowPlay {
+        object: creature,
+        row,
+        blend: crate::animation::play::BLEND_AT_ONCE,
+    });
+    crate::animation::play::played(world, game.tables, creature, row, false);
     true
 }
 
@@ -409,7 +403,8 @@ fn object_reader(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &Clip
 
 #[cfg(test)]
 mod tests {
-    use super::{ClipEventKind, ClipEventPlay, ClipEvents, SyncRequests};
+    use super::{ClipEventKind, ClipEvents};
+    use crate::animation::play::{BLEND_AT_ONCE, RowPlay};
     use crate::game::commands::contract_tests::{FRAME_MS, Stage};
     use crate::math::Vec3;
     use crate::world::state::object::ObjectType;
@@ -446,12 +441,14 @@ mod tests {
     /// `OnAnimEventDeathblowDieMerge` 0x006BFC80).
     #[test]
     fn a_deathblows_marks_play_the_attackers_and_the_victims_second_clips() {
-        use crate::animation::sync_align::SyncRequest;
         use crate::game::combat::combat_data::WeaponSet;
         const DEATHBLOW_ATTACK: u32 = 31;
         const DEATHBLOW_DIE_MERGE: u32 = 32;
         let mut s = Stage::new();
         let (killer, victim) = (shown_creature(&mut s), shown_creature(&mut s));
+        for c in [killer, victim] {
+            s.w.creature_data_mut(c).root_motion = crate::ai::movement::root_motion::holding_a_clip();
+        }
         let wield = |s: &mut Stage, c: u32, set: WeaponSet| {
             s.w.creature_data_mut(c).combat.set_weapon_set(set);
         };
@@ -468,29 +465,27 @@ mod tests {
         s.raise(victim, DEATHBLOW_ATTACK, "");
         s.raise(killer, DEATHBLOW_DIE_MERGE, "");
         s.frame(FRAME_MS);
-        let mut played = s.w.told::<crate::animation::clip_events::ClipEventPlay>();
-        played.sort_unstable();
-        let mut wanted = [
-            ClipEventPlay {
-                creature: killer,
+        let played = s.w.told::<RowPlay>();
+        let wanted = [
+            RowPlay {
+                object: killer,
                 row: 0x151,
+                blend: BLEND_AT_ONCE,
             },
-            ClipEventPlay {
-                creature: victim,
+            RowPlay {
+                object: victim,
                 row: 0x16D,
+                blend: BLEND_AT_ONCE,
             },
         ];
-        wanted.sort_unstable();
         assert_eq!(
             played, wanted,
             "the two-handed deathblow, and the death its killer's weapons give"
         );
         for c in [killer, victim] {
             assert!(
-                s.w.ecs()
-                    .resource::<SyncRequests>()
-                    .0
-                    .contains(&SyncRequest::ResetRootMotion(c))
+                !s.w.creature(c).unwrap().root_motion.is_root_motion_clip_held(),
+                "the root motion let go before the play, which holds no clip where the row's has no gob track"
             );
         }
     }

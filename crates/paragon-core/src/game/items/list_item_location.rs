@@ -124,21 +124,21 @@ impl World {
     /// inventory's and the store's `PartyBackpackView` (0x00731330, `GUIStore` 0x007296B0) and the craft (0x0073FF6C)
     /// are over it.
     pub fn party_backpack(&self) -> Vec<u32> {
-        self.party_location(InventoryList::Backpack)
+        self.inventory_list(self.party(), InventoryList::Backpack).collect()
     }
 
     /// The party's `PlotItems` (its `Inventory`'s +0x18, `GetPlotItems`), in order: the inventory's
     /// `PartyPlotItemsView` (0x007313A2) is over it.
     pub fn party_plot_items(&self) -> Vec<u32> {
-        self.party_location(InventoryList::PlotItems)
+        self.inventory_list(self.party(), InventoryList::PlotItems).collect()
     }
 
-    fn party_location(&self, list: InventoryList) -> Vec<u32> {
-        self.backpack(self.party())
+    /// One of the separate lists held together in the shared inventory vector.
+    pub(crate) fn inventory_list(&self, owner: u32, list: InventoryList) -> impl Iterator<Item = u32> + '_ {
+        self.backpack(owner)
             .iter()
             .copied()
-            .filter(|&i| self.item(i).is_some_and(|d| InventoryList::of(d) == list))
-            .collect()
+            .filter(move |&i| self.item(i).is_some_and(|d| InventoryList::of(d) == list))
     }
 
     /// A container's most slots as a load gives them (`ListItemLocation::LoadItemList` 0x007CA990 reads MaxItems,

@@ -255,17 +255,12 @@ pub(super) fn keep_through_redress(world: &mut World, entity: Entity, old: Perfo
     }
     // A new appearance row stops the movement controller hard (`SetAppearanceType` 0x00A63D10 → `HardStop` 0x00A63AF0);
     // a cut's clothes or other weapons keep the row, and the walk goes on.
-    if shape_changed {
-        if let Ok((_, mut walker)) = e.get_components_mut::<(&mut Performer, &mut Walker)>() {
-            crate::scripting::performer::stops::stop_controller_hard(&mut walker);
-        }
+    if shape_changed && let Some(mut walker) = e.take::<Walker>() {
         let entity = e.id();
         e.world_scope(|world| {
-            crate::creature::root_motion::write_record(
-                world,
-                entity,
-                paragon_core::ai::movement::root_motion::Record::reset,
-            );
+            crate::scripting::performer::stops::hard_stop(&mut world.commands(), entity, &mut walker);
+            world.entity_mut(entity).insert(walker);
+            world.flush();
         });
     }
     let transitions = install

@@ -144,7 +144,7 @@ pub(super) fn place_party(
     mut safe: impl FnMut(u32, Vec3) -> Option<Vec3>,
 ) -> (Vec<u32>, Vec<(u32, Vec3)>) {
     let mut asked = Vec::new();
-    let played = crate::world::transition::place_party(w, arrival, |_, member, spot| {
+    let played = crate::world::transition::place_party(w, &crate::game::NoTables, arrival, |_, member, spot| {
         asked.push((member, spot));
         safe(member, spot)
     });

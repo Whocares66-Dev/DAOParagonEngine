@@ -1090,3 +1090,40 @@ fn get_sync_placement_gates_the_interaction_row_on_its_percentage() {
     let none = sync_table(None, Some(ATK), Some(TARG), Some(DISTANCE));
     assert_eq!(sync_placement(&none, SYNC_ROW), None);
 }
+
+/// ExecuteEffect 0x007AAC10 keeps the pair on sub-action 51 even after the displayed effect was removed.
+#[test]
+fn replacing_a_sync_pose_releases_both_halves() {
+    use crate::game::Game;
+    use crate::game::effects::animation::{begin_execute_effect, show_top_effect};
+    let (mut w, ogre, hero) = ogre_and_hero(1.0);
+    let rows =
+        crate::test_support::TableRows::default()
+            .with(&EFFECT_ROWS)
+            .float(TABLE_SYNC_ABILITIES, "Percentage", 1, 1.0);
+    w.effects_mut(hero).unwrap().push(effect(TYPE_GRABBED, ogre, 1, hero));
+    w.effects_mut(ogre).unwrap().push(effect(TYPE_GRABBING, ogre, 1, hero));
+    for id in [hero, ogre] {
+        w.orders_mut(id)
+            .unwrap()
+            .commands
+            .push_back(crate::game::commands::CommandData {
+                kind: crate::game::commands::EXECUTE_EFFECT,
+                ..Default::default()
+            });
+        assert!(begin_execute_effect(&mut w, id));
+        show_top_effect(&mut Game::new(&mut w, &rows, None), id);
+    }
+    assert_eq!(w.sync_align(hero).unwrap().bound, Some(ogre));
+    let r = w.sync_align_mut(hero).unwrap().record_mut();
+    r.creature = Some(ogre);
+    r.a = Some(3);
+    r.b = Some(1);
+    r.rate = 4.0;
+    *w.effects_mut(hero).unwrap() = vec![effect(TYPE_OVERWHELMED, ogre, 0, hero)].into();
+    show_top_effect(&mut Game::new(&mut w, &rows, None), hero);
+    assert_eq!(w.sync_align(hero).unwrap().bound, None);
+    assert_eq!(w.sync_align(ogre).unwrap().bound, None);
+    assert_eq!(w.sync_align(hero).unwrap().record().unwrap().rate, -10.0);
+    assert!(w.effects(ogre).unwrap().valid().next().is_none());
+}

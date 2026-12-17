@@ -7,7 +7,7 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::world::creature::records::SummonLink;
 
 /// The type of the effect a summoned creature's link to its summoner is (0x3F1, `CCCreature::GetSummonEffectObject`).
-pub(crate) const SUMMON_LINK: i32 = 0x3F1;
+pub const SUMMON_LINK: i32 = 0x3F1;
 
 /// `CCCreature::GetSummonEffectObject` (0x006BCE50) for a creature that is summoned (the attribute at +0x604, the
 /// caller's to say): the effects of type 0x3F1 on the creature are collected (`EffectMatcher::TypeIs` the one matcher);

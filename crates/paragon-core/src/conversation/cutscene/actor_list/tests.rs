@@ -615,14 +615,17 @@ fn cutscene_player_load_squares_the_shadow_range_into_the_far_reach() {
     let near = CREATED_REACHES.0;
     let mut reach = ShadowReach::default();
     let kept = reach.begin_cut(RANGE + near);
-    reach.update(near);
-    assert!((reach.update(near) - (RANGE + near)).abs() < SLACK);
+    reach.update_frame(near, true, 0.0, (0.0, f32::INFINITY));
+    assert!((reach.update_frame(near, true, 0.0, (0.0, f32::INFINITY)).unwrap()[1].1 - (RANGE + near)).abs() < SLACK);
     // The teardown puts back the override only: the far reach squared stays what the range made it (nothing in
     // ResetMatrices writes it back), until a level change stores another.
     reach.end_cut(kept);
-    assert!((reach.update(near) - (RANGE + near)).abs() < SLACK);
+    assert!((reach.update_frame(near, true, 0.0, (0.0, f32::INFINITY)).unwrap()[1].1 - (RANGE + near)).abs() < SLACK);
     reach.set_detail_far(CREATED_REACHES.1);
-    assert_eq!(reach.update(near), CREATED_REACHES.1);
+    assert_eq!(
+        reach.update_frame(near, true, 0.0, (0.0, f32::INFINITY)).unwrap()[1].1,
+        CREATED_REACHES.1
+    );
 }
 
 /// CutscenePlayer::Update 0x007E3D30: state 0 moves the `HENCHMAN ` actors to the end, in the order of their number

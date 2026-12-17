@@ -6,6 +6,7 @@ use crate::game_modes::chargen::CHARGEN_GENDER;
 use crate::game_modes::chargen::CHARGEN_RACE;
 use crate::game_modes::chargen::CHARGEN_SPECIALIZATION;
 use crate::game_modes::game_mode_controller::module_event;
+use crate::game_modes::game_mode_loading::{ArrivalPoint, LoadingRequest};
 
 /// A `CharGenSelect*` message's choice (the GUICharGen handlers, GOG 0x00736760 gender, 0x00736860 race, 0x007369F0
 /// class, 0x00736B80 specialization, 0x00736C80 background): the event it raises and the paper creature's rebuild kind.
@@ -339,45 +340,67 @@ pub fn handle_message_auto_level_up_message(module: u32, creature: u32) -> crate
 ///   clear;
 /// - creation's end drains the events due (0x007FCD12);
 /// - the `CharGenCreature` token is cleared (0x007FCD2B on).
+///
+/// Each step is given to `run` at its turn, which carries it out before the next: the event's delivery among them, so
+/// the hero and its level-up flag are read as the event left them. The loading mode is asked for here; `run` is given
+/// the step for the screen's part of it.
 pub fn handle_message_char_gen_end_message(
-    world: &crate::world::World,
+    world: &mut crate::world::World,
     message: &CharGenEnd,
     save_game: bool,
     paperdoll: bool,
-) -> Vec<CharGenEndStep> {
+    mut run: impl FnMut(&mut crate::world::World, CharGenEndStep),
+) {
     use CharGenEndStep::*;
 
     let module = world.module();
     if world.get(module).is_none() {
-        return vec![ClearCharGenCreature];
+        return run(world, ClearCharGenCreature);
     }
-    let mut steps = Vec::new();
     let creation = message.mode == 0;
-    let hero = world.hero();
-    let heros_end = message.creature == hero && message.exit == CHAR_GEN_END_HERO_EXIT;
+    let heros_end = |hero| message.creature == hero && message.exit == CHAR_GEN_END_HERO_EXIT;
     if creation {
-        steps.push(SetGameModeLoading);
-    } else if heros_end {
-        steps.push(SendOnlineTelemetry);
+        // The campaign's entry area, its waypoint empty so the campaign's entry position and orientation are taken. A
+        // script's `DoAreaTransition` during the drain (`sp_module`'s `Campaign_ChargenDone`) replaces this queued
+        // transition (`SetGameMode` 0x00641534 to 0x006415A7); with none (`pcg_module`) creation leaves for it.
+        let area = world.module_lists().entry_area.clone();
+        if !area.is_empty() {
+            let arrival = ArrivalPoint {
+                area,
+                waypoint: String::new(),
+                caller: module,
+            };
+            let data = crate::gui::ModeData::Loading(LoadingRequest::AreaTransition(arrival));
+            world
+                .game_mode_controller_mut()
+                .set_game_mode(crate::gui::GameMode::Loading, true, Some(data));
+        }
+        run(world, SetGameModeLoading);
+    } else if heros_end(world.hero()) {
+        run(world, SendOnlineTelemetry);
     }
-    steps.push(DeliverNow(Box::new(module_event(
+    let event = module_event(
         module,
         crate::gui::levelup::CHARGEN_END,
         vec![message.creature],
         vec![message.mode, message.exit],
-    ))));
+    );
+    run(world, DeliverNow(Box::new(event)));
+    // Read after the delivery: sys_chargen's level-up branch sets the flag again from the points left.
+    let hero = world.hero();
     let hero_creature = world
         .get(hero)
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
-    if save_game && hero_creature && (creation || (heros_end && !world.interface().can_level_up.contains(&hero))) {
-        steps.push(RecordStorySoFarLevelUp);
+    if save_game && hero_creature && (creation || (heros_end(hero) && !world.interface().can_level_up.contains(&hero)))
+    {
+        run(world, RecordStorySoFarLevelUp);
         if creation && paperdoll {
-            steps.extend([UpdateCharacterPortrait, WriteHeroStatsXml]);
+            run(world, UpdateCharacterPortrait);
+            run(world, WriteHeroStatsXml);
         }
     }
     if creation {
-        steps.push(AiMasterUpdate);
+        run(world, AiMasterUpdate);
     }
-    steps.push(ClearCharGenCreature);
-    steps
+    run(world, ClearCharGenCreature);
 }

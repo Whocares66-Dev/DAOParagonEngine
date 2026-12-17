@@ -193,7 +193,7 @@ fn a_handler_cannot_destroy_made_ammunition_during_a_switch() {
         "an unequip inside the switch leaves the made arrows"
     );
     assert!(b.unequip(c, made), "outside the switch the same unequip destroys them");
-    assert!(b.w.get(made).is_none());
+    assert!(b.gone(made));
 }
 
 /// When a switch brings in a two-hander, the equipment shall leave the old set's shield stored, not in the backpack,
@@ -434,7 +434,7 @@ fn a_restored_worn_item_is_not_checked_and_adds_no_stats() {
     };
     let before = totals(&b);
     let damaged_boots = SavedItem {
-        damaged: true,
+        damaged: Some(1),
         ..saved("boots")
     };
     let worn = Holding::Slot {
@@ -542,7 +542,7 @@ fn a_template_wears_each_entry_its_slot_takes_and_packs_the_rest() {
     for r in cases {
         let mut b = Bench::new();
         let cracked = crate::game::items::ItemTemplate {
-            damaged: true,
+            damaged: 1,
             ..b.data.items["sword"].clone()
         };
         b.data.items.insert("cracked".into(), cracked);
@@ -776,7 +776,7 @@ fn the_first_item_of_a_tag_is_found_in_the_backpack_then_the_live_slots_then_eac
 }
 
 /// The creature takes the equipment shortfall after the backpack and destroys both sets of matches.
-/// Vanilla `CCCreature::TakeItemsByTag` (0x006B3410) discards the backpack move on a shortfall (#534).
+/// Improvement over the exe: `CCCreature::TakeItemsByTag` (0x006B3410) discards the backpack move on a shortfall (#534).
 #[test]
 fn a_removal_by_tag_asks_the_equipment_for_what_the_backpack_did_not_give() {
     let cases = [

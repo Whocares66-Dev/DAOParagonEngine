@@ -181,7 +181,8 @@ pub(crate) fn deliver(
 /// `AIMaster::AddEventDeltaTime` 0x0064ACE0's callers, the exe's own pass 10, 0xB and 0x1D alone, but the two below):
 /// - 1 and 0x1C (0x00698A54, 0x00698A84), a stored script situation run (`RunScriptSituation` 0x00A320B0): queued by
 ///   AssignFunction and DelayFunction (0x00653C90, 0x00653D20), commands no script of the game calls and this VM does
-///   not have, and by the client implementer's WaitFor and WaitUntil (0x006D3B70, 0x006D3BD0), which this host fails;
+///   not have, and by the client implementer's WaitFor and WaitUntil (0x006D3B70, 0x006D3BD0), which this host refuses
+///   as the game machine's does (the frame dropped, the run going on);
 /// - 3, 4, 5, 0xE and 2 (`Play`, `OnAnimationEvent`, `AddEffect`, `RemoveEffectById`, `RemoveFromArea`) and 8 and 0x13
 ///   (the script of string 0 where object 0 is the caller, 0x00698BB5): no caller queues them.
 ///

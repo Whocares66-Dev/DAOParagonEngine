@@ -6,8 +6,7 @@ use crate::gui::{GUI_HIGHLIGHTS, GameMode};
 /// - a session is dropped (0) when `ShowTutorials` is off, above 32, or its bit is set in `CompletedTraining`
 ///   (0x00692EBF..0x00692EF8);
 /// - a change from the session under way marks that one completed (its bit, 0x00692F30..0x00692F4F; the options are
-///   then saved, the host's) and resets the step and expected event (no reader here yet: BeginTrainingStep keeps
-///   none);
+///   then saved, the host's) and resets the step and expected event;
 /// - a session begun pauses in explore or combat (game mode 0 or 1: `SetPaused(1, 0)`, 0x00692F7B..0x00692F9B), is
 ///   kept, and raises EVENT_TYPE_TRAINING_BEGIN (0x423, 1059) with the session as int 0, delivered at once to the
 ///   controlled creature (0x00692FD6..0x0069304D: GetControlledCreature then DeliverEventScript; none, nothing),
@@ -68,34 +67,15 @@ pub(crate) fn set_training_mode(game: &mut Game<'_>, requested: i32) {
             GameMode::PartyPicker => ui.picker_was_paused = false, // GUIPartyPicker +0xC0, 0x0069312F
             _ => {}
         }
-        on_game_mode_changed(game);
-        return;
-    }
-    if game.world.game_mode_controller().mode().is_explore_or_combat() {
-        game.world.set_paused(true); // `SetPaused(1, 0)`, 0x00692F9B
-    }
-    game.world.interface_mut().training_mode = mode; // 0x00692FD0
-    let controlled = crate::game::party::selection::controlled(game.world.party_state());
-    if game.world.get(controlled).is_some() {
-        let event = crate::scripting::event_types::training::begin(mode);
-        // Delivered to genev_tutorial, as `SendEvent` does (0x0069304D).
-        if let Err(error) = crate::scripting::delivery::deliver_named(
-            game,
-            controlled,
-            event,
-            crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT,
-        ) {
-            game.print(format!("training begin {mode}: {error}"));
+    } else {
+        if game_mode.is_explore_or_combat() {
+            game.world.set_paused(true); // `SetPaused(1, 0)`, 0x00692F9B
         }
+        game.world.interface_mut().training_mode = mode; // 0x00692FD0
+        crate::gui::tutorials::deliver_training_event(game, crate::scripting::event_types::training::begin(mode));
     }
-    on_game_mode_changed(game);
-}
-
-/// `DragonAgeGUISystem::OnGameModeChanged` (0x0060BC60) as `SetTrainingMode` ends a change with it (0x0069316A): the
-/// HUD for the game mode as it stands then.
-fn on_game_mode_changed(game: &mut Game<'_>) {
-    let mode = game.world.game_mode_controller().mode();
-    game.world.interface_mut().on_game_mode_changed(mode);
+    let current = game.world.game_mode_controller().mode();
+    game.world.interface_mut().on_game_mode_changed(current);
 }
 
 #[cfg(test)]

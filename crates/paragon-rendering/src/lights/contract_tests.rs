@@ -602,10 +602,22 @@ fn the_maps_fall_at_most_0_6_from_straight_down_and_reach_as_the_detail_and_cut_
     assert_eq!(update_splits_widened(10.0, 30.0, 0.3), (10.0, 30.0));
     let mut reach = ShadowReach::default();
     let kept = reach.begin_cut(50.0);
-    assert_eq!(reach.update(10.0), 30.0, "the cut's load's frame");
-    assert_eq!(reach.update(10.0), 50.0, "from the next");
+    assert_eq!(
+        reach.update_frame(10.0, true, 0.0, (0.0, f32::INFINITY)).unwrap()[1].1,
+        30.0,
+        "the cut's load's frame"
+    );
+    assert_eq!(
+        reach.update_frame(10.0, true, 0.0, (0.0, f32::INFINITY)).unwrap()[1].1,
+        50.0,
+        "from the next"
+    );
     reach.end_cut(kept);
-    assert_eq!(reach.update(10.0), 50.0, "kept after the cut");
+    assert_eq!(
+        reach.update_frame(10.0, true, 0.0, (0.0, f32::INFINITY)).unwrap()[1].1,
+        50.0,
+        "kept after the cut"
+    );
 }
 
 /// Contract 11, the maps' smoothing (the renderer's own, but it shows): a camera that moves more than 5 m or turns past

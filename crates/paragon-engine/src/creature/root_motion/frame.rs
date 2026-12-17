@@ -87,14 +87,10 @@ pub(super) fn step_records(
         }
         return;
     }
-    // RemoveFromArea can reset a follower between the old drawing's removal and the
-    // new one's creation. Apply requests to the persistent record in issue order
-    // so the old clip cannot move the follower back after arrival.
+    // The engine's own pair stops, applied to the persistent record in issue order.
     for request in sync_requests.0.drain(..) {
         let id = match request {
-            SyncRequest::ClearRootMotionFlags(id)
-            | SyncRequest::RebaseRootMotion(id)
-            | SyncRequest::ResetRootMotion(id) => id,
+            SyncRequest::ClearRootMotionFlags(id) | SyncRequest::RebaseRootMotion(id) => id,
         };
         let Some(entity) = objects.entity(id) else { continue };
         let Ok(mut creature) = records.get_mut(entity) else {
@@ -107,7 +103,6 @@ pub(super) fn step_records(
                     creature.root_motion.rebase(place.position);
                 }
             }
-            SyncRequest::ResetRootMotion(_) => creature.root_motion.reset(),
         }
     }
     if !stepped_records.creatures.is_empty() || stepped_records.has_pose {

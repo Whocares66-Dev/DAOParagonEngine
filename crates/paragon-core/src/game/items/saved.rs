@@ -32,7 +32,8 @@ pub struct SavedItem {
     pub tag: String,
     pub stack: i32,
     pub droppable: bool,
-    pub damaged: bool,
+    /// SavegameItemDamaged is a byte. A missing field leaves the template's damage intact.
+    pub damaged: Option<u8>,
     pub irremovable: bool,
     pub indestructible: bool,
     pub stealable: bool,
@@ -151,7 +152,6 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     // ItemStackSize).
     data.stack = saved.stack;
     data.droppable = saved.droppable;
-    data.damaged = saved.damaged;
     data.irremovable = saved.irremovable;
     data.indestructible = saved.indestructible;
     data.stealable = saved.stealable;
@@ -223,6 +223,9 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     merge_vars(&mut locals.resources, &saved.locals.resources);
     merge_vars(&mut locals.objects, &saved.locals.objects);
     game.world.insert_part(id, data)?;
+    if let Some(damage) = saved.damaged {
+        inventory::set_damaged(game, id, i32::from(damage));
+    }
     let s = game.world.script_state_mut(id)?;
     s.script = t.script;
     s.locals = locals;

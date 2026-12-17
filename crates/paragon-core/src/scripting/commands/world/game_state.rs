@@ -64,13 +64,6 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // Warning 0x0064E450 (shared with SendToRunDatabase 174): pops the string, shows nothing.
-    pub(crate) fn warning(&mut self, m: &mut Machine) -> Result<(), String> {
-        let s = m.pop_string()?;
-        self.game.print(format!("warning: {s}"));
-        Ok(())
-    }
-
     // IsStringEmpty 0x00657D80: handler (DAOLib dev/script_commands)
     pub(crate) fn is_string_empty(&self, m: &mut Machine) -> Result<(), String> {
         let s = m.pop_string()?;

@@ -18,9 +18,10 @@ pub(crate) fn set_gender(world: &mut crate::world::World, o: u32) {
 /// has everything it was doing ended, `ClearAllCommands(1, 1)` (0x0069F4B7, the hard clear: what is not static dropped,
 /// the command under way ended as cleared, a static one too). Then its animation is paused (slot 0x4C at 0x0069F4C9),
 /// its next animation (`GetNextAnimation` 0x00695700, AnimBase +0x140) played again from its start (slot 0xB0
-/// `Play(anim, 1.0, -2.0, 1)` at 0x0069F4F1) and its speed set to 0 (slot 0x58 at 0x0069F500); made a creature again,
-/// it is unpaused (0x0069F515) and its speed set back to 1 (0x0069F524). The clips are the host's: each call tells it a
-/// [`StatueChange`], whatever the byte held, as each call plays. The update's statue block, which a statue skips, is
+/// `Play(anim, 1.0, -2.0, 1)` at 0x0069F4F1) and its movement speed multiplier set to 0 (slot 0x58 at 0x0069F500,
+/// `SetMovementSpeedMultiplier` 0x006A3700: a statue ordered to move stands); made a creature again, it is unpaused
+/// (0x0069F515) and its multiplier set back to 1 (0x0069F524), whatever its movement rate effects had made it. The
+/// clips are the host's: each call tells it a [`StatueChange`], whatever the byte held, as each call plays. The update's statue block, which a statue skips, is
 /// the turn's [`Turn::statue_block`](crate::frame::Turn::statue_block). Nothing for a thing that is not a creature. The
 /// clear's ends do their work over `tables` (`World::command_completed`).
 pub fn set_is_statue(world: &mut crate::world::World, tables: &dyn crate::world::game::Data, o: u32, statue: bool) {
@@ -28,6 +29,7 @@ pub fn set_is_statue(world: &mut crate::world::World, tables: &dyn crate::world:
         return;
     };
     x.statue.is_statue = statue; // MOV byte [ESI + 0xC94], AL at 0x0069F4A9
+    x.speed_multiplier = Some(if statue { 0.0 } else { 1.0 }); // slot 0x58 at 0x0069F500, 0x0069F524
     if statue {
         // PUSH 1 / PUSH 1 / CALL 0x0073C930 at 0x0069F4B3: hard and and_static, a static command under way ended too.
         world.clear_all_commands_with(tables, o, true, true);
@@ -39,8 +41,8 @@ pub fn set_is_statue(world: &mut crate::world::World, tables: &dyn crate::world:
 
 /// What one call of `CCCreature::SetIsStatue` (0x0069F4A0) asks of the creature's clips, told to the host
 /// ([`crate::world::World::tell`]) in the order of the calls: a statue's (`statue`) next animation played again from
-/// its start (slot 0xB0's `Play(anim, 1.0, -2.0, 1)` at 0x0069F4F1) and its clips paused at speed 0 (0x0069F4C9,
-/// 0x0069F500); a creature's again unpaused at speed 1 (0x0069F515, 0x0069F524). A message, not a component's state:
+/// its start (slot 0xB0's `Play(anim, 1.0, -2.0, 1)` at 0x0069F4F1) and its clips paused (0x0069F4C9); a creature's
+/// again unpaused (0x0069F515). A message, not a component's state:
 /// the exe plays at each call with no test of the byte it held (0x0069F4A9), so a second freeze replays and a thaw of a
 /// creature thaws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]

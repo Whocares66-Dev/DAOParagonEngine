@@ -5,7 +5,7 @@
 use super::*;
 use crate::game_modes::chargen::gui_char_gen_base::{
     CHAR_GEN_END_HERO_EXIT, CHAR_GEN_END_TELEMETRY_GROUP, CHAR_GEN_END_TELEMETRY_KIND, CHAR_GEN_END_TELEMETRY_VALUE,
-    CharGenEnd, CharGenEndStep as End, handle_message_char_gen_end_message as end,
+    CharGenEnd, CharGenEndStep as End, handle_message_char_gen_end_message,
 };
 use crate::gui::levelup::CHARGEN_END;
 
@@ -147,7 +147,12 @@ fn an_end_takes_its_steps_in_the_exes_order() {
         };
         let message = CharGenEnd { creature, mode, exit };
         assert_eq!(
-            names(&end(&w, &message, given.contains(&Save), given.contains(&Doll))),
+            names(&end_steps(
+                &mut w,
+                &message,
+                given.contains(&Save),
+                given.contains(&Doll)
+            )),
             steps,
             "{case}"
         );
@@ -174,16 +179,16 @@ fn an_end_delivers_one_chargen_end_with_the_messages_words() {
         row("words passed on unread", CharGenEnd { creature: 5, mode: 3, exit: -4, }),
     ];
 
-    let w = world();
+    let mut w = world();
     let module = w.module();
     for Case { case, m } in CASES {
-        let steps = end(&w, &m, true, true);
+        let steps = end_steps(&mut w, &m, true, true);
         assert_eq!(
             steps.iter().filter(|s| matches!(s, End::DeliverNow(_))).count(),
             1,
             "{case}"
         );
-        let e = end_event(&w, &m);
+        let e = end_event(&mut w, &m);
         assert_eq!((e.kind, e.creator, e.target), (CHARGEN_END, module, module), "{case}");
         assert_eq!(e.data.objects(), [m.creature], "{case}");
         assert_eq!(e.data.ints(), [m.mode, m.exit], "{case}");
@@ -198,11 +203,37 @@ fn the_heros_level_up_end_sends_game_laut_0() {
     assert_eq!(CHAR_GEN_END_TELEMETRY_GROUP.to_be_bytes(), *b"GAME");
     assert_eq!(CHAR_GEN_END_TELEMETRY_KIND.to_be_bytes(), *b"LAUT");
     assert_eq!(CHAR_GEN_END_TELEMETRY_VALUE, "0");
-    let w = world();
+    let mut w = world();
     let message = CharGenEnd {
         creature: w.hero(),
         mode: 1,
         exit: CHAR_GEN_END_HERO_EXIT,
     };
-    assert_eq!(end(&w, &message, false, false).first(), Some(&End::SendOnlineTelemetry));
+    assert_eq!(
+        end_steps(&mut w, &message, false, false).first(),
+        Some(&End::SendOnlineTelemetry)
+    );
+}
+
+/// When the hero's level-up ends at exit point 1 with every point spent, the character creation screen shall record the
+/// story so far: the level-up flag is read after CHARGEN_END, whose sys_chargen clears it. [CharGenEnd 0x007FCA90:
+/// 0x007FCC16, 0x007FCC6D, 0x007FCCA5]
+#[test]
+fn the_heros_level_up_reads_its_flag_as_chargen_end_left_it() {
+    let mut w = world();
+    let hero = w.hero();
+    w.interface_mut().can_level_up.insert(hero);
+    let message = CharGenEnd {
+        creature: hero,
+        mode: 1,
+        exit: CHAR_GEN_END_HERO_EXIT,
+    };
+    let mut steps = Vec::new();
+    handle_message_char_gen_end_message(&mut w, &message, true, false, |w, step| {
+        if matches!(step, End::DeliverNow(_)) {
+            w.interface_mut().can_level_up.remove(&hero);
+        }
+        steps.push(step);
+    });
+    assert_eq!(names(&steps), ["telemetry", "event", "record", "clear"]);
 }

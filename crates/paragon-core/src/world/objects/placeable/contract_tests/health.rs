@@ -99,6 +99,16 @@ fn an_empty_placeable_set_dead_is_not_interactive() {
     );
 }
 
+/// When a death effect's command takes an empty placeable's health to 0, the placeable shall clear its interactive
+/// byte as any other write of its health does: the command writes it through the object's slot 0x124. [ExecuteEffect
+/// 0x007AAC10: 0x007AB313-0x007AB33B; SetCurrentHealth 0x0074E8E0: 0x0074E8EA]
+#[test]
+fn an_empty_placeable_killed_by_a_death_effect_is_not_interactive() {
+    let (mut w, p) = alive();
+    crate::game::effects::death::drop_dying_health(&mut no_rules(&mut w).game, p);
+    assert_eq!((w.health_of(p), interactive(&w, p)), (0, false));
+}
+
 /// Whenever a placeable's health is below 1 and its type is removed when dead, the placeable shall have its shapes off
 /// (mask Items alone), a door excepted, whose shapes follow its state. [SetCurrentHealth 0x0074E8E0: 0x0074E90C,
 /// 0x0074E913, 0x0074E92A; UpdateDoorCollision 0x0074E850]

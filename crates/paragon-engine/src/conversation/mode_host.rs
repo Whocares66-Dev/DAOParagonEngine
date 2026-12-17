@@ -127,6 +127,13 @@ impl FrameHost for ModeHost<'_> {
         let_go_line_into(world.ecs_mut(), self.queue);
     }
 
+    fn pregame_unload(&mut self, world: &mut World) {
+        #[cfg(feature = "gui")]
+        crate::ui::saves::pregame_unload(world.ecs_mut());
+        #[cfg(not(feature = "gui"))]
+        let _ = world;
+    }
+
     fn end_cutscene(&mut self, world: &mut World) {
         CutsceneEnd {
             queue: &mut *self.queue,

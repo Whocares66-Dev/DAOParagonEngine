@@ -131,6 +131,29 @@ fn set_full_screen_leaves_the_scene_alone_on_the_stack() {
     assert_eq!(w.game_mode_controller().mode(), GameMode::Gui);
 }
 
+/// The follow tells the interface whether one of the twelve panels is up (what `OnGameModeChanged` 0x0060BC60 asks
+/// of the screens) only where the answer differs: a frame with nothing new leaves the interface's change tick to the
+/// host's systems that wait on it, and a panel shown is told in the frame it is shown.
+#[test]
+fn follow_gui_mode_tells_the_panels_answer_only_where_it_differs() {
+    let mut w = world_in(GameMode::Explore);
+    let mut t = in_game(&[]);
+    let mut follow = GuiModeFollow::default();
+    w.ecs_mut().clear_trackers();
+    t.follow_gui_mode(&mut w, &mut follow);
+    assert!(!w.interface().full_screen_panel);
+    assert!(
+        !w.ecs().is_resource_changed::<Interface>(),
+        "no screen up and nothing asked: the interface is not written"
+    );
+
+    t.full_screens.show_and_push(Screen::Inventory);
+    w.ecs_mut().clear_trackers();
+    t.follow_gui_mode(&mut w, &mut follow);
+    assert!(w.interface().full_screen_panel);
+    assert!(w.ecs().is_resource_changed::<Interface>());
+}
+
 /// Property 6: the world map is refused at its GUI status 0, nothing changed; a name that is no scene pops every
 /// screen.
 #[test]

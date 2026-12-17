@@ -140,7 +140,7 @@ pub fn repair_item_gui(world: &mut World, item: u32) -> GuiItemMove {
     let Some(data) = world.item_mut(item) else {
         return GuiItemMove::default();
     };
-    data.damaged = false;
+    data.damaged = 0;
     GuiItemMove {
         done: true,
         sound_row: Some(REPAIR_SOUND_ROW),

@@ -139,18 +139,17 @@ pub fn end_character(
     Ok(log)
 }
 
-/// `GUICharGenBase::HandleMessage_CharGenEndMessage` (0x007FCA90) on the script world: the steps of
-/// [`paragon_core::game_modes::chargen::gui_char_gen_base::handle_message_char_gen_end_message`] run in order,
+/// Part of `GUICharGenBase::HandleMessage_CharGenEndMessage` (0x007FCA90): the script world's steps of
+/// [`paragon_core::game_modes::chargen::gui_char_gen_base::handle_message_char_gen_end_message`], each run at its turn,
 /// `after_event` right after the CHARGEN_END event. `paperdoll` is whether the creation screen is up with its
 /// paperdoll. The event and the drain are run here; every other step is given to `host` at its turn, which has the
-/// screen's: the loading mode creation's end asks for (the front end left for the game; the area loaded is the one the
-/// drained events ask for, `MODULE_CHARGEN_DONE`'s Campaign_ChargenDone, world/transition.rs `begin_loading(7)`), the
-/// `CharGenCreature` token (the tree's) and the paperdoll's pictures of the hero (`UpdateCharacterPortrait` 0x007B2AF0,
-/// which the creation screen's host has the portraits' studio write, ui/portrait.rs) and the hero's stats file after
-/// them (`WriteHeroStatsXml` 0x007B8ED0, ui/portrait.rs's `write_hero_stats_xml`). The story so far is recorded here,
-/// on the world (`RecordStorySoFarLevelUp` 0x00646740, [`paragon_core::world::World::record_story_so_far_level_up`]).
-/// Not ported, so nothing a host does: the online telemetry (the online service's). An event whose script fails
-/// is the error answered, after the steps that follow it (the exe has no such stop; `after_event` alone is skipped).
+/// screen's: the loading mode's screens (the front end left for the game), the `CharGenCreature` token (the tree's) and
+/// the paperdoll's pictures of the hero (`UpdateCharacterPortrait` 0x007B2AF0, which the creation screen's host has the
+/// portraits' studio write, ui/portrait.rs) and the hero's stats file after them (`WriteHeroStatsXml` 0x007B8ED0,
+/// ui/portrait.rs's `write_hero_stats_xml`). The story so far is recorded here, on the world
+/// (`RecordStorySoFarLevelUp` 0x00646740, [`paragon_core::world::World::record_story_so_far_level_up`]). Not ported, so
+/// nothing a host does: the online telemetry (the online service's). An event whose script fails is the error
+/// answered, after the steps that follow it (the exe has no such stop; `after_event` alone is skipped).
 pub fn char_gen_end(
     world: &mut World,
     install: &paragon_assets::Index,
@@ -165,69 +164,36 @@ pub fn char_gen_end(
     // stats (0x007FCC99 to 0x007FCD0D), and its drain at 0x007FCD12 is reached either way. The client is made with the
     // object, so it is passed as present.
     let save_game = true;
-    let steps = paragon_core::game_modes::chargen::gui_char_gen_base::handle_message_char_gen_end_message(
-        world, message, save_game, paperdoll,
-    );
     let mut after_event = Some(after_event);
     let mut log = Vec::new();
     let mut failed = None;
-    for step in steps {
-        match step {
-            CharGenEndStep::SetGameModeLoading => {
-                // `GUICharGenBase::HandleMessage_CharGenEndMessage` (0x007fcae4..0x007fcb35):
-                // before `CHARGEN_END` and the queued-event drain, queue a forced `GameMode::Loading`
-                // transition to the campaign `.cif`'s `entry_area` (empty waypoint so
-                // `campaign_entry_start` resolves `entry_position`/`entry_orientation`). If a script
-                // then calls `DoAreaTransition` (e.g. `sp_module`'s `Campaign_ChargenDone`),
-                // `GameModeController::set_game_mode` replaces this queued transition in-place
-                // (0x00641534..0x006415A7); otherwise (e.g. `PC_GAMER_TALE`, whose `pcg_module` falls
-                // through to `module_core`), creation exits directly into `entry_area`.
-                let entry_area = world.module_lists().entry_area.clone();
-                if !entry_area.is_empty() {
-                    let caller = world.module();
-                    world.game_mode_controller_mut().set_game_mode(
-                        paragon_core::gui::GameMode::Loading,
-                        true,
-                        Some(paragon_core::gui::ModeData::Loading(
-                            paragon_core::game_modes::game_mode_loading::LoadingRequest::AreaTransition(
-                                paragon_core::game_modes::game_mode_loading::ArrivalPoint {
-                                    area: entry_area,
-                                    waypoint: String::new(),
-                                    caller,
-                                },
-                            ),
-                        )),
-                    );
-                }
-                host(&CharGenEndStep::SetGameModeLoading);
-            }
-            CharGenEndStep::DeliverNow(event) => {
-                let (kind, target) = (event.kind, event.target);
-                match event_now(world, install, cache, talks, target, *event) {
-                    Ok(ran) => {
-                        log.extend(ran);
-                        if let Some(after) = after_event.take() {
-                            after(world);
-                        }
+    let data = super::install_data::InstallData::new(install, talks);
+    let run = |world: &mut World, step| match step {
+        CharGenEndStep::DeliverNow(event) => {
+            let (kind, target) = (event.kind, event.target);
+            match event_now(world, install, cache, talks, target, *event) {
+                Ok(ran) => {
+                    log.extend(ran);
+                    if let Some(after) = after_event.take() {
+                        after(world);
                     }
-                    Err(e) => failed = Some(format!("event {kind}: {e}")),
                 }
+                Err(e) => failed = Some(format!("event {kind}: {e}")),
             }
-            CharGenEndStep::RecordStorySoFarLevelUp => {
-                let data = super::install_data::InstallData::new(install, talks);
-                world.record_story_so_far_level_up(&data);
-            }
-            CharGenEndStep::AiMasterUpdate => {
-                let mut scripts = super::InstallScripts {
-                    install,
-                    cache: &cache.0,
-                };
-                let data = super::install_data::InstallData::new(install, talks);
-                log.extend(paragon_core::scripting::events::dispatch(world, &mut scripts, &data).log);
-            }
-            other => host(&other),
         }
-    }
+        CharGenEndStep::RecordStorySoFarLevelUp => world.record_story_so_far_level_up(&data),
+        CharGenEndStep::AiMasterUpdate => {
+            let mut scripts = super::InstallScripts {
+                install,
+                cache: &cache.0,
+            };
+            log.extend(paragon_core::scripting::events::dispatch(world, &mut scripts, &data).log);
+        }
+        other => host(&other),
+    };
+    paragon_core::game_modes::chargen::gui_char_gen_base::handle_message_char_gen_end_message(
+        world, message, save_game, paperdoll, run,
+    );
     if let Some(e) = failed {
         return Err(e);
     }
@@ -485,6 +451,36 @@ mod chargen_tests {
             party: paragon_core::game::party::membership::members(w),
             appearance: w.model_state(hero).unwrap().appearance,
         }
+    }
+
+    /// The hero's level-up confirmed with every point spent is recorded in the story so far: CHARGEN_END's sys_chargen
+    /// clears the level-up flag, which the handler reads after the delivery (CharGenEnd 0x007FCA90: 0x007FCC16,
+    /// 0x007FCC6D, 0x007FCCA5).
+    #[test]
+    fn a_level_up_confirmed_with_its_points_spent_records_the_story_so_far() {
+        let c = chargen(3, 1, 2, 4, &[(4, 3), (3, 2)], &[100011, 10001, 10104]);
+        let Some((mut world, install)) = made(&c) else { return };
+        let hero = world.hero();
+        world.interface_mut().story_so_far.level_ups.clear();
+        world.interface_mut().can_level_up.insert(hero);
+        let end = CharGenEnd {
+            creature: hero,
+            mode: 1,
+            exit: 1,
+        };
+        char_gen_end(
+            &mut world,
+            &install,
+            &ScriptCache::default(),
+            None,
+            &end,
+            false,
+            |_| {},
+            |_| {},
+        )
+        .unwrap();
+        assert!(!world.interface().can_level_up.contains(&hero));
+        assert_eq!(world.interface().story_so_far.level_ups.len(), 1);
     }
 
     /// What the game makes of each origin's hero (Eluvian's `chargen`, the choices below, read once the area has

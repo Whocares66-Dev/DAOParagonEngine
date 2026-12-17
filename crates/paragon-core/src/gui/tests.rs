@@ -259,15 +259,20 @@ fn addrecipe_is_reached_by_its_word_in_any_case() {
     assert_eq!(f.game.world.party_recipes(), [12, 7]);
 }
 
-/// An install with one whole add-in, DAO_PRC_CP_1.
+/// An install with one mounted add-in, DAO_PRC_CP_1.
 struct AddIns;
 
 impl crate::world::game::Data for AddIns {
-    fn addin_whole(&self, uid: &str) -> bool {
-        uid.eq_ignore_ascii_case("DAO_PRC_CP_1")
-    }
-    fn addin_count(&self) -> usize {
-        1
+    fn prc(&self) -> Option<Arc<crate::app::add_ins::Prc>> {
+        use crate::app::add_ins::{AddInRecord, Prc};
+        let record = AddInRecord {
+            uid: "DAO_PRC_CP_1".into(),
+            module: "Single Player".into(),
+            enabled: true,
+            meets_requirements: true,
+            ..Default::default()
+        };
+        Some(Arc::new(Prc::for_campaign(vec![record], false, "Single Player")))
     }
     fn ini_value(&self, section: &str, key: &str) -> Option<String> {
         match (section, key) {
@@ -402,17 +407,11 @@ fn is_prc_available(data: Option<&dyn crate::world::game::Data>, below: &[Value]
 }
 
 /// IsPRCAvailable answers TRUE where the add-in manager lists an add-in (its count above 0, `SETG` at 0x0066D97E), and
-/// FALSE where the manager lists none (0x0066D9CE): an install with none, and no install. It pops nothing: what the
+/// FALSE where neither manager lists anything (0x0066D9CE): an install with none, and no install. It pops nothing: what the
 /// script pushed before the call stays under its answer (StackPushInteger at 0x0066D9DF is its one stack operation).
 #[test]
 fn is_prc_available_0x0066d930_answers_whether_an_add_in_is_listed_and_pops_nothing() {
-    assert_eq!(crate::world::game::Data::addin_count(&AddIns), 1);
     assert_eq!(is_prc_available(Some(&AddIns), &[]), [Value::Int(1)]);
-    assert_eq!(
-        crate::world::game::Data::addin_count(&RunCutscene),
-        0,
-        "the fixture lists no add-in"
-    );
     assert_eq!(is_prc_available(Some(&RunCutscene), &[]), [Value::Int(0)]);
     assert_eq!(is_prc_available(None, &[]), [Value::Int(0)]);
     let below = [Value::Int(7), Value::String(Arc::from("x"))];

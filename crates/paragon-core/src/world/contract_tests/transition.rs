@@ -260,6 +260,39 @@ fn a_pool_member_out_of_the_party_arrives_inactive_at_its_place_and_a_follower_i
     );
 }
 
+/// When the party is placed, a pool member out of the active party shall be deactivated by its own SetActive(0), which
+/// drops the commands it has waiting (not static), as a member put on the bench at camp has.
+/// [`GameModeLoading::PlaceParty` 0x006C73C0: `creature->SetActive(0)`, `CCCreature::SetActive` 0x006B5D90 ->
+/// `CCObject::SetActive` 0x00698CD0's `ClearAllCommands(1, 1)` 0x0073C930]
+#[test]
+fn a_pool_member_out_of_the_party_is_deactivated_by_its_own_set_active() {
+    let (mut w, _, _, _) = party_crossing();
+    let elsewhere = area(&mut w, "elsewhere");
+    let away = object(
+        &mut w,
+        elsewhere,
+        ObjectType::Creature,
+        "away",
+        Vec3::new(1.0, 2.0, 0.0),
+    );
+    follower_state(&mut w, away, 3);
+    w.set_active(away, true);
+    w.orders_mut(away)
+        .unwrap()
+        .commands
+        .push_back(crate::game::commands::CommandData {
+            kind: crate::game::commands::MOVE_TO_LOCATION,
+            ..crate::game::commands::CommandData::default()
+        });
+    assert!(is_active(&w, away), "active before the arrival");
+    place_party(&mut w, arrival(), |_, spot| Some(spot));
+    assert!(!is_active(&w, away));
+    assert!(
+        w.orders(away).unwrap().commands.is_empty(),
+        "its waiting command dropped"
+    );
+}
+
 /// When the party is placed, the area transition shall immediately bring each pool member over as the same object, with
 /// the immortal and plot flags and locals it left with, in the active party or not. [`GameModeLoading:: PlaceParty`
 /// 0x006C73C0: the area's add, slot +0xF8]

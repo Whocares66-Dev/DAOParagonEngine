@@ -50,7 +50,7 @@ pub fn gui_opened(game: &mut Game<'_>, scene: i32, container: bool) -> bool {
     // The scene's training event goes through the tutorial control (`TutorialControl::SendEvent(kind, 0)` at
     // 0x0060AEB0's tail), so only a training step waiting for it hears it, on the controlled creature.
     if let Some(kind) = super::training_event(scene, container) {
-        send_training_event(game, kind, None);
+        send_training_event(game, kind, 0);
     }
     true
 }

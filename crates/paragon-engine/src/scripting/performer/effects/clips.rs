@@ -39,7 +39,9 @@ pub(super) fn pose_clip(
 /// (`SEffectsHolder_OnSyncEffectApplied` 0x006B9237) and set only by `StartRootMotionLunge` (0x006A3C86) and
 /// `DisableControllerCollision` (0x006A0DFB), a swing's lunge and a death's controller-off, not by an effect's own
 /// start, which leaves it with the targets and the end time (`RootMotion::Start` 0x00A65BD0 writes neither); a placed
-/// play then writes the placement's (`ApplyAnimationPlacement` 0x007A3370).
+/// play then writes the placement's (`ApplyAnimationPlacement` 0x007A3370, the record's `place_toward`), and a placement
+/// that turns the creature clears its movement controller's desired facing (`SetDesiredFacing` of the zero vector at
+/// 0x007A33CB), so the controller does not turn it back.
 pub(in crate::scripting) fn start_motion(
     entity: Entity,
     install: &paragon_assets::Index,
@@ -77,6 +79,11 @@ pub(in crate::scripting) fn start_motion(
                 record.place_toward(p.position, p.facing, end);
             }
         });
+        if placed.is_some_and(|p| p.facing.is_some())
+            && let Some(mut walker) = world.get_mut::<crate::world::level::Walker>(entity)
+        {
+            walker.desired_facing = paragon_core::math::Vec3::ZERO;
+        }
     }
 }
 

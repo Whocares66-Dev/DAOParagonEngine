@@ -225,12 +225,12 @@ impl<C> RootMotion<C> {
         self.clear_flags();
     }
 
-    /// `AnimBase::StopAnimation` (0x00A606B0), its root motion's half, for the stopped clip named `clip` (its animation
-    /// tree node's name, as the stop is given it): where a clip is held (+0xC0 of the set, tested at 0x00A606C1) and
-    /// its row's name (`GdaTables::GetAnimNameOrEmpty` 0x005CB810 of the clip's +0xC, called at 0x00A606C9;
-    /// [`crate::animation::rows::name_or_empty`]) is `clip`, compared with case (`std::operator==` 0x004C0DE0, called
-    /// at 0x00A606D4), the root motion is reset ([`Self::reset`], the call at 0x00A606E3). Any other clip stopped, or a
-    /// lunge (no clip held), leaves it running. Answers whether it was reset.
+    /// Part of `AnimBase::StopAnimation` (0x00A606B0): its root motion's half, for the stopped clip named `clip` (its
+    /// animation tree node's name, as the stop is given it): where a clip is held (+0xC0 of the set, tested at
+    /// 0x00A606C1) and its row's name (`GdaTables::GetAnimNameOrEmpty` 0x005CB810 of the clip's +0xC, called at
+    /// 0x00A606C9; [`crate::animation::rows::name_or_empty`]) is `clip`, compared with case (`std::operator==`
+    /// 0x004C0DE0, called at 0x00A606D4), the root motion is reset ([`Self::reset`], the call at 0x00A606E3). Any other
+    /// clip stopped, or a lunge (no clip held), leaves it running. Answers whether it was reset.
     pub fn stop_animation(&mut self, data: &dyn crate::world::game::Data, clip: &str) -> bool {
         let Some(row) = self.clip_row.filter(|_| self.clip.is_some()) else {
             return false;

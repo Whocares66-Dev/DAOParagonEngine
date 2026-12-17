@@ -249,12 +249,9 @@ fn party_after_talk(
             // IsStillPerceived asks the rooms' view and the eye-to-eye ray alone.
             let view = |w: &ScriptWorld, a, b| level.as_ref().is_none_or(|g| g.views(w, a, b));
             let ray = |w: &ScriptWorld, a, b| level.as_ref().is_none_or(|g| g.sees(w, a, b));
-            paragon_core::game::party::follow::party_after_conversation(
-                ScriptWorld::from_ecs_mut(world),
-                Some(&ground),
-                &view,
-                &ray,
-            );
+            ScriptWorld::from_ecs_mut(world).with_installed_tables(|f| {
+                paragon_core::game::party::follow::party_after_conversation(f, Some(&ground), &view, &ray);
+            });
         });
     }
     *talking = playing;

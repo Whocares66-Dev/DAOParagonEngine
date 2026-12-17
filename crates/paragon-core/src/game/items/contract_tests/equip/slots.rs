@@ -181,7 +181,7 @@ fn an_item_choosing_its_slot_takes_the_first_it_fits_that_it_may_have() {
         }
         let item = b.item_of(base);
         if matches!(held, Damaged) {
-            b.data(item).damaged = true;
+            b.data(item).damaged = 1;
         }
         let found = b.with(|f| crate::game::items::equipment::find_location_for(&mut f.game, c, item));
         assert_eq!(found, expect.map(|slot| (slot, SET_0)), "{case}");
@@ -303,7 +303,7 @@ fn a_slot_that_refuses_leaves_the_item_where_it_was() {
             }
             DamagedItem => {
                 let boots = b.loose("boots");
-                b.data(boots).damaged = true;
+                b.data(boots).damaged = 1;
                 (boots, BOOTS, None)
             }
             NoEquippableSlotsColumn => (b.item_of(NO_COLUMN_BASE), MAIN, None),
@@ -330,7 +330,7 @@ fn a_refused_equip_runs_nothing_after_the_move() {
     let hero = b.w.hero();
     let arrows = b.loose("arrows");
     assert!(b.equip(hero, arrows, AMMO, ACTIVE));
-    b.training(TRAINING_EQUIP, None);
+    b.training(TRAINING_EQUIP, 0);
     let sword = b.loose("sword");
     assert!(
         !b.equip(hero, sword, CHEST, ACTIVE),
@@ -507,7 +507,7 @@ fn unequip_item_moves_the_item_wherever_it_is_into_the_backpack() {
 #[test]
 fn a_backpack_that_refuses_leaves_the_unequip_undone() {
     let mut b = Bench::new();
-    let hero = b.training(TRAINING_UNEQUIP, None);
+    let hero = b.training(TRAINING_UNEQUIP, 0);
     let bow = b.loose("bow");
     let arrows = b.loose("arrows");
     assert!(b.equip(hero, bow, MAIN, ACTIVE) && b.equip(hero, arrows, AMMO, ACTIVE));
@@ -562,21 +562,32 @@ impl Move {
 
 /// When a member of the active party equips or unequips an item, the creature shall immediately send the tutorial the
 /// event 1071 or 1070 with the item's slot. [`CCCreature::Equip` 0x006BCBA4 sends 1071, `Unequip` 0x006B788D sends
-/// 1070, `TutorialControl::SendEvent` 0x00693290 compares the slot] Lodged here, the tutorial's at its rollout: its
-/// script runs only where the step waits for that event and slot.
+/// 1070, `TutorialControl::SendEvent` 0x00693290 passes slot 0 or the slot waited for] Lodged here, the tutorial's at
+/// its rollout: its script runs only where the step waits for that event, and the slot is 0 or the one waited for.
 #[test]
 fn the_tutorial_hears_an_equip_and_an_unequip_with_their_slot() {
     use Move::{EquipMain, OutsiderEquipMain, OutsiderUnequipWorn, TwoHanderOverShield, UnequipFromChest, UnequipWorn};
-    const LISTED: Option<u64> = Some(LIST_LOCATION_SLOT);
-    let cases: [(&str, Option<u64>, Move, bool); 8] = [
-        ("an equip into the slot waited for", Some(0), EquipMain, RUNS),
-        ("an equip into another slot", Some(1), EquipMain, DOES_NOT_RUN),
-        ("an equip outside the party", None, OutsiderEquipMain, DOES_NOT_RUN),
-        ("an unequip of the slot waited for", Some(0), UnequipWorn, RUNS),
-        ("an unequip outside the party", None, OutsiderUnequipWorn, DOES_NOT_RUN),
+    const LISTED: i32 = LIST_LOCATION_SLOT;
+    let cases: [(&str, i32, Move, bool); 9] = [
+        ("an equip into the slot waited for", 0, EquipMain, RUNS),
+        (
+            "an equip into slot 0 passes a wait for another slot",
+            1,
+            EquipMain,
+            RUNS,
+        ),
+        (
+            "an unequip of slot 0 passes a wait for another slot",
+            1,
+            UnequipWorn,
+            RUNS,
+        ),
+        ("an equip outside the party", 0, OutsiderEquipMain, DOES_NOT_RUN),
+        ("an unequip of the slot waited for", 0, UnequipWorn, RUNS),
+        ("an unequip outside the party", 0, OutsiderUnequipWorn, DOES_NOT_RUN),
         ("a chest item is slot 255", LISTED, UnequipFromChest, RUNS),
-        ("a chest item, not main hand", Some(0), UnequipFromChest, DOES_NOT_RUN),
-        ("a two-hander's off hand", Some(1), TwoHanderOverShield, RUNS),
+        ("a chest item, not main hand", 0, UnequipFromChest, DOES_NOT_RUN),
+        ("a two-hander's off hand", 1, TwoHanderOverShield, RUNS),
     ];
     for (case, waits, mover, heard) in cases {
         let kind = mover.event();

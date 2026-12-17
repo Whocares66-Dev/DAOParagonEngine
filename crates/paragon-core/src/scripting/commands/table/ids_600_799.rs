@@ -66,7 +66,7 @@ pub(super) const fn register(t: &mut [Option<Handler>; COMMANDS]) {
     t[n::RESET_REACTION as usize] = Some(|f, m, _, _| f.reset_reaction(m));
     t[n::SPAWN_BODY_BAG as usize] = Some(|f, m, _, args| f.spawn_body_bag(m, args));
     t[n::GET_OBJECTS_IN_SHAPE as usize] = Some(full_handler!(get_objects_in_shape));
-    t[n::WARNING as usize] = Some(|f, m, _, _| f.warning(m));
+    t[n::WARNING as usize] = Some(super::ignore_string);
     t[n::GET_ITEM_POSSESSED_BY as usize] = Some(|f, m, _, _| f.get_item_possessed_by(m));
     t[n::SET_OBJECT_INTERACTIVE as usize] = Some(|f, m, _, args| f.set_object_interactive_command(m, args));
     t[n::GET_OBJECT_INTERACTIVE as usize] = Some(full_handler!(get_standing_int));

@@ -10,7 +10,6 @@ use crate::game::commands::{
 use crate::game::effects::animation;
 use crate::game::effects::death;
 use crate::game::items::can_use;
-use crate::game::party::membership;
 use crate::scripting::event_types::command_complete;
 use crate::scripting::events::Queued;
 use crate::scripting::value::OBJECT_INVALID;
@@ -90,26 +89,15 @@ impl World {
         if !pending {
             return;
         }
-        if self.placeable(object).is_some() {
-            // Use the placeable's SetActive so its walk patch is lifted with the physical shapes.
-            crate::world::objects::script_commands::set_active(
-                &mut crate::game::Game::new(self, tables, None),
-                object,
-                false,
-            );
-            return;
-        }
-        let member = membership::in_party(self, object);
-        let Some(a) = self.activity_mut(object) else { return };
-        a.deactivating = false;
-        if member {
-            return;
-        }
-        crate::world::state::object::set_object_active(self, object, false); // CCObject::SetActive 0x00698CD0
-        let Some(o) = self.orders_mut(object) else { return };
-        // ClearAllCommands(1, 1) (0x0073C930): nothing is under way now; what waits not static is dropped, silently
-        // (0x0073C985), a static one kept.
-        o.commands.retain(|c| c.is_static);
+        // The object's own `SetActive(0)` (the virtual at slot 0x140, 0x00746DA9 and 0x00746EEF): a creature's
+        // (`CCCreature::SetActive` 0x006B5D90: a member of the active party only loses the mark; else its scene, its
+        // effects' visuals, its pair, its triggers, its pool reference made available and its waiting commands not
+        // static dropped, `ClearAllCommands(1, 1)` 0x0073C930), a placeable's (its walk patch lifted with its shapes).
+        crate::world::objects::script_commands::set_active(
+            &mut crate::game::Game::new(self, tables, None),
+            object,
+            false,
+        );
     }
 
     /// What the shared end does to a creature once COMMAND_COMPLETE is sent (`Commands::EndShared` 0x00746900,

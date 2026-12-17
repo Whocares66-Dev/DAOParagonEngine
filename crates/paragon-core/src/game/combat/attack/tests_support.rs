@@ -320,7 +320,7 @@ pub(crate) fn weapon(w: &mut World, base_item: i32) -> u32 {
 pub(crate) fn ranged(w: &mut World, data: Option<&dyn Data>, c: u32) -> bool {
     let mut f = crate::scripting::delivery::functions(w);
     f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
-    crate::game::combat::attack::reach::has_ranged_weapon(&mut f.game, c)
+    crate::game::items::equipment::has_ranged_weapon(f.game.world, f.game.tables, c)
 }
 
 /// For `Commands::AttackStart`: apr_base (2) every row a humanoid, `PerSpace` 0.35 for row 1, 0.45 for row 5, 0.25 for

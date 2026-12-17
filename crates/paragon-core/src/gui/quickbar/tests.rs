@@ -452,7 +452,7 @@ impl Rig {
         self.w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting {
             step: 1,
             kind: 0x428,
-            event: None,
+            event: 0,
         });
     }
 }
@@ -2163,4 +2163,19 @@ fn a_lost_ability_is_emptied_from_the_current_quickbar_only() {
         k
     };
     assert_eq!(held, [(0, 3), (1, 9)]);
+}
+
+/// SetQuickslot (0x0071F230) cannot get a template from a plot item.
+/// FindAbilityItem (0x006A6400) searches the Backpack location alone.
+#[test]
+fn plot_only_item_cannot_supply_a_quickslot_template() {
+    let mut r = Rig::new();
+    let item = r.pack_item(POTION, "potion", "gen_im_potion");
+    r.w.item_mut(item).unwrap().plot = true;
+    r.set(5, POTION, "Potion", "");
+    assert!(r.slot(5).is_none());
+    assert_eq!(
+        crate::game::combat::ability::item_for_use(&r.w, r.hero, POTION, "Potion", OBJECT_INVALID),
+        None
+    );
 }

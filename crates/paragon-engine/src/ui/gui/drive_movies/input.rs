@@ -21,7 +21,6 @@ pub(super) struct WindowInput {
     pub(super) remote_down: [bool; 3],
     /// The remote control is at the window (`GuiInput::attend`): the movies keep their focus flag.
     pub(super) remote_focus: bool,
-    pub(super) shift: bool,
     pub(super) layout: u16,
     pub(super) taken: GuiTaken,
 }
@@ -186,7 +185,6 @@ fn collect_input(
         pointer_buttons,
         remote_down,
         remote_focus,
-        shift,
         layout,
         taken,
     }

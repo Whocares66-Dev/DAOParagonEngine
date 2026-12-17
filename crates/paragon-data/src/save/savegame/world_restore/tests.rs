@@ -432,3 +432,29 @@ fn a_loaded_creature_has_its_templates_animation_base() {
     assert_eq!(load("hero"), (SHAPE_ROW, Some(TEMPLATE_ROW)));
     assert_eq!(load("unknown"), (SHAPE_ROW, None), "no template read, no base made");
 }
+
+#[test]
+fn audit_save_failed_pool_template_does_not_leave_a_follower() {
+    // CCParty::Load 0x00637D50 deletes a creature when CCCreature::Load 0x006ABDC0
+    // cannot load its saved template (LoadTemplate 0x006A27B0).
+    let root = std::env::temp_dir().join(format!("absent-utc-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("packages/core/data")).unwrap();
+    let install = paragon_assets::Index::build(&root, None, None).unwrap();
+    let (mut world, _) = crate::save::test_support::party_area();
+    let mut save = empty_save();
+    save.party = Some(SavedParty {
+        pool: vec![SavedCreature {
+            id: Some(9001),
+            template: Some("absent".into()),
+            follower_state: Some(1),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    super::party::read_party(
+        &mut paragon_core::scripting::delivery::functions(&mut world),
+        &install,
+        &save,
+    );
+    assert!(world.get(9001).is_none());
+}

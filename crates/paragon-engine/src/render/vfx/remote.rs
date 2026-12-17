@@ -64,27 +64,19 @@ pub(crate) fn remote_materials(
     };
     // Only successful applications compete. The last one in DAO order wins, even for
     // a new owner whose component won't be visible until commands are flushed.
-    for &RemoteUpdate {
-        entity,
-        attached,
-        removed,
-        ..
-    } in &choices.updates
-    {
-        let Ok((_, mut e)) = effects.get_mut(entity) else {
-            continue;
-        };
-        let owner = e.owner;
+    for &RemoteUpdate { attached, chosen, .. } in &choices.updates {
         // The crust attach lays its material (0x0054D860, slot 7: 0x00568C90). Then the selection on apply
         // (0x007A00A0, flag set) may lay one of strictly higher priority.
-        if !e.remote_attached {
+        if let Some(entity) = attached
+            && let Ok((_, mut e)) = effects.get_mut(entity)
+        {
             e.remote_attached = true;
             let dependents = crust_attached(&e.asset).then_some(paragon_core::rendering::remote_material::Dependent {
                 object_attach: true,
                 child: entity,
             });
             if let Some((owner, child)) =
-                paragon_core::rendering::remote_material::on_attached(Some(owner), Some(entity))
+                paragon_core::rendering::remote_material::on_attached(Some(e.owner), Some(entity))
                 && let Some(effect) = paragon_core::rendering::remote_material::on_object_attached(
                     Some(&child),
                     e.remote.map(|_| child),
@@ -94,14 +86,8 @@ pub(crate) fn remote_materials(
                 lay(owner, effect);
             }
         }
-        // On removal (0x007A0150, flag clear) the selection starts from a baseline of zero.
-        if e.removed && !e.remote_removed {
-            e.remote_removed = true;
-        }
-        for chosen in [attached, removed].into_iter().flatten() {
-            if let Some(effect) = apply_remote_material(&effects, chosen) {
-                lay(owner, effect);
-            }
+        if let Some((effect, owner)) = chosen.and_then(|top| apply_remote_material(&effects, top)) {
+            lay(owner, effect);
         }
     }
     let mut resolve = |effect| {
@@ -239,62 +225,55 @@ impl Drop for RemoteChoices {
 }
 
 struct RemoteUpdate {
-    entity: Entity,
+    /// A picture whose attach is seen now; none for a removal.
+    attached: Option<Entity>,
     sort: (i32, usize),
-    attached: Option<(u32, i32)>,
-    removed: Option<(u32, i32)>,
+    /// The holder's choice: at the attach with the flag set, at the removal with it clear.
+    chosen: Option<(u32, i32)>,
 }
 
-/// The holder's choice (core's `covering_visual`, 0x0079F7A0) for each effect [`remote_materials`] will ask it for,
-/// read over the rules: of the effect of its key, its flag `applying` at the attach and clear at the removal; an effect
-/// its holder no longer lists is not applied.
+/// The holder's choice (core's `covering_visual`, `SelectTopEffectVisual` 0x0079F7A0) for each effect
+/// [`remote_materials`] will ask it for: at each picture's attach, its flag `applying` set (`ApplyVisualEffect`
+/// 0x007A00A0; an effect its holder no longer lists is not applied); at each stop the rules order
+/// (`RemoveVisualEffect` 0x007A0150, which chooses again at 0x007A0185 whether or not its picture outlives the stop),
+/// clear.
 pub(crate) fn remote_choices(
     table: Res<paragon_core::world::state::object_table::Objects>,
     holders: Query<&paragon_core::world::state::effects_holder::Effects>,
+    mut told: MessageReader<paragon_core::game::effects::visuals::VisualOrder>,
     effects: Query<(Entity, &VisualEffect)>,
     install: Res<crate::world::level::Install>,
 ) -> RemoteChoices {
-    use paragon_core::game::effects::EffectData;
+    use paragon_core::game::effects::visuals::{Order, VisualOrder};
 
-    // ApplyVisualEffect stores the named row in engine int 2, even before the visual is made.
-    const VISUAL_ROW: usize = 2;
     let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-    let row_of = |effect: &EffectData| effect.engine.ints().get(VISUAL_ROW).copied().unwrap_or_default();
     let choose = |(holder, id): (u32, i32), applying: bool| {
-        let effects = holders.get(table.entity(holder)?).ok()?;
-        let effect = effects.valid_of(id);
-        let priority = |row| paragon_core::rendering::emitter::get_row_priority(&data, row as u32);
-        let mut best = if applying { priority(row_of(effect?)) } else { 0 };
-        let exclude = effect.filter(|_| !applying).map(|effect| effect.id);
-        let mut top = None;
-        for effect in effects.valid().filter(|effect| Some(effect.id) != exclude) {
-            let row = row_of(effect);
-            if row != 0 {
-                let value = priority(row);
-                if value > best {
-                    best = value;
-                    top = Some(effect);
-                }
-            }
+        let listed = &holders.get(table.entity(holder)?).ok()?.0;
+        let effect = listed.valid_of(id);
+        if applying && effect.is_none() {
+            return None;
         }
-        top.filter(|effect| effect.visual.is_made())
-            .map(|effect| (holder, effect.id))
+        paragon_core::game::effects::covering_visual(&data, listed, effect, applying).map(|top| (holder, top))
     };
     let mut updates = REMOTE_UPDATES.take();
-    for (order, (entity, e)) in effects.iter().enumerate() {
-        let attached = !e.remote_attached;
-        let removed = e.removed && !e.remote_removed;
-        if attached || removed {
+    for (order, (entity, e)) in effects.iter().enumerate().filter(|(_, (_, e))| !e.remote_attached) {
+        updates.push(RemoteUpdate {
+            attached: Some(entity),
+            // Equal effect ids were handled in query order.
+            sort: (e.key.map_or(i32::MAX, |k| k.1), order),
+            chosen: e.key.and_then(|key| choose(key, true)),
+        });
+    }
+    for told in told.read() {
+        if let &VisualOrder::Visual(Order::Stop { holder, id, .. }) = told {
             updates.push(RemoteUpdate {
-                entity,
-                // Equal effect ids were handled in query order.
-                sort: (e.key.map_or(i32::MAX, |k| k.1), order),
-                attached: e.key.filter(|_| attached).and_then(|key| choose(key, true)),
-                removed: e.key.filter(|_| removed).and_then(|key| choose(key, false)),
+                attached: None,
+                sort: (id, usize::MAX),
+                chosen: choose((holder, id), false),
             });
         }
     }
-    updates.sort_unstable_by_key(|update| update.sort);
+    updates.sort_by_key(|update| update.sort);
     RemoteChoices { updates }
 }
 
@@ -315,15 +294,15 @@ pub(crate) fn crust_attached(asset: &EffectAsset) -> bool {
 }
 
 /// `VfxManager::ApplyRemoteMaterial` (0x0079ECA0) on the top effect `SelectTopEffectVisual` (0x0079F7A0) chose, by its
-/// key: the visual playing for it (not one already taken off) is the effect whose material the owner lays (the object's
+/// key: the visual playing for it (not one already taken off) is the effect whose material its owner lays (the object's
 /// 0x00546350) if it is crust-attached with one (0x0079ECB8); none chosen, or one that does not lay, gives none and
-/// leaves the material laid as it is.
-fn apply_remote_material(effects: &Query<(Entity, &mut VisualEffect)>, top: (u32, i32)) -> Option<Entity> {
+/// leaves the material laid as it is. The answer is the effect and its owner.
+fn apply_remote_material(effects: &Query<(Entity, &mut VisualEffect)>, top: (u32, i32)) -> Option<(Entity, Entity)> {
     effects
         .iter()
         .find(|(_, e)| e.key == Some(top) && !e.removed)
         .filter(|(_, e)| e.remote.is_some() && crust_attached(&e.asset))
-        .map(|(entity, _)| entity)
+        .map(|(entity, e)| (entity, e.owner))
 }
 
 #[cfg(test)]
@@ -398,6 +377,7 @@ mod tests {
         });
 
         world.init_resource::<paragon_core::world::state::object_table::Objects>();
+        world.init_resource::<Messages<paragon_core::game::effects::visuals::VisualOrder>>();
         world
     }
 
@@ -416,6 +396,69 @@ mod tests {
     }
 
     type CharacterMesh = MeshMaterial3d<crate::render::material::character::DaoCharacter>;
+
+    /// RemoveVisualEffect (0x007A0150) chooses again (0x0079F7A0, at 0x007A0185) even where StopEffect destroys the
+    /// picture at once: the lower crust's tint is laid again.
+    #[test]
+    fn removing_clipless_top_crust_restores_lower_tint() {
+        use crate::scripting::install_data::test_table;
+        use crate::world::level::Install;
+        use paragon_core::game::effects::visuals::{Order, VisualOrder};
+        use paragon_core::game::effects::{EffectData, Visual};
+        use paragon_core::world::state::{effects_holder::Effects, object_table::ObjectId};
+        use paragon_formats::gda::Cell::{Int, Text};
+        let mut world = remote_world();
+        let index = &world.resource::<Install>().0;
+        index.add_virtual_file(
+            "test",
+            "m2da_base.gda",
+            test_table(&["ID", "Worksheet"], &[&[Int(8), Text("vfx_base".into())]]),
+        );
+        index.add_virtual_file(
+            "test",
+            "vfx_base.gda",
+            test_table(&["ID", "Priority"], &[&[Int(1), Int(10)], &[Int(2), Int(20)]]),
+        );
+        let candidate = |id| {
+            let mut effect = EffectData {
+                id,
+                visual: Visual::Made,
+                ..default()
+            };
+            effect.engine.set_ints(vec![0, 0, id]);
+            effect
+        };
+        let holder = world
+            .spawn((ObjectId(7), Effects(vec![candidate(1), candidate(2)].into())))
+            .id();
+        let owner = world.spawn(CharacterMesh::default()).id();
+        let survivor = world.spawn(crust(owner, 1, 0.25)).id();
+        let top = world.spawn(crust(owner, 2, 0.5)).id();
+        let sys = world.register_system(remote_choices.pipe(remote_materials));
+        world.run_system(sys).unwrap();
+        assert_eq!(world.get::<RemoteOn>(owner).unwrap().effect, top);
+        // The rules take the top effect off its holder and order its picture stopped; with no cessation clip the stop
+        // destroys it.
+        world.entity_mut(holder).insert(Effects(vec![candidate(1)].into()));
+        world.write_message(VisualOrder::Visual(Order::Stop {
+            holder: 7,
+            id: 2,
+            immediate: false,
+        }));
+        let remove = world.register_system(move |mut commands: Commands, mut effects: Query<&mut VisualEffect>| {
+            let mut effect = effects.get_mut(top).unwrap();
+            effect.removed = true;
+            crate::render::vfx::playing::stop(&mut commands, top, &mut effect);
+        });
+        world.run_system(remove).unwrap();
+        assert!(world.get::<VisualEffect>(top).is_none());
+        world.run_system(sys).unwrap();
+        let tint = world
+            .get::<RemoteOn>(owner)
+            .expect("lower crust still covers the figure");
+        assert_eq!(tint.effect, survivor);
+        assert_eq!(tint.params[1].x, 0.25);
+    }
 
     #[test]
     fn equal_priority_attachments_use_effect_id_then_query_order_and_animate() {
@@ -461,16 +504,14 @@ mod tests {
         let sys = world.register_system(remote_materials);
         let updates = vec![
             RemoteUpdate {
-                entity: survivor,
+                attached: Some(survivor),
                 sort: (1, 0),
-                attached: None,
-                removed: None,
+                chosen: None,
             },
             RemoteUpdate {
-                entity: leaving,
-                sort: (2, 1),
                 attached: None,
-                removed: Some((7, 1)),
+                sort: (2, usize::MAX),
+                chosen: Some((7, 1)),
             },
         ];
         world.run_system_with(sys, RemoteChoices { updates }).unwrap();
@@ -574,10 +615,9 @@ mod tests {
                 sys,
                 RemoteChoices {
                     updates: vec![RemoteUpdate {
-                        entity: effect_entity,
+                        attached: Some(effect_entity),
                         sort: (0, 0),
-                        attached: None,
-                        removed: None,
+                        chosen: None,
                     }],
                 },
             )

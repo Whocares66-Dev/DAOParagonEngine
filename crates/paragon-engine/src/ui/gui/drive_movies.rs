@@ -7,7 +7,6 @@ use crate::ui::gui::movies::{
     outro_waiting_to_be_stopped, stop_movie, sync_buttons,
 };
 use crate::ui::gui::remote_hooks::GuiInput;
-use crate::ui::gui::screen_messages::TalkAsked;
 use crate::ui::gui::{GuiCalls, Messages, Shared, SharedTree};
 use crate::ui::hud::GuiTaken;
 use crate::world::level::Install;
@@ -152,7 +151,6 @@ pub(super) fn drive(
 ) {
     if !Lending::can_lend(world)
         || !world.contains_resource::<Assets<Image>>()
-        || !world.contains_resource::<TalkAsked>()
         || !world.contains_resource::<crate::ui::hud::PointerOverGui>()
         || !world.contains_resource::<GuiTaken>()
         || !world.contains_resource::<GuiInput>()
@@ -221,11 +219,6 @@ fn drive_movies(
         let _span = bevy::log::info_span!("gui file_lists").entered();
         world.resource::<SharedTree>().lock().file_lists();
     }
-    // The party member whose portrait a left click landed on: the portrait's rollover wrote its id to
-    // `GameModeExplore.GUITargetedPlayer` (Portrait.as:69-82), which the engine reads as the cursor's target; the click
-    // selects it (Party::Select, Shift adds).
-    let mut portrait_clicked: Option<u32> = None;
-    let mut talk_asked: Option<u32> = None;
     let mut taken = world.resource_mut::<GuiTaken>();
     if taken.0 {
         taken.0 = false;
@@ -292,7 +285,6 @@ fn drive_movies(
         pointer_buttons,
         remote_down,
         remote_focus,
-        shift,
         layout,
         mut taken,
     } = input::read(world, raw, keep);
@@ -765,22 +757,6 @@ fn drive_movies(
                         if let Some(took) = taken.1.get_mut(slot) {
                             *took |= over;
                         }
-                        if id == 1 && taken.0 {
-                            talk_asked = tree
-                                .lock()
-                                .written
-                                .get("GameModeExplore.GUITargetedPlayer")
-                                .and_then(|v| v.trim().parse::<u32>().ok())
-                                .filter(|&c| c != 0 && c != u32::MAX);
-                        }
-                        if id == 0 && taken.0 {
-                            portrait_clicked = tree
-                                .lock()
-                                .written
-                                .get("GameModeExplore.GUITargetedPlayer")
-                                .and_then(|v| v.trim().parse::<u32>().ok())
-                                .filter(|&c| c != 0 && c != u32::MAX);
-                        }
                         // Left goes to Ruffle's own hit areas (the movies' `onPress`), the listeners are told by the
                         // engine's event for every button.
                         if id == 0 {
@@ -845,18 +821,7 @@ fn drive_movies(
     world.resource_mut::<GuiTaken>().set_if_neq(taken);
     sync_movie_textures(world, movies, &shared, view, loading_task, loading_cover);
     if stepped {
-        updates::publish(
-            world,
-            &tree,
-            movies,
-            keep,
-            updates::FrameResult {
-                at,
-                shift,
-                portrait_clicked,
-                talk_asked,
-            },
-        );
+        updates::publish(world, &tree, movies, keep, at);
     }
 }
 

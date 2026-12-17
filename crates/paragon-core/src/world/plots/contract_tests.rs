@@ -42,8 +42,8 @@
 //! 1. Property 10 of the page: a save whose completed quests hold a part that moved with its quest loads with that part
 //!    back among the quests in progress, Completed and Updated set (`Journal::ReadFromSave` 0x006F7290 replays a
 //!    completed entry through `UpdateEntry` then `CompletePlot`, which only marks an entry with a parent, 0x006F541B).
-//!    Read, not seen in play: it reads as a bug of the game; saves.rs asks it, ignored, until the running game shows
-//!    it.
+//!    It is a bug of the game, and Paragon keeps such parts in the completed list as saved (an improvement over the
+//!    exe, saves.rs's `read_journal_from_save`, pinned by `a_completed_quest_and_its_parts_round_trip_in_completed`).
 //! 2. The save's order of the plots: the exe writes its hash map's order (buckets by the CRC-32 of the GUID's code
 //!    units, 0x00A28B50; `WriteToSave` 0x0075CE00), Paragon the order the plots were entered (manager.rs). No
 //!    requirement states the order; saves.rs compares the plots written as a set.

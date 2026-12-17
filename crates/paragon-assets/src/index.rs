@@ -378,15 +378,14 @@ impl Index {
         self.0.packages()
     }
 
-    /// Whether an add-in is installed, enabled in AddIns.xml and wholly readable:
-    /// what the scripts' GetPRCEnabled and IsPackageLoaded ask. `uid` in any case ("DAO_PRC_CP_1").
-    pub fn whole(&self, uid: &str) -> bool {
-        self.0.whole(uid)
+    /// The game directory, profile and campaign this index was built for.
+    pub fn add_in_context(&self) -> (&Path, Option<&Path>, &str) {
+        self.0.add_in_context()
     }
 
-    /// How many add-ins AddIns.xml lists (the exe's add-in manager's list, which `IsPRCAvailable` counts).
-    pub fn addin_count(&self) -> u32 {
-        self.0.addin_count()
+    /// Whether an add-in is installed, enabled in AddIns.xml and wholly readable, ignoring UID case.
+    pub fn whole(&self, uid: &str) -> bool {
+        self.0.whole(uid)
     }
 
     /// The add-ins AddIns.xml lists, in its order (the add-in manager's records, which the credits' entries walk,

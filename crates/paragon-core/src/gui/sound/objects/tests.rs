@@ -208,6 +208,8 @@ fn sounds_kept_on_their_objects_and_queued_for_the_host() {
     world.put_in_area(hero, area);
     let other = world.add(ObjectType::Area, "other", "other", world.module(), Vec3::ZERO);
     let fire = world.add(ObjectType::Sound, "fire", "fire", area, Vec3::new(1.0, 2.0, 3.0));
+    world.sound_set_in_world(fire, true);
+    world.sound_mut(fire).unwrap().has_instance = true;
     let far = world.add(ObjectType::Sound, "fire", "fire", other, Vec3::ZERO);
     let music = world.add(ObjectType::Trigger, "mus", "mus", area, Vec3::ZERO);
     let plain = world.add(ObjectType::Trigger, "mus", "mus", area, Vec3::ZERO);
@@ -263,10 +265,7 @@ fn sounds_kept_on_their_objects_and_queued_for_the_host() {
             SoundRequest::Stop {
                 event: "amb/fire".into()
             },
-            SoundRequest::ActivateObject {
-                object: fire,
-                active: false
-            },
+            SoundRequest::StopObject(fire),
             SoundRequest::StartObject(fire),
             SoundRequest::MusicIntensity(3.0),
             SoundRequest::MusicVolumeState {
@@ -313,6 +312,9 @@ fn an_areas_sound_objects_are_the_ones_activate_sound_by_tag_reaches() {
     };
     let lit = crate::world::area::add_sound(&mut world, area, sound(FILE_ID, true));
     let off = crate::world::area::add_sound(&mut world, area, sound(SAVED_OFF_ID, false));
+    world.set_area_sounds_in_world(area, true);
+    world.sound_mut(lit).unwrap().has_instance = true;
+    world.sound_mut(off).unwrap().has_instance = true;
     assert_eq!((lit, off), (FILE_ID, SAVED_OFF_ID), "the ids they were read with");
     let flags = |w: &World, id: u32| w.sound(id).cloned().map(|s| (s.active, s.playing));
     assert_eq!(
@@ -327,10 +329,7 @@ fn an_areas_sound_objects_are_the_ones_activate_sound_by_tag_reaches() {
     );
     assert_eq!(
         world.told::<crate::gui::sound::SoundRequest>(),
-        [SoundRequest::ActivateObject {
-            object: lit,
-            active: false
-        }]
+        [SoundRequest::StopObject(lit)]
     );
     assert_eq!(
         (flags(&world, lit), flags(&world, off)),
@@ -357,4 +356,20 @@ fn a_sound_objects_flags_and_its_object_of_the_area() {
     assert!(world.sound_object_mut(bare, area).is_some());
     assert!(world.sound_object_mut(bare, other_area).is_none(), "another area's");
     assert!(world.sound_object_mut(creature, area).is_none(), "no sound object");
+}
+
+/// CCSoundObject::Play (0x007C20F0) and Stop (0x007C1FF0) do nothing before an instance exists.
+#[test]
+fn play_before_instance_stays_silent() {
+    let (mut world, area, sound) = sound_world();
+    world.sound_set_in_world(sound, false);
+    assert!(!world.sound(sound).unwrap().has_instance);
+    set_flags(&mut world, sound, false, true);
+    run_script(&mut world, vec![Op::Const(Value::Object(sound)), stop_sound_object()]).unwrap();
+    let after_stop = flags(&world, sound);
+    set_flags(&mut world, sound, false, false);
+    run_script(&mut world, vec![Op::Const(Value::Object(sound)), play_sound_object()]).unwrap();
+    world.set_area_sounds_in_world(area, true);
+    assert_eq!((after_stop, flags(&world, sound)), ((false, true), (false, false)));
+    assert!(world.told::<SoundRequest>().is_empty());
 }

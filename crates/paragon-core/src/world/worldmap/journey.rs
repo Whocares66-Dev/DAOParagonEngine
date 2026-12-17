@@ -210,9 +210,7 @@ impl World {
             TravelState::ToEncounter => {
                 let arrival = (journey.encounter_area.clone(), journey.encounter_waypoint.clone());
                 let module = self.get(self.module()).is_some();
-                if module && self.module_has_area(&arrival.0) {
-                    self.ask_area_transition(&arrival.0, &arrival.1, OBJECT_INVALID);
-                } else {
+                if !(module && self.for_script_do_area_transition(&arrival.0, &arrival.1, OBJECT_INVALID)) {
                     self.world_map_complete_random_encounter();
                 }
                 false

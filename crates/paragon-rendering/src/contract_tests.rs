@@ -100,6 +100,11 @@ fn shadow_detail_tables_and_partition_sizes_agree() {
     }
 }
 
+/// A frame's far reach with the maps on and the camera close in (`ShadowMaps::Update` 0x00453900): the far map's far end.
+fn shadow_far(reach: &mut shadows::ShadowReach, near: f32) -> f32 {
+    reach.update_frame(near, true, 0.0, (0.0, f32::INFINITY)).unwrap()[1].1
+}
+
 /// Cutscene Load squares only positive radii (0x007E2193-0x007E21A0),
 /// UpdateSplits precedes ResetMatrices (0x00453A45), teardown restores 0x00BF2094.
 #[test]
@@ -107,19 +112,19 @@ fn shadow_cut_override_has_one_frame_latency_and_nested_restore() {
     let mut reach = shadows::ShadowReach::default();
     let outer = reach.begin_cut(12.0);
     assert_eq!(outer, -1.0);
-    assert_eq!(reach.update(5.0), 30.0);
-    assert_eq!(reach.update(5.0), 12.0);
+    assert_eq!(shadow_far(&mut reach, 5.0), 30.0);
+    assert_eq!(shadow_far(&mut reach, 5.0), 12.0);
     let inner = reach.begin_cut(7.0);
     assert_eq!(inner, 144.0);
     reach.set_detail_far(20.0); // Detail reset takes the active cut immediately.
-    assert_eq!(reach.update(5.0), 7.0);
+    assert_eq!(shadow_far(&mut reach, 5.0), 7.0);
     reach.end_cut(inner);
-    assert_eq!(reach.update(5.0), 7.0);
-    assert_eq!(reach.update(5.0), 12.0);
+    assert_eq!(shadow_far(&mut reach, 5.0), 7.0);
+    assert_eq!(shadow_far(&mut reach, 5.0), 12.0);
     reach.end_cut(outer);
-    assert_eq!(reach.update(5.0), 12.0); // Restoring unset does not restore far².
+    assert_eq!(shadow_far(&mut reach, 5.0), 12.0); // Restoring unset does not restore far².
     reach.set_detail_far(20.0);
-    assert_eq!(reach.update(5.0), 20.0);
+    assert_eq!(shadow_far(&mut reach, 5.0), 20.0);
 }
 
 /// Update's drawn-bit test at 0x00453A90 resets once when disabled;
@@ -128,11 +133,27 @@ fn shadow_cut_override_has_one_frame_latency_and_nested_restore() {
 fn shadow_disabled_frames_reset_only_once() {
     let mut reach = shadows::ShadowReach::default();
     reach.begin_cut(9.0);
-    assert_eq!(reach.update_frame(5.0, false), None);
+    assert_eq!(
+        reach
+            .update_frame(5.0, false, 0.0, (0.0, f32::INFINITY))
+            .map(|s| s[1].1),
+        None
+    );
     reach.begin_cut(6.0);
-    assert_eq!(reach.update_frame(5.0, false), None);
-    assert_eq!(reach.update_frame(5.0, true), Some(9.0));
-    assert_eq!(reach.update_frame(5.0, true), Some(6.0));
+    assert_eq!(
+        reach
+            .update_frame(5.0, false, 0.0, (0.0, f32::INFINITY))
+            .map(|s| s[1].1),
+        None
+    );
+    assert_eq!(
+        reach.update_frame(5.0, true, 0.0, (0.0, f32::INFINITY)).map(|s| s[1].1),
+        Some(9.0)
+    );
+    assert_eq!(
+        reach.update_frame(5.0, true, 0.0, (0.0, f32::INFINITY)).map(|s| s[1].1),
+        Some(6.0)
+    );
 }
 
 /// Positive-only radius compare 0x007E2193 and far-to-near hold in splits.
@@ -141,8 +162,8 @@ fn shadow_nonpositive_cut_radii_leave_override_unchanged() {
     for radius in [-10.0, -0.0, 0.0, f32::NAN] {
         let mut reach = shadows::ShadowReach::default();
         reach.begin_cut(radius);
-        assert_eq!(reach.update(40.0), 40.0);
-        assert_eq!(reach.update(0.0), 30.0);
+        assert_eq!(shadow_far(&mut reach, 40.0), 40.0);
+        assert_eq!(shadow_far(&mut reach, 0.0), 30.0);
     }
 }
 
@@ -187,7 +208,7 @@ fn shadow_slice_unordered_operands_follow_x87_branches() {
     assert_eq!(shadows::update_splits_slices(0.1, 100.0, f32::NAN, 30.0)[1].1, 100.0);
     let mut reach = shadows::ShadowReach::default();
     reach.set_detail_far(f32::NAN);
-    assert_eq!(reach.update(10.0), 10.0);
+    assert_eq!(shadow_far(&mut reach, 10.0), 10.0);
 }
 
 fn hull() -> partition::Bounds {
@@ -1203,11 +1224,6 @@ fn weapon_trail_curved_parallel_edges_keep_segment_length() {
         close(entry[0].y, 0.0);
         close(entry[0].z, 0.0);
     }
-    let mut setting = weapon_trail::TrailSetting::default();
-    assert_eq!(setting.take(false), None);
-    assert_eq!(setting.take(true), Some(true));
-    assert_eq!(setting.take(true), None);
-    assert_eq!(setting.take(false), Some(false));
 }
 
 /// ApplyBrightnessContrastGamma 0x0053AB7C divides by 255, 0x0053ABE8

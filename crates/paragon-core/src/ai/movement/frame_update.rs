@@ -63,8 +63,8 @@ pub trait MovementAnimation<N>: StopClip<N> {
     /// Whether the transition clip held is still carried by its root motion; once it is not, the clip has run out or a
     /// stop of its own cut it (the anim controller's Done, `EndTransition` 0x00A6BF70).
     fn transition_carried(&self) -> bool;
-    /// `CCObject::IsRootMotionClipHeld` (0x00695670): a clip's root motion holds the creature (any clip's: a swing's
-    /// too).
+    /// Whether a clip's root motion holds the creature (any clip's: a swing's too), as its record answers
+    /// ([`crate::ai::movement::root_motion::RootMotion::is_root_motion_clip_held`]).
     fn root_motion_clip_held(&self) -> bool;
     /// How long the clip on `node` has played, whole milliseconds (`AnimBase::GetAnimationTime` 0x00A5F1E0).
     fn played_ms(&self, node: &N) -> i32;

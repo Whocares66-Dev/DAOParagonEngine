@@ -8,6 +8,7 @@ use crate::scripting::performer::clips::{RowAssets, clip_event_ms, clip_events, 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::body_animation_loops;
+use paragon_core::animation::play::RowPlay;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::game::performing::row_transition;
@@ -15,8 +16,6 @@ use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::ObjectId;
 use std::cell::OnceCell;
 use std::time::Duration;
-
-use super::{PlayRow, PlayRowNow, ReplayRow};
 
 /// The clip events `AnimationStepLength` (0x006957A0) asks of a row's clip: 0x1F (the killer's deathblow attack row's
 /// length added) and 0x20 (the killer's death row's), read once from the clip's `.evt` file when needed.
@@ -30,22 +29,16 @@ fn step_event_times(install: &paragon_assets::Index, file: &str) -> (Option<i32>
     )
 }
 
-/// The rows asked by `PlayRow` played, and a one-shot of them, done, handed to its TransitionTo as the animation set's
-/// Done does (0x00696C50, at 3.0: `TRANSITION_BLEND`): a gesture back to the pause, an enter clip on to its loop (800
-/// to 802). A row loops as its body's trees say, any other is a one-shot. Besides the app's asks, the rows the rules
-/// tell it plays at once, as each `Play` call is made at once in the exe: the pause a jump plays
-/// ([`PausePlay`](paragon_core::animation::play::PausePlay), `CSSubActionHandler::JumpToLocation` 0x007A4100's
-/// `Play(1, 1.0, -2.0, 1)` at 0x007A41F5) at the fifth of the clip; the idle row a pooled creature's reset plays
-/// ([`IdlePlay`](paragon_core::animation::play::IdlePlay), `ResetPooledCreature`'s `Play(1, 1.0, -1.0, 1)`,
-/// 0x006ABA30), the row `CCObject::ReplayEffectAnimation` (0x006964D0) plays on an object whose effects were resumed
-/// ([`EffectAnimationReplay`](paragon_core::game::effects::suspend::EffectAnimationReplay), `CCObject::ResumeEffects`
-/// 0x006978F0, CALL at 0x00697904: `vfunction45(row, 1.0, -1.0)` then `SetNextAnimation`) and the rows a clip's own
-/// events play ([`ClipEventPlay`](paragon_core::animation::clip_events::ClipEventPlay): a deathblow's second clips,
-/// `OnDeathblowAttackEvent` 0x006AABB0 and `OnAnimEventDeathblowDieMerge` 0x006BFC80, `Play(row, 1.0, -1.0, 0)`), each
-/// at the blend code -1.0. Of several asks of one creature in a frame the last is played, the kinds in this order.
+/// Each [`RowPlay`] played on its body, in the order the calls were made (the rules' told and the app's written), as
+/// each `Play` call (`CCCreature::Play` 0x006AA7E0) is made at once in the exe: the row, or its replacement, handed to
+/// the animation base, the pause's speed moved by its draw (a row whose clip is the main one already is not played
+/// again), and a one-shot,
+/// done, handed to its TransitionTo as the animation set's Done does (0x00696C50, at 3.0: `TRANSITION_BLEND`): a gesture
+/// back to the pause, an enter clip on to its loop (800 to 802). A row loops as its body's trees say, any other is a
+/// one-shot. An object with no body drawn has no clips to play: its body is not played (the call's root motion and pair
+/// are the rules', `paragon_core::animation::play::played`).
 ///
-/// Each creature is played in query order, preserving the pause speed's random draws. The row play reads and
-/// writes its rules through direct resources and components.
+/// The row play reads and writes its rules through direct resources and components.
 pub(in crate::scripting) fn play_rows(
     install: Option<Res<crate::world::level::Install>>,
     mut b: PlayBodies,
@@ -53,32 +46,27 @@ pub(in crate::scripting) fn play_rows(
 ) {
     let Some(install) = install else { return };
     let install = install.0.as_ref();
-    let fifth = paragon_core::game::performing::BLEND_CODE_FIFTH;
-    let pause = paragon_core::game::performing::PAUSE_ROW;
-    let at_once = |object, row| (object, (row, -1.0));
-    let pending = &mut *b.pending;
-    pending.clear();
-    pending.extend(b.asked.read().map(|a| (a.object, (a.row, fifth))));
-    pending.extend(b.pauses.read().map(|p| (p.creature, (pause, fifth))));
-    pending.extend(b.asked_now.read().map(|a| at_once(a.object, a.row)));
-    pending.extend(b.idles.read().map(|p| at_once(p.creature, pause)));
-    pending.extend(b.effect_replays.read().map(|r| at_once(r.object, r.row)));
-    pending.extend(b.clip_plays.read().map(|p| at_once(p.creature, p.row)));
-    pending.extend(b.replayed.read().map(|a| {
-        (
-            a.object,
-            (a.row, paragon_core::game::performing::COMBAT_TREES_REPLAY_BLEND),
-        )
-    }));
-    if pending.is_empty() {
+    let asks: Vec<RowPlay> = b.plays.read().copied().collect();
+    if asks.is_empty() {
         return;
     }
+    let bodies: std::collections::HashMap<u32, Entity> = b
+        .creatures
+        .iter()
+        .filter_map(|(entity, draws, ..)| Some((b.ids.get(draws.0).ok()?.0, entity)))
+        .collect();
     let data = InstallData::new(install, None);
-    for (entity, draws, mut performer, mut player, mut transitions, graph, rest, tree) in &mut b.creatures {
-        let Ok(&ObjectId(object)) = b.ids.get(draws.0) else {
+    for RowPlay {
+        object,
+        row,
+        blend: code,
+    } in asks
+    {
+        let Some(&entity) = bodies.get(&object) else {
             continue;
         };
-        let Some(&(row, code)) = pending.get(&object) else {
+        let Ok((_, draws, mut performer, mut player, mut transitions, graph, rest, tree)) = b.creatures.get_mut(entity)
+        else {
             continue;
         };
         // The creature's clips for the row asked, its replacement where it has none (`CCObject::Play` 0x0069B3D0 over
@@ -312,14 +300,7 @@ impl RowRules<'_, '_> {
 #[derive(SystemParam)]
 pub(in crate::scripting) struct PlayBodies<'w, 's> {
     commands: Commands<'w, 's>,
-    asked: MessageReader<'w, 's, PlayRow>,
-    pending: Local<'s, std::collections::HashMap<u32, (i32, f32)>>,
-    pauses: MessageReader<'w, 's, paragon_core::animation::play::PausePlay>,
-    asked_now: MessageReader<'w, 's, PlayRowNow>,
-    idles: MessageReader<'w, 's, paragon_core::animation::play::IdlePlay>,
-    effect_replays: MessageReader<'w, 's, paragon_core::game::effects::suspend::EffectAnimationReplay>,
-    clip_plays: MessageReader<'w, 's, paragon_core::animation::clip_events::ClipEventPlay>,
-    replayed: MessageReader<'w, 's, ReplayRow>,
+    plays: MessageReader<'w, 's, RowPlay>,
     assets: RowAssets<'w>,
     creatures: Query<
         'w,

@@ -57,7 +57,7 @@ pub struct Controller {
 }
 
 impl Controller {
-    /// `CreatePhysicsController` (0x006B1ED0) from the creature's controller height (`GetControllerHeight` 0x0069EE10,
+    /// Part of `CCCreature::CreatePhysicsController` (0x006B1ED0), the capsule's size from the creature's controller height (`GetControllerHeight` 0x0069EE10,
     /// capped once by the caller, [`controller_wanted`]; an active party member's then floored) and personal space: s =
     /// 0.6 PerSpace (0x006B2028); the radius s, at least [`LEAST_RADIUS`] (+0x77C, 0x006B2059..0x006B207A); the
     /// cylinder h - 2 s - 0.2, at least the radius + 0.1 (+0x780, 0x006B2082..0x006B20B1); the centre s + cylinder /

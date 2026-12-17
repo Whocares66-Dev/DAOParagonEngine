@@ -95,6 +95,8 @@ fn a_scripts_store_getters_answer_the_money_or_the_most_for_a_sale() {
     }
 }
 
+/// Improvement over the exe (#449): SetStoreMoney sets the money, where the exe's 449 is GetStoreMoney's handler
+/// (0x0065A980).
 #[test]
 fn a_scripts_store_money_changes_what_the_store_can_afford() {
     let mut s = scene(stock_of(&[], |d| d.money = Some(500)));
@@ -265,7 +267,13 @@ fn a_new_store_hears_each_entry_stocked() {
         Some(&template),
         Source::Area(&StoreFields::default())
     )));
-    assert_eq!(s.b.w.pending_events().len(), queued + 2, "one INVENTORY_ADDED an entry");
+    // The second entry merged whole onto the first: its destroy is queued too (`ItemLocation::Add` 0x00762354), and
+    // only INVENTORY_ADDED is counted here.
+    let added = s.b.w.pending_events()[queued..]
+        .iter()
+        .filter(|(to, q)| *to == store && q.event.kind == crate::game::items::EVENT_INVENTORY_ADDED)
+        .count();
+    assert_eq!(added, 2, "one INVENTORY_ADDED an entry");
 }
 
 /// When fields are read over a store, the store shall immediately take each number they have, 0 included, keep each

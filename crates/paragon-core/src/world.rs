@@ -832,7 +832,7 @@ mod tests {
         }
         ecs.resource_mut::<SyncRequests>()
             .0
-            .push(SyncRequest::ResetRootMotion(marker));
+            .push(SyncRequest::ClearRootMotionFlags(marker));
         world.set_script_host(std::sync::Arc::new(Host));
         world.hold_for_game_load(Vec::new(), marker);
         world.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
@@ -933,7 +933,7 @@ mod tests {
             marks
                 .iter()
                 .copied()
-                .map(SyncRequest::ResetRootMotion)
+                .map(SyncRequest::ClearRootMotionFlags)
                 .collect::<Vec<_>>()
         );
     }

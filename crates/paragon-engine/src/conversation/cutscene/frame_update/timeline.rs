@@ -1,9 +1,6 @@
 //! Advance the cutscene player and dispatch the effects of its step.
 
-use super::{
-    drawing::draw_step,
-    media::{Animatics, play_media},
-};
+use super::{drawing::draw_step, media::play_media};
 use crate::conversation::cutscene::binding::set_visible;
 use crate::conversation::cutscene::loading::finish;
 use crate::conversation::cutscene::{CutsceneSound, Cutscenes, Playing};
@@ -25,8 +22,7 @@ use paragon_core::world::state::object_table::Objects;
 /// the bound objects `GameModeCutscene::HasActor` (0x00691EE0) answers for are `SceneBound`.
 pub(in crate::conversation::cutscene) fn update(
     mut commands: Commands,
-    cutscenes: Option<ResMut<Cutscenes>>,
-    animatics: Option<Animatics>,
+    cutscenes: Option<Res<Cutscenes>>,
     ready: Option<(
         Res<Objects>,
         Res<crate::world::level::Install>,
@@ -38,37 +34,18 @@ pub(in crate::conversation::cutscene) fn update(
         Res<Dialogue>,
     )>,
 ) {
-    let (Some((_, _, _, time, _, _, _, _)), Some(mut cutscenes)) = (ready, cutscenes) else {
+    let (Some(_), Some(cutscenes)) = (ready, cutscenes) else {
         return;
     };
-    let Some(playing) = cutscenes.bypass_change_detection().playing.as_mut() else {
+    let Some(playing) = cutscenes.playing.as_ref() else {
         return;
     };
     if playing.player.state() == PlayerState::Bound || (playing.player.is_over() && playing.line.is_some()) {
         return;
     }
-    // A cut with an animatic only hands off to the movie mode. It never steps its actors.
-    let Some(mut animatics) = animatics.filter(|_| !playing.cut.movie.is_empty()) else {
-        commands.run_system_cached(step_cut);
-        return;
-    };
-    match playing
-        .player
-        .update_with_movie(time.delta_secs(), |name| animatics.play(name))
-    {
-        PlayerUpdate::Movie => {
-            info!("cutscene {}: plays its movie {}", playing.name, playing.cut.movie);
-            cutscenes.set_changed();
-        }
-        PlayerUpdate::Over if playing.line.is_none() => {
-            commands.queue(move |world: &mut World| {
-                let mut later = CommandQueue::default();
-                finish_script_cut(world, &mut later);
-                later.apply(world);
-            });
-        }
-        _ => {}
-    }
+    // The player's update is core's over the rules' world, a cut with an animatic included: it hands its movie to the
+    // movie mode there (`CutscenePlayer::update`, which calls the one `PlayMovie` port) and never steps its actors.
+    commands.run_system_cached(step_cut);
 }
 
 // The actor timeline and visibility effects take the core world. The finish can also run the end script.
@@ -160,14 +137,4 @@ fn update_with(world: &mut World, playing: &mut Playing, later: &mut CommandQueu
         info!("cutscene {} at its end ({:.2} s)", playing.name, playing.player.time());
     }
     over
-}
-
-fn finish_script_cut(world: &mut World, later: &mut CommandQueue) {
-    let mut cutscenes = world.resource_mut::<Cutscenes>();
-    cutscenes.set_changed();
-    if cutscenes.playing.as_ref().is_some_and(|playing| playing.line.is_none())
-        && let Some(done) = cutscenes.playing.take()
-    {
-        finish(later, done, world);
-    }
 }

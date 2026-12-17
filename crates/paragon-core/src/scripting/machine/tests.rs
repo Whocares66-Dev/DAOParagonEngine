@@ -40,13 +40,11 @@ impl Host for TestHost {
         Ok(())
     }
 
-    fn wait_for(&mut self, seconds: f32, state: SavedState) -> Result<(), String> {
+    fn wait_for(&mut self, seconds: f32, state: SavedState) -> bool {
         if self.wait_succeeds {
             self.waited.push((seconds, state));
-            Ok(())
-        } else {
-            Err("WAITFOR rejected".into())
         }
+        self.wait_succeeds
     }
 }
 
@@ -717,5 +715,71 @@ fn array_opcodes_return_error_on_malformed_top_slot_offset() {
     ] {
         let err = run_ops(vec![Op::Const(Value::Int(0)), Op::Const(Value::Int(0)), op, Op::Retn]).unwrap_err();
         assert!(err.what.contains("array slot past the stack"), "{err}");
+    }
+}
+
+/// `WAITFOR` (`RunScriptChunk` 0x00A301B0, the case at 0x00A31A07): the float and the command's frame popped, then the
+/// implementer's WaitFor asked; where it refuses (the game machine's slot 11, 0x00A21F90, answers 0) the frame is
+/// deleted and the run goes on with the next instruction, nothing delayed.
+#[test]
+fn a_refused_wait_drops_its_frame_and_the_run_goes_on() {
+    let mut m = Machine::default();
+    let mut host = TestHost::default();
+    let body = [Op::Action { command: 1, args: 1 }, Op::Retn];
+    let body_bytes: i32 = body.iter().map(Op::encoded_size).sum::<u32>() as i32;
+    let mut ops = vec![
+        Op::StoreState {
+            resume: 0x10,
+            bp: 0,
+            sp: 0,
+        },
+        Op::Jmp(6 + body_bytes),
+    ];
+    ops.extend(body);
+    ops.extend([
+        Op::Const(Value::Float(1.0)),
+        Op::WaitFor,
+        Op::Const(Value::Int(9)),
+        Op::Action { command: 1, args: 1 },
+        Op::Retn,
+    ]);
+    m.run(&Arc::new(Script::assemble("refused", ops)), &mut host).unwrap();
+    assert_eq!(host.out, [9]);
+    assert!(host.waited.is_empty());
+}
+
+/// SUB, MUL and DIV (`RunScriptChunk`, the case at 0x00A31488): of two vectors only SUB pushes an answer, MUL and DIV
+/// pop both and push nothing; of a vector and a float (either order) only MUL and DIV push one, SUB pops both and
+/// pushes nothing. The run goes on in each case.
+#[test]
+fn vector_operations_without_an_answer_pop_their_operands_and_go_on() {
+    let v = |x: f32| {
+        [
+            Op::Const(Value::Float(x)),
+            Op::Const(Value::Float(x)),
+            Op::Const(Value::Float(x)),
+        ]
+    };
+    let cases = [
+        (Op::Mul(Pair::VectorVector), true, true),
+        (Op::Div(Pair::VectorVector), true, true),
+        (Op::Sub(Pair::VectorFloat), true, false),
+        (Op::Sub(Pair::FloatVector), false, true),
+    ];
+    for (op, vector_first, vector_second) in cases {
+        let mut ops = vec![Op::Const(Value::Int(7))];
+        for vector in [vector_first, vector_second] {
+            if vector {
+                ops.extend(v(2.0));
+            } else {
+                ops.push(Op::Const(Value::Float(2.0)));
+            }
+        }
+        ops.extend([op.clone(), Op::Retn]);
+        assert_eq!(
+            run_ops(ops).map_err(|e| e.to_string()),
+            Ok(vec![Value::Int(7)]),
+            "{op:?}"
+        );
     }
 }

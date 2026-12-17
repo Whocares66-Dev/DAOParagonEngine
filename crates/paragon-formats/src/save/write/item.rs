@@ -48,7 +48,7 @@ fn write_item(b: &mut Builder, n: Node, item: &SavedItem) {
         b.put_bool(n, l::ITEM_DROPPABLE, v);
     }
     if let Some(v) = item.damaged {
-        b.put_bool(n, l::ITEM_DAMAGED, v);
+        b.put_u8(n, l::ITEM_DAMAGED, v);
     }
     if let Some(v) = item.irremovable {
         b.put_bool(n, l::ITEM_IRREMOVABLE, v);

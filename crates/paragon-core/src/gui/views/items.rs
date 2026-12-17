@@ -16,7 +16,7 @@ pub struct ItemView {
     pub stack: i32,
     pub cost: i32,
     pub unique: bool,
-    pub damaged: bool,
+    pub damaged: i32,
     pub plot: bool,
     /// bitm_base's EquippableSlots, a mask of the equipment slots (`Item.EquippableSlots`).
     pub slots: i32,
@@ -119,7 +119,7 @@ impl ItemView {
             ["StackSize"] => Some(self.stack.to_string()),
             ["Cost"] => Some(self.cost.to_string()),
             ["Unique"] => Some(flag(self.unique)),
-            ["Damaged"] => Some(flag(self.damaged)),
+            ["Damaged"] => Some(self.damaged.to_string()),
             ["MaterialType"] => Some(self.material.to_string()),
             ["EquippableSlots"] => Some(self.slots.to_string()),
             ["MaterialProgression"] => Some(self.material_progress.to_string()),

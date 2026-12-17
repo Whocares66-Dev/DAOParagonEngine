@@ -6,7 +6,7 @@
 //!
 //! A record's `Authorized` (+0x15F) is set in the exe by the offer manager's entitlements (`AddParsedEntry` 0x005FA590,
 //! `ParseEntitlementListResponse` 0x0049E6D0), which come from BioWare's servers; Paragon has none, and stands for them
-//! with what it plays: an add-in installed, enabled and wholly readable (`Index::whole`, as `GetPRCEnabled` does).
+//! with what it plays: an add-in installed, enabled and wholly readable (`Index::whole`).
 //! Inferred (#169): how the GOG build authorizes its add-ins with no server, to be read against the running game.
 
 use crate::conversation::dialogue::talks::Talks;

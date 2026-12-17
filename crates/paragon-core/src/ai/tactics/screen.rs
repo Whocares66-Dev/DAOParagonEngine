@@ -188,7 +188,7 @@ fn load_preset(game: &mut Game<'_>, creature: u32, place: i32, kind: i32) {
         }
     };
     if loaded {
-        send_training_event(game, PRESET_LOADED_TUTORIAL, None);
+        send_training_event(game, PRESET_LOADED_TUTORIAL, 0);
     }
 }
 

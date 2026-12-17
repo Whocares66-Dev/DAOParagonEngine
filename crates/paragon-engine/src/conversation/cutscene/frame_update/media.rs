@@ -1,4 +1,4 @@
-//! Animatics, sound actions, voices and script-cut subtitles.
+//! Movie and sound actions, voices and script-cut subtitles.
 
 use crate::conversation::cutscene::{CutsceneSound, Playing};
 use crate::conversation::dialogue::open_conversation::Dialogue;
@@ -6,9 +6,6 @@ use crate::vector::ToGlam;
 use bevy::ecs::system::{InMut, SystemParam};
 use bevy::prelude::*;
 use paragon_core::conversation::state::ConversationState;
-use paragon_core::game_modes::game_mode_controller::GameModeController;
-use paragon_core::gui::sound::SoundRequest;
-use paragon_core::gui::{GameMode, Interface};
 
 /// The audio and movies that a cutscene step can start or stop.
 #[derive(SystemParam)]
@@ -21,29 +18,6 @@ pub(super) struct CutMedia<'w, 's> {
     speaking: Query<'w, 's, &'static crate::audio::Speaking>,
     shown: Res<'w, crate::world::level::AreaToShow>,
     conversation: ResMut<'w, ConversationState>,
-}
-
-#[derive(SystemParam)]
-pub(in crate::conversation::cutscene) struct Animatics<'w> {
-    interface: ResMut<'w, Interface>,
-    modes: ResMut<'w, GameModeController>,
-    sounds: MessageWriter<'w, SoundRequest>,
-}
-
-impl Animatics<'_> {
-    pub(super) fn play(&mut self, name: &str) {
-        if self.interface.movie.disabled {
-            return;
-        }
-        // The player includes the movie extension. PlayMovie queues it, files the mode, and starts ducking.
-        self.interface.movies.push(name.to_owned());
-        if self.modes.set_game_mode(GameMode::Movie, false, None) {
-            self.interface.saving_flag = false;
-        }
-        self.sounds
-            .write(SoundRequest::Engine(paragon_core::audio::ducking::ON_MOVIE));
-        self.interface.movie.active = true;
-    }
 }
 
 pub(super) fn play_media(

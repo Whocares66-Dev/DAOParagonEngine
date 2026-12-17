@@ -14,7 +14,7 @@ pub use body_bag::has_loot;
 pub mod combat_data;
 pub mod combat_state;
 #[cfg(test)]
-mod contract_support;
+pub(crate) mod contract_support;
 #[cfg(test)]
 mod contract_tests;
 pub mod deathblow;

@@ -2,9 +2,11 @@
 
 use crate::scripting::Draws;
 use bevy::prelude::*;
+#[cfg(test)]
 use paragon_core::game::combat::CreatureData;
-use paragon_core::world::state::object::Object;
+#[cfg(test)]
 use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::object_table::ObjectId;
 use paragon_core::world::state::timer::WorldClock;
 
 /// The animation event that turns the controller off (`CCCreature::OnAnimationEvent` 0x006C0BF0, case 0x23, dispatched
@@ -23,7 +25,7 @@ pub(in crate::scripting) fn controller_off(
     clock: Option<Res<WorldClock>>,
     mut commands: Commands,
     creatures: Query<(Entity, &Draws, &ControllerOffAt)>,
-    mut objects: Query<(&mut CreatureData, Option<&mut Place>), With<Object>>,
+    objects: Query<&ObjectId>,
 ) {
     let Some(clock) = clock else {
         return;
@@ -31,14 +33,13 @@ pub(in crate::scripting) fn controller_off(
     let now = clock.now as f32;
     for (entity, draws, at) in &creatures {
         if now >= at.0 {
-            // DisableControllerCollision: no clip, manual placement and no controller interaction.
-            if let Ok((mut creature, place)) = objects.get_mut(draws.0) {
-                creature.root_motion.run_without_clip();
-                if let Some(mut place) = place {
-                    place.placement.manual = true;
-                }
-                creature.controller.interaction_count = 0;
-                creature.controller.included = Some(false);
+            if let Ok(&ObjectId(id)) = objects.get(draws.0) {
+                commands.queue(move |world: &mut World| {
+                    paragon_core::ai::movement::disable_controller_collision(
+                        crate::scripting::rules::rules_mut(world),
+                        id,
+                    );
+                });
             }
             commands.entity(entity).remove::<ControllerOffAt>();
         }

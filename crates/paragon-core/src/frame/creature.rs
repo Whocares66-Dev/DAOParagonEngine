@@ -115,6 +115,8 @@ enum Stage {
     StatueEnd,
     /// The heartbeat and the head of the commands' step are to run.
     Heartbeat,
+    /// Its step has run: the effect it shows, as its ExecuteEffect sub-action takes it up (`show_top_effect`).
+    EffectPose,
     /// Its step has run, or its head returned.
     Over,
 }
@@ -203,8 +205,12 @@ impl UpdateRun {
                 }
                 (Stage::Heartbeat, Some(turn)) => {
                     after_statue_block(f, frame, self.id, done);
-                    self.stage = Stage::Over;
+                    self.stage = Stage::EffectPose;
                     return Some(HostPart::Step(turn));
+                }
+                (Stage::EffectPose, _) => {
+                    crate::game::effects::animation::show_top_effect(f, self.id);
+                    self.stage = Stage::Over;
                 }
                 (Stage::Effects | Stage::StatueEnd | Stage::Heartbeat, None) | (Stage::Over, _) => {
                     if let Some(owed) = self.owed.take() {

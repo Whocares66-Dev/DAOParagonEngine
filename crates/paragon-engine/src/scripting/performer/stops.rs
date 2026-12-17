@@ -4,15 +4,22 @@ use bevy::prelude::*;
 
 /// The movement controller to idle at once, with no clip left: `MovementController::HardStop` 0x00A63AF0
 /// (`SetState(0)`, then `MovementAnimController::HardStop` 0x00A6BE10: `SetMode(1, 0)`, tree weights zeroed, leaf clips
-/// stopped). Here: the path dropped, the motion idle, the start, stop or turn clip let go (`held`) and the clip's root
-/// motion ended: `SetMode(1, 0)` enters idle, `OnEnterIdleMode` (0x00A6B6C0) calls `ClearTransition` (0x00A6B6ED),
-/// which resets the root motion (`RootMotion::Reset` 0x00A65CF0, at 0x00A6A2D2) where its held clip is the controller's
-/// transition clip. A creature's death does the same: `SEffectsHolder_OnDeath` (0x006B3620) calls
-/// `MovementController::HardStop` at 0x006B363B.
+/// stopped). Here: the path dropped, the motion idle, the start, stop or turn clip let go (`held`) and that clip's root
+/// motion ended: `SetMode(1, 0)` enters idle from a transition, `OnEnterIdleMode` (0x00A6B6C0) calls `ClearTransition`
+/// (0x00A6B6ED), which resets the root motion (`RootMotion::Reset` 0x00A65CF0, at 0x00A6A2D2) only where its held clip
+/// is the controller's transition clip (0x00A6A2CA): a knockback's, a lunge's or a placed clip's root motion runs on.
+/// A creature's death does the same: `SEffectsHolder_OnDeath` (0x006B3620) calls `MovementController::HardStop` at
+/// 0x006B363B.
 pub(crate) fn hard_stop(commands: &mut Commands, entity: Entity, walker: &mut crate::world::level::Walker) {
-    let held = walker.anim.held().map(|h| h.node);
+    let held = walker.anim.held().map(|h| (h.node, h.row));
     stop_controller_hard(walker);
-    crate::creature::root_motion::reset_later(commands, entity);
+    if let Some((_, row)) = held {
+        crate::creature::root_motion::with_record(commands, entity, move |record| {
+            if record.clip_row() == Some(row) {
+                record.reset();
+            }
+        });
+    }
     // `MovementAnimController::HardStop` (0x00A6BE10) -> `StopLeafClips` (0x00A69AA0) -> `AnimBase::StopClipGroup`
     // (0x00A60740): stop all active locomotion leaves immediately so a dead or bound creature never keeps playing a
     // walk, run, lean, or strafe leaf underneath `DIE`/`DEAD` or a cutscene pose.
@@ -20,7 +27,7 @@ pub(crate) fn hard_stop(commands: &mut Commands, entity: Entity, walker: &mut cr
         let mut nodes = e
             .get::<crate::world::level::Walker>()
             .map_or_default(|w| w.locomotion_nodes(e.get::<crate::scripting::performer::Performer>()));
-        if let Some(held) = held
+        if let Some((held, _)) = held
             && !nodes.contains(&held)
         {
             nodes.push(held);

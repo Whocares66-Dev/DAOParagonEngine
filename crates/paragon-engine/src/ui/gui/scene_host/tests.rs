@@ -1,5 +1,5 @@
 use super::*;
-use super::{front_end::chargen_entered, mode::SUMMON_LINK, scenes::scene_snapshot};
+use super::{front_end::chargen_entered, scenes::scene_snapshot};
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
@@ -364,6 +364,7 @@ fn game_mode_gui_enter_0x007187d0_selects_the_default_character() {
 fn gui_mode_uses_the_controlled_summons_single_link_including_invalid_effects() {
     use paragon_core::game::data_arrays::{DataArrays, Lists};
     use paragon_core::game::effects::EffectData;
+    use paragon_core::game::effects::holder::SUMMON_LINK;
     use paragon_core::game::party::membership::{ACTIVE, set_follower_state};
     use paragon_core::math::Vec3;
     use paragon_core::world::state::object::ObjectType;

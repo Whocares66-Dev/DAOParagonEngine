@@ -158,10 +158,7 @@ pub fn request_path(
     let ground = |world: &World, at: Vec2| world.walk_grid_of(object).map_or(0.0, |grid| grid.cell_height(at));
     if let Some(start) = request.moved_start {
         let z = ground(world, start);
-        if let Some(o) = world.place_mut(object) {
-            o.position = start.extend(z);
-        }
-        world.mark_placed(object);
+        crate::world::placement::set_position(world, tables, object, start.extend(z), false);
     }
     if let Answer::Barred(barred) = request.answer {
         // Answer 6: no path; the creature's PathBlocker names the placeable over the barred cell, the object

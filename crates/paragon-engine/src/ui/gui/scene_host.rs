@@ -43,11 +43,3 @@ pub(super) struct FrontEndState<'w, 's> {
     shown_area: Option<Res<'w, crate::world::level::ShownArea>>,
     active_module: Option<Res<'w, paragon_core::world::ActiveModule>>,
 }
-
-/// What the screens asked of the GUI mode, and whether that mode has entered since the request.
-#[derive(Default)]
-pub(super) struct GuiModeFollow {
-    asked: bool,
-    entered: bool,
-    over_death: bool,
-}

@@ -37,6 +37,30 @@ fn vfx_materials_read_shared_scene_fog_without_dirtying_assets() {
     assert_eq!(material.params.fog_scene, FogScene::Level.uniform());
 }
 
+/// TextureManager::Load (0x00845D80) tries PNG after DDS and TGA, and caches by the extensionless name.
+#[test]
+fn png_only_particle_decal() {
+    let install = paragon_assets::Index::build(&std::env::temp_dir().join("particle-png"), None, None).unwrap();
+    // One RGBA texel.
+    install.add_virtual_file(
+        "test",
+        "spark.png",
+        vec![
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31,
+            21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 224, 22, 83, 252, 15, 0, 1, 180, 1, 66, 152, 216,
+            222, 52, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+        ],
+    );
+    let mut library = EffectLibrary::default();
+    let mut images = Assets::default();
+    let handle = library.image(&install, &mut images, "Spark").expect("PNG decal");
+    assert_eq!(
+        images.get(&handle).unwrap().data.as_deref(),
+        Some([11, 22, 33, 255].as_slice())
+    );
+    assert_eq!(library.image(&install, &mut images, "spark.dds"), Some(handle));
+}
+
 #[test]
 fn decal_and_distortion_share_the_authored_unorm_texture() {
     use bevy::render::render_resource::TextureFormat;
@@ -115,6 +139,35 @@ fn volume_dds_texture_loads_as_3d_image_with_mips_and_repeat_w() {
         panic!("expected explicit sampler descriptor");
     };
     assert_eq!(sampler.address_mode_w, ImageAddressMode::Repeat);
+}
+
+/// MaterialObjectManager::Load (0x004F72D0) tries .mao.xml first for both passes.
+/// GetObject (0x004F78E0) asks for the default object if neither file exists.
+#[test]
+fn xml_only_trail_material_renders() {
+    let Some(game) = crate::test_support::game() else {
+        return;
+    };
+    let install = paragon_assets::Index::build(&game, None, None).unwrap();
+    let definitions = paragon_assets::Materials::open(&game).unwrap();
+    let bytes = install.read("weapontrail_streaks.mao").unwrap();
+    install.add_virtual_file("test", "qa_trail.mao.xml", bytes);
+    let mut app = vfx_app();
+    let mut library = EffectLibrary::default();
+    let mut system = bevy::ecs::system::SystemState::<VfxAssets>::new(app.world_mut());
+    let mut assets = system.get_mut(app.world_mut()).unwrap();
+    let trail = library
+        .trail_material(&install, &definitions, &mut assets, "qa_trail")
+        .expect("XML pass 0");
+    assert!(trail.distortion.is_some(), "XML pass 1");
+    let fallback = mao::load_mao_pass(&install, &definitions, "qa_absent").unwrap();
+    assert_eq!(
+        fallback.mao.material(),
+        mao::load_mao_pass(&install, &definitions, "Default_Miss01")
+            .unwrap()
+            .mao
+            .material()
+    );
 }
 
 #[test]

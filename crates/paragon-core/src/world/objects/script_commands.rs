@@ -3,8 +3,6 @@
 use crate::game::Game;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
-use crate::world::objects::placeables::set_placeable_current_health;
-use crate::world::state::object::ObjectType;
 
 mod activity;
 mod fields;
@@ -65,18 +63,8 @@ pub(crate) fn pop_objects(m: &mut Machine) -> Result<Vec<u32>, String> {
 /// object -1 (`World::health_of`), so Paragon stores no value for it.
 pub fn set_health(game: &mut Game<'_>, o: u32, value: i32) {
     let value = i32::from(value as i16); // 0x0065A298
-    match game.world.object(o).map(|x| x.kind) {
-        Some(ObjectType::Creature) => {
-            crate::world::creature::life::set_property(
-                game,
-                o,
-                crate::game::combat::HEALTH,
-                crate::world::properties::CURRENT,
-                value as f32,
-            );
-        }
-        Some(ObjectType::Placeable) => set_placeable_current_health(game, o, value),
-        _ => {}
+    if game.world.object(o).is_some() {
+        crate::world::creature::life::set_current_health(game, o, value, true); // CALL [slot 0x124] at 0x0065A2B0
     }
 }
 

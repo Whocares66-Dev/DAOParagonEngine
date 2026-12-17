@@ -173,9 +173,6 @@ pub trait CommandHost<N> {
     ) -> Option<Vec2>;
     /// `CCArea::GetSafeLocation` (0x0073E370) about `at` within `reach`, `reachable` its flag, for the jumps.
     fn jump_spot(&self, grid: &WalkGrid, at: Vec3, reach: f32, reachable: bool, probe: &SafeProbe) -> Option<Vec3>;
-    /// The clip the creature plays for `row` where it holds a gob track (`AnimClip::HasGobAnim` 0x00A38F20, the `.gad`'s
-    /// field 4008), as `RootMotion::Start` (0x00A65BD0) keeps it; none for a clip without one, or no clip.
-    fn row_root_clip(&self, world: &World, row: i32) -> Option<crate::ai::movement::root_motion::Clip>;
     /// `Combat::LineOfSight` (0x0067C750) along `ray`, `target` ignored; clear where the level has no collision.
     fn sees(&self, ray: Option<SightRay>, target: u32) -> bool;
     /// Whether a creature's room is seen from another's (the in-the-way candidates' room mask).

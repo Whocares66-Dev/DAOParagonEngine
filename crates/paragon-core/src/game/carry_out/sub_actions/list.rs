@@ -193,9 +193,25 @@ impl SubActionList {
     /// same effect shows (`crate::game::effects::animation::executing_effect_subactions`).
     pub fn kept_effect(&self) -> Option<&Subaction> {
         self.entries.iter().find_map(|e| match &e.action {
-            SubAction::ExecuteEffect { kept } => kept.as_deref(),
+            SubAction::ExecuteEffect { kept, .. } => kept.as_deref(),
             _ => None,
         })
+    }
+
+    pub(crate) fn remember_effect(&mut self, record: Subaction) {
+        for entry in &mut self.entries {
+            if let SubAction::ExecuteEffect { kept, loaded } = &mut entry.action {
+                *kept = Some(Box::new(record));
+                *loaded = false;
+                break;
+            }
+        }
+    }
+
+    pub(crate) fn resumed_effect(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|e| matches!(e.action, SubAction::ExecuteEffect { loaded: true, .. }))
     }
 
     /// Whether a play is set up on the list (sub-action 37 past its first run): its clips are the creature's already.

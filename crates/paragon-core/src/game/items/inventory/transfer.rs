@@ -138,8 +138,10 @@ fn has_room(world: &World, to: u32, item: u32) -> bool {
         || (world.backpack_entries(to) as i32) < max
 }
 
-/// Loot and purchases commit whole lots. The low-level move alone may fill a stack
-/// and then refuse its remainder, too late for these callers to undo the removal.
+/// A purchase's move ([`move_into`] for `Store::BuyItem` 0x007ECF00), refused before anything moves unless the whole
+/// lot fits. Improvement over the exe: `BuyItem` moves with `MoveItemFindingPlace` (0x00762C40), whose merge
+/// (`CCItem::MergeStack` 0x00755D10) can fill the buyer's stack before the rest is refused, and charges nothing for a
+/// failed move (0x007ED0B8), so the units merged were the buyer's for free.
 pub(crate) fn move_whole_into(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     let world = &*game.world;
     if !has_room(world, to, item)
@@ -179,8 +181,19 @@ pub(crate) fn move_into(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     with_flags(game, ADD_ITEM_TO, |game| move_item_to(game, item, to))
 }
 
+/// `ItemMove::MoveItemsTo` (0x00762FB0) for the move of one item: what the move displaced moved into `holder`
+/// ([`move_into`]). A move of one item displaces only that item, and only where its add refused the rest of a stack
+/// merged in part (`TryAddItem` 0x00762010 pushes it), which leaves it in no place; a move refused before the item left
+/// displaced nothing.
+pub(crate) fn move_items_to(game: &mut Game<'_>, item: u32, holder: u32) {
+    if game.world.item(item).is_some_and(|i| i.owner == OBJECT_INVALID) {
+        move_into(game, item, holder);
+    }
+}
+
 /// `ItemLocation::MoveItemTo` (0x00762990) into `to`'s inventory, as [`move_into`] calls it (CALL 0x00762CCA)
-/// with an item that exists: whether the move was done.
+/// with an item that exists: whether the move was done. A move into a creature's equipment, whose slot and set the
+/// add asks, is the equipment's part ([`crate::game::items::equipment::equip_move`]).
 fn move_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     // A destination that is not an object ends the move at the default ItemMove, nothing removed (the jump at
     // 0x00762A20).
@@ -214,7 +227,7 @@ fn move_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     }
     let before = game.world.item(item).map(|i| (i.stack, i.props.stacking_group));
     take_item(game, item);
-    let added = learn_recipe(game, item, to) || add_to_money(game, item, to) || add_to_location(game, item, to);
+    let added = add_recipe(game, item, to) || add_to_money(game, item, to) || add_to_location(game, item, to);
     // The add is given the place found before the item left (`TryAddItem(removed.item, location, *key)`, 0x00762AEE),
     // not one found anew: an item whose place was its own, and which no stack took any of (`ItemLocation::Add`
     // 0x00762240 tries only the entry now at that index), goes back in at its old index (`InsertItem` 0x007CAC30) in
@@ -259,12 +272,13 @@ pub(crate) fn with_flags<R>(game: &mut Game<'_>, bits: u32, body: impl FnOnce(&m
 
 /// The add of one item with no holder into `to` (`Inventory::Add` 0x00740950, then `ItemLocation::Add` 0x00762240), in
 /// the exe's order:
-/// 1. an `Inventory` routes first: a recipe is learnt and deleted ([`learn_recipe`]); copper that is not a plot item,
+/// 1. an `Inventory` routes first: a recipe is learnt and deleted ([`add_recipe`]); copper that is not a plot item,
 ///    into the party's inventory, is added whole to the party's money and deleted (0x00740A01-0x00740A56). Neither
 ///    branch reaches the owner: no event, no notice;
 /// 2. the item is merged onto the stacks of its list ([`merge_onto`](crate::game::items::stacking::merge_onto)). Merged
-///    whole, it is destroyed (its slot 0x198 at 0x00762354 and 0x007624B0) and the owner is told of the stack that took
-///    the last of it (0x00762589);
+///    whole, it is asked its destroy (its slot 0x198 with 0 at 0x00762354 and 0x007624B0,
+///    [`for_script_destroy_object`](super::for_script_destroy_object): queued) and the owner is told of the stack that
+///    took the last of it (0x00762589);
 /// 3. merged in part, the rest is tried again at a place found anew (`TryAddItem` 0x00762010, CALL at 0x007623A4), so
 ///    the room is asked again ([`can_add`]): a list with no room refuses the rest, which is left in no place, and the
 ///    owner is told nothing (the jump to 0x007625AD);
@@ -280,7 +294,7 @@ pub(crate) fn with_flags<R>(game: &mut Game<'_>, bits: u32, body: impl FnOnce(&m
 /// (+0x20, `TryAddItem` 0x007620D7) is the callers' to read; the room asked for a plot item's or copper's rest is the
 /// backpack's exemption, their own lists' limit (+0x28) not being kept.
 pub(crate) fn add_item(game: &mut Game<'_>, item: u32, to: u32) -> bool {
-    if learn_recipe(game, item, to) || add_to_money(game, item, to) {
+    if add_recipe(game, item, to) || add_to_money(game, item, to) {
         return false;
     }
     add_to_location(game, item, to)
@@ -292,7 +306,9 @@ pub(crate) fn add_item(game: &mut Game<'_>, item: u32, to: u32) -> bool {
 pub(crate) fn add_to_location(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     let stack = game.world.item(item).map_or(0, |i| i.stack);
     if let Some(stack) = stacking::merge_onto(game.world, game.tables, to, item) {
-        game.world.destroy(item);
+        // The item merged whole is asked its destroy (slot 0x198 with 0 at 0x00762354 and 0x007624B0): held by
+        // nothing, it is an object until its event 0xB is delivered.
+        super::for_script_destroy_object(game, item, 0);
         owner_told::tell_owner_added(game, to, stack);
         return true;
     }
@@ -324,15 +340,6 @@ fn add_to_money(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     game.world.purse_add(party, stack);
     game.world.destroy(item);
     true
-}
-
-/// Places an item in `to`'s list at its `FindLocationFor` position with its `StackingGroupID`, giving the party pool
-/// its ability without raising inventory events or alerts (used by silent template list loads).
-pub(super) fn put_in_list(game: &mut Game<'_>, to: u32, item: u32) {
-    let added = place_in_list(game.world, game.tables, to, item);
-    if added && game.world.pack_of(to) == game.world.party() {
-        item_abilities::on_item_added_in(game, item);
-    }
 }
 
 /// An item put in the list of `to` where the list's `FindLocationFor` places it (`ListItemLocation::InsertItem`
@@ -383,7 +390,7 @@ fn place_in_list(world: &mut World, tables: &dyn Data, to: u32, item: u32) -> bo
 /// store keeps a recipe as an item. The branch makes no call to the possessor's OnItemAdded (0x00763390, which raises
 /// INVENTORY_ADDED) nor to the Backpack (whose owner's OnItemAdded gives the "Items received" alert), so neither
 /// follows, and a stack of recipes is one id. Answers whether the item was taken as a recipe.
-fn learn_recipe(game: &mut Game<'_>, item: u32, to: u32) -> bool {
+fn add_recipe(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     let Some((base, plot, id)) = game
         .world
         .item(item)

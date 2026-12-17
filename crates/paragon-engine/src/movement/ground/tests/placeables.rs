@@ -192,7 +192,7 @@ fn the_kitchen_door_opened_lets_the_walker_through_its_doorway() {
     let mut walk = |state: i32| {
         w.placeable_mut(id).unwrap().load(state);
         let data = InstallData::new(&install, None);
-        let shapes = shapes_now(&w, &data, &install, id, appearance).expect("its shapes");
+        let shapes = shapes_now(&w, &data, id, appearance).expect("its shapes");
         let ground = Ground::read(&install, &area.layout);
         let turn = Quat::from_rotation_z(facing.to_radians()).to_array();
         let prop = ground

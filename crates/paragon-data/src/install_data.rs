@@ -182,12 +182,8 @@ impl Data for InstallData<'_> {
         placeables::use_points(self.install, appearance)
     }
 
-    fn addin_whole(&self, uid: &str) -> bool {
-        self.install.whole(uid)
-    }
-
-    fn addin_count(&self) -> usize {
-        self.install.addin_count() as usize
+    fn prc(&self) -> Option<Arc<paragon_core::app::add_ins::Prc>> {
+        Some(crate::add_ins::prc(self.install))
     }
 
     /// apr_base's `DecayBehaviour` (0x006A3A80): 0 and 3 decay, 1 and 2 never.

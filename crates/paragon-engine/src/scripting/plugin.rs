@@ -26,9 +26,9 @@ use performer::{
     clips::fetch_clips, combat_moves::additive_animations, combat_moves::evade, level_of_detail::lod_bands,
     level_of_detail::scene_fades, mode_trees::appear_clips, mode_trees::apply_mode_trees,
     places::draw_pass_creature_place, places::draw_places, places::mark_named_nodes, places::places_to_world,
-    places::teleport_drawings, play_rows::PlayRow, play_rows::animation_requests, play_rows::freeze_statues,
-    play_rows::give_kept_rows, play_rows::idle_twitch, play_rows::play_rows, play_rows::saved_animations,
-    play_rows::start_rows, play_rows::statues, stepping::trace_clips, weapons::hang_weapons, weapons::move_weapons,
+    places::teleport_drawings, play_rows::animation_requests, play_rows::freeze_statues, play_rows::give_kept_rows,
+    play_rows::idle_twitch, play_rows::play_rows, play_rows::saved_animations, play_rows::start_rows,
+    play_rows::statues, stepping::trace_clips, weapons::hang_weapons, weapons::move_weapons,
 };
 
 /// [`show_active`] with the reading of the rules it is piped from (`active_wanted`): a piped system is named by a set,
@@ -75,15 +75,9 @@ impl Plugin for ScriptPlugin {
             .add_systems(First, crate::frame::follow_pause.before(bevy::time::TimeSystems))
             .add_message::<crate::audio::creature_sound::ProjectileSound>()
             .add_message::<crate::audio::creature_sound::StopAllSounds>()
-            .add_message::<PlayRow>()
-            .add_message::<performer::play_rows::PlayRowNow>()
-            .add_message::<performer::play_rows::ReplayRow>()
-            // The rows the rules tell the bodies to play at once, which `play_rows` reads with the app's own, the
-            // appear clips and what a sync effect's removal left the body to do.
-            .add_message::<paragon_core::animation::play::PausePlay>()
-            .add_message::<paragon_core::animation::play::IdlePlay>()
-            .add_message::<paragon_core::game::effects::suspend::EffectAnimationReplay>()
-            .add_message::<paragon_core::animation::clip_events::ClipEventPlay>()
+            // The rows played on the bodies, the rules' and the app's in the order of their calls, which `play_rows`
+            // reads; the appear clips and what a sync effect's removal left the body to do.
+            .add_message::<paragon_core::animation::play::RowPlay>()
             .add_message::<paragon_core::animation::play::AppearClip>()
             .add_message::<paragon_core::game::effects::sync_pair::Released>()
             // What the rules ask of a creature's walker, carried out after the deaths (`clear_paths`, `hard_stops`,

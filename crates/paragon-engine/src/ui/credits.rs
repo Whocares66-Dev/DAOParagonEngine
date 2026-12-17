@@ -70,14 +70,11 @@ fn refresh_credit_entries(
     refresh(&title, &add_ins, &paragon_assets::language(), |file| install.has(file)) // text factory 0x00788FA0; GetLocalizedText 0x005EDEE0
 }
 
-/// ShowStartMenu's switch to GM_PREGAME, taken by the host: the music object's flag kept, the scene the pregame data
-/// holds kept for the enter, and the game let go to the start menu (the module's teardown, `gui_saves::run_jobs`). In
-/// the start menu, the pregame's enter: the theme `music/_menu` once the start-up movies are over, and the scene
-/// pushed.
+/// The pregame mode's enter in the start menu (`GameModePregame::Enter` 0x0064CB50, after the module's unload, which
+/// the enter's host makes: `ui::saves::pregame_unload`): the theme `music/_menu` once the start-up movies are over, and
+/// the scene pushed.
 pub(crate) fn pregame(
     tree: Res<SharedTree>,
-    interface: Res<paragon_core::gui::Interface>,
-    mode: Res<State<GameMode>>,
     install: Res<Install>,
     mut music: MessageWriter<MusicCommand>,
     switches: Option<MessageReader<StateTransitionEvent<GameMode>>>,
@@ -89,18 +86,6 @@ pub(crate) fn pregame(
         *entered = true;
     }
     let mut t = tree.lock();
-    let i = &*interface;
-    if t.front_end == 2 && *mode.get() == GameMode::Pregame && !t.to_start_menu {
-        info!(
-            "front end: ShowStartMenu (credits music {}, scene {})",
-            i.end_credits_music, i.pregame.scene
-        );
-        t.end_credits = i.end_credits_music;
-        t.pregame_scene = i.pregame.scene;
-        t.pregame_credits_module = i.pregame.credits_module.clone();
-        t.to_start_menu = true;
-        return;
-    }
     if t.front_end == 0 && !t.movie_playing && std::mem::take(&mut *entered) {
         // `GameModePregame::Enter` (0x0064CB50): the data's scene pushed, and the theme set (SetTheme, CALL 0x005BB510
         // at 0x0064CC91); the credits named as `ReturnToStartMenu` (0x005DD310) does, over the resource manager's

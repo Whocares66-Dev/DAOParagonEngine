@@ -138,7 +138,7 @@ fn the_escape_menus_show_touches_only_the_enabled_flag() {
     let waiting = Some(Waiting {
         step: 2,
         kind: 5,
-        event: None,
+        event: 0,
     });
     {
         let t = &mut world.interface_mut().tutorials;
@@ -354,7 +354,7 @@ fn a_new_control_is_empty_off_not_pausing_and_waits_for_no_training_event() {
     assert_eq!(t.waiting, None);
     assert_eq!(t.training_step(), 0);
     for kind in [0, 5, crate::world::TRAINING_UNPAUSE] {
-        assert_eq!(t.send_event(2, kind, None), None, "event {kind}");
+        assert_eq!(t.send_event(2, kind, 0), None, "event {kind}");
     }
     assert_eq!(World::default().interface().training_mode, 0);
 }
@@ -368,7 +368,7 @@ fn the_tokens_training_step_reads_the_controls_step() {
     t.waiting = Some(Waiting {
         step: 3,
         kind: 5,
-        event: None,
+        event: 0,
     });
     assert_eq!(tree_of(&t).get("Tutorials.TrainingStep").as_deref(), Some("3"));
     t.waiting = None;
@@ -523,7 +523,7 @@ fn a_consume_touches_only_the_list_and_the_pause_flag() {
     t.waiting = Some(Waiting {
         step: 1,
         kind: 5,
-        event: None,
+        event: 0,
     });
     let before = t.clone();
     t.consume_in(Consume::All, GameMode::Explore);

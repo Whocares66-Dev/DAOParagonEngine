@@ -27,33 +27,3 @@ pub struct SavedAnimation(pub i32);
 /// a creature again.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Statue;
-
-/// A row of the animation tables played on a creature outside its commands, through its slot 44 (0x006AA7E0, then
-/// 0x0069B3D0) as a conversation's line with no cut asks it: ShowLine (0x0068E250, at 0x0068E973) plays the line's
-/// ConversationLineAnimation at speed 1.0 with the blend code -2.0, a fade over a fifth of the clip's length, and the
-/// reply taken after a line marked RevertAnim (0x0068D8F0, at 0x0068D98C) plays row 1, the pause, the same way
-/// (lib-agent-2, DAOLib dev/ANIMATION.md, "Conversation gestures on a line with no cut"). No command is queued: nothing
-/// ends it but the next clip. The same clip again does nothing.
-#[derive(Message, Clone, Copy, Debug)]
-pub struct PlayRow {
-    pub object: u32,
-    pub row: i32,
-}
-
-/// A row played with the blend code -1.0, the weight jumping to the clip at once (`CCCreature::Play` with blend -1.0,
-/// DAOLib dev/ANIMATION.md, "The blend"): the pause `BeginConversation` (0x006913E0) gives its owner. Otherwise as
-/// [`PlayRow`].
-#[derive(Message, Clone, Copy, Debug)]
-pub struct PlayRowNow {
-    pub object: u32,
-    pub row: i32,
-}
-
-/// The current animation played again after `SetCombatTrees` (0x006A7F30 at 0x006A8301: `Play(anim, 1.0, 2.5, 1)`): as
-/// [`PlayRow`] with the blend rate [`paragon_core::game::performing::COMBAT_TREES_REPLAY_BLEND`] in place of the
-/// fifth-of-the-clip code.
-#[derive(Message, Clone, Copy, Debug)]
-pub struct ReplayRow {
-    pub object: u32,
-    pub row: i32,
-}

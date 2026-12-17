@@ -341,3 +341,44 @@ fn exit_pose_uses_the_first_death_even_if_invalid_or_its_creator_is_missing() {
         assert_eq!((pose.row, pose.ending), (152, Some(now + seconds)));
     }
 }
+
+/// `ApplyAnimationPlacement` (0x007A3370) clears the movement controller's desired facing where its placement turns
+/// the creature (`SetDesiredFacing` of the zero vector at 0x007A33CB), whoever plays the placed clip, and leaves it
+/// where the placement only moves it.
+#[test]
+fn a_placement_that_turns_its_creature_clears_the_desired_facing() {
+    use paragon_core::game::sync::Placement;
+    for (facing, cleared) in [(Some(90.0), true), (None, false)] {
+        let (mut app, drawing, _) = crate::scripting::performer::tests_support::pose_app();
+        let install = app.world().resource::<crate::world::level::Install>().0.clone();
+        let tree = *app.world().get::<crate::world::level::ClipTree>(drawing).unwrap();
+        app.world_mut()
+            .get_mut::<crate::world::level::Walker>(drawing)
+            .unwrap()
+            .desired_facing = paragon_core::math::Vec3::X;
+        let placed = Placement {
+            position: Some(paragon_core::math::Vec3::X),
+            facing,
+            percentage: 0.25,
+        };
+        let performer = app.world().get::<Performer>(drawing).unwrap();
+        let write = start_motion(
+            drawing,
+            &install,
+            &tree,
+            performer,
+            152,
+            1.0,
+            Vec3::ZERO,
+            paragon_core::math::Vec3::Y,
+            Some(placed),
+        );
+        write(app.world_mut());
+        let left = app
+            .world()
+            .get::<crate::world::level::Walker>(drawing)
+            .unwrap()
+            .desired_facing;
+        assert_eq!(left == paragon_core::math::Vec3::ZERO, cleared, "facing {facing:?}");
+    }
+}

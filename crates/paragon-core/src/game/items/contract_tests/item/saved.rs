@@ -389,6 +389,25 @@ fn the_partys_inventory_load_replaces_the_known_recipes_with_the_saved_list() {
     }
 }
 
+/// LoadFromStruct (0x00758340) reads the unsigned damage byte only if present.
+#[test]
+fn saved_damage_overrides_the_template_only_when_present() {
+    let mut b = bench();
+    let c = b.stranger();
+    b.data.items.get_mut("bare").unwrap().damaged = 2;
+    for (damaged, expected) in [(None, 2), (Some(0), 0), (Some(255), 255)] {
+        let id = restored(
+            &mut b,
+            c,
+            &SavedItem {
+                damaged,
+                ..saved("bare")
+            },
+        );
+        assert_eq!(b.data(id).damaged, expected);
+    }
+}
+
 /// The flags a restored item holds: droppable, stealable, damaged, irremovable, indestructible, infinite.
 type Flags = [bool; 6];
 
@@ -401,7 +420,7 @@ fn a_loaded_item_holds_the_saved_flags_over_the_templates() {
     b.data.items.insert(
         "ring".into(),
         ItemTemplate {
-            damaged: true,
+            damaged: 1,
             ..b.data.items["bare"].clone()
         },
     );
@@ -410,7 +429,7 @@ fn a_loaded_item_holds_the_saved_flags_over_the_templates() {
         let item = SavedItem {
             droppable: on,
             stealable: on,
-            damaged: on,
+            damaged: Some(u8::from(on)),
             irremovable: on,
             indestructible: on,
             props: ItemProps {
@@ -424,7 +443,7 @@ fn a_loaded_item_holds_the_saved_flags_over_the_templates() {
         let flags: Flags = [
             d.droppable,
             d.stealable,
-            d.damaged,
+            d.damaged != 0,
             d.irremovable,
             d.indestructible,
             d.props.infinite,

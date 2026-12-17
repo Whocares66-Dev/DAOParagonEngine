@@ -20,6 +20,7 @@ mod tests;
 
 pub(crate) use catalog::list_saves;
 pub use catalog::{Choose, choose_hero_and_refresh_saves, refresh};
+pub(crate) use jobs::pregame_unload;
 pub use jobs::{SaveJob, message, run_jobs};
 pub(crate) use metadata::dds_of;
 pub use metadata::{shot_into, write_picture_to};

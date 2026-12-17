@@ -8,9 +8,9 @@ use crate::game::combat::perception;
 use crate::game::commands::Location;
 use crate::game::items::inventory;
 use crate::game::party::selection;
+use crate::game::performing::PAUSE_ROW;
 use crate::gui::GameMode;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::World;
 use crate::world::creature::life;
 use crate::world::creature::restore_state;
 use crate::world::creature::set_sound_set;
@@ -21,8 +21,9 @@ use crate::world::pool;
 use crate::world::pool::PARKING;
 use crate::world::state::object::ObjectType;
 
-/// `CCArea::CreateObject` (0x00687830) as the script's `CreateObject` handler (0x00669550) uses it; the remote's spawn
-/// is the same function with `no_perm_death` 0. The area asked is the controlled creature's, not the location's: where
+/// `ScriptCommand::CREATEOBJECT` (0x00669550), the script's `CreateObject` once its arguments are popped, over
+/// `CCArea::CreateObject` (0x00687830, [`create_in_area`]); the remote's spawn is the same function with
+/// `no_perm_death` 0. The area asked is the controlled creature's, not the location's: where
 /// it has a pool of the template (+0x1D0, [`crate::world::pool`]) the creature is one taken from it (`take_pooled`),
 /// else a new one is made. The handler then, for a creature that has a pool reference, runs `ResetPooledCreature` again
 /// and keeps a non-zero `bNoPermDeath` as its +0xBD8.
@@ -249,12 +250,15 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
 
 /// The pooled branch of `CCArea::CreateObject` (0x00687830, GOG): the first creature of the pool that is available
 /// (`CreaturePoolRef::GetAvailable` 0x0069E310) is made unavailable (0x0069E300), `ResetPooledCreature` (0x006AB900,
-/// `reset_pooled_creature`) and `CCObject::SetPosition(location, 0)` (0x00695540: the place stored as given, its z the
-/// location's, then `CCCreature::OnPositionChanged` 0x006B5EF0, which snaps to the ground only through a physics
-/// controller, +0x770, and a parked creature has none: `SetActive(false)` destroyed it). Then the handler's orientation
-/// and `SetActive(bSpawnActive)` (0x006B5D90), whose activation makes the controller (`CreatePhysicsController`
-/// 0x006B1ED0, with the forced snap outside the loading mode: [`crate::world::placement::snap_placement_forced`] as
-/// `make_object` has it), and the override script (0x00669550). A pooled creature sends no SPAWN (DAOLib
+/// `reset_pooled_creature`) and `CCObject::SetPosition(location, 0)` (0x00695540,
+/// [`crate::world::placement::set_position`]: the place stored, then `CCCreature::OnPositionChanged` 0x006B5EF0, which
+/// snaps to the ground through a physics controller, +0x770. A parked member that is inactive has none,
+/// `SetActive(false)` destroyed it, and is put as given, its z the location's; one a script's team call made active
+/// where it is parked, still available, has one and is snapped: the ground's height, and the nearest safe place where
+/// its capsule overlaps). Then the handler's orientation and `SetActive(bSpawnActive)` (0x006B5D90), whose activation
+/// of an inactive member makes the controller (`CreatePhysicsController` 0x006B1ED0, with the forced snap outside the
+/// loading mode: [`crate::world::placement::snap_placement_forced`] as `make_object` has it), and the override script
+/// (0x00669550). A pooled creature sends no SPAWN (DAOLib
 /// dev/LOAD_EVENTS.md). A pool with none available gives null (`CCArea::CreateObject` 0x00687830: EBP, the result, is
 /// set only to the object made or the pooled creature taken and moved to EAX at the exit, 0x0068787E, 0x0068792A,
 /// 0x00687953), which the script command's result is as OBJECT_INVALID.
@@ -272,8 +276,10 @@ fn take_pooled(game: &mut Game<'_>, area: u32, name: &str, l: Location, script: 
     ));
     game.world.set_pool_available(id, false);
     reset_pooled_creature(game, id);
+    // `CCObject::SetPosition(location, 0)` (0x00695540, CALL in 0x00687830).
+    placement::set_position(game.world, game.tables, id, l.position, false);
+    // The handler's `SetOrientation` (0x00694CE0 at 0x00669734): the location's orientation vector as it is.
     if let Some(o) = game.world.place_mut(id) {
-        o.position = l.position;
         o.orientation = l.vector();
     }
     // An activation makes the controller and its snap ([`crate::world::objects::script_commands::set_active`]).
@@ -295,7 +301,8 @@ fn take_pooled(game: &mut Game<'_>, area: u32, name: &str, l: Location, script: 
 /// just been taken), its health (property 7) and its property 8 set to their totals (`SetCurrent(p, total, 1)`,
 /// 0x0071B320: the health handler runs, so a corpse is revived by it, `OnHealthChanged` 0x006BC4B0), its team taken out
 /// of the area's team of the current one and put in the original's, and its slot 0xB0 `Play(1, 1.0, -1.0, 1)` (the idle
-/// row at once, which stands a corpse up: the host's, from its health). The original team (+0x3C8) is the team the
+/// row at once, which stands a corpse up: the host's, from its health; the play begins the creature's root motion anew
+/// at its place and lets it go of its pair, [`crate::animation::play::played`]). The original team (+0x3C8) is the team the
 /// creature had before a script first changed it: `ReadFields` stores the saved TeamId into +0x3C4 and +0x3C8 alike
 /// (0x0069B154; DAOLib dev/COMBAT.md), so a loaded creature's original team is its team at the load.
 ///
@@ -326,15 +333,20 @@ pub(crate) fn reset_pooled_creature(game: &mut Game<'_>, id: u32) {
         game.world.change_team(id, original);
     }
     // 0x006ABA30: slot 0xB0, `Play(1, 1.0, -1.0, 1)`, after the reset whatever it did: the idle row at once, which the
-    // host plays (an `IdlePlay` told).
-    game.world.tell(crate::animation::play::IdlePlay { creature: id });
-}
-
-/// `CCArea::CreatePool` (0x00687410) for the script's `CreatePool` (0x006598D0, DAOLib dev/script_commands/objects.md),
-/// in the controlled creature's area: the pool opened with its slots empty (`World::open_pool`; the creatures come at
-/// the load's step 5, [`create_pool_creatures`]). Answers whether it made one.
-pub fn create_pool(world: &mut World, area: u32, template: &str, size: i32) -> bool {
-    world.get(area).is_some() && world.create_pool(area, template, size)
+    // host plays (a `RowPlay` told).
+    game.world.tell(crate::animation::play::RowPlay {
+        object: id,
+        row: PAUSE_ROW,
+        blend: crate::animation::play::BLEND_AT_ONCE,
+    });
+    // The play's own half (`CCCreature::Play` 0x006AA7E0, [`crate::animation::play::played`]): the creature's root
+    // motion begun anew at the place it has as each reset runs (the pool's first, before `CCArea::CreateObject` moves
+    // it, 0x00687830; the handler's second, where it was put, 0x00669550) and its pair let go. A clip the record held
+    // is let go with it. A pooled creature the script's team call made active at the parking spot can hold one: a
+    // creature out of the scene has no movement update (`ClientAIMaster::Update` 0x0064A2D0 walks its list alone), so
+    // a clip begun there (a knockback's) is never stepped to its end; left held, it would carry the creature taken
+    // back to where that clip began once it is shown.
+    crate::animation::play::played(game.world, game.tables, id, PAUSE_ROW, true);
 }
 
 /// `CCArea::CreatePoolCreatures` (0x00687570, from the area load's step 5, 0x006C9186): for each pool of the area, each

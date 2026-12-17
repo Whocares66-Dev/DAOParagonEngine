@@ -68,11 +68,8 @@ pub(crate) fn settle(
         }
         if let Some(mut walker) = walker {
             let orientation = crate::vector::orientation_of(at.rotation);
-            if walker.orientation != orientation || !walker.path.is_empty() || walker.next != 0 || walker.speed != 0.0 {
+            if walker.orientation != orientation {
                 walker.orientation = orientation;
-                walker.path.clear();
-                walker.next = 0;
-                walker.speed = 0.0;
             }
         }
         if let (Some(mut player), Some(mut transitions), Some(mut performer), Some(mut recorded)) =

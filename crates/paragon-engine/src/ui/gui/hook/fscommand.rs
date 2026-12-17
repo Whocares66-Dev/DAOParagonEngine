@@ -127,10 +127,17 @@ impl Hook {
             // read.
             "GetItemRequirements" => {
                 let (item, creature) = paragon_core::game::items::can_use::get_item_requirements_ids(args);
-                let creature = i64::from(creature);
                 let tree = self.tree.lock();
                 let install = self.current_install();
-                let answer = crate::ui::requirements::answer(&tree, &install, &self.talks, item, creature);
+                let answer = self.lend.with(|lent| {
+                    crate::scripting::with_world_functions(
+                        &mut lent.world,
+                        &install,
+                        &lent.cache,
+                        Some(&self.talks),
+                        |f| crate::ui::requirements::answer(&tree, &mut f.game, item, i64::from(creature)),
+                    )
+                })?;
                 Some(ExternalValue::String(answer).into())
             }
             // `GuiFSCommand::HasAbility` 0x00715CA0, "<creature> <ability>" (core's `gui_fs_command_has_ability`):

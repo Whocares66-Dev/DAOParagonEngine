@@ -45,9 +45,6 @@ pub enum SoundRequest {
     StartObject(u32),
     /// A sound object's event stopped (StopSoundObject): its playing flag cleared, its Active left.
     StopObject(u32),
-    /// A sound object given Active (ActivateSoundByTag, `SetActive` 0x007C2190), which went from
-    /// the other value: stored, and played or stopped with it.
-    ActivateObject { object: u32, active: bool },
     /// PlaySoundSet (0x006624C0): a line of a creature's soundset, for the host to choose and
     /// play as the backend does (0x006B5740): see [`SoundRequest`].
     SoundSet {

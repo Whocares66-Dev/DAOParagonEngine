@@ -9,6 +9,36 @@ use paragon_core::rendering::visual_effect::phases::Phase;
 #[path = "channel_tests.rs"]
 mod channel_tests;
 
+/// SyncEffectToOwner (0x0079D580) takes the item model's translation and the item's own orientation.
+#[test]
+fn weapon_swing_preserves_item_effect_facing() {
+    use paragon_core::rendering::visual_effect::ending::EffectObjects;
+    use paragon_core::world::state::object::ObjectType;
+    let mut app = App::new();
+    let rules = paragon_core::world::World::install(app.world_mut());
+    let item = rules.add(ObjectType::Item, "blade", "", rules.module(), default());
+    app.add_systems(Update, follow_owners);
+    let level = app
+        .world_mut()
+        .spawn((crate::world::level::LevelRoot, Transform::IDENTITY))
+        .id();
+    let model = app.world_mut().spawn((ChildOf(level), Transform::IDENTITY)).id();
+    let root = app.world_mut().spawn((ChildOf(model), Transform::IDENTITY)).id();
+    let mut fx = VisualEffect::bare(default(), model);
+    fx.root = root;
+    fx.objects = EffectObjects::create(item, false, None);
+    fx.follows = Some(false);
+    app.world_mut().spawn(fx);
+    for turn in [Quat::IDENTITY, Quat::from_xyzw(0., 0., 1., 0.)] {
+        let swing = Transform::from_xyz(2., 3., 4.).with_rotation(turn);
+        app.world_mut().entity_mut(model).insert(swing);
+        app.update();
+        let placed = swing * *app.world().get::<Transform>(root).unwrap();
+        assert_eq!(placed.translation, swing.translation);
+        assert_eq!(placed.rotation * Vec3::Y, Vec3::Y);
+    }
+}
+
 const CAST: Phase = Phase::Cast;
 const IMPACT: Phase = Phase::Impact;
 const DURATION: Phase = Phase::Duration;

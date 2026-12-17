@@ -43,6 +43,12 @@ pub trait FrameHost {
     /// called once inside the leave, the mode still 5 and the world held, after the subtitle is cleared and before the
     /// clocks are let go, the second take, the next mode's enter and event 60.
     fn end_cutscene(&mut self, _world: &mut World) {}
+    /// Part of `GameModePregame::Enter` (0x0064CB50): its first act, the module let go where one is loaded
+    /// (`GetModule`, then `CClientExoApp::UnloadModule` 0x005D6A50 at 0x0064CB9F: the GUI unloaded, the module deleted,
+    /// the events cleared, the save game object let go), for every entry into mode 8 whoever asked for it. The host's:
+    /// it makes the world again (the start menu's). Called once inside the enter, the mode already 8, before the
+    /// enter's box is shown; the old mode has left with the module loaded.
+    fn pregame_unload(&mut self, _world: &mut World) {}
     /// The game's tables, which a conversation's and a cut's enter ask of each placeable of the area: its slot 0x94
     /// (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940) reads its state's primary action from the placeable
     /// state table (`GameModes::ClearType2EffectVisualsInArea` 0x007F2FF0). A host with no tables has every placeable

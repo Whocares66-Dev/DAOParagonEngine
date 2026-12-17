@@ -10,7 +10,8 @@ use paragon_core::animation::body_animation_loops;
 use paragon_core::world::state::object_table::ObjectId;
 use std::time::Duration;
 
-use super::{PlayRowNow, SavedAnimation};
+use super::SavedAnimation;
+use paragon_core::animation::play::RowPlay;
 
 /// The row a creature is placed in as its next animation (`ChooseAmbientIdle` 0x006A26D0's `SetNextAnimation`): played
 /// at once by [`start_rows`] when its performer is there.
@@ -23,11 +24,15 @@ pub(in crate::scripting) fn start_rows(
     mut commands: Commands,
     placed: Query<(Entity, &Draws, &StartRow), With<Performer>>,
     ids: Query<&ObjectId>,
-    mut rows: MessageWriter<PlayRowNow>,
+    mut rows: MessageWriter<RowPlay>,
 ) {
     for (entity, draws, row) in &placed {
         if let Ok(&ObjectId(object)) = ids.get(draws.0) {
-            rows.write(PlayRowNow { object, row: row.0 });
+            rows.write(RowPlay {
+                blend: paragon_core::animation::play::BLEND_AT_ONCE,
+                object,
+                row: row.0,
+            });
         }
         commands.entity(entity).remove::<StartRow>();
     }

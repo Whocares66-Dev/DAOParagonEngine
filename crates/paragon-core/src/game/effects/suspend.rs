@@ -132,26 +132,24 @@ pub(super) fn apply_listed_effect(
     if visual_refused { Walked::Drop } else { Walked::Keep }
 }
 
-/// The row `CCObject::ReplayEffectAnimation` (0x006964D0) plays on an object at once, its top effect's animation (or
-/// its transition to a looping one), told to the host ([`crate::world::World::tell`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
-pub struct EffectAnimationReplay {
-    /// The object whose effects were resumed.
-    pub object: u32,
-    /// The animation table's row.
-    pub row: i32,
-}
-
 /// An object's resume (`CCObject::ResumeEffects` 0x006978F0): its effects applied again with the events off
 /// ([`apply_all_effects`], `CALL EDX` at 0x006978FE), then its top effect's animation played again
-/// (`ReplayEffectAnimation(0)`, CALL at 0x00697904: the row told to the host as an [`EffectAnimationReplay`]), then
+/// (`ReplayEffectAnimation(0)`, CALL at 0x00697904: its row told to the host at once, a
+/// [`crate::animation::play::RowPlay`]), then
 /// its top effect, valid or not, queued as the execute-effect command (0x00697909 to 0x0069791F). Its callers:
 /// `CCObject::SetActive`'s activation (0x00698E22, [`crate::world::objects::script_commands::set_active`]) and
 /// `GameModeDialog::AbortConversation` (0x0068F470, [`crate::conversation::walk::abort_conversation`]).
 pub(crate) fn resume_effects(game: &mut Game<'_>, object: u32) {
     apply_all_effects(game, object, Notify::Quiet);
     if let Some(row) = super::animation::replay_effect_animation(game.world, game.tables, object, false) {
-        game.world.tell(EffectAnimationReplay { object, row });
+        game.world.tell(crate::animation::play::RowPlay {
+            object,
+            row,
+            blend: crate::animation::play::BLEND_AT_ONCE,
+        });
+        // The replay is `CCCreature::Play` (0x006AA7E0) at speed 1.0 with its fourth argument set (`PUSH 0x1` at
+        // 0x00696531 and 0x00696566): the play's own half.
+        crate::animation::play::played(game.world, game.tables, object, row, true);
     }
     super::animation::queue_top_execute_effect(game.world, object);
 }

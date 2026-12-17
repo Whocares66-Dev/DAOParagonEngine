@@ -257,7 +257,10 @@ fn every_event_is_for_the_messages_creature_as_its_word() {
                 .objects()
                 .to_vec(),
             "voice" => voice(&w, words, Doll::Without).data.objects().to_vec(),
-            "end" => end_event(&w, &CharGenEnd::parse(words)).data.objects().to_vec(),
+            "end" => end_event(&mut world(), &CharGenEnd::parse(words))
+                .data
+                .objects()
+                .to_vec(),
             other => panic!("{other}"),
         }
     };

@@ -300,9 +300,11 @@ fn queue_event(world: &mut World, kind: i32, object: Option<u32>) {
     world.add_event_now(module, e);
 }
 
-/// Accept (0x00766C10), over the picker's own entry states (an entry is 1 if chosen, else 2, for the followers in world
-/// state 1 or 2): each entry (`offered`, in its order) in state 2 is set AVAILABLE (SetFollowerState) and DROPPED
-/// queued; each chosen (the slots, the hero too) in state 1 has ADDED queued, in slot order; then PARTYPICKER_CLOSED.
+/// `GameModePartyPicker::ApplyPartyChanges` (0x00766C10), over the picker's own entry states (an entry is 1 if chosen,
+/// else 2, for the followers in world state 1 or 2): each entry (`offered`, in its order) in state 2 is set AVAILABLE
+/// (SetFollowerState) and DROPPED queued; each chosen (the slots, the hero too) in state 1 has ADDED queued, in slot
+/// order; then PARTYPICKER_CLOSED. The slots order the ADDED events alone: a member already active keeps its place, and
+/// where a joining one goes is `CCParty::Add`'s (0x00637560, by rank).
 /// Nothing is set on the picked: the scripts make them ACTIVE (module_core's 66 sets IN_PARTY, whose plot script runs
 /// WR_SetFollowerState(ACTIVE)); the dropped are AVAILABLE here, and 67's IN_CAMP case puts them in camp. Escape raises
 /// nothing.
@@ -313,7 +315,6 @@ pub fn picker_submit(world: &mut World, offered: &[u32], chosen: &[u32]) {
             queue_event(world, PARTYMEMBER_DROPPED, Some(o));
         }
     }
-    world.party_state_mut().membership.set_picker_order(chosen);
     let hero = world.hero();
     for &o in chosen {
         if o != PICKER_FREE && (o == hero || togglable(world, o)) {

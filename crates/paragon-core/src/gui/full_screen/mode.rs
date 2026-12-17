@@ -40,7 +40,8 @@ impl Tree {
                     .any(|request| request.mode == GameMode::Gui))
     }
 
-    /// The GUI mode as the screens make it, once a frame: a full-screen screen up asks for it (`World::ask_gui_mode`),
+    /// The GUI mode as the screens make it, once a frame, the one rule the host's frame runs (its system only finds
+    /// the tree and the world): a full-screen screen up asks for it (`World::ask_gui_mode`),
     /// the last one gone finishes it (`World::finish_gui_mode`); its enter selects the screens' default character
     /// (`SelectDefaultCharacter` 0x0060C890, at 0x00718895); a mode that takes 3 away by itself (a conversation, a
     /// cutscene, a load) is its leave, which pops every screen (0x007188C0's call of `PopAllFullScreens` behind +0x95)
@@ -57,8 +58,11 @@ impl Tree {
             &mut follow.over_death,
             follow.asked && !follow.entered,
         );
-        // The screens as they stand now, which the switch's `OnGameModeChanged` asks of them.
-        self.report_screens(world.interface_mut());
+        // The screens as they stand now, which the switch's `OnGameModeChanged` asks of them: written only where the
+        // answer differs, so the interface's change tick stays its readers' (the host's systems that wait on it).
+        if world.interface().full_screen_panel != self.is_full_screen_panel_shown() {
+            self.report_screens(world.interface_mut());
+        }
         if std::mem::replace(&mut follow.asked, asks) != asks {
             follow.entered = false;
             if asks {
@@ -89,10 +93,10 @@ impl Tree {
         }
     }
 
-    /// `GameModeGUI::Leave` (0x007188C0) popping every full-screen screen (the GUI's slot 0x40), behind the mode's byte
-    /// +0x95, which the enter sets (0x0071880C) and the loading mode clears when the world map serves as the loading
-    /// screen (0x006C60A8): every scene closed, the top first, and what the store, the Chanter's board and crafting
-    /// held of the world let go with their scenes (`GUIStore::Close` 0x00729820 and the others' closes).
+    /// Part of `GameModeGUI::Leave` (0x007188C0): its pop of every full-screen screen (the GUI's slot 0x40), behind the
+    /// mode's byte +0x95, which the enter sets (0x0071880C) and the loading mode clears when the world map serves as
+    /// the loading screen (0x006C60A8): every scene closed, the top first, and what the store, the Chanter's board and
+    /// crafting held of the world let go with their scenes (`GUIStore::Close` 0x00729820 and the others' closes).
     pub fn pop_full_screens(&mut self) {
         self.full_screens.pop_all();
         self.store = None;

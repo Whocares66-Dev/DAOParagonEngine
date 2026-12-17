@@ -229,12 +229,9 @@ pub(crate) fn remove_item_ability_from_members_in(game: &mut Game<'_>, item: u32
     if !has_ability_source(game.world, first, ability, tag, Some(item)) {
         return;
     }
-    let of_ability = |i: u32| i != item && game.world.item(i).is_some_and(|d| d.ability == ability);
-    let pack = game.world.backpack(first);
-    let same = pack.iter().copied().find(|&i| {
-        of_ability(i) && (tag.is_empty() || game.world.get(i).is_some_and(|o| o.tag.eq_ignore_ascii_case(tag)))
-    });
-    let other = pack.iter().copied().any(of_ability);
+    let find = |exact| crate::game::combat::ability::find_ability_item(game.world, first, ability, tag, exact);
+    let same = find(true);
+    let other = same.is_none() && find(false).is_some();
     for m in active {
         match same {
             Some(src) => add_ability_in(game, m, ability, src),

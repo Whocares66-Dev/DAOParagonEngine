@@ -387,7 +387,7 @@ fn an_item(w: &mut World, damaged: bool) -> u32 {
     let area = w.module();
     let item = w.add(ObjectType::Item, "potion", "potion", area, Vec3::ZERO);
     let mut data = crate::game::items::ItemData::of(&Default::default());
-    data.damaged = damaged;
+    data.damaged = damaged.into();
     data.stack = 1;
     w.insert_part(item, data);
     item

@@ -9,11 +9,12 @@ use bevy::prelude::*;
 use paragon_assets::AreaSound;
 use paragon_core::audio::event::{self as sound_event, MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE, Repeat};
 use paragon_core::audio::event_properties::EventProperties;
-use paragon_core::audio::sound_object::{InWorldOrder, SoundObjectState};
+use paragon_core::audio::sound_object::InWorldOrder;
 use paragon_core::audio::sound_object_pannable::{Pannable, audio_volume_radius};
 use paragon_core::audio::voice::Cone;
 use paragon_core::gui::GameMode;
 use paragon_core::world::interact::contains_point;
+use paragon_core::world::objects::sound::SoundObjects;
 use std::sync::Arc;
 
 /// Some random encounters still name the old generic wind group (dev/AREAS.md).
@@ -159,10 +160,15 @@ pub(super) fn play_sounds(
         && ambience.link_objects(area, &kept.area.tag, &kept.sounds)
     {
         sounds.set_in_world(area, true);
+        for o in &ambience.objects {
+            if let Some(mut sound) = o.object.and_then(|id| sounds.get_mut(id, area)) {
+                sound.has_instance = o.event.is_some();
+            }
+        }
     }
     if let Some(area) = ambience.linked {
         for o in &mut ambience.objects {
-            if let Some(w) = o.object.and_then(|id| sounds.get(id, area)) {
+            if let Some(w) = o.object.and_then(|id| sounds.get_mut(id, area)) {
                 o.sound.active = w.active;
                 o.started = w.playing;
                 o.in_world = w.in_world;
@@ -182,80 +188,10 @@ pub(super) fn play_sounds(
     );
     if let Some(area) = ambience.linked {
         for o in &ambience.objects {
-            if let Some(id) = o.object {
-                sounds.sync_back(id, area, o.sound.active, o.started);
-            }
-        }
-    }
-}
-
-/// Sound flags reached by object id, with the same kind and area gates as core's sound-object helpers.
-#[derive(SystemParam)]
-pub(super) struct SoundObjects<'w, 's> {
-    table: Option<Res<'w, paragon_core::world::state::object_table::Objects>>,
-    objects: Query<'w, 's, &'static paragon_core::world::state::object::Object>,
-    sounds: Query<
-        'w,
-        's,
-        (
-            Option<&'static paragon_core::world::state::object::Object>,
-            &'static paragon_core::world::state::object::place::Place,
-            &'static mut paragon_core::world::objects::sound::Sound,
-        ),
-    >,
-}
-
-impl SoundObjects<'_, '_> {
-    fn get(&self, id: u32, area: u32) -> Option<&paragon_core::world::objects::sound::Sound> {
-        let entity = self.table.as_ref()?.entity(id)?;
-        let (_, place, sound) = self.sounds.get(entity).ok()?;
-        (place.area == area).then_some(sound)
-    }
-
-    #[cfg(test)]
-    pub(super) fn get_mut(
-        &mut self,
-        id: u32,
-        area: u32,
-    ) -> Option<Mut<'_, paragon_core::world::objects::sound::Sound>> {
-        let entity = self.table.as_ref()?.entity(id)?;
-        let (_, place, sound) = self.sounds.get_mut(entity).ok()?;
-        (place.area == area).then_some(sound)
-    }
-
-    fn sync_back(&mut self, id: u32, area: u32, active: bool, playing: bool) {
-        let Some(entity) = self.table.as_ref().and_then(|t| t.entity(id)) else {
-            return;
-        };
-        let Ok((_, place, mut sound)) = self.sounds.get_mut(entity) else {
-            return;
-        };
-        if place.area == area && (sound.active != active || sound.playing != playing) {
-            (sound.active, sound.playing) = (active, playing);
-        }
-    }
-
-    pub(super) fn set_in_world(&mut self, area: u32, in_world: bool) {
-        use paragon_core::world::state::object::ObjectType;
-        let Some(entity) = self.table.as_ref().and_then(|t| t.entity(area)) else {
-            return;
-        };
-        if !self.objects.get(entity).is_ok_and(|o| o.kind == ObjectType::Area) {
-            return;
-        }
-        for (object, place, mut sound) in &mut self.sounds {
-            if object.is_none_or(|o| o.kind != ObjectType::Sound) || place.area != area {
-                continue;
-            }
-            let mut state = SoundObjectState {
-                active: sound.active,
-                playing: sound.playing,
-                in_world: sound.in_world,
-                has_instance: sound.in_world,
-            };
-            state.set_in_world(in_world);
-            if sound.playing != state.playing || sound.in_world != state.in_world {
-                (sound.playing, sound.in_world) = (state.playing, state.in_world);
+            if let Some(mut sound) = o.object.and_then(|id| sounds.get_mut(id, area))
+                && sound.playing != o.started
+            {
+                sound.playing = o.started;
             }
         }
     }

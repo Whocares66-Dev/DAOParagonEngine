@@ -159,32 +159,32 @@ impl Machine {
                 let a = self.pop_string()?;
                 self.stack.push(Value::String(concat_text(a, b)));
             }
-            Pair::VectorVector if matches!(op, Arith::Add | Arith::Sub) => {
+            // Two vectors (`_mm_add_ps`, `_mm_sub_ps` in the case at 0x00A31488): both popped, an answer pushed for ADD
+            // and SUB alone; MUL and DIV push nothing and the run goes on.
+            Pair::VectorVector => {
                 let b = self.pop_vector()?;
                 let a = self.pop_vector()?;
-                self.push_vector(Vec3::new(op.floats(a.x, b.x), op.floats(a.y, b.y), op.floats(a.z, b.z)));
-            }
-            Pair::VectorFloat if matches!(op, Arith::Mul | Arith::Div) => {
-                let b = self.pop_float()?;
-                let a = self.pop_vector()?;
-                if op == Arith::Div {
-                    nonzero_divisor(b)?; // 0x00A31541
+                if matches!(op, Arith::Add | Arith::Sub) {
+                    self.push_vector(Vec3::new(op.floats(a.x, b.x), op.floats(a.y, b.y), op.floats(a.z, b.z)));
                 }
-                self.push_vector(Vec3::new(op.floats(a.x, b), op.floats(a.y, b), op.floats(a.z, b)));
             }
-            Pair::FloatVector if op == Arith::Mul => {
-                let b = self.pop_vector()?;
-                let a = self.pop_float()?;
-                self.push_vector(Vec3::new(a * b.x, a * b.y, a * b.z));
-            }
-            // DIV of a float and a vector takes the same path as a vector and a float (0x00A31488: the two pairs differ
-            // only in which is popped first): the float is the divisor, tested against zero at 0x00A31541, and the
-            // result is the vector divided by it (`Vector3::DivideScalar` 0x004D47E0).
-            Pair::FloatVector if op == Arith::Div => {
-                let a = self.pop_vector()?;
-                let b = self.pop_float()?;
-                nonzero_divisor(b)?;
-                self.push_vector(Vec3::new(a.x / b, a.y / b, a.z / b));
+            // A vector and a float, either order (0x00A31488: the two pairs differ only in which is popped first): the
+            // float scales the vector, MUL by `Vector3::Scale3` and DIV by `Vector3::DivideScalar` (0x004D47E0) after
+            // the zero test at 0x00A31541; SUB pops both and pushes nothing, and the run goes on. ADD has no such case.
+            Pair::VectorFloat | Pair::FloatVector if op != Arith::Add => {
+                let (v, s) = if pair == Pair::VectorFloat {
+                    let s = self.pop_float()?;
+                    (self.pop_vector()?, s)
+                } else {
+                    let v = self.pop_vector()?;
+                    (v, self.pop_float()?)
+                };
+                if op == Arith::Div {
+                    nonzero_divisor(s)?;
+                }
+                if op != Arith::Sub {
+                    self.push_vector(Vec3::new(op.floats(v.x, s), op.floats(v.y, s), op.floats(v.z, s)));
+                }
             }
             other => return Err(format!("{op:?} of {other:?}")),
         }

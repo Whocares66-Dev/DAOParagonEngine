@@ -66,8 +66,17 @@ pub fn load_plot_resources(game: &mut Game<'_>, files: impl IntoIterator<Item = 
         .file_plot_resources(&taken, |entry_type| is_codex_type(data, entry_type));
 }
 
-/// Step 1 and 2 of a load: the journal made anew from the save, keeping the codex and the headings the plot
-/// manager's files gave it, which are named again after the saved ones.
+/// `Journal::ReadFromSave` (0x006F7290), steps 1 and 2 of a load: the journal made anew from the save, keeping the
+/// codex and the headings the plot manager's files gave it, which are named again after the saved ones. Each saved
+/// quest in progress is filed (`UpdateEntry` 0x006F5040 at 0x006F77BA); each completed one is filed Updated
+/// (0x006F7B16) and completed with no event (`CompletePlot` 0x006F5380 at 0x006F7B2B); each waiting part is added
+/// (`AddEntry` at 0x006F7DB0).
+///
+/// Improvement over the exe: the exe's reload puts a completed quest's parts back among the quests in progress,
+/// Completed and Updated set, and its next save writes them there, so the journal drifts at every save and load
+/// (`CompletePlot` 0x006F5380 only marks a part, 0x006F541B, when the replay at 0x006F7B2B completes it). Here the
+/// parts saved in the completed list stay there as saved, in their order, Updated cleared and their own Completed kept
+/// (review fix #67, `dfd45265b`).
 pub fn read_journal_from_save(game: &mut Game<'_>, saved: SavedJournal) {
     let text = talk(game.tables);
     let journal = &mut game.world.plots_mut().journal;

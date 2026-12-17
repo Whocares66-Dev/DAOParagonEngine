@@ -21,7 +21,7 @@ pub struct ItemTemplate {
     pub cost: i32,
     pub plot: bool,
     pub unique: bool,
-    pub damaged: bool,
+    pub damaged: i32,
     pub heraldry: i32,
     /// Its AbilityID, -1 for none.
     pub ability: i32,
@@ -88,7 +88,7 @@ pub struct ItemData {
     pub irremovable: bool,
     pub plot: bool,
     pub unique: bool,
-    pub damaged: bool,
+    pub damaged: i32,
     /// The engine's made ammunition (item +0x5D0, DAOLib dev/COMBAT.md "A shot's projectile"): raises no inventory
     /// events, is never used up by a shot, is destroyed (not packed) where it is taken off, and is never saved.
     pub made: bool,

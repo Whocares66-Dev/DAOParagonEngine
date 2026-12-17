@@ -515,6 +515,7 @@ fn set_object_active_takes_a_sound_object_out_of_the_world_once() {
     let (mut w, area) = world();
     let s = w.add(ObjectType::Sound, "fire", "", area, Vec3::ZERO);
     w.set_area_sounds_in_world(area, true);
+    w.sound_mut(s).unwrap().has_instance = true;
     w.sound_mut(s).unwrap().playing = true;
     activity_told(&mut w);
     let flags = |w: &World| w.sound(s).map(|x| (x.active, x.playing, x.in_world));

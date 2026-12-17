@@ -700,7 +700,7 @@ fn selecting_another_than_the_leader_tells_the_training_mode() {
         w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting {
             step: 1,
             kind: TRAINING_SELECT_CHARACTER,
-            event: None,
+            event: 0,
         });
         let heard = |w: &World, o: u32| {
             let locals = &w.script_state(o).unwrap().locals.ints;

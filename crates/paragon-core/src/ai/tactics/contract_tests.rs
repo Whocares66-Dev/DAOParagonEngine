@@ -79,6 +79,8 @@ pub(super) fn party() -> (World, u32, u32, u32) {
     (w, hero, a, b)
 }
 
+/// Improvement over the exe: `IsTacticEnabled` (0x0066ACC0) answers the row alone, which lets the combat script loop
+/// on a fractional cost the cast gate refuses.
 #[test]
 fn combat_tactics_skip_an_unaffordable_fractional_cost_until_stamina_recovers() {
     use crate::game::abilities::gate::{BLOOD_MAGIC, FATIGUE};

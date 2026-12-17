@@ -40,12 +40,6 @@ pub fn reach(world: &World, tables: &dyn Data, attacker: u32, target: u32) -> f3
     ranged_spaces(world, tables, attacker, target) + MELEE_REACH
 }
 
-/// `CCCreature::HasRangedWeapon` (0x006A2AD0), as the attack's end (0x00746B30) and the turn to the target (0x007A69E0)
-/// ask it.
-pub fn has_ranged_weapon(game: &mut Game<'_>, creature: u32) -> bool {
-    crate::game::items::equipment::has_ranged_weapon(game.world, game.tables, creature)
-}
-
 /// How long a ranged attack's projectile flies from the shooter to the target: prj_base's flight of the weapon's
 /// projectile (`Flight`, ability.rs; the ammunition's row) over the distance on the ground; 0 where the weapon has no
 /// projectile row or no tables are at hand. The engine's own shot is a projectile object (`0x007E87C0` makes the

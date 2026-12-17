@@ -152,6 +152,7 @@ pub(in crate::game::items) fn destroy_made_ammo(game: &mut Game<'_>, creature: u
     if let Some(ammo) = in_slot(game.world, creature, SLOT_RANGEDAMMO, set)
         && is_made(game.world, ammo)
     {
-        inventory::remove_and_destroy(game, ammo);
+        // `RemoveItemFromItsLocation`, then the item's slot 0x198 with 0 (0x006A5D5E): its destroy queued.
+        inventory::for_script_destroy_object(game, ammo, 0);
     }
 }

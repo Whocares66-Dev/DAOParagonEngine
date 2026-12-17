@@ -28,6 +28,13 @@ pub(super) const fn register(t: &mut [Option<Handler>; COMMANDS]) {
     t[n::SET_AI_LEVEL as usize] = Some(|f, m, _, _| f.set_ai_level(m));
     t[n::GET_AREA as usize] = Some(|f, m, _, _| f.get_area(m));
     t[n::GET_MODULE as usize] = Some(|f, m, _, _| f.get_module(m));
+    // IsItemIdentified (226) through IsCreatureSkillSuccessful (232): `InitializeCommands` (0x00675210) registers
+    // `IgnoreCommand` (0x00A21F90), which answers success and touches no cell.
+    let mut slot = 226;
+    while slot <= 232 {
+        t[slot] = Some(|_, _, _, _| Ok(()));
+        slot += 1;
+    }
     t[n::GET_HEALTH as usize] = Some(|f, m, _, _| f.get_health(m));
     t[n::SET_PLACEABLE_HEALTH as usize] = Some(|f, m, command, _| f.set_placeable_state_command(m, command));
     t[n::DEPRECATED_GET_MAX_HEALTH as usize] = Some(|f, m, _, _| f.deprecated_get_max_health(m));
@@ -119,7 +126,7 @@ pub(super) const fn register(t: &mut [Option<Handler>; COMMANDS]) {
     t[n::GET_ITEM_EQUIP_SLOT as usize] = Some(full_handler!(get_base_item_type));
     t[n::SIGNAL_DAMAGE as usize] = Some(|f, m, _, _| f.signal_damage(m));
     t[n::UT_GET_NEAREST_OBJECT_BY_TAG as usize] = Some(|f, m, _, _| f.ut_get_nearest_object_by_tag(m));
-    t[n::SET_LOAD_IMAGE as usize] = Some(full_handler!(take_screenshot));
+    t[n::SET_LOAD_IMAGE as usize] = Some(super::ignore_string);
     t[n::SHOW_START_MENU as usize] = Some(|f, m, _, args| f.show_start_menu(m, args));
     t[n::IS_HUMANOID as usize] = Some(|f, m, _, _| f.is_humanoid(m));
     t[n::SHOW_AS_ALLY_ON_MAP as usize] = Some(full_handler!(set_creature_int));

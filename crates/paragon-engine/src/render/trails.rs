@@ -19,8 +19,7 @@ use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 use bevy::render::render_resource::COPY_BUFFER_ALIGNMENT;
 use bevy::transform::TransformSystems;
-use paragon_core::game::combat::CreatureData;
-use paragon_core::rendering::weapon_trail::TrailSetting;
+use paragon_core::rendering::weapon_trail::TrailsEnabled;
 use paragon_core::world::state::object::Object;
 
 /// A weapon trail node of a model drawn: its state (core's, the instance's +0x1AC to +0x1D4) with what draws it.
@@ -67,8 +66,8 @@ pub(crate) fn register(app: &mut App) {
     app.init_resource::<VertexWrites>()
         .add_systems(
             Update,
-            creatures_trails
-                .in_set(crate::frame::WorldLiveSet)
+            (ask_trails, creatures_trails)
+                .chain()
                 .after(crate::frame::WorldPassSet)
                 .before(crate::frame::ModeUpdateSet),
         )
@@ -93,46 +92,42 @@ pub fn switch_model(
     }
 }
 
-/// Host-side consumption follows the creature through rekeys and undrawing. An untouched
-/// creature has the default (off) setting and needs no storage.
-#[derive(Component, Default)]
+/// A run of `EnableWeaponTrail` on a creature (core's `TrailsEnabled`) not yet carried out: on its object's entity
+/// until a drawing of it holds its weapons, as the exe's model is there when the command runs. A later run takes its
+/// place; a load, which makes the objects anew, drops it.
+#[derive(Component)]
 #[component(storage = "SparseSet")]
-struct AppliedTrailSetting(TrailSetting);
+struct TrailsAsked(bool);
 
-/// `EnableWeaponTrail` carried out (`CCCreature::ForScript_EnableWeaponTrail` 0x006A01B0): when a creature's setting
-/// changes, the trails of the weapons it holds then, in the main and off hand (0x00A676F0: the models in appearance
-/// slots 3 and 4), are switched; a weapon it takes up afterwards keeps its own, off, until the setting changes again
-/// (core's `TrailSetting`, which says what is left).
+/// Part of `CCCreature::ForScript_EnableWeaponTrail` (0x006A01B0): each run the rules tell is asked of its creature.
+fn ask_trails(
+    mut commands: Commands,
+    mut told: MessageReader<TrailsEnabled>,
+    table: Res<paragon_core::world::state::object_table::Objects>,
+) {
+    for &TrailsEnabled { creature, on } in told.read() {
+        if let Some(object) = table.entity(creature) {
+            commands.entity(object).try_insert(TrailsAsked(on));
+        }
+    }
+}
+
+/// Part of `CCCreature::ForScript_EnableWeaponTrail` (0x006A01B0): a run asked of a creature switches the trails of the
+/// weapons each drawing of it holds then, in the main and off hand (0x00A676F0: the models in appearance slots 3 and
+/// 4); a weapon it takes up afterwards keeps its own, off, until the command runs again.
 fn creatures_trails(
     mut commands: Commands,
-    mut objects: Query<(&CreatureData, Option<&mut AppliedTrailSetting>), With<Object>>,
+    asked: Query<&TrailsAsked, With<Object>>,
     creatures: Query<(&Draws, &crate::creature::figure::HasFigure)>,
     figures: Query<&crate::world::level::creature_spawn::Weapons>,
     children: Query<&Children>,
     mut trails: Query<&mut WeaponTrail>,
-    mut pending: Local<bevy::ecs::entity::EntityHashSet>,
 ) {
-    pending.clear();
     for (draws, figure) in &creatures {
-        let Ok(weapons) = figures.get(figure.entity()) else {
+        let (Ok(weapons), Ok(&TrailsAsked(on))) = (figures.get(figure.entity()), asked.get(draws.0)) else {
             continue;
         };
-        let Ok((creature, applied)) = objects.get_mut(draws.0) else {
-            continue;
-        };
-        let mut setting = applied.as_deref().map_or_default(|a| a.0);
-        let Some(on) = setting.take(creature.weapon_trail) else {
-            continue;
-        };
-        if let Some(mut applied) = applied {
-            applied.0 = setting;
-        } else {
-            // Until Commands flushes, only the first eligible drawing may consume the change.
-            if !pending.insert(draws.0) {
-                continue;
-            }
-            commands.entity(draws.0).try_insert(AppliedTrailSetting(setting));
-        }
+        commands.entity(draws.0).try_remove::<TrailsAsked>();
         for wielded in weapons.0.iter().filter(|w| matches!(w.slot, 3 | 4)) {
             switch_model(wielded.holder, on, true, &children, &mut trails);
         }
@@ -302,12 +297,16 @@ mod tests {
 
     fn creature() -> (App, u32, Entity) {
         let mut app = App::new();
-        app.add_systems(Update, creatures_trails);
+        app.add_systems(Update, (ask_trails, creatures_trails).chain());
         let w = paragon_core::world::World::install(app.world_mut());
         let id = w.add(ObjectType::Creature, "c", "c", w.module(), default());
-        w.creature_mut(id).unwrap().weapon_trail = true;
         let object = w.entity_of(id).unwrap();
         (app, id, object)
+    }
+
+    /// A run of EnableWeaponTrail the rules tell.
+    fn enable(app: &mut App, creature: u32, on: bool) {
+        app.world_mut().write_message(TrailsEnabled { creature, on });
     }
 
     fn equip(world: &mut World, figure: Entity) -> Entity {
@@ -341,15 +340,40 @@ mod tests {
         app.world().get::<WeaponTrail>(node).unwrap().drawn_now()
     }
 
+    /// 0x006A01B0 calls 0x00A676F0 at each run, one that repeats the creature's setting too: a weapon taken up since
+    /// the last run, whose new nodes are off, is switched on.
     #[test]
-    fn missing_figure_or_weapons_defers_consumption_until_equipped() {
-        let (mut app, _, owner) = creature();
+    fn reenable_after_weapon_swap() {
+        let (mut app, id, owner) = creature();
+        let (drawing, first) = draw(app.world_mut(), owner);
+        enable(&mut app, id, true);
+        app.update();
+        assert!(visible(&app, first));
+        let figure = app
+            .world()
+            .get::<crate::creature::figure::HasFigure>(drawing)
+            .unwrap()
+            .entity();
+        let replacement = equip(app.world_mut(), figure);
+        app.update();
+        assert!(!visible(&app, replacement));
+        enable(&mut app, id, true);
+        app.update();
+        assert!(visible(&app, replacement));
+    }
+
+    /// The exe's model holds its weapons as the command runs; a run on a creature whose figure or weapons are not yet
+    /// drawn waits for them, and is carried out once.
+    #[test]
+    fn missing_figure_or_weapons_defers_the_run_until_equipped() {
+        let (mut app, id, owner) = creature();
+        enable(&mut app, id, true);
         let drawing = app.world_mut().spawn(Draws(owner)).id();
         app.update();
-        assert!(app.world().get::<AppliedTrailSetting>(owner).is_none());
+        assert!(app.world().get::<TrailsAsked>(owner).is_some());
         let figure = app.world_mut().spawn(FigureOf(drawing)).id();
         app.update();
-        assert!(app.world().get::<AppliedTrailSetting>(owner).is_none());
+        assert!(app.world().get::<TrailsAsked>(owner).is_some());
         let original = equip(app.world_mut(), figure);
         app.update();
         assert!(visible(&app, original));
@@ -359,20 +383,20 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_drawings_consume_each_setting_only_once() {
-        let (mut app, _, owner) = creature();
+    fn every_drawing_of_the_creature_has_its_weapons_switched() {
+        let (mut app, id, owner) = creature();
         let (_, first) = draw(app.world_mut(), owner);
         let (_, second) = draw(app.world_mut(), owner);
+        enable(&mut app, id, true);
         app.update();
-        assert_ne!(visible(&app, first), visible(&app, second));
-        app.update();
-        assert_ne!(visible(&app, first), visible(&app, second));
+        assert!(visible(&app, first) && visible(&app, second));
     }
 
     #[test]
-    fn replacement_figure_and_redraw_after_rekey_wait_for_a_new_setting() {
+    fn replacement_figure_and_redraw_after_rekey_wait_for_a_new_run() {
         let (mut app, id, owner) = creature();
         let (drawing, first) = draw(app.world_mut(), owner);
+        enable(&mut app, id, true);
         app.update();
         assert!(visible(&app, first));
         crate::creature::figure::take_away(app.world_mut(), drawing);
@@ -389,28 +413,31 @@ mod tests {
         app.update();
         assert!(!visible(&app, fresh));
         for enabled in [false, true] {
-            app.world_mut().get_mut::<CreatureData>(owner).unwrap().weapon_trail = enabled;
+            enable(&mut app, 12345, enabled);
             app.update();
             assert_eq!(visible(&app, fresh), enabled);
         }
     }
 
+    /// A run waiting on the old world's creature goes with it: the loaded creature of the same id is not switched.
     #[test]
-    fn rules_replacement_does_not_inherit_consumption_for_the_same_id() {
+    fn rules_replacement_drops_a_waiting_run_for_the_same_id() {
         let (mut app, id, owner) = creature();
-        let (_, first) = draw(app.world_mut(), owner);
+        enable(&mut app, id, true);
         app.update();
-        assert!(visible(&app, first));
+        assert!(app.world().get::<TrailsAsked>(owner).is_some());
         let mut incoming = paragon_core::world::World::default();
         assert_eq!(
             incoming.add_as(Some(id), ObjectType::Creature, "c", "c", incoming.module(), default()),
             id
         );
-        incoming.creature_mut(id).unwrap().weapon_trail = true;
         rules::rules_into(app.world_mut(), incoming);
         let new = rules::rules(app.world()).entity_of(id).unwrap();
         assert_ne!(new, owner);
         let (_, fresh) = draw(app.world_mut(), new);
+        app.update();
+        assert!(!visible(&app, fresh));
+        enable(&mut app, id, true);
         app.update();
         assert!(visible(&app, fresh));
     }

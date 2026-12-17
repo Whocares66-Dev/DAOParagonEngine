@@ -221,6 +221,10 @@ impl InstallIndex {
         header.readable() || self.keys.cipher_for(header).is_some()
     }
 
+    pub(crate) fn add_in_context(&self) -> (&Path, Option<&Path>, &str) {
+        (&self.game, self.documents.as_deref(), &self.options.campaign)
+    }
+
     /// Returns the package names mounted for the active campaign (e.g. `["core_ep1"]` for Awakening).
     pub(crate) fn packages(&self) -> &[String] {
         &self.packages
@@ -240,11 +244,6 @@ impl InstallIndex {
     /// Returns all add-ins listed in `AddIns.xml`, in file order.
     pub(crate) fn addins(&self) -> &[AddInEntry] {
         &self.addins
-    }
-
-    /// Returns the number of add-ins listed in `AddIns.xml`.
-    pub(crate) fn addin_count(&self) -> u32 {
-        self.addins.len() as u32
     }
 
     /// Iterates every resource name in the index, in ASCII lower case, sorted.

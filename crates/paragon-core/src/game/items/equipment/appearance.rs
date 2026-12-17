@@ -101,6 +101,7 @@ pub(crate) fn build_model(game: &mut Game<'_>, creature: u32, changed: bool) {
     };
     set_sound_set::rebuild_sound_set(game.world, game.tables, creature, original); // 0x006BE00E to 0x006BE08F
     hand_items::build_model_effects(game, creature);
+    game.world.rebuild_physics_at_position(game.tables, creature); // `RebuildPhysicsAtPosition` 0x006B7530
     melee_ring::create_melee_rings(game.world, game.tables, creature); // CALL 0x006AC2A0 at 0x006BE1E6
     super::recompute_weapon_style(game.world, game.tables, creature); // CALL 0x006B8D40 at 0x006BE1F8
 }

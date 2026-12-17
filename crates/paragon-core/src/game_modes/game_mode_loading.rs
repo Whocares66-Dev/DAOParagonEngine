@@ -151,8 +151,18 @@ impl World {
         self.ask_loading(LoadingRequest::Save(asked));
     }
 
-    /// An area transition asked for (`CCModule::ForScript_DoAreaTransition` 0x00600A40: `SetGameMode(9, 1, data)` at
-    /// 0x00600B9F with a kind 7 request): to `area`, at its waypoint `waypoint`, asked by `caller`.
+    /// `CCModule::ForScript_DoAreaTransition` (0x00600A40), its callers having found the module: false, nothing filed,
+    /// for a tag none of the module's areas has (0x00600B66, [`World::module_has_area`]); else the transition asked for.
+    pub fn for_script_do_area_transition(&mut self, area: &str, waypoint: &str, caller: u32) -> bool {
+        let found = self.module_has_area(area);
+        if found {
+            self.ask_area_transition(area, waypoint, caller);
+        }
+        found
+    }
+
+    /// Part of `CCModule::ForScript_DoAreaTransition` (0x00600A40): `SetGameMode(9, 1, data)` at 0x00600B9F with a kind
+    /// 7 request to `area`, at its waypoint `waypoint`, asked by `caller`.
     pub fn ask_area_transition(&mut self, area: &str, waypoint: &str, caller: u32) {
         self.ask_loading(LoadingRequest::AreaTransition(ArrivalPoint {
             area: area.to_owned(),
@@ -367,10 +377,11 @@ impl World {
     /// ([`crate::gui::PregameData`]). Nothing switches in the call. Answers the failure, whose reason the exe only
     /// assigns to a local string it then destroys (0x006C5B22, 0x006C5BE2): the host may log it.
     ///
-    /// The host's: `CClientExoApp::UnloadModule` (0x005D6A50 at 0x006C5B2D) and `DeleteSaveGame` (0x005D4810 at
-    /// 0x006C5B38) are made by its start-over when it sees the pregame mode entered from the game (the world made
-    /// again, its loaded save let go). That start-over makes a new world, and the start menu's host shows no
-    /// script-side box, so the failure's box is asked for here and not yet seen there.
+    /// `CClientExoApp::UnloadModule` (0x005D6A50 at 0x006C5B2D) and `DeleteSaveGame` (0x005D4810 at 0x006C5B38) are
+    /// made by the pregame mode's enter this files, which unloads first whatever asked for it (its host's
+    /// [`crate::game_modes::game_mode_controller::FrameHost::pregame_unload`]: the world made again, its loaded save
+    /// let go) and then shows the box over the start menu. Every failed load (a save's, an area transition's, an
+    /// area's contents, a new game's) is this one function.
     pub fn fail_load(&mut self, code: i32) -> crate::gui::mode_effects::LoadFailure {
         let failure = crate::gui::mode_effects::fail_load(self.interface().loading_kind, code);
         self.interface_mut().loading_error = code; // MOV dword ptr [EBP], EBX at 0x006C5B3D

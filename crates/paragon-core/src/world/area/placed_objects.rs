@@ -221,7 +221,7 @@ pub fn add_sound(world: &mut World, area_object: u32, s: SoundObject) -> u32 {
             o.load_rotation(s.turn);
         }
         if let Some(mut sound) = ecs.get_mut::<Sound>(entity) {
-            sound.active = s.active;
+            sound.set_active(s.active);
         }
     }
     id

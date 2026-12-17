@@ -198,13 +198,6 @@ pub(super) fn script_requests(
                 }
                 debug!("sound object {o}: stopped");
             }
-            SoundRequest::ActivateObject { object, active } => {
-                let n = output.ambience.set_active(*object, *active);
-                debug!(
-                    "sound object {object}: {} ({n} objects)",
-                    if *active { "activated" } else { "deactivated" }
-                );
-            }
         }
     }
 }

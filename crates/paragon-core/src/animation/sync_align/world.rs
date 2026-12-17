@@ -1,7 +1,6 @@
 use super::{EPS, RateEffects, SyncAlign};
 use crate::game::combat::is_creature;
 use crate::world::World;
-use crate::world::resources::SyncRequests;
 use crate::world::state::posed::Posed;
 
 /// The attach-point event kind that marks the attacker's end of a pair (`CCCreature::OnAttachPointEvent` 0x0069E5B0).
@@ -18,7 +17,8 @@ pub(super) const ROOT_HANDLE: u32 = 1;
 /// [`ATTACKER_ATTACH_EVENT`] (37) is the attacker's.
 pub const VICTIM_ATTACH_EVENT: i32 = 0x22;
 
-/// What a sync-align's rate asks of the owner's animation base and root motion, carried out by the host.
+/// What the engine's own pair stops ask of a creature's root motion, done at the head of its next root-motion frame;
+/// the rules write the record inside the call, as the exe does ([`set_rate`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncRequest {
     /// `SetRate(0)`'s stores of 0 to the animation base's +0xE8, +0xE9 and +0xEA (0x007C1690): the root motion's ease
@@ -27,10 +27,6 @@ pub enum SyncRequest {
     /// `RootMotion::Rebase` (0x00A661E0) with the creature's place and orientation (0x007C1690, a negative rate): the
     /// clip held is re-based so its place now is the creature's.
     RebaseRootMotion(u32),
-    /// `CCCreature::ResetRootMotion` (0x006A2150, `RootMotion::Reset` 0x00A65CF0): the creature's root motion let go if
-    /// it holds a clip, with its clock, end time and flags; the host does nothing for a creature that holds none. Asked
-    /// by `RemoveFromArea` (CALL 0x006B6F52).
-    ResetRootMotion(u32),
 }
 
 impl World {
@@ -58,36 +54,26 @@ impl World {
         }
     }
 
-    /// A creature's root motion was begun anew by a clip's play: a [`SyncRequest::ClearRootMotionFlags`] still waiting
-    /// for the host was asked of the root motion before it (`SEffectsHolder_OnSyncEffectApplied` clears the flags at
-    /// 0x006B9229..0x006B9237 and plays the effect's clip after, placed at 0x006B9251), so it is dropped and the new
-    /// clip's placement stands.
-    pub fn root_motion_replaced(&mut self, owner: u32) {
-        self.ecs_mut()
-            .resource_mut::<SyncRequests>()
-            .0
-            .retain(|r| *r != SyncRequest::ClearRootMotionFlags(owner));
-    }
-
-    /// What a `SetRate`'s answer asks of the world: the partner's link let go (+0x748 to -1), and the host told what to
-    /// do with the owner's root motion.
+    /// What a `SetRate`'s answer does to the world: the partner's link let go (+0x748 to -1), and the owner's root
+    /// motion written inside the call, as `SetRate` (0x007C1690) writes it: a zero rate's stores of 0 to the animation
+    /// base's +0xE8..+0xEA (0x007C17A8-0x007C17AE, the flags cleared), a negative rate's `RootMotion::Rebase`
+    /// (0x00A661E0) on the creature's place. Whatever the caller does next (a lunge, a play, a placement) finds the
+    /// record so.
     fn apply_rate_effects(&mut self, owner: u32, effects: RateEffects) {
         if let Some(partner) = effects.unlink
             && let Some(s) = self.part_mut::<SyncAlign>(partner)
         {
             s.partner = None;
         }
+        let at = self.place(owner).map(|p| p.position);
+        let Some(c) = self.creature_mut(owner) else { return };
         if effects.clear_root_motion_flags {
-            self.ecs_mut()
-                .resource_mut::<SyncRequests>()
-                .0
-                .push(SyncRequest::ClearRootMotionFlags(owner));
+            c.root_motion.clear_flags();
         }
-        if effects.rebase_root_motion {
-            self.ecs_mut()
-                .resource_mut::<SyncRequests>()
-                .0
-                .push(SyncRequest::RebaseRootMotion(owner));
+        if effects.rebase_root_motion
+            && let Some(at) = at
+        {
+            c.root_motion.rebase(at);
         }
     }
 }

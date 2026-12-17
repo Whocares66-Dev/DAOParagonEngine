@@ -77,6 +77,14 @@ fn a_jump_to_a_location_begins_its_owners_root_motion_anew() {
             Some(crate::math::Quat::IDENTITY)
         }
     }
+    /// A host whose pause clip holds a gob track where `.0` says.
+    struct PauseClip(bool);
+    impl crate::world::game::Data for PauseClip {
+        fn row_root_clip(&self, _: &World, _: u32, row: i32) -> Option<crate::ai::movement::root_motion::Clip> {
+            (self.0 && row == crate::game::performing::PAUSE_ROW)
+                .then(|| crate::ai::movement::root_motion::Clip(std::sync::Arc::new(Sway)))
+        }
+    }
     let there = Vec3::new(30.0, 20.0, 5.0);
     let pause = crate::game::performing::PAUSE_ROW;
     for (case, pause_holds_a_track) in [("a pause with no gob track", false), ("a pause holding one", true)] {
@@ -84,11 +92,7 @@ fn a_jump_to_a_location_begins_its_owners_root_motion_anew() {
         let before = w.place(c).unwrap().position;
         w.creature_data_mut(c).root_motion = crate::ai::movement::root_motion::holding_a_clip();
         let mut host = Bare::default();
-        if pause_holds_a_track {
-            host.root_clips
-                .insert(pause, crate::ai::movement::root_motion::Clip(std::sync::Arc::new(Sway)));
-        }
-        step(&mut w, &mut host, c, 0.0);
+        step_with_tables(&mut w, &mut host, c, 0.0, Some(&PauseClip(pause_holds_a_track)));
         assert_eq!(w.place(c).unwrap().position, there, "{case}: jumped");
         let record = &w.creature(c).unwrap().root_motion;
         assert_eq!(
@@ -428,4 +432,19 @@ fn a_jump_to_an_object_in_another_area_moves_its_owner_there_and_ends_cleared() 
     let o = w.place(c).unwrap();
     assert_eq!((o.area, o.position), (elsewhere, at));
     assert_eq!(o.orientation, before, "no orientation is set");
+}
+
+/// JumpToLocation 0x007A4100 and JumpToObject 0x007A3C80 call SetPosition and clear only the path.
+#[test]
+fn a_same_area_jump_tells_the_teleport_and_leaves_the_controller_moving() {
+    use crate::ai::movement::Motion;
+    use crate::world::state::movement_controller::Placed;
+    let (mut w, c) = jumping_to_location(Vec3::X, Vec3::Y, None);
+    let mut host = on_a_path(None);
+    host.controller.motion = Motion::Moving;
+    w.take_told::<Placed>();
+    step(&mut w, &mut host, c, 0.0);
+    assert_eq!(w.told::<Placed>(), [Placed { object: c }]);
+    assert!(host.controller.path.is_empty());
+    assert_eq!(host.controller.motion, Motion::Moving);
 }

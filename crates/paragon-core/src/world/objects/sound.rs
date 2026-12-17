@@ -5,33 +5,35 @@
 
 use crate::audio::sound_object::SoundObjectState;
 use crate::world::state::object::ObjectType;
+use bevy_ecs::prelude::{Mut, Query, Res};
+use bevy_ecs::system::{RunSystemOnce, SystemParam};
 
-/// A sound object's three flags (`CCSoundObject`).
+/// The script world's sound object. The audio host reports whether CreateEventInstance
+/// (0x007C23D0) resolved the event when the area was linked.
 #[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::component::Component)]
-pub struct Sound {
-    /// Active (+0x4A0): on as made (`CCSoundObject::CCSoundObject` 0x007C1F10, at 0x007C1FAE); the area's list and a
-    /// save read it, ActivateSoundByTag (`SetActive` 0x007C2190) writes it, and the save keeps it.
-    pub active: bool,
-    /// Whether it was asked to play (+0x4A1): off as made (0x007C1FB5); PlaySoundObject (0x007C20F0) sets it,
-    /// StopSoundObject (0x007C1FF0) clears it, and the audio host's tick writes it as it starts the sound. Neither load
-    /// sets it.
-    pub playing: bool,
-    /// In the world (+0x4A2): off as made (0x007C1F10); the object's slot 0x140, `CCSoundObject::SetActive(unsigned
-    /// char)` (0x007C2090, [`crate::world::World::sound_set_in_world`]), writes it: the area made current after a load
-    /// puts each of its sound objects in (`CCArea::SetSoundsAndMusicActive` 0x0067C160,
-    /// [`crate::world::World::set_area_sounds_in_world`]), the load's reset and a script's SetObjectActive(FALSE) take
-    /// one out. Not saved (`SaveToStruct` 0x007C2970 has no field of it). The object holds an event instance (+0x440)
-    /// while it is in, the audio host making the event with it.
-    pub in_world: bool,
-}
+pub struct Sound(SoundObjectState);
 
 impl Default for Sound {
     fn default() -> Self {
-        Self {
+        // CCSoundObject::CCSoundObject (0x007C1F10) starts active, outside the world without an instance.
+        Self(SoundObjectState {
             active: true,
-            playing: false,
-            in_world: false,
-        }
+            ..Default::default()
+        })
+    }
+}
+
+impl std::ops::Deref for Sound {
+    type Target = SoundObjectState;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Sound {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
     }
 }
 
@@ -40,19 +42,6 @@ crate::record! { Sound {
     playing: Flag;
     in_world: Flag;
 } }
-
-impl Sound {
-    /// Its flags as the sound object's rules read them ([`crate::audio::sound_object`]): an event instance held while
-    /// it is in the world.
-    fn state(&self) -> SoundObjectState {
-        SoundObjectState {
-            active: self.active,
-            playing: self.playing,
-            in_world: self.in_world,
-            has_instance: self.in_world,
-        }
-    }
-}
 
 impl crate::world::World {
     /// A sound object's flags (`CCSoundObject`'s), the part of the object of id `id`: none for an id naming no object
@@ -75,30 +64,56 @@ impl crate::world::World {
         let Some(sound) = self.sound_mut(id) else {
             return false;
         };
-        let mut state = sound.state();
-        state.set_in_world(in_world);
-        (sound.playing, sound.in_world) = (state.playing, state.in_world);
+        sound.set_in_world(in_world);
         true
     }
 
-    /// `CCArea::SetSoundsAndMusicActive` (0x0067C160), its sound objects' part: each sound object of the area's list
-    /// given its in-world setter ([`Self::sound_set_in_world`], slot 0x140 at 0x0067C1D2) with `in_world`. The load's
-    /// end puts the area made current in (`GameModeLoading`, the call with 1 after the load's events have run), the
-    /// load's reset takes the old area out (with 0); the music's part is the audio host's.
+    /// Put the area's sound objects into or out of the world through the same query as the audio host.
     pub fn set_area_sounds_in_world(&mut self, area: u32, in_world: bool) {
-        if self.get(area).is_none_or(|o| o.kind != ObjectType::Area) {
+        self.ecs_mut()
+            .run_system_once(move |mut sounds: SoundObjects| sounds.set_in_world(area, in_world))
+            .expect("sound object queries are disjoint");
+    }
+}
+
+/// Area sound objects shared by the script world and the audio host.
+#[derive(SystemParam)]
+pub struct SoundObjects<'w, 's> {
+    table: Option<Res<'w, crate::world::state::object_table::Objects>>,
+    objects: Query<'w, 's, &'static crate::world::state::object::Object>,
+    sounds: Query<
+        'w,
+        's,
+        (
+            Option<&'static crate::world::state::object::Object>,
+            &'static crate::world::state::object::place::Place,
+            &'static mut Sound,
+        ),
+    >,
+}
+
+impl SoundObjects<'_, '_> {
+    /// The sound object of id `id` where it stands in `area`: none for another area's, or for another kind.
+    pub fn get_mut(&mut self, id: u32, area: u32) -> Option<Mut<'_, Sound>> {
+        let entity = self.table.as_ref()?.entity(id)?;
+        let (_, place, sound) = self.sounds.get_mut(entity).ok()?;
+        (place.area == area).then_some(sound)
+    }
+
+    /// `CCArea::SetSoundsAndMusicActive` (0x0067C160), the area's sound objects. The audio host
+    /// resolves their events on entry and handles music separately.
+    pub fn set_in_world(&mut self, area: u32, in_world: bool) {
+        let Some(entity) = self.table.as_ref().and_then(|t| t.entity(area)) else {
+            return;
+        };
+        if !self.objects.get(entity).is_ok_and(|o| o.kind == ObjectType::Area) {
             return;
         }
-        let sounds: Vec<u32> = self
-            .ids()
-            .into_iter()
-            .filter(|&id| {
-                self.get(id).is_some_and(|o| o.kind == ObjectType::Sound)
-                    && self.place(id).is_some_and(|p| p.area == area)
-            })
-            .collect();
-        for id in sounds {
-            self.sound_set_in_world(id, in_world);
+        for (object, place, mut sound) in &mut self.sounds {
+            if object.is_none_or(|o| o.kind != ObjectType::Sound) || place.area != area {
+                continue;
+            }
+            sound.set_in_world(in_world);
         }
     }
 }
@@ -130,6 +145,7 @@ mod tests {
         assert_eq!(in_world(&w, &[here, away]), [false, false], "made out of the world");
         w.set_area_sounds_in_world(area, true);
         assert_eq!(in_world(&w, &[here, away]), [true, false], "the area's alone");
+        w.sound_mut(here).unwrap().has_instance = true;
         w.sound_mut(here).unwrap().playing = true;
         w.set_area_sounds_in_world(area, false);
         let sound = w.sound(here).unwrap();
@@ -167,11 +183,12 @@ mod tests {
         let s = w.add(ObjectType::Sound, "amb", "", area, Vec3::ZERO);
         let wp = w.add(ObjectType::Waypoint, "wp", "", area, Vec3::ZERO);
 
-        let default_sound = Sound {
+        let default_sound = Sound(super::SoundObjectState {
             active: true,
             playing: false,
             in_world: false,
-        };
+            has_instance: false,
+        });
         assert_eq!(w.sound(s), Some(&default_sound));
         assert!(w.sound(wp).is_none());
         assert!(w.sound_mut(wp).is_none());
@@ -197,7 +214,7 @@ mod tests {
 
         let mut state = SoundObjectState::default();
         assert!(!state.ai_update_plays(GameMode::Explore), "not active or in_world");
-        assert_eq!(state.set_active(true), Some(ActiveOrder::Play));
+        assert_eq!(state.set_active(true), None);
         assert!(!state.playing, "no instance yet");
         assert!(!state.ai_update_plays(GameMode::Explore), "not in_world");
 
@@ -218,7 +235,7 @@ mod tests {
     }
 
     /// When scripts activate, play, or stop sound objects, `ActivateSoundByTag` shall toggle `active` and `playing` and
-    /// emit `ActivateObject` only for matching sound objects in the controlled creature's area on state change,
+    /// emit playback requests only for matching sound objects in the controlled creature's area on state change,
     /// `PlaySoundObject` and `StopSoundObject` shall write `playing` without touching `active`, and
     /// `set_area_sounds_in_world` shall ignore invalid/non-area IDs. [`ScriptCommand::ACTIVATE_SOUND_BY_TAG` 0x0065D0C0 ->
     /// `CCArea::ActivateSoundByTag` 0x0067C230 -> `CCSoundObject::SetActive` 0x007C2190; `ScriptCommand::SOUNDOBJECTPLAY`
@@ -275,6 +292,8 @@ mod tests {
         w.set_area_sounds_in_world(hero, true);
         assert!(!w.sound(unplaced).unwrap().in_world);
 
+        w.set_area_sounds_in_world(area, true);
+        w.sound_mut(here).unwrap().has_instance = true;
         // ActivateSoundByTag("torch", 0) twice: only `here` changes once.
         call(
             &mut w,
@@ -309,16 +328,10 @@ mod tests {
         assert_eq!(
             w.told::<SoundRequest>(),
             [
-                SoundRequest::ActivateObject {
-                    object: here,
-                    active: false,
-                },
+                SoundRequest::StopObject(here),
                 SoundRequest::StartObject(here),
                 SoundRequest::StopObject(here),
-                SoundRequest::ActivateObject {
-                    object: here,
-                    active: true,
-                },
+                SoundRequest::StartObject(here),
             ]
         );
     }

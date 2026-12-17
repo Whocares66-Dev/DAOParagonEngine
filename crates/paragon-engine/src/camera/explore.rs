@@ -560,7 +560,7 @@ pub(super) fn switch_mode(
 pub(super) fn on_zoom_changed(mut commands: Commands, mut zoomed: MessageReader<CameraZoomedIn>) {
     if zoomed.read().count() > 0 {
         commands.queue(|world: &mut World| {
-            rules::with_game(world, |f| send_training_event(&mut f.game, ZOOM_TRAINING_EVENT, None));
+            rules::with_game(world, |f| send_training_event(&mut f.game, ZOOM_TRAINING_EVENT, 0));
         });
     }
 }

@@ -510,20 +510,20 @@ fn a_creature_removed_from_its_area_takes_its_areas_of_effect_out() {
     assert_eq!(p.w.creature_data(inside).regions, [others]);
 }
 
-/// When a creature is removed from its area, `CCCreature::RemoveFromArea` shall immediately ask its root motion reset.
-/// [`CCCreature::RemoveFromArea` 0x006B6E60: `ResetRootMotion` 0x006A2150 at 0x006B6F52]
+/// When a creature is removed from its area, `CCCreature::RemoveFromArea` shall reset its root motion inside the call:
+/// the clip it holds let go, nothing left for a later frame. [`CCCreature::RemoveFromArea` 0x006B6E60:
+/// `ResetRootMotion` 0x006A2150 at 0x006B6F52]
 #[test]
 fn a_creature_removed_from_its_area_has_its_root_motion_reset() {
     let mut p = places();
     let c = p.c;
+    p.w.creature_mut(c).unwrap().root_motion = crate::ai::movement::root_motion::holding_a_clip();
     crate::game::commands::script_commands::remove_from_area(
         &mut crate::scripting::delivery::functions(&mut p.w).game,
         c,
     );
-    assert_eq!(
-        p.w.ecs().resource::<SyncRequests>().0,
-        [crate::animation::sync_align::SyncRequest::ResetRootMotion(c)]
-    );
+    assert!(!p.w.creature_data(c).root_motion.is_root_motion_clip_held());
+    assert!(p.w.ecs().resource::<SyncRequests>().0.is_empty());
 }
 
 /// When a creature leaves one trigger and enters another, the creature shall immediately queue EXIT to the one left,

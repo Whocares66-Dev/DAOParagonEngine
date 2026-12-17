@@ -4,7 +4,6 @@ use super::super::{
     Pose, PoseAccess, clip_step_seconds,
     clips::{load_chain_lengths, pose_clip},
     start_motion,
-    sync::SyncPose,
 };
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::{BLEND, TRANSITION_BLEND, clips::TABLE_APPEARANCE_ROWS};
@@ -212,20 +211,16 @@ pub(super) fn start_pose(
             // knockdown clip has one" missed the entry clip). Shown as sub-action 51 shows it: a sync
             // effect binds its holder to its partner (0x007AB181-0x007AB186), and the placement's record
             // side (0x007A6DA0) is made.
-            let (placed_play, sync) = {
+            let placed_play = {
                 let world = rules::rules(access.p0());
                 let effect = world
                     .effects(object)
                     .and_then(|effects| effects.valid().find(|e| e.kind == kind));
-                let placed = effect
+                effect
                     .filter(|_| !repeat)
-                    .and_then(|e| paragon_core::game::sync::play_effect_one_shot_placed(world, data, object, e));
-                (placed, effect.map(|e| SyncPose::of(world, data, object, e, repeat)))
+                    .and_then(|e| paragon_core::game::sync::play_effect_one_shot_placed(world, data, object, e))
             };
             let mut rules = access.p3();
-            if let Some(sync) = sync {
-                sync.apply(commands, &mut rules.align, holder, object);
-            }
             // A clear queued by the apply preceded this play and must leave its placement alone.
             rules.sync.0.retain(|r| *r != SyncRequest::ClearRootMotionFlags(object));
             let placed = placed_play.and_then(|p| p.placement);

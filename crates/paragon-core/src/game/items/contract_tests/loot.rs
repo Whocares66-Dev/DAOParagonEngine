@@ -617,7 +617,7 @@ fn a_fill_destroys_every_sets_made_ammunition_first() {
         s.b.w.item_mut(ammo).unwrap().made = true;
     }
     s.b.with_printed(|f| fill_body_bag(&mut f.game, bag));
-    assert!(s.b.w.get(active).is_none() && s.b.w.get(other).is_none());
+    assert!(s.b.gone(active) && s.b.gone(other));
     assert!(s.b.held(bag).is_empty());
 }
 
@@ -777,13 +777,42 @@ fn an_item_removed_from_a_creature_leaves_its_pack() {
             n,
             "{case}"
         );
-        assert!(s.b.w.get(item).is_none(), "{case}");
+        assert!(s.b.gone(item), "{case}");
         assert_eq!(
             (s.b.w.backpack(corpse), s.b.w.money(corpse)),
             (&[arrows][..], 70),
             "{case}"
         );
     }
+}
+
+/// When a script removes an item, the item shall stay an object until its destroy is delivered
+/// (`REMOVEITEMFROMINVENTORY` 0x0066C400 asks the item's slot 0x198 with 0, `CCItem::ForScript_DestroyObject`
+/// 0x00752C90): the holder's INVENTORY_REMOVED is queued ahead of the event 0xB, so its handler reads the item.
+#[test]
+fn a_removed_item_is_an_object_until_its_destroy_is_delivered() {
+    let mut s = scene();
+    let chest = s.b.chest();
+    let item = s.b.give(chest, "sword", 1);
+    let queued = s.b.w.pending_events().len();
+    s.b.with(|f| crate::game::items::inventory::remove_item(&mut f.game, item, -1));
+    assert!(!s.b.w.backpack(chest).contains(&item), "out of the chest");
+    assert!(s.b.w.get(item).is_some(), "still an object for the removal's handler");
+    let kinds: Vec<i32> = s.b.w.pending_events()[queued..]
+        .iter()
+        .filter(|(to, _)| [chest, item].contains(to))
+        .map(|(_, q)| q.event.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            crate::game::items::EVENT_INVENTORY_REMOVED,
+            crate::world::destroy::DESTROY_EVENT
+        ],
+        "INVENTORY_REMOVED to the chest, then the item's destroy"
+    );
+    crate::world::destroy::deliver(&mut s.b.w, item);
+    assert!(s.b.w.get(item).is_none(), "destroyed when its event is delivered");
 }
 
 // An emptied container.
@@ -1312,7 +1341,7 @@ fn an_item_merges_only_onto_its_like() {
         data(w, o).store_mark = crate::game::store::StoreMark::Bought;
     }
     fn damaged(w: &mut World, o: u32) {
-        data(w, o).damaged = true;
+        data(w, o).damaged = 1;
     }
     fn indestructible(w: &mut World, o: u32) {
         data(w, o).indestructible = true;
@@ -1426,37 +1455,52 @@ fn acquiring_item_destroyed_by_inventory_added_script_does_not_fail() {
     );
 }
 
+/// A take fills the receiver's stack before its full list refuses the rest (`ItemLocation::MoveItemFindingPlace`
+/// 0x00762C40, `CCItem::MergeStack` 0x00755D10), and the rest goes back where it was: a single take's by
+/// `ItemMove::MoveItemsTo` (0x00762FB0, from 0x006A70E0 and 0x0074FCC0); Take All's too, which the exe leaves in no
+/// place (0x006A1FD0, an improvement over the exe).
 #[test]
-fn a_partial_merge_refusal_preserves_the_containers_remaining_loot() {
+fn partial_fill_fills_the_stack_and_returns_the_rest_to_its_holder() {
     use crate::game::items::loot::{acquire_all_items, acquire_item};
-    for bag in [false, true] {
-        for all in [false, true] {
-            let mut s = scene();
-            s.join();
-            let (hero, chest) = (s.hero, s.chest);
-            if bag {
-                s.corpse_and_bag();
-            }
-            let party = s.b.w.party();
-            s.b.w.set_max_slots(party, 1);
-            let pack = s.b.give(hero, "arrows", ARROWS_STACK - 2);
-            let loot = s.b.give(chest, "arrows", 5);
-            let result =
-                s.b.with_printed(|f| {
-                    if all {
-                        acquire_all_items(&mut f.game, hero, chest)
-                    } else {
-                        acquire_item(&mut f.game, hero, loot)
-                    }
-                })
-                .0;
-            assert!(result.failed);
-            assert_eq!(s.b.w.backpack(chest), [loot]);
-            assert_eq!(s.b.owner(loot), chest);
-            assert_eq!(s.b.w.item(loot).unwrap().stack, 5);
-            assert_eq!(s.b.w.item(pack).unwrap().stack, ARROWS_STACK - 2);
-            assert!(s.b.w.standing(chest).unwrap().interaction.interactive);
+    #[derive(Clone, Copy, PartialEq)]
+    enum Take {
+        One,
+        All,
+        Deposit,
+    }
+    for (take, bag) in [
+        (Take::One, false),
+        (Take::One, true),
+        (Take::All, false),
+        (Take::All, true),
+        (Take::Deposit, false),
+    ] {
+        let mut s = scene();
+        s.join();
+        let (hero, chest) = (s.hero, s.chest);
+        if bag {
+            s.corpse_and_bag();
         }
+        let party = s.b.w.party();
+        let (from, to) = if take == Take::Deposit {
+            (party, chest)
+        } else {
+            (chest, party)
+        };
+        s.b.w.set_max_slots(to, 1);
+        let pack = s.b.give(to, "arrows", ARROWS_STACK - 2);
+        let loot = s.b.give(from, "arrows", 5);
+        let result = s.b.with(|f| match take {
+            Take::One => acquire_item(&mut f.game, hero, loot),
+            Take::All => acquire_all_items(&mut f.game, hero, chest),
+            Take::Deposit => container_acquire_item(&mut f.game, chest, loot),
+        });
+        assert!(result.failed && result.moved.is_empty());
+        assert_eq!(s.b.w.item(pack).unwrap().stack, ARROWS_STACK);
+        assert_eq!(s.b.w.item(loot).unwrap().stack, 3);
+        assert_eq!(s.b.owner(loot), from);
+        assert!(s.b.w.backpack(from).contains(&loot));
+        assert!(s.b.w.standing(chest).unwrap().interaction.interactive);
     }
 }
 
@@ -1479,5 +1523,25 @@ fn a_full_pack_accepts_loot_that_fits_across_multiple_stacks() {
     assert!(s.b.w.backpack(s.chest).is_empty());
     for item in [first, second] {
         assert_eq!(s.b.w.item(item).unwrap().stack, ARROWS_STACK);
+    }
+}
+
+/// CCItem::SetDamaged (0x00753250) stores the integer compared by CanMergeWith (0x00755A70).
+#[test]
+fn damage_one_and_two_remain_separate() {
+    use crate::scripting::commands::names::{GET_ITEM_DAMAGED, SET_ITEM_DAMAGED};
+    use Value::{Int, Object};
+    let mut s = scene();
+    let hero = s.hero;
+    let base = s.b.give(hero, "arrows", 10);
+    let item = s.b.give(s.chest, "arrows", 5);
+    for (id, damage) in [(base, 1), (item, 2)] {
+        s.b.call(hero, SET_ITEM_DAMAGED, &[Object(id), Int(damage)]);
+    }
+    assert!(!s.b.with(|f| crate::game::items::stacking::merge_onto_stacks(f.game.world, f.game.tables, hero, item)));
+    assert_eq!([s.b.stack(base), s.b.stack(item)], [10, 5]);
+    for damage in [2, -1, 257] {
+        s.b.call(hero, SET_ITEM_DAMAGED, &[Object(item), Int(damage)]);
+        assert_eq!(s.b.call(hero, GET_ITEM_DAMAGED, &[Object(item)]), [Int(damage)]);
     }
 }

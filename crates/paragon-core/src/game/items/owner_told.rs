@@ -94,18 +94,22 @@ pub(crate) fn tell_owner_added(game: &mut Game<'_>, to: u32, item: u32) {
     let holder = game.world.pack_of(to);
     match Owner::of(game.world, holder) {
         Owner::Party => party_item_added(game, item),
-        Owner::Creature(creature) => {
-            // `CCCreature::OnItemAdded` 0x006A2EE0: the flag 0x2 OR'd in (0x006A2F5B) for a creature outside the active
-            // party, so the base call raises nothing.
-            if item_events::raises_item_added(game.world, creature) {
-                raise_inventory_event(game, InventoryEvent::Added, creature, item);
-            }
-        }
+        Owner::Creature(creature) => creature_item_added(game, creature, item),
         Owner::Placeable(placeable) => {
             raise_inventory_event(game, InventoryEvent::Added, placeable, item);
             placeable_on_item_added(game, placeable); // 0x0074BE00 after the base call
         }
         Owner::Other(owner) => raise_inventory_event(game, InventoryEvent::Added, owner, item),
+    }
+}
+
+/// A creature told, as the possessor of its own inventory and of its equipment, that `item` arrived there (its slot 7,
+/// `CCCreature::OnItemAdded` 0x006A2EE0): the flag 0x2 is OR'd in (0x006A2F5B) for a creature outside the active
+/// party, so the base call raises nothing for it. A pool member's equipment is the member's own, not the party's: an
+/// add to a slot ([`crate::game::items::equipment`]) tells the member here, whatever holds its backpack.
+pub(crate) fn creature_item_added(game: &mut Game<'_>, creature: u32, item: u32) {
+    if item_events::raises_item_added(game.world, creature) {
+        raise_inventory_event(game, InventoryEvent::Added, creature, item);
     }
 }
 

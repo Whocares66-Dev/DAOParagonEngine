@@ -83,7 +83,7 @@ pub(super) fn item_template(
         cost: item.cost().unwrap_or(0),
         plot: byte(item.plot()) != 0,
         unique: byte(item.unique()) != 0,
-        damaged: byte(item.damaged()) != 0,
+        damaged: byte(item.damaged()),
         heraldry: byte(item.heraldry()),
         ability: item.ability_id().unwrap_or(-1),
         script: item.script().unwrap_or_default(),

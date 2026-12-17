@@ -7,7 +7,6 @@ use crate::gui::PHYSICS_DISABLED;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
-use crate::world::objects::create;
 use crate::world::placement;
 
 impl Functions<'_> {
@@ -17,9 +16,9 @@ impl Functions<'_> {
         // an animation base (the virtual 0x60 of its +0x70, tested at 0x006A01C0): one made once at its load for a
         // first appearance row whose model kind is not 0 (`AnimBase::Create` 0x00A61770, as `SetAppearanceType` reads
         // it: `Data::model_takes_appearance` answers none for a row with no kind). The host switches its weapons'
-        // trails by it.
+        // trails at each run ([`TrailsEnabled`](crate::rendering::weapon_trail::TrailsEnabled)).
         let o = m.pop_object()?;
-        let on = m.pop_int()?;
+        let on = m.pop_int()? != 0;
         let data = self.game.tables;
         if let Some(appearance) = self.game.world.model_state(o).map(|m| m.appearance)
             && let Some(cd) = self.game.world.creature_mut(o)
@@ -27,7 +26,9 @@ impl Functions<'_> {
             let first = cd.first_appearance.unwrap_or(appearance);
             let has_base = data.model_takes_appearance(first, first).is_some(); // the virtual 0x60 call at 0x006A01BC
             if has_base {
-                cd.weapon_trail = on != 0;
+                cd.weapon_trail = on;
+                let told = crate::rendering::weapon_trail::TrailsEnabled { creature: o, on };
+                self.game.world.tell(told);
             }
         }
         Ok(())
@@ -96,7 +97,8 @@ impl Functions<'_> {
     }
 
     // CreatePool (0x006598D0, DAOLib dev/script_commands/objects.md): the pool in the area of the controlled
-    // creature (`create::create_pool`). A failed pop fails the command (-639, 0x00659937); with no controlled
+    // creature (`World::create_pool`; its creatures come at the load's step 5, `create::create_pool_creatures`). A
+    // failed pop fails the command (-639, 0x00659937); with no controlled
     // creature, or one whose area is no area, `CCArea::CreatePool` is not called and the script gets FALSE
     // (`JZ` at 0x00659965).
     pub(crate) fn create_pool_command(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -104,7 +106,8 @@ impl Functions<'_> {
         let size = m.pop_int()?; // StackPopInteger, 0x0065994D
         let area = selection::get_controlled_creature_area(self.game.world); // CALL 0x005D6B30 at 0x0065995C
         // CALL 0x00687410 at 0x00659981
-        let made = area.is_some_and(|area| create::create_pool(self.game.world, area, &template, size));
+        let world = &mut *self.game.world;
+        let made = area.is_some_and(|area| world.get(area).is_some() && world.create_pool(area, &template, size));
         m.push(Value::Int(made.into())); // StackPushInteger, 0x00659992
         Ok(())
     }
@@ -336,17 +339,23 @@ mod tests {
 
     /// A creature (GetCreatureById 0x0065E46F) is given `nEnable != 0` (SETNZ at 0x0065E47D) through
     /// ForScript_EnableWeaponTrail (0x0065E483): any non-zero on, 0 off. The two arguments are popped and nothing
-    /// pushed: the cell beneath them stays.
+    /// pushed: the cell beneath them stays. Each run switches the weapons held (0x006A01B0 calls 0x00A676F0 with no
+    /// test of the byte +0xB6D), so a run that repeats the creature's setting is told the host too.
     #[test]
     fn enable_weapon_trail_0x0065e420_gives_a_creature_the_flag_as_a_bool() {
+        use crate::rendering::weapon_trail::TrailsEnabled;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        for (flag, on) in [(7, true), (0, false), (-1, true)] {
+        let runs = [(7, true), (0, false), (-1, true), (1, true)];
+        for (flag, on) in runs {
             let ran = enable_weapon_trail(&mut w, &[Value::Object(hero), I(flag), I(5)]);
             assert!(ran.ok());
             assert_eq!(ran.stack, [I(5)]);
             assert_eq!(w.creature_data(hero).weapon_trail, on, "{flag}");
         }
+        let told: Vec<_> = w.told_iter::<TrailsEnabled>().copied().collect();
+        let asked: Vec<_> = runs.map(|(_, on)| TrailsEnabled { creature: hero, on }).into();
+        assert_eq!(told, asked);
     }
 
     /// An id that is no creature skips the call (JZ at 0x0065E476) and still answers 0 (0x0065E488): the script goes

@@ -209,6 +209,15 @@ fn a_placeable_of_a_type_removed_when_dead_loses_its_patch_as_it_dies() {
         &[Value::Object(p), Value::Int(0)],
     );
     assert_eq!(under(&w, p).0, OPEN_KIND, "through the script command");
+    let (mut w, p, _) = stage(REMOVED_DOOR, CLOSED);
+    on_grid(&mut w, p, true, true);
+    w.placeable_mut(p).unwrap().durability.health = 5;
+    crate::game::effects::death::drop_dying_health(&mut doors(&mut w).game, p);
+    assert_eq!(
+        (w.health_of(p), under(&w, p).0),
+        (0, OPEN_KIND),
+        "through the death command (ExecuteEffect 0x007AB33B)"
+    );
     // The health as made is 0: such a placeable of a removed type is never stamped.
     #[rustfmt::skip]
     let cases = [("dead, removed type", Some(0), true, true), ("dead, kept type", Some(0), false, false), ("alive", Some(4), true, false), ("no health given", None, true, true)];

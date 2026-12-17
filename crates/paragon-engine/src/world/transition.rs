@@ -265,9 +265,7 @@ fn begin_area_transition(world: &mut World, tag: &str, waypoint: &str) {
     );
     if current {
         info!("area transition to {tag} at {waypoint}: the area is the current one, so nothing is done");
-        world
-            .run_system_cached_with(loading::accept_arrival, (tag.is_empty(), None))
-            .expect("arrival state can be updated");
+        loading::accept_arrival(world, tag, None);
         return;
     }
     let current_list = world.resource::<ModuleLists>().current_list.as_deref();
@@ -667,9 +665,7 @@ fn finish_area_transition(
         Ok(())
     };
     if let Err(e) = swap(world) {
-        let failure = world
-            .run_system_cached(loading::fail_area_load)
-            .expect("area load failure can be recorded");
+        let failure = paragon_core::world::World::from_ecs_mut(world).fail_load(FAIL_LOAD_AREA);
         warn!("area transition to {tag}: {e}: {:?}", failure.reason);
     }
 }
@@ -789,9 +785,7 @@ fn area_teardown_and_level(
     // (0x006B5F76); the area's load steps end it (core's `World::update_loading_mode`). The kind's routine
     // (`UpdateAreaTransition` 0x006C7380): the arrival found above, `ReadArrivalPoint` (0x006C7080) sets the light
     // loading's kind or the list swap's.
-    let failed = world
-        .run_system_cached_with(loading::accept_arrival, (tag.is_empty(), Some(same_list)))
-        .expect("arrival state can be updated");
+    let failed = loading::accept_arrival(world, tag, Some(same_list));
     if let Some(failure) = failed {
         warn!("area transition to {tag}: the load failed: {:?}", failure.reason);
         return None;
@@ -921,7 +915,7 @@ fn area_spawn_hero_and_finish(world: &mut World, tag: &str, waypoint: &str, same
             at.rotation.to_euler(EulerRot::ZYX).0.to_degrees(),
         );
     }
-    let played = paragon_core::world::transition::place_party(rules, arrival, |rules, member, spot| {
+    let played = paragon_core::world::transition::place_party(rules, tables, arrival, |rules, member, spot| {
         let grid = crate::movement::walk::shown_grid_in(rules.ecs())?;
         // `GetSafeLocation` about the slot as the arrival asks it (`GameModeLoading`, PlaceParty 0x006C73C0):
         // within 20 m, the member's movement path (IsLocationSafe's radius and ray, its own controller passing),
@@ -1026,7 +1020,7 @@ pub(crate) fn despawn_level(world: &mut World) {
 fn show_arrival(
     In(((at, turn), light_load, played)): In<((Vec3, Quat), bool, Vec<u32>)>,
     mut interface: ResMut<Interface>,
-    mut rows: Option<MessageWriter<crate::scripting::performer::play_rows::PlayRow>>,
+    mut rows: Option<MessageWriter<paragon_core::animation::play::RowPlay>>,
     mut cameras: Query<(&mut Transform, Option<&mut FreeCameraState>), With<crate::render::render_path::PathCamera>>,
 ) {
     if light_load && !interface.loading_lod {
@@ -1036,11 +1030,11 @@ fn show_arrival(
     if !played.is_empty()
         && let Some(rows) = rows.as_mut()
     {
-        rows.write_batch(
-            played
-                .into_iter()
-                .map(|object| crate::scripting::performer::play_rows::PlayRow { object, row: 1 }),
-        );
+        rows.write_batch(played.into_iter().map(|object| paragon_core::animation::play::RowPlay {
+            blend: paragon_core::game::performing::BLEND_CODE_FIFTH,
+            object,
+            row: 1,
+        }));
     }
     let facing = turn * Vec3::Y;
     let target = crate::coords::to_bevy(at + Vec3::Z * 1.2);

@@ -409,3 +409,15 @@ mod participants;
 mod replies;
 mod speakers;
 mod walk;
+
+/// A creature let go of a scene has its movement controller stopped hard (`Conversation::ReleaseObjectFromScene`
+/// 0x007F2800: `MovementController::HardStop` 0x00A63AF0 after the controller is turned on again), told to the host.
+#[test]
+fn a_release_stops_the_creatures_movement_controller_hard() {
+    use crate::world::state::movement_controller::HardStopped;
+    let mut world = World::default();
+    let c = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);
+    world.take_told::<HardStopped>();
+    let_go_of(&mut world, c);
+    assert_eq!(world.told::<HardStopped>(), [HardStopped { creature: c }]);
+}

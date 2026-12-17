@@ -21,11 +21,10 @@ use crate::ai::movement::{Motion, MoveFlags, MoveInput, is_run_speed, move_rate}
 use crate::animation::look_at::{
     Aim, Glance, Globals, LookStep, Mode as LookMode, PartConfig, Parts, Switches, pick, update_look_at,
 };
-use crate::animation::sync_align::{self, HOOK_ID, REVERSE_RATE, SyncRequest, VICTIM_ATTACH_EVENT};
+use crate::animation::sync_align::{self, HOOK_ID, REVERSE_RATE, VICTIM_ATTACH_EVENT};
 use crate::math::{Quat, Vec2, Vec3};
 use crate::random::Randoms;
 use crate::test_support::{creature, world};
-use crate::world::resources::SyncRequests;
 
 /// A tolerance for the continuous values.
 const NEAR: f32 = 1e-4;
@@ -378,26 +377,26 @@ fn a_tie_holds_the_creature_on_its_partner_until_a_command_unties_or_reverses_it
     assert!(record.reached && w.sync_rate_runs(owner), "tied at once above 99");
     assert_eq!(record.creature, Some(partner));
 
+    w.creature_mut(owner).unwrap().root_motion.run_without_clip();
     sync_align::on_command_started(&mut w, owner, 0);
     assert!(!w.sync_rate_runs(owner), "a command's start unties it");
-    assert!(
-        w.ecs()
-            .resource::<SyncRequests>()
-            .0
-            .contains(&SyncRequest::ClearRootMotionFlags(owner))
-    );
+    assert!(!w.creature_data(owner).root_motion.is_lunging(), "its flags cleared");
 
     sync_align::on_attach_point_event(&mut w, owner, VICTIM_ATTACH_EVENT, "5");
+    w.creature_mut(owner).unwrap().root_motion = crate::ai::movement::root_motion::holding_a_clip();
+    w.creature_mut(owner)
+        .unwrap()
+        .root_motion
+        .rebase(Vec3::new(7.0, 7.0, 0.0));
     sync_align::reverse_if_positive(&mut w, owner);
     assert_eq!(
         w.sync_align(owner).and_then(|s| s.record()).map(|r| r.rate),
         Some(REVERSE_RATE)
     );
-    assert!(
-        w.ecs()
-            .resource::<SyncRequests>()
-            .0
-            .contains(&SyncRequest::RebaseRootMotion(owner))
+    assert_eq!(
+        w.creature_data(owner).root_motion.origin(),
+        w.place(owner).unwrap().position,
+        "rebased on its place"
     );
     let model = (Vec3::new(0.05, 0.0, 0.0), Quat::IDENTITY);
     w.sync_reverse_step(owner, 0.1, model, Vec3::ZERO, 0.0, Vec3::Y);

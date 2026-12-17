@@ -15,7 +15,7 @@ pub fn begin(mode: i32) -> EventData {
     send(BEGIN, mode)
 }
 
-/// `TutorialControl::SendEvent` (0x00693290): `kind`, no creator or target, int 0 `mode`.
+/// Part of `TutorialControl::SendEvent` (0x00693290): `kind`, no creator or target, int 0 `mode`.
 pub fn send(kind: i32, mode: i32) -> EventData {
     let mut e = EventData::new(kind);
     e.data.set(MODE, mode);

@@ -57,7 +57,7 @@ pub fn item_of(i: &SavedItem) -> saved::SavedItem {
         tag: i.tag.clone().unwrap_or_default(),
         stack: i.stack.unwrap_or(1),
         droppable: i.droppable.unwrap_or(false),
-        damaged: i.damaged.unwrap_or(false),
+        damaged: i.damaged,
         irremovable: i.irremovable.unwrap_or(false),
         indestructible: i.indestructible.unwrap_or(false),
         stealable: i.stealable.unwrap_or(false),

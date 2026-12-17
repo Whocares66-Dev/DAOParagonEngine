@@ -281,15 +281,7 @@ pub(super) fn melee_swing(
     // The play begins the attacker's root motion anew (`RootMotion::Start` 0x00A65BD0, from `PlayAnimationById`
     // 0x00A5E670): no gob track held (a swing's clip moves the body by the lunge alone), its place and facing, the
     // swing's rate; the lunge's target and flags are set beside it after.
-    if let Some(&crate::world::state::object::place::Place {
-        position: place,
-        orientation,
-        ..
-    }) = f.world.place(object)
-        && let Some(c) = f.world.creature_mut(object)
-    {
-        c.root_motion.play(None, place, orientation, speed);
-    }
+    crate::animation::play::begin_root_motion(f.world, object, row, None, speed);
     // The lunge, after the play (0x007A8A8E), only for a swing of some time (0x007A8A88 `JLE` past it): to the
     // attacker's ring place, fitted with the attacker's own personal space (the 0.0 the swing pushes is never read,
     // 0x006A8F47).

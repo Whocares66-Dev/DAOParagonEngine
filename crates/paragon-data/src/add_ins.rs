@@ -202,6 +202,24 @@ fn scan_manifests(roots: &[std::path::PathBuf], locale: &str) -> Vec<AddInItem> 
     items
 }
 
+/// Cache the same records the journal reads for the lifetime of this campaign's index.
+/// The commands need no localized dates or prices.
+pub(crate) fn prc(install: &paragon_assets::Index) -> std::sync::Arc<paragon_core::app::add_ins::Prc> {
+    install.kept(|| {
+        let (game, profile, campaign) = install.add_in_context();
+        let records = records_with_profile(profile, install, game, |_| None).unwrap_or_default();
+        let offers = load_offers(
+            profile,
+            game,
+            &paragon_assets::language(),
+            |_| None,
+            [',', '.'],
+            |name| install.has(name),
+        );
+        paragon_core::app::add_ins::Prc::for_campaign(records, !offers.is_empty(), campaign)
+    })
+}
+
 /// The add-in manager's records as `LoadAddIns` (0x005FA760) loads them at the start:
 /// 1. `<profile>/Settings/AddIns.xml` (if present),
 /// 2. `<game>/__support/userdocs/AddIns.xml` (GOG Ultimate Edition default),

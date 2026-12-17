@@ -194,9 +194,9 @@ fn use_up(game: &mut Game<'_>, tag: &str, count: i32) {
             -1
         };
         // The location's Remove, not the script RemoveItem handler: even made ammunition is
-        // removed here (0x007400D9, 0x007400F7) and the returned item destroyed (0x00740113).
+        // removed here (0x007400D9, 0x007400F7) and the returned item asked its destroy (slot 0x198 with 0, 0x00740113).
         if let Some((Some(taken), _)) = crate::game::items::inventory::take_count(game, item, n) {
-            game.world.destroy(taken);
+            crate::game::items::inventory::for_script_destroy_object(game, taken, 0);
         }
     }
 }

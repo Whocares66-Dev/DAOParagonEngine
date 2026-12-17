@@ -536,3 +536,31 @@ fn on_health_changed_0x006bc4b0_a_simulate_death_skips_the_hooks_alone() {
     );
     assert!(crate::test_support::switches_written(&w).is_empty(), "no revive hook");
 }
+
+/// The death command's write (`ExecuteEffect` 0x007AAC10 at 0x007AB33B: `SetCurrentHealth(0, 0)`, slot 0x124) goes
+/// through `CCCreature::SetCurrentHealth` (0x006A7DD0) into the stats' `SetCurrent` (0x0071B320), whose property
+/// write clamps to Health's minimum (`CreaturePropertyDepletable::SetCurrent` 0x0079C8D0): an immortal creature
+/// (`Engine_SetImmortal` 0x006AD130, the minimum 1) holding a death effect is held at 1 and does not die; a mortal one
+/// is written 0 and dies, with no death effect applied for the flag 0.
+#[test]
+fn the_death_commands_health_write_is_held_at_an_immortals_minimum() {
+    let (mut w, c) = health_handler_world();
+    crate::world::creature::immortal::set_immortal(&mut w, c, 1);
+    crate::game::effects::death::drop_dying_health(&mut crate::scripting::delivery::functions(&mut w).game, c);
+    assert_eq!((w.health_of(c), w.creature_dead(c)), (1, false), "immortal: held at 1");
+    let (mut w, c) = health_handler_world();
+    crate::game::effects::death::drop_dying_health(&mut crate::scripting::delivery::functions(&mut w).game, c);
+    assert_eq!((w.health_of(c), w.creature_dead(c)), (0, true), "mortal: dead");
+    assert_eq!(w.told_on::<crate::game::effects::death::DeathNotice>(), [c]);
+}
+
+/// `SEffectsHolder_OnDeath` (0x006B3620) writes no stealth: the look-at, the hard stop, the obstacle, the trigger
+/// membership and the AI level are all it does. A creature that dies in stealth keeps its mode until the scripts take
+/// it off through `SetStealthEnabled` (0x006A2400), whose change then makes the hand items' stealth refresh due.
+#[test]
+fn the_death_hook_leaves_the_stealth_mode() {
+    let (mut w, c) = health_handler_world();
+    w.creature_data_mut(c).concealment.stealth_mode = 1;
+    crate::game::effects::death::on_death(&mut w, c);
+    assert_eq!(w.creature_data(c).concealment.stealth_mode, 1);
+}

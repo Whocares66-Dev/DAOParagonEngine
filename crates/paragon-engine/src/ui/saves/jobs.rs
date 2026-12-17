@@ -220,27 +220,54 @@ pub fn run_jobs(
     }
 }
 
+/// Part of `GameModePregame::Enter` (0x0064CB50): the host's `UnloadModule` (0x005D6A50 at 0x0064CB9F,
+/// [`paragon_core::game_modes::game_mode_controller::FrameHost::pregame_unload`]), made inside the switch into mode 8
+/// whoever asked for it (the Escape menu's and creation's exits, the script's ShowStartMenu, a failed load): the
+/// screens closed (the GUI's unload), the game let go and the start menu's world made again
+/// ([`crate::save::savegame::loading::start_over`]), the front end back at the start menu. The pregame data's scene,
+/// credits and music flag are the mode's: kept in the tree for the start menu's enter (ui/credits.rs). Nothing at the
+/// start menu itself (front end 0), whose world holds no game.
+pub(crate) fn pregame_unload(world: &mut World) {
+    let Some(tree) = world.get_resource::<crate::ui::gui::SharedTree>().cloned() else {
+        return;
+    };
+    {
+        let mut t = tree.lock();
+        if t.front_end == 0 {
+            return;
+        }
+        let i = world.resource::<paragon_core::gui::Interface>();
+        info!(
+            "front end: the pregame mode unloads the game (credits music {}, scene {})",
+            i.end_credits_music, i.pregame.scene
+        );
+        t.end_credits = i.end_credits_music;
+        t.pregame_scene = i.pregame.scene;
+        t.pregame_credits_module = i.pregame.credits_module.clone();
+    }
+    close_screens(world);
+    match crate::save::savegame::loading::start_over(world) {
+        Ok(()) => {
+            let mut t = tree.lock();
+            t.front_end = 0;
+            t.saves.hero.clear();
+            t.saves.hero_name = None;
+            info!("front end: back to the start menu");
+        }
+        Err(e) => error!("{e}"),
+    }
+    if world.contains_resource::<crate::ui::stage::Stage>() {
+        let stage = crate::ui::stage::Stage::from_world(world);
+        world.insert_resource(stage);
+    }
+}
+
 /// Full-world transitions and catalog refreshes requested by [`run_jobs`].
 fn run_world_jobs(world: &mut World, back: bool, job: SaveJob) {
     if back {
-        close_screens(world);
-        match crate::save::savegame::loading::start_over(world) {
-            Ok(()) => {
-                // Transition the game mode controller back to Pregame (`ReturnToStartMenu` 0x005DD310) so
-                // in-game HUD movies close and `GameMode` matches the Start Menu instead of staying `Explore`.
-                rules::rules_mut(world).return_to_start_menu(false);
-                let mut t = world.resource::<crate::ui::gui::SharedTree>().lock();
-                t.front_end = 0;
-                t.saves.hero.clear();
-                t.saves.hero_name = None;
-                info!("front end: back to the start menu");
-            }
-            Err(e) => error!("{e}"),
-        }
-        if world.contains_resource::<crate::ui::stage::Stage>() {
-            let stage = crate::ui::stage::Stage::from_world(world);
-            world.insert_resource(stage);
-        }
+        // `ExitToStartMenuMessage`'s handlers call `ReturnToStartMenu` (0x005DD310) and nothing else: the pregame mode
+        // it files unloads the game as it is entered ([`pregame_unload`]), after the old mode has left.
+        rules::rules_mut(world).return_to_start_menu(false);
     }
     if let Some(load) = job.delete {
         delete_own_slot(&load);

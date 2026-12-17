@@ -10,7 +10,7 @@ fn training(mode: i32, kind: i32) -> World {
     w.interface_mut().tutorials.waiting = Some(Waiting {
         step: 4,
         kind,
-        event: None,
+        event: 0,
     });
     w.set_paused(true);
     w
@@ -177,23 +177,23 @@ fn an_unpause_let_through_or_a_call_that_changes_nothing_refreshes_nothing() {
 #[test]
 fn a_training_step_hears_only_its_event() {
     let mut c = TutorialControl::default();
-    assert_eq!(c.send_event(2, 5, None), None);
+    assert_eq!(c.send_event(2, 5, 0), None);
     c.waiting = Some(Waiting {
         step: 3,
         kind: 5,
-        event: Some(7),
+        event: 7,
     });
     // The event goes with the mode as its int, whatever the step.
-    assert_eq!(c.send_event(2, 5, None), Some(2));
-    assert_eq!(c.send_event(2, 5, Some(7)), Some(2));
-    assert_eq!(c.send_event(2, 5, Some(8)), None);
-    assert_eq!(c.send_event(2, 6, None), None);
+    assert_eq!(c.send_event(2, 5, 0), Some(2));
+    assert_eq!(c.send_event(2, 5, 7), Some(2));
+    assert_eq!(c.send_event(2, 5, 8), None);
+    assert_eq!(c.send_event(2, 6, 0), None);
     // No mode set: nothing is sent.
-    assert_eq!(c.send_event(0, 5, None), None);
+    assert_eq!(c.send_event(0, 5, 0), None);
     c.waiting = Some(Waiting {
         step: 0,
         kind: 5,
-        event: None,
+        event: 0,
     });
-    assert_eq!(c.send_event(1, 5, None), Some(1));
+    assert_eq!(c.send_event(1, 5, 0), Some(1));
 }

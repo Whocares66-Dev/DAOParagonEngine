@@ -112,9 +112,10 @@ pub fn overlay_row(drawn: bool) -> i32 {
     if drawn { EQUIP_ROW } else { UNEQUIP_ROW }
 }
 
-/// `CCObject::PlayOverlayAnimation` (0x00696B50) not forced declines a clip whose own layer has weight (0x00696B99:
-/// `GetWeightById(row) != 0.0`), whatever the other row does: `drawing` is the draw or sheathe clip under way (its row
-/// and the seconds it has run). The layer starts at weight 0 and rises, so a clip that has run any time has weight.
+/// Whether the draw or sheathe row's own layer has weight, the `weighted` an overlay's play asks
+/// ([`crate::game::performing::play_overlay_animation`], which declines such a clip unless forced, whatever the other
+/// row does): `drawing` is the draw or sheathe clip under way (its row and the seconds it has run). The layer starts
+/// at weight 0 and rises, so a clip that has run any time has weight.
 pub fn overlay_blocked(drawing: Option<(i32, f32)>, drawn: bool) -> bool {
     let row = overlay_row(drawn);
     drawing.is_some_and(|(r, seen)| r == row && seen > 0.0)

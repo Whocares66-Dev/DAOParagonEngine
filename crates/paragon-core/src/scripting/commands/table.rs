@@ -19,6 +19,11 @@ use crate::scripting::machine::Machine;
 /// number and the call's argument count.
 pub(crate) type Handler = fn(&mut Functions<'_>, &mut Machine, u16, u8) -> Result<(), String>;
 
+/// `CVirtualMachineCommands::IgnoreString` (0x0064E450) silently consumes one string.
+fn ignore_string(_: &mut Functions<'_>, machine: &mut Machine, _: u16, _: u8) -> Result<(), String> {
+    machine.pop_string().map(drop)
+}
+
 /// The table's length: one past the last number the exe registers (`CMP EDX,0x35F / JGE` at 0x0064DD64; 862 is
 /// IsPackageLoaded).
 pub(crate) const COMMANDS: usize = 0x35F;

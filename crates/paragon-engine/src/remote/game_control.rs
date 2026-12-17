@@ -12,12 +12,9 @@ use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::game::party::{PartyData, membership::PARTY_GROUP, selection::controlled};
-use paragon_core::game_modes::{
-    game_mode_controller::GameModeController,
-    game_mode_loading::{ArrivalPoint, LoadingRequest},
-};
-use paragon_core::gui::{GameMode, Interface, ModeData};
+use paragon_core::gui::Interface;
 use paragon_core::scripting::commands::NO_PERM_DEATH_CLEAR;
+use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::{
     ActiveHero, ActiveModule, World as RulesWorld,
     creature::group_hostility::GroupHostility,
@@ -114,6 +111,40 @@ fn remote_quit_allows_the_save_worker_to_flush_profile_unlocks() {
     std::fs::remove_dir(dir).unwrap();
 }
 
+#[cfg(test)]
+mod travel_tests {
+    use super::*;
+
+    /// The remote's travel asks the module as a script's DoAreaTransition does (`CCModule::ForScript_DoAreaTransition`
+    /// 0x00600A40): an area the module does not hold files nothing and is refused; one it holds files the transition.
+    #[test]
+    fn travel_files_only_an_area_the_module_holds() {
+        let mut world = World::new();
+        RulesWorld::install(&mut world);
+        let rules = RulesWorld::from_ecs_mut(&mut world);
+        let module = rules.module();
+        rules.add(
+            paragon_core::world::state::object::ObjectType::Area,
+            "far",
+            "far",
+            module,
+            paragon_core::math::Vec3::ZERO,
+        );
+        assert!(travel(In(Some(json!({"area": "nowhere"}))), &mut world).is_err());
+        assert!(
+            RulesWorld::from_ecs(&world).area_transition_asked().is_none(),
+            "nothing filed"
+        );
+        assert!(travel(In(Some(json!({"area": "far", "waypoint": "wp"}))), &mut world).is_ok());
+        assert_eq!(
+            RulesWorld::from_ecs(&world)
+                .area_transition_asked()
+                .map(|a| a.area.as_str()),
+            Some("far")
+        );
+    }
+}
+
 /// An object made in the area shown, bare (no template read: CreateObject's own work), for trying
 /// what draws objects made after an area's load: `template` (a .utc or .utp name), `placeable`
 /// true for a placeable, `at` [x, y, z] in the game's axes (the hero's place by default).
@@ -177,13 +208,8 @@ pub(super) fn select(
 }
 
 /// An area transition to `area` at the waypoint tagged `waypoint`, as DoAreaTransition asks one (with `hint`, as
-/// SetLoadHint before it).
-pub(super) fn travel(
-    In(params): In<Option<Value>>,
-    install: Res<Install>,
-    mut interface: ResMut<Interface>,
-    mut modes: ResMut<GameModeController>,
-) -> BrpResult {
+/// SetLoadHint before it): refused, nothing filed, for an area the module does not hold.
+pub(super) fn travel(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let area = param_str(params.as_ref(), "area").ok_or_else(|| bad("travel wants an area"))?;
     let waypoint = param_str(params.as_ref(), "waypoint").unwrap_or("");
     // `hint`: a row of the load hints' 2DA (`table`, 206 by default), as the scripts' SetLoadHint gives one before a
@@ -193,20 +219,16 @@ pub(super) fn travel(
     if let Some(hint) = hint {
         // As SetLoadHint resolves it at the call (core's `set_load_hint`, 0x00660EE0): the row's StrRef, the earlier
         // hint kept for a table or row not found.
-        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+        let install = world.resource::<Install>().0.clone();
+        let data = crate::scripting::install_data::InstallData::new(&install, None);
         if let Some(strref) = paragon_core::gui::script_commands::set_load_hint(&data, table as i32, hint as i32) {
-            interface.load_hint = Some(strref);
+            world.resource_mut::<Interface>().load_hint = Some(strref);
         }
     }
-    modes.set_game_mode(
-        GameMode::Loading,
-        true,
-        Some(ModeData::Loading(LoadingRequest::AreaTransition(ArrivalPoint {
-            area: area.to_owned(),
-            waypoint: waypoint.to_owned(),
-            caller: paragon_core::scripting::value::OBJECT_INVALID,
-        }))),
-    );
+    // Asked of the module as a script's DoAreaTransition asks it: an area it does not hold files nothing.
+    if !RulesWorld::from_ecs_mut(world).for_script_do_area_transition(area, waypoint, OBJECT_INVALID) {
+        return Err(bad(format!("the module has no area {area}")));
+    }
     Ok(json!({ "area": area, "waypoint": waypoint }))
 }
 

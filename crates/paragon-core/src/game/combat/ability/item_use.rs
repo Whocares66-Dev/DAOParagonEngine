@@ -36,13 +36,13 @@ pub fn item_for_use(world: &World, caster: u32, ability: i32, tag: &str, given: 
 }
 
 /// `CCCreature::FindAbilityItem` (0x006A6400): in the creature's backpack alone (its inventory's +8 `ItemLocation`,
-/// never the worn items), the first item that carries `ability` and, where `tag` is not empty, has that tag
+/// excluding plot items, copper and equipment), the first item carrying `ability` and, for a nonempty `tag`, that tag
 /// (case-blind, `EqualsNoCase`). Failing a tag match, the first item of the ability whose tag differs is the answer
 /// unless `exact_only` (the exe's flag byte, set by `RemoveItemAbilityFromMembers`, clear for `UseAbilityStart` and
 /// `SetQuickslot`).
 pub fn find_ability_item(world: &World, holder: u32, ability: i32, tag: &str, exact_only: bool) -> Option<u32> {
     let mut fallback = None;
-    for &item in world.backpack(holder) {
+    for item in world.inventory_list(holder, crate::game::items::inventory::InventoryList::Backpack) {
         let Some(o) = world
             .get(item)
             .filter(|_| world.item(item).is_some_and(|i| i.ability == ability))

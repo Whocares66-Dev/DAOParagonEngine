@@ -313,14 +313,7 @@ pub fn controller_stays(world: &mut World, tables: &dyn Data, creature: u32, pla
     if !still_door(world, tables, placeable) || !placement::on_position_changed(world, tables, creature, at, at, true) {
         return false;
     }
-    let landed = placement::snap_placement(world, tables, creature, at);
-    if landed != at {
-        if let Some(mut c) = world.ecs_mut().get_mut::<Place>(entity) {
-            c.position = landed;
-        }
-        world.after_set_location(creature); // kept for the host to move what shows it
-        crate::game::combat::aoe::position_set(world, creature, at);
-    }
+    placement::put_with_snap(world, tables, creature, at);
     true
 }
 

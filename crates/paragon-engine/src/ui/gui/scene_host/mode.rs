@@ -1,15 +1,10 @@
 //! HUD visibility and mode follow for full-screen panels.
 
-use super::GuiModeFollow;
+use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
-use paragon_core::game::party::{PartyData, selection};
-use paragon_core::game_modes::enter_leave::ModeStates;
-use paragon_core::game_modes::game_mode_controller::GameModeController;
-use paragon_core::gui::full_screen::Screen;
-use paragon_core::gui::{GameMode, Interface};
-use paragon_core::world::state::{effects_holder::Effects, object_table::Objects};
-use paragon_core::world::worldmap::WorldMap;
+use paragon_core::gui::Interface;
+use paragon_core::gui::full_screen::GuiModeFollow;
 
 /// The HUD for the movies (`Tree::hud`), as core's mode switch left it
 /// ([`paragon_core::gui::Interface::on_game_mode_changed`], `OnGameModeChanged` 0x0060BC60), with what that switch asks
@@ -36,83 +31,17 @@ pub(crate) fn main_menu_on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
     cx.world.interface_mut().hide_hud();
 }
 
-pub(super) const SUMMON_LINK: i32 = 0x3F1;
-
-/// Follow the full-screen stack and report its panels before filing a mode change.
-pub(in crate::ui::gui) fn screen_pause(
-    tree: Option<Res<SharedTree>>,
-    mut mode: Option<ResMut<GameModeController>>,
-    mut interface: Option<ResMut<Interface>>,
-    map: Option<Res<WorldMap>>,
-    party: Option<Res<PartyData>>,
-    objects: Option<Res<Objects>>,
-    effects: Query<&Effects>,
-    mut follow: Local<GuiModeFollow>,
-    mut states: Option<ResMut<ModeStates>>,
-) {
-    let (Some(tree), Some(mode), Some(interface), Some(map), Some(party), Some(objects)) =
-        (tree, mode.as_mut(), interface.as_mut(), map, party, objects)
-    else {
+/// The GUI mode follows the full-screen stack once a frame: core's rule
+/// ([`paragon_core::gui::tree::Tree::follow_gui_mode`]) over the shared tree and the rules' world. This system only
+/// finds the two and keeps the rule's memory between frames.
+pub(in crate::ui::gui) fn screen_pause(world: &mut World, mut follow: Local<GuiModeFollow>) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
         return;
     };
-    let mut tree = tree.lock();
-    let current = mode.mode();
-    let awaiting_entry = follow.asked && !follow.entered;
-    let asks = tree.asks_gui_mode(mode, &mut follow.over_death, awaiting_entry);
-    let panel_shown = tree.is_full_screen_panel_shown();
-    if interface.full_screen_panel != panel_shown {
-        interface.full_screen_panel = panel_shown;
-    }
-    if std::mem::replace(&mut follow.asked, asks) != asks {
-        follow.entered = false;
-        if asks && current != GameMode::Gui {
-            mode.set_game_mode(GameMode::Gui, false, None);
-        } else if !asks && current == GameMode::Gui {
-            states.as_deref_mut().expect("GUI mode has mode state").finish_gui();
-        }
-        return;
-    }
-    if !asks {
-        return;
-    }
-    if current == GameMode::Gui && !follow.entered {
-        follow.entered = true;
-        let controlled = selection::controlled(&party);
-        let redirect = objects
-            .entity(controlled)
-            .and_then(|entity| effects.get(entity).ok())
-            .and_then(|effects| summoned_default(&party, controlled, effects));
-        tree.select_default_character(redirect);
-    } else if current != GameMode::Gui && follow.entered {
-        follow.entered = false;
-        let map_loading = current == GameMode::Loading && interface.loading_world_map_asked;
-        if !paragon_core::gui::system::keeps_world_map_up(
-            map_loading,
-            tree.up(Screen::WorldMap),
-            map.travel_state().number(),
-        ) {
-            tree.pop_full_screens();
-        }
-    }
-}
-
-/// The GUI mode selects a controlled party summon's summoner when it has exactly one summon link.
-fn summoned_default(party: &PartyData, controlled: u32, effects: &Effects) -> Option<u32> {
-    use paragon_core::scripting::value::OBJECT_INVALID;
-
-    if !party.membership.pool().contains(&controlled) {
-        return None;
-    }
-    let mut links = effects
-        .with_invalid()
-        .iter()
-        .filter(|effect| effect.kind == SUMMON_LINK);
-    let link = links.next()?;
-    if links.next().is_some() {
-        return None;
-    }
-    let summoner = *link.script.objects().first()?;
-    (summoner != controlled && summoner != OBJECT_INVALID).then_some(summoner)
+    tree.lock().follow_gui_mode(rules::rules_mut(world), &mut follow);
 }
 
 /// `GameModeExplore::Enter` (0x0070E820, the combat mode's enter too) has the GUI system select its default character
@@ -125,9 +54,9 @@ pub(in crate::ui::gui) fn explore_select_default(tree: Res<SharedTree>) {
 
 #[test]
 fn closing_stacked_popup_behind_dialog_does_not_leave_gui_paused() {
-    use crate::scripting::rules;
     use paragon_core::game_modes::game_mode_controller::NoHost;
-    use paragon_core::gui::{ConversationRequest, Popup};
+    use paragon_core::gui::full_screen::Screen;
+    use paragon_core::gui::{ConversationRequest, GameMode, Popup};
 
     fn frame_head(world: &mut World) {
         rules::rules_mut(world).update_game_mode(&mut NoHost);

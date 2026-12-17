@@ -60,6 +60,8 @@ impl World {
             // Off its AI level's list (`AIMaster::ClearAILevel` 0x0064B240, CALL 0x006BB20F, with the AI master
             // app+0x1AC).
             crate::ai::ai_level::clear_ai_level(self, id);
+            // SyncAlign::~SyncAlign (0x007C1EE0), even when the creature has already left its area.
+            crate::animation::sync_align::stop_partner_rate(self, id);
         } else if matches!(
             initial_kind,
             ObjectType::Item | ObjectType::Placeable | ObjectType::Trigger | ObjectType::AreaOfEffect

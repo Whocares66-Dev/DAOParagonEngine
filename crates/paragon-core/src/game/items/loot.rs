@@ -71,8 +71,12 @@ pub const ACQUIRE_ITEM_CLICK: i32 = 0x12;
 /// `SelectedChar.AcquireAllItems <container>` (`CCCreature::HandleMessage` 0x006A1FD0 to
 /// `ForScript_MoveAllItems` 0x00763570): every item of the container, in its list order (no droppable,
 /// stolen or plot test), moved one by one into the receiver's backpack with the events delivered at once.
-/// An item that does not fit stays and the rest are still tried. Nothing for a container or receiver that
-/// holds no items.
+/// Each move fills a stack before it refuses the rest of an item ([`inventory::move_into`]), and the rest are still
+/// tried. Nothing for a container or receiver that holds no items.
+///
+/// Improvement over the exe: `MoveItemList` (0x00762D60) gathers what each failed move displaced, and the handler
+/// (0x006A1FD0) drops it, so the rest of a stack merged in part is left in no place, lost. Here it goes back into the
+/// container ([`inventory::move_items_to`]), as a single take's does (`acquire_item`).
 pub fn acquire_all_items(game: &mut Game<'_>, receiver: u32, container: u32) -> Loot {
     let mut loot = Loot::default();
     if !inventory::possessor(game.world, container) || !inventory::possessor(game.world, receiver) {
@@ -88,10 +92,11 @@ pub fn acquire_all_items(game: &mut Game<'_>, receiver: u32, container: u32) -> 
     // received" alert.
     inventory::with_flags(game, CREATURE_TAKE, |game| {
         for item in items {
-            if inventory::move_whole_into(game, item, receiver) {
+            if inventory::move_into(game, item, receiver) {
                 loot.moved.push(item);
             } else {
                 loot.failed = true;
+                inventory::move_items_to(game, item, container);
             }
         }
     });
@@ -100,7 +105,8 @@ pub fn acquire_all_items(game: &mut Game<'_>, receiver: u32, container: u32) -> 
 
 /// `SelectedChar.AcquireItem <item>` (`CCCreature::HandleMessage` 0x006A70E0): one item, from whatever holds it, into
 /// the receiver's backpack. The flags 0x424 are or'd in at 0x006A7184 (restored at 0x006A729B), so the events are
-/// delivered at once. The exe's rollback of what a failed move had moved (0x00762FB0) has nothing to undo for one item.
+/// delivered at once. A failed move's displaced rest goes back to the item's holder (`ItemMove::MoveItemsTo`
+/// 0x00762FB0); the placeable's take (0x0074FCC0) does the same.
 ///
 /// The "Click" (row [`ACQUIRE_ITEM_CLICK`], 0x006A7164) plays whenever the item exists, before the move; no item, no
 /// sound.
@@ -129,13 +135,17 @@ pub fn close_container(game: &mut Game<'_>, container: u32) {
 
 fn take_one(game: &mut Game<'_>, to: u32, item: u32) -> Loot {
     let mut loot = Loot::default();
-    if !inventory::possessor(game.world, to) || game.world.item(item).is_none() {
+    let Some(holder) = game.world.item(item).map(|i| i.owner) else {
+        return loot;
+    };
+    if !inventory::possessor(game.world, to) {
         return loot;
     }
-    if inventory::move_whole_into(game, item, to) {
+    if inventory::move_into(game, item, to) {
         loot.moved.push(item);
     } else {
         loot.failed = true;
+        inventory::move_items_to(game, item, holder);
     }
     loot
 }

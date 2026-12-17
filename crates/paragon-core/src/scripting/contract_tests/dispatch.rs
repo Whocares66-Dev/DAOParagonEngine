@@ -552,3 +552,17 @@ fn a_handler_with_a_location_or_an_effect_pops_the_cells_its_count_calls_for_and
         .collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// InitializeCommands (0x00675210) registers IgnoreCommand (0x00A21F90) for all seven slots.
+#[test]
+fn legacy_slots_preserve_stack_and_continue() {
+    for command in 226..=232 {
+        let ran = run(
+            &mut world(),
+            OBJECT_INVALID,
+            vec![i(7), s("kept"), action(command, 2), i(9), Op::Retn],
+        );
+        assert!(ran.ok(), "{command}: {ran:?}");
+        assert_eq!(ran.stack, [I(7), st("kept"), I(9)]);
+    }
+}

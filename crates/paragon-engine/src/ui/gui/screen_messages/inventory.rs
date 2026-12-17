@@ -52,20 +52,13 @@ pub(super) fn inventory_message(
         // its handler (0x006AB380). The movie's `GUI.SelectedChar.SwitchWeaponSet` reaches that handler as
         // `SetQuickslot` does (DAOLib dev/GUI.md): `BuildSendMessage` (0x00524E30) cuts the text at its last dot, finds
         // the object `GUI.SelectedChar` in the data tree and sends the message to its receiver (slot +0x4C, the
-        // creature the attribute holds).
-        "SelectedChar.SwitchWeaponSet" => {
+        // creature the attribute holds). `SwitchWeaponSetNow`'s handler (0x006AB3C0) builds a SwitchWeaponSetMessage and
+        // calls the same one; neither reads the set the message names.
+        "SelectedChar.SwitchWeaponSet" | "SelectedChar.SwitchWeaponSetNow" => {
             let who = selected();
             crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
                 paragon_core::gui::quickbar::handle_message_switch_weapon_set_message(&mut f.game, who);
             });
-        }
-        "SelectedChar.SwitchWeaponSetNow" => {
-            if let Some(&set) = n.first() {
-                let who = selected();
-                crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
-                    paragon_core::game::items::switch_weapon_set(&mut f.game, who, set);
-                });
-            }
         }
 
         // The inventory's gift (its radial menu's Gift, or a gift dropped on the paperdoll): `GiftItem <follower>

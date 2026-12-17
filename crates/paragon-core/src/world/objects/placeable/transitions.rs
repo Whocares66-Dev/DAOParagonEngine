@@ -42,9 +42,10 @@ pub fn action_unless_plot(standing: Option<&crate::world::state::standing::Stand
     if action == DESTROY && plot { 0 } else { action }
 }
 
-/// Whether a placeable's type is removed once it is dead (`IsRemovedWhenDead` 0x0074D1B0:
-/// `placeable_types.RemoveWhenDead`).
-pub(crate) fn removed_when_dead(data: &dyn Data, appearance: i32) -> bool {
+/// `CCPlaceable::IsRemovedWhenDead` (0x0074D1B0): whether a placeable's type is removed once it is dead, its
+/// `placeable_types.RemoveWhenDead` set. The walk grid, which holds no tables, asks the install's answer through
+/// [`PlaceableTypes`](crate::world::objects::walk_patch::PlaceableTypes).
+pub fn removed_when_dead(data: &dyn Data, appearance: i32) -> bool {
     crate::tables::placeable_types::remove_when_dead(data, appearance) != 0
 }
 

@@ -669,8 +669,10 @@ fn accept_makes_the_dropped_available_and_sets_no_other_state() {
     }
 }
 
+/// ApplyPartyChanges (0x00766C10) orders ADDED events only. CCParty::Add (0x00637560)
+/// alone places new members, and existing members keep their portrait shortcuts.
 #[test]
-fn accept_preserves_chosen_slot_order_for_existing_and_newly_activated_followers() {
+fn swap_active_slots_keeps_the_party_bar_in_join_order() {
     use crate::game::party::membership::{ACTIVE, AVAILABLE, set_follower_state};
     use crate::world::state::object::ObjectType;
 
@@ -706,25 +708,25 @@ fn accept_preserves_chosen_slot_order_for_existing_and_newly_activated_followers
         &[hero, alistair, morrigan, leliana]
     );
 
-    // Reordering already-active followers immediately updates the active party order.
+    // Swap the last two active followers in the picker.
     let offered = [alistair, morrigan, leliana];
     picker_submit(&mut w, &offered, &[hero, alistair, leliana, morrigan]);
     assert_eq!(
         w.party_state().membership.active(),
-        &[hero, alistair, leliana, morrigan]
+        &[hero, alistair, morrigan, leliana]
     );
 
-    // Inserting a newly activated follower ahead of an already-active follower keeps chosen order.
+    // A reactivated follower of equal rank goes last.
     set_follower_state(&mut w, leliana, AVAILABLE);
     assert_eq!(w.party_state().membership.active(), &[hero, alistair, morrigan]);
     picker_submit(&mut w, &offered, &[hero, alistair, leliana, morrigan]);
     set_follower_state(&mut w, leliana, ACTIVE);
     assert_eq!(
         w.party_state().membership.active(),
-        &[hero, alistair, leliana, morrigan]
+        &[hero, alistair, morrigan, leliana]
     );
 
     // Reopening the picker shows chosen slots in the active party's order.
     let (reopened_chosen, _) = picker_start(&w);
-    assert_eq!(reopened_chosen, vec![hero, alistair, leliana, morrigan]);
+    assert_eq!(reopened_chosen, vec![hero, alistair, morrigan, leliana]);
 }

@@ -148,7 +148,12 @@ fn end_frame_0x00528bb0_updates_the_maps_once_with_the_switch_put_back() {
             maps.set_enabled(false);
             // The side scenes: no Update is run for them.
             maps.set_enabled(kept);
-            assert_eq!(reach.update_frame(near, maps.enabled()), far);
+            assert_eq!(
+                reach
+                    .update_frame(near, maps.enabled(), 0.0, (0.0, f32::INFINITY))
+                    .map(|s| s[1].1),
+                far
+            );
         }
     }
 }
@@ -196,14 +201,21 @@ fn set_detail_level_0x004556e0_a_change_to_3_writes_the_far_though_it_is_creates
     let near = CREATED_REACHES.0;
     // A cut's range is taken into the far reach squared and stays there after the cut.
     let kept = reach.begin_cut(50.0);
-    reach.update(near);
+    reach.update_frame(near, true, 0.0, (0.0, f32::INFINITY));
     reach.end_cut(kept);
-    assert_eq!(reach.update(near), 50.0);
+    assert_eq!(
+        reach.update_frame(near, true, 0.0, (0.0, f32::INFINITY)).unwrap()[1].1,
+        50.0
+    );
     let writes = maps.far_writes();
     change_level(&mut maps, &mut reach, DETAIL_MOST);
     assert_eq!(maps.far_writes(), writes + 1);
     assert_eq!(maps.reaches(), CREATED_REACHES);
-    assert_eq!(reach.update(near), CREATED_REACHES.1, "0x00455792: 30 squared again");
+    assert_eq!(
+        reach.update_frame(near, true, 0.0, (0.0, f32::INFINITY)).unwrap()[1].1,
+        CREATED_REACHES.1,
+        "0x00455792: 30 squared again"
+    );
 }
 
 /// SetDetailLevel 0x004556E0: each change to 1, 2 or 3 writes the far, whose square root the next frame's far map
@@ -216,7 +228,11 @@ fn set_detail_level_0x004556e0_each_change_above_0_writes_the_levels_far() {
         let writes = maps.far_writes();
         change_level(&mut maps, &mut reach, level);
         assert_eq!(maps.far_writes(), writes + 1, "level {level}");
-        assert_eq!(reach.update(1.0), far, "level {level}");
+        assert_eq!(
+            reach.update_frame(1.0, true, 0.0, (0.0, f32::INFINITY)).unwrap()[1].1,
+            far,
+            "level {level}"
+        );
     }
 }
 
@@ -232,10 +248,17 @@ fn set_detail_level_0x004556e0_a_change_to_0_writes_no_far() {
     change_level(&mut maps, &mut reach, 0);
     assert_eq!(maps.detail(), 0);
     assert_eq!(maps.far_writes(), writes, "0x0045572F: nothing written");
-    assert_eq!(reach.update(1.0), 15.0, "level 1's far stays");
+    assert_eq!(
+        reach.update_frame(1.0, true, 0.0, (0.0, f32::INFINITY)).unwrap()[1].1,
+        15.0,
+        "level 1's far stays"
+    );
     change_level(&mut maps, &mut reach, 2);
     assert_eq!(maps.far_writes(), writes + 1, "back from 0 the level's far is written");
-    assert_eq!(reach.update(1.0), 20.0);
+    assert_eq!(
+        reach.update_frame(1.0, true, 0.0, (0.0, f32::INFINITY)).unwrap()[1].1,
+        20.0
+    );
 }
 
 /// SetDetailLevel 0x004556E0: `ResetMatrices` runs after the far is stored (the tail call at 0x0045579B), so while
@@ -247,7 +270,11 @@ fn set_detail_level_0x004556e0_resets_the_matrices_so_a_cuts_override_stands_ove
     reach.begin_cut(50.0);
     change_level(&mut maps, &mut reach, 2);
     assert_eq!(maps.reaches(), (7.0, 20.0));
-    assert_eq!(reach.update(1.0), 50.0, "0x00452D1A: the override, not level 2's 20");
+    assert_eq!(
+        reach.update_frame(1.0, true, 0.0, (0.0, f32::INFINITY)).unwrap()[1].1,
+        50.0,
+        "0x00452D1A: the override, not level 2's 20"
+    );
 }
 
 /// SetGraphicsDetailLevel 0x00458EB0: the level is stored (0x00458ED3) and the maps are given it (0x00458FF7), so

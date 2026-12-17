@@ -7,7 +7,7 @@ use crate::test_support::{Fixture, Strings};
 use crate::world::plots::journal::{Journal, PLOT_GROUP_UNSET, PlotGroup};
 use crate::world::plots::told::complete_plot;
 use crate::world::plots::told::complete_plot_group;
-use crate::world::plots::told::update_entry;
+use crate::world::plots::told::talk;
 use crate::world::worldmap::NO_STRING;
 
 /// A talk table for the names: ids 1 and 3 are both "Bandits", 2 is "Wolves", 8 is an empty string.
@@ -41,7 +41,7 @@ fn journal_world(in_progress: Vec<JournalEntry>, completed: Vec<JournalEntry>, o
 
 /// `entry` filed through UpdateEntry with the names' talk table.
 fn file(w: &mut World, entry: JournalEntry) {
-    update_entry(&mut functions(w, &names(), None).game, entry);
+    w.plots_mut().journal.update_entry(entry, &talk(&names()));
 }
 
 /// The quest of `resref` completed, the event asked or not.

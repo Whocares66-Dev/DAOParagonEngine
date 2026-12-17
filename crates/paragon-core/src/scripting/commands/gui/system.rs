@@ -154,21 +154,17 @@ impl Functions<'_> {
             GET_GAME_PLOT_ASSIST => ui.plot_assist,
             // GetDebugHelpersEnabled 0x00653C30: always 0.
             GET_DEBUG_HELPERS_ENABLED => 0,
-            // IsPRCAvailable (0x0066D930): 1 where any add-in is listed.
-            _ => (self.game.tables.addin_count() > 0).into(),
+            // IsPRCAvailable (0x0066D930).
+            _ => self.game.tables.prc().is_some_and(|p| p.is_prc_available()).into(),
         };
         m.push(Value::Int(v));
         Ok(())
     }
 
-    // GetPRCEnabled (0x0066D6D0, DAOLib dev/script_commands/item_prop.md): the add-in of that UID
-    // (exactly as given) installed, enabled and authorised. Here: installed, enabled in AddIns.xml and its
-    // content readable (core's Index::Whole), Paragon's stand-in for "authorised": an add-in whose archives
-    // can't be read can't be played. "" or an unknown UID: 0.
     pub(crate) fn get_prc_enabled(&self, m: &mut Machine) -> Result<(), String> {
         let uid = m.pop_string()?;
-        let whole = !uid.is_empty() && self.game.tables.addin_whole(&uid);
-        m.push(Value::Int(whole.into()));
+        let enabled = self.game.tables.prc().is_some_and(|p| p.get_prc_enabled(&uid));
+        m.push(Value::Int(enabled.into()));
         Ok(())
     }
 

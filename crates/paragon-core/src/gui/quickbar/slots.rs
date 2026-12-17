@@ -117,7 +117,7 @@ pub fn set_quickslot(f: &mut Game<'_>, o: u32, slot: i32, ability: i32, tag: &st
         slot
     };
     if !tag.is_empty() {
-        send_training_event(f, TRAINING_QUICKSLOT, None);
+        send_training_event(f, TRAINING_QUICKSLOT, 0);
     }
     let Some(bar) = f.world.interface_mut().quickbars.get_mut(&o) else {
         return;

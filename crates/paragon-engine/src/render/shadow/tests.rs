@@ -49,6 +49,7 @@ fn unified_shadow_maps_use_three_2048_cascades_and_respect_detail_zero() {
     app.insert_resource(Quality(ShadowMaps::default()))
         .insert_resource(DirectionalLightShadowMap { size: SIDE })
         .init_resource::<Reach>()
+        .init_resource::<crate::camera::projection::SceneClip>()
         .init_resource::<SplitBlend>()
         .add_systems(Update, (apply, far_reach).chain());
 
@@ -88,11 +89,40 @@ fn unified_shadow_maps_use_three_2048_cascades_and_respect_detail_zero() {
     }
 }
 
+/// ShadowMaps::Update (0x00453900) computes both slices (0x00453740) before taking a cut's new radius.
+#[test]
+fn vanilla_tactical_shadow_reach() {
+    let mut app = App::new();
+    app.insert_resource(Quality(ShadowMaps::default()))
+        .insert_resource(crate::render::enhancements::GraphicsEnhancements {
+            realtime_shadows: false,
+            ..default()
+        })
+        .insert_resource(DirectionalLightShadowMap { size: SIDE })
+        .init_resource::<Reach>()
+        .init_resource::<crate::camera::projection::SceneClip>()
+        .init_resource::<SplitBlend>()
+        .add_systems(Update, (apply, far_reach).chain());
+    let sun = app.world_mut().spawn(vanilla_sun(Vec3::NEG_Z)).id();
+    let bounds = |app: &mut App, blend| {
+        app.world_mut().resource_mut::<SplitBlend>().0 = blend;
+        app.update();
+        app.world().get::<CascadeShadowConfig>(sun).unwrap().bounds.clone()
+    };
+    assert_eq!(bounds(&mut app, 0.0), [10., 30.]);
+    assert_eq!(bounds(&mut app, 0.5), [15., 35.]);
+    app.world_mut().resource_mut::<Reach>().0.begin_cut(16.);
+    assert_eq!(bounds(&mut app, 1.), [20., 40.]);
+    assert_eq!(bounds(&mut app, 1.), [20., 26.]);
+    assert_eq!(bounds(&mut app, 0.), [10., 16.]);
+}
+
 #[test]
 fn tactical_zoom_expands_all_three_cascades_and_returns_on_close_view() {
     let mut app = App::new();
     app.insert_resource(Quality(ShadowMaps::default()))
         .init_resource::<Reach>()
+        .init_resource::<crate::camera::projection::SceneClip>()
         .init_resource::<SplitBlend>()
         .add_systems(Update, far_reach);
     let sun = app.world_mut().spawn(vanilla_sun(Vec3::NEG_Z)).id();
@@ -1043,7 +1073,13 @@ fn realtime_shadows_option_toggles_between_paragon_and_vanilla_shadows_live() {
     app.insert_resource(Quality(ShadowMaps::default()))
         .insert_resource(crate::render::enhancements::GraphicsEnhancements::default())
         .insert_resource(DirectionalLightShadowMap::default())
-        .add_systems(Update, (apply, sync_enhanced_casters, sync_near_grass_casters).chain());
+        .init_resource::<Reach>()
+        .init_resource::<crate::camera::projection::SceneClip>()
+        .init_resource::<SplitBlend>()
+        .add_systems(
+            Update,
+            (apply, far_reach, sync_enhanced_casters, sync_near_grass_casters).chain(),
+        );
 
     app.world_mut()
         .spawn((PathCamera, GlobalTransform::from_translation(Vec3::ZERO)));

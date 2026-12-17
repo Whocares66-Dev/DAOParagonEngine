@@ -41,6 +41,15 @@ pub(super) fn read_party(f: &mut Functions<'_>, install: &paragon_assets::Index,
         let m_template = m.template.as_deref().unwrap_or("");
         let m_tag = m.tag.as_deref().unwrap_or("");
         let tag = if m_tag.is_empty() { m_template } else { m_tag };
+        let utc = format!("{m_template}.utc");
+        // `CCParty::Load` (0x00637D50) makes a member only under an id no creature has (`GetCreatureById` at
+        // 0x00637E3A), and deletes it when `CCCreature::Load` (0x006ABDC0) fails, which its template's read
+        // (`LoadTemplate` 0x006A27B0, the file not loaded) makes it do: no creature is left for either.
+        let Some(template) = crate::templates::template_script(install, &utc)
+            .filter(|_| m.id.is_none_or(|id| f.game.world.get(id).is_none()))
+        else {
+            continue;
+        };
         let id = f.game.world.add_as(
             Some(m.id.unwrap_or(0)),
             ObjectType::Creature,
@@ -49,41 +58,35 @@ pub(super) fn read_party(f: &mut Functions<'_>, install: &paragon_assets::Index,
             paragon_core::scripting::value::OBJECT_INVALID,
             paragon_core::math::Vec3::from_array(m.position.unwrap_or_default()),
         );
-        let utc = format!("{m_template}.utc");
-        let template = crate::templates::template_script(install, &utc);
         // CCObject's part of the template's read (`CCObject::ReadFields` 0x0069AAD0, from `CCCreature::ReadFields`
         // 0x006C06F0 in the template's load before the save's struct): GroupId, TeamId, Plot, Immortal, the name.
         crate::fields::with_template_fields(install, &utc, &mut |s| {
             paragon_core::world::state::object::saved::read_fields(f.game.world, id, s);
         });
         // The template load's sound set (0x006C06F0), the save's laid over it by `apply_creature`.
-        if let Some(template) = &template {
-            paragon_core::world::creature::set_sound_set::load_sound_set(f.game.world, id, &template.sound_set);
-        }
-        if let Some(template) = template
-            && let Some(s) = f.game.world.script_state_mut(id)
-        {
+        paragon_core::world::creature::set_sound_set::load_sound_set(f.game.world, id, &template.sound_set);
+        if let Some(s) = f.game.world.script_state_mut(id) {
             s.script = template.script;
             s.locals = template.locals;
-            for (key, v) in template.state {
-                f.game
-                    .world
-                    .set_object_field(id, key, paragon_core::world::state::record::Value::Int(v));
+        }
+        for (key, v) in template.state {
+            f.game
+                .world
+                .set_object_field(id, key, paragon_core::world::state::record::Value::Int(v));
+        }
+        // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9), the
+        // save's laid over it by `apply_creature`, and its perception range (`CCCreatureStats::LoadFromTemplate`
+        // 0x0071F520), which no save holds.
+        let ecs = f.game.world.ecs_mut();
+        if let Some(entity) = ecs.resource::<Objects>().entity(id) {
+            if let Some(mut c) = ecs.get_mut::<CreatureData>(entity) {
+                c.morph_name = paragon_core::animation::character::set_morph_name(&template.head_morph).to_owned();
+                if let Some(range) = template.perception_range {
+                    c.perception.set_range(range);
+                }
             }
-            // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at
-            // 0x00748CB9), the save's laid over it by `apply_creature`, and its perception range
-            // (`CCCreatureStats::LoadFromTemplate` 0x0071F520), which no save holds.
-            let ecs = f.game.world.ecs_mut();
-            if let Some(entity) = ecs.resource::<Objects>().entity(id) {
-                if let Some(mut c) = ecs.get_mut::<CreatureData>(entity) {
-                    c.morph_name = paragon_core::animation::character::set_morph_name(&template.head_morph).to_owned();
-                    if let Some(range) = template.perception_range {
-                        c.perception.set_range(range);
-                    }
-                }
-                if let Some(mut o) = ecs.get_mut::<Object>(entity) {
-                    paragon_core::world::area::load_template_dialog(&mut o, &template.dialog);
-                }
+            if let Some(mut o) = ecs.get_mut::<Object>(entity) {
+                paragon_core::world::area::load_template_dialog(&mut o, &template.dialog);
             }
         }
         // Joining the pool first, so that its items go where a pool member's go.

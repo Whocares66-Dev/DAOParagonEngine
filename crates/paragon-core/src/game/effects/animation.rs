@@ -39,6 +39,7 @@ use super::{DURATION_DEATH, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, Ef
 use crate::game::Game;
 use crate::game::commands::{CommandData, EXECUTE_EFFECT, SUBACTION_EXECUTE_EFFECT, Subaction, queue::Orders};
 use crate::game::data_arrays::{Flag, Lists};
+use crate::game::performing::PAUSE_ROW;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -489,4 +490,97 @@ pub fn executing_effect_subactions(world: &World, object: u32) -> Option<Vec<cra
         }
     }
     Some(vec![step])
+}
+
+/// The row `CSSubActionHandler::ExecuteEffect` (0x007AAC10) plays on the half of a broken sync pair that did not make
+/// it (`partner == creator ? 1 : 0x107`, `Game/CSSubActionHandler.cpp:3930` and `:3941`); its name in the Animations
+/// table is not read here.
+const SYNC_RESTORE_ROW: i32 = 0x107;
+/// The blend rate of ExecuteEffect's restore plays (`Play(row, 1.0, 2.5, false)`, `Game/CSSubActionHandler.cpp:3931`).
+const RESTORE_BLEND: f32 = 2.5;
+
+/// Part of `CSSubActionHandler::ExecuteEffect` (0x007AAC10): the change of the effect it shows
+/// (`Game/CSSubActionHandler.cpp:3919-3995`), at the tick that finds a top animation effect of another type than its
+/// record's int 0, or its record's flag 0 set. Where the record shows a sync pair (flag 3), the pair is broken up by
+/// the record, as the effects that made it may already be gone: each half's effects of the pair's ability and creator
+/// removed, the partner played its restore row and the holder's next row made it, each unbound (`partnerId = -1`) and
+/// eased back (`ReverseIfPositive`). The record is then made of the new effect (its partner, creator, ability and sync
+/// flag); a new effect that is not sync lets the holder's pair go (`ReverseIfPositive`, `StopPartnerRate`); a
+/// paralysis plays the next row, any other animation binds a sync holder to its partner and writes the maker's record
+/// side. The clip of the new pose and its timing are the host's. A tick with no top effect, or one of lower priority,
+/// leaves the record alone.
+pub(crate) fn show_top_effect(game: &mut Game<'_>, holder: u32) {
+    use crate::animation::sync_align;
+    use crate::game::{effects::sync_pair, sync};
+    let Some(orders) = game.world.orders(holder).filter(|o| effect_command_running(o)) else {
+        return;
+    };
+    let Some(effect) = game.world.effects(holder).and_then(top_animation_effect) else {
+        return;
+    };
+    let prior = orders.sub_actions.kept_effect().map(|s| &s.data);
+    if let Some(data) = prior
+        && (animation_priority(effect) < data.ints().get(2).copied().unwrap_or(0)
+            || (data.ints().first() == Some(&effect.kind) && data.flags().first() != Some(&1)))
+    {
+        return;
+    }
+    let kind = effect.kind;
+    let row = effect.animation;
+    let pair = sync_pair::is_sync(game.tables, effect);
+    let mut step = effect_subaction(effect);
+    step.data.set_object(2, sync_pair::partner(holder, effect));
+    step.data.set_flag(3, i32::from(pair));
+    let mut next = game
+        .world
+        .playing_rows(holder)
+        .map_or(PAUSE_ROW, crate::animation::playing::PlayingRows::next);
+    if let Some(old) = prior.filter(|data| data.flags().get(3) == Some(&1)) {
+        let other = old.objects().get(2).copied().unwrap_or(u32::MAX);
+        let creator = old.objects().get(3).copied().unwrap_or(u32::MAX);
+        let ability = old.ints().get(5).copied().unwrap_or_default();
+        for id in [other, holder] {
+            if game.world.creature(id).is_none() {
+                continue;
+            }
+            super::remove_effects_where(game, id, |e| e.ability == ability && e.creator == creator);
+            if id == other {
+                restore_pose(game, id, if other == creator { PAUSE_ROW } else { SYNC_RESTORE_ROW });
+            } else {
+                next = if other == creator { SYNC_RESTORE_ROW } else { PAUSE_ROW };
+            }
+            if let Some(align) = game.world.sync_align_mut(id) {
+                align.bound = None;
+            }
+            sync_align::reverse_if_positive(game.world, id);
+        }
+    }
+    if let Some(orders) = game.world.orders_mut(holder) {
+        orders.sub_actions.remember_effect(step);
+    }
+    if !pair {
+        sync_align::reverse_if_positive(game.world, holder);
+        sync_align::stop_partner_rate(game.world, holder);
+    }
+    if kind == TYPE_PARALYZE {
+        restore_pose(game, holder, next);
+    } else if row != 0 {
+        sync::sync_effect_shown(game.world, game.tables, holder, kind);
+        if !object_animation_loops(game.world, game.tables, holder, row) {
+            sync::sync_effect_record(game.world, game.tables, holder, kind);
+        }
+    }
+}
+
+/// The restore `Play(row, 1.0, 2.5, false)` of `CSSubActionHandler::ExecuteEffect` (0x007AAC10: on a broken pair's
+/// partner, and on the holder of a paralysis; `Game/CSSubActionHandler.cpp:3931`, `:3982`): the body's row told to the
+/// host, the play's own half the rules' ([`crate::animation::play::played`], its fourth argument 0: the pair is let go
+/// by the caller).
+fn restore_pose(game: &mut Game<'_>, object: u32, row: i32) {
+    game.world.tell(crate::animation::play::RowPlay {
+        object,
+        row,
+        blend: RESTORE_BLEND,
+    });
+    crate::animation::play::played(game.world, game.tables, object, row, false);
 }

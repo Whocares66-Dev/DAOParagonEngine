@@ -85,9 +85,12 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// `IsTacticEnabled` (0x0066ACC0) reads [`TacticRow::in_use`]. During the caller's own command completion,
-    /// skip an ability the cast gate would refuse for cost. Otherwise the script can round the cost down,
-    /// issue a command that completes immediately and select the same row again every frame.
+    /// `IsTacticEnabled` (0x0066ACC0) reads [`TacticRow::in_use`].
+    ///
+    /// Improvement over the exe: the exe answers the row alone, so the combat script, which rounds an ability's cost
+    /// down, can pick a row the cast gate (`CanUseAbility` 0x0071CE90) refuses for its exact cost (32 stamina for a
+    /// 32.456 talent), issue a command that completes at once and pick the same row again every frame. During the
+    /// caller's own command completion an ability the gate would refuse for cost is answered as not enabled.
     pub(crate) fn is_tactic_enabled(&self, m: &mut Machine) -> Result<(), String> {
         let creature = m.pop_object()?;
         let index = m.pop_int()?;

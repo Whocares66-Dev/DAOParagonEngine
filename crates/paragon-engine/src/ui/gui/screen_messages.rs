@@ -1,5 +1,4 @@
-//! The book screens' messages and keys: the inventory, the character record, the level-up and its chains, a
-//! portrait's talk.
+//! The book screens' messages and keys: the inventory, the character record, the level-up and its chains.
 
 use crate::conversation::dialogue::talks::Talks;
 
@@ -13,13 +12,11 @@ mod inventory;
 mod keys;
 mod levelup;
 mod navigation;
-mod portrait;
 
 pub(super) use chains::{levelup_chains, make_chains};
 pub(super) use keys::screen_keys;
 pub(crate) use levelup::character_record_show;
 pub(super) use navigation::script_screen_asks;
-pub(super) use portrait::{TalkAsked, portrait_talk, talk_to};
 
 use chains::abilities_chains;
 use levelup::run_event;

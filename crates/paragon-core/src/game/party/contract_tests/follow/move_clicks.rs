@@ -31,7 +31,7 @@ fn click_tells_the_training(w: &mut World, point: Vec3) -> bool {
     w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting {
         step: 1,
         kind: TRAINING_MOVE,
-        event: None,
+        event: 0,
     });
     let mut scripts = Tutorial(Arc::new(Script::assemble(
         crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT,

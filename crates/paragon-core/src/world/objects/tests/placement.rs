@@ -306,3 +306,24 @@ fn a_location_is_unsafe_when_a_creature_stands_across_its_ray_not_merely_near_it
     });
     assert_eq!(run_with(&mut world, Some(&Walled), c, ops), [I(0), I(1)]);
 }
+
+/// A creature revived where its body lay inside a shape, or one no longer a ghost there, is moved to the nearest safe
+/// place: each makes its physics controller again, whose `SnapToGround(1)` outside the loading mode asks the safe
+/// place always. [`SEffectsHolder_OnRevive` 0x006B3690 at 0x006B36BB; `SetGhost` 0x006BBFC0 at 0x006BC029;
+/// `CreatePhysicsController` 0x006B1ED0, `SnapToGround` 0x006B1790 at 0x006B21C2]
+#[test]
+fn a_creature_revived_or_no_longer_a_ghost_inside_a_shape_lands_at_the_nearest_safe_place() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let inside = Vec3::new(5.0, 0.0, 7.0);
+    let safe = Vec3::new(6.5, 0.0, 7.0);
+    let c = w.add(ObjectType::Creature, "c", "c", area, inside);
+    w.set_dead_for_test(c, false);
+    crate::game::effects::death::on_revive(&mut w, &Crate, c);
+    assert_eq!(w.place(c).unwrap().position, safe, "revived");
+    let mut game = crate::game::Game::new(&mut w, &Crate, None);
+    crate::game::effects::hand_items::set_ghost(&mut game, c, 1);
+    game.world.place_mut(c).unwrap().position = inside;
+    crate::game::effects::hand_items::set_ghost(&mut game, c, 0);
+    assert_eq!(w.place(c).unwrap().position, safe, "no longer a ghost");
+}

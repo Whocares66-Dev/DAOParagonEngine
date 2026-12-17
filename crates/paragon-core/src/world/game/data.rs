@@ -106,6 +106,19 @@ pub trait Data {
     fn animation_length(&self, _appearance: i32, _gender: i32, _row: i32) -> Option<f32> {
         None
     }
+    /// The clip the creature `creature` plays for the animation row `row`, where that clip holds a gob track
+    /// (`AnimClip::HasGobAnim` 0x00A38F20, the `.gad`'s field 4008), as `RootMotion::Start` (0x00A65BD0) keeps it at a
+    /// play of the row ([`crate::animation::play::played`]): the clip of the row's Replacement where the creature's
+    /// trees lack the row (`CCObject::Play` 0x0069B3D0). None for a clip without a gob track, for a creature with no
+    /// body to play it, and where the host has no clips.
+    fn row_root_clip(
+        &self,
+        _world: &World,
+        _creature: u32,
+        _row: i32,
+    ) -> Option<crate::ai::movement::root_motion::Clip> {
+        None
+    }
     /// What a body's trees `trees` say of the row's own clip, for `AnimBase::IsAnimationLooping` (0x00A5E940,
     /// [`crate::animation::is_animation_looping`]): none where the host has no trees' files or the set is empty (no
     /// model loaded), `Some(None)` where no tree of the set has the row's own clip (its Replacement is not followed),
@@ -240,15 +253,9 @@ pub trait Data {
     ) -> Option<Option<Vec3>> {
         None
     }
-    /// Whether an add-in (its UID, any case) is installed, enabled in AddIns.xml and wholly readable, the
-    /// host's install answering (core's `Index::Whole`, DAOLib #211). False where the host has no install.
-    fn addin_whole(&self, _uid: &str) -> bool {
-        false
-    }
-    /// How many add-ins the game's add-in manager lists (AddIns.xml's, `AddInsManager` list of 0x2A4-byte entries,
-    /// which `IsPRCAvailable` 0x0066D930 counts). 0 where the host has no install.
-    fn addin_count(&self) -> usize {
-        0
+    /// The mounted campaign's add-in and offer records, absent without an install.
+    fn prc(&self) -> Option<std::sync::Arc<crate::app::add_ins::Prc>> {
+        None
     }
     /// A value of the game's DragonAge.ini (`GetPrivateProfileStringW`: section and key compared without case), read as
     /// the call is made; none for a missing file, section or key (ReadIniEntry 0x00674E90 over 0x004E1BF0).

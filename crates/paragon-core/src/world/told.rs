@@ -54,11 +54,8 @@ fn each_told(v: &mut impl EachTold) {
     v.each::<crate::gui::PortraitRender>();
     v.each::<crate::gui::views::Invoke>();
     // The rows played at once on a creature's body, and what a sync effect's removal left its animation to do.
-    v.each::<crate::animation::play::IdlePlay>();
-    v.each::<crate::animation::play::PausePlay>();
+    v.each::<crate::animation::play::RowPlay>();
     v.each::<crate::animation::play::AppearClip>();
-    v.each::<crate::game::effects::suspend::EffectAnimationReplay>();
-    v.each::<crate::animation::clip_events::ClipEventPlay>();
     v.each::<crate::game::effects::sync_pair::Released>();
     // What the rules ask of a creature's walker: its path cleared, its controller stopped hard, its path set up.
     v.each::<crate::world::state::movement_controller::PathCleared>();
@@ -69,8 +66,10 @@ fn each_told(v: &mut impl EachTold) {
     v.each::<crate::world::state::movement_controller::Placed>();
     // The uses that failed, whose conjure visuals the tables' side takes off.
     v.each::<crate::game::cast::use_ability::FailedUse>();
-    // What a creature's statue byte, a script's additive animation and a release from a scene ask its body to play.
+    // What a creature's statue byte, a script's additive animation and a release from a scene ask its body to play;
+    // the weapon trails a script switches.
     v.each::<crate::world::creature::setters::StatueChange>();
+    v.each::<crate::rendering::weapon_trail::TrailsEnabled>();
     v.each::<crate::animation::play::AdditivePlay>();
     v.each::<crate::conversation::scene_objects::ReleasePlay>();
     // The band pass asked to run at the LodManager's next update.

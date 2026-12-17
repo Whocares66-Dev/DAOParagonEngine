@@ -144,7 +144,7 @@ fn full_save_round_trips() {
         subitems: vec!["rune_fire".to_owned()],
         crafting_recipe: Some(0),
         droppable: Some(true),
-        damaged: Some(false),
+        damaged: Some(253),
         irremovable: Some(false),
         indestructible: Some(true),
         stealable: Some(false),

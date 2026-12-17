@@ -5,9 +5,9 @@ use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
 use crate::scripting::performer::clips::{RowAssets, tree_file};
-use crate::scripting::performer::play_rows::PlayRow;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use paragon_core::animation::play::RowPlay;
 use paragon_core::animation::trees::{WieldModel, WieldTrees};
 use paragon_core::game::abilities::held::Abilities;
 use paragon_core::game::combat::CreatureData;
@@ -31,7 +31,7 @@ pub(super) fn tree_has(install: &paragon_assets::Index, tree: &str, row: i32) ->
 /// (core's `PlayingRows::trees`, the base's list +0x64, which the rules ask whether a row loops); the performer's clips
 /// follow it. The set's effect is `TreeSet::apply`, which also says when the removed tree was the playing clip's: that
 /// clip is played again (kind 2's tail, `CCCreature::Play` at speed 1.0, blend -2.0), the same row if it loops, else
-/// the pause, by a [`PlayRow`] (the playing row is `GetPlayingAnimation` 0x006956B0, AnimBase +0x13C, read at the head
+/// the pause, by a [`RowPlay`] (the playing row is `GetPlayingAnimation` 0x006956B0, AnimBase +0x13C, read at the head
 /// of kind 2: the body's `PlayingRows`).
 ///
 /// A mode's change through the queue is a PlayAnimation command of the creature's own (`queue_blend_tree`, 0x0073D150),
@@ -144,7 +144,11 @@ pub(in crate::scripting) fn apply_mode_trees(
                 _ => performer.clips.follow(body.trees(), |_, _| None),
             }
             if let Some(row) = replay {
-                trees.rows.write(PlayRow { object: id, row });
+                trees.rows.write(RowPlay {
+                    blend: paragon_core::game::performing::BLEND_CODE_FIFTH,
+                    object: id,
+                    row,
+                });
             }
             if restart_look_at {
                 for (of, mut look) in &mut trees.figures {
@@ -200,7 +204,7 @@ pub(in crate::scripting) struct ModeTreeScratch {
 /// What [`apply_mode_trees`] carries out the orders on: the figures, their look-ats, and the rows asked to play again.
 #[derive(SystemParam)]
 pub(in crate::scripting) struct ModeTrees<'w, 's> {
-    rows: MessageWriter<'w, PlayRow>,
+    rows: MessageWriter<'w, RowPlay>,
     data: Query<'w, 's, (&'static ObjectId, &'static mut CreatureData)>,
     creatures: Query<
         'w,
@@ -366,7 +370,7 @@ mod tests {
         ];
         let mut app = App::new();
         world.move_into(app.world_mut());
-        app.add_message::<PlayRow>()
+        app.add_message::<RowPlay>()
             .init_resource::<ChangedCount>()
             .add_systems(
                 Update,

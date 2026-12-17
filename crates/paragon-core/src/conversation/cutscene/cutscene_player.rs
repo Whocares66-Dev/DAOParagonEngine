@@ -162,11 +162,6 @@ impl CutscenePlayer {
     /// is over (state 7); any other plays. Playing, the clock moves and the step answers; at the last frame a script's
     /// cut skips itself and answers false in the same update.
     pub fn update(&mut self, dt: f32, world: &mut World) -> PlayerUpdate {
-        self.update_with_movie(dt, |movie| world.play_movie(movie))
-    }
-
-    /// Advance playback, passing the movie name to `play_movie` if an animatic starts.
-    pub fn update_with_movie(&mut self, dt: f32, play_movie: impl FnOnce(&str)) -> PlayerUpdate {
         match self.state {
             PlayerState::Bound => PlayerUpdate::Waiting,
             PlayerState::Over => PlayerUpdate::Over,
@@ -175,7 +170,7 @@ impl CutscenePlayer {
                 let mut movie = String::with_capacity(self.animatic.len() + super::actions::MOVIE_EXTENSION.len());
                 movie.push_str(&self.animatic);
                 movie.push_str(super::actions::MOVIE_EXTENSION);
-                play_movie(&movie);
+                world.play_movie(&movie); // `GameModeMovie::PlayMovie` 0x006DC680
                 PlayerUpdate::Movie
             }
             PlayerState::Started | PlayerState::Playing => {

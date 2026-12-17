@@ -79,8 +79,13 @@ fn the_placement_system_writes_the_pose_to_the_rules_object() {
 }
 
 #[test]
-fn a_throttled_record_hears_its_reset_without_stepping() {
+fn a_throttled_record_hears_its_request_without_stepping() {
     let (mut world, object, id) = moving_creature();
+    world
+        .get_mut::<CreatureData>(object)
+        .unwrap()
+        .root_motion
+        .run_without_clip();
     let drawing = world
         .query::<(Entity, &crate::scripting::Draws)>()
         .single(&world)
@@ -92,50 +97,28 @@ fn a_throttled_record_hears_its_reset_without_stepping() {
     world
         .resource_mut::<SyncRequests>()
         .0
-        .push(SyncRequest::ResetRootMotion(id));
+        .push(SyncRequest::ClearRootMotionFlags(id));
     world.run_system_once(step_records).unwrap();
-    assert!(!world.get::<CreatureData>(object).unwrap().root_motion.runs());
+    assert!(!world.get::<CreatureData>(object).unwrap().root_motion.is_lunging());
     assert!(world.resource::<SteppedRecords>().creatures[0].1.is_none());
     assert!(world.resource::<SyncRequests>().0.is_empty());
 }
 
 #[test]
-fn area_exit_resets_motion_between_drawings() {
-    let (mut world, object, id) = moving_creature();
-    let drawing = world
-        .query_filtered::<Entity, With<crate::scripting::Draws>>()
-        .single(&world)
-        .unwrap();
-    world.despawn(drawing);
-    let arrival = CoreVec3::new(-2.0, 1.0, 8.0);
-    world.get_mut::<Place>(object).unwrap().position = arrival;
-    world
-        .resource_mut::<SyncRequests>()
-        .0
-        .push(SyncRequest::ResetRootMotion(id));
-    world.run_system_once(step_records).unwrap();
-
-    // The new level can supply a drawing a frame after the old one disappears.
-    world.spawn((Transform::IDENTITY, crate::scripting::Draws(object)));
-    world.init_resource::<CapsuleBodies>();
-    world.init_resource::<SyncRootMotionOut>();
-    let mut schedule = Schedule::default();
-    schedule.add_systems((step_records, read_capsules, apply, apply_sync).chain());
-    schedule.run(&mut world);
-    assert_eq!(world.get::<Place>(object).unwrap().position, arrival);
-    assert!(!world.get::<CreatureData>(object).unwrap().root_motion.runs());
-}
-
-#[test]
 fn a_held_world_preserves_requests_and_the_record() {
     let (mut world, object, id) = moving_creature();
+    world
+        .get_mut::<CreatureData>(object)
+        .unwrap()
+        .root_motion
+        .run_without_clip();
     world.resource_mut::<WorldClock>().set_held(true);
     world
         .resource_mut::<SyncRequests>()
         .0
-        .push(SyncRequest::ResetRootMotion(id));
+        .push(SyncRequest::ClearRootMotionFlags(id));
     world.run_system_once(step_records).unwrap();
-    assert!(world.get::<CreatureData>(object).unwrap().root_motion.runs());
+    assert!(world.get::<CreatureData>(object).unwrap().root_motion.is_lunging());
     assert!(world.resource::<SteppedRecords>().creatures.is_empty());
     assert_eq!(world.resource::<SyncRequests>().0.len(), 1);
 }
@@ -395,4 +378,27 @@ fn apply_sync_stays_steady_without_stale_global_transform_oscillation_and_stops_
         "paused sync must not move attacker, got {pos_paused:?}"
     );
     let _ = victim_obj;
+}
+
+/// `MovementController::HardStop` (0x00A63AF0) resets the root motion only through `ClearTransition` (0x00A6A2B0), where
+/// the clip held is the controller's transition clip: a hard stop of a creature with no transition held leaves the
+/// clip it holds (a knockback's, an effect's) to run on.
+#[test]
+fn an_idle_hard_stop_keeps_the_effect_clip() {
+    let (mut world, owner, _) = moving_creature();
+    let drawing = world
+        .query::<(Entity, &crate::scripting::Draws)>()
+        .single(&world)
+        .unwrap()
+        .0;
+    let mut walker = crate::world::level::Walker::default();
+    crate::scripting::performer::stops::hard_stop(&mut world.commands(), drawing, &mut walker);
+    world.flush();
+    assert!(
+        world
+            .get::<CreatureData>(owner)
+            .unwrap()
+            .root_motion
+            .is_root_motion_clip_held()
+    );
 }

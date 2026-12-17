@@ -1,6 +1,5 @@
 use super::Ambience;
 use super::object::Object;
-use super::playback::SoundObjects;
 use super::reverb::ListenerReverbState;
 use bevy::ecs::system::RunSystemOnce;
 use bevy::prelude::*;
@@ -8,6 +7,7 @@ use paragon_assets::AreaSound;
 use paragon_core::audio::reverb_regions::{AreaReverb, ReverbRegion, ReverbRegionKind};
 use paragon_core::audio::sound_object_pannable::Pannable;
 use paragon_core::math::Vec2 as CoreVec2;
+use paragon_core::world::objects::sound::SoundObjects;
 
 #[test]
 fn highway_wind_prefers_authored_event_and_falls_back_only_to_global_wind() {
@@ -128,12 +128,13 @@ fn the_areas_own_sound_objects_follow_their_objects_in_the_script_world() {
     assert!(!own[0].active, "the object a script switched off");
     assert_eq!((regions[0].0, regions[0].1[0].active), (3, true));
     assert!(ambience.saved("another_area").is_none());
-    // The host's request by the object's id (`SoundRequest::ActivateObject`) reaches the own object alone.
-    assert_eq!(ambience.set_active(amb, true), 1);
+    // No event resolved (CreateEventInstance 0x007C23D0). SetActive stores Active without a start.
+    assert_eq!(world.sound_mut(amb).unwrap().set_active(true), None);
+    ambience.follow(&mut world);
     assert!(ambience.objects[1].sound.active && !ambience.objects[1].started);
     ambience.give_back(&mut world);
     let sound = world.sound(amb).cloned().unwrap();
-    assert_eq!((sound.active, sound.playing), (true, true));
+    assert_eq!((sound.active, sound.playing), (true, false));
     // Exercise the parallel system's component access against the same core-created objects.
     let mut app = App::new();
     crate::scripting::rules::rules_into(app.world_mut(), world);

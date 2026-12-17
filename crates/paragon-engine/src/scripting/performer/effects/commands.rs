@@ -37,7 +37,13 @@ pub(in crate::scripting) fn begin_effect_command(
     }
     orders.current = orders.commands.pop_front();
     if object.kind == ObjectType::Creature {
-        orders.sub_actions = SubActionList::of(vec![Entry::new(SubAction::ExecuteEffect { kept: None }, false)]);
+        orders.sub_actions = SubActionList::of(vec![Entry::new(
+            SubAction::ExecuteEffect {
+                kept: None,
+                loaded: false,
+            },
+            false,
+        )]);
         if let Some(mut dying) = pending
             && dying.due.is_none()
         {

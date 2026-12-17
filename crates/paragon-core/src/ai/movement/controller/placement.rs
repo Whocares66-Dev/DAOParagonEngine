@@ -10,7 +10,7 @@ use crate::world::state::object::place::Place;
 impl World {
     /// `CCCreature::EndManualPlacement` (0x006BA870, the creature's slot +0x178): where +0x420 is set it is cleared and
     /// the creature snapped to the ground inside the call (`SnapToGround(this, 0)`, 0x006B1790): put on the ground
-    /// under it where that is elsewhere ([`placement::snap_placement`], over `tables`' walk grid). Nothing where +0x420
+    /// under it where that is elsewhere ([`placement::put_with_snap`], over `tables`' walk grid). Nothing where +0x420
     /// is clear.
     pub fn end_manual_placement(&mut self, tables: &dyn Data, creature: u32) {
         let Some(o) = self.place_mut(creature) else { return };
@@ -18,13 +18,7 @@ impl World {
             return;
         }
         let at = o.position;
-        let snapped = placement::snap_placement(self, tables, creature, at);
-        if snapped != at {
-            if let Some(o) = self.place_mut(creature) {
-                o.position = snapped;
-            }
-            self.after_set_location(creature);
-        }
+        placement::put_with_snap(self, tables, creature, at);
     }
 }
 

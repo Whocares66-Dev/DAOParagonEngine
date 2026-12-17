@@ -100,7 +100,7 @@ impl World {
             GameMode::Gui => self.gui_mode_enter(),
             GameMode::Dialog => self.dialogue_mode_enter(host),
             GameMode::Cutscene => self.cutscene_mode_enter(host),
-            GameMode::Pregame => self.pregame_mode_enter(host.data()),
+            GameMode::Pregame => self.pregame_mode_enter(host),
             GameMode::Loading => self.loading_mode_enter(),
             GameMode::CharGen => self.char_gen_mode_enter(),
             // The picker's finished byte (+0x98) is the constructor's; the one standing object is entered again, so
@@ -232,11 +232,18 @@ impl World {
         }
     }
 
-    /// `GameModePregame::Enter` (0x0064CB50): the box of the data its `AcceptData` took shown (+0x88 not null,
-    /// `ShowPopup` 0x00606BD0 at 0x0064CCC4), a failed load's ([`Self::fail_load`]), its one button's label tested in
-    /// the host's talk table (none without one, as `LocString::Resolve` finds nothing with no table, 0x004D1D9A).
-    fn pregame_mode_enter(&mut self, data: &dyn crate::world::game::Data) {
-        if let Some(popup) = self.interface_mut().pregame.popup.take() {
+    /// `GameModePregame::Enter` (0x0064CB50): first the module let go where one is loaded (`UnloadModule` 0x005D6A50
+    /// at 0x0064CB9F, the host's [`FrameHost::pregame_unload`]), whoever asked for the mode (`ReturnToStartMenu`'s
+    /// callers and `FailLoad`), so no caller unloads anything itself; then the box of the data its `AcceptData` took
+    /// shown (+0x88 not null, `ShowPopup` 0x00606BD0 at 0x0064CCC4), a failed load's ([`Self::fail_load`]), over the
+    /// start menu, its one button's label tested in the host's talk table (none without one, as `LocString::Resolve`
+    /// finds nothing with no table, 0x004D1D9A). The data is the mode's, not the module's: it is read before the
+    /// unload. The start menu, the scene, the theme and the scene's push are the host's (ui/credits.rs).
+    fn pregame_mode_enter(&mut self, host: &mut dyn FrameHost) {
+        let popup = self.interface_mut().pregame.popup.take();
+        host.pregame_unload(self); // CALL 0x005D6A50 at 0x0064CB9F
+        if let Some(popup) = popup {
+            let data = host.data();
             let label = popup.notice.as_ref().map_or(0, |n| n.label);
             let string = |id: u32| data.string(id as i32);
             self.interface_mut().show_popup(popup, label, string);

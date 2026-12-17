@@ -13,16 +13,23 @@ use crate::world::World;
 /// script has run, on the creature as its OBJECT_SELF, before the call returns. Whether it was delivered. A caller
 /// holding only the world (`CCParty::SetSelection` 0x006368F0, at 0x00636B73) reaches it with the installed machine
 /// ([`World::with_script_host`]).
-pub fn send_training_event(game: &mut Game<'_>, kind: i32, event: Option<u64>) -> bool {
+pub fn send_training_event(game: &mut Game<'_>, kind: i32, event: i32) -> bool {
     let mode = game.world.interface().training_mode;
     let Some(mode) = game.world.interface().tutorials.send_event(mode, kind, event) else {
         return false;
     };
+    deliver_training_event(game, crate::scripting::event_types::training::send(kind, mode))
+}
+
+/// Part of `TutorialControl::SendEvent` (0x00693290) and `ForScript_SetTrainingMode` (0x00692E90): the event delivered
+/// at once on the controlled creature to `genev_tutorial` (`DeliverNamedEvent`, 0x006932F8 on and 0x00692FD6 to
+/// 0x0069304D); with no controlled creature, nothing. Whether it was delivered.
+pub(crate) fn deliver_training_event(game: &mut Game<'_>, posted: crate::scripting::events::EventData) -> bool {
+    let kind = posted.kind;
     let controlled = crate::game::party::selection::controlled(game.world.party_state());
     if game.world.get(controlled).is_none() {
         return false;
     }
-    let posted = crate::scripting::event_types::training::send(kind, mode);
     if let Err(error) = crate::scripting::delivery::deliver_named(game, controlled, posted, TUTORIAL_EVENT_SCRIPT) {
         game.print(format!("training event {kind}: {error}"));
     }
@@ -45,7 +52,7 @@ pub fn user_set_paused(game: &mut Game<'_>, paused: bool) -> bool {
             .waiting
             .is_some_and(|w| w.kind == crate::world::TRAINING_UNPAUSE);
     if !paused && world.paused() && waits_for_unpause {
-        send_training_event(game, crate::world::TRAINING_UNPAUSE, None);
+        send_training_event(game, crate::world::TRAINING_UNPAUSE, 0);
         game.world.apply_paused(paused, true);
         return true;
     }
@@ -75,13 +82,13 @@ pub fn refresh_popup(world: &mut World) {
 }
 
 impl TutorialControl {
-    /// The gates of `TutorialControl::SendEvent` (0x00693290; DAOLib dev/PLOTS.md, "Training mode"): the argument is 0
-    /// (None) or the one event waited for (+0xA0; 0x006932BE, 0x006932C6), a training mode is set (`mode`, the
+    /// Part of `TutorialControl::SendEvent` (0x00693290; DAOLib dev/PLOTS.md, "Training mode"): the argument is 0
+    /// or the one event waited for (+0xA0; 0x006932BE, 0x006932C6), a training mode is set (`mode`, the
     /// control's +0x88, not the step; 0x006932D3) and the event is the type waited for (+0x9C; 0x006932E3). The answer
     /// is the mode, the event's int; none where nothing is to be sent. The delivery is
     /// [`send_training_event`].
-    pub fn send_event(&self, mode: i32, kind: i32, event: Option<u64>) -> Option<i32> {
+    pub fn send_event(&self, mode: i32, kind: i32, event: i32) -> Option<i32> {
         let w = self.waiting.filter(|w| mode != 0 && w.kind == kind)?;
-        (event.is_none() || event == w.event).then_some(mode)
+        (event == 0 || event == w.event).then_some(mode)
     }
 }

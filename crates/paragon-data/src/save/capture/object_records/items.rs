@@ -32,7 +32,7 @@ pub(super) fn item_of(world: &World, id: u32, i: &ItemData, position: [f32; 3]) 
         subitems: paragon_core::game::items::saved::saved_subitems(world, &i.runes),
         crafting_recipe: Some(i.props.crafting_recipe),
         droppable: Some(i.droppable),
-        damaged: Some(i.damaged),
+        damaged: Some(i.damaged as u8), // SaveToStruct (0x00754020) writes the low byte.
         irremovable: Some(i.irremovable),
         indestructible: Some(i.indestructible),
         stealable: Some(i.stealable),

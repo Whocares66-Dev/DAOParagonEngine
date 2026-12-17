@@ -12,8 +12,8 @@ use crate::world::transition::PreparedAreaLoad;
 use bevy::prelude::*;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::game_modes::game_mode_loading::LoadingRequest;
-use paragon_core::gui::mode_effects::{self, LoadFailure};
-use paragon_core::gui::{GameMode, Interface, ModeData, PregameData};
+use paragon_core::gui::mode_effects::LoadFailure;
+use paragon_core::gui::{GameMode, Interface, ModeData};
 use paragon_core::world::World as RulesWorld;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
@@ -245,34 +245,10 @@ pub fn load_routine(world: &mut World) {
     crate::world::transition::run_game_load_sync(world);
 }
 
-/// Finish the loading state and queue the front end with its failure popup.
+/// A load failed with `code` (`GameModeLoading::FailLoad` 0x006C5A60, core's
+/// [`paragon_core::world::World::fail_load`]): the front end filed with the failure's box.
 pub(crate) fn fail_game_load(world: &mut World, code: i32) -> LoadFailure {
-    world
-        .run_system_cached_with(fail_load, code)
-        .expect("the loading mode is installed")
-}
-
-/// Finish the loading state and queue the front end with its failure popup.
-fn fail_load(
-    In(code): In<i32>,
-    mut interface: ResMut<Interface>,
-    mut controller: ResMut<GameModeController>,
-) -> LoadFailure {
-    let failure = mode_effects::fail_load(interface.loading_kind, code);
-    interface.loading_error = code;
-    interface.loading_kind = 0;
-    interface.loading.active = false;
-    interface.loading.interruptible = false;
-    controller.set_game_mode(
-        GameMode::Pregame,
-        false,
-        Some(ModeData::Pregame(PregameData {
-            scene: paragon_core::gui::screens::NO_PREGAME_SCENE,
-            popup: failure.popup(),
-            credits_module: None,
-        })),
-    );
-    failure
+    RulesWorld::from_ecs_mut(world).fail_load(code)
 }
 
 /// The campaign currently mounted in [`crate::world::level::Install`] (normalized for `paragon_assets`, e.g.

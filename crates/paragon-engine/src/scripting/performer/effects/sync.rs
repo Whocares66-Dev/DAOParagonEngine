@@ -4,11 +4,9 @@ use super::PoseAccess;
 use crate::scripting::install_data::InstallData;
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
-use paragon_core::animation::sync_align::SyncAlign;
 use paragon_core::animation::trees::NO_TREES;
 use paragon_core::game::effects::sync_pair::Released;
 use paragon_core::game::performing::PAUSE_ROW;
-use paragon_core::world::state::object::ObjectType;
 use paragon_core::world::state::object_table::Objects;
 use std::time::Duration;
 
@@ -121,76 +119,4 @@ pub(super) fn release_pose<'a>(
         }
     }
     Some(())
-}
-
-/// The writes to the sync-align record made as an effect starts its clip.
-pub(super) struct SyncPose {
-    partner: Option<u32>,
-    dwarf_offset: Option<(bool, f32)>,
-}
-
-impl SyncPose {
-    pub(super) fn of(
-        world: &paragon_core::world::World,
-        data: &dyn paragon_core::world::game::Data,
-        holder: u32,
-        effect: &paragon_core::game::effects::EffectData,
-        repeat: bool,
-    ) -> Self {
-        use paragon_core::game::combat::deathblow::{COLUMN_DWARF_OFFSET, DWARF_APPEARANCE};
-        use paragon_core::game::effects::{animation::animation_priority, sync_pair::partner};
-        use paragon_core::game::sync::{TABLE_SYNC_ABILITIES, dont_interpolate};
-        const TYPE_DEATH: i32 = 7;
-        let other = partner(holder, effect);
-        let synced = if effect.kind == TYPE_DEATH {
-            effect.script.ints().first().is_some_and(|&row| row > 0)
-        } else {
-            effect.ability != 0
-                && animation_priority(effect) > 0
-                && effect.animation != 0
-                && data
-                    .m2da_float(TABLE_SYNC_ABILITIES, "Percentage", effect.ability, "")
-                    .is_some_and(|share| share > 0.0)
-        };
-        let dwarf_offset = (!repeat && !dont_interpolate(effect) && effect.creator == holder).then(|| {
-            let dwarf = world.get(other).is_some_and(|o| o.kind == ObjectType::Creature)
-                && world
-                    .model_state(other)
-                    .is_some_and(|m| m.appearance == DWARF_APPEARANCE);
-            let offset = data
-                .m2da_float(TABLE_SYNC_ABILITIES, COLUMN_DWARF_OFFSET, effect.ability, "")
-                .unwrap_or(0.0);
-            (dwarf, offset)
-        });
-        Self {
-            partner: synced.then_some(other),
-            dwarf_offset,
-        }
-    }
-
-    pub(super) fn apply(self, commands: &mut Commands, align: &mut Query<&mut SyncAlign>, holder: Entity, object: u32) {
-        if self.partner.is_none() && self.dwarf_offset.is_none() {
-            return;
-        }
-        let write = move |align: &mut SyncAlign| {
-            if let Some(partner) = self.partner {
-                align.bound = Some(partner);
-            }
-            if let Some((dwarf, offset)) = self.dwarf_offset {
-                if let Some(record) = align.record_mut_if_made() {
-                    record.dwarf_offset = 1.0;
-                }
-                align.set_dwarf_offset_from_table(dwarf, offset);
-            }
-        };
-        if let Ok(mut align) = align.get_mut(holder) {
-            write(&mut align);
-        } else {
-            commands
-                .entity(holder)
-                .entry::<SyncAlign>()
-                .or_insert_with(move || SyncAlign::new(object))
-                .and_modify(move |mut align| write(&mut align));
-        }
-    }
 }

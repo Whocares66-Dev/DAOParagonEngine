@@ -30,8 +30,12 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// Vanilla binds `SET_STORE_MONEY` to the getter at 0x0065A980, leaving `nMoney` on the stack and pushing the old
-    /// balance. Paragon routes it through the setters to consume both arguments, write the balance and return void.
+    /// The store setters: each pops the store and the value and writes it to a store.
+    ///
+    /// Improvement over the exe: `InitializeCommands` (0x00675210) registers SetStoreMoney (449) with GetStoreMoney's
+    /// handler (0x0065A980), which pops only the store and pushes its money, so the script's money argument stays on its
+    /// stack under a value it does not expect and the store's money never changes (#449). Here 449 is a setter: both
+    /// arguments are popped, the money written and nothing pushed.
     pub(crate) fn set_store_int(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let store = m.pop_object()?;
         let value = m.pop_int()?;

@@ -6,13 +6,13 @@ use crate::creature::clipset::Next;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::{BLEND, Performer, TRANSITION_BLEND, clips::row_file, effects::clip_event_times};
 use bevy::prelude::*;
-use paragon_core::animation::sync_align::SyncAlign;
 use paragon_core::animation::{StateRows, StepRows, animation_step_length, body_animation_loops};
 use paragon_core::game::effects::animation::object_animation_loops;
 use paragon_core::game::effects::death::{self, DeathPlay};
 use paragon_core::game::performing::{DEAD, DIE, row_transition};
 use paragon_core::game::sync;
 use paragon_core::world::game::Data;
+#[cfg(test)]
 use paragon_core::world::state::object::ObjectType;
 use paragon_core::world::state::timer::WorldClock;
 
@@ -52,21 +52,6 @@ pub(super) fn start_death(
     let killer = death::killer_rows(world, object);
     let sync = play == DeathPlay::Sync;
     let placement = sync.then(|| death::death_placement(world, data, object)).flatten();
-    if sync
-        && let Some(holder) = holder
-        && let Some(update) = sync_death_record(world, data, object)
-    {
-        if let Ok(mut alignment) = access.p1().alignment.get_mut(holder) {
-            update.apply(&mut alignment);
-        } else {
-            // The first bind creates the component. Apply any later bind to the same record.
-            commands
-                .entity(holder)
-                .entry::<SyncAlign>()
-                .or_insert_with(move || SyncAlign::new(object))
-                .and_modify(move |mut alignment| update.apply(&mut alignment));
-        }
-    }
     if play == DeathPlay::Held
         && let Some(holder) = holder
         && let Ok(mut effects) = access.p1().effects.get_mut(holder)
@@ -242,45 +227,6 @@ const DEATH_HELD_FLAG: usize = 0;
 const DEATH_ROW: usize = 0;
 const SHORT_BLEND_APPEARANCE: i32 = 0x4E29;
 
-struct SyncDeathRecord {
-    bound: Option<u32>,
-    dwarf_offset: Option<(bool, Option<f32>)>,
-}
-
-impl SyncDeathRecord {
-    fn apply(self, alignment: &mut SyncAlign) {
-        if let Some(partner) = self.bound {
-            alignment.bound = Some(partner);
-        }
-        if let Some((is_dwarf, offset)) = self.dwarf_offset {
-            if let Some(record) = alignment.record_mut_if_made() {
-                record.dwarf_offset = 1.0;
-            }
-            alignment.set_dwarf_offset_from_table(is_dwarf, offset);
-        }
-    }
-}
-
-/// The binding and dwarf offset that core's sync_death_shown writes before the placed clip starts.
-fn sync_death_record(world: &paragon_core::world::World, data: &dyn Data, object: u32) -> Option<SyncDeathRecord> {
-    use paragon_core::game::combat::deathblow::{COLUMN_DWARF_OFFSET, DWARF_APPEARANCE};
-    let effect = world
-        .effects(object)?
-        .valid()
-        .find(|effect| effect.kind == DEATH_EFFECT)?;
-    let partner = paragon_core::game::effects::sync_pair::partner(object, effect);
-    let bound = (effect.script.ints().get(DEATH_ROW).copied().unwrap_or(0) > 0).then_some(partner);
-    let dwarf_offset = (effect.creator == object && !sync::dont_interpolate(effect)).then(|| {
-        let is_dwarf = world.get(partner).is_some_and(|o| o.kind == ObjectType::Creature)
-            && world
-                .model_state(partner)
-                .is_some_and(|model| model.appearance == DWARF_APPEARANCE);
-        let offset = data.m2da_float(sync::TABLE_SYNC_ABILITIES, COLUMN_DWARF_OFFSET, effect.ability, "");
-        (is_dwarf, offset)
-    });
-    (bound.is_some() || dwarf_offset.is_some()).then_some(SyncDeathRecord { bound, dwarf_offset })
-}
-
 /// Read the first tick of ExecuteEffect. The system clears the held flag through its Effects query.
 fn death_step(
     world: &paragon_core::world::World,
@@ -395,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn the_host_sync_death_record_matches_core_for_the_creator_and_victim() {
+    fn a_sync_death_binds_the_creator_and_victim() {
         let mut world = paragon_core::world::World::default();
         let creator = world.add(ObjectType::Creature, "creator", "", 0, paragon_core::math::Vec3::ZERO);
         let victim = world.add(ObjectType::Creature, "victim", "", 0, paragon_core::math::Vec3::ZERO);
@@ -409,12 +355,11 @@ mod tests {
         effect.script.set_object(1, victim);
         for object in [creator, victim] {
             *world.effects_mut(object).unwrap() = vec![effect.clone()].into();
-            let mut alignment = SyncAlign::new(object);
-            sync_death_record(&world, &DeathTables, object)
-                .unwrap()
-                .apply(&mut alignment);
             sync::sync_death_shown(&mut world, &DeathTables, object);
-            assert_eq!(world.sync_align(object), Some(&alignment));
+            assert_eq!(
+                world.sync_align(object).unwrap().bound,
+                Some(if object == creator { victim } else { creator })
+            );
         }
     }
 }

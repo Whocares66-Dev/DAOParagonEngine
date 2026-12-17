@@ -14,11 +14,8 @@ use crate::ui::video::Movies;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
-use paragon_core::audio::ducking::ON_MOVIE;
 use paragon_core::conversation::dialogue_mode::SelectReplyError;
 use paragon_core::conversation::text::plain_line;
-use paragon_core::game_modes::game_mode_controller::GameModeController;
-use paragon_core::gui::{GameMode, Interface, sound::SoundRequest};
 use paragon_core::world::ActiveModule;
 use paragon_core::world::module::TagIndex;
 use paragon_core::world::state::object::Object;
@@ -186,24 +183,12 @@ pub(super) fn cutscene(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     clippy::unnecessary_wraps,
     reason = "a remote method's handler, registered with Bevy's remote plugin, answers a BrpResult whether or not it can fail"
 )]
-pub(super) fn movie(
-    In(params): In<Option<Value>>,
-    mut interface: ResMut<Interface>,
-    mut modes: ResMut<GameModeController>,
-    mut sounds: MessageWriter<SoundRequest>,
-    mut movies: ResMut<Movies>,
-) -> BrpResult {
-    if let Some(name) = param_str(params.as_ref(), "name")
-        && !interface.movie.disabled
-    {
-        // Queued and filed as PlayMovie does it (ForScript_PlayMovie 0x006DC680).
-        if !name.is_empty() {
-            interface.movies.push(name.to_owned());
-        }
-        modes.set_game_mode(GameMode::Movie, false, None);
-        sounds.write(SoundRequest::Engine(ON_MOVIE));
-        interface.movie.active = true;
+pub(super) fn movie(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    if let Some(name) = param_str(params.as_ref(), "name") {
+        // Core's one port of the mode's `PlayMovie` (0x006DC680), which the script command calls too.
+        seam::rules_mut(world).play_movie(name);
     }
+    let mut movies = world.resource_mut::<Movies>();
     if param_bool(params.as_ref(), "skip") == Some(true) {
         movies.skip = true;
     }
@@ -231,11 +216,13 @@ mod tests {
     use super::*;
     use crate::conversation::dialogue::rules_host::Installed;
     use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::audio::ducking::ON_MOVIE;
     use paragon_core::conversation::Files;
     use paragon_core::conversation::ambient::AmbientDialogs;
     use paragon_core::conversation::file::{ConversationFile, FileLine};
     use paragon_core::conversation::walk::Talk;
-    use paragon_core::gui::ConversationRequest;
+    use paragon_core::game_modes::game_mode_controller::GameModeController;
+    use paragon_core::gui::{ConversationRequest, GameMode, Interface, sound::SoundRequest};
     use paragon_core::scripting::value::OBJECT_INVALID;
     use paragon_core::world::state::object::ObjectType;
     use std::path::Path;

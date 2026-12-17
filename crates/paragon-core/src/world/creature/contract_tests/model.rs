@@ -50,6 +50,20 @@ fn the_model_load_gives_the_statue_byte_to_set_is_statue() {
     }
 }
 
+/// When a creature is made a statue, its movement speed multiplier shall be set to 0, and made a creature again, to 1,
+/// whatever its movement rate effects made it: the statue stands where it is ordered to move, and a thaw ends a haste's
+/// or a slow's product. [SetIsStatue 0x0069F4A0: SetMovementSpeedMultiplier 0x006A3700 at 0x0069F500, 0x0069F524]
+#[test]
+fn a_statue_moves_at_speed_0_and_a_thawed_creature_at_1() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    w.creature_data_mut(c).speed_multiplier = Some(1.5);
+    crate::world::creature::setters::set_is_statue(&mut w, &crate::game::NoTables, c, true);
+    assert_eq!(w.creature_data(c).speed_multiplier, Some(0.0), "a statue");
+    crate::world::creature::setters::set_is_statue(&mut w, &crate::game::NoTables, c, false);
+    assert_eq!(w.creature_data(c).speed_multiplier, Some(1.0), "a creature again");
+}
+
 /// When the creature's model is first loaded, the creature shall immediately tell the interface each mode in its modal
 /// list as on (1), and no other ability. [OnModelLoaded 0x006C04C0: 0x006C05E0-0x006C0614, SetAbilityGuiAttribute
 /// at 0x006C060A]

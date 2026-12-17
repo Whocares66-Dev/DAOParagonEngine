@@ -13,7 +13,6 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, Value};
 use crate::world::World;
 use crate::world::placement;
-use crate::world::resources::SyncRequests;
 use crate::world::state::engine_structures::EngineData;
 use crate::world::state::movement_controller::{MovementPathSetUp, PathCleared};
 use crate::world::state::object::ObjectType;
@@ -155,7 +154,7 @@ pub(crate) const ADD_COMMAND_FRONT: i32 = 1;
 /// (`MovementPath::Clear`, CALL 0x006B6E93), the hard `ClearAllCommands(1, 0)` (CALL 0x006B6EB6) where it has an area
 /// (slot 0xA0, 0x006B6EA6; the area's creature tree, rebuilt each frame by combat/perception.rs, is not kept), then its
 /// areas of effect ([`crate::game::combat::aoe::leave_areas_of_effect`]), and its root motion reset (`ResetRootMotion`
-/// 0x006A2150, CALL 0x006B6F52: the host lets go the clip it holds). The physics controller's destruction (0x0069EDC0)
+/// 0x006A2150, CALL 0x006B6F52: the clip held let go). The physics controller's destruction (0x0069EDC0)
 /// is the host's own (ledger). Whether a command was cleared.
 pub(crate) fn remove_from_area(game: &mut Game<'_>, creature: u32) -> bool {
     // CALL 0x006B6E81; `Clear` is idempotent, so a request already waiting for the same creature (its destructor's) is
@@ -174,11 +173,9 @@ pub(crate) fn remove_from_area(game: &mut Game<'_>, creature: u32) -> bool {
     aoe::leave_areas_of_effect(game, creature); // CALL 0x006B6ED2, the loop at 0x006B6EE0
     // CALL 0x006B6F52: GetAnimation (0x006A2159) non-null, then `RootMotion::Reset`, which is a no-op with no clip
     // held.
-    game.world
-        .ecs_mut()
-        .resource_mut::<SyncRequests>()
-        .0
-        .push(crate::animation::sync_align::SyncRequest::ResetRootMotion(creature));
+    if let Some(c) = game.world.creature_mut(creature) {
+        c.root_motion.reset();
+    }
     cleared
 }
 

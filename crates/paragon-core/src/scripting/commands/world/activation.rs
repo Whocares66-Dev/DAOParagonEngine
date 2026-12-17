@@ -100,6 +100,9 @@ impl Functions<'_> {
                     creature: o,
                     row: animation,
                 });
+                // `Play(animation, 1.0, -1.0, 1)` (0x006618B0): the play's own half.
+                let tables = self.game.tables;
+                crate::animation::play::played(self.game.world, tables, o, animation, true);
                 if let Some(ms) = length_ms {
                     // SUB EDI, EAX at 0x00661A28
                     let wait_ms = ms - performing::blend_length(ms, crate::game::performing::BLEND_CODE_FIFTH);
@@ -144,7 +147,7 @@ impl Functions<'_> {
         // 0x00661BC2), its creator the object itself (0x0079F410 at 0x00661BCB), on the object. Paragon needs the
         // clip's length from the host's tables; without it none is made.
         //
-        // Fix for vanilla `ScriptCommand::SETACTIVE` (0x006618B0, #524): the exe sets `deactivationPending = 1`
+        // Improvement over the exe (#524): vanilla `ScriptCommand::SETACTIVE` (0x006618B0) sets `deactivationPending = 1`
         // (+0x421, 0x00661B1F) before calling `AddEffect` (0x00661BD6), causing `EffectsManager::ApplyEffect`
         // (0x007A0E30) to see `CCObject::IsActive()` (0x00699FA0: `active && !pending`) return false and skip
         // `ApplyVisualEffect` (0x007A00A0), suppressing the deactivation VFX requested by shipped scripts (e.g.

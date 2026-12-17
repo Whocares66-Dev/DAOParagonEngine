@@ -53,7 +53,7 @@ struct BarkOut {
     speak: Vec<Speak>,
     hush: Vec<Hush>,
     cancel: Vec<crate::audio::CancelFadeOut>,
-    rows: Vec<crate::scripting::performer::play_rows::PlayRow>,
+    rows: Vec<paragon_core::animation::play::RowPlay>,
     started: Vec<u32>,
 }
 
@@ -120,7 +120,7 @@ struct BarkMessages<'w> {
     speak: Option<MessageWriter<'w, Speak>>,
     hush: Option<MessageWriter<'w, Hush>>,
     cancel: Option<MessageWriter<'w, crate::audio::CancelFadeOut>>,
-    rows: Option<MessageWriter<'w, crate::scripting::performer::play_rows::PlayRow>>,
+    rows: Option<MessageWriter<'w, paragon_core::animation::play::RowPlay>>,
 }
 
 fn draw_events(
@@ -246,7 +246,8 @@ fn play_events(
                     out.started.push(play.owner);
                 }
                 if let Some(row) = play.animation {
-                    out.rows.push(crate::scripting::performer::play_rows::PlayRow {
+                    out.rows.push(paragon_core::animation::play::RowPlay {
+                        blend: paragon_core::game::performing::BLEND_CODE_FIFTH,
                         object: play.speaker,
                         row: row as i32,
                     });
@@ -257,7 +258,8 @@ fn play_events(
                     commands.entity(entity).insert(Text::new(""));
                 }
                 if let Some(speaker) = revert {
-                    out.rows.push(crate::scripting::performer::play_rows::PlayRow {
+                    out.rows.push(paragon_core::animation::play::RowPlay {
+                        blend: paragon_core::game::performing::BLEND_CODE_FIFTH,
                         object: speaker,
                         row: 1,
                     });

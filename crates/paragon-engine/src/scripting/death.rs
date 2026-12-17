@@ -30,7 +30,6 @@ use crate::scripting::performer::clips::RowAssets;
 use crate::scripting::{Draws, performer::Performer};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use paragon_core::animation::sync_align::SyncAlign;
 use paragon_core::world::state::death_effect::PendingDeath;
 use paragon_core::world::state::effects_holder::Effects;
 use paragon_core::world::state::object_table::ObjectId;
@@ -50,7 +49,6 @@ pub(super) struct DeathBodies<'w, 's> {
     assets: RowAssets<'w>,
     deaths: Query<'w, 's, &'static mut PendingDeath, bevy::ecs::query::Allow<bevy::ecs::entity_disabling::Disabled>>,
     effects: Query<'w, 's, &'static mut Effects>,
-    alignment: Query<'w, 's, &'static mut SyncAlign>,
     creatures: Query<
         'w,
         's,

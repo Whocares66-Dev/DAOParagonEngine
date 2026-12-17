@@ -62,7 +62,7 @@ fn get_area_0x00655000_reads_a_held_items_own_area() {
 #[test]
 fn user_toggle_pause_0x006403c0_sends_the_waiting_step_its_unpause_event() {
     let mut r = Bench::new();
-    r.training(crate::world::TRAINING_UNPAUSE, None);
+    r.training(crate::world::TRAINING_UNPAUSE, 0);
     r.w.set_paused(true);
     let pause = !r.w.paused();
     assert!(r.with(|f| user_set_paused(&mut f.game, pause)));
@@ -80,7 +80,7 @@ fn user_toggle_pause_0x006403c0_sends_the_waiting_step_its_unpause_event() {
 #[test]
 fn send_event_0x00693290_runs_genev_tutorial_on_the_controlled_creature_at_once() {
     let mut r = Bench::new();
-    let hero = r.training(1069, None);
+    let hero = r.training(1069, 0);
     r.w.set_paused(true);
     let queued = r.w.queue_len();
     assert!(r.with(|f| user_set_paused(&mut f.game, false)));
@@ -92,7 +92,7 @@ fn send_event_0x00693290_runs_genev_tutorial_on_the_controlled_creature_at_once(
     assert_eq!(r.w.queue_len(), queued, "delivered inside the call, not queued");
 
     let mut r = Bench::new();
-    r.training(1069, None);
+    r.training(1069, 0);
     r.w.party_state_mut().selection.put(&[]);
     r.w.set_paused(true);
     assert!(r.with(|f| user_set_paused(&mut f.game, false)));
@@ -104,14 +104,14 @@ fn send_event_0x00693290_runs_genev_tutorial_on_the_controlled_creature_at_once(
 
     // No training mode: the unpause is not the training's, and nothing is sent.
     let mut r = Bench::new();
-    r.training(1069, None);
+    r.training(1069, 0);
     r.w.interface_mut().training_mode = 0;
     r.w.set_paused(true);
     assert!(r.with(|f| user_set_paused(&mut f.game, false)));
     assert_eq!(r.tutorial_int("kind"), None);
     // A step awaiting another type hears nothing of an equip.
     let mut r = Bench::new();
-    let hero = r.training(1070, None);
+    let hero = r.training(1070, 0);
     let sword = r.item_of(SWORD);
     assert!(r.equip_item(hero, sword, 0, -1));
     assert_eq!(r.tutorial_int("kind"), None);

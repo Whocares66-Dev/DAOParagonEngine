@@ -28,6 +28,8 @@ pub(crate) mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "here", "here", world.module(), Vec3::ZERO);
         let sound = world.add(ObjectType::Sound, "fire", "fire", area, Vec3::ZERO);
+        world.sound_set_in_world(sound, true);
+        world.sound_mut(sound).unwrap().has_instance = true;
         (world, area, sound)
     }
 

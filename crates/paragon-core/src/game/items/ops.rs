@@ -292,7 +292,9 @@ pub fn make_ammo(game: &mut Game<'_>, creature: u32) {
 /// same way.
 pub fn destroy_item(game: &mut Game<'_>, item: u32) {
     inventory::with_flags(game, DELIVER_NOW, |game| {
-        inventory::remove_and_destroy(game, item);
+        inventory::take_item(game, item);
+        // The handler's own `delete` (0x006A7391): the one removal that does not queue the item's destroy.
+        _ = game.world.destroy(item);
     });
 }
 

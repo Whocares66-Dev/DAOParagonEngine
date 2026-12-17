@@ -714,7 +714,7 @@ fn a_creature_put_in_another_area_takes_its_area_effects_out_of_the_old() {
 }
 
 /// When a script puts a creature in another area, the creature shall immediately end its barks, clear its movement path
-/// and ask the host to reset its root motion. [CCCreature::RemoveFromArea 0x006B6E60: CALL 0x006B6E81, CALL 0x006B6E93,
+/// and reset its root motion. [CCCreature::RemoveFromArea 0x006B6E60: CALL 0x006B6E81, CALL 0x006B6E93,
 /// ResetRootMotion 0x006A2150 at 0x006B6F52]
 #[test]
 fn a_creature_put_in_another_area_ends_its_barks_and_path() {
@@ -723,6 +723,7 @@ fn a_creature_put_in_another_area_ends_its_barks_and_path() {
     let (mut w, area) = crate::test_support::world();
     let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
     crate::test_support::set_health(&mut w, c, 10.0);
+    w.creature_mut(c).unwrap().root_motion = crate::ai::movement::root_motion::holding_a_clip();
     let elsewhere = w.add(ObjectType::Area, "b", "b", OBJECT_INVALID, Vec3::ZERO);
     crate::game::commands::script_commands::set_location(
         &mut crate::scripting::delivery::functions(&mut w).game,
@@ -733,10 +734,8 @@ fn a_creature_put_in_another_area_ends_its_barks_and_path() {
     );
     assert!(w.bark_clears().0.contains(&BarkClear::of(c, true)));
     assert_eq!(w.told::<PathCleared>(), [PathCleared { creature: c }]);
-    assert_eq!(
-        w.ecs().resource::<SyncRequests>().0,
-        [crate::animation::sync_align::SyncRequest::ResetRootMotion(c)]
-    );
+    assert!(!w.creature_data(c).root_motion.is_root_motion_clip_held());
+    assert!(w.ecs().resource::<SyncRequests>().0.is_empty());
 }
 
 /// Whenever a creature's regions are sought, the creature shall answer them in the order they entered its area, one

@@ -22,6 +22,7 @@ impl<C> RootMotion<C> {
     /// (0x006A3150) steps the creature there. The flags last until the command's end (`EndShared`).
     pub fn start_lunge(&mut self, target: Vec3, end_ms: i32) {
         self.target = Some(target);
+        self.target_yaw = None;
         self.end_ms = end_ms;
         self.no_clip = true;
     }
@@ -45,11 +46,12 @@ impl<C> RootMotion<C> {
         self
     }
 
-    /// `ApplyAnimationPlacement` (0x007A3370) on the record: the target place (+0x50 with +0x68) and yaw (+0x60 with
-    /// +0x69) and the end time (+0x64).
+    /// Part of `ApplyAnimationPlacement` (0x007A3370), its record: the target place (+0x50 with +0x68) where the
+    /// placement gives one (0x007A3381), the yaw (+0x60 with +0x69) where it gives one (0x007A3398), and always the end
+    /// time (+0x64); a target it does not give is left as it was (a lunge's place, an earlier placement's yaw).
     pub fn place_toward(&mut self, target: Option<Vec3>, yaw: Option<f32>, end_ms: i32) {
-        self.target = target;
-        self.target_yaw = yaw;
+        self.target = target.or(self.target);
+        self.target_yaw = yaw.or(self.target_yaw);
         self.end_ms = end_ms;
     }
 

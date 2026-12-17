@@ -61,10 +61,11 @@
 //!    0x00653ECC). The requirements read the scripts' own lines and leave these out.
 //! 3. SHRIGHT of a negative int, and USHRIGHT: Paragon shifts with `wrapping_shr` (machine.rs), where the exe's are
 //!    other shifts (0x00A312BB, 0x00A3131C). No shipped script uses them.
-//! 4. WAITFOR fails the run where the game machine's implementer drops the state and goes on (slot 11 answers 0,
-//!    0x00A21F90). The shipped game makes no saved state.
-//! 5. A comparison with a NaN ends the run, where the exe's FCOM compares unordered and the run goes on.
-//! 6. MUL and DIV of two vectors end the run, where the exe passes them over.
+//! 4. Settled: WAITFOR refused by the game machine's implementer (slot 11 answers 0, 0x00A21F90) drops the frame and
+//!    the run goes on (machine/execution.rs).
+//! 5. Settled: a comparison with a NaN pushes 0 and the run goes on (machine/operators.rs `compare`).
+//! 6. Settled: MUL and DIV of two vectors, and SUB of a vector and a float, pop their operands, push nothing and the
+//!    run goes on (machine/operators.rs `arithmetic`).
 //! 7. Settled: module events run the campaign script and its add-ins (delivery.rs).
 //! 8. A drain stops at 10,000 events (`MOST_EVENTS_A_DISPATCH`); `UpdateState` (0x0064AE30) has no count.
 //! 9. Raises queued "now" that the exe runs inside its call (`World::queue_to` due now, the `delayed` flag,

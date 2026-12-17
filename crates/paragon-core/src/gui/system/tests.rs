@@ -270,7 +270,7 @@ fn scene_world(training: Option<i32>) -> crate::world::World {
         w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting {
             step: 1,
             kind,
-            event: None,
+            event: 0,
         });
     }
     w

@@ -59,6 +59,14 @@ fn cutscene_animatic_requests_movie_once_and_finishes_the_cut() {
                 GameMode::Movie
             );
         }
+        // The player's update is core's (`CutscenePlayer::update`), which asks through the one `PlayMovie` port
+        // (0x006DC680): its ducking cue is played with the request (0x006DC6FD), and not at all with movies off.
+        let cue = paragon_core::gui::sound::SoundRequest::Engine(paragon_core::audio::ducking::ON_MOVIE);
+        let cues = seam::rules(world)
+            .told_iter::<paragon_core::gui::sound::SoundRequest>()
+            .filter(|told| **told == cue)
+            .count();
+        assert_eq!(cues, usize::from(!disabled));
         let cuts = world.resource::<Cutscenes>();
         let playing = cuts.playing.as_ref().unwrap();
         assert!(playing.player.is_over());
@@ -294,9 +302,9 @@ fn a_skip_with_no_cutscene_does_nothing() {
     );
 }
 
-/// The walker's speed after the first of two settles in a frame, each frame.
+/// Whether the walker still faced away after the first of two settles in a frame, each frame.
 #[derive(Resource, Default)]
-struct Speeds(Vec<f32>);
+struct Speeds(Vec<bool>);
 
 /// When a creature is released from a scene in a frame, the frame's first settle after the release shall give it
 /// back its walker in that frame, and the release shall be carried out once: a later settle of the frame, or the
@@ -306,8 +314,8 @@ struct Speeds(Vec<f32>);
 fn a_release_is_settled_in_the_frame_it_is_made_and_once() {
     /// The frame whose rules release the creature.
     const RELEASE_FRAME: u32 = 2;
-    /// The speed the creature walks at between settles, which a settle of its release stops.
-    const WALKING: f32 = 1.0;
+    /// The facing the creature takes between settles, which a settle of its release gives back as it was let go.
+    const AWAY: paragon_core::math::Vec3 = paragon_core::math::Vec3::new(0.6, 0.8, 0.0);
 
     use crate::world::level::Walker;
     use paragon_core::conversation::scene_objects::{ReleasePlay, ReleaseShown};
@@ -330,7 +338,7 @@ fn a_release_is_settled_in_the_frame_it_is_made_and_once() {
         .init_resource::<Speeds>();
     let drawing =
         crate::scripting::objects::spawn_drawing(app.world_mut(), id, (Transform::IDENTITY, Walker::default()));
-    app.world_mut().get_mut::<Walker>(drawing).unwrap().speed = WALKING;
+    app.world_mut().get_mut::<Walker>(drawing).unwrap().orientation = AWAY;
     let release = move |mut releases: MessageWriter<ReleasePlay>, mut frame: Local<u32>| {
         *frame += 1;
         if *frame == RELEASE_FRAME {
@@ -346,18 +354,18 @@ fn a_release_is_settled_in_the_frame_it_is_made_and_once() {
     };
     let walk_again = |mut walkers: Query<&mut Walker>, mut speeds: ResMut<Speeds>| {
         for mut walker in &mut walkers {
-            speeds.0.push(walker.speed);
-            walker.speed = WALKING;
+            speeds.0.push(walker.orientation == AWAY);
+            walker.orientation = AWAY;
         }
     };
     app.add_systems(Update, (release, settle, walk_again, settle).chain());
     for _ in 0..=RELEASE_FRAME {
         app.update();
     }
-    assert_eq!(app.world().resource::<Speeds>().0, [WALKING, 0.0, WALKING]);
+    assert_eq!(app.world().resource::<Speeds>().0, [true, false, true]);
     assert_eq!(
-        app.world().get::<Walker>(drawing).unwrap().speed,
-        WALKING,
+        app.world().get::<Walker>(drawing).unwrap().orientation,
+        AWAY,
         "not settled again"
     );
 }

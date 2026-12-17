@@ -42,7 +42,7 @@ const BOOTS: i32 = 6;
 const CHOOSE: i32 = 255;
 const NO_SLOT: i32 = CHOOSE;
 /// The slot an item that is in no slot carries: a list location's (`ListItemLocation::FindItemLocation` 0x007CAA00).
-const LIST_LOCATION_SLOT: u64 = CHOOSE as u64;
+const LIST_LOCATION_SLOT: i32 = CHOOSE;
 /// The active weapon set of a creature that has never switched, and the other set.
 const SET_0: i32 = 0;
 const SET_1: i32 = 1;
@@ -257,4 +257,50 @@ fn watch_ops(ammo: u32) -> Vec<Op> {
         action(INT_TO_STRING, 1),
         action(PRINT_STRING, 2),
     ]
+}
+
+/// When a creature equips an item straight out of a placeable, the item shall leave the placeable as any item leaves
+/// its place (`ItemLocation::MoveItemTo` 0x00762990, `RemoveItemFromItsLocation` 0x00762100 at 0x00762AC5, the
+/// possessor told): `CCPlaceable::OnItemRemoved` (0x0074FC60) has the party forget the item as stored there
+/// (`ForgetStoredItem` 0x00636250).
+#[test]
+fn an_item_equipped_out_of_a_placeable_is_forgotten_as_stored_there() {
+    let mut b = Bench::new();
+    let chest = b.chest();
+    let c = b.stranger();
+    let sword = b.give(chest, "sword", 1);
+    b.w.party_state_mut().stored_items.insert(
+        sword,
+        crate::game::party::stored_items::StoredItem {
+            owner: c,
+            slot: MAIN as u32,
+            weapon_set: 0,
+        },
+    );
+    assert!(b.equip(c, sword, MAIN, ACTIVE));
+    assert!(b.w.backpack(chest).is_empty() && b.slot(c, MAIN) == Some(sword));
+    assert!(
+        !b.w.party_state().stored_items.contains_key(&sword),
+        "the chest's OnItemRemoved has the party forget the sword"
+    );
+}
+
+/// When the move into a creature's equipment puts the occupant out of its slot, the occupant shall go into the
+/// creature's backpack, for RestoreFollowerInventory's move too. Improvement over the exe: there the move's displaced
+/// list is dropped unread (`CCParty::ForScript_RestoreFollowerInventory` 0x00639290, `~ItemMove` 0x007616C0 empty) and
+/// the item is lost.
+#[test]
+fn an_item_a_move_puts_out_of_a_slot_goes_into_the_backpack() {
+    let mut b = Bench::new();
+    let c = b.stranger();
+    let [old, new] = [b.loose("sword"), b.loose("sword")];
+    assert!(b.equip(c, old, MAIN, ACTIVE));
+    let moved = b.with(|f| {
+        crate::game::items::inventory::with_flags(&mut f.game, crate::game::items::NO_WRAPPER_CHECK, |game| {
+            crate::game::items::equipment::equip_move(game, c, new, MAIN, 0)
+        })
+    });
+    assert_eq!(moved, Some(MAIN));
+    assert_eq!(b.slot(c, MAIN), Some(new));
+    assert!(b.in_pack(c, old), "the sword put out is in the backpack, not lost");
 }

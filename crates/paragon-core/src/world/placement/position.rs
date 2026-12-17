@@ -13,11 +13,16 @@ pub const SNAP_REACH: f32 = 10.0;
 /// 0x006B1896).
 pub const NEAREST_FREE_REACH: f32 = 1.0;
 
-/// A creature put at `at` through the snap, kept for the host to move: SetPosition's end for a plain move (the remote
-/// control's `paragon/setposition`). Answers where it landed.
+/// A creature put at `at` through the snap, kept for the host to move: `CCCreature::SnapToGround`'s (0x006B1790) own
+/// `SetPosition(spot, 0)` (0x006B18FD), which stores nothing where the spot is the creature's place already
+/// (0x0069555E) and runs OnPositionChanged with the snap's +0x774 byte set, so it does not snap again (0x006B5F20).
+/// Asked of the creature's own place by `EndManualPlacement` (0x006BA870) and a trap's controller test, and of another
+/// place by the remote control's `paragon/setposition`. Answers where it landed.
 pub fn put_with_snap(world: &mut World, tables: &dyn Data, object: u32, at: Vec3) -> Vec3 {
     let landed = snap_placement(world, tables, object, at);
-    apply_position(world, object, landed);
+    if world.place(object).is_some_and(|p| p.position != landed) {
+        apply_position(world, object, landed);
+    }
     landed
 }
 
