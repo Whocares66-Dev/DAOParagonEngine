@@ -136,9 +136,7 @@ pub fn with_own_stamp_lifted<T>(
     soft: bool,
     claim: impl FnOnce(&mut World) -> T,
 ) -> T {
-    let lifted = world
-        .walk_grid_of_mut(attacker)
-        .is_some_and(|g| g.lift_creature(attacker));
+    let lifted = crate::ai::movement::creature_stamps::lift_obstacle(world, attacker);
     let out = claim(world);
     // The branch at 0x006A8F7D skips PlaceObstacle if the attacker had no stamp.
     if lifted {

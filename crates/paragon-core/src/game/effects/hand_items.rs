@@ -92,9 +92,10 @@ pub(crate) fn hand_item_equipped(game: &mut Game<'_>, creature: u32, item: u32) 
 /// a creature un-ghosted inside a wall or another creature is moved to the nearest safe place). Nothing for an id
 /// that names no creature.
 ///
-/// Left: the pathfinder's obstacle (`LiftObstacle` on a change, `PlaceObstacle` at the end), the walk grid's, which
-/// reads the state.
+/// Lift on a change (0x006BBFEE), then place after the controller settles even if the flag stayed
+/// the same (0x006BC010, 0x006BC03B).
 pub(crate) fn set_ghost(game: &mut Game<'_>, creature: u32, ghost: i32) {
+    use crate::ai::movement::creature_stamps;
     let Some(was) = game.world.creature(creature).map(|c| c.controller.ghost) else {
         return;
     };
@@ -106,6 +107,7 @@ pub(crate) fn set_ghost(game: &mut Game<'_>, creature: u32, ghost: i32) {
                 remove_hand_item_effect(game, item, GHOST_ABILITY);
             }
         }
+        creature_stamps::lift_obstacle(game.world, creature);
     }
     let had = crate::world::placement::has_controller(game.world, game.tables, creature);
     if let Some(c) = game.world.creature_mut(creature) {
@@ -116,6 +118,7 @@ pub(crate) fn set_ghost(game: &mut Game<'_>, creature: u32, ghost: i32) {
     } else if !had && ghost == 0 {
         game.world.create_physics_controller(game.tables, creature);
     }
+    creature_stamps::place_current_obstacle(game.world, game.tables, creature, None);
 }
 
 /// What `CCCreature::ReapplyGoreThreshold` (0x006B19B0) does to the hand items' effects around the weapon models'

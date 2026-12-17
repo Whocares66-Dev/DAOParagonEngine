@@ -2,8 +2,8 @@
 //! life events (DAOLib's dev/PATHFINDING.md section 12, lib-agent-2's reading of CCCreature::PlaceObstacle 0x006A3BC0
 //! and its callers). What a stamp writes is [`crate::ai::pathfinding::grid::WalkGrid`]'s (`place_creature`,
 //! `lift_creature`: the grid's bytes are written there alone); this is the one rule that says which creature has one,
-//! where and how. Command stops, searches, death and revival update the grid in the world pass so the next
-//! creature can use it immediately. The frame sync ([`sync_stamps`]) handles the drawings' position and ghost
+//! where and how. Position, movement, activity, ghost and life changes update the grid in the world pass so the next
+//! creature can use it immediately. The frame sync ([`sync_stamps`]) handles the drawings' position
 //! changes, pending controller stops and removal of drawings that left the scene.
 //!
 //! Walking and running creatures place soft stamps (counters only). Standing, turning and stopping creatures
@@ -119,19 +119,26 @@ impl<'a, 's> StampComponentsItem<'a, 's> {
     }
 }
 
+/// MovementPath::LiftObstacle (0x00A627D0) removes a footprint from the creature's own area.
+/// MeleeRingSpot needs to know whether one existed.
+pub(crate) fn lift_obstacle(world: &mut World, id: u32) -> bool {
+    world.walk_grid_of_mut(id).is_some_and(|grid| grid.lift_creature(id))
+}
+
 /// The death hook (0x006B3620) leaves the footprint of a DecayBehaviour 2 corpse in place.
 pub(crate) fn lift_on_death(world: &mut World, tables: &dyn Data, id: u32) {
-    if crate::game::combat::decay::behaviour(world, tables, id) != DECAY_KEPT
-        && let Some(grid) = world.walk_grid_of_mut(id)
-    {
-        grid.lift_creature(id);
+    if crate::game::combat::decay::behaviour(world, tables, id) != DECAY_KEPT {
+        lift_obstacle(world, id);
     }
 }
 
 /// Read the controller from its drawing when it is not borrowed by the command step.
-pub(crate) fn place_current_obstacle(world: &mut World, tables: &dyn Data, id: u32) {
+pub(crate) fn place_current_obstacle(world: &mut World, tables: &dyn Data, id: u32, motion: Option<super::Motion>) {
+    if world.walk_grid_of(id).is_none() {
+        return;
+    }
     let space = crate::game::combat::attack::reach::per_space(world, tables, id);
-    let soft = tables.controller_motion(world, id) == Some(super::Motion::Moving);
+    let soft = motion.or_else(|| tables.controller_motion(world, id)) == Some(super::Motion::Moving);
     place_obstacle(world, id, space, soft);
 }
 

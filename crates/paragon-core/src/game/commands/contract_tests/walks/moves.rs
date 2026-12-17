@@ -375,6 +375,24 @@ fn a_walker_not_drawn_is_carried_to_its_place_by_its_moves_own_runs() {
     assert_eq!(s.completes(c), [(MOVE_TO_LOCATION, SUCCESSFUL)]);
 }
 
+/// An undrawn creature's MoveUpdate owns its controller when it sets the new position.
+#[test]
+fn an_undrawn_walk_uses_the_live_motion_for_each_new_footprint() {
+    let (mut s, c) = walker(false);
+    send(&mut s, c, GOAL);
+    for _ in 0..MOST_FRAMES {
+        s.frame(FRAME_MS);
+        let at = s.w.place(c).unwrap().position;
+        if away(&s, c, START) > 1.0 {
+            let stamp = s.w.walk_grid_of(c).unwrap().creature_stamp(c).unwrap();
+            assert_eq!(stamp.position, at.xy());
+            assert!(stamp.soft, "the walker is still in motion");
+            return;
+        }
+    }
+    panic!("walker never moved");
+}
+
 /// Whenever a walker is drawn, its move's runs shall never move it: its controller's update in the client pass does,
 /// which a body with no movement clips has none of. [MoveUpdate 0x007A94EC (the controller's drawn byte)]
 #[test]

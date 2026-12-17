@@ -65,7 +65,7 @@ impl<N> MovementController<N> {
             if stepped.length_squared() > MOVED_SQUARED {
                 world.insert_move_direction(object, stepped);
             }
-            placement::set_undrawn_position(game.world, game.tables, object, to, &mut self.capsule);
+            placement::set_undrawn_position(game.world, game.tables, object, to, self.motion, &mut self.capsule);
         }
         if let Some(o) = game.world.place_mut(object) {
             o.orientation = facing;

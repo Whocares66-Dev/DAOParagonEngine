@@ -111,10 +111,8 @@ pub(crate) fn on_revive(world: &mut World, tables: &dyn Data, creature: u32) {
     if let Some(look) = world.look_at(creature) {
         look.enable(); // LookAt::Enable CALL 0x006CAB00 at 0x006B369D
     }
+    place_current_obstacle(world, tables, creature, None); // CALL 0x006A3BC0 at 0x006B36A4
     world.create_physics_controller(tables, creature); // CALL 0x006B1ED0 at 0x006B36BB
-    // The exe places before creating the controller, then OnPositionChanged places again if the
-    // capsule snaps to safety. Write the settled footprint once, before the next creature searches.
-    place_current_obstacle(world, tables, creature);
     crate::ai::ai_level::update_ai_level(world, creature); // JMP EDX at 0x006B36CB, slot 0x154
 }
 

@@ -1,6 +1,7 @@
 //! Ground snapping and position-change bookkeeping.
 
 use super::{SafeProbe, SafeSearch, has_controller, placement_overlaps, safe_probe};
+use crate::ai::movement::{Motion, creature_stamps};
 use crate::ai::pathfinding::placement::SafeLocationAsk;
 use crate::game::combat::aoe;
 use crate::gui::GameMode;
@@ -30,7 +31,7 @@ pub fn put_with_snap(world: &mut World, tables: &dyn Data, object: u32, at: Vec3
 /// The controller has already selected the point. Its nested SetPosition must not snap again.
 pub(crate) fn apply_snap(world: &mut World, tables: &dyn Data, object: u32, landed: Vec3) {
     if world.place(object).is_some_and(|p| p.position != landed) {
-        apply_position(world, tables, object, landed);
+        apply_position(world, tables, object, landed, None);
     }
 }
 
@@ -57,7 +58,7 @@ pub(crate) fn set_position(world: &mut World, tables: &dyn Data, object: u32, p:
     } else {
         p
     };
-    apply_position(world, tables, object, position);
+    apply_position(world, tables, object, position, None);
 }
 
 /// SetPosition for an undrawn walk (`MoveUpdate` 0x007A9130 -> `SetPosition` 0x00695540). A short step leaves the
@@ -70,6 +71,7 @@ pub(crate) fn set_undrawn_position(
     tables: &dyn Data,
     object: u32,
     to: Vec3,
+    motion: Motion,
     capsule: &mut Option<(Vec3, Vec3)>,
 ) {
     let Some(place) = world.place(object) else { return };
@@ -91,10 +93,10 @@ pub(crate) fn set_undrawn_position(
         *capsule = Some((to, feet));
         to
     };
-    apply_position(world, tables, object, position);
+    apply_position(world, tables, object, position, Some(motion));
 }
 
-fn apply_position(world: &mut World, tables: &dyn Data, object: u32, position: Vec3) {
+fn apply_position(world: &mut World, tables: &dyn Data, object: u32, position: Vec3, motion: Option<Motion>) {
     let Some(place) = world.place_mut(object) else {
         return;
     };
@@ -108,16 +110,22 @@ fn apply_position(world: &mut World, tables: &dyn Data, object: u32, position: V
     }
     world.after_set_location(object);
     if kind == Some(ObjectType::Creature) {
-        on_position_changed(world, tables, object, position);
+        on_position_changed(world, tables, object, position, motion);
     }
 }
 
 /// `CCCreature::OnPositionChanged` (0x006B5EF0) after the controller has settled. First
 /// move the attached effects (0x006B5FC3), then sample the new cell (0x006B6084) and
 /// vegetation (0x006B60F8) before refreshing the creature's own crossings (0x006B610A).
-fn on_position_changed(world: &mut World, tables: &dyn Data, object: u32, position: Vec3) {
+fn on_position_changed(world: &mut World, tables: &dyn Data, object: u32, position: Vec3, motion: Option<Motion>) {
     aoe::move_linked_objects(world, object);
     crate::audio::movement_sound_state::update_position_sound(world, tables, object, position);
+    // OnPositionChanged lifts even a retained corpse (0x006B609C). PlaceObstacle (0x006B60A3)
+    // uses the settled feet and the live controller, which MoveUpdate may currently own.
+    if let Some(grid) = world.walk_grid_of_mut(object) {
+        grid.lift_creature(object);
+        creature_stamps::place_current_obstacle(world, tables, object, motion);
+    }
     aoe::refresh_trigger_membership(world, object);
 }
 

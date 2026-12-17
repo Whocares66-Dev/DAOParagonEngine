@@ -753,6 +753,36 @@ fn stamp_of(w: &World, area: u32, c: u32) -> Option<CreatureStamp> {
     w.walk_grid(area).unwrap().creature_stamp(c).copied()
 }
 
+/// SetActive (0x006B5E27, 0x006B5E30) updates the grid while processing a script.
+#[test]
+fn activity_changes_block_and_open_a_route_before_frame_sync() {
+    let (mut world, id, area) = alive_in_its_area();
+    let crosses = |world: &World| {
+        world
+            .walk_grid(area)
+            .unwrap()
+            .direct(Vec2::new(2.0, 5.0), Vec2::new(8.0, 5.0), Mover::default())
+    };
+    assert!(crosses(&world));
+    world.set_active(id, true);
+    assert!(!crosses(&world), "even an already active creature is placed");
+    world.set_active(id, false);
+    assert!(crosses(&world), "a deactivated creature is lifted");
+    world.set_active(id, true);
+    assert!(!crosses(&world), "reactivation blocks the route again");
+}
+
+/// SetGhost changes the obstruction before the next grid read (0x006BBFEE, 0x006BC010, 0x006BC03B).
+#[test]
+fn ghost_changes_replace_the_live_footprint_before_frame_sync() {
+    let (mut world, id, area) = alive_in_its_area();
+    sync_drawn(&mut StampSync::default(), &mut world, area, &Decay(DECAYS), &[id]);
+    for ghost in [true, false] {
+        crate::game::effects::hand_items::set_ghost(&mut crate::game::Game::bare(&mut world), id, i32::from(ghost));
+        assert_eq!(stamp_of(&world, area, id).unwrap().ghost, ghost);
+    }
+}
+
 /// Open item W3: at the host's sync after the world's pass, the creature's movement shall stamp a drawn creature that
 /// is alive and active, hard where it stands, and lift the stamp of one that has died, been made inactive or is no
 /// longer drawn. [PlaceObstacle 0x006A3BC0: 0x006A3BCC, 0x006A3BD2; the death hook 0x006B3620; SetActive 0x006B5D90; a

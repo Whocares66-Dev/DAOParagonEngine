@@ -219,7 +219,14 @@ fn undrawn_walk_accumulates_short_steps_from_the_capsule_on_a_slope() {
     for step in 1..=301 {
         let was = world.place(c).unwrap().position;
         let x = step as f32 * 0.02;
-        super::set_undrawn_position(&mut world, &Slope, c, Vec3::new(x, 0.0, was.z), &mut capsule);
+        super::set_undrawn_position(
+            &mut world,
+            &Slope,
+            c,
+            Vec3::new(x, 0.0, was.z),
+            crate::ai::movement::Motion::Moving,
+            &mut capsule,
+        );
         let z = world.place(c).unwrap().position.z;
         if step <= 11 {
             assert_eq!(z, 0.0, "keep the threshold until squared displacement exceeds 0.05");
@@ -234,7 +241,14 @@ fn undrawn_walk_accumulates_short_steps_from_the_capsule_on_a_slope() {
     }
     // An external placement between updates invalidates the previous capsule.
     world.place_mut(c).unwrap().position = Vec3::X;
-    super::set_undrawn_position(&mut world, &Slope, c, Vec3::new(1.02, 0.0, 0.0), &mut capsule);
+    super::set_undrawn_position(
+        &mut world,
+        &Slope,
+        c,
+        Vec3::new(1.02, 0.0, 0.0),
+        crate::ai::movement::Motion::Moving,
+        &mut capsule,
+    );
     assert_eq!(world.place(c).unwrap().position.z, 0.0);
 }
 
@@ -258,7 +272,14 @@ fn an_undrawn_walk_without_a_controller_keeps_the_supplied_height() {
         Vec3::new(1.0, 0.0, 0.0),
         Vec3::new(2.0, 0.0, 3.0),
     ] {
-        super::set_undrawn_position(&mut world, &Slope, c, step, &mut capsule);
+        super::set_undrawn_position(
+            &mut world,
+            &Slope,
+            c,
+            step,
+            crate::ai::movement::Motion::Moving,
+            &mut capsule,
+        );
         assert_eq!(world.place(c).unwrap().position, step);
         assert!(capsule.is_none());
     }
@@ -280,7 +301,14 @@ fn manual_placement_keeps_the_supplied_height_with_or_without_physics() {
         world.place_mut(c).unwrap().placement.manual = true;
         let staged = Vec3::new(3.0, 0.0, 5.0);
         let mut capsule = None;
-        super::set_undrawn_position(&mut world, &Slope, c, staged, &mut capsule);
+        super::set_undrawn_position(
+            &mut world,
+            &Slope,
+            c,
+            staged,
+            crate::ai::movement::Motion::Moving,
+            &mut capsule,
+        );
         assert_eq!(world.place(c).unwrap().position, staged);
         assert!(capsule.is_none());
     }

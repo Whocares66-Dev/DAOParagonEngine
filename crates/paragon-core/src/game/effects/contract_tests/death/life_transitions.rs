@@ -74,6 +74,10 @@ fn obstacle_at_death_opens_the_route_unless_the_corpse_stays() {
         });
         assert!(w.creature_dead(c));
         assert_eq!(can_cross(&w, c), decay != 2, "decay {decay}");
+        let moved = w.walk_grid_of(c).unwrap().centre(14, 10);
+        crate::world::placement::set_position(&mut w, &Decay(decay), c, moved, false);
+        assert!(can_cross(&w, c), "moving the corpse lifts the original obstacle");
+        assert!(w.walk_grid_of(c).unwrap().creature_stamp(c).is_none());
     }
 }
 

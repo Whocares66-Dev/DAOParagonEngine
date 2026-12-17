@@ -63,6 +63,9 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
     let mut w = World::default();
     let area = area_with(&mut w);
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(20.0, 20.0, 0.0));
+    w.set_dead_for_test(c, false);
+    let grid = crate::ai::pathfinding::grid::WalkGrid::test_grid(vec![0; 6400], 80);
+    crate::test_support::give_walk_grid(&mut w, c, grid);
     let run = |w: &mut World, to: Vec3| {
         #[rustfmt::skip]
         let ops = vec![
@@ -74,6 +77,12 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
             Op::Action { command: SET_POSITION, args: 3 },
         ];
         run_with(w, Some(&Crate), OBJECT_INVALID, ops);
+        let grid = w.walk_grid_of(c).unwrap();
+        assert_eq!(
+            grid.creature_stamp(c).map(|s| s.position),
+            Some(w.place(c).unwrap().position.xy()),
+            "SetPosition must move the obstacle to the settled location before another script runs"
+        );
     };
     run(&mut w, Vec3::new(5.0, 0.0, 0.0));
     assert_eq!(w.place(c).unwrap().position, Vec3::new(6.5, 0.0, 7.0));

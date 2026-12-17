@@ -2,7 +2,7 @@
 //! placeable lookup (`CCCreature::PathBlocker` 0x006A7E10).
 
 use super::{PathCall, PathContext, mover_of};
-use crate::ai::movement::creature_stamps::{place_current_obstacle, place_obstacle};
+use crate::ai::movement::creature_stamps::{lift_obstacle, place_current_obstacle, place_obstacle};
 use crate::ai::pathfinding::area_grids::PathfinderMover;
 use crate::ai::pathfinding::request_path::{Answer, PathSearch};
 use crate::math::{Vec2, Vec3};
@@ -94,11 +94,9 @@ pub fn request_path(
                 .is_some_and(|t| t.kind == crate::world::state::object::ObjectType::Creature)
     });
     let lift = world.slice().time_part(object, "lift");
-    let participants = [Some(object), target];
-    for id in participants.into_iter().flatten() {
-        if let Some(grid) = world.walk_grid_of_mut(id) {
-            grid.lift_creature(id);
-        }
+    lift_obstacle(world, object);
+    if let Some(id) = target {
+        lift_obstacle(world, id);
     }
     drop(lift);
     // The rays of RequestPath's end repairs (NearestFree, FanSearch: IsLocationSafe 0x0073DE70) count the other
@@ -139,7 +137,7 @@ pub fn request_path(
     // A cancelled walk can still have a soft stamp even though the creature has stopped.
     place_obstacle(world, object, mover.size, soft);
     if let Some(id) = target {
-        place_current_obstacle(world, tables, id);
+        place_current_obstacle(world, tables, id, None);
     }
     drop(lift);
     let ground = |world: &World, at: Vec2| world.walk_grid_of(object).map_or(0.0, |grid| grid.cell_height(at));

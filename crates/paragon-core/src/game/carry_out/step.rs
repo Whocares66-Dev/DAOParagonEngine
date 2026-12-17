@@ -84,12 +84,11 @@ impl StepCx<'_, '_> {
     /// (0x006A9455). The command owns the walker, so use its state here and consume the pending placement.
     pub(super) fn stop_movement<N>(&mut self, controller: &mut MovementController<N>, request_stop: bool) {
         controller.stop_movement(request_stop);
-        let space = crate::game::combat::attack::reach::per_space(self.game.world, self.game.tables, self.object);
-        crate::ai::movement::creature_stamps::place_obstacle(
+        crate::ai::movement::creature_stamps::place_current_obstacle(
             self.game.world,
+            self.game.tables,
             self.object,
-            space,
-            controller.stamps_soft(),
+            Some(controller.motion),
         );
         controller.obstacle_due = false;
     }
