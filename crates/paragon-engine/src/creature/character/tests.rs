@@ -164,6 +164,17 @@ fn alistair_chest_template_failure_reaches_both_assembly_paths() {
         assert!(error.contains("read error") && error.contains(&chest_file), "{error}");
     }
 
+    // The same chest is irrelevant once he has taken it off. Failing to read it
+    // must not masquerade as a shapeshift and discard Alistair's morph.
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), CoreVec3::ZERO);
+    let stripped = world.add(ObjectType::Creature, UTC, UTC, area, CoreVec3::ZERO);
+    world.model_state_mut(stripped).unwrap().appearance = look.appearance;
+    let worn = crate::world::level::creature_spawn::creature_look(&install, &world, stripped).unwrap();
+    assert!(!look.head_morph.is_empty());
+    assert_eq!(worn.head_morph, look.head_morph);
+    assert!(worn.equipment.is_empty());
+
     std::fs::remove_file(&live_chest).unwrap();
     std::fs::create_dir(&live_chest).unwrap();
     let live = vec![LookItem::of_template(4, "live_525_chest")];
