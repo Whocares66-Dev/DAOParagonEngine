@@ -272,6 +272,8 @@ pub struct RestartVoice(pub VoiceSlot);
 pub struct VoiceAnswered {
     pub speak: Speak,
     pub started: bool,
+    /// Stop the previous face even when the replacement failed to resolve (0x00A5DAD0).
+    pub stopped_previous: bool,
     /// The speaker's `HasVoice` (0x00A5C9D0) after the call: the voice started, or one it still gives.
     pub has_voice: bool,
 }
@@ -280,6 +282,7 @@ pub struct VoiceAnswered {
 #[derive(Message, Clone, Copy, Debug)]
 pub struct VoiceBegan {
     pub slot: VoiceSlot,
+    pub speaker: Option<u32>,
     pub seconds: f32,
 }
 
@@ -312,6 +315,12 @@ pub struct MixerVoice {
     /// ([`paragon_core::game_modes::chargen::gui_paperdoll::paper_creature_voice_at_listener`]): it then follows no one
     /// ([`paragon_core::audio::voice_play::voice_follows_model`]).
     pub at_listener: bool,
+}
+
+/// IsVoicePlaying (0x00A5C9EC) and PlayVoice (0x00A5DABE) ask IsPlaying(1):
+/// the event needs an active channel (0x005C05CE). A tone has its own player.
+fn voice_playing(voice: Option<&MixerVoice>, mixer: &mixer::Mixer) -> bool {
+    voice.is_none_or(|v| v.voices.iter().any(|&id| mixer.is_sounding(id)))
 }
 
 pub(crate) fn register_sound(app: &mut App) {
@@ -374,6 +383,11 @@ pub(crate) struct SpeakScratch {
 }
 
 impl SpeakScratch {
+    /// A resolved model voice attached to the face before its first audible frame.
+    pub(crate) fn waiting(&self, speaker: u32) -> bool {
+        self.parked.iter().any(|p| p.speaker == Some(speaker))
+    }
+
     fn clear(&mut self) {
         self.parked.clear();
         self.sounding.clear();
@@ -469,9 +483,6 @@ pub(crate) fn speak(
         }
         return;
     }
-    let same_voice = |slot: VoiceSlot, speaker: Option<u32>, s: &Speaking, active_speaker: Option<&VoiceSpeaker>| {
-        s.0 == slot || speaker.is_some_and(|who| active_speaker == Some(&VoiceSpeaker(who)))
-    };
     for Hush(slot) in hushes.read() {
         let slot = *slot;
         stop_where(
@@ -510,64 +521,52 @@ pub(crate) fn speak(
         let matches_request = |other_slot: VoiceSlot, other_speaker: Option<u32>| {
             other_slot == s.slot || s.speaker.is_some_and(|who| other_speaker == Some(who))
         };
-        let previous_playing = playing.iter().any(|(e, active_slot, active_speaker, _)| {
-            !state.stopped.contains(&e) && same_voice(s.slot, s.speaker, active_slot, active_speaker)
-        }) || state.parked.iter().any(|p| matches_request(p.slot, p.speaker))
-            || state.due.iter().any(|p| matches_request(p.slot, p.speaker));
-        // `PlayVoice` 0x00A5DA60 checks the speaking model's active voice across all slots: when `keep_previous` is
-        // set, an active voice refuses the new one without stopping anything; when not keeping, the speaker's (and
-        // slot's) previous voice and any matching event instances are stopped before the new voice starts.
-        if let Some(keep_previous) = s.keep_previous {
-            // `Resolve` (0x005BA530): the line's event found, and one of its own event of the ambient voice categories
-            // refused while `sound_settings` row 1's limit play (0x005BA66C; DAOLib AUDIO.md Q10), a line played through
-            // its set's template never; the count is the last frame's (the manager's +0x58, read at 0x005BA68E), so a
-            // voice a forced sound set line stopped just now is still one of them.
-            let event = s.clip.event.as_deref();
+        let same_voice =
+            |slot: &Speaking, speaker: Option<&VoiceSpeaker>| matches_request(slot.0, speaker.map(|speaker| speaker.0));
+        let pending = |p: &Speak| matches_request(p.slot, p.speaker);
+        // A face waiting to start, or a wave still loading, counts for HasVoice
+        // but has no active channel to block a keeping request.
+        let active = playing
+            .iter()
+            .find(|(e, slot, speaker, _)| !state.stopped.contains(e) && same_voice(slot, *speaker));
+        let previous = active.is_some() || state.parked.iter().chain(&state.due).any(pending);
+        let sounding =
+            active.is_some_and(|(_, _, _, voice)| mixer.as_deref().is_none_or(|mixer| voice_playing(voice, mixer)));
+        let event = s.clip.event.as_deref();
+        let order = if let Some(keep_previous) = s.keep_previous {
+            // Resolve checks the previous frame's ambient count (0x005BA68E), including
+            // any sound-set voice a forced request just stopped.
             let resolves = mixer.as_deref().is_none_or(|mixer| {
                 s.clip.tone.is_some() || event.is_some_and(|e| creature_sound::event_allowed(mixer, e, "voice"))
             });
-            let order = paragon_core::audio::voice_play::play_voice(keep_previous, previous_playing, resolves);
-            if order.stop_previous {
-                stop_where(
-                    &playing,
-                    &|active_slot, active_speaker| same_voice(s.slot, s.speaker, active_slot, active_speaker),
-                    &mut state.stopped,
-                    &mut commands,
-                    &mut mixer,
-                );
-                state.parked.retain(|p| !matches_request(p.slot, p.speaker));
-                state.sounding.retain(|p| !matches_request(p.slot, p.speaker));
-                state.due.retain(|p| !matches_request(p.slot, p.speaker));
-                if let (Some(mixer), Some(event)) = (mixer.as_mut(), event) {
-                    mixer.stop_sound(&event.asked);
-                }
-            }
-            if !order.start {
-                answered.write(VoiceAnswered {
-                    speak: s.clone(),
-                    started: false,
-                    has_voice: previous_playing,
-                });
-                continue;
-            }
+            paragon_core::audio::voice_play::play_voice(keep_previous, sounding, resolves)
         } else {
-            stop_where(
-                &playing,
-                &|active_slot, active_speaker| same_voice(s.slot, s.speaker, active_slot, active_speaker),
-                &mut state.stopped,
-                &mut commands,
-                &mut mixer,
-            );
-            state.parked.retain(|p| !matches_request(p.slot, p.speaker));
-            state.sounding.retain(|p| !matches_request(p.slot, p.speaker));
-            state.due.retain(|p| !matches_request(p.slot, p.speaker));
+            // A cut's ActionSpeakLine owns its slot and never calls StopByPath.
+            paragon_core::audio::voice_play::PlayVoice {
+                stop_previous: true,
+                start: true,
+            }
+        };
+        if order.stop_previous {
+            stop_where(&playing, &same_voice, &mut state.stopped, &mut commands, &mut mixer);
+            state.parked.retain(|p| !pending(p));
+            state.sounding.retain(|p| !pending(p));
+            state.due.retain(|p| !pending(p));
+            if s.keep_previous.is_some()
+                && let (Some(mixer), Some(event)) = (mixer.as_mut(), event)
+            {
+                mixer.stop_sound(&event.asked);
+            }
         }
-        // `PlayVoice` answered true: the voice the speaker's face (or the call itself) starts.
         answered.write(VoiceAnswered {
             speak: s.clone(),
-            started: true,
-            has_voice: true,
+            started: order.start,
+            stopped_previous: order.stop_previous,
+            has_voice: order.start || (previous && !order.stop_previous),
         });
+        if !order.start {
+            continue;
+        }
         if s.speaker.is_some() {
             state.parked.push(s.clone());
         } else {
@@ -623,6 +622,7 @@ pub(crate) fn sound_voices(
         debug!("voice {} ({:.2} s)", s.clip.line, s.clip.seconds);
         began.write(VoiceBegan {
             slot: s.slot,
+            speaker: s.speaker,
             seconds: s.clip.seconds,
         });
         state.sounding.retain(|p| p.slot != s.slot);

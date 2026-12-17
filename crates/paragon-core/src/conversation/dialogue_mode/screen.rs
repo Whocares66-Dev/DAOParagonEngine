@@ -278,9 +278,13 @@ impl DialogueMode {
         }
     }
 
-    /// The conversation's voice began, `seconds` long, at `now`: a voice pending ends then.
+    pub fn waiting_for_voice(&self) -> bool {
+        self.screen.voice_until == Some(f32::INFINITY)
+    }
+
+    /// Resolve a pending start. A cancelled voice has no time left to play.
     pub fn voice_began(&mut self, now: f32, seconds: f32) {
-        if self.screen.voice_until == Some(f32::INFINITY) {
+        if self.waiting_for_voice() {
             self.screen.voice_until = Some(now + seconds);
         }
     }

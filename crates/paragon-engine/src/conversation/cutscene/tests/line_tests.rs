@@ -571,6 +571,64 @@ fn failed_cut_after_choice_voices_the_ordinary_line_once() {
     assert!(s.mode().offered());
 }
 
+/// ShowLine only skips PlayVoice for NoVOIngame (0x0068E916). A missing
+/// recording still stops this speaker's bark, leaving another creature alone.
+#[test]
+fn missing_dialogue_clip_interrupts_its_speaker_but_no_vo_skips_play_voice() {
+    for no_voice in [false, true] {
+        let mut npc = line(Kind::Npc, 11, Some(1));
+        npc.no_vo_in_game = Some(u8::from(no_voice));
+        let mut s = Stage::new(vec![npc, line(Kind::Player, 20, None)], None);
+        let speaker = s.mode().speaker().unwrap();
+        let hero = rules::rules(s.app.world()).hero();
+        let world = s.app.world_mut();
+        world.insert_resource(audio::Voices(Arc::new(audio::Silent)));
+        let bark = world
+            .spawn((audio::Speaking(VoiceSlot::Bark(s.owner)), audio::VoiceSpeaker(speaker)))
+            .id();
+        let other = world
+            .spawn((audio::Speaking(VoiceSlot::Bark(s.player)), audio::VoiceSpeaker(hero)))
+            .id();
+        s.tick(1);
+        assert_eq!(s.app.world().get_entity(bark).is_ok(), no_voice);
+        assert!(s.app.world().get_entity(other).is_ok());
+    }
+}
+
+/// During face pre-roll the dialogue waits for the model's event. Cancelling
+/// the pending line cannot leave it waiting for a StartVoice that never arrives.
+#[test]
+fn dialogue_wait_ends_when_its_pending_voice_is_stopped_or_replaced() {
+    for replace in [false, true] {
+        let mut npc = line(Kind::Npc, 11, Some(1));
+        npc.no_vo_in_game = Some(0);
+        let mut s = Stage::new(vec![npc, line(Kind::Player, 20, None)], None);
+        s.tick(1);
+        assert!(s.mode().voice_speaking(100.0));
+        let speaker = s.mode().speaker().unwrap();
+        let world = s.app.world_mut();
+        world.write_message(paragon_core::animation::play::StopVoice {
+            object: speaker,
+            cancel_fade: true,
+        });
+        if replace {
+            let slot = VoiceSlot::Bark(s.owner);
+            let clip = world.resource::<audio::Voices>().voice("bank", 20, false).unwrap();
+            world.write_message(Speak {
+                slot,
+                speaker: Some(speaker),
+                clip,
+                reverb: String::new(),
+                keep_previous: Some(true),
+            });
+            world.write_message(audio::StartVoice { slot });
+        }
+        s.tick(2);
+        assert_eq!(s.mode().voice_speaking(1.0), replace);
+        assert!(!s.mode().voice_speaking(6.0));
+    }
+}
+
 /// A loose voice sample with no matching event gets a refusal from PlayVoice (0x00A5DA60).
 /// ShowLine (0x0068E250) has no voice to wait for and offers the reply immediately.
 #[test]

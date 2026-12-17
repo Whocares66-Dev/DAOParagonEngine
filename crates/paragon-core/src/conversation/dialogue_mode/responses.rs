@@ -178,7 +178,7 @@ impl DialogueMode {
     /// request stops its previous voice before Resolve (0x00A5DA60), so a refusal leaves no
     /// event and a zero-length line. Offer its replies once, even if the sample had a duration.
     pub fn voice_refused(&mut self, talk: &mut Talk<'_>, speaker: u32) {
-        if self.speaker() != Some(speaker) || self.plays_cut() || self.screen.voice_until != Some(f32::INFINITY) {
+        if self.speaker() != Some(speaker) || self.plays_cut() || !self.waiting_for_voice() {
             return;
         }
         self.screen.has_voice = false;

@@ -360,12 +360,12 @@ fn cry_app() -> (App, u32, Entity) {
     install.add_virtual_file(
         "test",
         "sst_ss_a.gda",
-        test_table(&["ID", "Count"], &[&[Int(1), Int(1)]]),
+        test_table(&["ID", "Count"], &[&[Int(1), Int(1)], &[Int(18), Int(1)]]),
     );
     install.add_virtual_file(
         "test",
         "sse_ss_a.gda",
-        test_table(&["ID", "StrID"], &[&[Int(100), Int(7)]]),
+        test_table(&["ID", "StrID"], &[&[Int(100), Int(7)], &[Int(1800), Int(7)]]),
     );
     let mut app = sound_app(Arc::new(install));
     app.init_resource::<Assets<Pcm>>()
@@ -420,6 +420,136 @@ fn event_only_cry_survives_its_own_hush() {
         panic!("expected one wave")
     };
     assert!(mixer.alive(id) && !mixer.is_stopping(id));
+}
+
+/// At 0x0069FF03 a forced line asks HasVoice, including a voice parked on
+/// the face before its first audible frame. No Speaking entity exists yet.
+#[test]
+fn combat_death_replaces_a_dialogue_voice_waiting_for_its_face() {
+    use crate::audio::{SpeakScratch, Speaking, VoiceClip, VoiceSlot, VoiceSpeaker};
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let (mut app, creature, figure) = cry_app();
+    app.update();
+    crate::creature::face::attach_line_face(app.world_mut(), figure, &install);
+    app.world_mut().resource_mut::<SpeakScratch>().parked.push(Speak {
+        slot: VoiceSlot::Conversation,
+        speaker: Some(creature),
+        clip: VoiceClip {
+            line: "36454_m".into(),
+            event: None,
+            seconds: 3.0,
+            tone: None,
+        },
+        reverb: String::new(),
+        keep_previous: Some(false),
+    });
+    app.world_mut().write_message(SoundRequest::SoundSet {
+        creature,
+        set: "ss_a".into(),
+        entry: 18, // PlaySoundSet forces COMBAT DEATH even when the script does not.
+        probability: 1.0,
+        force: false,
+    });
+    app.update();
+    let world = app.world_mut();
+    let stops = world.resource::<Messages<paragon_core::animation::play::StopVoice>>();
+    assert!(
+        stops
+            .get_cursor()
+            .read(stops)
+            .any(|s| s.object == creature && s.cancel_fade)
+    );
+    assert!(world.resource::<SpeakScratch>().parked.is_empty());
+    assert!(world.get::<crate::creature::face::FacePlay>(figure).is_none());
+    let mut voices = world.query::<(&Speaking, &VoiceSpeaker)>();
+    let (slot, speaker) = voices.single(world).expect("forced cry started");
+    assert_eq!((slot.0, speaker.0), (VoiceSlot::Bark(figure), creature));
+}
+
+/// A failed non-keeping request still stops the old voice and its face
+/// (0x00A5DAD0), while a failed keeping request preserves them.
+#[test]
+fn failed_replacement_answers_has_voice_after_stopping_the_speaker() {
+    use crate::audio::{Speaking, VoiceAnswered, VoiceClip, VoiceSlot, VoiceSpeaker};
+    let (mut app, creature, figure) = cry_app();
+    let old = app
+        .world_mut()
+        .spawn((Speaking(VoiceSlot::Bark(figure)), VoiceSpeaker(creature)))
+        .id();
+    let mut answers = app.world().resource::<Messages<VoiceAnswered>>().get_cursor();
+    for keep in [true, false] {
+        app.world_mut().write_message(Speak {
+            slot: VoiceSlot::Conversation,
+            speaker: Some(creature),
+            clip: VoiceClip {
+                line: "sample".into(),
+                event: None,
+                seconds: 3.0,
+                tone: None,
+            },
+            reverb: String::new(),
+            keep_previous: Some(keep),
+        });
+        app.update();
+        let world = app.world();
+        let answer = answers
+            .read(world.resource::<Messages<VoiceAnswered>>())
+            .next()
+            .unwrap();
+        assert!(!answer.started);
+        assert_eq!(answer.has_voice, keep);
+        assert_eq!(world.get_entity(old).is_ok(), keep);
+    }
+}
+
+/// The unforced script gate (0x006B57AF) and PlayVoice (0x00A5DABE)
+/// both require an active channel before an old voice can block a cry.
+#[test]
+fn unforced_cry_replaces_loading_voice_but_keeps_a_sounding_one() {
+    use crate::audio::{
+        MixerVoice, Speaking, VoiceSlot, VoiceSpeaker,
+        mixer::{Mixer, tests},
+    };
+    for sounding in [false, true] {
+        let (mut app, creature, figure) = cry_app();
+        let world = app.world_mut();
+        let mut mixer = world.resource_mut::<Mixer>();
+        let id = if sounding {
+            tests::test_voice_sounding(&mut mixer, figure, 2.0, 0.0)
+        } else {
+            mixer.play(tests::test_spec())
+        };
+        let old = world
+            .spawn((
+                Speaking(VoiceSlot::Conversation),
+                VoiceSpeaker(creature),
+                MixerVoice {
+                    voices: vec![id],
+                    speaker: Some(creature),
+                    at_listener: false,
+                },
+            ))
+            .id();
+        world.write_message(SoundRequest::SoundSet {
+            creature,
+            set: "ss_a".into(),
+            entry: 1,
+            probability: 1.0,
+            force: false,
+        });
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(world.get_entity(old).is_ok(), sounding);
+        let mut voices = world.query::<&Speaking>();
+        let expected = if sounding {
+            VoiceSlot::Conversation
+        } else {
+            VoiceSlot::Bark(figure)
+        };
+        assert_eq!(voices.single(world).unwrap().0, expected);
+    }
 }
 
 /// BuildVoiceOverName formats the event with %d but names the face with FromUnsignedLong.

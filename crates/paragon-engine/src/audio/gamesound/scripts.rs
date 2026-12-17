@@ -198,24 +198,11 @@ fn play_sound_set_request(
     // The object is the backend's own `this`, so the line is drawn whether or not it is in the
     // scene or within earshot; what follows the draw (0x006B58BB bag draw, 0x006B5A78 roll) is
     // playback alone.
-    let (found, forced, female) = {
-        // In the party picker, `SelectEntry`/`DeselectEntry` speak through the stage clone (which stands at the stage
-        // camera, even when the follower is not spawned in the current level).
-        #[cfg(feature = "gui")]
-        let stage_entity = r.stage.iter().find(|(c, _)| c.0 == creature).map(|(_, e)| e);
-        #[cfg(not(feature = "gui"))]
-        let stage_entity = None;
-        let found = stage_entity
-            .or_else(|| r.objects.entity(creature))
-            .and_then(|e| r.creatures.get(e).ok());
-        // The creature's model's voice (0x006B579D, `IsVoicePlaying` 0x00A5C9E0): checks all active voices owned by
-        // this speaker across cries, ambient barks, and dialogue.
-        let voice_playing = found.is_some_and(|entity| {
-            let creature_voice = crate::audio::VoiceSlot::Bark(entity);
-            r.barking
-                .iter()
-                .any(|(s, speaker)| s.0 == creature_voice || speaker == Some(&crate::audio::VoiceSpeaker(creature)))
-        });
+    // As for face and voice playback, the party picker uses the stage clone.
+    let found = r.speakers.entity(creature).filter(|&e| r.creatures.contains(e));
+    let active = found.and_then(|_| r.barking.iter().find(|(who, _)| who.0 == creature));
+    let voice_playing = active.is_some_and(|(_, voice)| crate::audio::voice_playing(voice, &output.mixer));
+    let (forced, female) = {
         let forced = paragon_core::audio::sound_set::for_script_play_sound_set_gate(entry, force, voice_playing, set);
         // `BuildVoiceOverName` (0x007F2B70, called by `PlaySoundSetVoice` 0x0069FE50) asks the
         // party leader's gender. PlaySoundSetVoice's CALL to BuildVoiceOverName, 0x0069FED3.
@@ -225,7 +212,7 @@ fn play_sound_set_request(
                 .entity(output.party.leader)
                 .and_then(|e| output.creatures.get(e).ok()),
         );
-        (found, forced, female)
+        (forced, female)
     };
     let Some(forced) = forced else {
         return;
@@ -246,11 +233,6 @@ fn play_sound_set_request(
         return;
     };
     let creature_voice = crate::audio::VoiceSlot::Bark(entity);
-    // `PlaySoundSetVoice` (0x0069FE50), forced (entry 18's included): the creature's voice stopped
-    // with its face's fade cut where its model has one (`HasVoice` 0x00A5C9D0, which the slot's
-    // stop answers: nothing of it, nothing stopped). Unforced, the voice is replaced only by a line
-    // that plays, as a `Speak` does. The voice takes the reverb preset name the creature's body
-    // emitter holds (+0x870, pushed at 0x0069FF3F).
     let emitter_reverb = r.emitters.get(entity).map_or("", |preset| preset.0.as_str());
     let voice = paragon_core::audio::sound_set::play_sound_set_voice(
         &set,
@@ -260,15 +242,13 @@ fn play_sound_set_request(
         |p| output.mixer.bank.event(p).is_some(),
         emitter_reverb,
     );
-    if voice.stop_previous {
-        output.cancel_fade.write(crate::audio::CancelFadeOut(creature_voice));
-        output.hush.write(crate::audio::Hush(creature_voice));
-        for (active_slot, active_speaker) in &r.barking {
-            if active_slot.0 != creature_voice && active_speaker == Some(&crate::audio::VoiceSpeaker(creature)) {
-                output.cancel_fade.write(crate::audio::CancelFadeOut(active_slot.0));
-                output.hush.write(crate::audio::Hush(active_slot.0));
-            }
-        }
+    // HasVoice (0x0069FF03) includes the event attached to a face before
+    // StartVoice spawns a Speaking entity. Stop that model, whatever its slot.
+    if voice.stop_previous && (active.is_some() || r.pending.as_ref().is_some_and(|state| state.waiting(creature))) {
+        output.stop.write(paragon_core::animation::play::StopVoice {
+            object: creature,
+            cancel_fade: true,
+        });
     }
     let clip = r.voices.0.sound_set_voice(&output.mixer.bank, &set, voice.name);
     let Some(clip) = clip else {
@@ -296,8 +276,7 @@ pub(super) struct RequestOutput<'w, 's> {
     party: Res<'w, paragon_core::game::party::PartyData>,
     music: MessageWriter<'w, MusicCommand>,
     speak: MessageWriter<'w, Speak>,
-    hush: MessageWriter<'w, crate::audio::Hush>,
-    cancel_fade: MessageWriter<'w, crate::audio::CancelFadeOut>,
+    stop: MessageWriter<'w, paragon_core::animation::play::StopVoice>,
 }
 
 /// What the scripts' sound requests read of the app: the messages, the install's voices, the listener, the emitters,
@@ -312,16 +291,16 @@ pub(super) struct RequestReads<'w, 's> {
     listener: Res<'w, crate::audio::mixer::Listener>,
     emitters: Query<'w, 's, &'static crate::audio::creature_sound::BodyReverb>,
     creatures: Query<'w, 's, Entity, With<GlobalTransform>>,
-    objects: crate::scripting::ObjectDrawings<'w, 's>,
-    #[cfg(feature = "gui")]
-    stage: Query<'w, 's, (&'static crate::ui::picker_stage::PickerClone, Entity)>,
+    speakers: crate::audio::SpeakerEntities<'w, 's>,
     barking: Query<
         'w,
         's,
         (
-            &'static crate::audio::Speaking,
-            Option<&'static crate::audio::VoiceSpeaker>,
+            &'static crate::audio::VoiceSpeaker,
+            Option<&'static crate::audio::MixerVoice>,
         ),
+        With<crate::audio::Speaking>,
     >,
+    pending: Option<Res<'w, crate::audio::SpeakScratch>>,
     interface: Res<'w, InterfaceSounds>,
 }

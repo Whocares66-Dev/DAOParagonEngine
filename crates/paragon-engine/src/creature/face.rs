@@ -454,12 +454,18 @@ fn begin(
             });
         }
     }
-    for s in answered.read().filter(|a| a.started).map(|a| &a.speak) {
+    for answer in answered.read().filter(|a| a.stopped_previous) {
+        let s = &answer.speak;
         let speaker_entity = s.speaker.and_then(resolve_speaker);
         for (e, p) in &playing {
             if p.slot == Some(s.slot) || speaker_entity == Some(e) {
                 stop(&mut commands, e, p);
             }
+        }
+        // AnimBase::PlayVoice stops the old animation before a non-keeping
+        // request tries Resolve. A failure leaves no new face to start.
+        if !answer.started {
+            continue;
         }
         // A speaker with no face to play starts its voice at once (`PlayVoice` 0x00A5DCFB, in the same call: its five
         // face tests each fall to `Start(0, 0)` at 0x00A5DCF1, so no jaw motion and no generic talk clip; `ShowLine`
